@@ -2892,43 +2892,62 @@ let connect_browser_tunnel state ~password request fd =
    frames, buffered until the transport starts); a failed attach
    closes 1011 "attach failed" unless the client already left. *)
 let connect_mcp_client state ~password request fd =
-  if not (Pty_socket.origin_allowed request) then Error (ws_empty 403)
+  (* Order (par170, dual-serve): auth first when no ticket is
+     presented, then the name query decode (missing, duplicate,
+     RegExp), then origin and ticket checks, then the upgrade. *)
+  let ticket = Http_server.query_param request "ticket" in
+  let name_error message =
+    Error
+      (Http_server.json_response ~status:400
+         (Json.Object
+            [
+              ("_tag", Json.String "InvalidRequestError");
+              ("message", Json.String message);
+              ("kind", Json.String "Query");
+            ]))
+  in
+  if
+    ticket = None
+    && password <> None
+    && not (Http_server.authorized ?password request)
+  then Error (Http_server.unauthorized request)
+  else if
+    List.length (List.filter (fun (n, _) -> n = "name") request.query) > 1
+  then name_error "Expected string\n  at [\"name\"]"
   else
-    let name =
-      Option.value (Http_server.query_param request "name") ~default:""
-    in
-    let directory = ws_directory state request in
-    let ticket = Http_server.query_param request "ticket" in
-    let ticket_ok =
-      match ticket with
-      | Some ticket ->
-          Pty.Ticket.consume state.tickets
-            {
-              Pty.Ticket.pty_id = None;
-              mcp_client = Some name;
-              directory = Some directory;
-              workspace_id = None;
-            }
-            ticket
-      | None -> false
-    in
-    if ticket <> None && not ticket_ok then Error (ws_empty 403)
-    else if
-      ticket = None
-      && password <> None
-      && not (Http_server.authorized ?password request)
-    then Error (Http_server.unauthorized request)
-    else if Http_server.query_param request "name" = None then
-      Error
-        (Http_server.json_response ~status:400
-           (Json.Object
-              [
-                ("_tag", Json.String "InvalidRequestError");
-                ( "message",
-                  Json.String "Missing key\n  at [\"name\"]" );
-                ("kind", Json.String "Query");
-              ]))
-    else
+    match Http_server.query_param request "name" with
+    | None -> name_error "Missing key\n  at [\"name\"]"
+    | Some name
+      when not
+             (name <> ""
+             && String.for_all
+                  (fun c ->
+                    (c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c = '_' || c = '-')
+                  name) ->
+        name_error
+          "Expected a string matching the RegExp ^[a-zA-Z0-9_-]+$\n  at [\"name\"]"
+    | Some name ->
+        if not (Pty_socket.origin_allowed request) then
+          Error (ws_empty 403)
+        else
+          let directory = ws_directory state request in
+          let ticket_ok =
+            match ticket with
+            | Some ticket ->
+                Pty.Ticket.consume state.tickets
+                  {
+                    Pty.Ticket.pty_id = None;
+                    mcp_client = Some name;
+                    directory = Some directory;
+                    workspace_id = None;
+                  }
+                  ticket
+            | None -> false
+          in
+          if ticket <> None && not ticket_ok then Error (ws_empty 403)
+          else
       match Http_server.header request "sec-websocket-key" with
       | None -> Error (ws_empty 400)
       | Some key ->
@@ -11983,10 +12002,20 @@ let pv_first checks = List.find_map (fun check -> check) checks
 let pv_suffix null_ok expected =
   if null_ok then expected ^ " | null" else expected
 
-let pv_req_string ?(expected = "string") ?(prefix = []) payload name =
+let pv_req_string ?(expected = "string") ?(prefix = []) ?starts_with payload
+    name =
   match Json.find name payload with
   | None -> pv_missing (prefix @ [ pv_k name ])
-  | Some (Json.String _) -> None
+  | Some (Json.String value) -> (
+      match starts_with with
+      | Some start
+        when not
+               (String.length value >= String.length start
+               && String.sub value 0 (String.length start) = start) ->
+          pv_expected
+            (Printf.sprintf "a string starting with %S" start)
+            (prefix @ [ pv_k name ])
+      | _ -> None)
   | Some _ -> pv_expected expected (prefix @ [ pv_k name ])
 
 let pv_opt_string ?(expected = "string") ?(null_ok = false) ?(prefix = [])
@@ -12593,14 +12622,19 @@ let pv_validate operation (request : Http_server.request) params =
       with_payload (fun p -> [ pv_opt_string ~null_ok:true p "code" ])
   | "experimental.mcp.app.resource" ->
       with_payload (fun p ->
-          [ pv_req_string ~expected:"Session.ID" p "sessionID";
+          [ pv_req_string ~expected:"Session.ID" ~starts_with:"ses" p
+              "sessionID";
             pv_req_string p "uri" ])
   | "experimental.mcp.app.call" ->
       with_payload (fun p ->
-          [ pv_req_string ~expected:"Session.ID" p "sessionID";
+          [ pv_req_string ~expected:"Session.ID" ~starts_with:"ses" p
+              "sessionID";
             pv_req_string p "name";
             pv_opt_object ~null_ok:true p "arguments" ])
   | "experimental.mcp.clientToken" | "experimental.mcp.client" -> (
+      match q_dup "name" with
+      | Some _ as dup -> dup
+      | None -> (
       match q "name" with
       | None ->
           Some (pv_kind_error "Query" "Missing key\n  at [\"name\"]")
@@ -12616,7 +12650,7 @@ let pv_validate operation (request : Http_server.request) params =
           Some
             (pv_kind_error "Query"
                "Expected a string matching the RegExp ^[a-zA-Z0-9_-]+$\n\
-               \  at [\"name\"]"))
+               \  at [\"name\"]")))
   | "pty.create" ->
       with_payload (fun p ->
           [ pv_opt_string p "command";

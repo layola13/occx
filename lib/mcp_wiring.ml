@@ -1080,6 +1080,25 @@ let disconnect server =
 
 let close_all registry = List.iter disconnect registry.servers
 
+(* A local server process that exits under a live connection
+   fails every holder still bound to that client (the original
+   flips status to failed with the exited message); a holder
+   that already disconnected or reconnected elsewhere is left
+   alone, which also keeps handshake-time exits (connection not
+   yet assigned) to the connect error path. *)
+let note_local_closed holders client message =
+  List.iter
+    (fun (registry, server) ->
+      match server.connection with
+      | Some (Local_client current) when current == client ->
+          server.connection <- None;
+          server.shared <- false;
+          server.pool_key <- None;
+          server.status <- Mcp.Failed message;
+          record_changed registry "mcp.status.changed" server.name
+      | _ -> ())
+    holders
+
 (* Relist tools after a list-changed notification and announce;
    a failed relist keeps the last list (connection.ts). *)
 let refresh_tools registry (server : server_state) =
@@ -1374,6 +1393,24 @@ and connect_pooled_open registry server key opening =
       let on_tools_changed () = broadcast "tools" in
       let on_prompts_changed () = broadcast "prompts" in
       let on_resources_changed () = broadcast "resources" in
+      let local_client_ref = ref None in
+      let on_local_close message =
+        match !local_client_ref with
+        | None -> ()
+        | Some client ->
+            let current_holders =
+              with_pool_lock (fun () ->
+                  match Hashtbl.find_opt pool_slots key with
+                  | Some slot
+                    when (match slot.s_connection with
+                          | Local_client current -> current == client
+                          | Remote_client _ -> false) ->
+                      Hashtbl.remove pool_slots key;
+                      slot.s_holders
+                  | _ -> holders ())
+            in
+            note_local_closed current_holders client message
+      in
       let codemode = Mcp.server_codemode server.config in
       let timeout = catalog_timeout_of registry server in
       let opened =
@@ -1382,13 +1419,15 @@ and connect_pooled_open registry server key opening =
             match
               Mcp.connect_local_ex ~version:registry.version
                 ?elicitation:shared_elicitation ~on_tools_changed
-                ~on_prompts_changed ~on_resources_changed ~roots:false
+                ~on_prompts_changed ~on_resources_changed
+                ~on_close:on_local_close ~roots:false
                 ~events:true ~skills:true ~apps:registry.apps
                 ~directory:registry.directory ~name:server.name
                 ~global_timeout:registry.global_timeout local
             with
             | Error failure -> Error (`Failed failure)
             | Ok client ->
+                local_client_ref := Some client;
                 if not client.modern then begin
                   Mcp.close client;
                   Error `Legacy
@@ -1535,6 +1574,12 @@ and connect_private registry server ?force_protocol () =
      | None -> ())
   in
   let elicitation = elicitation_handler registry in
+  let local_client_ref = ref None in
+  let on_local_close message =
+    match !local_client_ref with
+    | Some client -> note_local_closed [ (registry, server) ] client message
+    | None -> ()
+  in
   let finish connection title instructions tools_result =
     match tools_result with
     | Ok tools ->
@@ -1563,7 +1608,8 @@ and connect_private registry server ?force_protocol () =
       match
         Mcp.connect_local_ex ~version:registry.version ?elicitation
           ~on_tools_changed ~on_prompts_changed ~on_resources_changed
-          ~events:true ~skills:true ~apps:registry.apps
+          ~on_close:on_local_close ~events:true ~skills:true
+          ~apps:registry.apps
           ~directory:registry.directory ~name:server.name
           ~global_timeout:registry.global_timeout local
       with
@@ -1572,6 +1618,7 @@ and connect_private registry server ?force_protocol () =
           note_connect_failure registry server ~refusal:failure.Mcp.refusal;
           Error failure.Mcp.message
       | Ok client ->
+          local_client_ref := Some client;
           finish (Local_client client) (Mcp.server_title client)
             (Mcp.instructions client)
             (Mcp.tools_list ~codemode

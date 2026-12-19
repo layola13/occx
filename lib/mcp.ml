@@ -2400,6 +2400,7 @@ let start_reader client =
            in
            loop ();
            if not client.closed then begin
+             client.closed <- true;
              let message = exited_message client in
              fail_all_pending client message;
              Option.iter (fun callback -> callback message) client.on_close
@@ -2977,7 +2978,7 @@ let contains_exited message =
 (* Connect with the configured protocol (default auto). The
    structured error carries the pool refusal classification. *)
 let connect_local_ex ?version ?elicitation ?on_tools_changed
-    ?on_prompts_changed ?on_resources_changed ?(roots = true)
+    ?on_prompts_changed ?on_resources_changed ?on_close ?(roots = true)
     ?(events = true) ?(skills = true) ?(apps = false) ~directory
     ~name ~global_timeout (local : local) =
   if local.disabled = Some true then
@@ -2991,6 +2992,7 @@ let connect_local_ex ?version ?elicitation ?on_tools_changed
       client.on_tools_changed <- on_tools_changed;
       client.on_prompts_changed <- on_prompts_changed;
       client.on_resources_changed <- on_resources_changed;
+      client.on_close <- on_close;
       client.declare_events <- events;
       client.declare_skills <- skills;
       client.declare_apps <- apps;
@@ -3063,13 +3065,13 @@ let connect_local_ex ?version ?elicitation ?on_tools_changed
 
 
 let connect_local ?version ?elicitation ?on_tools_changed ?on_prompts_changed
-    ?on_resources_changed ?roots ?events ?skills ?apps ~directory ~name
-    ~global_timeout local =
+    ?on_resources_changed ?on_close ?roots ?events ?skills ?apps ~directory
+    ~name ~global_timeout local =
   Result.map_error
     (fun (error : connect_error) -> error.message)
     (connect_local_ex ?version ?elicitation ?on_tools_changed
-       ?on_prompts_changed ?on_resources_changed ?roots ?events ?skills ?apps
-       ~directory ~name ~global_timeout local)
+       ?on_prompts_changed ?on_resources_changed ?on_close ?roots ?events
+       ?skills ?apps ~directory ~name ~global_timeout local)
 
 let close client =
   if not client.closed then begin
