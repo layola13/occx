@@ -12617,7 +12617,21 @@ let worktree_wiring ctx ~directory =
         (Cli_wire.worktree_project
            ~db:(Option.map Store_wiring.db ctx.wired)
            ~id:project_id ~worktree:checkout)
-    else None
+    else
+      (* The original resolves any stored project row, not only
+         the serve project: worktree list/create/refresh for
+         another activated project (git or plain) operate on
+         that project's checkout. *)
+      match ctx.wired with
+      | None -> None
+      | Some wired -> (
+          let db = Store_wiring.db wired in
+          match Sqlite_store.get_project db id with
+          | Ok (Some row) ->
+              Some
+                (Cli_wire.worktree_project ~db:(Some db) ~id
+                   ~worktree:row.Sqlite_store.worktree)
+          | _ -> None)
   in
   let wiring =
     match ctx.wired with

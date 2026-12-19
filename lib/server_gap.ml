@@ -4659,7 +4659,7 @@ let vcs_init state request =
     if code <> 0 then
       unavailable provider "VCS initialization failed"
     else begin
-      record_event state "worktree.updated"
+      record_event_loc state ~location:directory "worktree.updated"
         (Json.Object [ ("projectID", Json.String state.project_id) ]);
       no_content
     end

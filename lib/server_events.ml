@@ -130,7 +130,6 @@ let publish_id producer ~metadata ~location:id_location ~id ~type_ ~data =
         "reference.updated";
         "plugin.updated";
         "config.updated";
-        "worktree.updated";
         "permission.asked";
         "permission.replied";
         "form.created";

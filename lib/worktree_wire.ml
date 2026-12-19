@@ -85,7 +85,14 @@ type wiring = {
 let sqlite_store db = Worktree.store_create_sqlite db
 
 let make ~data_dir ~resolve_project ?config ?plugins ?(local = true)
-    ?(on_updated = fun _ -> ()) ?store () =
+    ?(on_updated =
+      fun project_id ->
+        (* Event.Updated {projectID} on create/remove/refresh
+           inventory change, no envelope location. *)
+        Server_gap.record_event Server_gap.default_state
+          "worktree.updated"
+          (Json.Object [ ("projectID", Json.String project_id) ]))
+    ?store () =
   let store = Option.value store ~default:(Worktree.store_create ()) in
   let service =
     {
@@ -113,11 +120,21 @@ let make_sqlite ~db ~data_dir ~resolve_project ?config ?plugins ?local
 
 (* Seed the stored inventory with the project's own checkout as an
    unowned root, as refresh discovery records it; create() requires
-   the source to be a known checkout row. *)
+   the source to be a known checkout row. Only a git checkout gets
+   a root row: a plain project lists [] and create fails
+   source-not-found, as in the original. *)
 let seed_root wiring (project : Worktree.project) =
-  ignore
-    (Worktree.store_create_row wiring.service.store
-       ~project_id:project.id ~directory:project.worktree ())
+  (* Only an empty inventory is seeded: after project.update
+     moves canonical elsewhere, the stored rows still name the
+     old checkout and no new root appears (list keeps the old
+     root, create fails source-not-found on the new canonical). *)
+  if Worktree.store_list wiring.service.store ~project_id:project.id = [] then
+    match Worktree.git_discover project.Worktree.worktree with
+    | Some (top, _) when top = project.Worktree.worktree ->
+        ignore
+          (Worktree.store_create_row wiring.service.store
+             ~project_id:project.id ~directory:project.worktree ())
+    | _ -> ()
 
 (* ---------- server handlers (handlers/worktree.ts) ---------- *)
 
@@ -140,7 +157,13 @@ let no_content = { Http_server.status = 204; headers = []; body = "" }
 let with_project wiring project_id f =
   match wiring.resolve_project project_id with
   | None -> project_not_found project_id
-  | Some project -> f project
+  | Some project ->
+      (* Activation records a git project's own checkout as an
+         unowned root row (list shows it, create uses it as the
+         source). A plain project gets no root row: list is []
+         and create fails source-not-found, as in the original. *)
+      seed_root wiring project;
+      f project
 
 let parse_body (request : Http_server.request) =
   match Json.parse request.body with Ok json -> Some json | Error _ -> None
