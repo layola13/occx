@@ -699,7 +699,10 @@ let event_response request =
         (Json.Object
            [
              ("_tag", Json.String "InvalidRequestError");
-             ("message", Json.String Protocol.event_types_expected_message);
+             ( "message",
+               Json.String
+                 (Protocol.event_types_expected_message_for
+                    (List.length types)) );
              ("kind", Json.String "Query");
            ])
     in
@@ -1831,7 +1834,10 @@ let handle ?password ~(handler : handler) request =
       else request
     in
     let response = handle_inner ?password ~handler request in
-    let response = if head then response else compress_response request response in
+    (* Compression runs before the HEAD body strip: the original
+       answers HEAD with content-encoding and the compressed
+       content-length (dual-serve v2.5.1, par149). *)
+    let response = compress_response request response in
     let shell_head =
       head
       && (match Protocol.match_route ~method_:"GET" ~path:request.path with

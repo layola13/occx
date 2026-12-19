@@ -284,22 +284,33 @@ let invalid_types types =
 (* Effect Schema query decode error for the types enum: the
    message is the truncated expected-union rendering. *)
 let invalid_types_response request =
+  let count =
+    match types_of_request request with
+    | Some types -> List.length types
+    | None -> 0
+  in
   let response =
     Http_server.json_response ~status:400
       (Json.Object
          [
            ("_tag", Json.String "InvalidRequestError");
-           ("message", Json.String Protocol.event_types_expected_message);
+           ( "message",
+             Json.String
+               (Protocol.event_types_expected_message_for count) );
            ("kind", Json.String "Query");
          ])
   in
-  {
-    response with
-    headers =
-      response.headers
-      @ [ ("vary", "Origin, Accept-Encoding") ]
-      @ Http_server.cors_headers request;
-  }
+  (* The compression middleware covers this error too; the direct
+     stream paths bypass Http_server.handle, so apply it here
+     (dual-serve v2.5.1, par149). *)
+  Http_server.compress_response request
+    {
+      response with
+      headers =
+        response.headers
+        @ [ ("vary", "Origin, Accept-Encoding") ]
+        @ Http_server.cors_headers request;
+    }
 
 (* --- stream serving --- *)
 
