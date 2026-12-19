@@ -445,8 +445,17 @@ let create registry input =
     | Some command when command <> "" -> command
     | _ -> default_command ()
   in
+  (* bun-pty passes the command as a C string: everything from
+     the first NUL is truncated for resolution and spawn, while
+     info keeps the request value (dual-serve v2.5.1, par167). *)
+  let spawn_command =
+    match String.index_opt command '\000' with
+    | Some index -> String.sub command 0 index
+    | None -> command
+  in
   let args =
-    if login_shell command then input.args @ [ "-l" ] else input.args
+    if login_shell spawn_command then input.args @ [ "-l" ]
+    else input.args
   in
   let cwd =
     match input.cwd with
@@ -468,11 +477,11 @@ let create registry input =
     try Unix.access path [ Unix.X_OK ]; true with _ -> false
   in
   let resolvable =
-    if String.contains command '/' then
+    if String.contains spawn_command '/' then
       executable
-        (if Filename.is_relative command then
-           Filename.concat spawn_cwd command
-         else command)
+        (if Filename.is_relative spawn_command then
+           Filename.concat spawn_cwd spawn_command
+         else spawn_command)
     else
       let path =
         match List.assoc_opt "PATH" input.env with
@@ -482,13 +491,13 @@ let create registry input =
       String.split_on_char ':' path
       |> List.exists (fun dir ->
              let dir = if dir = "" then spawn_cwd else dir in
-             executable (Filename.concat dir command))
+             executable (Filename.concat dir spawn_command))
   in
   if not resolvable then Error ("spawn " ^ command ^ " ENOENT")
   else
   try
     let proc =
-      spawn ~command ~args ~cwd:spawn_cwd ~env:input.env ~cols:80 ~rows:24
+      spawn ~command:spawn_command ~args ~cwd:spawn_cwd ~env:input.env ~cols:80 ~rows:24
     in
     let title =
       match input.title with

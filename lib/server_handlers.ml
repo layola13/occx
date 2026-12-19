@@ -1762,9 +1762,36 @@ let materialize_prompt_skills ctx directory payload =
       go [] items
   | _ -> Ok None
 
+(* Prompt.AgentAttachment decodes to {name} only: source and any
+   other keys are dropped by the schema, whatever their type
+   (dual-serve v2.5.1, par167). *)
+let normalize_agents_payload payload =
+  match payload with
+  | Json.Object fields -> (
+      match Json.find "agents" payload with
+      | Some (Json.Array items) ->
+          let items =
+            List.map
+              (fun item ->
+                match Json.find "name" item with
+                | Some (Json.String _ as name) ->
+                    Json.Object [ ("name", name) ]
+                | _ -> item)
+              items
+          in
+          Json.Object
+            (List.map
+               (fun (key, value) ->
+                 if key = "agents" then (key, Json.Array items)
+                 else (key, value))
+               fields)
+      | _ -> payload)
+  | _ -> payload
+
 let session_prompt ctx request params =
   with_session ctx params (fun session_id session ->
       let* payload = parse_body request in
+      let payload = normalize_agents_payload payload in
       let* id = string_field payload "id" in
       let* text = required_string_field payload "text" in
       let* delivery = string_field payload "delivery" in
@@ -3119,6 +3146,7 @@ let command_hook :
 let session_command ctx request params =
   with_session ctx params (fun session_id _session ->
       let* payload = parse_body request in
+      let payload = normalize_agents_payload payload in
       let* name = string_field payload "name" in
       let* text = string_field payload "text" in
       let* delivery = string_field payload "delivery" in

@@ -238,8 +238,26 @@ let create ?shell ?env registry input =
   in
   (* Spawn failure surfaces synchronously (shell.ts spawn): a
      missing cwd is ENOENT, a file cwd is ENOTDIR. *)
+  (* Spawn argument validation in the original (dual-serve
+     v2.5.1, par167): a NUL in the command or cwd fails the
+     spawn with the Rust nul-byte wording; a lone surrogate in
+     the command kills the pty helper before it responds. Env
+     and metadata values are not validated this way. *)
   let spawn_error =
-    if not (Sys.file_exists cwd) then
+    if
+      String.contains input.command '\000' || String.contains cwd '\000'
+    then
+      Some
+        (Printf.sprintf
+           "Command failed: %s: failed to spawn %s: nul byte found \
+            in provided data"
+           input.command shell)
+    else if Json.has_lone_surrogate input.command then
+      Some
+        (Printf.sprintf
+           "Command failed: %s: opencode-pty closed without response"
+           input.command)
+    else if not (Sys.file_exists cwd) then
       Some
         (Printf.sprintf
            "Command failed: %s: failed to spawn %s: No such file or \

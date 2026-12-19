@@ -112,22 +112,59 @@ let rec equal a b =
 
 (* --- printing --- *)
 
+(* A lone surrogate from a \u escape is kept as its WTF-8 byte
+   sequence (ED A0..BF 80..BF), mirroring the JS string code unit;
+   printing escapes it back as \udXXX like JSON.stringify
+   (dual-serve v2.5.1, par167). Raw input bytes never produce
+   this sequence: the parser sanitizes invalid UTF-8 to U+FFFD. *)
+let wtf8_surrogate_at s i =
+  let n = String.length s in
+  if
+    i + 2 < n
+    && Char.code s.[i] = 0xED
+    && Char.code s.[i + 1] >= 0xA0
+    && Char.code s.[i + 1] <= 0xBF
+    && Char.code s.[i + 2] >= 0x80
+    && Char.code s.[i + 2] <= 0xBF
+  then
+    Some
+      (((Char.code s.[i] land 0x0F) lsl 12)
+       lor ((Char.code s.[i + 1] land 0x3F) lsl 6)
+       lor (Char.code s.[i + 2] land 0x3F))
+  else None
+
+let has_lone_surrogate s =
+  let rec go i =
+    i < String.length s
+    && (wtf8_surrogate_at s i <> None || go (i + 1))
+  in
+  go 0
+
 let escape_into buf s =
   Buffer.add_char buf '"';
-  String.iter
-    (fun c ->
-      match c with
-      | '"' -> Buffer.add_string buf "\\\""
-      | '\\' -> Buffer.add_string buf "\\\\"
-      | '\n' -> Buffer.add_string buf "\\n"
-      | '\r' -> Buffer.add_string buf "\\r"
-      | '\t' -> Buffer.add_string buf "\\t"
-      | '\b' -> Buffer.add_string buf "\\b"
-      | '\012' -> Buffer.add_string buf "\\f"
-      | c when Char.code c < 0x20 ->
-          Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c))
-      | c -> Buffer.add_char buf c)
-    s;
+  let n = String.length s in
+  let rec go i =
+    if i < n then
+      match wtf8_surrogate_at s i with
+      | Some code ->
+          Buffer.add_string buf (Printf.sprintf "\\u%04x" code);
+          go (i + 3)
+      | None ->
+          (match s.[i] with
+           | '"' -> Buffer.add_string buf "\\\""
+           | '\\' -> Buffer.add_string buf "\\\\"
+           | '\n' -> Buffer.add_string buf "\\n"
+           | '\r' -> Buffer.add_string buf "\\r"
+           | '\t' -> Buffer.add_string buf "\\t"
+           | '\b' -> Buffer.add_string buf "\\b"
+           | '\012' -> Buffer.add_string buf "\\f"
+           | c when Char.code c < 0x20 ->
+               Buffer.add_string buf
+                 (Printf.sprintf "\\u%04x" (Char.code c))
+           | c -> Buffer.add_char buf c);
+          go (i + 1)
+  in
+  go 0;
   Buffer.add_char buf '"'
 
 let to_buffer buf value =
@@ -311,8 +348,87 @@ let parse input =
       do
         incr pos
       done;
-      if !pos > start then
-        Buffer.add_substring buf input start (!pos - start);
+      if !pos > start then begin
+        (* The original decodes the body as UTF-8 before
+           JSON.parse: invalid sequences become U+FFFD per
+           WHATWG maximal subpart (par167). Valid runs (the
+           overwhelmingly common case) copy verbatim. *)
+        let stop = !pos in
+        let byte i = Char.code input.[i] in
+        let cont i lo hi = i < stop && byte i >= lo && byte i <= hi in
+        let rec scan i =
+          if i >= stop then true
+          else
+            let b = byte i in
+            if b < 0x80 then scan (i + 1)
+            else if b >= 0xC2 && b <= 0xDF then
+              cont (i + 1) 0x80 0xBF && scan (i + 2)
+            else if b = 0xE0 then
+              cont (i + 1) 0xA0 0xBF && cont (i + 2) 0x80 0xBF
+              && scan (i + 3)
+            else if b = 0xED then
+              cont (i + 1) 0x80 0x9F && cont (i + 2) 0x80 0xBF
+              && scan (i + 3)
+            else if b >= 0xE1 && b <= 0xEF then
+              cont (i + 1) 0x80 0xBF && cont (i + 2) 0x80 0xBF
+              && scan (i + 3)
+            else if b = 0xF0 then
+              cont (i + 1) 0x90 0xBF && cont (i + 2) 0x80 0xBF
+              && cont (i + 3) 0x80 0xBF && scan (i + 4)
+            else if b = 0xF4 then
+              cont (i + 1) 0x80 0x8F && cont (i + 2) 0x80 0xBF
+              && cont (i + 3) 0x80 0xBF && scan (i + 4)
+            else if b >= 0xF1 && b <= 0xF3 then
+              cont (i + 1) 0x80 0xBF && cont (i + 2) 0x80 0xBF
+              && cont (i + 3) 0x80 0xBF && scan (i + 4)
+            else false
+        in
+        if scan start then
+          Buffer.add_substring buf input start (stop - start)
+        else begin
+          let rec emit i =
+            if i < stop then
+              let b = byte i in
+              let width, lo, hi =
+                if b >= 0xC2 && b <= 0xDF then (2, 0x80, 0xBF)
+                else if b = 0xE0 then (3, 0xA0, 0xBF)
+                else if b = 0xED then (3, 0x80, 0x9F)
+                else if b >= 0xE1 && b <= 0xEF then (3, 0x80, 0xBF)
+                else if b = 0xF0 then (4, 0x90, 0xBF)
+                else if b = 0xF4 then (4, 0x80, 0x8F)
+                else if b >= 0xF1 && b <= 0xF3 then (4, 0x80, 0xBF)
+                else (0, 0, 0)
+              in
+              if b < 0x80 then begin
+                Buffer.add_char buf input.[i];
+                emit (i + 1)
+              end
+              else if width = 0 then begin
+                utf8_encode buf 0xFFFD;
+                emit (i + 1)
+              end
+              else begin
+                (* Maximal subpart: the lead plus each valid
+                   continuation consumed before the failure. *)
+                let rec take k =
+                  if k >= width then k
+                  else if
+                    cont (i + k)
+                      (if k = 1 then lo else 0x80)
+                      (if k = 1 then hi else 0xBF)
+                  then take (k + 1)
+                  else k
+                in
+                let taken = take 1 in
+                if taken = width then
+                  Buffer.add_substring buf input i width
+                else utf8_encode buf 0xFFFD;
+                emit (i + taken)
+              end
+          in
+          emit start
+        end
+      end;
       if at_end () then fail "Unterminated string"
       else
         match input.[!pos] with
@@ -336,23 +452,47 @@ let parse input =
                | 't' -> Buffer.add_char buf '\t'
                | 'u' ->
                    let code = parse_hex4 () in
+                   (* Lone surrogates stay lone code units in the
+                      original JS string; keep them as WTF-8 and
+                      let a following escape parse on its own
+                      (par167). A valid pair still combines. *)
                    if code >= 0xD800 && code <= 0xDBFF then begin
-                     if
-                       !pos + 1 < len
-                       && input.[!pos] = '\\'
-                       && input.[!pos + 1] = 'u'
-                     then begin
-                       pos := !pos + 2;
-                       let low = parse_hex4 () in
-                       if low >= 0xDC00 && low <= 0xDFFF then
+                     let paired =
+                       if
+                         !pos + 5 < len
+                         && input.[!pos] = '\\'
+                         && input.[!pos + 1] = 'u'
+                       then
+                         let hex i =
+                           match input.[!pos + 2 + i] with
+                           | '0' .. '9' as c -> Char.code c - Char.code '0'
+                           | 'a' .. 'f' as c ->
+                               Char.code c - Char.code 'a' + 10
+                           | 'A' .. 'F' as c ->
+                               Char.code c - Char.code 'A' + 10
+                           | _ -> -1
+                         in
+                         let digits = List.init 4 hex in
+                         if List.exists (fun d -> d < 0) digits then None
+                         else
+                           let low =
+                             List.fold_left
+                               (fun acc d -> (acc * 16) + d)
+                               0 digits
+                           in
+                           if low >= 0xDC00 && low <= 0xDFFF then
+                             Some low
+                           else None
+                       else None
+                     in
+                     match paired with
+                     | Some low ->
+                         pos := !pos + 6;
                          utf8_encode buf
-                           (0x10000 + ((code - 0xD800) lsl 10) + (low - 0xDC00))
-                       else utf8_encode buf 0xFFFD
-                     end
-                     else utf8_encode buf 0xFFFD
+                           (0x10000 + ((code - 0xD800) lsl 10)
+                            + (low - 0xDC00))
+                     | None -> utf8_encode buf code
                    end
-                   else if code >= 0xDC00 && code <= 0xDFFF then
-                     utf8_encode buf 0xFFFD
                    else utf8_encode buf code
                | _ -> fail "Invalid escape sequence");
               loop ())
