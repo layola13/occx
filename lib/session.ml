@@ -148,6 +148,7 @@ let set_cwd session place =
 
 let public_metadata session =
   match session.metadata with
+  | Some [] -> Some []
   | Some fields -> (
       match
         List.filter (fun (key, _) -> key <> cwd_metadata_key) fields
@@ -376,11 +377,17 @@ let info_json ?project_id ?directory session =
   (* Info.tokens aggregates assistant usage (session.ts); the
      stored column is only a fallback for imported sessions whose
      messages carry no usage. *)
+  (* Stored tokens are authoritative for imported sessions;
+     aggregation only fills a zero stored column, and a fork
+     counts only messages at/after its creation (copied history
+     does not carry usage, dual-serve v2.5.1, par136). *)
   let aggregated =
     List.fold_left
       (fun acc message ->
         match message with
-        | Message.Assistant { tokens = Some tokens; _ } ->
+        | Message.Assistant { tokens = Some tokens; _ }
+          when session.fork = None
+               || Message.time_created message >= session.time_created ->
             {
               input = acc.input + int_of_float tokens.input;
               output = acc.output + int_of_float tokens.output;
@@ -393,7 +400,9 @@ let info_json ?project_id ?directory session =
       zero_tokens session.messages_rev
   in
   let tokens =
-    if aggregated = zero_tokens then session.tokens else aggregated
+    if session.fork <> None then aggregated
+    else if session.tokens <> zero_tokens then session.tokens
+    else aggregated
   in
   let fields =
     fields

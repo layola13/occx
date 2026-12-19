@@ -157,18 +157,18 @@ let () =
     {|{"info":{"id":"xyz","projectID":"p"},"messages":[]}|}
     {|Expected a string starting with \"ses\"\n  at [\"info\"][\"id\"]|};
   expect_error "message non-object"
-    {|{"info":{"id":"ses_par118a","projectID":"p"},"messages":[5]}|}
+    {|{"info":{"id":"ses_par118a","projectID":"p","cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1,"updated":2},"location":{"directory":"/tmp"}},"messages":[5]}|}
     {|Expected Session.Message.Info\n  at [\"messages\"][0]|};
   expect_error "message no type"
-    {|{"info":{"id":"ses_par118b","projectID":"p"},"messages":[{"id":"x"}]}|}
+    {|{"info":{"id":"ses_par118b","projectID":"p","cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1,"updated":2},"location":{"directory":"/tmp"}},"messages":[{"id":"x"}]}|}
     {|Expected Session.Message.Info\n  at [\"messages\"][0]|};
   expect_error "message bad id"
-    {|{"info":{"id":"ses_par118c","projectID":"p"},"messages":[{"id":"x","type":"shell"}]}|}
+    {|{"info":{"id":"ses_par118c","projectID":"p","cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1,"updated":2},"location":{"directory":"/tmp"}},"messages":[{"id":"x","type":"shell"}]}|}
     {|Expected a string starting with \"msg_\"\n  at [\"messages\"][0][\"id\"]|};
   expect_error "message id numeric"
-    {|{"info":{"id":"ses_par118d","projectID":"p"},"messages":[{"id":5,"type":"shell"}]}|}
+    {|{"info":{"id":"ses_par118d","projectID":"p","cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1,"updated":2},"location":{"directory":"/tmp"}},"messages":[{"id":5,"type":"shell"}]}|}
     {|Expected Session.Message.ID\n  at [\"messages\"][0][\"id\"]|};
   expect_error "message id missing"
-    {|{"info":{"id":"ses_par118e","projectID":"p"},"messages":[{"type":"shell"}]}|}
+    {|{"info":{"id":"ses_par118e","projectID":"p","cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1,"updated":2},"location":{"directory":"/tmp"}},"messages":[{"type":"shell"}]}|}
     {|Missing key\n  at [\"messages\"][0][\"id\"]|};
   print_endline "par118 ok"

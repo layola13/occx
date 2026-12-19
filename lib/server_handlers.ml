@@ -4809,10 +4809,12 @@ let session_import ctx request =
                 match Session_store.get ctx.store session_id with
                 | Some session ->
                     (match directory with
-                    | Some directory ->
+                    | Some directory
+                      when (try Sys.is_directory directory
+                            with Sys_error _ -> false) ->
                         session.Session.subpath <-
                           Some (Session_deep.subpath_of_directory directory)
-                    | None -> ());
+                    | _ -> ());
                     Option.iter
                       (fun persist -> persist session)
                       ctx.persist_session;
@@ -4850,8 +4852,17 @@ let session_import ctx request =
   | _ ->
       Error (invalid_request "info and messages are required")
 
-let session_export ctx request params =
+let session_export ctx (request : Http_server.request) params =
   let sanitize =
+    if
+      List.length
+        (List.filter (fun (name, _) -> name = "sanitize") request.query)
+      > 1
+    then
+      Error
+        (kind_error "Query"
+           "Expected \"true\" | \"false\"\n  at [\"sanitize\"]")
+    else
     match Http_server.query_param request "sanitize" with
     | None | Some "false" -> Ok false
     | Some "true" -> Ok true
@@ -5644,29 +5655,32 @@ let pv_record ?(required = false) payload name =
   | Some _ -> pv_expected "object" [ pv_k name ]
 
 (* Model.Ref: {id, providerID, variant?}, all plain strings nested. *)
-let pv_model ?(required = false) ?(null_ok = false) payload name =
+let pv_model ?(required = false) ?(null_ok = false) ?(prefix = []) payload
+    name =
   match Json.find name payload with
-  | None -> if required then pv_missing [ pv_k name ] else None
+  | None -> if required then pv_missing (prefix @ [ pv_k name ]) else None
   | Some Json.Null when null_ok -> None
   | Some (Json.Object _ as model) ->
       pv_first
-        [ pv_req_string ~prefix:[ pv_k name ] model "id";
-          pv_req_string ~expected:"Provider.ID" ~prefix:[ pv_k name ] model
-            "providerID";
-          pv_opt_string ~prefix:[ pv_k name ] model "variant" ]
+        [ pv_req_string ~prefix:(prefix @ [ pv_k name ]) model "id";
+          pv_req_string ~expected:"Provider.ID"
+            ~prefix:(prefix @ [ pv_k name ]) model "providerID";
+          pv_opt_string ~prefix:(prefix @ [ pv_k name ]) model "variant" ]
   | Some _ ->
-      pv_expected (pv_suffix null_ok "Model.Ref") [ pv_k name ]
+      pv_expected (pv_suffix null_ok "Model.Ref") (prefix @ [ pv_k name ])
 
 (* Location.PublicRef: {directory: AbsolutePath, ...}. *)
-let pv_location ?(required = false) ?(null_ok = false) payload name =
+let pv_location ?(required = false) ?(null_ok = false) ?(prefix = [])
+    payload name =
   match Json.find name payload with
-  | None -> if required then pv_missing [ pv_k name ] else None
+  | None -> if required then pv_missing (prefix @ [ pv_k name ]) else None
   | Some Json.Null when null_ok -> None
   | Some (Json.Object _ as location) ->
-      pv_req_string ~expected:"AbsolutePath" ~prefix:[ pv_k name ] location
-        "directory"
+      pv_req_string ~expected:"AbsolutePath"
+        ~prefix:(prefix @ [ pv_k name ]) location "directory"
   | Some _ ->
-      pv_expected (pv_suffix null_ok "Location.PublicRef") [ pv_k name ]
+      pv_expected (pv_suffix null_ok "Location.PublicRef")
+        (prefix @ [ pv_k name ])
 
 let pv_delivery ?(required = false) payload =
   if required then
@@ -5686,14 +5700,315 @@ let pv_payload (request : Http_server.request) =
   | Ok payload -> (Some payload, None)
   | Error response -> (None, Some response)
 
-let pv_permissions payload =
-  pv_array ~expected:"Permission.Ruleset" ~elem:"Permission.Rule"
-    ~null_ok:true payload "permissions"
+let pv_permissions ?(null_ok = true) ?(prefix = []) payload =
+  pv_array ~expected:"Permission.Ruleset" ~elem:"Permission.Rule" ~null_ok
+    ~prefix payload "permissions"
 
 let pv_prompt_attachments payload =
   [ pv_array ~elem:"PromptInput.FileAttachment" payload "files";
     pv_array ~elem:"Prompt.AgentAttachment" payload "agents";
     pv_array ~elem:"PromptInput.SkillAttachment" payload "skills" ]
+
+(* TokenUsage.Info: {input,output,reasoning,cache{read,write}}
+   all required numbers (dual-serve v2.5.1, par136). *)
+let pv_tokens ?(required = false) ~prefix payload name =
+  match Json.find name payload with
+  | None -> if required then pv_missing (prefix @ [ pv_k name ]) else None
+  | Some (Json.Object _ as tokens) ->
+      let at = prefix @ [ pv_k name ] in
+      pv_first
+        [ pv_req_number ~prefix:at tokens "input";
+          pv_req_number ~prefix:at tokens "output";
+          pv_req_number ~prefix:at tokens "reasoning";
+          (match Json.find "cache" tokens with
+           | None -> pv_missing (at @ [ pv_k "cache" ])
+           | Some (Json.Object _ as cache) ->
+               pv_first
+                 [ pv_req_number ~prefix:(at @ [ pv_k "cache" ]) cache
+                     "read";
+                   pv_req_number ~prefix:(at @ [ pv_k "cache" ]) cache
+                     "write" ]
+           | Some _ -> pv_expected "object" (at @ [ pv_k "cache" ])) ]
+  | Some _ -> pv_expected "TokenUsage.Info" (prefix @ [ pv_k name ])
+
+(* Session.Info payload decode for experimental.session.import, in
+   wire/schema order; required id/projectID/cost/tokens/time/
+   location, the rest optional but null-rejecting (par136). *)
+let pv_import_info info =
+  let at = [ pv_k "info" ] in
+  pv_first
+    [ (match Json.find "id" info with
+       | None -> pv_missing (at @ [ pv_k "id" ])
+       | Some (Json.String id)
+         when String.length id >= 3 && String.sub id 0 3 = "ses" -> None
+       | Some (Json.String _) ->
+           pv_expected "a string starting with \"ses\"" (at @ [ pv_k "id" ])
+       | Some _ -> pv_expected "Session.ID" (at @ [ pv_k "id" ]));
+      pv_opt_string ~expected:"Session.ID" ~prefix:at ~starts_with:"ses"
+        info "parentID";
+      (match Json.find "fork" info with
+       | None -> None
+       | Some (Json.Object _ as fork) ->
+           pv_first
+             [ pv_opt_string ~expected:"Session.ID"
+                 ~prefix:(at @ [ pv_k "fork" ]) ~starts_with:"ses" fork
+                 "sessionID";
+               (match Json.find "sessionID" fork with
+                | None -> pv_missing (at @ [ pv_k "fork"; pv_k "sessionID" ])
+                | Some _ -> None);
+               (match Json.find "boundary" fork with
+                | None -> pv_missing (at @ [ pv_k "fork"; pv_k "boundary" ])
+                | Some (Json.Object _ as boundary) -> (
+                    match Json.find "type" boundary with
+                    | Some (Json.String ("through" | "before")) ->
+                        pv_opt_string
+                          ~prefix:(at @ [ pv_k "fork"; pv_k "boundary" ])
+                          ~starts_with:"msg_" boundary "messageID"
+                    | _ ->
+                        pv_expected "Session.ForkBoundary"
+                          (at @ [ pv_k "fork"; pv_k "boundary" ]))
+                | Some _ ->
+                    pv_expected "Session.ForkBoundary"
+                      (at @ [ pv_k "fork"; pv_k "boundary" ])) ]
+       | Some _ -> pv_expected "object" (at @ [ pv_k "fork" ]));
+      pv_req_string ~prefix:at info "projectID";
+      pv_opt_string ~expected:"Agent.ID" ~prefix:at info "agent";
+      pv_model ~prefix:at info "model";
+      pv_req_number ~expected:"Money.USD" ~prefix:at info "cost";
+      pv_tokens ~required:true ~prefix:at info "tokens";
+      pv_opt_enum
+        ~expected:"\"succeeded\" | \"failed\" | \"interrupted\"" ~prefix:at
+        [ "succeeded"; "failed"; "interrupted" ] info "outcome";
+      (match Json.find "time" info with
+       | None -> pv_missing (at @ [ pv_k "time" ])
+       | Some (Json.Object _ as time) ->
+           pv_first
+             [ pv_req_number ~prefix:(at @ [ pv_k "time" ]) time "created";
+               pv_req_number ~prefix:(at @ [ pv_k "time" ]) time "updated";
+               (match Json.find "archived" time with
+                | None | Some (Json.Number _) -> None
+                | Some _ ->
+                    pv_expected "number"
+                      (at @ [ pv_k "time"; pv_k "archived" ]));
+               (match Json.find "busy" time with
+                | None | Some (Json.Number _) -> None
+                | Some _ ->
+                    pv_expected "number" (at @ [ pv_k "time"; pv_k "busy" ]));
+               (match Json.find "idle" time with
+                | None | Some (Json.Number _) -> None
+                | Some _ ->
+                    pv_expected "number" (at @ [ pv_k "time"; pv_k "idle" ]));
+               (match Json.find "viewed" time with
+                | None | Some (Json.Number _) -> None
+                | Some _ ->
+                    pv_expected "number"
+                      (at @ [ pv_k "time"; pv_k "viewed" ])) ]
+       | Some _ -> pv_expected "object" (at @ [ pv_k "time" ]));
+      pv_opt_string ~prefix:at info "title";
+      pv_opt_string ~expected:"RelativePath" ~prefix:at info "subpath";
+      pv_opt_object ~expected:"Session.Metadata" ~prefix:at info "metadata";
+      pv_permissions ~null_ok:false ~prefix:at info;
+      pv_opt_object ~expected:"Session.Revert" ~prefix:at info "revert";
+      pv_location ~required:true ~prefix:at info "location" ]
+
+(* Session.Message.Info union decode for import: a known type tag
+   selects the variant and nested failures report at their path;
+   unknown/missing tag reports the union (par136). *)
+let pv_import_message at item =
+  let id_check =
+    match Json.find "id" item with
+    | None -> pv_missing (at @ [ pv_k "id" ])
+    | Some (Json.String id)
+      when String.length id >= 4 && String.sub id 0 4 = "msg_" -> None
+    | Some (Json.String _) ->
+        pv_expected "a string starting with \"msg_\"" (at @ [ pv_k "id" ])
+    | Some _ -> pv_expected "Session.Message.ID" (at @ [ pv_k "id" ])
+  in
+  let time_check =
+    match Json.find "time" item with
+    | None -> pv_missing (at @ [ pv_k "time" ])
+    | Some (Json.Object _ as time) ->
+        pv_first
+          [ pv_req_number ~prefix:(at @ [ pv_k "time" ]) time "created";
+            (match Json.find "completed" time with
+             | None | Some (Json.Number _) -> None
+             | Some _ ->
+                 pv_expected "number" (at @ [ pv_k "time"; pv_k "completed" ]))
+          ]
+    | Some _ -> pv_expected "object" (at @ [ pv_k "time" ])
+  in
+  let metadata_check =
+    pv_opt_object ~prefix:at item "metadata"
+  in
+  let content_check =
+    match Json.find "content" item with
+    | None -> pv_missing (at @ [ pv_k "content" ])
+    | Some (Json.Array parts) ->
+        List.find_map
+          (fun (index, part) ->
+            let pat = at @ [ pv_k "content"; string_of_int index ] in
+            match part with
+            | Json.Object _ -> (
+                match Json.find "type" part with
+                | Some (Json.String ("text" | "reasoning")) ->
+                    pv_req_string ~prefix:pat part "text"
+                | Some (Json.String "tool") -> None
+                | _ ->
+                    pv_expected
+                      "{ readonly \"type\": \"text\", ... } | { readonly \
+                       \"type\": \"reasoning\", ... } | { readonly \"type\": \
+                       \"tool\", ... }"
+                      pat)
+            | _ ->
+                pv_expected
+                  "{ readonly \"type\": \"text\", ... } | { readonly \
+                   \"type\": \"reasoning\", ... } | { readonly \"type\": \
+                   \"tool\", ... }"
+                  pat)
+          (List.mapi (fun i x -> (i, x)) parts)
+    | Some _ -> pv_expected "array" (at @ [ pv_k "content" ])
+  in
+  match Json.find "type" item with
+  | Some (Json.String type_) -> (
+      let variant =
+        match type_ with
+        | "user" ->
+            Some
+              [ pv_req_string ~prefix:at item "text";
+                (match Json.find "files" item with
+                 | None -> None
+                 | Some (Json.Array files) ->
+                     List.find_map
+                       (fun (index, file) ->
+                         let fat =
+                           at @ [ pv_k "files"; string_of_int index ]
+                         in
+                         match file with
+                         | Json.Object _ ->
+                             pv_first
+                               [ pv_req_string ~expected:"Prompt.Base64"
+                                   ~prefix:fat file "data";
+                                 pv_opt_string ~prefix:fat file "mime";
+                                 pv_opt_string ~prefix:fat file "name" ]
+                         | _ -> pv_expected "object" fat)
+                       (List.mapi (fun i x -> (i, x)) files)
+                 | Some _ -> pv_expected "array" (at @ [ pv_k "files" ]));
+                (match Json.find "agents" item with
+                 | None -> None
+                 | Some (Json.Array agents) ->
+                     List.find_map
+                       (fun (index, agent) ->
+                         let aat =
+                           at @ [ pv_k "agents"; string_of_int index ]
+                         in
+                         match agent with
+                         | Json.Object _ ->
+                             pv_req_string ~prefix:aat agent "name"
+                         | _ -> pv_expected "object" aat)
+                       (List.mapi (fun i x -> (i, x)) agents)
+                 | Some _ -> pv_expected "array" (at @ [ pv_k "agents" ]));
+                (match Json.find "skills" item with
+                 | None -> None
+                 | Some (Json.Array skills) ->
+                     List.find_map
+                       (fun (index, skill) ->
+                         let sat =
+                           at @ [ pv_k "skills"; string_of_int index ]
+                         in
+                         match skill with
+                         | Json.Object _ ->
+                             pv_req_string ~expected:"Skill.ID" ~prefix:sat
+                               skill "id"
+                         | _ -> pv_expected "object" sat)
+                       (List.mapi (fun i x -> (i, x)) skills)
+                 | Some _ -> pv_expected "array" (at @ [ pv_k "skills" ])) ]
+        | "assistant" ->
+            Some
+              [ pv_req_string ~expected:"Agent.ID" ~prefix:at item "agent";
+                pv_model ~required:true ~prefix:at item "model";
+                content_check;
+                (match Json.find "cost" item with
+                 | None | Some (Json.Number _) -> None
+                 | Some _ -> pv_expected "Money.USD" (at @ [ pv_k "cost" ]));
+                pv_tokens ~prefix:at item "tokens";
+                pv_opt_enum
+                  ~expected:
+                    "\"stop\" | \"length\" | \"tool-calls\" | \
+                     \"content-filter\" | \"error\" | \"unknown\""
+                  ~prefix:at
+                  [ "stop"; "length"; "tool-calls"; "content-filter";
+                    "error"; "unknown" ]
+                  item "finish";
+                (match Json.find "error" item with
+                 | None -> None
+                 | Some (Json.Object _ as error) -> (
+                     match Json.find "type" error with
+                     | None -> pv_missing (at @ [ pv_k "error"; pv_k "type" ])
+                     | Some (Json.String _) -> None
+                     | Some _ ->
+                         pv_expected "string" (at @ [ pv_k "error"; pv_k "type" ]))
+                 | Some _ -> pv_expected "object" (at @ [ pv_k "error" ])) ]
+        | "synthetic" | "system" ->
+            Some [ pv_req_string ~prefix:at item "text" ]
+        | "shell" ->
+            Some
+              [ pv_req_string ~prefix:at item "shellID";
+                pv_req_string ~prefix:at item "command";
+                (match Json.find "status" item with
+                 | None -> pv_missing (at @ [ pv_k "status" ])
+                 | Some
+                     (Json.String
+                        ("running" | "exited" | "timeout" | "killed")) ->
+                     None
+                 | Some _ ->
+                     pv_expected
+                       "\"running\" | \"exited\" | \"timeout\" | \"killed\""
+                       (at @ [ pv_k "status" ])) ]
+        | "compaction" ->
+            Some
+              [ (match Json.find "status" item with
+                 | None ->
+                     Some
+                       (payload_error
+                          (Printf.sprintf
+                             "Missing key\n  at %s\nMissing key\n  at \
+                              %s\nMissing key\n  at %s"
+                             (pv_segs (at @ [ pv_k "status" ]))
+                             (pv_segs (at @ [ pv_k "status" ]))
+                             (pv_segs (at @ [ pv_k "status" ]))))
+                 | Some (Json.String ("running" | "completed" | "failed")) ->
+                     None
+                 | Some _ ->
+                     pv_expected "\"running\" | \"completed\" | \"failed\""
+                       (at @ [ pv_k "status" ]));
+                pv_req_string ~prefix:at item "reason" ]
+        | "idle" ->
+            Some
+              [ (match Json.find "outcome" item with
+                 | None -> pv_missing (at @ [ pv_k "outcome" ])
+                 | Some (Json.String ("succeeded" | "failed" | "interrupted")) ->
+                     None
+                 | Some _ ->
+                     pv_expected
+                       "\"succeeded\" | \"failed\" | \"interrupted\""
+                       (at @ [ pv_k "outcome" ])) ]
+        | "location-switched" ->
+            Some [ pv_location ~required:true ~prefix:at item "location" ]
+        | "skill" ->
+            Some
+              [ pv_req_string ~prefix:at item "skill";
+                pv_req_string ~prefix:at item "name";
+                pv_req_string ~prefix:at item "text" ]
+        | "agent-switched" ->
+            Some [ pv_req_string ~expected:"Agent.ID" ~prefix:at item "agent" ]
+        | "model-switched" ->
+            Some [ pv_model ~required:true ~prefix:at item "model" ]
+        | _ -> None
+      in
+      match variant with
+      | None -> pv_expected "Session.Message.Info" at
+      | Some checks -> pv_first ([ id_check; time_check; metadata_check ] @ checks))
+  | _ -> pv_expected "Session.Message.Info" at
 
 (* Payload decode table for the operations this module owns, in
    schema field order. [None] = operation has no payload schema
@@ -5905,20 +6220,7 @@ let pv_validate operation (request : Http_server.request) =
       with_payload (fun p ->
           [ (match Json.find "info" p with
              | None -> pv_missing [ pv_k "info" ]
-             | Some (Json.Object _ as info) ->
-                 pv_first
-                   [ (match Json.find "id" info with
-                      | None -> pv_missing [ pv_k "info"; pv_k "id" ]
-                      | Some (Json.String id)
-                        when String.length id >= 3
-                             && String.sub id 0 3 = "ses" ->
-                          None
-                      | Some (Json.String _) ->
-                          pv_expected "a string starting with \"ses\""
-                            [ pv_k "info"; pv_k "id" ]
-                      | Some _ ->
-                          pv_expected "Session.ID" [ pv_k "info"; pv_k "id" ]);
-                     pv_req_string ~prefix:[ pv_k "info" ] info "projectID" ]
+             | Some (Json.Object _ as info) -> pv_import_info info
              | Some _ -> pv_expected "Session.Info" [ pv_k "info" ]);
             (match Json.find "messages" p with
              | Some (Json.Array items) ->
@@ -5926,26 +6228,7 @@ let pv_validate operation (request : Http_server.request) =
                    (fun (index, item) ->
                      let at = [ pv_k "messages"; string_of_int index ] in
                      match item with
-                     | Json.Object _ -> (
-                         (* Message union decode: no type tag reports
-                            the union; a tagged message reports its
-                            id field (dual-serve v2.5.1, par118). *)
-                         match Json.find "type" item with
-                         | Some (Json.String _) -> (
-                             match Json.find "id" item with
-                             | None -> pv_missing (at @ [ pv_k "id" ])
-                             | Some (Json.String id)
-                               when String.length id >= 4
-                                    && String.sub id 0 4 = "msg_" ->
-                                 None
-                             | Some (Json.String _) ->
-                                 pv_expected
-                                   "a string starting with \"msg_\""
-                                   (at @ [ pv_k "id" ])
-                             | Some _ ->
-                                 pv_expected "Session.Message.ID"
-                                   (at @ [ pv_k "id" ]))
-                         | _ -> pv_expected "Session.Message.Info" at)
+                     | Json.Object _ -> pv_import_message at item
                      | _ -> pv_expected "Session.Message.Info" at)
                    (List.mapi (fun i x -> (i, x)) items)
              | _ -> pv_array ~required:true p "messages");

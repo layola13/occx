@@ -2794,7 +2794,7 @@ let fork_session server params =
               ignore
                 (Session.add_message forked
                    (Session_deep.copy_message
-                      (Printf.sprintf "%s_%d" event_id seq)
+                      (Printf.sprintf "%s_%d" event_id (seq + 1))
                       message)))
             history;
           (match List.rev history with

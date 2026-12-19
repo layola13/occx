@@ -750,16 +750,20 @@ let fork state store ~session_id ~before ~default_location =
              parent row is not persisted (in-memory sessions). *)
           List.iteri
             (fun index message ->
+              (* Original seq is 1-based; our stored seq is
+                 0-based, so the forkedID suffix is seq+1
+                 (dual-serve v2.5.1, par136). *)
               let seq =
-                match !(state.db) with
-                | Some db -> (
-                    match
-                      Sqlite_store.message_seq db session_id
-                        (Message.id message)
-                    with
-                    | Some seq -> seq
-                    | None -> index)
-                | None -> index
+                (match !(state.db) with
+                 | Some db -> (
+                     match
+                       Sqlite_store.message_seq db session_id
+                         (Message.id message)
+                     with
+                     | Some seq -> seq
+                     | None -> index)
+                 | None -> index)
+                + 1
               in
               ignore
                 (Session.add_message forked
