@@ -11650,29 +11650,21 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       let goal_click =
         plain_click && state.dialog = None && state.panel = None
         && state.connect_view = None && state.goal_view <> None
+        (* the label lives in the prompt footer (bottom rows);
+           a transcript row quoting it must not open the dialog *)
+        && y >= h - 3
         &&
         let label =
           Tui_screens.goal_footer_label
             (Option.get state.goal_view).goal_status
         in
-        let lines = render_lines ~color:false ~width:w ~height:h state in
-        match List.nth_opt lines y with
-        | None -> false
-        | Some line ->
-            let rec find j =
-              j + String.length label <= String.length line
-              && (String.sub line j (String.length label) = label
-                  || find (j + 1))
-            in
-            let rec start j =
-              if j + String.length label > String.length line then -1
-              else if String.sub line j (String.length label) = label
-              then j
-              else start (j + 1)
-            in
-            find 0
-            && x >= start 0
-            && x < start 0 + Tui.text_width label + 2
+        (* cell columns, not byte offsets: a multibyte prefix
+           (live-counts "↓ 1 shell · ", tabs rail) shifted the
+           old byte-index window right of the visible label and
+           clicks on ◎/goal missed *)
+        label_at
+          (render_lines ~color:false ~width:w ~height:h state)
+          label ~x ~y
       in
       if goal_click then (open_goal state state.goal_view, Continue)
       else if state.tab_menu <> None then

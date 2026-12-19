@@ -106,7 +106,7 @@ let () =
    | _ -> assert false);
   (* /goal command *)
   let cmd text goal =
-    Goal.command ~goal ~text ~id:"new-id" ~boot:"boot1" ~now:2000.
+    Goal.command ~goal ~text ~id:"new-id" ~boot:"boot1" ~now:2000. ()
   in
   assert (cmd "" None = Goal.Command_error Goal.usage);
   (match cmd "" (Some (goal ())) with

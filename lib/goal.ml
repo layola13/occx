@@ -467,9 +467,24 @@ type command_action =
   | Resume of state (* write + synthetic continuation *)
   | Create of state (* write + kickoff; title/kickoff shaping below *)
 
-let command ~goal ~text ~id ~boot ~now =
+let command ~goal ~text ~id ~boot ~now ?(attached = false) () =
   let text = unquote (trim text) in
   let control = String.lowercase_ascii text in
+  let resumed (goal : state) =
+    {
+      id = goal.id;
+      objective = goal.objective;
+      status = Active;
+      reason = None;
+      (* The resume continuation is the first round of the new
+         budget. *)
+      rounds = 1;
+      max_rounds = goal.max_rounds;
+      stalls = None;
+      boot;
+      updated_at = now;
+    }
+  in
   if text = "" then
     Command_error
       (match goal with
@@ -489,21 +504,7 @@ let command ~goal ~text ~id ~boot ~now =
     | _ -> Command_error "No active goal to pause."
   else if control = "resume" then
     match goal with
-    | Some ({ status = Paused; _ } as goal) ->
-        Resume
-          {
-            id = goal.id;
-            objective = goal.objective;
-            status = Active;
-            reason = None;
-            (* The resume continuation is the first round of the new
-               budget. *)
-            rounds = 1;
-            max_rounds = goal.max_rounds;
-            stalls = None;
-            boot;
-            updated_at = now;
-          }
+    | Some ({ status = Paused; _ } as goal) -> Resume (resumed goal)
     | _ -> Command_error "No paused goal to resume."
   else if control = "clear" then
     match goal with
@@ -514,6 +515,23 @@ let command ~goal ~text ~id ~boot ~now =
       (Printf.sprintf
          "A goal objective is limited to %d characters (got %d)."
          max_objective (utf16_length text))
+  else if
+    (* Re-typing the current objective must not stack a second
+       kickoff notice row: an active goal already has its notice,
+       a paused one resumes through the description-less
+       continuation (no notice). A changed objective, a met
+       goal, or attachments fall through to Create and get a
+       fresh notice. *)
+    (not attached)
+    &&
+    match goal with
+    | Some goal -> goal.objective = text && goal.status <> Complete
+    | None -> false
+  then
+    match goal with
+    | Some ({ status = Paused; _ } as goal) -> Resume (resumed goal)
+    | Some goal -> Write (Some goal)
+    | None -> assert false
   else
     Create
       {

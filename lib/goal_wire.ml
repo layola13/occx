@@ -368,9 +368,12 @@ let is_root_fallback = Session.is_exact_root_fallback
    only, no turn (goal.ts: those branches return after write). *)
 let execute_outcome t ~session_id (input : prompt_input) =
   let goal = read t session_id in
+  let attached =
+    input.files <> [] || input.agents <> [] || input.skills <> []
+  in
   match
     Goal.command ~goal ~text:input.text ~id:(t.ops.new_id ())
-      ~boot:t.ops.boot ~now:(t.ops.now_ms ())
+      ~boot:t.ops.boot ~now:(t.ops.now_ms ()) ~attached ()
   with
   | Goal.Command_error message -> Error message
   | Goal.Write next ->
@@ -392,9 +395,6 @@ let execute_outcome t ~session_id (input : prompt_input) =
              ~title:(Goal.kickoff_title created.objective)
        | _ -> ());
       let kickoff = Goal.kickoff created.objective in
-      let attached =
-        input.files <> [] || input.agents <> [] || input.skills <> []
-      in
       if attached then
         t.ops.prompt ~session_id ~input ~text:kickoff
           ~metadata:(metadata created.id)
