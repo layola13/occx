@@ -559,10 +559,10 @@ let resolve_sources ~config_directories ~configured ~home ~location =
             join home (String.sub item 2 (String.length item - 2))
           else item
         in
-        add
-          (Directory_source
-             (if String.length expanded > 0 && expanded.[0] = '/' then expanded
-              else join location expanded)))
+        (* path.resolve: "." / ".." / duplicate separators in a
+           configured skills path collapse before scanning, so
+           skill paths never carry them (par152 dual-serve). *)
+        add (Directory_source (Global_paths.resolve_path location expanded)))
     configured;
   !result
 

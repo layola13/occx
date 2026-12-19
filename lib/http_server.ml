@@ -1785,6 +1785,7 @@ let compress_response request response =
   in
   if
     response.status = 204 || response.status = 304
+    || List.mem_assoc "x-no-compress" response.headers
     || String.length response.body < 1024
     || List.mem_assoc "content-encoding" response.headers
     || no_transform
@@ -1884,8 +1885,12 @@ let handle ?password ~(handler : handler) request =
     in
     let vary =
       if List.mem_assoc "vary" response.headers then []
-      else if response.status = 404 && response.body = "" then
-        (* Unknown routes / missing static assets bypass the
+      else if
+        (response.status = 404 && response.body = "")
+        || List.mem_assoc "x-no-compress" response.headers
+      then
+        (* Unknown routes / missing static assets and raw
+           Uint8Array successes (skill.file) bypass the
            compression middleware in the original: Origin only. *)
         [ ("vary", "Origin") ]
       else [ ("vary", "Origin, Accept-Encoding") ]
@@ -1967,7 +1972,7 @@ let render_response ?(keep_alive = false) response =
     (fun (name, value) ->
       if
         name <> "x-http-version" && name <> "x-original-method"
-        && name <> "x-no-content-length"
+        && name <> "x-no-content-length" && name <> "x-no-compress"
       then
         Printf.bprintf buf "%s: %s\r\n" name value)
     response.headers;

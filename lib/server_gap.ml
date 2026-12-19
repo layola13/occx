@@ -4861,7 +4861,14 @@ let skill_file state request params =
                   {
                     Http_server.status = 200;
                     headers =
-                      [ ("content-type", "application/octet-stream") ];
+                      [
+                        ("content-type", "application/octet-stream");
+                        (* The Uint8Array success bypasses the
+                           compression middleware in the original:
+                           vary Origin only, never gzip (par152
+                           dual-serve). *)
+                        ("x-no-compress", "");
+                      ];
                     body;
                   }
               | None -> file_not_found relative
