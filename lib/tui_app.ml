@@ -183,6 +183,7 @@ type state = {
   toast_queue : Tui_screens.toast_queue;
   screen_scroll : int;
   transcript_offset : int option;
+  latest_hovered : bool; (* session-jump-to-latest hover *)
   (* routes/session scrollbox: None = sticky bottom, Some n =
      n lines from the transcript top (independent scroll state) *)
   update_active : int;
@@ -1410,6 +1411,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       toast_queue = Tui_screens.toast_empty;
       screen_scroll = 0;
       transcript_offset = None;
+      latest_hovered = false;
       update_active = 0;
       image_index = 0;
       image_failed = false;
@@ -3220,7 +3222,8 @@ let transcript_bottom_height ~width ~height state =
   in
   (* prompt box (text + padding/metadata/border 4) + footer row
      + trailing pad row, matching content_lines_inner bottom *)
-  composer + prompt_text + 4 + 1 + 1
+  (* + jump-to-latest row (height 1, always reserved) *)
+  composer + prompt_text + 4 + 1 + 1 + 1
 
 (* Session column inner width: content_lines pads 2 each side
    (1 under width 44); transcript wraps at the inner width. *)
@@ -3259,6 +3262,8 @@ let set_transcript_offset state offset =
     state with
     transcript_offset =
       (if offset >= max_offset then None else Some offset);
+    latest_hovered =
+      (if offset >= max_offset then false else state.latest_hovered);
   }
 
 let move_transcript state delta =
@@ -3267,7 +3272,19 @@ let move_transcript state delta =
 
 let transcript_first state = set_transcript_offset state 0
 
-let transcript_last state = { state with transcript_offset = None }
+let jump_latest_label = "Jump to latest \u{2193}"
+
+let transcript_last state =
+  { state with transcript_offset = None; latest_hovered = false }
+
+(* routes/session awayFromBottom: scrolled above the sticky
+   bottom (offset below max); at the bottom re-sticks to None *)
+let away_from_bottom state =
+  match state.transcript_offset with
+  | None -> false
+  | Some _ ->
+      let _, _, max_offset, offset = transcript_metrics state in
+      offset < max_offset
 
 (* jumpToMessage (routes/session): scroll the transcript so the
    message's first row is at the viewport top. Timeline/Fork
@@ -10083,7 +10100,25 @@ let content_lines_inner ?color ~width ~height state =
           @ dock @ composer @ prompt @ prompt_footer
           @ [ Tui.pad width "" ]
       in
-      let body_height = max 0 (height - List.length bottom) in
+      (* routes/session: height-1 row under the scrollbox,
+         right-aligned; "Jump to latest \u{2193}" only while
+         away from the bottom, blank (reserved) otherwise *)
+      let jump_row =
+        if away_from_bottom state then
+          let theme = (tui state).Tui.theme in
+          let fg =
+            if state.latest_hovered then
+              theme.text_action_secondary.hovered
+            else theme.text_action_secondary.base
+          in
+          let label = jump_latest_label in
+          let label_w = Tui.text_width label in
+          Tui.pad width
+            (String.make (max 0 (width - label_w)) ' '
+            ^ styled ?color state ~fg label)
+        else Tui.pad width ""
+      in
+      let body_height = max 0 (height - List.length bottom - 1) in
       let body =
         Tui_live.transcript_body_window ?color
           ?copied_id:(Option.map fst state.copy_icon_copied)
@@ -10097,9 +10132,9 @@ let content_lines_inner ?color ~width ~height state =
       in
       overlay_autocomplete
         ~prompt_start:
-          (body_height + List.length composer_top
+          (body_height + 1 + List.length composer_top
          + List.length composer)
-        autocomplete (body @ bottom)
+        autocomplete (body @ [ jump_row ] @ bottom)
 
 
 (* routes/session/index.tsx: session column paddingLeft/Right
@@ -11094,6 +11129,20 @@ let label_at lines label ~x ~y =
       search 0
 
 
+(* session-jump-to-latest hit: the button row is the last line
+   whose trimmed content is exactly the label (right-aligned
+   under the transcript); a transcript row quoting the label
+   sits above it and must not trigger *)
+let jump_latest_at lines ~x ~y =
+  let row =
+    List.fold_left
+      (fun acc (i, line) ->
+        if String.trim line = jump_latest_label then Some i else acc)
+      None
+      (List.mapi (fun i line -> (i, line)) lines)
+  in
+  row = Some y && label_at lines jump_latest_label ~x ~y
+
 (* Copy glyph click (user request): the glyph sits at the end
    of an assistant footer row. A plain click on its cell copies
    that message's text (same text shape as messages.copy) and
@@ -11316,6 +11365,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
            flashed in its place *)
         && next.toast_queue == state.toast_queue
         && next.update_hovered = state.update_hovered
+        && next.latest_hovered = state.latest_hovered
         && next.go_selected = state.go_selected
         && next.workspace_changes_active
            = state.workspace_changes_active
@@ -11647,6 +11697,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               steer
         else None
       in
+      let jump_hit =
+        state.dialog = None && state.panel = None
+        && state.connect_view = None && not (is_home state)
+        && away_from_bottom state && y > h / 2
+        && jump_latest_at
+             (render_lines ~color:false ~width:w ~height:h state)
+             ~x ~y
+      in
+      let state =
+        if kind = `Drag && state.mouse_press = None then
+          { state with latest_hovered = jump_hit }
+        else state
+      in
       let goal_click =
         plain_click && state.dialog = None && state.panel = None
         && state.connect_view = None && state.goal_view <> None
@@ -11666,7 +11729,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           (render_lines ~color:false ~width:w ~height:h state)
           label ~x ~y
       in
-      if goal_click then (open_goal state state.goal_view, Continue)
+      if plain_click && jump_hit then
+        (* session-jump-to-latest onMouseUp=toBottom *)
+        (transcript_last state, Continue)
+      else if goal_click then (open_goal state state.goal_view, Continue)
       else if state.tab_menu <> None then
         (* TabContextMenu portal: backdrop mouseDown closes,
            hover highlights actionable rows, mouseUp runs *)
