@@ -1624,7 +1624,39 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
         with
         | Some (route, params) -> (
             let params =
-              List.map (fun (k, v) -> (k, percent_decode v)) params
+              (* Path params decode as decodeURIComponent: %XX
+                 only, '+' stays literal (query decoding turns
+                 '+' into a space; the router does not). *)
+              List.map
+                (fun (k, v) ->
+                  ( k,
+                    let buf = Buffer.create (String.length v) in
+                    let hex c =
+                      match c with
+                      | '0' .. '9' -> Char.code c - Char.code '0'
+                      | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+                      | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+                      | _ -> -1
+                    in
+                    let rec go i =
+                      if i < String.length v then
+                        if
+                          v.[i] = '%' && i + 2 < String.length v
+                          && hex v.[i + 1] >= 0 && hex v.[i + 2] >= 0
+                        then begin
+                          Buffer.add_char buf
+                            (Char.chr
+                               ((hex v.[i + 1] * 16) + hex v.[i + 2]));
+                          go (i + 3)
+                        end
+                        else begin
+                          Buffer.add_char buf v.[i];
+                          go (i + 1)
+                        end
+                    in
+                    go 0;
+                    Buffer.contents buf ))
+                params
             in
             match unsupported_content_type request route with
             | Some response -> response
