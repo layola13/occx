@@ -2032,6 +2032,7 @@ let handler ctx producer (request : Http_server.request)
 
 type connection = {
   fd : Unix.file_descr;
+  chunked : bool;
   sub : Server_sse.subscription;
   mutable out : string;
   mutable out_offset : int;
@@ -2064,7 +2065,7 @@ let pump conn =
   let rec go () =
     match Server_sse.poll conn.sub with
     | Some (Ok text) ->
-        queue_out conn (Server_sse.chunk_frame text);
+        queue_out conn (Server_sse.frame_for conn.chunked text);
         go ()
     | Some (Error _) -> conn.done_ <- true
     | None -> ()
@@ -2094,6 +2095,7 @@ let client_gone_fd fd =
    single-threaded and rows are read by seq). *)
 type log_connection = {
   fd : Unix.file_descr;
+  chunked : bool;
   session_id : string;
   mutable cursor : int;
   mutable out : string;
@@ -2138,7 +2140,7 @@ let log_poll conn =
              List.iter
                (fun event ->
                  log_queue conn
-                   (Server_sse.chunk_frame
+                   (Server_sse.frame_for conn.chunked
                       (Server_handlers.session_log_frame conn.session_id
                          event));
                  conn.cursor <- event.Sqlite_store.seq)
@@ -2296,6 +2298,7 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                          let conn =
                            {
                              fd = client;
+                             chunked = Server_sse.chunked_of_request request;
                              session_id;
                              cursor =
                                (match watermark with
@@ -2312,17 +2315,19 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                             ^ "cache-control: no-cache, no-transform\r\n"
                             ^ "date: " ^ Http_server.http_date_now ()
                             ^ "\r\n"
-                            ^ "connection: keep-alive\r\n"
-                            ^ "transfer-encoding: chunked\r\n\r\n");
+                            ^ (if conn.chunked then
+                                 "connection: keep-alive\r\n"
+                                 ^ "transfer-encoding: chunked\r\n\r\n"
+                               else "connection: close\r\n\r\n"));
                          List.iter
                            (fun event ->
                              log_queue conn
-                               (Server_sse.chunk_frame
+                               (Server_sse.frame_for conn.chunked
                                   (Server_handlers.session_log_frame
                                      session_id event)))
                            events;
                          log_queue conn
-                           (Server_sse.chunk_frame
+                           (Server_sse.frame_for conn.chunked
                               (Server_handlers.session_log_synced_frame
                                  session_id watermark));
                          log_flush conn;
@@ -2356,6 +2361,7 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                        let conn =
                          {
                            fd = client;
+                           chunked = Server_sse.chunked_of_request request;
                            sub;
                            out = "";
                            out_offset = 0;
@@ -2367,10 +2373,10 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                        queue_out conn
                          (Server_sse.response_head_for request);
                        queue_out conn
-                         (Server_sse.chunk_frame
+                         (Server_sse.frame_for conn.chunked
                             (Server_sse.connected_frame sub));
                        queue_out conn
-                         (Server_sse.chunk_frame
+                         (Server_sse.frame_for conn.chunked
                             Server_sse.heartbeat_frame);
                        with_list (fun () ->
                            connections := conn :: !connections)
@@ -2458,7 +2464,7 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
     List.iter
       (fun conn ->
         if now >= conn.next_heartbeat && not conn.done_ then begin
-          queue_out conn (Server_sse.chunk_frame Server_sse.heartbeat_frame);
+          queue_out conn (Server_sse.frame_for conn.chunked Server_sse.heartbeat_frame);
           conn.next_heartbeat <- now +. heartbeat
         end;
         pump conn;

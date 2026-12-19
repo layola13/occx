@@ -320,7 +320,14 @@ let connected_frame sub =
        ~data:(Json.Object [ ("stream", Json.String sub.id) ])
        ())
 
+(* Node cannot chunk an HTTP/1.0 response: the stream is
+   close-delimited with raw frames and Connection: close, even
+   when the client asked for keep-alive (par168). *)
+let chunked_of_request request =
+  Http_server.header request "x-http-version" <> Some "HTTP/1.0"
+
 let response_head_for request =
+  let chunked = chunked_of_request request in
   "HTTP/1.1 200 OK\r\n"
   ^ String.concat ""
       (List.map
@@ -329,12 +336,15 @@ let response_head_for request =
          @ [ ("vary", "Origin") ]
          @ Http_server.cors_headers request))
   ^ "date: " ^ Http_server.http_date_now () ^ "\r\n"
-  ^ "connection: keep-alive\r\n"
-  ^ "transfer-encoding: chunked\r\n\r\n"
+  ^ (if chunked then
+       "connection: keep-alive\r\n" ^ "transfer-encoding: chunked\r\n\r\n"
+     else "connection: close\r\n\r\n")
 
 (* Node streams chunked: each SSE frame is one chunk. *)
 let chunk_frame text =
   Printf.sprintf "%x\r\n%s\r\n" (String.length text) text
+
+let frame_for chunked text = if chunked then chunk_frame text else text
 
 let response_head =
   response_head_for
@@ -348,6 +358,7 @@ let response_head =
 
 type connection = {
   fd : Unix.file_descr;
+  chunked : bool;
   sub : subscription;
   mutable out : string;
   mutable out_offset : int;
@@ -384,7 +395,7 @@ let pump conn =
   let rec go () =
     match poll conn.sub with
     | Some (Ok text) ->
-        queue_out conn (chunk_frame text);
+        queue_out conn (frame_for conn.chunked text);
         go ()
     | Some (Error _) -> conn.done_ <- true
     | None -> ()
@@ -416,6 +427,7 @@ let serve_connection ?(heartbeat = heartbeat_interval) ?should_stop bus fd
       let conn =
         {
           fd;
+          chunked = chunked_of_request request;
           sub;
           out = "";
           out_offset = 0;
@@ -424,8 +436,8 @@ let serve_connection ?(heartbeat = heartbeat_interval) ?should_stop bus fd
         }
       in
       queue_out conn (response_head_for request);
-      queue_out conn (chunk_frame (connected_frame sub));
-      queue_out conn (chunk_frame heartbeat_frame);
+      queue_out conn (frame_for conn.chunked (connected_frame sub));
+      queue_out conn (frame_for conn.chunked heartbeat_frame);
       let stopped () =
         match should_stop with Some f -> f () | None -> false
       in
@@ -437,7 +449,7 @@ let serve_connection ?(heartbeat = heartbeat_interval) ?should_stop bus fd
         else begin
           let now = Unix.gettimeofday () in
           if now >= conn.next_heartbeat then begin
-            queue_out conn (chunk_frame heartbeat_frame);
+            queue_out conn (frame_for conn.chunked heartbeat_frame);
             conn.next_heartbeat <- now +. heartbeat;
             flush conn
           end;
@@ -527,6 +539,7 @@ let serve_fd ?password ?(heartbeat = heartbeat_interval) ?should_stop ~bus
                   let conn =
                     {
                       fd = client;
+                      chunked = chunked_of_request request;
                       sub;
                       out = "";
                       out_offset = 0;
@@ -535,8 +548,8 @@ let serve_fd ?password ?(heartbeat = heartbeat_interval) ?should_stop ~bus
                     }
                   in
                   queue_out conn (response_head_for request);
-                  queue_out conn (chunk_frame (connected_frame sub));
-                  queue_out conn (chunk_frame heartbeat_frame);
+                  queue_out conn (frame_for conn.chunked (connected_frame sub));
+                  queue_out conn (frame_for conn.chunked heartbeat_frame);
                   connections := conn :: !connections
             else begin
               ignore
@@ -555,7 +568,7 @@ let serve_fd ?password ?(heartbeat = heartbeat_interval) ?should_stop ~bus
     List.iter
       (fun conn ->
         if now >= conn.next_heartbeat && not conn.done_ then begin
-          queue_out conn (chunk_frame heartbeat_frame);
+          queue_out conn (frame_for conn.chunked heartbeat_frame);
           conn.next_heartbeat <- now +. heartbeat
         end;
         pump conn;

@@ -1390,7 +1390,9 @@ let cors_origin_allowed origin =
 
 let cors_headers request =
   match header request "origin" with
-  | Some origin when cors_origin_allowed origin ->
+  (* An empty Origin header echoes back empty (dual-serve
+     v2.5.1, par168); a missing one gets no header. *)
+  | Some origin when origin = "" || cors_origin_allowed origin ->
       [ ("access-control-allow-origin", origin) ]
   | _ -> []
 
@@ -1860,20 +1862,69 @@ let gzip_body body =
          | _ -> None)
       with _ -> None)
 
-let accepts_gzip request =
+let accepts_encoding request name =
+  (* Strict qvalue: only "name" or "name;q=<qvalue>" with qvalue
+     0[.ddd] / 1[.000] and q > 0 counts; anything else (unknown
+     parameters, q=abc, q=2, extra parameters) is not accepted
+     (dual-serve v2.5.1, par168). *)
+  let valid_qvalue q =
+    let digits str =
+      str <> ""
+      && String.length str <= 3
+      && String.for_all (fun c -> c >= '0' && c <= '9') str
+    in
+    match String.split_on_char '.' q with
+    | [ "0" ] -> Some false
+    | [ "1" ] -> Some true
+    | [ "0"; frac ] when digits frac ->
+        Some (String.exists (fun c -> c <> '0') frac)
+    | [ "1"; frac ] when digits frac && String.for_all (fun c -> c = '0') frac ->
+        Some true
+    | _ -> None
+  in
   match header request "accept-encoding" with
   | None -> false
   | Some value ->
       String.split_on_char ',' value
       |> List.exists (fun part ->
-             let part = trim (String.lowercase_ascii part) in
-             part = "gzip"
-             || (String.length part > 5
-                 && String.sub part 0 5 = "gzip;"
-                 && not
-                      (let q = trim (String.sub part 5 (String.length part - 5)) in
-                       q = "q=0" || q = "q=0.0" || q = "q=0.00"
-                       || q = "q=0.000")))
+             match
+               String.split_on_char ';' (String.lowercase_ascii part)
+               |> List.map trim
+             with
+             | [ token ] -> token = name
+             | [ token; param ] when token = name ->
+                 String.length param > 2
+                 && String.sub param 0 2 = "q="
+                 && valid_qvalue
+                      (String.sub param 2 (String.length param - 2))
+                    = Some true
+             | _ -> false)
+
+let accepts_gzip request = accepts_encoding request "gzip"
+
+(* zlib-wrapped deflate from the gzip stream: strip the 10-byte
+   gzip header (no name/extra from gzip -cn) and 8-byte trailer,
+   prepend the zlib header, append Adler-32 of the body. The
+   original prefers br, then gzip, then deflate (par168); with no
+   brotli compressor here deflate covers the gzip-refused case. *)
+let deflate_body body =
+  match gzip_body body with
+  | Some gz when String.length gz > 18 ->
+      let a = ref 1 and b = ref 0 in
+      String.iter
+        (fun c ->
+          a := (!a + Char.code c) mod 65521;
+          b := (!b + !a) mod 65521)
+        body;
+      let adler = (!b lsl 16) lor !a in
+      let raw =
+        String.sub gz 10 (String.length gz - 18)
+      in
+      Some
+        ("\x78\x9c" ^ raw
+        ^ String.init 4 (fun i ->
+              Char.chr ((adler lsr (24 - (8 * i))) land 0xff)))
+  | _ -> None
 
 let compress_response request response =
   let cache_control =
@@ -1894,16 +1945,20 @@ let compress_response request response =
     || String.length response.body < 1024
     || List.mem_assoc "content-encoding" response.headers
     || no_transform
-    || not (accepts_gzip request)
+    || not (accepts_gzip request || accepts_encoding request "deflate")
   then response
   else
-    match gzip_body response.body with
+    let encoding, compressed =
+      if accepts_gzip request then ("gzip", gzip_body response.body)
+      else ("deflate", deflate_body response.body)
+    in
+    match compressed with
     | None -> response
     | Some compressed ->
         {
           response with
           headers =
-            ("content-encoding", "gzip")
+            ("content-encoding", encoding)
             :: List.filter
                  (fun (name, _) -> name <> "content-length")
                  response.headers;
