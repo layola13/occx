@@ -139,6 +139,7 @@ let oauth_capable = function
   | Mcp.Local _ -> false
 
 let server_integration_id ?(identities = []) name = function
+  | Mcp.Remote remote when Mcp_remote.parse_url remote.url = None -> None
   | Mcp.Remote remote -> (
       match remote.identity with
       | Some identity -> (
@@ -192,7 +193,7 @@ type connection =
 
 type server_state = {
   name : string;
-  config : Mcp.server_config;
+  mutable config : Mcp.server_config;
   integration_id : string option;
   mutable status : Mcp.status;
   mutable title : string option;
@@ -1718,10 +1719,19 @@ let await_startup registry =
       | _ -> ())
     registry.servers
 
+(* handlers/mcp.ts connect: an explicit connect enables even a
+   config-disabled server (verified vs v2.5.1: connect on an
+   enabled:false server brings it to connected). *)
 let connect_one registry name =
   match find registry name with
   | None -> Error (Mcp_remote.auth_not_found name)
-  | Some server -> connect registry server
+  | Some server ->
+      server.config <-
+        (match server.config with
+         | Mcp.Local local -> Mcp.Local { local with disabled = Some false }
+         | Mcp.Remote remote ->
+             Mcp.Remote { remote with disabled = Some false });
+      connect registry server
 
 (* handlers/mcp.ts add: register (replacing any same-name server)
    and connect; remove drops it; disconnect keeps the row as

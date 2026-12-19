@@ -11703,6 +11703,37 @@ let pv_kind_error kind message =
        [ ("_tag", Json.String "InvalidRequestError");
          ("message", Json.String message); ("kind", Json.String kind) ])
 
+(* Record<string,string> field (mcp environment/headers): object
+   whose values are all strings. *)
+let pv_string_record config name =
+  match Json.find name config with
+  | None -> None
+  | Some (Json.Object fields) ->
+      List.find_map
+        (fun (key, value) ->
+          match value with
+          | Json.String _ -> None
+          | _ ->
+              pv_expected "string" [ pv_k "config"; pv_k name; pv_k key ])
+        fields
+  | Some _ -> pv_expected "object" [ pv_k "config"; pv_k name ]
+
+(* mcp timeout: object with numeric startup/catalog/execution. *)
+let pv_mcp_timeout config =
+  match Json.find "timeout" config with
+  | None -> None
+  | Some (Json.Object _ as timeout) ->
+      pv_first
+        (List.map
+           (fun field ->
+             match Json.find field timeout with
+             | None | Some (Json.Number _) -> None
+             | Some _ ->
+                 pv_expected "number"
+                   [ pv_k "config"; pv_k "timeout"; pv_k field ])
+           [ "startup"; "catalog"; "execution" ])
+  | Some _ -> pv_expected "object" [ pv_k "config"; pv_k "timeout" ]
+
 let pv_mcp_config payload =
   let union =
     "{ readonly \"type\": \"local\", ... } | { readonly \"type\": \
@@ -11716,13 +11747,19 @@ let pv_mcp_config payload =
           pv_first
             [ pv_array ~required:true ~elem_string:true
                 ~prefix:[ pv_k "config" ] config "command";
-              pv_opt_string ~prefix:[ pv_k "config" ] config "cwd" ]
+              pv_opt_string ~prefix:[ pv_k "config" ] config "cwd";
+              pv_string_record config "environment";
+              pv_mcp_timeout config ]
       | Some (Json.String "remote") ->
           pv_first
             [ pv_req_string ~prefix:[ pv_k "config" ] config "url";
-              pv_opt_object ~prefix:[ pv_k "config" ] config "headers";
+              pv_string_record config "headers";
+              pv_mcp_timeout config;
               (match Json.find "oauth" config with
-               | None | Some (Json.Object _) | Some (Json.Bool false) -> None
+               | None | Some (Json.Bool false) -> None
+               | Some (Json.Object _ as oauth) ->
+                   pv_opt_string
+                     ~prefix:[ pv_k "config"; pv_k "oauth" ] oauth "scope"
                | Some _ ->
                    pv_expected "object | false"
                      [ pv_k "config"; pv_k "oauth" ]) ]

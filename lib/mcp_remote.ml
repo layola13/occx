@@ -2487,6 +2487,10 @@ let connect_remote_ex ?(version = "unknown") ?(provider = anonymous_provider)
     ?(roots = true) ~directory ~name ~global_timeout (config : Mcp.remote) =
   if config.disabled = Some true then
     Error { error = Transport "disabled"; refusal = None }
+  else if parse_url config.url = None then
+    Error
+      { error = Transport ("Invalid MCP server URL: " ^ config.url);
+        refusal = None }
   else
     let client =
       {
@@ -2543,13 +2547,74 @@ let connect_remote_ex ?(version = "unknown") ?(provider = anonymous_provider)
       start_listen client;
       Ok client
     in
+    (* client.ts negotiate: a failed version probe surfaces as
+       "Version negotiation probe failed: <fetch error>"; Bun's
+       fetch wording for a refused loopback and a non-http scheme
+       verified against v2.5.1. *)
+    let probe_error error =
+      match error with
+      | Transport message
+        when contains message "returned no response to server/discover" -> (
+          match parse_url config.url with
+          | Some parts when parts.scheme <> "http" && parts.scheme <> "https"
+            ->
+              Transport
+                "Version negotiation probe failed: protocol must be http:, https: or s3:"
+          | Some parts -> (
+              let host = hostname_of parts.authority in
+              let port =
+                match String.rindex_opt parts.authority ':' with
+                | Some colon ->
+                    int_of_string_opt
+                      (String.sub parts.authority (colon + 1)
+                         (String.length parts.authority - colon - 1))
+                | None -> None
+              in
+              match (host, port) with
+              | host, Some port -> (
+                  let refused =
+                    try
+                      let entry = Unix.gethostbyname host in
+                      let sock =
+                        Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0
+                      in
+                      Unix.set_nonblock sock;
+                      let result =
+                        try
+                          Unix.connect sock
+                            (Unix.ADDR_INET (entry.Unix.h_addr_list.(0), port));
+                          `Connected
+                        with
+                        | Unix.Unix_error (Unix.EINPROGRESS, _, _) -> (
+                            match Unix.select [] [ sock ] [] 1.0 with
+                            | _, _ :: _, _ -> (
+                                match Unix.getsockopt_error sock with
+                                | Some Unix.ECONNREFUSED -> `Refused
+                                | _ -> `Other)
+                            | _ -> `Other)
+                        | Unix.Unix_error (Unix.ECONNREFUSED, _, _) ->
+                            `Refused
+                        | _ -> `Other
+                      in
+                      Unix.close sock;
+                      result = `Refused
+                    with _ -> false
+                  in
+                  if refused then
+                    Transport
+                      "Version negotiation probe failed: ECONNREFUSED: Unable to connect. Is the computer able to access the url?"
+                  else error)
+              | _ -> error)
+          | None -> error)
+      | _ -> error
+    in
     let dispatch () =
       match protocol with
       | Mcp.Legacy -> legacy startup
     | Mcp.V2026_07_28 -> (
         match discover ~timeout_ms:startup client with
         | Ok () -> modern ()
-        | Error error -> fail error)
+        | Error error -> fail (probe_error error))
     | Mcp.Auto -> (
         (* Probe first; an unanswered probe, a 5xx answer or a
            method-not-found falls back to legacy initialize with
@@ -2560,6 +2625,7 @@ let connect_remote_ex ?(version = "unknown") ?(provider = anonymous_provider)
         | Ok () -> modern ()
         | Error (Needs_auth _ as error) -> fail error
         | Error error ->
+            let error = probe_error error in
             let fallback =
               match error with
               | Rpc_code { code = -32601; _ } -> true
