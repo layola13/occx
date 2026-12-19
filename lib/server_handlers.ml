@@ -2596,12 +2596,33 @@ let session_form_list ctx params =
               (List.map Session_deep.form_info_json
                  (Session_deep.form_list ctx.deep ~session_id ())))))
 
-let form_list ctx request =
+(* The Form service is per-location (handlers/form.ts): listing
+   another location returns none of this location's pending forms.
+   A form whose session is unknown belongs to the serve location. *)
+let form_list (ctx : context) request =
+  let directory =
+    match Http_server.query_param request "location[directory]" with
+    | Some directory when directory <> "" ->
+        Server_gap.normalize_directory directory
+    | _ -> (
+        match Http_server.header request "x-opencode-directory" with
+        | Some directory when directory <> "" ->
+            Server_gap.normalize_directory
+              (Http_server.percent_decode directory)
+        | _ -> ctx.directory)
+  in
+  let in_location entry =
+    match Session_store.get ctx.store entry.Session_deep.session_id with
+    | Some session ->
+        Server_gap.normalize_directory session.Session.location.directory
+        = directory
+    | None -> directory = ctx.directory
+  in
   Ok
     (location_response_for ctx request
        (Json.Array
           (List.map Session_deep.form_info_json
-             (Session_deep.form_list ctx.deep ()))))
+             (List.filter in_location (Session_deep.form_list ctx.deep ())))))
 
 let session_form_create ctx request params =
   let session_id = Option.value (param params "sessionID") ~default:"" in

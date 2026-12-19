@@ -11639,7 +11639,17 @@ let permission_saved_rows state project_id =
   in
   from_db @ cached
 
-let permission_request_list state =
+(* The Permission service is per-location: listing another
+   location returns none of this location's pending asks, and the
+   envelope names the requested location. Unscoped asks belong to
+   the serve location's project. *)
+let permission_request_list state request =
+  let directory = requested_directory state request in
+  let project_id =
+    if directory = state.directory && state.project_id <> "" then
+      state.project_id
+    else Project_id.resolve directory
+  in
   let requests =
     List.map
       (fun (request : Permission.request) ->
@@ -11680,9 +11690,17 @@ let permission_request_list state =
           @ (match request.message with
             | Some message -> [ ("message", Json.String message) ]
             | None -> [])))
-      (Permission.pending_requests ())
+      (List.filter
+         (fun (request : Permission.request) ->
+           match request.scope with
+           | Some scope -> scope = project_id
+           | None ->
+               project_id
+               = (if state.project_id <> "" then state.project_id
+                  else Project_id.resolve state.directory))
+         (Permission.pending_requests ()))
   in
-  location_data state (Json.Array requests)
+  location_data_for state request (Json.Array requests)
 
 let permission_saved_update state request params =
   let id = Option.value (List.assoc_opt "id" params) ~default:"" in
@@ -12734,12 +12752,19 @@ let handler state (request : Http_server.request)
   | "websearch.providers" | "mcp.list" | "plugin.list"
   | "worktree.list" | "integration.list" ->
       crud state request route params ~wrap:loc
-  | "permission.request.list" -> Some (permission_request_list state)
+  | "permission.request.list" ->
+      Some (permission_request_list state request)
   | "permission.saved.list" ->
+      (* Saved approvals are per-location project unless an
+         explicit projectID names another project. *)
+      let directory = requested_directory state request in
       let project_id =
         Option.value
           (Http_server.query_param request "projectID")
-          ~default:state.project_id
+          ~default:
+            (if directory = state.directory && state.project_id <> "" then
+               state.project_id
+             else Project_id.resolve directory)
       in
       Some (data (Json.Array (permission_saved_rows state project_id)))
   | "experimental.flag.get" ->
