@@ -12220,11 +12220,52 @@ let pv_validate operation (request : Http_server.request) params =
         | _ -> false)
     | _ -> false
   in
-  if mcp_bad_segment || project_bad_segment then
+  (* Same router strict-decode for the auth/integration path
+     params (integrationID/attemptID/credentialID/code): an
+     undecodable segment (%zz, %c3%28, alpha%2) is a bare 404,
+     never IntegrationNotFoundError JSON or a silent 204
+     (par143). *)
+  let auth_bad_segment =
+    match operation with
+    | "integration.get" | "integration.connect.key"
+    | "integration.connect.external" | "integration.oauth.connect"
+    | "integration.oauth.status" | "integration.oauth.complete"
+    | "integration.oauth.cancel" | "integration.command.connect"
+    | "integration.command.status" | "integration.command.cancel"
+    | "credential.update" | "credential.activate"
+    | "credential.remove" | "server.connect" ->
+        let path =
+          Option.value
+            (Http_server.header request "x-raw-path")
+            ~default:request.Http_server.path
+        in
+        String.split_on_char '/' path
+        |> List.exists (fun segment ->
+               segment <> "" && strict_decode_uri segment = None)
+    | _ -> false
+  in
+  if mcp_bad_segment || project_bad_segment || auth_bad_segment then
     Some { Http_server.status = 404; headers = []; body = "" }
   else
   let with_payload checks =
     match pv_payload request with
+    | None, error -> error
+    | Some payload, _ -> pv_first (checks payload)
+  in
+  (* Named payload schemas: a non-object/empty body reports the
+     schema name, not generic "Expected object" (par143). *)
+  let with_payload_named name checks =
+    match pv_payload request with
+    | None, Some response
+      when (let body = response.Http_server.body in
+            let needle = "Expected object" in
+            let rec go i =
+              i + String.length needle <= String.length body
+              && (String.sub body i (String.length needle) = needle
+                  || go (i + 1))
+            in
+            go 0) ->
+        Some (payload_error ("Expected " ^ name))
     | None, error -> error
     | Some payload, _ -> pv_first (checks payload)
   in
@@ -12327,7 +12368,7 @@ let pv_validate operation (request : Http_server.request) params =
           Some (payload_error "Expected a valid JSON body")
       | _ -> Some (payload_error "Expected Config.Patch"))
   | "credential.create" ->
-      with_payload (fun p ->
+      with_payload_named "Credential.CreateInput" (fun p ->
           [ pv_req_string ~expected:"Integration.ID" p "integrationID";
             pv_opt_string ~expected:"Credential.ID" p "id";
             pv_opt_string p "label"; pv_credential_value p;
