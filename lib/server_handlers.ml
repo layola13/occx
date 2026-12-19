@@ -1494,6 +1494,25 @@ let materialize_one_file item =
             | Some i -> String.sub path_part 0 i
             | None -> path_part
           in
+          (* WHATWG file URL: a non-local host is an invalid file
+             URI; a relative path (file:file.txt, file:., file:,
+             file:./) resolves against the root, with dot segments
+             normalized away (dual-serve v2.5.1, par178). *)
+          let normalize_path path =
+            let segments =
+              String.split_on_char '/' path
+              |> List.fold_left
+                   (fun acc segment ->
+                     match segment with
+                     | "" | "." -> acc
+                     | ".." -> (
+                         match acc with _ :: rest -> rest | [] -> [])
+                     | segment -> segment :: acc)
+                   []
+              |> List.rev
+            in
+            "/" ^ String.concat "/" segments
+          in
           let target =
             if
               String.length path_part >= 2
@@ -1504,16 +1523,22 @@ let materialize_one_file item =
               | Some i ->
                   let host = String.sub after 0 i in
                   if host = "" || host = "localhost" then
-                    Some
-                      (Http_server.percent_decode
-                         (String.sub after i (String.length after - i)))
-                  else None
-              | None -> None
-            else None
+                    Ok
+                      (normalize_path
+                         (Http_server.percent_decode
+                            (String.sub after i (String.length after - i))))
+                  else Error ("Invalid file URI: " ^ uri)
+              | None ->
+                  if after = "" || after = "localhost" then Ok "/"
+                  else Error ("Invalid file URI: " ^ uri)
+            else
+              Ok
+                (normalize_path
+                   (Http_server.percent_decode ("/" ^ path_part)))
           in
           (match target with
-          | None -> Error ("Unable to read attachment: " ^ uri)
-          | Some target -> (
+          | Error _ as error -> error
+          | Ok target -> (
               let positive_int key =
                 query |> String.split_on_char '&'
                 |> List.find_map (fun pair ->
@@ -1552,7 +1577,7 @@ let materialize_one_file item =
                                    | exception _ -> None)
                             |> List.sort (fun (a_dir, a) (b_dir, b) ->
                                    if a_dir = b_dir then
-                                     String.compare a b
+                                     Fuzzy.locale_compare a b
                                    else if a_dir then -1
                                    else 1)
                           in
@@ -1569,7 +1594,10 @@ let materialize_one_file item =
                                    ("type", Json.String "uri");
                                    ("uri", Json.String uri);
                                  ])
-                            ~resolved_name:(Some (Filename.basename target))
+                            ~resolved_name:
+                              (Some
+                                 (if target = "/" then ""
+                                  else Filename.basename target))
                             ~declared:None ~start:None ~end_:None
                             ~detected_mime:
                               (Some "application/x-directory"))
@@ -1762,9 +1790,10 @@ let materialize_prompt_skills ctx directory payload =
       go [] items
   | _ -> Ok None
 
-(* Prompt.AgentAttachment decodes to {name} only: source and any
-   other keys are dropped by the schema, whatever their type
-   (dual-serve v2.5.1, par167). *)
+(* Prompt.AgentAttachment decodes to {name, mention?}: source and
+   any other keys are dropped by the schema, whatever their type,
+   and the mention keeps only {start, end, text} (dual-serve
+   v2.5.1, par167/par178). *)
 let normalize_agents_payload payload =
   match payload with
   | Json.Object fields -> (
@@ -1775,7 +1804,22 @@ let normalize_agents_payload payload =
               (fun item ->
                 match Json.find "name" item with
                 | Some (Json.String _ as name) ->
-                    Json.Object [ ("name", name) ]
+                    let mention =
+                      match Json.find "mention" item with
+                      | Some (Json.Object _ as mention) ->
+                          [
+                            ( "mention",
+                              Json.Object
+                                (List.filter_map
+                                   (fun key ->
+                                     Option.map
+                                       (fun value -> (key, value))
+                                       (Json.find key mention))
+                                   [ "start"; "end"; "text" ]) );
+                          ]
+                      | _ -> []
+                    in
+                    Json.Object (("name", name) :: mention)
                 | _ -> item)
               items
           in

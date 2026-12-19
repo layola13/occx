@@ -21208,12 +21208,24 @@ let execute_server_command ctx ~directory ~mcp_registry ~session_id ~name
       match Session_store.get ctx.store session_id with
       | None -> Error ("execution", "Session not found: " ^ session_id)
       | Some session -> (
+          (* Template shell interpolation (dual-serve v2.5.1,
+             par178): the selected shell runs the command with
+             stdout and stderr merged, output verbatim (no trim),
+             and a non-zero exit still substitutes its output. *)
           let run_shell command =
             try
+              let shell =
+                let selected = Shell_select.environment () in
+                try Unix.realpath selected with _ -> selected
+              in
+              let argv =
+                shell :: Shell_select.args shell command
+                |> List.map Filename.quote |> String.concat " "
+              in
               let channel =
                 Unix.open_process_in
-                  (Printf.sprintf "cd %s && %s 2>/dev/null"
-                     (Filename.quote directory) command)
+                  (Printf.sprintf "cd %s && exec %s 2>&1"
+                     (Filename.quote directory) argv)
               in
               let buffer = Buffer.create 256 in
               (try
@@ -21221,18 +21233,20 @@ let execute_server_command ctx ~directory ~mcp_registry ~session_id ~name
                    Buffer.add_channel buffer channel 4096
                  done
                with End_of_file -> ());
-              match Unix.close_process_in channel with
-              | Unix.WEXITED 0 -> Ok (String.trim (Buffer.contents buffer))
-              | Unix.WEXITED code ->
-                  Error (Printf.sprintf "exit code %d" code)
-              | _ -> Error "shell terminated abnormally"
+              ignore (Unix.close_process_in channel);
+              Ok (Buffer.contents buffer)
             with error -> Error (Printexc.to_string error)
           in
           match
             Server_seed.evaluate_template ~run_shell template text
           with
           | Error message -> Error ("execution", message)
-          | Ok evaluated ->
+          | Ok evaluated -> (
+              match agent with
+              | Some agent_id
+                when Agent.resolve ctx.agents (Some agent_id) = None ->
+                  Error ("execution", "Agent not found: " ^ agent_id)
+              | _ ->
               let agent_mode_subagent =
                 match agent with
                 | Some agent_id -> (
@@ -21282,7 +21296,7 @@ let execute_server_command ctx ~directory ~mcp_registry ~session_id ~name
                 | None -> ());
                 admit_command_prompt ctx ~session_id ~text:evaluated
                   ~payload
-              end))
+              end)))
 
 let () =
   acp_command_hook :=
