@@ -12130,7 +12130,9 @@ let pv_mcp_timeout config =
              | None -> None
              | Some (Json.Number raw) -> (
                  match float_of_string_opt raw with
-                 | Some value when value <> Float.floor value ->
+                 | Some value
+                   when (not (Float.is_finite value))
+                        || value <> Float.floor value ->
                      pv_expected "an integer"
                        [ pv_k "config"; pv_k "timeout"; pv_k field ]
                  | Some value when value <= 0.0 ->
@@ -12188,7 +12190,9 @@ let pv_mcp_config payload =
                          | None -> None
                          | Some (Json.Number raw) -> (
                              match float_of_string_opt raw with
-                             | Some value when value <> Float.floor value ->
+                             | Some value
+                               when (not (Float.is_finite value))
+                                    || value <> Float.floor value ->
                                  pv_expected "an integer"
                                    [ pv_k "config"; pv_k "oauth";
                                      pv_k "callback_port" ]

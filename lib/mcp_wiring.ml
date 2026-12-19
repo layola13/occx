@@ -138,19 +138,17 @@ let oauth_capable = function
       remote.oauth <> Mcp.Oauth_disabled && remote.identity = None
   | Mcp.Local _ -> false
 
+(* par159 dual-serve: every remote server with oauth not
+   disabled carries an integrationID, whatever identity it
+   names (oidc, command, or unknown); only oauth:false or an
+   unparseable url suppresses it. *)
 let server_integration_id ?(identities = []) name = function
   | Mcp.Remote remote when Mcp_remote.parse_url remote.url = None -> None
-  | Mcp.Remote remote -> (
-      match remote.identity with
-      | Some identity -> (
-          match List.assoc_opt identity identities with
-          | Some (Identity.Oidc _) ->
-              Some (integration_id ~name ~url:remote.url)
-          | _ -> None)
-      | None ->
-          if oauth_capable (Mcp.Remote remote) then
-            Some (integration_id ~name ~url:remote.url)
-          else None)
+  | Mcp.Remote remote ->
+      ignore identities;
+      if remote.oauth <> Mcp.Oauth_disabled then
+        Some (integration_id ~name ~url:remote.url)
+      else None
   | Mcp.Local _ -> None
 
 (* mcp/oauth.ts identityProvider: token read as the connection

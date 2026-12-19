@@ -2009,93 +2009,220 @@ let normalize_legacy value =
               diagnose Invalid path "skipped malformed recognized value";
             None
       in
-      let normalize_oauth server =
-        match List.assoc_opt "oauth" server with
-        | Some (Json.Object oauth) ->
-            let pick snake camel =
-              match List.assoc_opt camel oauth with
-              | Some _ as value -> value
-              | None -> List.assoc_opt snake oauth
-            in
-            let fields =
-              List.filter_map
-                (fun (snake, camel) ->
-                  Option.map (fun value -> (snake, value)) (pick snake camel))
-                [
-                  ("client_id", "clientId");
-                  ("client_secret", "clientSecret");
-                  ("scope", "scope");
-                  ("callback_port", "callbackPort");
-                  ("redirect_uri", "redirectUri");
-                ]
-            in
-            ("oauth", Json.Object fields) :: List.remove_assoc "oauth" server
-        | _ -> server
-      in
+      (* par159 dual-serve: a config MCP server decodes against
+         the same schema as the add endpoint. A known field with
+         a bad type drops the whole server; unknown and
+         cross-type fields are dropped silently. The legacy
+         spelling additionally drops the newer fields
+         (disabled/pool/protocol/identity, oauth
+         auth_server_metadata_url) whatever their value, maps
+         camelCase oauth keys, requires [enabled] to be a
+         boolean when present, and takes [timeout] as a
+         PositiveInt number expanded to all three leaves. *)
       let normalize_server ~legacy name value =
+        let invalid () =
+          diagnose Invalid [ "mcp"; "servers"; name ]
+            "skipped malformed recognized value";
+          None
+        in
         match value with
         | Json.Object server -> (
-            (* migrateMcp (dual-serve par151): the legacy spelling
-               [enabled] becomes [disabled] and a legacy [disabled]
-               is dropped; the native servers spelling keeps
-               [disabled] and drops [enabled]. *)
-            let server =
-              if legacy then
-                match List.assoc_opt "enabled" server with
-                | Some (Json.Bool enabled) ->
-                    ("disabled", Json.Bool (not enabled))
-                    :: List.remove_assoc "disabled"
-                         (List.remove_assoc "enabled" server)
-                | _ -> List.remove_assoc "disabled" server
-              else List.remove_assoc "enabled" server
+            let get key = List.assoc_opt key server in
+            let is_bool = function Json.Bool _ -> true | _ -> false in
+            let is_string = function Json.String _ -> true | _ -> false in
+            let opt_ok key pred =
+              match get key with None -> true | Some v -> pred v
             in
-            let server = normalize_oauth server in
-            let server =
+            let string_record_ok key =
+              opt_ok key (function
+                | Json.Object fields ->
+                    List.for_all (fun (_, v) -> is_string v) fields
+                | _ -> false)
+            in
+            let timeout_ok =
+              match get "timeout" with
+              | None -> true
+              | Some value ->
+                  if valid_timeout_number value then true
+                  else if legacy then false
+                  else
+                    match value with
+                    | Json.Object leaves ->
+                        List.for_all
+                          (fun (key, leaf) ->
+                            (not
+                               (List.mem key
+                                  [ "startup"; "catalog"; "execution" ]))
+                            || valid_timeout_number leaf)
+                          leaves
+                    | _ -> false
+            in
+            let oauth_ok =
+              match get "oauth" with
+              | None -> true
+              | Some (Json.Bool b) -> not b
+              | Some (Json.Object oauth) ->
+                  let pick snake camel =
+                    if legacy then
+                      match List.assoc_opt camel oauth with
+                      | Some _ as value -> value
+                      | None -> List.assoc_opt snake oauth
+                    else List.assoc_opt snake oauth
+                  in
+                  List.for_all
+                    (fun (snake, camel) ->
+                      match pick snake camel with
+                      | None -> true
+                      | Some v -> is_string v)
+                    [
+                      ("client_id", "clientId");
+                      ("client_secret", "clientSecret");
+                      ("scope", "scope");
+                      ("redirect_uri", "redirectUri");
+                    ]
+                  && (legacy
+                      ||
+                      match List.assoc_opt "auth_server_metadata_url" oauth with
+                      | None -> true
+                      | Some v -> is_string v)
+                  && (match pick "callback_port" "callbackPort" with
+                      | None -> true
+                      | Some (Json.Number text) -> (
+                          match float_of_string_opt text with
+                          | Some v ->
+                              Float.is_integer v && v >= 1. && v <= 65535.
+                          | None -> false)
+                      | Some _ -> false)
+              | Some _ -> false
+            in
+            let common_ok =
+              opt_ok "codemode" is_bool && timeout_ok
+              && (legacy
+                  || opt_ok "disabled" is_bool && opt_ok "pool" is_bool
+                     && opt_ok "protocol" (function
+                          | Json.String ("legacy" | "auto" | "2026-07-28") ->
+                              true
+                          | _ -> false))
+              && ((not legacy) || opt_ok "enabled" is_bool)
+            in
+            let type_ok =
+              match get "type" with
+              | Some (Json.String "local") ->
+                  (match get "command" with
+                   | Some (Json.Array items) ->
+                       List.for_all is_string items
+                   | _ -> false)
+                  && opt_ok "cwd" is_string
+                  && string_record_ok "environment"
+              | Some (Json.String "remote") ->
+                  (match get "url" with
+                   | Some (Json.String _) -> true
+                   | _ -> false)
+                  && string_record_ok "headers" && oauth_ok
+                  && (legacy || opt_ok "identity" is_string)
+              | _ -> false
+            in
+            if not (common_ok && type_ok) then invalid ()
+            else
+              (* migrateMcp (dual-serve par151): the legacy
+                 spelling [enabled] becomes [disabled] and a
+                 legacy [disabled] is dropped; the native
+                 servers spelling keeps [disabled] and drops
+                 [enabled]. *)
+              let server =
+                if legacy then
+                  match List.assoc_opt "enabled" server with
+                  | Some (Json.Bool enabled) ->
+                      ("disabled", Json.Bool (not enabled))
+                      :: List.remove_assoc "disabled"
+                           (List.remove_assoc "enabled" server)
+                  | _ -> List.remove_assoc "disabled" server
+                else List.remove_assoc "enabled" server
+              in
+              let server =
+                match List.assoc_opt "oauth" server with
+                | Some (Json.Object oauth) ->
+                    let pick snake camel =
+                      if legacy then
+                        match List.assoc_opt camel oauth with
+                        | Some _ as value -> value
+                        | None -> List.assoc_opt snake oauth
+                      else List.assoc_opt snake oauth
+                    in
+                    let keys =
+                      [
+                        ("client_id", "clientId");
+                        ("client_secret", "clientSecret");
+                        ("scope", "scope");
+                        ("callback_port", "callbackPort");
+                        ("redirect_uri", "redirectUri");
+                      ]
+                      @
+                      if legacy then []
+                      else
+                        [
+                          ( "auth_server_metadata_url",
+                            "authServerMetadataUrl" );
+                        ]
+                    in
+                    let fields =
+                      List.filter_map
+                        (fun (snake, camel) ->
+                          Option.map
+                            (fun value -> (snake, value))
+                            (pick snake camel))
+                        keys
+                    in
+                    ("oauth", Json.Object fields)
+                    :: List.remove_assoc "oauth" server
+                | _ -> server
+              in
+              let server =
+                match List.assoc_opt "timeout" server with
+                | Some (Json.Number _ as value) ->
+                    ("timeout", expand_timeout value)
+                    :: List.remove_assoc "timeout" server
+                | Some (Json.Object leaves) ->
+                    let kept =
+                      List.filter_map
+                        (fun key ->
+                          Option.map
+                            (fun leaf -> (key, leaf))
+                            (List.assoc_opt key leaves))
+                        [ "startup"; "catalog"; "execution" ]
+                    in
+                    ("timeout", Json.Object kept)
+                    :: List.remove_assoc "timeout" server
+                | _ -> server
+              in
               let order =
                 match List.assoc_opt "type" server with
                 | Some (Json.String "remote") ->
-                    [ "type"; "url"; "headers"; "oauth"; "identity";
-                      "disabled"; "codemode"; "timeout"; "protocol";
-                      "pool" ]
+                    if legacy then
+                      [ "type"; "url"; "headers"; "oauth"; "disabled";
+                        "codemode"; "timeout" ]
+                    else
+                      [ "type"; "url"; "headers"; "oauth"; "identity";
+                        "disabled"; "codemode"; "timeout"; "protocol";
+                        "pool" ]
                 | _ ->
-                    [ "type"; "command"; "cwd"; "environment";
-                      "disabled"; "codemode"; "timeout"; "protocol";
-                      "pool" ]
+                    if legacy then
+                      [ "type"; "command"; "cwd"; "environment";
+                        "disabled"; "codemode"; "timeout" ]
+                    else
+                      [ "type"; "command"; "cwd"; "environment";
+                        "disabled"; "codemode"; "timeout"; "protocol";
+                        "pool" ]
               in
-              List.filter_map
-                (fun key ->
-                  Option.map
-                    (fun value -> (key, value))
-                    (List.assoc_opt key server))
-                order
-              @ List.filter
-                  (fun (key, _) -> not (List.mem key order))
-                  server
-            in
-            match List.assoc_opt "timeout" server with
-            | Some timeout -> (
-                match
-                  normalize_timeout ~report:false
-                    [ "mcp"; "servers"; name; "timeout" ]
-                    timeout
-                with
-                | Some normalized ->
-                    Some
-                      (Json.Object
-                         (List.map
-                            (fun (key, item) ->
-                              if key = "timeout" then (key, normalized)
-                              else (key, item))
-                            server))
-                | None ->
-                    diagnose Invalid [ "mcp"; "servers"; name ]
-                      "skipped malformed recognized value";
-                    None)
-            | None -> Some (Json.Object server))
-        | _ ->
-            diagnose Invalid [ "mcp"; "servers"; name ]
-              "skipped malformed recognized value";
-            None
+              Some
+                (Json.Object
+                   (List.filter_map
+                      (fun key ->
+                        Option.map
+                          (fun value -> (key, value))
+                          (List.assoc_opt key server))
+                      order)))
+        | _ -> invalid ()
       in
       (match get "mcp" with
        | Some (Json.Object mcp) ->
