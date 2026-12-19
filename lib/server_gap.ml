@@ -2397,6 +2397,52 @@ let env_field payload =
         fields
   | _ -> []
 
+(* Effect Schema Int is a safe integer: finite, integral, and
+   within 2^53-1 (1e400, 1e20 and 9007199254740992 all report
+   "Expected an integer", ahead of any range check). *)
+let pv_safe_int value =
+  Float.is_finite value && value = Float.floor value
+  && abs_float value <= 9007199254740991.
+
+(* Number-from-string (shell.output cursor/limit): a strict
+   decimal pattern, so "+5" and ".5" parse but " 5", "5.", "",
+   "0x5", "0b101", "Infinity" and "NaN" report "a string
+   representing a finite number"; a pattern-valid overflow such
+   as 1e400 then fails the safe-integer check instead. *)
+let pv_number_from_string text =
+  let n = String.length text in
+  let digit i = i < n && text.[i] >= '0' && text.[i] <= '9' in
+  let rec digits i = if digit i then digits (i + 1) else i in
+  let i = if n > 0 && (text.[0] = '+' || text.[0] = '-') then 1 else 0 in
+  let int_end = digits i in
+  let mantissa_end, mantissa_ok =
+    if int_end > i then
+      if int_end < n && text.[int_end] = '.' then
+        let frac_end = digits (int_end + 1) in
+        (frac_end, frac_end > int_end + 1)
+      else (int_end, true)
+    else if i < n && text.[i] = '.' then
+      let frac_end = digits (i + 1) in
+      (frac_end, frac_end > i + 1)
+    else (i, false)
+  in
+  let numeric =
+    if not mantissa_ok then false
+    else if mantissa_end = n then true
+    else if text.[mantissa_end] = 'e' || text.[mantissa_end] = 'E' then
+      let j =
+        if
+          mantissa_end + 1 < n
+          && (text.[mantissa_end + 1] = '+' || text.[mantissa_end + 1] = '-')
+        then mantissa_end + 2
+        else mantissa_end + 1
+      in
+      let exp_end = digits j in
+      exp_end > j && exp_end = n
+    else false
+  in
+  if numeric then float_of_string_opt text else None
+
 let size_field payload =
   match Json.find "size" payload with
   | Some size -> (
@@ -2634,7 +2680,11 @@ let shell_handler state request operation params =
       | None -> Some (shell_not_found id))
   | "shell.output" -> (
       let int_param name =
-        Option.bind (Http_server.query_param request name) int_of_string_opt
+        Option.bind (Http_server.query_param request name) (fun raw ->
+            Option.bind (pv_number_from_string raw) (fun value ->
+                if pv_safe_int value && value >= 0.0 then
+                  Some (int_of_float value)
+                else None))
       in
       match
         Shell_registry.output registry id ~cursor:(int_param "cursor")
@@ -12265,8 +12315,8 @@ let pv_opt_nonnegative_int ?(prefix = []) payload name =
   | None -> None
   | Some (Json.Number text) -> (
       match float_of_string_opt text with
-      | Some value when value = Float.floor value && value >= 0.0 -> None
-      | Some value when value = Float.floor value ->
+      | Some value when pv_safe_int value && value >= 0.0 -> None
+      | Some value when pv_safe_int value ->
           pv_expected "a value greater than or equal to 0"
             (prefix @ [ pv_k name ])
       | _ -> pv_expected "an integer" (prefix @ [ pv_k name ]))
@@ -12281,9 +12331,8 @@ let pv_size payload =
         | None -> pv_missing [ pv_k "size"; pv_k name ]
         | Some (Json.Number text) -> (
             match float_of_string_opt text with
-            | Some value when value = Float.floor value && value > 0.0 ->
-                None
-            | Some value when value = Float.floor value ->
+            | Some value when pv_safe_int value && value > 0.0 -> None
+            | Some value when pv_safe_int value ->
                 pv_expected "a value greater than 0"
                   [ pv_k "size"; pv_k name ]
             | _ -> pv_expected "an integer" [ pv_k "size"; pv_k name ])
@@ -12438,23 +12487,23 @@ let pv_validate operation (request : Http_server.request) params =
               (pv_kind_error "Query"
                  (Printf.sprintf "Expected an integer\n  at [%S]" name)))
   in
+  (* shell.output cursor/limit: number-from-string pattern, then
+     safe-integer, then nonnegative, in that order. *)
   let q_number name =
     match q name with
     | None -> None
     | Some raw -> (
-        match Http_server.js_number_of_string raw with
+        match pv_number_from_string raw with
         | None ->
             Some
               (pv_kind_error "Query"
                  (Printf.sprintf
                     "Expected a string representing a finite number\n  at [%S]"
                     name))
-        | Some value when not (Float.is_finite value) ->
+        | Some value when not (pv_safe_int value) ->
             Some
               (pv_kind_error "Query"
-                 (Printf.sprintf
-                    "Expected a string representing a finite number\n  at [%S]"
-                    name))
+                 (Printf.sprintf "Expected an integer\n  at [%S]" name))
         | Some value when value < 0.0 ->
             Some
               (pv_kind_error "Query"
@@ -12764,30 +12813,8 @@ let pv_validate operation (request : Http_server.request) params =
         ]
   | "shell.output" ->
       pv_first
-        [ q_dup "cursor"; q_number "cursor";
-          (match q "cursor" with
-           | Some raw -> (
-               match Http_server.js_number_of_string raw with
-               | Some value
-                 when Float.is_finite value
-                      && value <> Float.floor value ->
-                   Some
-                     (pv_kind_error "Query"
-                        "Expected an integer\n  at [\"cursor\"]")
-               | _ -> None)
-           | None -> None);
-          q_dup "limit"; q_number "limit";
-          (match q "limit" with
-           | Some raw -> (
-               match Http_server.js_number_of_string raw with
-               | Some value
-                 when Float.is_finite value
-                      && value <> Float.floor value ->
-                   Some
-                     (pv_kind_error "Query"
-                        "Expected an integer\n  at [\"limit\"]")
-               | _ -> None)
-           | None -> None) ]
+        [ q_dup "cursor"; q_number "cursor"; q_dup "limit";
+          q_number "limit" ]
   | "experimental.secret.list" ->
       q_enum "scope" "EnvSecret.Scope" [ "global"; "project" ]
   | "experimental.machine.file.ticket"
