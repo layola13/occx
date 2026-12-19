@@ -34,7 +34,7 @@ let root_help =
   String.concat "\n"
     [
       "DESCRIPTION";
-      "  OpenCode command line interface (opencode-fast 0.1.84)";
+      "  OpenCode command line interface (opencode-fast 0.1.85)";
       "";
       "USAGE";
       "  opencode <subcommand> [flags] [<directory>]";
