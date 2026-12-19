@@ -808,8 +808,6 @@ let yaml_number raw =
     Some (sign *. infinity)
   else if starts "0x" then
     of_base 16 (String.sub body 2 (String.length body - 2))
-  else if starts "0o" then
-    of_base 8 (String.sub body 2 (String.length body - 2))
   else if starts "0b" then
     of_base 2 (String.sub body 2 (String.length body - 2))
   else if
@@ -925,7 +923,28 @@ let yaml_split_prefix raw =
   in
   go None None raw
 
+let yaml_verbatim_known token =
+  let prefix = "!<tag:yaml.org,2002:" in
+  String.length token > String.length prefix
+  && String.sub token 0 (String.length prefix) = prefix
+  && token.[String.length token - 1] = '>'
+  && List.mem
+       (String.sub token (String.length prefix)
+          (String.length token - String.length prefix - 1))
+       [ "str"; "int"; "float"; "bool"; "null"; "timestamp"; "binary";
+         "seq"; "map"; "set"; "omap"; "pairs" ]
+
 let yaml_apply_tag tag value =
+  let tag =
+    match tag with
+    | Some token when yaml_verbatim_known token ->
+        let prefix = "!<tag:yaml.org,2002:" in
+        Some
+          ("!!"
+          ^ String.sub token (String.length prefix)
+              (String.length token - String.length prefix - 1))
+    | other -> other
+  in
   match (tag, value) with
   | Some ("!!str" | "!<tag:yaml.org,2002:str>"), YString _ -> value
   | Some ("!!str" | "!<tag:yaml.org,2002:str>"), YBool b ->
@@ -945,16 +964,36 @@ let yaml_apply_tag tag value =
       | _ -> YInvalid)
   | Some "!!null", _ -> YNull
   | Some ("!!str" | "!<tag:yaml.org,2002:str>"), YDate iso -> YString iso
-  | Some
-      ( "!" | "!!seq" | "!!map" | "!!set" | "!!omap" | "!!pairs"
-      | "!!timestamp" | "!!binary" | "!!int" | "!!float" | "!!bool"
-      | "!!str" | "!<tag:yaml.org,2002:str>" ),
-    _ ->
+  | Some "!!binary", _ ->
+      (* js-yaml returns a Buffer, never a string (par171). *)
+      YOther
+  | Some "!!timestamp", YDate _ -> value
+  | Some "!!timestamp", _ -> YInvalid
+  | Some "!!seq", YList _ -> value
+  | Some "!!seq", _ -> YInvalid
+  | Some "!!map", YMap _ -> value
+  | Some "!!map", _ -> YInvalid
+  | Some ("!!set" | "!!omap" | "!!pairs"), _ -> YOther
+  | Some ("!" | "!!int" | "!!float" | "!!bool" | "!!str"
+         | "!<tag:yaml.org,2002:str>"), _ ->
       value
   | Some _, _ ->
-      (* An unknown tag is a js-yaml parse error (par160 dual-serve). *)
+      (* An unknown tag is a js-yaml parse error (par160 dual-serve);
+         an unknown verbatim tag recovers as a literal string in
+         yaml_scalar before reaching here (par171). *)
       YInvalid
   | None, _ -> value
+
+(* Plain scalars may not start with a reserved indicator (@, `, %),
+   a flow indicator (, ] }), or a comment (#, which makes the value
+   null); a lone - or ? (or - / ? followed by a space) is not a
+   plain scalar either. js-yaml errors on all of these (par171). *)
+let yaml_plain_invalid raw =
+  raw <> ""
+  && (List.mem raw.[0] [ '@'; '`'; '%'; ','; ']'; '}' ]
+     || raw = "-" || raw = "?"
+     || (String.length raw >= 2
+         && (String.sub raw 0 2 = "- " || String.sub raw 0 2 = "? ")))
 
 (* Merge-key (<<) expansion and duplicate-key rejection, js-yaml
    semantics: merged entries fill only keys not set explicitly, later
@@ -996,7 +1035,507 @@ let yaml_finish_map entries =
 (* Flow collection parser over one (possibly multi-line joined) value.
    Returns the value and the unconsumed rest, or [None] when the
    collection is unclosed or mismatched. *)
-let parse_flow text =
+
+(* --- gray-matter js engine (par171 dual-serve) ---
+   The original evaluates the frontmatter as JavaScript. We cover
+   the literal subset: template literals (with ${} over string /
+   number / arithmetic expressions), undefined (the field drops),
+   comments, simple getters, and function / arrow / regex / new /
+   Symbol / class values, which are non-strings (YOther). Anything
+   more dynamic stays unparseable. *)
+let js_unescape inner =
+  let length = String.length inner in
+  let buffer = Buffer.create length in
+  let add_utf8 code =
+    if code < 0x80 then Buffer.add_char buffer (Char.chr code)
+    else if code < 0x800 then begin
+      Buffer.add_char buffer (Char.chr (0xc0 lor (code lsr 6)));
+      Buffer.add_char buffer (Char.chr (0x80 lor (code land 0x3f)))
+    end
+    else if code < 0x10000 then begin
+      Buffer.add_char buffer (Char.chr (0xe0 lor (code lsr 12)));
+      Buffer.add_char buffer
+        (Char.chr (0x80 lor ((code lsr 6) land 0x3f)));
+      Buffer.add_char buffer (Char.chr (0x80 lor (code land 0x3f)))
+    end
+    else begin
+      Buffer.add_char buffer (Char.chr (0xf0 lor (code lsr 18)));
+      Buffer.add_char buffer
+        (Char.chr (0x80 lor ((code lsr 12) land 0x3f)));
+      Buffer.add_char buffer
+        (Char.chr (0x80 lor ((code lsr 6) land 0x3f)));
+      Buffer.add_char buffer (Char.chr (0x80 lor (code land 0x3f)))
+    end
+  in
+  let hex count index =
+    if index + count > length then None
+    else
+      let rec go offset acc =
+        if offset = count then Some acc
+        else
+          let c = inner.[index + offset] in
+          let digit =
+            if c >= '0' && c <= '9' then Char.code c - 48
+            else if c >= 'a' && c <= 'f' then Char.code c - 87
+            else if c >= 'A' && c <= 'F' then Char.code c - 55
+            else -1
+          in
+          if digit < 0 then None else go (offset + 1) ((acc * 16) + digit)
+      in
+      go 0 0
+  in
+  let rec go index =
+    if index >= length then Some (Buffer.contents buffer)
+    else if inner.[index] <> '\\' then begin
+      Buffer.add_char buffer inner.[index];
+      go (index + 1)
+    end
+    else if index + 1 >= length then None
+    else
+      match inner.[index + 1] with
+      | 'n' -> Buffer.add_char buffer '\n'; go (index + 2)
+      | 't' -> Buffer.add_char buffer '\t'; go (index + 2)
+      | 'r' -> Buffer.add_char buffer '\r'; go (index + 2)
+      | 'b' -> Buffer.add_char buffer '\008'; go (index + 2)
+      | 'f' -> Buffer.add_char buffer '\012'; go (index + 2)
+      | 'v' -> Buffer.add_char buffer '\011'; go (index + 2)
+      | '0' -> Buffer.add_char buffer '\000'; go (index + 2)
+      | '\n' -> go (index + 2)
+      | 'x' -> (
+          match hex 2 (index + 2) with
+          | Some code -> add_utf8 code; go (index + 4)
+          | None -> None)
+      | 'u' ->
+          if index + 2 < length && inner.[index + 2] = '{' then
+            let rec find i =
+              if i >= length then None
+              else if inner.[i] = '}' then Some i
+              else find (i + 1)
+            in
+            (match find (index + 3) with
+             | Some close -> (
+                 match
+                   int_of_string_opt
+                     ("0x"
+                     ^ String.sub inner (index + 3) (close - index - 3))
+                 with
+                 | Some code when code <= 0x10ffff ->
+                     add_utf8 code; go (close + 1)
+                 | _ -> None)
+             | None -> None)
+          else
+            (match hex 4 (index + 2) with
+             | Some code -> add_utf8 code; go (index + 6)
+             | None -> None)
+      | c ->
+          Buffer.add_char buffer c;
+          go (index + 2)
+  in
+  go 0
+
+let js_template_expr expr =
+  let expr = trim expr in
+  if expr = "undefined" then Some "undefined"
+  else if expr = "null" then Some "null"
+  else if expr = "true" || expr = "false" then Some expr
+  else if
+    String.length expr >= 2
+    && (expr.[0] = '\'' || expr.[0] = '"')
+    && expr.[String.length expr - 1] = expr.[0]
+  then js_unescape (String.sub expr 1 (String.length expr - 2))
+  else
+    (* Arithmetic over numbers: + - * / % and parentheses. *)
+    let length = String.length expr in
+    let pos = ref 0 in
+    let skip () =
+      while !pos < length && expr.[!pos] = ' ' do
+        incr pos
+      done
+    in
+    let rec parse_expr () =
+      match parse_term () with
+      | None -> None
+      | Some first ->
+          let rec loop acc =
+            skip ();
+            if !pos < length && (expr.[!pos] = '+' || expr.[!pos] = '-') then
+              let op = expr.[!pos] in
+              incr pos;
+              match parse_term () with
+              | None -> None
+              | Some next -> loop (if op = '+' then acc +. next else acc -. next)
+            else Some acc
+          in
+          loop first
+    and parse_term () =
+      match parse_factor () with
+      | None -> None
+      | Some first ->
+          let rec loop acc =
+            skip ();
+            if
+              !pos < length
+              && (expr.[!pos] = '*' || expr.[!pos] = '/' || expr.[!pos] = '%')
+            then
+              let op = expr.[!pos] in
+              incr pos;
+              match parse_factor () with
+              | None -> None
+              | Some next ->
+                  loop
+                    (match op with
+                     | '*' -> acc *. next
+                     | '/' -> acc /. next
+                     | _ -> mod_float acc next)
+            else Some acc
+          in
+          loop first
+    and parse_factor () =
+      skip ();
+      if !pos >= length then None
+      else if expr.[!pos] = '(' then begin
+        incr pos;
+        match parse_expr () with
+        | None -> None
+        | Some value ->
+            skip ();
+            if !pos < length && expr.[!pos] = ')' then begin
+              incr pos;
+              Some value
+            end
+            else None
+      end
+      else if expr.[!pos] = '-' then begin
+        incr pos;
+        match parse_factor () with
+        | Some value -> Some (-.value)
+        | None -> None
+      end
+      else
+        let start = !pos in
+        while
+          !pos < length
+          && (yaml_is_digit expr.[!pos] || expr.[!pos] = '.')
+        do
+          incr pos
+        done;
+        if start = !pos then None
+        else float_of_string_opt (String.sub expr start (!pos - start))
+    in
+    match parse_expr () with
+    | Some value ->
+        skip ();
+        if !pos <> length then None
+        else if Float.is_integer value && abs_float value < 1e15 then
+          Some (string_of_int (int_of_float value))
+        else Some (Printf.sprintf "%g" value)
+    | None -> None
+
+let js_template inner =
+  let length = String.length inner in
+  let buffer = Buffer.create length in
+  let rec go index =
+    if index >= length then Some (Buffer.contents buffer)
+    else if
+      inner.[index] = '$' && index + 1 < length && inner.[index + 1] = '{'
+    then
+      let rec find i depth =
+        if i >= length then None
+        else if inner.[i] = '{' then find (i + 1) (depth + 1)
+        else if inner.[i] = '}' then
+          if depth = 0 then Some i else find (i + 1) (depth - 1)
+        else find (i + 1) depth
+      in
+      match find (index + 2) 0 with
+      | None -> None
+      | Some close -> (
+          match
+            js_template_expr
+              (String.sub inner (index + 2) (close - index - 2))
+          with
+          | None -> None
+          | Some text ->
+              Buffer.add_string buffer text;
+              go (close + 1))
+    else if inner.[index] = '\\' && index + 1 < length then
+      match js_unescape (String.sub inner index 2) with
+      | Some text ->
+          Buffer.add_string buffer text;
+          go (index + 2)
+      | None -> None
+    else begin
+      Buffer.add_char buffer inner.[index];
+      go (index + 1)
+    end
+  in
+  go 0
+
+(* Replace non-literal JS values (functions, arrows with bodies,
+   classes, new/Symbol calls, regex literals) with null and simple
+   getters with their returned literal, and strip comments, all
+   outside strings. Name/description then see a non-string exactly
+   as the evaluated original does (par171). *)
+let js_preprocess text =
+  let length = String.length text in
+  let buffer = Buffer.create length in
+  let ident_char c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_' || c = '$'
+  in
+  let word_at index word =
+    index + String.length word <= length
+    && String.sub text index (String.length word) = word
+    && (index = 0 || not (ident_char text.[index - 1]))
+    && (index + String.length word >= length
+       || not (ident_char text.[index + String.length word]))
+  in
+  let skip_space index =
+    let rec go i =
+      if i < length && List.mem text.[i] [ ' '; '\t'; '\n'; '\r' ] then
+        go (i + 1)
+      else i
+    in
+    go index
+  in
+  let ident_end index =
+    let rec go i =
+      if i < length && ident_char text.[i] then go (i + 1) else i
+    in
+    go index
+  in
+  (* Index just past the balanced closer for the opener at [index],
+     skipping strings and comments; [length] when unclosed. *)
+  let balanced index =
+    let opener = text.[index] in
+    let closer =
+      match opener with '(' -> ')' | '{' -> '}' | '[' -> ']' | _ -> opener
+    in
+    let rec go i depth =
+      if i >= length then length
+      else
+        match text.[i] with
+        | ('\'' | '"' | '`') as quote ->
+            let rec string_go j =
+              if j >= length then length
+              else if text.[j] = '\\' then string_go (j + 2)
+              else if text.[j] = quote then j + 1
+              else string_go (j + 1)
+            in
+            go (string_go (i + 1)) depth
+        | '/' when i + 1 < length && text.[i + 1] = '/' ->
+            let rec comment_go j =
+              if j >= length || text.[j] = '\n' then j
+              else comment_go (j + 1)
+            in
+            go (comment_go i) depth
+        | '/' when i + 1 < length && text.[i + 1] = '*' ->
+            let rec comment_go j =
+              if j + 1 >= length then length
+              else if text.[j] = '*' && text.[j + 1] = '/' then j + 2
+              else comment_go (j + 1)
+            in
+            go (comment_go i) depth
+        | c when c = opener -> go (i + 1) (depth + 1)
+        | c when c = closer ->
+            if depth = 1 then i + 1 else go (i + 1) (depth - 1)
+        | _ -> go (i + 1) depth
+    in
+    go index 0
+  in
+  let rec go index =
+    if index >= length then ()
+    else
+      let c = text.[index] in
+      if c = '\'' || c = '"' || c = '`' then begin
+        let rec string_go j =
+          if j >= length then length
+          else if text.[j] = '\\' then string_go (j + 2)
+          else if text.[j] = c then j + 1
+          else string_go (j + 1)
+        in
+        let stop = string_go (index + 1) in
+        Buffer.add_substring buffer text index (stop - index);
+        go stop
+      end
+      else if c = '/' && index + 1 < length && text.[index + 1] = '/' then begin
+        let rec comment_go j =
+          if j >= length || text.[j] = '\n' then j else comment_go (j + 1)
+        in
+        Buffer.add_char buffer ' ';
+        go (comment_go index)
+      end
+      else if c = '/' && index + 1 < length && text.[index + 1] = '*' then begin
+        let rec comment_go j =
+          if j + 1 >= length then length
+          else if text.[j] = '*' && text.[j + 1] = '/' then j + 2
+          else comment_go (j + 1)
+        in
+        Buffer.add_char buffer ' ';
+        go (comment_go index)
+      end
+      else if word_at index "get" then begin
+        let name_start = skip_space (index + 3) in
+        let name_end = ident_end name_start in
+        let paren = skip_space name_end in
+        if
+          name_end > name_start && paren < length && text.[paren] = '('
+        then
+          let after_paren = balanced paren in
+          let brace = skip_space after_paren in
+          if brace < length && text.[brace] = '{' then
+            let after_brace = balanced brace in
+            let body =
+              String.sub text (brace + 1) (after_brace - brace - 2)
+            in
+            let body = trim body in
+            if
+              String.length body > 6
+              && String.sub body 0 6 = "return"
+              && not (ident_char body.[6])
+            then begin
+              let expr = trim (String.sub body 6 (String.length body - 6)) in
+              let expr =
+                if expr <> "" && expr.[String.length expr - 1] = ';' then
+                  trim (String.sub expr 0 (String.length expr - 1))
+                else expr
+              in
+              Buffer.add_substring buffer text name_start
+                (name_end - name_start);
+              Buffer.add_string buffer ": ";
+              Buffer.add_string buffer expr;
+              go after_brace
+            end
+            else begin
+              Buffer.add_char buffer c;
+              go (index + 1)
+            end
+          else begin
+            Buffer.add_char buffer c;
+            go (index + 1)
+          end
+        else begin
+          Buffer.add_char buffer c;
+          go (index + 1)
+        end
+      end
+      else if word_at index "function" then begin
+        let after_name = ident_end (skip_space (index + 8)) in
+        let paren = skip_space after_name in
+        if paren < length && text.[paren] = '(' then
+          let brace = skip_space (balanced paren) in
+          if brace < length && text.[brace] = '{' then begin
+            Buffer.add_string buffer "null";
+            go (balanced brace)
+          end
+          else begin
+            Buffer.add_char buffer c;
+            go (index + 1)
+          end
+        else begin
+          Buffer.add_char buffer c;
+          go (index + 1)
+        end
+      end
+      else if word_at index "class" then begin
+        let rec find_brace i =
+          if i >= length then length
+          else if text.[i] = '{' then i
+          else if text.[i] = ',' || text.[i] = '}' then length
+          else find_brace (i + 1)
+        in
+        let brace = find_brace (index + 5) in
+        if brace < length then begin
+          Buffer.add_string buffer "null";
+          go (balanced brace)
+        end
+        else begin
+          Buffer.add_char buffer c;
+          go (index + 1)
+        end
+      end
+      else if word_at index "new" || word_at index "Symbol" then begin
+        let start = if word_at index "new" then index + 3 else index + 6 in
+        let rec member i =
+          let stop = ident_end (skip_space i) in
+          let dot = skip_space stop in
+          if dot < length && text.[dot] = '.' then member (dot + 1)
+          else stop
+        in
+        let after = member start in
+        let paren = skip_space after in
+        Buffer.add_string buffer "null";
+        if paren < length && text.[paren] = '(' then go (balanced paren)
+        else go after
+      end
+      else if c = '(' then begin
+        let after = balanced index in
+        let arrow = skip_space after in
+        if
+          arrow + 1 < length && text.[arrow] = '=' && text.[arrow + 1] = '>'
+        then begin
+          let body = skip_space (arrow + 2) in
+          Buffer.add_string buffer "null";
+          if body < length && text.[body] = '{' then go (balanced body)
+          else
+            let rec expr_go i depth =
+              if i >= length then i
+              else if depth = 0 && List.mem text.[i] [ ','; '}'; ']' ] then i
+              else if List.mem text.[i] [ '('; '{'; '[' ] then
+                expr_go (balanced i) depth
+              else expr_go (i + 1) depth
+            in
+            go (expr_go body 0)
+        end
+        else begin
+          Buffer.add_char buffer c;
+          go (index + 1)
+        end
+      end
+      else if c = '/' then begin
+        (* A regex literal where a value is expected. *)
+        let previous =
+          let contents = Buffer.contents buffer in
+          let rec find i =
+            if i < 0 then None
+            else if List.mem contents.[i] [ ' '; '\t'; '\n'; '\r' ] then
+              find (i - 1)
+            else Some contents.[i]
+          in
+          find (String.length contents - 1)
+        in
+        match previous with
+        | Some (':' | ',' | '[' | '{' | '(' | '=' | '!' | '&' | '|' | '?'
+               | ';')
+        | None ->
+            let rec regex_go i in_class =
+              if i >= length then length
+              else if text.[i] = '\\' then regex_go (i + 2) in_class
+              else if text.[i] = '[' then regex_go (i + 1) true
+              else if text.[i] = ']' then regex_go (i + 1) false
+              else if text.[i] = '/' && not in_class then
+                let rec flags j =
+                  if j < length && ident_char text.[j] then flags (j + 1)
+                  else j
+                in
+                flags (i + 1)
+              else if text.[i] = '\n' then i
+              else regex_go (i + 1) in_class
+            in
+            Buffer.add_string buffer "null";
+            go (regex_go (index + 1) false)
+        | _ ->
+            Buffer.add_char buffer c;
+            go (index + 1)
+      end
+      else begin
+        Buffer.add_char buffer c;
+        go (index + 1)
+      end
+  in
+  go 0;
+  Buffer.contents buffer
+
+let parse_flow ?(js = false) text =
   let length = String.length text in
   let pos = ref 0 in
   let skip_space () =
@@ -1023,7 +1562,7 @@ let parse_flow text =
       if !pos >= length then None
       else
         let c = text.[!pos] in
-        if quote = '"' && c = '\\' && !pos + 1 < length then begin
+        if (quote = '"' || js) && c = '\\' && !pos + 1 < length then begin
           Buffer.add_char buffer c;
           Buffer.add_char buffer text.[!pos + 1];
           pos := !pos + 2;
@@ -1047,10 +1586,15 @@ let parse_flow text =
     in
     match go () with
     | None -> None
-    | Some raw -> (
-        match yaml_unquote (String.make 1 quote ^ raw ^ String.make 1 quote) with
-        | Some value -> Some value
-        | None -> if quote = '"' then None else Some raw)
+    | Some raw ->
+        if js then
+          if quote = '`' then js_template raw else js_unescape raw
+        else
+          match
+            yaml_unquote (String.make 1 quote ^ raw ^ String.make 1 quote)
+          with
+          | Some value -> Some value
+          | None -> if quote = '"' then None else Some raw
   in
   let plain stop_chars =
     let start = !pos in
@@ -1120,7 +1664,34 @@ let parse_flow text =
           match quoted () with
           | Some text_value -> Some (YString text_value)
           | None -> None)
-      | _ -> Some (yaml_plain (plain ",]}:"))
+      | '`' when js -> (
+          match quoted () with
+          | Some text_value -> Some (YString text_value)
+          | None -> None)
+      | _ ->
+          let raw = plain ",]}:" in
+          if js then
+            if raw = "undefined" then Some YInvalid
+            else if raw = "NaN" then Some (YNumber nan)
+            else if raw = "Infinity" then Some (YNumber infinity)
+            else if raw = "-Infinity" then Some (YNumber neg_infinity)
+            else if
+              String.length raw >= 2
+              && raw.[String.length raw - 1] = 'n'
+              && String.for_all yaml_is_digit
+                   (String.sub raw 0 (String.length raw - 1))
+            then Some YOther
+            else if
+              let rec contains_arrow i =
+                i + 1 < String.length raw
+                && (raw.[i] = '=' && raw.[i + 1] = '>'
+                   || contains_arrow (i + 1))
+              in
+              contains_arrow 0
+            then Some YOther
+            else Some (yaml_plain raw)
+          else if yaml_plain_invalid raw then None
+          else Some (yaml_plain raw)
   and sequence () =
     incr pos;
     skip_space ();
@@ -1162,8 +1733,11 @@ let parse_flow text =
       let rec entries acc =
         skip_space ();
         let key =
-          if !pos < length && (text.[!pos] = '"' || text.[!pos] = '\'') then
-            quoted ()
+          if
+            !pos < length
+            && (text.[!pos] = '"' || text.[!pos] = '\''
+               || js && text.[!pos] = '`')
+          then quoted ()
           else
             let raw = plain ":,}" in
             if raw = "" then None else Some raw
@@ -1187,12 +1761,20 @@ let parse_flow text =
                         skip_space ();
                         if !pos < length && text.[!pos] = '}' then begin
                           incr pos;
-                          yaml_finish_map (List.rev ((key, entry) :: acc))
+                          yaml_finish_map
+                            (List.rev
+                               (List.filter
+                                  (fun (_, entry) -> not (js && entry = YInvalid))
+                                  ((key, entry) :: acc)))
                         end
                         else entries ((key, entry) :: acc)
                     | '}' ->
                         incr pos;
-                        yaml_finish_map (List.rev ((key, entry) :: acc))
+                        yaml_finish_map
+                            (List.rev
+                               (List.filter
+                                  (fun (_, entry) -> not (js && entry = YInvalid))
+                                  ((key, entry) :: acc)))
                     | _ -> None)
             end)
       in
@@ -1283,10 +1865,26 @@ let flow_open value =
 let yaml_scalar raw =
   let anchor, tag, value = yaml_split_prefix raw in
   let parsed =
-    if value = "" then
+    if
+      (* An unknown verbatim tag recovers as the literal text
+         (config/markdown.ts sanitize fallback, par171). *)
+      match tag with
+      | Some token ->
+          String.length token > 3
+          && String.sub token 0 2 = "!<"
+          && String.contains token ':'
+          && not (yaml_verbatim_known token)
+      | None -> false
+    then YString (trim raw)
+    else if value = "" then
       (* A bare anchor/tag with the node on following lines is handled
-         by the block parser; alone it is null. *)
-      YNull
+         by the block parser; alone it is null, except !!str, which
+         is the empty string (par171). *)
+      (match tag with
+       | Some ("!!str" | "!<tag:yaml.org,2002:str>") -> YString ""
+       | _ -> YNull)
+    else if value.[0] = '#' then YNull
+    else if yaml_plain_invalid value then YInvalid
     else if value.[0] = '*' then
       match
         Hashtbl.find_opt yaml_anchors
@@ -1335,8 +1933,24 @@ let yaml_scalar raw =
   in
   let parsed =
     match tag with
-    | Some "!!str" when value <> "" && (value.[0] = '[' || value.[0] = '{') ->
-        YString value
+    | Some token
+      when String.length token > 3
+           && String.sub token 0 2 = "!<"
+           && String.contains token ':'
+           && not (yaml_verbatim_known token) ->
+        parsed
+    | Some ("!!str" | "!<tag:yaml.org,2002:str>")
+      when value <> "" && value.[0] <> '"' && value.[0] <> '\''
+           && parsed <> YInvalid ->
+        (* !!str keeps the raw scalar text: !!str ~ is "~", not
+           "null" (par171). A trailing comment still ends it. *)
+        let rec find index =
+          if index + 1 >= String.length value then value
+          else if value.[index] = ' ' && value.[index + 1] = '#' then
+            trim (String.sub value 0 index)
+          else find (index + 1)
+        in
+        YString (find 0)
     | _ -> yaml_apply_tag tag parsed
   in
   (match anchor with
@@ -1515,6 +2129,34 @@ let parse_markdown content =
                                entries)
                       | _ -> None)
                 | `Js ->
+                    (* The original evaluates [return <text>]: a line
+                       terminator (or // comment) before the first
+                       token triggers ASI and returns undefined
+                       (par171). *)
+                    let rec leading index =
+                      if index >= String.length text then `Empty
+                      else
+                        match text.[index] with
+                        | ' ' | '\t' | '\n' | '\r' -> leading (index + 1)
+                        | '/'
+                          when index + 1 < String.length text
+                               && text.[index + 1] = '/' ->
+                            `Asi
+                        | '/'
+                          when index + 1 < String.length text
+                               && text.[index + 1] = '*' ->
+                            let rec comment i =
+                              if i + 1 >= String.length text then `Empty
+                              else if text.[i] = '\n' then `Asi
+                              else if text.[i] = '*' && text.[i + 1] = '/'
+                              then leading (i + 2)
+                              else comment (i + 1)
+                            in
+                            comment (index + 2)
+                        | _ -> `Token
+                    in
+                    if leading 0 <> `Token then None
+                    else
                     let text = trim text in
                     let text =
                       if
@@ -1532,7 +2174,7 @@ let parse_markdown content =
                         trim (String.sub text 1 (String.length text - 2))
                       else text
                     in
-                    (match parse_flow text with
+                    (match parse_flow ~js:true (js_preprocess text) with
                      | Some (YMap entries, "") -> Some entries
                      | _ -> None)
                 | `Yaml | `Unknown -> None
@@ -1616,6 +2258,7 @@ let parse_markdown content =
                   let key = trim (String.sub text 0 colon) in
                   if
                     key = "" || key.[0] = '[' || key.[0] = '{'
+                    || List.mem key.[0] [ '@'; '`'; '%'; ','; ']'; '}' ]
                     || key.[0] = '-' && String.length key > 1 && key.[1] = ' '
                   then None
                   else
@@ -1628,9 +2271,18 @@ let parse_markdown content =
                an explicit indent digit, and an optional comment. *)
             let folded = String.length header > 0 && header.[0] = '>' in
             let chomp =
-              if String.contains header '-' then `Strip
-              else if String.contains header '+' then `Keep
-              else `Clip
+              (* Only the indicator characters count; a - or + in the
+                 trailing comment is not chomping (par171). *)
+              let rec scan index =
+                if index >= String.length header then `Clip
+                else
+                  match header.[index] with
+                  | '-' -> `Strip
+                  | '+' -> `Keep
+                  | '1' .. '9' -> scan (index + 1)
+                  | _ -> `Clip
+              in
+              scan 1
             in
             let explicit_indent =
               let rec find index =
@@ -1738,7 +2390,27 @@ let parse_markdown content =
                     String.sub line line_indent
                       (String.length line - line_indent)
                   in
-                  if text = "-" || String.length text >= 2 && String.sub text 0 2 = "- " then
+                  if text <> "" && (text.[0] = '{' || text.[0] = '[') then begin
+                    (* A flow collection as the whole node, e.g. a
+                       flow-map frontmatter (par171). *)
+                    advance ();
+                    let joined = ref text in
+                    let rec join () =
+                      if not (flow_open !joined) then ()
+                      else
+                        match !lines with
+                        | [] -> ()
+                        | line :: tail ->
+                            lines := tail;
+                            joined := !joined ^ "\n" ^ line;
+                            join ()
+                    in
+                    join ();
+                    match yaml_scalar !joined with
+                    | YInvalid -> None
+                    | value -> Some value
+                  end
+                  else if text = "-" || String.length text >= 2 && String.sub text 0 2 = "- " then
                     parse_sequence line_indent
                   else if
                     entry_of text <> None || text = "?"
@@ -1859,7 +2531,16 @@ let parse_markdown content =
           and parse_value indent raw =
             let anchor, tag, bare = yaml_split_prefix raw in
             let finish value =
-              let value = yaml_apply_tag tag value in
+              let value =
+                match tag with
+                | Some token
+                  when String.length token > 3
+                       && String.sub token 0 2 = "!<"
+                       && String.contains token ':'
+                       && not (yaml_verbatim_known token) ->
+                    value
+                | _ -> yaml_apply_tag tag value
+              in
               (match anchor with
                | Some name -> Hashtbl.replace yaml_anchors name value
                | None -> ());
@@ -1872,13 +2553,40 @@ let parse_markdown content =
                   match parse_node (indent_of line) with
                   | Some value -> finish value
                   | None -> None)
-              | _ -> finish YNull
-            else if
-              (bare.[0] = '|' || bare.[0] = '>')
-              && (String.length bare = 1
-                 || List.mem bare.[1] [ '-'; '+'; ' '; '#'; '1'; '2'; '3';
-                                        '4'; '5'; '6'; '7'; '8'; '9' ])
-            then finish (YString (block_scalar bare indent))
+              | _ ->
+                  finish
+                    (match tag with
+                     | Some ("!!str" | "!<tag:yaml.org,2002:str>") ->
+                         YString ""
+                     | _ -> YNull)
+            else if bare.[0] = '|' || bare.[0] = '>' then
+              (* Block scalar header: [|>] then an optional chomping
+                 and indent indicator in either order, then spaces
+                 and an optional comment. Anything else (|foo, |10,
+                 |-x, |#c) is a js-yaml parse error (par171). *)
+              let header_ok =
+                let length = String.length bare in
+                let rec indicators index chomp indent_digit =
+                  if index >= length then true
+                  else
+                    match bare.[index] with
+                    | ('-' | '+') when not chomp ->
+                        indicators (index + 1) true indent_digit
+                    | '1' .. '9' when not indent_digit ->
+                        indicators (index + 1) chomp true
+                    | ' ' ->
+                        let rec rest index =
+                          if index >= length then true
+                          else if bare.[index] = ' ' then rest (index + 1)
+                          else bare.[index] = '#'
+                        in
+                        rest index
+                    | _ -> false
+                in
+                indicators 1 false false
+              in
+              if header_ok then finish (YString (block_scalar bare indent))
+              else None
             else if flow_open bare then begin
               let joined = ref bare in
               let rec join () =
@@ -1924,7 +2632,12 @@ let parse_markdown content =
             else begin
               (* Plain scalar, possibly continued on more-indented
                  lines (folded with spaces, blank line = newline). *)
-              let parts = ref [ bare ] in
+              let parts =
+                ref
+                  [
+                    (if anchor = None && tag = None then bare else raw);
+                  ]
+              in
               let rec continue () =
                 match !lines with
                 | line :: tail
@@ -2001,7 +2714,12 @@ type parse_result =
 let parse_skill_file ~directory ~filepath content =
   (* An empty SKILL.md is not a skill (par141 dual-serve); a
      whitespace-only or frontmatter-only file still is. *)
-  if content = "" then Skipped_markdown
+  if
+    content = ""
+    || content = "\xef\xbb\xbf"
+    (* A BOM-only file is empty once gray-matter strips the BOM
+       (par171). *)
+  then Skipped_markdown
   else
   match parse_markdown content with
   | None -> Skipped_markdown
