@@ -155,6 +155,46 @@ let percent_decode_path s =
   then s
   else decoded
 
+(* Router strict-decodes every path segment
+   (decodeURIComponent): an undecodable segment (%zz, %c3%28,
+   a%2) never reaches a handler or the location middleware and
+   is a bare 404, even when location[directory] is itself
+   missing/file/NUL (par173 dual-serve). *)
+let bad_path_segment (request : request) =
+  let path =
+    Option.value (header request "x-raw-path") ~default:request.path
+  in
+  String.split_on_char '/' path
+  |> List.exists (fun segment ->
+         segment <> ""
+         &&
+         let hex c =
+           match c with
+           | '0' .. '9' -> Char.code c - Char.code '0'
+           | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+           | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+           | _ -> -1
+         in
+         let buf = Buffer.create (String.length segment) in
+         let rec go i =
+           if i >= String.length segment then
+             String.is_valid_utf_8 (Buffer.contents buf)
+           else if segment.[i] = '%' then
+             if i + 2 >= String.length segment then false
+             else
+               let hi = hex segment.[i + 1] and lo = hex segment.[i + 2] in
+               if hi < 0 || lo < 0 then false
+               else begin
+                 Buffer.add_char buf (Char.chr ((hi * 16) + lo));
+                 go (i + 3)
+               end
+           else begin
+             Buffer.add_char buf segment.[i];
+             go (i + 1)
+           end
+         in
+         not (go 0))
+
 let trim s =
   let len = String.length s in
   let rec start i = if i < len && (s.[i] = ' ' || s.[i] = '\t') then start (i + 1) else i in
@@ -1660,6 +1700,8 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
       if (not pairing) && not (authorized ?password request) then
         unauthorized request
       else if
+        (not (bad_path_segment request))
+        &&
         (match
            Protocol.match_route ~method_:request.method_ ~path:request.path
          with
