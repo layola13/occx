@@ -236,6 +236,26 @@ let create ?shell ?env registry input =
   let shell =
     Option.value shell ~default:(Shell_select.environment ())
   in
+  (* Spawn failure surfaces synchronously (shell.ts spawn): a
+     missing cwd is ENOENT, a file cwd is ENOTDIR. *)
+  let spawn_error =
+    if not (Sys.file_exists cwd) then
+      Some
+        (Printf.sprintf
+           "Command failed: %s: failed to spawn %s: No such file or \
+            directory (os error 2)"
+           input.command shell)
+    else if not (Sys.is_directory cwd) then
+      Some
+        (Printf.sprintf
+           "Command failed: %s: failed to spawn %s: Not a directory \
+            (os error 20)"
+           input.command shell)
+    else None
+  in
+  match spawn_error with
+  | Some message -> Error message
+  | None ->
   let id = "sh_" ^ Message.Identifier.ascending () in
   try
     mkdir_p registry.output_dir;

@@ -110,9 +110,9 @@ type state = {
   (* Real PTY / persistent-PTY / shell registries. Lifecycle events
      queue here for the serve loop to publish on the event bus. *)
   mutable events : (string * Json.t * string option) list;
-  mutable pty : Pty.registry option;
+  pty : (string, Pty.registry) Hashtbl.t;
   mutable persistent_pty : Pty.Persistent.registry option;
-  mutable shell : Shell_registry.registry option;
+  shell : (string, Shell_registry.registry) Hashtbl.t;
   tickets : Pty.Ticket.t;
   mutable migration_status : (unit -> Json.t) option;
   mutable db : Sqlite_store.t option;
@@ -282,16 +282,20 @@ let drain_events_with_id state =
   state.events <- [];
   events
 
-let pty_registry state =
-  match state.pty with
+(* PTY and shell registries are per-location (handlers/pty.ts,
+   handlers/shell.ts resolve the location service): a session
+   created under one directory is invisible from another. *)
+let pty_registry_for state directory =
+  match Hashtbl.find_opt state.pty directory with
   | Some registry -> registry
   | None ->
       let registry =
-        Pty.make_registry ~on_event:(record_event state)
-          ~directory:state.directory ()
+        Pty.make_registry ~on_event:(record_event state) ~directory ()
       in
-      state.pty <- Some registry;
+      Hashtbl.replace state.pty directory registry;
       registry
+
+let pty_registry state = pty_registry_for state state.directory
 
 let persistent_registry state =
   match state.persistent_pty with
@@ -307,8 +311,8 @@ let persistent_registry state =
       state.persistent_pty <- Some registry;
       registry
 
-let shell_registry state =
-  match state.shell with
+let shell_registry_for state directory =
+  match Hashtbl.find_opt state.shell directory with
   | Some registry -> registry
   | None ->
       let output_dir =
@@ -319,19 +323,19 @@ let shell_registry state =
       in
       let registry =
         Shell_registry.make ~on_event:(record_event state) ~output_dir
-          ~directory:state.directory ()
+          ~directory ()
       in
-      state.shell <- Some registry;
+      Hashtbl.replace state.shell directory registry;
       registry
 
+let shell_registry state = shell_registry_for state state.directory
+
 let poll_registries state =
-  (match state.pty with Some registry -> Pty.poll registry | None -> ());
+  Hashtbl.iter (fun _ registry -> Pty.poll registry) state.pty;
   (match state.persistent_pty with
    | Some registry -> Pty.Persistent.poll registry
    | None -> ());
-  match state.shell with
-  | Some registry -> Shell_registry.poll registry
-  | None -> ()
+  Hashtbl.iter (fun _ registry -> Shell_registry.poll registry) state.shell
 
 let make_state ?(password = None) ?(machines_enabled = false)
     ?pair_denied ?(directory = Sys.getcwd ()) ?(project_id = "") () =
@@ -351,9 +355,9 @@ let make_state ?(password = None) ?(machines_enabled = false)
     registry = None;
     handshakes = 0;
     events = [];
-    pty = None;
+    pty = Hashtbl.create 4;
     persistent_pty = None;
-    shell = None;
+    shell = Hashtbl.create 4;
     tickets = Pty.Ticket.make ();
     migration_status = None;
     db = None;
@@ -2393,10 +2397,11 @@ let connect_token state request ~pty_id ~scope ~message ~exists =
   else if not exists then pty_not_found pty_id
   else
     let token = Pty.Ticket.issue state.tickets scope in
-    location_data state (Pty.Ticket.json token)
+    location_data_for state request (Pty.Ticket.json token)
 
 let pty_handler state request operation params =
-  let registry = pty_registry state in
+  let directory = requested_directory state request in
+  let registry = pty_registry_for state directory in
   let pty_id = Option.value (List.assoc_opt "ptyID" params) ~default:"" in
   match operation with
   | "pty.list" ->
@@ -2417,11 +2422,11 @@ let pty_handler state request operation params =
                 env = env_field payload;
               }
           with
-          | Ok info -> Some (location_data state (Pty.info_json info))
+          | Ok info -> Some (location_data_for state request (Pty.info_json info))
           | Error message -> Some (unavailable "pty" message)))
   | "pty.get" -> (
       match Pty.get registry pty_id with
-      | Some info -> Some (location_data state (Pty.info_json info))
+      | Some info -> Some (location_data_for state request (Pty.info_json info))
       | None -> Some (pty_not_found pty_id))
   | "pty.update" -> (
       match parse_body request with
@@ -2432,7 +2437,7 @@ let pty_handler state request operation params =
               ~title:(string_field payload "title")
               ~size:(size_field payload)
           with
-          | Some info -> Some (location_data state (Pty.info_json info))
+          | Some info -> Some (location_data_for state request (Pty.info_json info))
           | None -> Some (pty_not_found pty_id)))
   | "pty.remove" ->
       if Pty.remove registry pty_id then Some no_content
@@ -2440,7 +2445,7 @@ let pty_handler state request operation params =
   | "pty.connectToken" ->
       Some
         (connect_token state request ~pty_id
-           ~scope:(Pty.Ticket.scope ~directory:state.directory pty_id)
+           ~scope:(Pty.Ticket.scope ~directory pty_id)
            ~message:"Invalid PTY connect token request"
            ~exists:(Pty.get registry pty_id <> None))
   | _ -> None
@@ -2570,7 +2575,9 @@ let persistent_handler state request operation params =
   | _ -> None
 
 let shell_handler state request operation params =
-  let registry = shell_registry state in
+  let registry =
+    shell_registry_for state (requested_directory state request)
+  in
   let id = Option.value (List.assoc_opt "id" params) ~default:"" in
   match operation with
   | "shell.list" ->
@@ -2599,11 +2606,11 @@ let shell_handler state request operation params =
                   }
               with
               | Ok info ->
-                  Some (location_data state (Shell_registry.info_json info))
+                  Some (location_data_for state request (Shell_registry.info_json info))
               | Error message -> Some (unavailable "shell" message))))
   | "shell.get" -> (
       match Shell_registry.get registry id with
-      | Some info -> Some (location_data state (Shell_registry.info_json info))
+      | Some info -> Some (location_data_for state request (Shell_registry.info_json info))
       | None -> Some (shell_not_found id))
   | "shell.output" -> (
       let int_param name =
@@ -2613,7 +2620,7 @@ let shell_handler state request operation params =
         Shell_registry.output registry id ~cursor:(int_param "cursor")
           ~limit:(int_param "limit")
       with
-      | Some output -> Some (location_data state output)
+      | Some output -> Some (location_data_for state request output)
       | None -> Some (shell_not_found id))
   | "shell.remove" ->
       ignore (Shell_registry.remove registry id);
@@ -2942,9 +2949,10 @@ let socket_connect state ~password request route params fd =
   match route.Protocol.operation with
   | "pty.connect" ->
       Some
-        (Pty_socket.connect_pty ~registry:(pty_registry state)
-           ~tickets:state.tickets ~password ~directory:state.directory
-           request pty_id fd)
+        (let directory = ws_directory state request in
+         Pty_socket.connect_pty
+           ~registry:(pty_registry_for state directory)
+           ~tickets:state.tickets ~password ~directory request pty_id fd)
   | "experimental.persistentPty.connect" ->
       Some
         (Pty_socket.connect_persistent
@@ -11770,7 +11778,7 @@ let pv_opt_nonnegative_int ?(prefix = []) payload name =
           pv_expected "a value greater than or equal to 0"
             (prefix @ [ pv_k name ])
       | _ -> pv_expected "an integer" (prefix @ [ pv_k name ]))
-  | Some _ -> pv_expected "an integer" (prefix @ [ pv_k name ])
+  | Some _ -> pv_expected "number" (prefix @ [ pv_k name ])
 
 let pv_size payload =
   match Json.find "size" payload with
@@ -12186,7 +12194,32 @@ let pv_validate operation (request : Http_server.request) params =
             [ "running"; "completed"; "cancelled"; "error" ];
           q_bool "descendants";
         ]
-  | "shell.output" -> pv_first [ q_number "cursor"; q_number "limit" ]
+  | "shell.output" ->
+      pv_first
+        [ q_dup "cursor"; q_number "cursor";
+          (match q "cursor" with
+           | Some raw -> (
+               match Http_server.js_number_of_string raw with
+               | Some value
+                 when Float.is_finite value
+                      && value <> Float.floor value ->
+                   Some
+                     (pv_kind_error "Query"
+                        "Expected an integer\n  at [\"cursor\"]")
+               | _ -> None)
+           | None -> None);
+          q_dup "limit"; q_number "limit";
+          (match q "limit" with
+           | Some raw -> (
+               match Http_server.js_number_of_string raw with
+               | Some value
+                 when Float.is_finite value
+                      && value <> Float.floor value ->
+                   Some
+                     (pv_kind_error "Query"
+                        "Expected an integer\n  at [\"limit\"]")
+               | _ -> None)
+           | None -> None) ]
   | "experimental.secret.list" ->
       q_enum "scope" "EnvSecret.Scope" [ "global"; "project" ]
   | "experimental.machine.file.ticket"

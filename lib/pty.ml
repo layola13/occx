@@ -453,8 +453,16 @@ let create registry input =
     | Some cwd when cwd <> "" -> cwd
     | _ -> registry.directory
   in
+  (* An invalid cwd does not fail the spawn (pty.ts): the process
+     starts in the location directory, info keeps the request. *)
+  let spawn_cwd =
+    try if Sys.is_directory cwd then cwd else registry.directory
+    with _ -> registry.directory
+  in
   try
-    let proc = spawn ~command ~args ~cwd ~env:input.env ~cols:80 ~rows:24 in
+    let proc =
+      spawn ~command ~args ~cwd:spawn_cwd ~env:input.env ~cols:80 ~rows:24
+    in
     let title =
       match input.title with
       | Some title when title <> "" -> title
