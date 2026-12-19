@@ -11881,8 +11881,13 @@ let pv_validate operation (request : Http_server.request) params =
   | "experimental.location.scratch" ->
       (* The v2.5.1 binary answers this route 404 empty. *)
       Some { Http_server.status = 404; headers = []; body = "" }
-  | "experimental.config.update" ->
-      with_payload (fun p -> [ pv_config_patch p ])
+  | "experimental.config.update" -> (
+      let body = Http_server.trim request.body in
+      match if body = "" then None else Some (Json.parse body) with
+      | Some (Ok (Json.Object _ as payload)) -> pv_config_patch payload
+      | Some (Error _) ->
+          Some (payload_error "Expected a valid JSON body")
+      | _ -> Some (payload_error "Expected Config.Patch"))
   | "credential.create" ->
       with_payload (fun p ->
           [ pv_req_string ~expected:"Integration.ID" p "integrationID";
@@ -12218,8 +12223,16 @@ let pv_validate operation (request : Http_server.request) params =
    defect in the original (Effect.orDie). Without serve wiring the
    reload falls back to queueing config.updated for the event bus;
    the config watcher still rebuilds the domain state. *)
-let config_update state request =
-  match parse_body request with
+let config_update state (request : Http_server.request) =
+  match
+    let body = Http_server.trim request.body in
+    if body = "" then Error (payload_error "Expected Config.Patch")
+    else
+      match Json.parse body with
+      | Ok (Json.Object _ as value) -> Ok value
+      | Ok _ -> Error (payload_error "Expected Config.Patch")
+      | Error _ -> Error (payload_error "Expected a valid JSON body")
+  with
   | Error response -> response
   | Ok payload -> (
       match Config_update.update payload with

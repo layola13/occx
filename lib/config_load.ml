@@ -465,6 +465,46 @@ let normalize_legacy value =
         | Some (Json.Object entries) -> List.map fst entries
         | _ -> []
       in
+      (* Legacy command migration: [subtask] becomes [subagent]
+         (winning over a legacy [subagent]); a legacy [subagent]
+         alone is an unknown key and drops. Native [commands]
+         entries keep both keys verbatim. *)
+      (match get "command" with
+       | Some (Json.Object entries) ->
+           set "command"
+             (Json.Object
+                (List.map
+                   (fun (name, entry) ->
+                     match entry with
+                     | Json.Object fields -> (
+                         match List.assoc_opt "subtask" fields with
+                         | Some value ->
+                             if List.mem_assoc "subagent" fields then
+                               ( name,
+                                 Json.Object
+                                   (List.filter_map
+                                      (fun (key, item) ->
+                                        if key = "subtask" then None
+                                        else if key = "subagent" then
+                                          Some (key, value)
+                                        else Some (key, item))
+                                      fields) )
+                             else
+                               ( name,
+                                 Json.Object
+                                   (List.map
+                                      (fun (key, item) ->
+                                        if key = "subtask" then
+                                          ("subagent", value)
+                                        else (key, item))
+                                      fields) )
+                         | None ->
+                             ( name,
+                               Json.Object
+                                 (List.remove_assoc "subagent" fields) ))
+                     | _ -> (name, entry))
+                   entries))
+       | _ -> ());
       merge_map
         ~native_valid:(function
           | Json.Object fields -> (
@@ -759,8 +799,11 @@ let normalize_legacy value =
                           (fun npm -> Json.String (package_specifier npm))
                           model_npm)
                   |> add "settings"
-                       (if settings = [] then None
-                        else Some (Json.Object settings))
+                       (match options with
+                        | Some _ -> Some (Json.Object settings)
+                        | None ->
+                            if settings = [] then None
+                            else Some (Json.Object settings))
                   |> add "body"
                        (if body = [] then None else Some (Json.Object body))
                   |> add "capabilities" capabilities
@@ -782,12 +825,33 @@ let normalize_legacy value =
                 in
                 let set_cache_key = List.assoc_opt "setCacheKey" options in
                 let settings =
-                  List.filter
-                    (fun (key, _) ->
-                      not
-                        (List.mem key
-                           [ "headers"; "body"; "setCacheKey"; "enterpriseUrl" ]))
-                    options
+                  let kept =
+                    List.filter
+                      (fun (key, _) ->
+                        not
+                          (List.mem key
+                             [ "headers"; "body"; "setCacheKey";
+                               "enterpriseUrl" ]))
+                      options
+                  in
+                  (* Legacy provider options migrate known keys in
+                     compatible-key order first, unknown keys after
+                     in input order. *)
+                  let known =
+                    [ "apiKey"; "baseURL"; "extraBody"; "timeout";
+                      "chunkTimeout"; "headerTimeout"; "disabled";
+                      "reasoningEffort"; "textVerbosity"; "user";
+                      "strictJsonSchema" ]
+                  in
+                  List.filter_map
+                    (fun key ->
+                      Option.map
+                        (fun value -> (key, value))
+                        (List.assoc_opt key kept))
+                    known
+                  @ List.filter
+                      (fun (key, _) -> not (List.mem key known))
+                      kept
                 in
                 let settings =
                   match List.assoc_opt "api" fields with
@@ -1577,9 +1641,13 @@ let normalize_legacy value =
                              | Some selection ->
                                  ( name,
                                    Json.Object
-                                     (("model", selection)
-                                     :: List.remove_assoc "variant"
-                                          (List.remove_assoc "model" command)) )
+                                     (List.filter_map
+                                        (fun (key, item) ->
+                                          if key = "variant" then None
+                                          else if key = "model" then
+                                            Some (key, selection)
+                                          else Some (key, item))
+                                        command) )
                              | None ->
                                  if List.mem name legacy_command_names then
                                    ( name,
@@ -1879,7 +1947,19 @@ let normalize_legacy value =
                     compaction := List.remove_assoc "buffer" !compaction)
             | _ -> ());
            if !compaction = [] then remove "compaction"
-           else set "compaction" (Json.Object !compaction)
+           else
+             let order = [ "auto"; "background"; "keep"; "buffer" ] in
+             set "compaction"
+               (Json.Object
+                  (List.filter_map
+                     (fun key ->
+                       Option.map
+                         (fun value -> (key, value))
+                         (List.assoc_opt key !compaction))
+                     order
+                  @ List.filter
+                      (fun (key, _) -> not (List.mem key order))
+                      !compaction))
        | _ -> ());
       (* --- MCP servers and timeouts --- *)
       let expand_timeout value =
@@ -1964,6 +2044,28 @@ let normalize_legacy value =
               | _ -> server
             in
             let server = normalize_oauth server in
+            let server =
+              let order =
+                match List.assoc_opt "type" server with
+                | Some (Json.String "remote") ->
+                    [ "type"; "url"; "headers"; "oauth"; "identity";
+                      "disabled"; "codemode"; "timeout"; "protocol";
+                      "pool" ]
+                | _ ->
+                    [ "type"; "command"; "cwd"; "environment";
+                      "disabled"; "codemode"; "timeout"; "protocol";
+                      "pool" ]
+              in
+              List.filter_map
+                (fun key ->
+                  Option.map
+                    (fun value -> (key, value))
+                    (List.assoc_opt key server))
+                order
+              @ List.filter
+                  (fun (key, _) -> not (List.mem key order))
+                  server
+            in
             match List.assoc_opt "timeout" server with
             | Some timeout -> (
                 match
@@ -1974,8 +2076,11 @@ let normalize_legacy value =
                 | Some normalized ->
                     Some
                       (Json.Object
-                         (("timeout", normalized)
-                         :: List.remove_assoc "timeout" server))
+                         (List.map
+                            (fun (key, item) ->
+                              if key = "timeout" then (key, normalized)
+                              else (key, item))
+                            server))
                 | None ->
                     diagnose Invalid [ "mcp"; "servers"; name ]
                       "skipped malformed recognized value";
@@ -2042,9 +2147,13 @@ let normalize_legacy value =
                         diagnose Conflict [ "mcp"; "servers"; name ]
                           "retained native value over legacy value"
                     | _ -> ());
-                   (name, value) :: List.remove_assoc name acc)
+                   if List.mem_assoc name acc then
+                     List.map
+                       (fun (key, item) ->
+                         if key = name then (key, value) else (key, item))
+                       acc
+                   else acc @ [ (name, value) ])
                  legacy_servers native_servers
-               |> List.rev
              in
              List.filter_map
                (fun (name, value) ->
@@ -2978,6 +3087,18 @@ let normalize_legacy value =
          options), provider settings also name timeouts/transport/
          tls. Returns filtered fields. *)
       let settings_filter path model fields =
+        let fields =
+          if model then fields
+          else
+            let order = [ "timeout"; "headerTimeout"; "chunkTimeout" ] in
+            List.filter_map
+              (fun key ->
+                Option.map
+                  (fun value -> (key, value))
+                  (List.assoc_opt key fields))
+              order
+            @ List.filter (fun (key, _) -> not (List.mem key order)) fields
+        in
         leaf_filter path
           ((if model then []
             else
@@ -3367,7 +3488,22 @@ let normalize_legacy value =
                                                 string_of_int index ]
                                               "settings"
                                               (fun path ->
-                                                settings_filter path true)))
+                                                settings_filter path true)
+                                         |> fun vfields ->
+                                         let order =
+                                           [ "id"; "settings"; "headers";
+                                             "body" ]
+                                         in
+                                         List.filter_map
+                                           (fun key ->
+                                             Option.map
+                                               (fun value -> (key, value))
+                                               (List.assoc_opt key vfields))
+                                           order
+                                         @ List.filter
+                                             (fun (key, _) ->
+                                               not (List.mem key order))
+                                             vfields))
                                 | _ ->
                                     diagnose Invalid
                                       [ "providers"; provider; "models";
@@ -3415,13 +3551,27 @@ let normalize_legacy value =
                    | Some (Json.Object limit) ->
                        ( "limit",
                          Json.Object
-                           (leaf_filter
-                              [ "providers"; provider; "models"; name;
-                                "limit" ]
-                              [ ("context", nonneg_int);
-                                ("input", nonneg_int);
-                                ("output", nonneg_int) ]
-                              limit) )
+                           (let kept =
+                              leaf_filter
+                                [ "providers"; provider; "models"; name;
+                                  "limit" ]
+                                [ ("context", nonneg_int);
+                                  ("input", nonneg_int);
+                                  ("output", nonneg_int) ]
+                                limit
+                            in
+                            List.filter_map
+                              (fun key ->
+                                Option.map
+                                  (fun value -> (key, value))
+                                  (List.assoc_opt key kept))
+                              [ "context"; "input"; "output" ]
+                            @ List.filter
+                                (fun (key, _) ->
+                                  not
+                                    (List.mem key
+                                       [ "context"; "input"; "output" ]))
+                                kept) )
                        :: List.remove_assoc "limit" fields
                    | Some _ ->
                        diagnose Invalid
@@ -3460,7 +3610,24 @@ let normalize_legacy value =
                        end
                    | None -> fields
                  in
-                 Some (name, Json.Object fields)
+                 let order =
+                  [ "modelID"; "type"; "family"; "name"; "releaseDate";
+                    "compatibility"; "package"; "realtime"; "settings";
+                    "headers"; "body"; "capabilities"; "variants";
+                    "cost"; "disabled"; "limit" ]
+                in
+                let fields =
+                  List.filter_map
+                    (fun key ->
+                      Option.map
+                        (fun value -> (key, value))
+                        (List.assoc_opt key fields))
+                    order
+                  @ List.filter
+                      (fun (key, _) -> not (List.mem key order))
+                      fields
+                in
+                Some (name, Json.Object fields)
              | _ ->
                  diagnose Invalid [ "providers"; provider; "models"; name ]
                    "skipped malformed recognized value";
