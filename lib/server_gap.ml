@@ -3438,19 +3438,19 @@ let fs_read state request params =
   (* decodeRequestPath (fs.ts): new URL(url).pathname.slice(13),
      then decodeURIComponent; failure echoes the encoded raw. *)
   let raw =
+    (* pathname.slice(13) unconditionally: dot-segment
+       normalization can eat into the prefix itself
+       (../etc/passwd -> "asswd", .. -> ""). *)
     let path = url_normalize_pathname request.Http_server.path in
-    let prefix = "/api/fs/read/" in
-    if
-      String.length path >= String.length prefix
-      && String.sub path 0 (String.length prefix) = prefix
-    then
-      String.sub path (String.length prefix)
-        (String.length path - String.length prefix)
-    else if path = "/api/fs/read" then ""
-    else Option.value (List.assoc_opt "*" params) ~default:""
+    if String.length path <= 13 then ""
+    else String.sub path 13 (String.length path - 13)
   in
+  let _ = params in
   match strict_decode_uri raw with
-  | None -> file_not_found raw
+  | None ->
+      (* The router rejects an undecodable wildcard before the
+         handler: bare 404. *)
+      { Http_server.status = 404; headers = []; body = "" }
   | Some display ->
       (* Display is the decoded input verbatim; only resolution
          normalizes (path.resolve in filesystem.ts). *)

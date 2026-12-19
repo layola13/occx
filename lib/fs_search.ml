@@ -196,7 +196,16 @@ let fff_score query path =
         Array.blit cur 0 prev 0 (pn + 1)
       done;
       let matched = prev.(pn) in
-      if qn >= 3 && matched * 2 >= qn then Some (matched * 2 - 50) else None
+      let qchars =
+        String.fold_left
+          (fun acc c -> if Char.code c land 0xC0 <> 0x80 then acc + 1 else acc)
+          0 q
+      in
+      (* fff loose tail: a three-character query keeps every
+         entry sharing at least one character in order. *)
+      if qchars = 3 && matched >= 1 then Some (matched * 2 - 50)
+      else if qn >= 3 && matched * 2 >= qn then Some (matched * 2 - 50)
+      else None
   | Some score ->
       let basename =
         match String.rindex_opt p '/' with
@@ -269,9 +278,26 @@ let find ~directory ~query ~kind ~limit =
       in
       take (root @ sorted)
     else
+      (* fff picker: queries of at most two characters return
+         every entry (non-matches score zero in the tail),
+         including the root directory entry. *)
+      let char_len =
+        String.fold_left
+          (fun acc c -> if Char.code c land 0xC0 <> 0x80 then acc + 1 else acc)
+          0 query
+      in
+      let items =
+        if char_len <= 2 then
+          match kind with
+          | Some "file" -> items
+          | _ -> { path = "/"; kind = "directory" } :: items
+        else items
+      in
       items
       |> List.filter_map (fun entry ->
-             Option.map (fun score -> (score, entry)) (fff_score query entry.path))
+             match fff_score query entry.path with
+             | Some score -> Some (score, entry)
+             | None -> if char_len <= 2 then Some (0, entry) else None)
       |> List.sort (fun (score_a, a) (score_b, b) ->
              match compare score_b score_a with
              | 0 -> (
