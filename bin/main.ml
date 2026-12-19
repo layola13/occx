@@ -13,11 +13,24 @@ let () =
      it and exported as OPENCODE_MEM so children (pty daemon,
      subagents) run in the same tier. *)
   let argv =
+    (* only a parseable budget is stripped: "--mem hi" is not a
+       tier and must not swallow the prompt *)
+    let valid_mb mb =
+      let mb = String.trim (String.lowercase_ascii mb) in
+      let mb =
+        if String.length mb > 1 && mb.[String.length mb - 1] = 'm' then
+          String.sub mb 0 (String.length mb - 1)
+        else mb
+      in
+      match int_of_string_opt mb with Some n -> n > 0 | None -> false
+    in
     let rec strip acc = function
-      | "--mem" :: mb :: rest ->
+      | "--mem" :: mb :: rest when valid_mb mb ->
           Unix.putenv "OPENCODE_MEM" mb;
           strip acc rest
-      | a :: rest when String.length a > 6 && String.sub a 0 6 = "--mem=" ->
+      | a :: rest
+        when String.length a > 6 && String.sub a 0 6 = "--mem="
+             && valid_mb (String.sub a 6 (String.length a - 6)) ->
           Unix.putenv "OPENCODE_MEM" (String.sub a 6 (String.length a - 6));
           strip acc rest
       | "--" :: rest -> List.rev_append acc ("--" :: rest)

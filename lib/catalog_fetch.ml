@@ -600,6 +600,20 @@ let load_from_cache t =
 (* writeCache is best-effort: failure keeps metadata in memory so
    refresh TTL/ETag logic still works, and never kills population. *)
 let write_cache ?(date_costs = []) t ~now_ms catalog ~etag ~digest =
+  (* a snapshot-filtered catalog (--mem 32) must never replace the
+     complete cached base other tiers read; meta stays in memory *)
+  if !Models_catalog.snapshot_filter <> None then begin
+    t.memory_meta <-
+      Some
+        {
+          Models_catalog.updated_at = now_ms;
+          digest = Some digest;
+          etag;
+          version = Some t.options.app_version;
+        };
+    false
+  end
+  else
   let meta : Models_catalog.cache_meta =
     {
       updated_at = now_ms;
