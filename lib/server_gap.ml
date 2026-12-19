@@ -433,16 +433,7 @@ let configure ?password ?machines_enabled ?pair_denied ?directory
    | None -> ());
   (match directory with
    | Some directory ->
-       default_state.directory <- directory;
-       if
-         not
-           (List.exists
-              (fun (dir, _, _) -> dir = directory)
-              default_state.opened_locations)
-       then
-         let now = Unix.gettimeofday () *. 1000. in
-         default_state.opened_locations <-
-           default_state.opened_locations @ [ (directory, now, now) ]
+       default_state.directory <- directory
    | None -> ());
   (match project_id with
    | Some project_id -> default_state.project_id <- project_id
@@ -479,13 +470,38 @@ let location_data state value =
    query, then x-opencode-directory header, then the server default
    directory. The response envelope names the resolved location,
    not the serve directory. *)
+(* Lexical path normalization (location.ts): trailing slash and
+   dot segments collapse, ".." pops, "." alone stays ".", symlinks
+   are NOT resolved here (only the project canonical resolves). *)
+let normalize_directory path =
+  if path = "" then path
+  else
+    let absolute = path.[0] = '/' in
+    let parts =
+      List.fold_left
+        (fun acc part ->
+          match part with
+          | "" | "." -> acc
+          | ".." -> (
+              match acc with
+              | ".." :: _ -> ".." :: acc
+              | _ :: rest -> rest
+              | [] -> if absolute then [] else [ ".." ])
+          | part -> part :: acc)
+        [] (String.split_on_char '/' path)
+      |> List.rev
+    in
+    match parts with
+    | [] -> if absolute then "/" else "."
+    | _ -> (if absolute then "/" else "") ^ String.concat "/" parts
+
 let requested_directory state request =
   match Http_server.query_param request "location[directory]" with
-  | Some directory when directory <> "" -> directory
+  | Some directory when directory <> "" -> normalize_directory directory
   | _ -> (
       match Http_server.header request "x-opencode-directory" with
       | Some directory when directory <> "" ->
-          Http_server.percent_decode directory
+          normalize_directory (Http_server.percent_decode directory)
       | _ -> state.directory)
 
 let location_data_for state request value =
@@ -2385,7 +2401,7 @@ let pty_handler state request operation params =
   match operation with
   | "pty.list" ->
       Some
-        (location_data state
+        (location_data_for state request
            (Json.Array (List.map Pty.info_json (Pty.list registry))))
   | "pty.create" -> (
       match parse_body request with
@@ -2559,7 +2575,7 @@ let shell_handler state request operation params =
   match operation with
   | "shell.list" ->
       Some
-        (location_data state
+        (location_data_for state request
            (Json.Array
               (List.map Shell_registry.info_json
                  (Shell_registry.list registry))))
@@ -2946,16 +2962,10 @@ let socket_connect state ~password request route params fd =
    location[directory] query, then x-opencode-directory header, then
    the server default directory. *)
 
-let location_directory state request =
-  match Http_server.query_param request "location[directory]" with
-  | Some directory when directory <> "" -> directory
-  | _ -> (
-      match Http_server.header request "x-opencode-directory" with
-      | Some directory when directory <> "" ->
-          Http_server.percent_decode directory
-      | _ -> state.directory)
+let location_directory state request = requested_directory state request
 
 let record_location state directory =
+  let directory = normalize_directory directory in
   let now = Unix.gettimeofday () *. 1000. in
   if List.exists (fun (dir, _, _) -> dir = directory) state.opened_locations
   then
@@ -2968,10 +2978,10 @@ let record_location state directory =
     state.opened_locations <-
       state.opened_locations @ [ (directory, now, now) ]
 
-let opened_locations state =
-  if state.opened_locations = [] && state.directory <> "" then
-    record_location state state.directory;
-  state.opened_locations
+(* debug.location lists activated locations only; the serve
+   directory appears once a location-scoped request resolves it
+   (dual-serve par127: fresh serve answers []). *)
+let opened_locations state = state.opened_locations
 
 let location_data_at directory value =
   json
@@ -12208,12 +12218,9 @@ let pv_validate operation (request : Http_server.request) params =
                "Expected a string starting with \"ses\"\n\
                \  at [\"sessionID\"]"))
   | "form.cancel" -> q_dup "message"
-  | "usage.limits" | "pty.list" | "shell.list" | "model.list"
-  | "provider.list" | "agent.list" | "command.list" | "skill.list"
-  | "plugin.list" | "integration.list" | "mcp.list" | "reference.list"
-  | "permission.list" | "form.list" | "config.get" | "location.get"
-  | "websearch.providers" | "experimental.flag.get" ->
-      q_dup "location[directory]"
+  (* Repeated location[directory] is first-wins in the original
+     (location middleware reads the first value), not a decode
+     error (dual-serve par127). *)
   | _ -> None
 
 
@@ -12318,7 +12325,6 @@ let handler state (request : Http_server.request)
    with
    | Some directory
      when (try Sys.is_directory directory with Sys_error _ -> false) ->
-       ignore (opened_locations state);
        record_location state directory
    | _ -> ());
   let operation = route.operation in
@@ -12388,15 +12394,53 @@ let handler state (request : Http_server.request)
                  [ "full_codemode"; "mcp_apps"; "env_secrets" ])))
   | "experimental.usage.limits" -> Some (loc Json.Null)
   | "location.get" ->
-      Some
-        (bare
-           (Json.Object
-              [ ("directory", Json.String state.directory);
-                ( "project",
-                  Json.Object
-                    [ ("id", Json.String state.project_id);
-                      ("directory", Json.String state.directory);
-                      ("canonical", Json.String state.directory) ] ) ]))
+      let directory = requested_directory state request in
+      let explicit =
+        match Http_server.query_param request "location[directory]" with
+        | Some value when value <> "" -> true
+        | _ -> (
+            match Http_server.header request "x-opencode-directory" with
+            | Some value when value <> "" -> true
+            | _ -> false)
+      in
+      if explicit && not (Sys.file_exists directory) then
+        Some
+          (error "LocationNotFoundError"
+             [ ( "location",
+                 Json.Object [ ("directory", Json.String directory) ] ) ]
+             ("Location not found: " ^ directory))
+      else if
+        explicit
+        && not (try Sys.is_directory directory with Sys_error _ -> false)
+      then
+        Some
+          (error "UnknownError"
+             [ ( "ref",
+                 Json.String
+                   (Printf.sprintf "err_%08x"
+                      (Random.int 0x10000000)) ) ]
+             "Server failed to handle the request. Check server logs \
+              for details.")
+      else begin
+        record_location state directory;
+        let project_directory = Project_id.root directory in
+        Some
+          (bare
+             (Json.Object
+                [ ("directory", Json.String directory);
+                  ( "project",
+                    Json.Object
+                      [ ( "id",
+                          Json.String
+                            (if
+                               directory = state.directory
+                               && state.project_id <> ""
+                             then state.project_id
+                             else Project_id.resolve directory) );
+                        ("directory", Json.String project_directory);
+                        ("canonical", Json.String project_directory) ] )
+                ]))
+      end
   | "location.reload" -> Some no_content
   | "experimental.location.scratch" ->
       Some (forbidden "No project is disabled")
@@ -12412,6 +12456,11 @@ let handler state (request : Http_server.request)
                    Json.Object [ ("directory", Json.String directory) ])
                  (opened_locations state))))
   | "debug.location.evict" | "experimental.debug.location.evict" ->
+      let directory = requested_directory state request in
+      state.opened_locations <-
+        List.filter
+          (fun (dir, _, _) -> dir <> directory)
+          state.opened_locations;
       Some no_content
   | "fs.read" -> Some (fs_read state request params)
   | "fs.list" -> Some (fs_list state request)

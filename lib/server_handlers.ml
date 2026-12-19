@@ -192,11 +192,13 @@ let location_response ctx value =
 let location_response_for ctx request value =
   let directory =
     match Http_server.query_param request "location[directory]" with
-    | Some directory when directory <> "" -> directory
+    | Some directory when directory <> "" ->
+        Server_gap.normalize_directory directory
     | _ -> (
         match Http_server.header request "x-opencode-directory" with
         | Some directory when directory <> "" ->
-            Http_server.percent_decode directory
+            Server_gap.normalize_directory
+              (Http_server.percent_decode directory)
         | _ -> ctx.directory)
   in
   Http_server.json_response
@@ -1882,12 +1884,12 @@ let model_list ctx request =
               ctx.models)
           types
   in
-  Ok (location_response ctx (Json.Array models))
+  Ok (location_response_for ctx request (Json.Array models))
 
-let model_default ctx =
+let model_default ctx request =
   refresh_catalog_lists ctx;
   Ok
-    (location_response ctx
+    (location_response_for ctx request
        (Option.value ctx.default_model ~default:Json.Null))
 
 let find_by_id items id =
@@ -1895,17 +1897,17 @@ let find_by_id items id =
     (fun item -> Json.find "id" item = Some (Json.String id))
     items
 
-let provider_list ctx =
+let provider_list ctx request =
   refresh_catalog_lists ctx;
-  Ok (location_response ctx (Json.Array ctx.providers))
+  Ok (location_response_for ctx request (Json.Array ctx.providers))
 
-let provider_get ctx params =
+let provider_get ctx request params =
   refresh_catalog_lists ctx;
   match param params "providerID" with
   | None -> Error (invalid_request "providerID is required")
   | Some provider_id -> (
       match find_by_id ctx.all_providers provider_id with
-      | Some provider -> Ok (location_response ctx provider)
+      | Some provider -> Ok (location_response_for ctx request provider)
       | None ->
           Error
             (error "ProviderNotFoundError"
@@ -1915,12 +1917,12 @@ let provider_get ctx params =
 let agent_list ctx request =
   Ok (location_response_for ctx request (Json.Array ctx.agents))
 
-let agent_get ctx params =
+let agent_get ctx request params =
   match param params "agentID" with
   | None -> Error (invalid_request "agentID is required")
   | Some agent_id -> (
       match find_by_id ctx.agents agent_id with
-      | Some agent -> Ok (location_response ctx agent)
+      | Some agent -> Ok (location_response_for ctx request agent)
       | None ->
           Error
             (error "AgentNotFoundError"
@@ -2189,9 +2191,9 @@ let session_form_list ctx params =
               (List.map Session_deep.form_info_json
                  (Session_deep.form_list ctx.deep ~session_id ())))))
 
-let form_list ctx =
+let form_list ctx request =
   Ok
-    (location_response ctx
+    (location_response_for ctx request
        (Json.Array
           (List.map Session_deep.form_info_json
              (Session_deep.form_list ctx.deep ()))))
@@ -5611,9 +5613,22 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
    with
    | Some directory
      when (try Sys.is_directory directory with Sys_error _ -> false) ->
-       ignore (Server_gap.opened_locations Server_gap.default_state);
        Server_gap.record_location Server_gap.default_state directory
-   | _ -> ());
+   | Some _ -> ()
+   | None ->
+       (* Location-scoped groups activate the serve directory;
+          server.info/debug.location do not (par127). *)
+       if
+         List.mem route.Protocol.group
+           [ "server.agent"; "server.command"; "server.config";
+             "server.flag"; "server.form"; "server.fs";
+             "server.integration"; "server.location"; "server.mcp";
+             "server.model"; "server.permission"; "server.plugin";
+             "server.provider"; "server.pty"; "server.reference";
+             "server.shell"; "server.skill"; "server.vcs";
+             "server.websearch" ]
+       then
+         Server_gap.record_location Server_gap.default_state ctx.directory);
   (* Params decode (Effect HttpApi): branded ID schemas reject
      before the handler runs, kind "Params". Patterns probed
      against the v2.5.1 binary. *)
@@ -5896,13 +5911,13 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
     | "experimental.session.export" ->
         Some (session_export ctx request params)
     | "session.diff" -> Some (session_diff ctx request params)
-    | "form.list" -> Some (form_list ctx)
+    | "form.list" -> Some (form_list ctx request)
     | "model.list" -> Some (model_list ctx request)
-    | "model.default" -> Some (model_default ctx)
-    | "provider.list" -> Some (provider_list ctx)
-    | "provider.get" -> Some (provider_get ctx params)
+    | "model.default" -> Some (model_default ctx request)
+    | "provider.list" -> Some (provider_list ctx request)
+    | "provider.get" -> Some (provider_get ctx request params)
     | "agent.list" -> Some (agent_list ctx request)
-    | "agent.get" -> Some (agent_get ctx params)
+    | "agent.get" -> Some (agent_get ctx request params)
     | "config.get" -> Some (config_get ctx)
     | "worktree.list" | "worktree.create" | "worktree.remove"
     | "worktree.refresh" -> (

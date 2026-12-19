@@ -256,3 +256,11 @@ let resolve directory =
                | Some id -> id
                | None -> sha1_hex ("directory:" ^ root))))
   | None -> sha1_hex ("directory:" ^ directory)
+
+(* Project root for a location directory (location.get): the git
+   checkout root when inside one, else the realpath of the
+   directory itself (symlinks resolve into canonical). *)
+let root directory =
+  match git_dir_of directory with
+  | Some (root, _) -> root
+  | None -> (try Unix.realpath directory with _ -> directory)
