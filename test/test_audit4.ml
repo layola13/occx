@@ -35,7 +35,7 @@ let () =
         | _ -> failwith "openapi paths shape")
    | Error _ -> failwith "openapi body parses");
   (* keybind Definitions transcribed from config/keybind.ts. *)
-  check "keybind count" (List.length Tui_keybind.definitions = 242);
+  check "keybind count" (List.length Tui_keybind.definitions = 253);
   (match Tui_keybind.find "app.exit" with
    | Some definition ->
        check "app.exit default"
