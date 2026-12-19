@@ -85,6 +85,15 @@ type context = {
      publish session.inbox.delivered for it. *)
   prompt_wake_inbox :
     (session_id:string -> inbox_id:string -> unit) option;
+  (* session.inbox.cancelled / session.inbox.delivery.changed
+     published by the inbox cancel/update endpoints (dual-serve
+     v2.5.1, par156); only for an own pending item that actually
+     changed/was removed. *)
+  on_inbox_cancelled :
+    (session_id:string -> inbox_id:string -> unit) option;
+  on_inbox_delivery_changed :
+    (session_id:string -> inbox_id:string -> delivery:string -> unit)
+    option;
   (* session.skill.activated published before execution resume. *)
   on_skill_activated :
     (session_id:string -> id:string -> name:string -> text:string -> unit)
@@ -124,7 +133,7 @@ let make_context ?(directory = Sys.getcwd ()) ?(project_id = "")
     ?(agents = [])
     ?(config_entries = []) ?worktree ?(deep = Session_deep.make_state ())
     ?compaction_wake ?prompt_wake ?on_inbox_enqueued ?prompt_wake_inbox
-    ?on_skill_activated ?skill_registry ?skill_resolve ?prompt_hook ?persist_session ?remove_session ?config_defect ?project_worktree store =
+    ?on_inbox_cancelled ?on_inbox_delivery_changed ?on_skill_activated ?skill_registry ?skill_resolve ?prompt_hook ?persist_session ?remove_session ?config_defect ?project_worktree store =
   {
     store;
     directory;
@@ -148,6 +157,8 @@ let make_context ?(directory = Sys.getcwd ()) ?(project_id = "")
     prompt_wake;
     on_inbox_enqueued;
     prompt_wake_inbox;
+    on_inbox_cancelled;
+    on_inbox_delivery_changed;
     on_skill_activated;
     skill_registry;
     skill_resolve;
@@ -2552,7 +2563,19 @@ let session_inbox_list ctx params =
 let session_inbox_cancel ctx params =
   with_session ctx params (fun session_id _ ->
       let inbox_id = Option.value (param params "inboxID") ~default:"" in
+      (* session.inbox.cancelled only when an own pending item was
+         actually removed; unknown/delivered/wrong-session cancels
+         are silent no-ops (dual-serve v2.5.1, par156). *)
+      let existed =
+        match Session_deep.find_inbox ctx.deep inbox_id with
+        | Some item -> item.session_id = session_id
+        | None -> false
+      in
       Session_deep.cancel_inbox ctx.deep ~session_id ~inbox_id;
+      if existed then
+        Option.iter
+          (fun publish -> publish ~session_id ~inbox_id)
+          ctx.on_inbox_cancelled;
       Ok no_content)
 
 let session_inbox_update ctx request params =
@@ -2567,7 +2590,21 @@ let session_inbox_update ctx request params =
           Session_deep.change_delivery ctx.deep ~session_id ~inbox_id
             ~delivery
         with
-        | Ok () -> Ok no_content
+        | Ok () ->
+            Option.iter
+              (fun publish -> publish ~session_id ~inbox_id ~delivery)
+              ctx.on_inbox_delivery_changed;
+            (* Changing a held queue item to steer wakes execution
+               (the item delivers before the next model call);
+               steer -> queue does not wake (dual-serve v2.5.1,
+               par156). *)
+            if delivery = "steer" then
+              (match ctx.prompt_wake_inbox with
+               | Some wake -> wake ~session_id ~inbox_id
+               | None ->
+                   Option.iter (fun wake -> wake session_id)
+                     ctx.prompt_wake);
+            Ok no_content
         | Error () ->
             Error
               (error "ConflictError"

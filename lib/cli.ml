@@ -21821,6 +21821,19 @@ let serve_command args =
                      ~prompt_wake_inbox:(fun ~session_id ~inbox_id ->
                        wake_session_ids ctx ~inbox_ids:[ inbox_id ]
                          session_id)
+                     ~on_inbox_cancelled:(fun ~session_id ~inbox_id ->
+                       Option.iter
+                         (fun producer ->
+                           Server_events.inbox_cancelled producer
+                             ~session_id ~inbox_id)
+                         !serve_event_producer)
+                     ~on_inbox_delivery_changed:
+                       (fun ~session_id ~inbox_id ~delivery ->
+                         Option.iter
+                           (fun producer ->
+                             Server_events.inbox_delivery_changed producer
+                               ~session_id ~inbox_id ~delivery)
+                           !serve_event_producer)
                      ~on_skill_activated:
                        (fun ~session_id ~id ~name ~text ->
                          Option.iter
