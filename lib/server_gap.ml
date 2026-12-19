@@ -3046,6 +3046,56 @@ let take_resolved_event state directory =
 let activation_project_hook : (state -> string -> unit) ref =
   ref (fun _ _ -> ())
 
+(* Activation cascade (dual-serve par157): building a location
+   publishes one .updated per registry, data {}, envelope
+   location = activated directory, in this order; git locations
+   also publish vcs.branch.updated {branch} after model.updated
+   (detached HEAD publishes none). Per directory, not per
+   project: a subdir activation cascades even when the root is
+   already active, and vice versa. The original emits them
+   asynchronously as each registry finishes loading; the set
+   and order match. *)
+let activation_branch directory =
+  match Project_id.git_dir_of directory with
+  | None -> None
+  | Some (_, git_dir) -> (
+      match
+        (try
+           let ic = open_in (Filename.concat git_dir "HEAD") in
+           let line = input_line ic in
+           close_in ic;
+           Some (String.trim line)
+         with _ -> None)
+      with
+      | Some head
+        when String.length head > 16
+             && String.sub head 0 16 = "ref: refs/heads/" ->
+          let branch = String.sub head 16 (String.length head - 16) in
+          if branch = "" then None else Some branch
+      | _ -> None)
+
+let record_activation_cascade state directory =
+  let emit type_ data = record_event_loc state ~location:directory type_ data in
+  List.iter
+    (fun type_ -> emit type_ (Json.Object []))
+    [ "integration.updated"; "provider.updated"; "model.updated" ];
+  (match activation_branch directory with
+   | Some branch ->
+       emit "vcs.branch.updated"
+         (Json.Object [ ("branch", Json.String branch) ])
+   | None -> ());
+  List.iter
+    (fun type_ -> emit type_ (Json.Object []))
+    [
+      "agent.updated";
+      "command.updated";
+      "skill.updated";
+      "artifact.updated";
+      "websearch.updated";
+      "reference.updated";
+      "plugin.updated";
+    ]
+
 let record_location ?(events = true) state directory =
   let directory = normalize_directory directory in
   let now = Unix.gettimeofday () *. 1000. in
@@ -3076,7 +3126,39 @@ let record_location ?(events = true) state directory =
     (match take_resolved_event state directory with
      | Some data -> record_event state "worktree.resolved" data
      | None -> ());
-    !activation_project_hook state directory
+    !activation_project_hook state directory;
+    record_activation_cascade state directory
+  end
+
+(* location.reload / debug evict (dual-serve par157): only an
+   opened location shuts down (location.shutdown, data {},
+   envelope location = directory); reload then rebuilds it
+   (cascade again, no project.updated / worktree.resolved --
+   those gates are per project/process), evict drops it so the
+   next activation cascades again. Reloading or evicting a
+   location that was never opened is a silent 204. *)
+let location_is_open state directory =
+  List.exists (fun (dir, _, _) -> dir = directory) state.opened_locations
+
+let reload_location state directory =
+  let directory = normalize_directory directory in
+  if location_is_open state directory then begin
+    record_event_loc state ~location:directory "location.shutdown"
+      (Json.Object []);
+    Hashtbl.remove state.activation_seen directory;
+    record_location state directory
+  end
+
+let evict_location state directory =
+  let directory = normalize_directory directory in
+  if location_is_open state directory then begin
+    record_event_loc state ~location:directory "location.shutdown"
+      (Json.Object []);
+    Hashtbl.remove state.activation_seen directory;
+    state.opened_locations <-
+      List.filter
+        (fun (dir, _, _) -> dir <> directory)
+        state.opened_locations
   end
 
 (* debug.location lists activated locations only; the serve
@@ -12977,7 +13059,9 @@ let handler state (request : Http_server.request)
                         ("canonical", Json.String project_directory) ] )
                 ]))
       end
-  | "location.reload" -> Some no_content
+  | "location.reload" ->
+      reload_location state (requested_directory state request);
+      Some no_content
   | "experimental.location.scratch" ->
       Some (forbidden "No project is disabled")
   | "config.shells" -> Some (bare (shells_list ()))
@@ -12992,11 +13076,7 @@ let handler state (request : Http_server.request)
                    Json.Object [ ("directory", Json.String directory) ])
                  (opened_locations state))))
   | "debug.location.evict" | "experimental.debug.location.evict" ->
-      let directory = requested_directory state request in
-      state.opened_locations <-
-        List.filter
-          (fun (dir, _, _) -> dir <> directory)
-          state.opened_locations;
+      evict_location state (requested_directory state request);
       Some no_content
   | "fs.read" -> Some (fs_read state request params)
   | "fs.list" -> Some (fs_list state request)

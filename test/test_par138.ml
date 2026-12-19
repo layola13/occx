@@ -61,9 +61,17 @@ let () =
   let sub = Filename.concat proj "sub" in
   Unix.mkdir sub 0o755;
   let state = Server_gap.make_state ~directory:proj () in
+  (* par157: activation also emits the registry cascade;
+     this test asserts only resolved/project.updated. *)
+  let drain () =
+    List.filter
+      (fun (type_, _, _, _) ->
+        type_ = "worktree.resolved" || type_ = "project.updated")
+      (Server_gap.drain_events_with_id state)
+  in
   (* plain directory: project.updated only, no resolved *)
   Server_gap.record_location state plain;
-  let events = Server_gap.drain_events_with_id state in
+  let events = drain () in
   check "plain one event" (List.length events = 1);
   (match events with
    | [ (type_, data, _, location) ] ->
@@ -74,7 +82,7 @@ let () =
    | _ -> failwith "par138: plain shape");
   (* subdir activation: resolved (root) then project.updated (sub) *)
   Server_gap.record_location state sub;
-  let events = Server_gap.drain_events_with_id state in
+  let events = drain () in
   check "sub two events" (List.length events = 2);
   (match events with
    | [ (t1, d1, _, l1); (t2, d2, _, l2) ] ->
@@ -93,11 +101,10 @@ let () =
    | _ -> failwith "par138: sub shape");
   (* root after subdir: nothing (per-project gates) *)
   Server_gap.record_location state proj;
-  check "root after sub quiet"
-    (Server_gap.drain_events_with_id state = []);
+  check "root after sub quiet" (drain () = []);
   (* repeat activation: nothing *)
   Server_gap.record_location state sub;
-  check "repeat quiet" (Server_gap.drain_events_with_id state = []);
+  check "repeat quiet" (drain () = []);
   (* take_resolved_event once-only, plain never *)
   let state2 = Server_gap.make_state ~directory:proj () in
   check "plain never resolves"
