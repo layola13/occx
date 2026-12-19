@@ -498,17 +498,37 @@ let info_json ctx session =
 
 let param params name = List.assoc_opt name params
 
+(* Effect Schema NumberFromString: JS Number() semantics, then
+   integer check. " 2", "2.0", "0x10", "1e2" parse; "" is 0;
+   "1.5"/"NaN"/"Infinity" fail the integer check. *)
 let query_int (request : Http_server.request) name =
   match Http_server.query_param request name with
   | None -> Ok None
-  | Some "" -> Ok (Some 0)
   | Some raw -> (
-      match int_of_string_opt raw with
-      | Some value -> Ok (Some value)
-      | None ->
+      let trimmed = Http_server.trim raw in
+      let parsed =
+        if trimmed = "" then Some 0.0
+        else if String.contains trimmed '_' then None
+        else
+          match float_of_string_opt trimmed with
+          | Some value -> Some value
+          | None -> (
+              match int_of_string_opt trimmed with
+              | Some value -> Some (float_of_int value)
+              | None -> None)
+      in
+      match parsed with
+      | Some value
+        when Float.is_finite value && Float.equal value (Float.round value)
+        ->
+          Ok (Some (int_of_float value))
+      | _ ->
           Error
             (kind_error "Query"
                (Printf.sprintf "Expected an integer\n  at [%S]" name)))
+
+let query_dup (request : Http_server.request) name =
+  List.length (List.filter (fun (key, _) -> key = name) request.query) > 1
 
 (* Session.ListCursor (schema/session.ts): base64url of the JSON
    list filter plus anchor; the canonical session list cursor. *)
@@ -1582,9 +1602,34 @@ let session_messages ctx request params =
   match param params "sessionID" with
   | None -> Error (invalid_request "sessionID is required")
   | Some session_id -> (
-      let cursor_raw = Http_server.query_param request "cursor" in
+      (* Repeated query keys decode as arrays in the original and
+         fail the scalar schema; empty cursor counts as absent. *)
+      let dup_error =
+        if query_dup request "limit" then
+          Some (kind_error "Query" "Expected string\n  at [\"limit\"]")
+        else if query_dup request "cursor" then
+          Some (kind_error "Query" "Expected string\n  at [\"cursor\"]")
+        else if query_dup request "order" then
+          Some
+            (kind_error "Query"
+               "Expected \"asc\" | \"desc\"\n  at [\"order\"]")
+        else if query_dup request "type" then
+          Some
+            (kind_error "Query"
+               "Expected \"agent-switched\" | \"model-switched\" | \
+                \"location-switched\" | \"user\" | \"synthetic\" | \
+                \"system\" | \"skill\" | \"shell\" | \"assistant\" | \
+                \"compaction\" | \"idle\"\n  at [\"type\"]")
+        else None
+      in
+      let cursor_raw =
+        match Http_server.query_param request "cursor" with
+        | Some "" -> None
+        | other -> other
+      in
       let order_raw = Http_server.query_param request "order" in
-      if cursor_raw <> None && order_raw <> None then
+      if dup_error <> None then Error (Option.get dup_error)
+      else if cursor_raw <> None && order_raw <> None then
         Error (invalid_cursor "Cursor cannot be combined with order")
       else
         let decoded =
@@ -1627,7 +1672,8 @@ let session_messages ctx request params =
             Error
               (kind_error "Query"
                  (if limit < 1 then
-                    "Expected a value greater than 0\n  at [\"limit\"]"
+                    "Expected a value greater than or equal to 1\n  at \
+                     [\"limit\"]"
                   else
                     "Expected a value less than or equal to 200\n  at [\"limit\"]"))
           else
