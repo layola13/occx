@@ -93,6 +93,7 @@ type state = {
   mutable pair_denied : string option;
   mutable directory : string;
   mutable project_id : string;
+  started_ms : float;
   (* Locations opened so far (directory, created_ms, active_ms) in
      open order: debug.location lists them, project.list sorts by
      active descending. A location opens on the first request that
@@ -345,6 +346,7 @@ let make_state ?(password = None) ?(machines_enabled = false)
     pair_denied;
     directory;
     project_id;
+    started_ms = Unix.gettimeofday () *. 1000.;
     opened_locations = [];
     pair_codes = Hashtbl.create 16;
     machines = Hashtbl.create 16;
@@ -2984,7 +2986,24 @@ let record_location state directory =
         state.opened_locations
   else
     state.opened_locations <-
-      state.opened_locations @ [ (directory, now, now) ]
+      state.opened_locations @ [ (directory, now, now) ];
+  (* Location activation touches ProjectTable.time_active
+     (project.ts touch on location open); the row itself is
+     created by wiring/session paths. *)
+  (match state.db with
+   | Some db ->
+       let project_id =
+         if directory = normalize_directory state.directory
+            && state.project_id <> ""
+         then state.project_id
+         else Project_id.resolve directory
+       in
+       ignore
+         (Sqlite_store.exec db
+            (Printf.sprintf
+               "UPDATE project SET time_active = %d WHERE id = %s;"
+               (int_of_float now) (Sqlite_store.sql_text project_id)))
+   | None -> ())
 
 (* debug.location lists activated locations only; the serve
    directory appears once a location-scoped request resolves it
@@ -11275,6 +11294,28 @@ let project_columns =
 let project_visible_sql =
   "id NOT LIKE 'scratch-%' AND id NOT LIKE 'global:%'"
 
+(* Cold serve: the serve project row is created by startup wiring
+   in this process, but the original only creates it on location
+   activation, so project.list/update hide a serve row created
+   since process start until its directory is opened. Rows from
+   earlier runs (restart) are visible cold. *)
+let project_visible_now state info =
+  match (string_field info "id", Json.find "time" info) with
+  | Some id, Some time when id = state.project_id && id <> "" -> (
+      let created =
+        match Json.find "created" time with
+        | Some (Json.Number text) -> float_of_string_opt text
+        | _ -> None
+      in
+      match created with
+      | Some created when created >= state.started_ms ->
+          List.exists
+            (fun (dir, _, _) ->
+              dir = normalize_directory state.directory)
+            state.opened_locations
+      | _ -> true)
+  | _ -> true
+
 let project_row state project_id =
   match state.db with
   | None -> None
@@ -11284,7 +11325,10 @@ let project_row state project_id =
           (Printf.sprintf "FROM project WHERE %s AND id = %s"
              project_visible_sql (Sqlite_store.sql_text project_id))
       with
-      | Ok (row :: _) -> project_info_of_row row
+      | Ok (row :: _) -> (
+          match project_info_of_row row with
+          | Some info when project_visible_now state info -> Some info
+          | _ -> None)
       | _ -> None)
 
 let project_list_rows state archived =
@@ -11298,7 +11342,11 @@ let project_list_rows state archived =
              project_visible_sql
              (if archived then "" else " AND time_archived IS NULL"))
       with
-      | Ok rows -> Some (List.filter_map project_info_of_row rows)
+      | Ok rows ->
+          Some
+            (List.filter
+               (project_visible_now state)
+               (List.filter_map project_info_of_row rows))
       | Error _ -> Some [])
 
 let project_update state request params =

@@ -1118,8 +1118,7 @@ let upsert_project store ~id ~worktree ?vcs ?name () =
           sql_int64 now;
           sql_text "[]";
         ]
-    ^ ") ON CONFLICT(id) DO UPDATE SET vcs = excluded.vcs, \
-       time_updated = excluded.time_updated;"
+    ^ ") ON CONFLICT(id) DO UPDATE SET vcs = excluded.vcs;"
   in
   let* _ = exec store script in
   Ok ()
