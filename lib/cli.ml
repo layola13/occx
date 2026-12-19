@@ -19833,7 +19833,7 @@ let server_catalog_lists ctx =
     let chat =
       List.filter_map
         (fun (_, (model : Models_catalog.model_info)) ->
-          if model.type_ = "chat" then Some model else None)
+          if Models_catalog.is_chat_model model then Some model else None)
         paired
     in
     let preferred = Models_catalog.prefer_free chat in

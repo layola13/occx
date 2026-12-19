@@ -169,7 +169,7 @@ let empty_model provider_id id =
     model_id = id;
     provider_id;
     canonical = None;
-    type_ = "chat";
+    type_ = "";
     family = None;
     name = id;
     package = None;
@@ -189,6 +189,10 @@ let empty_model provider_id id =
     limit_input = None;
     limit_output = 32_000;
   }
+
+(* schema/model.ts: an unset type means chat. *)
+let is_chat_model (model : model_info) =
+  model.type_ = "" || model.type_ = "chat"
 
 let supports_text (model : model_info) =
   let has_text items =
@@ -1353,6 +1357,7 @@ let decode_source_provider ~collect ~today value =
                    provider =
                      {
                        (empty_provider id) with
+                       integration_id = Some id;
                        name;
                        activation = Auto;
                        package;
@@ -1774,7 +1779,7 @@ let prepare catalog =
              List.filter
                (fun (model : model_info) ->
                  model.status <> "deprecated"
-                 && (model.type_ <> "chat" || supports_text model)
+                 && (not (is_chat_model model) || supports_text model)
                  && not
                       (snapshot.provider.id = "amazon-bedrock"
                       && List.mem model.model_id bedrock_profile_only_ids))
@@ -2495,7 +2500,7 @@ let speed_offered catalog (model : model_info) =
 let available_models catalog =
   all_models catalog
   |> List.filter (fun (model : model_info) ->
-         model.enabled && model.type_ = "chat" && speed_offered catalog model)
+         model.enabled && is_chat_model model && speed_offered catalog model)
   |> List.sort (fun (left : model_info) (right : model_info) -> compare right.released left.released)
   |> prefer_free
 
@@ -2517,7 +2522,7 @@ let available_of_types catalog types =
 let default_model catalog ~configured ~recent =
   let enabled provider_id model_id =
     match find_model catalog provider_id model_id with
-    | Some model when model.enabled && model.type_ = "chat" -> Some model
+    | Some model when model.enabled && is_chat_model model -> Some model
     | _ -> None
   in
   let from_configured =
@@ -2717,7 +2722,8 @@ let model_to_json (model : model_info) =
        ("providerID", Json.String model.provider_id);
      ]
      @ opt_field "canonical" (fun s -> Json.String s) model.canonical
-     @ [ ("type", Json.String model.type_) ]
+     @ (if model.type_ = "" then []
+        else [ ("type", Json.String model.type_) ])
      @ opt_field "family" (fun s -> Json.String s)
          (match model.family with Some "" -> None | other -> other)
      @ [ ("name", Json.String model.name) ]
@@ -2808,11 +2814,8 @@ let provider_to_json (provider : provider_info) =
   Json.Object
     ([ ("id", Json.String provider.id) ]
      @ opt_field "canonical" (fun s -> Json.String s) provider.canonical
-     @ [
-         ( "integrationID",
-           Json.String
-             (Option.value provider.integration_id ~default:provider.id) );
-       ]
+     @ opt_field "integrationID" (fun s -> Json.String s)
+         provider.integration_id
      @ [
          ("name", Json.String provider.name);
          ( "activation",
@@ -2994,7 +2997,7 @@ let model_of_json value =
             Option.value (field_string "modelID" value) ~default:id;
           provider_id;
           canonical = field_string "canonical" value;
-          type_ = Option.value (field_string "type" value) ~default:"chat";
+          type_ = Option.value (field_string "type" value) ~default:"";
           family = field_string "family" value;
           name;
           package = field_string "package" value;

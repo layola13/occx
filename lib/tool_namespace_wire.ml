@@ -331,7 +331,7 @@ let models env input =
       (fun (snapshot : Models_catalog.snapshot) ->
         snapshot.models
         |> List.filter (fun (model : Models_catalog.model_info) ->
-               model.type_ = type_ && model.enabled)
+               (model.type_ = type_ || (type_ = "chat" && model.type_ = "")) && model.enabled)
         |> List.map (fun (model : Models_catalog.model_info) ->
                ( {
                    Tool_namespace.provider_id = model.provider_id;

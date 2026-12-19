@@ -236,7 +236,7 @@ let missing env (ref : SM.model_ref) type_ =
             (fun (model : MC.model_info) ->
               model.id = ref.id
               && List.mem model.type_
-                   [ "chat"; "image"; "video"; "decision"; "transcription"; "speech" ])
+                   [ ""; "chat"; "image"; "video"; "decision"; "transcription"; "speech" ])
             snapshot.models)
       env.catalog
   in
@@ -277,7 +277,7 @@ let resolve env (ref : SM.model_ref) type_ =
       with
       | None -> Error (missing env ref type_)
       | Some model ->
-          if model.type_ <> type_ then Error (missing env ref type_)
+          if model.type_ <> type_ && not (type_ = "chat" && model.type_ = "") then Error (missing env ref type_)
           else if
             ref.variant <> None
             && not

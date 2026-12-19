@@ -309,7 +309,7 @@ let ensure_dir dir =
    MUST be bumped whenever any type reachable from
    Models_catalog.catalog changes shape; the Obj.size walk is a
    second line of defence if it is ever forgotten. *)
-let decoded_cache_schema = "ocaml-opencode-catalog-v2"
+let decoded_cache_schema = "ocaml-opencode-catalog-v3"
 
 let decoded_cache_path options payload =
   let digest =

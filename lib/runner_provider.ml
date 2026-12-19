@@ -2730,7 +2730,7 @@ let find_available catalog provider_id model_id =
   | Some snapshot ->
       List.find_opt
         (fun (model : Models_catalog.model_info) ->
-          model.id = model_id && model.enabled && model.type_ = "chat")
+          model.id = model_id && model.enabled && Models_catalog.is_chat_model model)
         snapshot.models
       |> Option.map (fun model -> (snapshot, model))
 
