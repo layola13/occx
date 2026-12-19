@@ -78,16 +78,20 @@ let error_force_required = function
   | Git_worktree { force_required; _ } -> Some force_required
   | _ -> None
 
-(* protocol WorktreeError envelope: name/data, httpApiStatus 400 *)
+(* protocol WorktreeError envelope: _tag/name/data with
+   forceRequired null when absent, httpApiStatus 400 *)
 let error_to_json error =
   let data =
-    [ ("message", Json.String (error_message error)) ]
-    @ (match error_force_required error with
-       | Some value -> [ ("forceRequired", Json.Bool value) ]
-       | None -> [])
+    [ ("message", Json.String (error_message error));
+      ( "forceRequired",
+        match error_force_required error with
+        | Some value -> Json.Bool value
+        | None -> Json.Null ) ]
   in
   Json.Object
-    [ ("name", Json.String "WorktreeError"); ("data", Json.Object data) ]
+    [ ("_tag", Json.String "WorktreeError");
+      ("name", Json.String "WorktreeError");
+      ("data", Json.Object data) ]
 
 let trim s =
   let n = String.length s in

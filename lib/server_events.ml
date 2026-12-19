@@ -116,7 +116,6 @@ let publish_id producer ~metadata ~location:id_location ~id ~type_ ~data =
         "session.skill.activated";
         "session.revert.staged";
         "session.revert.cleared";
-        "project.updated";
         "integration.updated";
         "provider.updated";
         "model.updated";

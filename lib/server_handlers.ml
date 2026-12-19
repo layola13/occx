@@ -5227,7 +5227,11 @@ let pv_validate operation (request : Http_server.request) =
         q_error (Printf.sprintf "Expected %s\n  at [%S]" expected name)
   in
   let q_bool name =
-    q_enum name "\"true\" | \"false\"" [ "true"; "false" ]
+    if List.length (List.filter (fun (n, _) -> n = name) request.query) > 1
+    then
+      q_error
+        (Printf.sprintf "Expected \"true\" | \"false\"\n  at [%S]" name)
+    else q_enum name "\"true\" | \"false\"" [ "true"; "false" ]
   in
   let q_int_range name ~min ~max =
     match q name with
@@ -5523,7 +5527,13 @@ let pv_validate operation (request : Http_server.request) =
       q_enum "tools" "\"none\" | \"summary\" | \"detail\""
         [ "none"; "summary"; "detail" ]
   | "plugin.gui" -> q_dup "id"
-  | "worktree.list" -> q_dup "projectID"
+  | "worktree.list" ->
+      if
+        List.length
+          (List.filter (fun (n, _) -> n = "projectID") request.query)
+        > 1
+      then q_error "Expected Project.ID\n  at [\"projectID\"]"
+      else None
   | "fs.list" -> q_dup "path"
   | "debug.heapDump" -> q_dup "directory"
   | "vcs.init" -> q_dup "provider"

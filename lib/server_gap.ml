@@ -10902,33 +10902,199 @@ let credential_handler state request operation params =
                Some no_content))
   | _ -> None
 
+(* project.ts fromRow / list / update over ProjectTable. *)
+let project_info_of_row = function
+  | [ Some id; Some canonical; vcs; name; icon_url; icon_override;
+      icon_color; Some created; Some updated; Some active; archived;
+      sandboxes; commands ] ->
+      let nonempty = function Some value when value <> "" -> Some value | _ -> None in
+      let icon_fields =
+        List.filter_map
+          (fun (key, value) ->
+            Option.map (fun value -> (key, Json.String value)) (nonempty value))
+          [ ("url", icon_url); ("override", icon_override);
+            ("color", icon_color) ]
+      in
+      let commands_field =
+        match commands with
+        | Some text -> (
+            match Json.parse text with
+            | Ok (Json.Object _ as value) -> (
+                match Json.find "start" value with
+                | Some (Json.String start) ->
+                    [ ( "commands",
+                        Json.Object [ ("start", Json.String start) ] ) ]
+                | _ -> [])
+            | _ -> [])
+        | None -> []
+      in
+      let sandbox_list =
+        match sandboxes with
+        | Some text -> (
+            match Json.parse text with
+            | Ok (Json.Array items) ->
+                Json.Array
+                  (List.filter
+                     (function Json.String _ -> true | _ -> false)
+                     items)
+            | _ -> Json.Array [])
+        | None -> Json.Array []
+      in
+      let number text = Json.Number text in
+      Some
+        (Json.Object
+           ([ ("id", Json.String id); ("canonical", Json.String canonical) ]
+           @ (match nonempty vcs with
+              | Some vcs -> [ ("vcs", Json.String vcs) ]
+              | None ->
+                  if Sys.file_exists (canonical ^ "/.git") then
+                    [ ("vcs", Json.String "git") ]
+                  else [])
+           @ (match nonempty name with
+              | Some name -> [ ("name", Json.String name) ]
+              | None -> [])
+           @ (if icon_fields = [] then []
+              else [ ("icon", Json.Object icon_fields) ])
+           @ commands_field
+           @ [
+               ( "time",
+                 Json.Object
+                   ([ ("created", number created);
+                      ("updated", number updated);
+                      ("active", number active) ]
+                   @ (match archived with
+                      | Some archived -> [ ("archived", number archived) ]
+                      | None -> [])) );
+               ("sandboxes", sandbox_list);
+             ]))
+  | _ -> None
+
+let project_columns =
+  [ "id"; "worktree"; "vcs"; "name"; "icon_url"; "icon_url_override";
+    "icon_color"; "time_created"; "time_updated"; "time_active";
+    "time_archived"; "sandboxes"; "commands" ]
+
+let project_visible_sql =
+  "id NOT LIKE 'scratch-%' AND id NOT LIKE 'global:%'"
+
+let project_row state project_id =
+  match state.db with
+  | None -> None
+  | Some db -> (
+      match
+        Sqlite_store.query db project_columns
+          (Printf.sprintf "FROM project WHERE %s AND id = %s"
+             project_visible_sql (Sqlite_store.sql_text project_id))
+      with
+      | Ok (row :: _) -> project_info_of_row row
+      | _ -> None)
+
+let project_list_rows state archived =
+  match state.db with
+  | None -> None
+  | Some db -> (
+      match
+        Sqlite_store.query db project_columns
+          (Printf.sprintf
+             "FROM project WHERE %s%s ORDER BY time_active DESC, id ASC"
+             project_visible_sql
+             (if archived then "" else " AND time_archived IS NULL"))
+      with
+      | Ok rows -> Some (List.filter_map project_info_of_row rows)
+      | Error _ -> Some [])
+
 let project_update state request params =
   let project_id =
     Option.value (List.assoc_opt "projectID" params) ~default:""
   in
-  let projects = collection state "project" in
-  match
-    List.find_opt
-      (fun item -> string_field item "id" = Some project_id)
-      !projects
-  with
-  | None ->
-      error "ProjectNotFoundError"
-        [ ("projectID", Json.String project_id) ]
-        ("Project not found: " ^ project_id)
-  | Some item -> (
-      match parse_body request with
-      | Error response -> response
-      | Ok payload ->
-          let updated = merge payload item in
-          projects :=
-            List.map
-              (fun candidate ->
-                if string_field candidate "id" = Some project_id then
-                  updated
-                else candidate)
-              !projects;
-          json updated)
+  let not_found () =
+    error "ProjectNotFoundError"
+      [ ("projectID", Json.String project_id) ]
+      ("Project not found: " ^ project_id)
+  in
+  match parse_body request with
+  | Error response -> response
+  | Ok payload -> (
+      let canonical = string_field payload "canonical" in
+      (match state.db with
+          | Some db when project_row state project_id <> None ->
+              (match canonical with
+               | Some value when value = "" || value.[0] <> '/' ->
+                   (* AbsolutePath is a branded string; the DB column
+                      decode dies on a relative canonical. *)
+                   error "UnknownError"
+                     [ ("ref", Json.String (unknown_error_ref ())) ]
+                     "Server failed to handle the request. Check \
+                      server logs for details."
+               | _ ->
+              let set_text column = function
+                | None -> []
+                | Some value ->
+                    [ Printf.sprintf "%s = %s" column
+                        (if value = "" then "NULL"
+                         else Sqlite_store.sql_text value) ]
+              in
+              let icon = Json.find "icon" payload in
+              let icon_field key =
+                match icon with
+                | Some icon -> string_field icon key
+                | None -> None
+              in
+              let commands_set =
+                match Json.find "commands" payload with
+                | Some commands -> (
+                    match string_field commands "start" with
+                    | None -> []
+                    | Some "" -> [ "commands = NULL" ]
+                    | Some start ->
+                        [ Printf.sprintf "commands = %s"
+                            (Sqlite_store.sql_text
+                               (Json.to_string
+                                  (Json.Object
+                                     [ ("start", Json.String start) ]))) ])
+                | None -> []
+              in
+              let sets =
+                (match canonical with
+                 | Some value ->
+                     [ Printf.sprintf "worktree = %s"
+                         (Sqlite_store.sql_text value) ]
+                 | None -> [])
+                @ set_text "name" (string_field payload "name")
+                @ set_text "icon_url_override" (icon_field "override")
+                @ set_text "icon_color" (icon_field "color")
+                @ commands_set
+                @ [ Printf.sprintf "time_updated = %d" (now_ms ()) ]
+              in
+              ignore
+                (Sqlite_store.exec db
+                   (Printf.sprintf "UPDATE project SET %s WHERE id = %s;"
+                      (String.concat ", " sets)
+                      (Sqlite_store.sql_text project_id)));
+              (match project_row state project_id with
+               | Some info ->
+                   record_event state "project.updated" info;
+                   json info
+               | None -> not_found ()))
+          | _ ->
+              let projects = collection state "project" in
+              (match
+                 List.find_opt
+                   (fun item -> string_field item "id" = Some project_id)
+                   !projects
+               with
+               | None -> not_found ()
+               | Some item ->
+                   let updated = merge payload item in
+                   projects :=
+                     List.map
+                       (fun candidate ->
+                         if string_field candidate "id" = Some project_id
+                         then updated
+                         else candidate)
+                       !projects;
+                   record_event state "project.updated" updated;
+                   json updated)))
 
 (* Saved approvals live in the permission table (written by the
    turn's on_save); the collection is only a cache for update/
@@ -11471,7 +11637,13 @@ let pv_validate operation (request : Http_server.request) params =
              (Printf.sprintf "Expected %s\n  at [%S]" expected name))
   in
   let q_bool name =
-    q_enum name "\"true\" | \"false\"" [ "true"; "false" ]
+    match q_dup name with
+    | Some _ ->
+        Some
+          (pv_kind_error "Query"
+             (Printf.sprintf
+                "Expected \"true\" | \"false\"\n  at [%S]" name))
+    | None -> q_enum name "\"true\" | \"false\"" [ "true"; "false" ]
   in
   let q_int name ~min ~min_message =
     match q name with
@@ -11538,9 +11710,15 @@ let pv_validate operation (request : Http_server.request) params =
              | Some (Json.Object _ as icon) ->
                  pv_first
                    [ pv_opt_string ~prefix:[ pv_k "icon" ] icon "url";
+                     pv_opt_string ~prefix:[ pv_k "icon" ] icon "override";
                      pv_opt_string ~prefix:[ pv_k "icon" ] icon "color" ]
              | Some _ -> pv_expected "Project.Icon" [ pv_k "icon" ]);
-            pv_opt_object ~expected:"Project.Commands" p "commands" ])
+            (match Json.find "commands" p with
+             | None -> None
+             | Some (Json.Object _ as commands) ->
+                 pv_opt_string ~prefix:[ pv_k "commands" ] commands
+                   "start"
+             | Some _ -> pv_expected "Project.Commands" [ pv_k "commands" ]) ])
   | "permission.saved.update" ->
       with_payload (fun p ->
           [ pv_opt_string ~null_ok:true p "action";
@@ -12147,35 +12325,41 @@ let handler state (request : Http_server.request)
   | "project.list" -> (
       match Http_server.query_param request "archived" with
       | Some ("true" | "false") | None ->
-          let ms value = Json.Number (Printf.sprintf "%.0f" value) in
+          let archived =
+            Http_server.query_param request "archived" = Some "true"
+          in
           let rows =
-            opened_locations state
-            |> List.sort (fun (_, _, a) (_, _, b) -> compare b a)
-            |> List.map (fun (directory, created, active) ->
-                   Json.Object
-                     ([
-                        ( "id",
-                          Json.String
-                            (if
-                               directory = state.directory
-                               && state.project_id <> ""
-                             then state.project_id
-                             else Project_id.resolve directory) );
-                        ("canonical", Json.String directory);
-                      ]
-                     @ (if Sys.file_exists (directory ^ "/.git") then
-                          [ ("vcs", Json.String "git") ]
-                        else [])
-                     @ [
-                         ( "time",
-                           Json.Object
-                             [
-                               ("created", ms created);
-                               ("updated", ms created);
-                               ("active", ms active);
-                             ] );
-                         ("sandboxes", Json.Array []);
-                       ]))
+            match project_list_rows state archived with
+            | Some rows -> rows
+            | None ->
+                let ms value = Json.Number (Printf.sprintf "%.0f" value) in
+                opened_locations state
+                |> List.sort (fun (_, _, a) (_, _, b) -> compare b a)
+                |> List.map (fun (directory, created, active) ->
+                       Json.Object
+                         ([
+                            ( "id",
+                              Json.String
+                                (if
+                                   directory = state.directory
+                                   && state.project_id <> ""
+                                 then state.project_id
+                                 else Project_id.resolve directory) );
+                            ("canonical", Json.String directory);
+                          ]
+                         @ (if Sys.file_exists (directory ^ "/.git") then
+                              [ ("vcs", Json.String "git") ]
+                            else [])
+                         @ [
+                             ( "time",
+                               Json.Object
+                                 [
+                                   ("created", ms created);
+                                   ("updated", ms created);
+                                   ("active", ms active);
+                                 ] );
+                             ("sandboxes", Json.Array []);
+                           ]))
           in
           Some (bare (Json.Array rows))
       | Some _ ->
