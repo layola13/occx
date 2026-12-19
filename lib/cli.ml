@@ -14648,6 +14648,12 @@ let config_reload_hook :
     option ref =
   ref None
 
+(* Serve wiring installs this so a watcher/reload rebuild also
+   refreshes the server context's config.get snapshot and flags
+   (dual-serve par176: the watcher rebuilt ctx entries but
+   config.get kept serving the startup snapshot). *)
+let config_reloaded_hook : (unit -> unit) option ref = ref None
+
 (* Credential changes during the session (connect/delete) must
    reach the model catalog immediately: connected() syncs
    integration/model/provider in the original. *)
@@ -19982,6 +19988,9 @@ let reload_config_now ctx ~paths ~directory =
                      Server_events.publish producer
                        ~type_:"config.updated" ~data:(Json.Object [])
                  | None -> ());
+                (match !config_reloaded_hook with
+                 | Some sync -> (try sync () with _ -> ())
+                 | None -> ());
     Ok ()
   with e -> Error (Printexc.to_string e)
 
@@ -21938,25 +21947,26 @@ let serve_command args =
                     after writing the global document (config.ts
                     update), refreshing what config.get and
                     experimental.flag.get serve. *)
+                 let sync_server_config () =
+                   Server_handlers.set_config_entries server_ctx
+                     (Server_seed.entries_json ctx.config_entries);
+                   Server_gap.set_flags Server_gap.default_state
+                     (Json.Object
+                        (List.map
+                           (fun (key, flag_state) ->
+                             ( key,
+                               Json.Bool flag_state.Server_seed.enabled ))
+                           (Server_seed.resolve_flags
+                              ~channel:app_channel ctx.config_entries)
+                        @ [ ( "automations",
+                              Json.Bool
+                                (Option.value ctx.config.Config.automations
+                                   ~default:true) ) ]))
+                 in
+                 config_reloaded_hook := Some sync_server_config;
                  Server_gap.set_config_reload Server_gap.default_state
                    (fun () ->
-                     ignore (reload_config_now ctx ~paths ~directory);
-                     Server_handlers.set_config_entries server_ctx
-                       (Server_seed.entries_json ctx.config_entries);
-                     Server_gap.set_flags Server_gap.default_state
-                       (Json.Object
-                          (List.map
-                             (fun (key, flag_state) ->
-                               ( key,
-                                 Json.Bool
-                                   flag_state.Server_seed.enabled ))
-                             (Server_seed.resolve_flags
-                                ~channel:app_channel ctx.config_entries)
-                          @ [ ( "automations",
-                                Json.Bool
-                                  (Option.value
-                                     ctx.config.Config.automations
-                                     ~default:true) ) ])));
+                     ignore (reload_config_now ctx ~paths ~directory));
                  let result =
                    serve_with_events paths options server_ctx
                  in

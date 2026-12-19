@@ -13158,6 +13158,14 @@ let handler state (request : Http_server.request)
       end
   | "location.reload" ->
       reload_location state (requested_directory state request);
+      (* Reload rebuilds the loaded locations' services, so the
+         serve config is re-read from disk (dual-serve par176:
+         a config file created after startup appears in
+         config.get only after reload/watcher in the original;
+         ours never re-read it on this endpoint). *)
+      (match state.config_reload with
+       | Some reload -> (try reload () with _ -> ())
+       | None -> ());
       Some no_content
   | "experimental.location.scratch" ->
       Some (forbidden "No project is disabled")
