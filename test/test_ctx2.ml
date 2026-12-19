@@ -267,10 +267,14 @@ let () =
   let threads = ref [] in
   (* Wake mock = the executor: snapshot the target history, run
      beside the caller, settle the reply on that same session. *)
+  let deep = Session_deep.make_state () in
   let wake session_id =
-    (* history snapshot at wake time, reply settles beside caller *)
+    (* executor: promote admitted inbox input, snapshot history,
+       reply settles beside caller *)
     (match Session_store.get store session_id with
      | Some session ->
+         ignore
+           (Session_deep.promote_inbox ~reach:`Input deep session);
          Mutex.lock serve_mutex;
          serve_seen := !serve_seen @ [ (session_id, texts session) ];
          Mutex.unlock serve_mutex
@@ -288,7 +292,8 @@ let () =
     threads := thread :: !threads
   in
   let ctx =
-    Server_handlers.make_context ~directory:"/work" ~prompt_wake:wake store
+    Server_handlers.make_context ~directory:"/work" ~deep
+      ~prompt_wake:wake store
   in
   let request_of method_ path body =
     match

@@ -51,6 +51,10 @@ let () =
   in
   assert_eq "prompt status" "200" (string_of_int p1.status);
   let session = Option.get (Session_store.get store "ses_1") in
+  (* prompt admission is into the inbox; execution promotes it *)
+  ignore
+    (Session_deep.promote_inbox ~reach:`Input ctx.Server_handlers.deep
+       session);
   let assistant =
     Message.Assistant
       {
@@ -76,6 +80,9 @@ let () =
   ignore
     (call "POST" "/api/session/ses_1/prompt"
        ~body:{|{"id":"msg_b","text":"second"}|} ());
+  ignore
+    (Session_deep.promote_inbox ~reach:`Input ctx.Server_handlers.deep
+       session);
 
   (* fork full history *)
   let forked = call "POST" "/api/session/ses_1/fork" ~body:"{}" () in
@@ -267,7 +274,14 @@ let () =
   ignore
     (call "POST" "/api/session/ses_1/prompt"
        ~body:{|{"id":"msg_d","text":"fresh"}|} ());
-  assert_eq "prompt commits revert" "1"
+  (* revert committed (history truncated); the prompt itself is
+     admitted to the inbox until execution promotes it *)
+  assert_eq "prompt commits revert" "0"
+    (string_of_int (Session.count session));
+  ignore
+    (Session_deep.promote_inbox ~reach:`Input ctx.Server_handlers.deep
+       session);
+  assert_eq "prompt promoted after revert" "1"
     (string_of_int (Session.count session));
 
   (* move: idle applies directly, errors carry original wording *)

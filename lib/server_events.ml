@@ -1039,6 +1039,12 @@ type turn_publisher = {
   mutable start_snapshot : string option;
   mutable start_snapshot_thread : Thread.t option;
   start_snapshot_result : string option ref;
+  (* Terminal step fields for the settled assistant message
+     (message-updater.ts Step.Ended fold: snapshot, rawFinish,
+     cost land on the message, not only the event). *)
+  mutable settled_snapshot : Message.assistant_snapshot option;
+  mutable settled_raw_finish : string option;
+  mutable settled_cost : float option;
 }
 
 let turn_publisher producer ~session_id ~agent ~model
@@ -1070,9 +1076,18 @@ let turn_publisher producer ~session_id ~agent ~model
     start_snapshot = None;
     start_snapshot_thread = None;
     start_snapshot_result = ref None;
+    settled_snapshot = None;
+    settled_raw_finish = None;
+    settled_cost = None;
   }
 
 let turn_assistant_message_id publisher = publisher.assistant_message_id
+
+let turn_settled publisher =
+  ( publisher.settled_snapshot,
+    publisher.settled_raw_finish,
+    publisher.settled_cost,
+    publisher.credential_id )
 
 let json_of_native = function
   | None -> None
@@ -1253,6 +1268,13 @@ let turn_publish_step_terminal publisher =
               Some (turn_tokens_json_of recorded) )
         | None -> (None, None, None, None, None)
       in
+      publisher.settled_snapshot <-
+        (match (publisher.start_snapshot, snapshot, files) with
+         | None, None, None -> None
+         | start, end_, files ->
+             Some { Message.start; end_; files });
+      publisher.settled_raw_finish <- raw_finish;
+      publisher.settled_cost <- cost;
       step_failed publisher.producer ~session_id:publisher.session_id
         ~assistant_message_id:publisher.assistant_message_id ~error
         ?finish ?raw_finish ?native ?cost ?tokens ?snapshot ?files ()
@@ -1261,6 +1283,13 @@ let turn_publish_step_terminal publisher =
       turn_start_assistant publisher;
       let snapshot, files = turn_end_snapshot publisher in
       let recorded = turn_recorded publisher usage in
+      publisher.settled_snapshot <-
+        (match (publisher.start_snapshot, snapshot, files) with
+         | None, None, None -> None
+         | start, end_, files ->
+             Some { Message.start; end_; files });
+      publisher.settled_raw_finish <- details.raw;
+      publisher.settled_cost <- Some recorded.cost;
       step_ended publisher.producer ~session_id:publisher.session_id
         ~assistant_message_id:publisher.assistant_message_id
         ~finish:(Turn.finish_reason_to_string details.reason)

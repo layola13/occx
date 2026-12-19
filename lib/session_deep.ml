@@ -588,6 +588,13 @@ let with_inbox_lock state f =
 let promote_inbox ?reach state session =
   with_inbox_lock state (fun () -> promote_inbox_locked ?reach state session)
 
+(* Execution drain: user/synthetic input still waiting for a
+   boundary (steer or queue) after a turn settles. *)
+let has_pending_input state session_id =
+  inbox_list state session_id
+  |> List.exists (fun item ->
+         item.kind = "user" || item.kind = "synthetic")
+
 let admit ?wake_on_restart state ~session_id ~id ~kind ~payload ~delivery
     ~admitted_after =
   with_inbox_lock state (fun () ->

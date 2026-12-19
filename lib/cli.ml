@@ -10166,6 +10166,7 @@ and wake_session_ids ctx ?current_session_id ~inbox_ids session_id =
       ignore
         (Thread.create
            (fun () ->
+             let drain_continue = ref false in
              (try
                 match Session_store.get ctx.store session_id with
                 | None -> ()
@@ -10291,6 +10292,13 @@ and wake_session_ids ctx ?current_session_id ~inbox_ids session_id =
                            Turn.complete (Turn.fold (List.rev !events))
                          with
                          | Ok turn ->
+                             let settled_snapshot, settled_raw_finish,
+                                 settled_cost, settled_credential =
+                               match publisher with
+                               | Some publisher ->
+                                   Server_events.turn_settled publisher
+                               | None -> (None, None, None, None)
+                             in
                              ignore
                                (Session.add_message session
                                   (Message.assistant
@@ -10308,18 +10316,36 @@ and wake_session_ids ctx ?current_session_id ~inbox_ids session_id =
                                      ~finish:
                                        (Turn.finish_reason_to_string
                                           turn.finish.reason)
+                                     ?snapshot:settled_snapshot
+                                     ?rawFinish:settled_raw_finish
+                                     ?cost:settled_cost
+                                     ?credentialID:settled_credential
                                      ~tokens:turn.tokens turn.content));
-                             (* SessionMessageIdle: every execution
+                             (* SessionMessageIdle: the execution
                                 end records the idle marker after
                                 the assistant message (failure does
                                 the same in record_turn_failure);
-                                run's poll and finalError read it. *)
-                             let idle_message = Message.idle "succeeded" in
-                             ignore
-                               (Session.add_message session idle_message);
-                             Session_view.apply_execution session
-                               ~now:(Message.time_created idle_message)
-                               ~outcome:"succeeded" ~reason:"user"
+                                run's poll and finalError read it.
+                                Input still waiting in the inbox
+                                (queue, or a steer admitted after
+                                the last step boundary) means the
+                                drain continues with another turn,
+                                so no idle marker yet. *)
+                             if
+                               Session_deep.has_pending_input ctx.deep
+                                 session_id
+                             then drain_continue := true
+                             else begin
+                               let idle_message =
+                                 Message.idle "succeeded"
+                               in
+                               ignore
+                                 (Session.add_message session
+                                    idle_message);
+                               Session_view.apply_execution session
+                                 ~now:(Message.time_created idle_message)
+                                 ~outcome:"succeeded" ~reason:"user"
+                             end
                          | Error message ->
                              Session.record_turn_failure
                                ~agent:agent_id ~model session message)
@@ -10350,7 +10376,16 @@ and wake_session_ids ctx ?current_session_id ~inbox_ids session_id =
              in
              Hashtbl.remove wake_pending_inbox session_id;
              Mutex.unlock wake_mutex;
-             if pending <> [] then
+             (* Drain loop: queued input (admitted resume:false,
+                or queue delivery behind this turn) runs next, one
+                queued item per turn; a failed turn leaves it
+                parked because has_pending_input alone does not
+                distinguish -- the pending wake list or a fresh
+                admission is what re-wakes after failure. Success
+                is tracked by the idle marker: no idle marker and
+                input waiting means continue. *)
+             let continue_drain = !drain_continue in
+             if pending <> [] || continue_drain then
                wake_session_ids ctx ~inbox_ids:pending session_id)
            ()))
 
@@ -11692,12 +11727,27 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
              in
              jobs @ codemode @ children
            in
+           let inbox_before =
+             Session_deep.inbox_list ctx.deep session.Session.id
+             |> List.map (fun item -> item.Session_deep.id)
+           in
            Goal_wire.idle goal ~session_id:session.Session.id
              ~background;
-           (* continuation synthetic admitted to the inbox:
-              promote at this idle boundary, then recurse *)
+           (* Only a goal continuation admitted by the idle hook
+              recurses here. Input that was already waiting
+              (queue delivery, steer after the last step) belongs
+              to the execution drain's next turn, with its own
+              assistant message -- promoting it here merged it
+              into this turn. *)
+           let continuation =
+             Session_deep.inbox_list ctx.deep session.Session.id
+             |> List.exists (fun item ->
+                    not (List.mem item.Session_deep.id inbox_before))
+           in
            let promoted =
-             Session_deep.promote_inbox ~reach:`Input ctx.deep session
+             if continuation then
+               Session_deep.promote_inbox ~reach:`Input ctx.deep session
+             else 0
            in
            if promoted > 0 then persist_session ctx session;
            if promoted > 0 || Session.count session > before then
@@ -20941,25 +20991,27 @@ let admit_command_prompt ctx ~session_id ~text ~payload =
       if Json.find "tui_expand" payload = Some (Json.Bool true) then
         Ok (Some text)
       else begin
-        if Json.find "resume" payload = Some (Json.Bool false) then
-          ignore
-            (Session_deep.admit ctx.deep ~session_id
-               ~id:(Message.id message) ~kind:"user"
-               ~payload:
-                (Json.Object
-                   ([ ("text", Json.String text) ]
-                   @ (match materialized_files with
-                     | Some value -> [ ("files", value) ]
-                     | None -> [])
-                   @ (match Json.find "agents" payload with
-                     | Some value -> [ ("agents", value) ]
-                     | None -> [])
-                   @
-                   match Json.find "skills" payload with
-                   | Some value -> [ ("skills", value) ]
-                   | None -> []))
-               ~delivery ~admitted_after:(Session.count session))
-        else ignore (Session.add_message session message);
+        (* session.ts command: like prompt, admission is into the
+           inbox with the requested delivery; execution boundaries
+           promote it (steer before the next model call, queue
+           after current work). *)
+        ignore
+          (Session_deep.admit ctx.deep ~session_id
+             ~id:(Message.id message) ~kind:"user"
+             ~payload:
+              (Json.Object
+                 ([ ("text", Json.String text) ]
+                 @ (match materialized_files with
+                   | Some value -> [ ("files", value) ]
+                   | None -> [])
+                 @ (match Json.find "agents" payload with
+                   | Some value -> [ ("agents", value) ]
+                   | None -> [])
+                 @
+                 match Json.find "skills" payload with
+                 | Some value -> [ ("skills", value) ]
+                 | None -> []))
+             ~delivery ~admitted_after:(Session.count session));
         Ok (Some text)
       end)
 

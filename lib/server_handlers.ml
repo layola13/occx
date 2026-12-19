@@ -1964,49 +1964,26 @@ let session_prompt ctx request params =
                   | Some value -> [ ("metadata", value) ]
                   | None -> []
                 in
-                let item_json =
-                  Json.Object
-                    [
-                      ("id", Json.String (Message.id message));
-                      ("sessionID", Json.String session_id);
-                      ( "time",
-                        Json.Object
-                          [
-                            ( "created",
-                              Json.Number
-                                (Int64.to_string
-                                   (Message.time_created message)) );
-                          ] );
-                      ("type", Json.String "user");
-                      ("payload", Json.Object payload_fields);
-                      ("delivery", Json.String delivery);
-                    ]
+                (* session.ts prompt: admission is always into the
+                   inbox; delivery happens at execution boundaries
+                   (steer before the next model call, queue one at
+                   a time after the current work finishes).
+                   resume:false only skips the wake. *)
+                let item =
+                  Session_deep.admit ctx.deep ~session_id
+                    ~id:(Message.id message) ~kind:"user"
+                    ~payload:(Json.Object payload_fields) ~delivery
+                    ~admitted_after:(Session.count session)
                 in
-                if Json.find "resume" payload = Some (Json.Bool false) then
-                  (* Admit-only: stays in the inbox until the session
-                     next runs. *)
-                  let item =
-                    Session_deep.admit ctx.deep ~session_id
-                      ~id:(Message.id message) ~kind:"user"
-                      ~payload:(Json.Object payload_fields) ~delivery
-                      ~admitted_after:(Session.count session)
-                  in
-                  (match ctx.on_inbox_enqueued with
-                   | Some publish ->
-                       publish ~session_id
-                         ~inbox_id:(Message.id message)
-                         ~item:(Session_deep.inbox_item_json item)
-                         ~location:true
-                   | None -> ());
-                  Ok (data_response (Session_deep.inbox_item_json item))
-                else begin
-                  ignore (Session.add_message session message);
-                  (match ctx.on_inbox_enqueued with
-                   | Some publish ->
-                       publish ~session_id
-                         ~inbox_id:(Message.id message) ~item:item_json
-                         ~location:true
-                   | None -> ());
+                (match ctx.on_inbox_enqueued with
+                 | Some publish ->
+                     publish ~session_id
+                       ~inbox_id:(Message.id message)
+                       ~item:(Session_deep.inbox_item_json item)
+                       ~location:true
+                 | None -> ());
+                if Json.find "resume" payload <> Some (Json.Bool false)
+                then
                   (match ctx.prompt_wake_inbox with
                    | Some wake ->
                        wake ~session_id ~inbox_id:(Message.id message)
@@ -2014,8 +1991,7 @@ let session_prompt ctx request params =
                        match ctx.prompt_wake with
                        | Some wake -> wake session_id
                        | None -> ()));
-                  Ok (data_response item_json)
-                end))))
+                Ok (data_response (Session_deep.inbox_item_json item))))))
 
 (* --- messages --- *)
 

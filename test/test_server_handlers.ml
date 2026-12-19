@@ -160,6 +160,13 @@ let () =
   ignore
     (call "POST" "/api/session/ses_1/prompt"
        ~body:{|{"id":"msg_2","text":"second"}|} ());
+  (* prompt admission is into the inbox; execution promotes it *)
+  (match Session_store.get store "ses_1" with
+   | Some session ->
+       ignore
+         (Session_deep.promote_inbox ~reach:`Input
+            ctx.Server_handlers.deep session)
+   | None -> ());
   let page = json_of (call "GET" "/api/session/ses_1/message?limit=1" ()) in
   (match field "data" page with
    | Some (Json.Array [ newest ]) ->
