@@ -6513,6 +6513,33 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
   | Some _ when route.operation <> "server.info" -> Some (defect_error ())
   | _ ->
   register_gap_hooks ctx;
+  (* Session permission/form routes run under the session-location
+     middleware: they activate the session's directory and ignore
+     any named location (dual-serve par169: a missing/file/NUL
+     location[directory] neither errors nor activates; the ask/form
+     is still listed, got and replied). permission.saved.update/
+     remove activate nothing. form.list activates nothing. *)
+  let session_location_operation =
+    List.mem route.operation
+      [ "session.permission.create"; "session.permission.list";
+        "session.permission.get"; "session.permission.reply";
+        "session.form.create"; "session.form.get";
+        "session.form.reply"; "session.form.cancel" ]
+  in
+  let no_location_operation =
+    session_location_operation
+    || List.mem route.operation
+         [ "permission.saved.update"; "permission.saved.remove" ]
+  in
+  if session_location_operation then
+    (match param params "sessionID" with
+     | Some session_id -> (
+         match Session_store.get ctx.store session_id with
+         | Some session ->
+             Server_gap.record_location Server_gap.default_state
+               session.Session.location.directory
+         | None -> ())
+     | None -> ());
   (match
      match Http_server.query_param request "location[directory]" with
      | Some directory when directory <> "" -> Some directory
@@ -6524,6 +6551,7 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
    with
    | Some directory
      when (try Sys.is_directory directory with Sys_error _ -> false) && route.operation <> "location.reload"
+     && not no_location_operation
      && List.mem route.Protocol.group
               [ "server.agent"; "server.command"; "server.config";
                 "server.flag"; "server.form"; "server.fs";
@@ -6543,6 +6571,7 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
           server.info/debug.location do not (par127). *)
        if
          route.operation <> "location.reload"
+         && not no_location_operation
          && List.mem route.Protocol.group
            [ "server.agent"; "server.command"; "server.config";
              "server.flag"; "server.form"; "server.fs";

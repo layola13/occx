@@ -1664,15 +1664,30 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
            Protocol.match_route ~method_:request.method_ ~path:request.path
          with
         | Some (route, _) ->
-            List.mem route.Protocol.group
-              [
-                "server.agent"; "server.command"; "server.config";
-                "server.flag"; "server.form"; "server.fs";
-                "server.integration"; "server.mcp"; "server.model";
-                "server.permission"; "server.plugin"; "server.provider";
-                "server.pty"; "server.reference"; "server.shell";
-                "server.skill"; "server.vcs"; "server.websearch";
-              ]
+            (* Session permission routes and saved update/remove do
+               not activate the named location: a missing/file/NUL
+               directory is ignored there (dual-serve par169),
+               unlike the global permission/form lists. *)
+            (not
+               (List.mem route.Protocol.operation
+                  [
+                    "session.permission.create";
+                    "session.permission.list";
+                    "session.permission.get";
+                    "session.permission.reply";
+                    "permission.saved.update";
+                    "permission.saved.remove";
+                  ]))
+            && List.mem route.Protocol.group
+                 [
+                   "server.agent"; "server.command"; "server.config";
+                   "server.flag"; "server.form"; "server.fs";
+                   "server.integration"; "server.mcp"; "server.model";
+                   "server.permission"; "server.plugin";
+                   "server.provider"; "server.pty"; "server.reference";
+                   "server.shell"; "server.skill"; "server.vcs";
+                   "server.websearch";
+                 ]
         | None -> false)
         &&
         let directory =

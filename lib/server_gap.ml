@@ -11879,15 +11879,35 @@ let permission_saved_update state request params =
       match parse_body request with
       | Error response -> response
       | Ok payload ->
+          (* Every update bumps time.updated, even a no-op patch
+             (dual-serve par169); the DB write below uses the same
+             instant so the cached row and the table agree. *)
+          let now = int_of_float (Unix.gettimeofday () *. 1000.) in
+          let created =
+            match Json.find "time" item with
+            | Some time -> (
+                match Json.find "created" time with
+                | Some created -> created
+                | None -> Json.Number (string_of_int now))
+            | None -> Json.Number (string_of_int now)
+          in
           let updated =
             merge
               (Json.Object
                  ((match string_field payload "action" with
                   | Some action -> [ ("action", Json.String action) ]
                   | None -> [])
-                 @ match string_field payload "resource" with
-                   | Some resource -> [ ("resource", Json.String resource) ]
-                   | None -> []))
+                 @ (match string_field payload "resource" with
+                    | Some resource -> [ ("resource", Json.String resource) ]
+                    | None -> [])
+                 @ [
+                     ( "time",
+                       Json.Object
+                         [
+                           ("created", created);
+                           ("updated", Json.Number (string_of_int now));
+                         ] );
+                   ]))
               item
           in
           let action =
@@ -11927,8 +11947,7 @@ let permission_saved_update state request params =
                          "UPDATE permission SET action = %s, resource = \
                           %s, time_updated = %d WHERE id = %s;"
                          (Sqlite_store.sql_text action)
-                         (Sqlite_store.sql_text resource)
-                         (int_of_float (Unix.gettimeofday () *. 1000.))
+                         (Sqlite_store.sql_text resource) now
                          (Sqlite_store.sql_text id)))
              | None -> ());
             data updated

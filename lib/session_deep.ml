@@ -1317,7 +1317,18 @@ let form_list state ?session_id () =
       | _ -> None)
     !(state.form_order)
 
-let form_get state id = Hashtbl.find_opt state.forms id
+(* The original's form store is an LRU map: any lookup (get, reply,
+   cancel, duplicate create -- even a cross-session 404) moves the
+   form to the end of the pending list (dual-serve par169). *)
+let form_touch state id =
+  if Hashtbl.mem state.forms id then
+    state.form_order :=
+      List.filter (fun existing -> existing <> id) !(state.form_order)
+      @ [ id ]
+
+let form_get state id =
+  form_touch state id;
+  Hashtbl.find_opt state.forms id
 
 (* Bus publication seam (form.created/replied/cancelled ephemeral
    events): the serve producer registers here. *)
@@ -1448,7 +1459,10 @@ type form_create_error =
 
 let form_create state ~id ~session_id ~title ~metadata ~fields =
   let id = Option.value id ~default:(form_id_create ()) in
-  if Hashtbl.mem state.forms id then Error (Form_already_exists id)
+  if Hashtbl.mem state.forms id then begin
+    form_touch state id;
+    Error (Form_already_exists id)
+  end
   else
     match validate_fields fields with
     | Some invalid -> Error (Form_invalid invalid)
