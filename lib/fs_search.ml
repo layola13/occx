@@ -256,20 +256,15 @@ let find ~directory ~query ~kind ~limit =
         | Some "file" -> []
         | _ -> [ { path = "/"; kind = "directory" } ]
       in
+      (* fff empty query: directories first, then files, each
+         sorted by path (dual-serve vs v2.5.1). *)
       let sorted =
         List.sort
           (fun a b ->
-            let depth entry =
-              String.split_on_char '/' entry.path |> List.length
-            in
-            match compare (depth a) (depth b) with
-            | 0 -> (
-                match
-                  compare (String.length a.path) (String.length b.path)
-                with
-                | 0 -> String.compare a.path b.path
-                | other -> other)
-            | other -> other)
+            match (a.kind, b.kind) with
+            | "directory", "file" -> -1
+            | "file", "directory" -> 1
+            | _ -> String.compare a.path b.path)
           items
       in
       take (root @ sorted)

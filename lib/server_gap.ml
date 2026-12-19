@@ -3473,7 +3473,7 @@ let fs_list state request =
         |> List.filter_map (fun name ->
                let absolute = target ^ "/" ^ name in
                match
-                 (try Some (Unix.stat absolute)
+                 (try Some (Unix.lstat absolute)
                   with Unix.Unix_error _ -> None)
                with
                | Some stat when stat.Unix.st_kind = Unix.S_DIR ->
@@ -3520,6 +3520,24 @@ let fs_find state request =
 
 let fs_write state request =
   let directory = location_directory state request in
+  (* Uint8Array payload: only application/octet-stream is a
+     supported content type; anything else is a plain-text 415
+     from the HTTP layer before the handler runs. *)
+  let content_type =
+    Option.value (Http_server.header request "content-type") ~default:""
+  in
+  let media_type =
+    match String.index_opt content_type ';' with
+    | Some i -> Http_server.trim (String.sub content_type 0 i)
+    | None -> Http_server.trim content_type
+  in
+  if String.lowercase_ascii media_type <> "application/octet-stream" then
+    {
+      Http_server.status = 415;
+      headers = [ ("content-type", "text/plain") ];
+      body = "Unsupported content-type: " ^ content_type;
+    }
+  else
   match Http_server.query_param request "path" with
   | None -> invalid ~field:"path" "path is required"
   | Some path ->
@@ -3538,8 +3556,7 @@ let fs_write state request =
          close_out oc;
          location_data_at directory
            (Json.Object [ ("path", Json.String target) ])
-       with Sys_error message | Unix.Unix_error (_, message, _) ->
-         unavailable "filesystem" message)
+       with Sys_error _ | Unix.Unix_error _ -> unknown_defect ())
 
 (* Watched files: path -> expiry (24h). Change publication joins the
    serve loop event queue through record_event on poll. *)
@@ -3924,7 +3941,7 @@ let vcs_status state request =
                [
                  "status";
                  "--porcelain=v1";
-                 "--untracked-files=normal";
+                 "--untracked-files=all";
                  "--no-renames";
                  "-z";
                  "--";
@@ -3939,6 +3956,7 @@ let vcs_status state request =
                    in
                    if file = "" then None
                    else Some (file, vcs_kind_of_code code))
+          |> List.sort (fun (a, _) (b, _) -> String.compare a b)
         in
         let stats =
           if has_head then
@@ -3963,7 +3981,7 @@ let vcs_status state request =
               | Some pair -> pair
               | None ->
                   if status = "added" then
-                    (count_lines (directory ^ "/" ^ file), 0)
+                    vcs_untracked_stat directory file
                   else (0, 0)
             in
             Json.Object
@@ -3979,7 +3997,7 @@ let vcs_status state request =
   location_data_at directory (Json.Array rows)
 
 let empty_patch file =
-  Printf.sprintf "Index: %s\n%s\n--- %s\n+++ %s\n" file
+  Printf.sprintf "Index: %s\n%s\n--- %s\t\n+++ %s\t\n" file
     (String.make 67 '=') file file
 
 let vcs_diff state request =
