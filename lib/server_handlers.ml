@@ -6205,7 +6205,7 @@ let pv_validate operation (request : Http_server.request) =
   | "session.inbox.update" ->
       with_payload (fun p -> [ pv_delivery ~required:true p ])
   | "session.form.create" ->
-      with_payload (fun p ->
+      with_payload_named "Form.CreatePayload" (fun p ->
           [ pv_opt_string ~expected:"Form.ID" ~null_ok:true ~starts_with:"frm_" p "id";
             pv_req_string p "title";
             pv_opt_object ~expected:"Form.Metadata" p "metadata";
@@ -6216,7 +6216,7 @@ let pv_validate operation (request : Http_server.request) =
                  pv_array ~expected:"Form.Fields" ~elem:"Form.Field"
                    ~required:true p "fields") ])
   | "session.form.reply" ->
-      with_payload (fun p ->
+      with_payload_named "Form.Reply" (fun p ->
           [ pv_req_object ~expected:"Form.Answer" p "answer";
             (* Form.Value: string | number | boolean | string[];
                payload decode runs before the settled check. *)
@@ -6374,13 +6374,14 @@ let pv_validate operation (request : Http_server.request) =
       q_enum "tools" "\"none\" | \"summary\" | \"detail\""
         [ "none"; "summary"; "detail" ]
   | "plugin.gui" -> q_dup "id"
-  | "worktree.list" ->
+  | "worktree.list" | "permission.saved.list" ->
       if
         List.length
           (List.filter (fun (n, _) -> n = "projectID") request.query)
         > 1
       then q_error "Expected Project.ID\n  at [\"projectID\"]"
       else None
+  | "session.form.cancel" -> q_dup "message"
   | "fs.list" -> q_dup "path"
   | "debug.heapDump" -> q_dup "directory"
   | "vcs.init" -> q_dup "provider"
