@@ -2286,7 +2286,8 @@ let model_list ctx request =
           (fun wanted ->
             List.filter
               (fun m ->
-                type_of m = Some wanted
+                (type_of m = Some wanted
+                || (wanted = "chat" && type_of m = None))
                 &&
                 let key =
                   ( Json.find "providerID" m,

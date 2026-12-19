@@ -1026,9 +1026,13 @@ let normalize_legacy value =
                    diagnose Conflict [ "agents"; name ]
                      "retained native value over legacy value"
                | _ -> ());
-              (name, value) :: List.remove_assoc name acc)
+              if List.mem_assoc name acc then
+                List.map
+                  (fun (key, item) ->
+                    if key = name then (key, value) else (key, item))
+                  acc
+              else acc @ [ (name, value) ])
             agents (from "mode" true)
-          |> List.rev
         in
         match get "small_model" with
         | Some (Json.String model) -> (
@@ -1043,8 +1047,12 @@ let normalize_legacy value =
                       Json.Object (("model", Json.String model) :: title_fields)
                   | _ -> Json.Object [ ("model", Json.String model) ]
                 in
-                (("title", title) :: List.remove_assoc "title" agents)
-                |> List.rev
+                if List.mem_assoc "title" agents then
+                  List.map
+                    (fun (key, item) ->
+                      if key = "title" then (key, title) else (key, item))
+                    agents
+                else agents @ [ ("title", title) ]
             | Error _ ->
                 diagnose Unsupported [ "small_model" ]
                   "omitted unsupported legacy model reference";
@@ -3587,6 +3595,23 @@ let normalize_legacy value =
                    |> nested_filter
                         [ "providers"; provider; "models"; name ]
                         "capabilities" capabilities_filter
+                in
+                (* Model.Type is chat/decision/image/video/realtime;
+                   a legacy type string outside it (e.g. embedding)
+                   is dropped, the model stays a chat model. *)
+                let fields =
+                  List.filter
+                    (fun (key, value) ->
+                      key <> "type"
+                      ||
+                      match value with
+                      | Json.String
+                          ("chat" | "decision" | "image" | "video"
+                          | "realtime") ->
+                          true
+                      | Json.String _ -> false
+                      | _ -> true)
+                    fields
                 in
                 let fields =
                    leaf_filter
