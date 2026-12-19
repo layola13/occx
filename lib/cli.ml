@@ -20470,7 +20470,10 @@ let server_command_registry ctx ~directory ~mcp_registry =
 let admit_command_prompt ctx ~session_id ~text ~payload =
   match Session_store.get ctx.store session_id with
   | None -> Error ("execution", "Session not found: " ^ session_id)
-  | Some session ->
+  | Some session -> (
+      match Server_handlers.materialize_prompt_files payload with
+      | Error message -> Error ("execution", message)
+      | Ok materialized_files ->
       let delivery =
         Option.value (json_string_field payload "delivery") ~default:"steer"
       in
@@ -20486,9 +20489,21 @@ let admit_command_prompt ctx ~session_id ~text ~payload =
                 time_created = Message.now_ms ();
               };
             text;
-            files = None;
-            agents = None;
-            skills = None;
+            files =
+              (match materialized_files with
+              | Some (Json.Array items) ->
+                  Some (List.map Session_cmd.message_json_of_json items)
+              | _ -> None);
+            agents =
+              (match Json.find "agents" payload with
+              | Some (Json.Array items) ->
+                  Some (List.map Session_cmd.message_json_of_json items)
+              | _ -> None);
+            skills =
+              (match Json.find "skills" payload with
+              | Some (Json.Array items) ->
+                  Some (List.map Session_cmd.message_json_of_json items)
+              | _ -> None);
           }
       in
       ignore
@@ -20503,11 +20518,23 @@ let admit_command_prompt ctx ~session_id ~text ~payload =
           ignore
             (Session_deep.admit ctx.deep ~session_id
                ~id:(Message.id message) ~kind:"user"
-               ~payload:(Json.Object [ ("text", Json.String text) ])
+               ~payload:
+                (Json.Object
+                   ([ ("text", Json.String text) ]
+                   @ (match materialized_files with
+                     | Some value -> [ ("files", value) ]
+                     | None -> [])
+                   @ (match Json.find "agents" payload with
+                     | Some value -> [ ("agents", value) ]
+                     | None -> [])
+                   @
+                   match Json.find "skills" payload with
+                   | Some value -> [ ("skills", value) ]
+                   | None -> []))
                ~delivery ~admitted_after:(Session.count session))
         else ignore (Session.add_message session message);
         Ok (Some text)
-      end
+      end)
 
 let execute_server_command ctx ~directory ~mcp_registry ~session_id ~name
     ~text ~payload =

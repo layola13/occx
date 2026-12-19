@@ -1182,6 +1182,424 @@ let find_message_owner ctx message_id =
   Session_store.find_message_owner ctx.store message_id
 
 
+(* session/prompt.ts materialize: PromptInput files (data: / file:
+   URIs) become stored FileAttachments {data, mime, source, name?,
+   description?, mention?} at admission; unreadable or unsupported
+   attachments fail with InvalidRequestError field "files" (prompt)
+   or the bare message (command execution error). *)
+let max_attachment_bytes = 20 * 1024 * 1024
+
+let attachment_mime_of_name name =
+  let ext =
+    match String.rindex_opt name '.' with
+    | Some i ->
+        String.lowercase_ascii (String.sub name i (String.length name - i))
+    | None -> ""
+  in
+  match ext with
+  | ".zip" -> Some "application/zip"
+  | ".tar" -> Some "application/x-tar"
+  | ".gz" -> Some "application/gzip"
+  | ".bz2" -> Some "application/x-bzip2"
+  | ".xz" -> Some "application/x-xz"
+  | ".7z" -> Some "application/x-7z-compressed"
+  | ".rar" -> Some "application/vnd.rar"
+  | ".mp3" -> Some "audio/mpeg"
+  | ".wav" -> Some "audio/wav"
+  | ".ogg" -> Some "audio/ogg"
+  | ".flac" -> Some "audio/flac"
+  | ".mp4" -> Some "video/mp4"
+  | ".mov" -> Some "video/quicktime"
+  | ".webm" -> Some "video/webm"
+  | ".doc" -> Some "application/msword"
+  | ".docx" ->
+      Some
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  | ".xls" -> Some "application/vnd.ms-excel"
+  | ".xlsx" ->
+      Some "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  | ".ppt" -> Some "application/vnd.ms-powerpoint"
+  | ".pptx" ->
+      Some
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+  | ".bin" | ".exe" | ".dll" | ".so" | ".dylib" ->
+      Some "application/octet-stream"
+  | _ -> Prompt_attach.mime_of_path name
+
+let attachment_is_textual mime =
+  mime = ""
+  || (String.length mime >= 5 && String.sub mime 0 5 = "text/")
+  || mime = "application/json"
+  || mime = "application/xml"
+  || mime = "application/javascript"
+  || mime = "application/x-javascript"
+  ||
+  let suffix s =
+    String.length mime >= String.length s
+    && String.sub mime (String.length mime - String.length s)
+         (String.length s)
+       = s
+  in
+  suffix "+json" || suffix "+xml"
+
+let attachment_fallback_mime candidates =
+  let rec go = function
+    | [] -> "application/octet-stream"
+    | Some mime :: _rest
+      when mime <> ""
+           && mime <> "application/octet-stream"
+           && not
+                (String.length mime >= 6 && String.sub mime 0 6 = "image/")
+           && mime <> "application/pdf"
+           && not (attachment_is_textual mime) ->
+        mime
+    | _ :: rest -> go rest
+  in
+  go candidates
+
+let attachment_label item uri =
+  match Option.bind (Json.find "name" item) Json.as_string with
+  | Some name -> name
+  | None ->
+      if String.length uri >= 5 && String.sub uri 0 5 = "data:" then
+        "inline attachment"
+      else uri
+
+let materialize_one_file item =
+  let uri =
+    Option.value (Option.bind (Json.find "uri" item) Json.as_string)
+      ~default:""
+  in
+  let label = attachment_label item uri in
+  let name_field =
+    Option.bind (Json.find "name" item) Json.as_string
+  in
+  let finish ~bytes ~base64 ~source ~resolved_name ~declared ~start ~end_
+      ~detected_mime =
+    if String.length bytes > max_attachment_bytes then
+      Error
+        (Printf.sprintf "Attachment exceeds the %d byte limit: %s"
+           max_attachment_bytes label)
+    else
+      let detected =
+        Option.value detected_mime ~default:(Mime.detect bytes)
+      in
+      let file_name =
+        match resolved_name with Some _ as n -> n | None -> name_field
+      in
+      let mime =
+        if detected = "application/octet-stream" then
+          attachment_fallback_mime
+            [
+              declared;
+              Option.bind file_name attachment_mime_of_name;
+            ]
+        else detected
+      in
+      let content, base64 =
+        if mime = "text/plain" && start <> None then
+          let start = Option.get start in
+          let lines = String.split_on_char '\n' bytes in
+          let sliced =
+            lines
+            |> List.filteri (fun i _ ->
+                   i >= start - 1
+                   && (match end_ with None -> true | Some e -> i < e))
+          in
+          (String.concat "\n" sliced, None)
+        else (bytes, base64)
+      in
+      let data =
+        match base64 with
+        | Some value -> value
+        | None -> Image_resize.base64_encode content
+      in
+      let resizable =
+        List.mem mime
+          [ "image/png"; "image/jpeg"; "image/gif"; "image/webp";
+            "image/bmp" ]
+      in
+      let normalized =
+        if not resizable then Ok (data, mime)
+        else
+          match
+            Image_resize.normalize ~limits:Image_resize.default_limits
+              ~resource:label { Image_resize.mime; base64 = data }
+          with
+          | Ok result -> Ok (result.base64, result.mime)
+          | Error Image_resize.Resizer_unavailable -> Ok (data, mime)
+          | Error error -> Error (Image_resize.error_message error)
+      in
+      match normalized with
+      | Error _ as error -> error
+      | Ok (data, mime) ->
+          Ok
+            (Json.Object
+               ([
+                  ("data", Json.String data);
+                  ("mime", Json.String mime);
+                  ("source", source);
+                ]
+               @ (match
+                    match name_field with
+                    | Some _ as n -> n
+                    | None -> resolved_name
+                  with
+                 | Some name -> [ ("name", Json.String name) ]
+                 | None -> [])
+               @ (match Json.find "description" item with
+                 | Some value -> [ ("description", value) ]
+                 | None -> [])
+               @
+               match Json.find "mention" item with
+               | Some value -> [ ("mention", value) ]
+               | None -> []))
+  in
+  let starts prefix =
+    String.length uri >= String.length prefix
+    && String.sub uri 0 (String.length prefix) = prefix
+  in
+  if starts "data:" then
+    match String.index_opt uri ',' with
+    | None -> Error ("Invalid attachment data URL: " ^ label)
+    | Some comma ->
+        let metadata = String.sub uri 5 (comma - 5) in
+        let payload =
+          String.sub uri (comma + 1) (String.length uri - comma - 1)
+        in
+        let declared =
+          match String.split_on_char ';' metadata with
+          | first :: _ ->
+              Some (String.lowercase_ascii (String.trim first))
+          | [] -> None
+        in
+        let is_base64 =
+          String.split_on_char ';' metadata
+          |> List.exists (fun part ->
+                 String.lowercase_ascii (String.trim part) = "base64")
+        in
+        let decoded =
+          if is_base64 then
+            match Image_resize.base64_decode payload with
+            | Some bytes
+              when Image_resize.base64_encode bytes = payload ->
+                Ok (bytes, Some payload)
+            | _ -> Error ("Invalid attachment data URL: " ^ label)
+          else
+            (* decodeURIComponent: %XX only, '+' stays literal *)
+            let buf = Buffer.create (String.length payload) in
+            let rec go i =
+              if i >= String.length payload then Ok (Buffer.contents buf)
+              else if payload.[i] = '%' then
+                if i + 2 < String.length payload then
+                  match
+                    int_of_string_opt
+                      ("0x" ^ String.sub payload (i + 1) 2)
+                  with
+                  | Some value ->
+                      Buffer.add_char buf (Char.chr value);
+                      go (i + 3)
+                  | None -> Error ()
+                else Error ()
+              else begin
+                Buffer.add_char buf payload.[i];
+                go (i + 1)
+              end
+            in
+            match go 0 with
+            | Ok bytes -> Ok (bytes, None)
+            | Error () -> Error ("Invalid attachment data URL: " ^ label)
+        in
+        (match decoded with
+        | Error _ as error -> error
+        | Ok (bytes, base64) ->
+            finish ~bytes ~base64
+              ~source:
+                (Option.value (Json.find "source" item)
+                   ~default:
+                     (Json.Object [ ("type", Json.String "inline") ]))
+              ~resolved_name:None ~declared ~start:None ~end_:None
+              ~detected_mime:None)
+  else
+    let media_ref =
+      String.length uri = 70
+      && starts "media:"
+      &&
+      let rec hex i =
+        i >= 70
+        || ((uri.[i] >= '0' && uri.[i] <= '9')
+            || (uri.[i] >= 'a' && uri.[i] <= 'f'))
+           && hex (i + 1)
+      in
+      hex 6
+    in
+    if media_ref then Error ("Attachment is no longer stored: " ^ uri)
+    else
+      let scheme =
+        match String.index_opt uri ':' with
+        | Some i when i > 0 ->
+            let candidate = String.sub uri 0 i in
+            let valid =
+              let rec go j =
+                j >= String.length candidate
+                || ((candidate.[j] >= 'a' && candidate.[j] <= 'z')
+                    || (candidate.[j] >= 'A' && candidate.[j] <= 'Z')
+                    || (candidate.[j] >= '0' && candidate.[j] <= '9')
+                    || candidate.[j] = '+' || candidate.[j] = '-'
+                    || candidate.[j] = '.')
+                   && go (j + 1)
+              in
+              (candidate.[0] >= 'a' && candidate.[0] <= 'z')
+              || (candidate.[0] >= 'A' && candidate.[0] <= 'Z')
+              && go 1
+            in
+            if valid then Some (String.lowercase_ascii candidate)
+            else None
+        | _ -> None
+      in
+      match scheme with
+      | None -> Error ("Invalid attachment URI: " ^ uri)
+      | Some scheme when scheme <> "file" ->
+          Error ("Unsupported attachment URI: " ^ uri)
+      | Some _ ->
+          let rest =
+            String.sub uri 5 (String.length uri - 5)
+          in
+          let path_part, query =
+            match String.index_opt rest '?' with
+            | Some i ->
+                ( String.sub rest 0 i,
+                  String.sub rest (i + 1) (String.length rest - i - 1) )
+            | None -> (rest, "")
+          in
+          let path_part =
+            match String.index_opt path_part '#' with
+            | Some i -> String.sub path_part 0 i
+            | None -> path_part
+          in
+          let target =
+            if
+              String.length path_part >= 2
+              && String.sub path_part 0 2 = "//"
+            then
+              let after = String.sub path_part 2 (String.length path_part - 2) in
+              match String.index_opt after '/' with
+              | Some i ->
+                  let host = String.sub after 0 i in
+                  if host = "" || host = "localhost" then
+                    Some
+                      (Http_server.percent_decode
+                         (String.sub after i (String.length after - i)))
+                  else None
+              | None -> None
+            else None
+          in
+          (match target with
+          | None -> Error ("Unable to read attachment: " ^ uri)
+          | Some target -> (
+              let positive_int key =
+                query |> String.split_on_char '&'
+                |> List.find_map (fun pair ->
+                       match String.split_on_char '=' pair with
+                       | [ k; v ] when k = key -> (
+                           match float_of_string_opt v with
+                           | Some value
+                             when value = Float.floor value && value > 0. ->
+                               Some (int_of_float value)
+                           | _ -> None)
+                       | _ -> None)
+              in
+              let start = positive_int "start" in
+              let end_ = positive_int "end" in
+              match Unix.stat target with
+              | exception _ -> Error ("Unable to read attachment: " ^ uri)
+              | st -> (
+                  match st.Unix.st_kind with
+                  | Unix.S_DIR -> (
+                      match Sys.readdir target with
+                      | exception _ ->
+                          Error ("Unable to read attachment: " ^ uri)
+                      | entries ->
+                          let entries =
+                            Array.to_list entries
+                            |> List.filter_map (fun entry ->
+                                   match
+                                     Unix.lstat
+                                       (Filename.concat target entry)
+                                   with
+                                   | { Unix.st_kind = Unix.S_REG; _ } ->
+                                       Some (false, entry)
+                                   | { Unix.st_kind = Unix.S_DIR; _ } ->
+                                       Some (true, entry)
+                                   | _ -> None
+                                   | exception _ -> None)
+                            |> List.sort (fun (a_dir, a) (b_dir, b) ->
+                                   if a_dir = b_dir then
+                                     String.compare a b
+                                   else if a_dir then -1
+                                   else 1)
+                          in
+                          let bytes =
+                            entries
+                            |> List.map (fun (is_dir, entry) ->
+                                   entry ^ if is_dir then "/" else "")
+                            |> String.concat "\n"
+                          in
+                          finish ~bytes ~base64:None
+                            ~source:
+                              (Json.Object
+                                 [
+                                   ("type", Json.String "uri");
+                                   ("uri", Json.String uri);
+                                 ])
+                            ~resolved_name:(Some (Filename.basename target))
+                            ~declared:None ~start:None ~end_:None
+                            ~detected_mime:
+                              (Some "application/x-directory"))
+                  | Unix.S_REG ->
+                      if st.Unix.st_size > max_attachment_bytes then
+                        Error
+                          (Printf.sprintf
+                             "Attachment exceeds the %d byte limit: %s"
+                             max_attachment_bytes uri)
+                      else
+                        (match
+                           let ic = open_in_bin target in
+                           Fun.protect
+                             ~finally:(fun () -> close_in_noerr ic)
+                             (fun () ->
+                               really_input_string ic st.Unix.st_size)
+                         with
+                        | exception _ ->
+                            Error ("Unable to read attachment: " ^ uri)
+                        | bytes ->
+                            finish ~bytes ~base64:None
+                              ~source:
+                                (Json.Object
+                                   [
+                                     ("type", Json.String "uri");
+                                     ("uri", Json.String uri);
+                                   ])
+                              ~resolved_name:
+                                (Some (Filename.basename target))
+                              ~declared:None ~start ~end_
+                              ~detected_mime:None)
+                  | _ -> Error ("Attachment is not a file: " ^ uri))))
+
+(* Ok None: no files field. Error message: AttachmentError wording. *)
+let materialize_prompt_files payload =
+  match Json.find "files" payload with
+  | Some (Json.Array items) ->
+      let rec go acc = function
+        | [] -> Ok (Some (Json.Array (List.rev acc)))
+        | item :: rest -> (
+            match materialize_one_file item with
+            | Ok file -> go (file :: acc) rest
+            | Error _ as error -> error)
+      in
+      go [] items
+  | _ -> Ok None
+
 (* session/prompt.ts prepare: requested skill attachments resolve by
    id; the first mention materializes as {id, name, text:
    Skill.prepare output, mention?}, repeats keep only {id, name,
@@ -1374,7 +1792,7 @@ let session_prompt ctx request params =
                      [ ("resource", Json.String id) ]
                      ("Prompt message ID conflicts with an existing durable \
                        record: " ^ id))
-            | Some (_, Message.User m) ->
+            | Some (owner, Message.User m) when owner = session_id ->
                 (* Idempotent retry: first admission wins. *)
                 Ok
                   (data_response
@@ -1394,7 +1812,14 @@ let session_prompt ctx request params =
                             Json.Object [ ("text", Json.String m.text) ] );
                           ("delivery", Json.String delivery);
                         ]))
-            | _ ->
+            | Some _ ->
+                let id = Option.get id in
+                Error
+                  (error "ConflictError"
+                     [ ("resource", Json.String id) ]
+                     ("Prompt message ID conflicts with an existing durable \
+                       record: " ^ id))
+            | None ->
                 let message_id =
                   Option.value id ~default:(Message.create_id ())
                 in
@@ -1468,11 +1893,15 @@ let session_prompt ctx request params =
                       in
                       (text, delivery, payload)
                 in
+                match materialize_prompt_files payload with
+                | Error message ->
+                    Error (invalid_request ~field:"files" message)
+                | Ok materialized_files -> (
                 match materialize_prompt_skills ctx session.Session.location.directory payload with
                 | Error _ as error -> error
                 | Ok materialized_skills ->
                 let files =
-                  match Json.find "files" payload with
+                  match materialized_files with
                   | Some (Json.Array items) ->
                       Some (List.map Session_cmd.message_json_of_json items)
                   | _ -> None
@@ -1521,7 +1950,7 @@ let session_prompt ctx request params =
                      ~session_id);
                 let payload_fields =
                   [ ("text", Json.String text) ]
-                  @ (match Json.find "files" payload with
+                  @ (match materialized_files with
                      | Some value -> [ ("files", value) ]
                      | None -> [])
                   @ (match Json.find "agents" payload with
@@ -1586,7 +2015,7 @@ let session_prompt ctx request params =
                        | Some wake -> wake session_id
                        | None -> ()));
                   Ok (data_response item_json)
-                end)))
+                end))))
 
 (* --- messages --- *)
 
@@ -2905,6 +3334,16 @@ let session_shell ctx request params =
               Option.iter (fun persist -> persist session)
                 ctx.persist_session
             in
+            (* Reusing a durable message id for a shell message
+               fails the insert in the original: 500 UnknownError. *)
+            let id_conflict =
+              match Json.find "id" payload with
+              | Some (Json.String id) ->
+                  find_message_owner ctx id <> None
+              | _ -> false
+            in
+            if id_conflict then Error (defect_error ())
+            else
             (* Admission under the mutation lock; the wait below
                runs unlocked so other HTTP requests observe the
                running shell (original async handler). *)
