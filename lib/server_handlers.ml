@@ -2852,9 +2852,17 @@ let session_permission_create ctx request params =
                  saved approvals load by location.project.id, so a
                  rule saved in another project never settles this
                  location's asks. Rows without a projectID (legacy
-                 cache entries) fail closed. *)
+                 cache entries) fail closed. The location is the
+                 session's, not the server's: an ask created for a
+                 session in another project carries that project's
+                 scope (dual-serve par158: a saved approval in the
+                 serve project settled other-project asks). *)
               let scope =
-                if ctx.project_id <> "" then ctx.project_id
+                if
+                  session.Session.projectID <> ""
+                  && session.Session.projectID <> Session.global_project_id
+                then session.Session.projectID
+                else if ctx.project_id <> "" then ctx.project_id
                 else Project_id.resolve ctx.directory
               in
               (* metadata is Record<string, unknown>: keep native
