@@ -279,20 +279,29 @@ let split_path path =
 
 (* Match a concrete request path against a route template.
    ":name" captures one segment, a trailing "*" captures the rest
-   under the key "*". Returns captured params in path order. *)
+   under the key "*". Returns captured params in path order.
+   The mount segment (api/auth) is exact, but static segments
+   below it match case-insensitively: /api/CONFIG/SHELL and
+   /auth/CONNECT/<code> route in the original, while /API/config
+   falls through to the web shell (dual-serve v2.5.1, par164).
+   Captured params keep their case. *)
 let match_template template path =
-  let rec go params template path =
+  let rec go first params template path =
     match (template, path) with
     | [], [] -> Some (List.rev params)
     | [ "*" ], rest -> Some (List.rev (("*", String.concat "/" rest) :: params))
     | t :: ts, p :: ps ->
         if String.length t > 0 && t.[0] = ':' then
-          go ((String.sub t 1 (String.length t - 1), p) :: params) ts ps
-        else if t = p then go params ts ps
+          go false ((String.sub t 1 (String.length t - 1), p) :: params) ts ps
+        else if
+          t = p
+          || ((not first)
+              && String.lowercase_ascii t = String.lowercase_ascii p)
+        then go false params ts ps
         else None
     | _ -> None
   in
-  go [] (split_path template) (split_path path)
+  go true [] (split_path template) (split_path path)
 
 let match_route ~method_ ~path =
   let path =

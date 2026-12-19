@@ -63,6 +63,11 @@ type context = {
     option;
   agents : Json.t list;
   mutable config_entries : Json.t list;
+  (* config.get is per-location: entries for a directory other
+     than the serve directory (global + that location's project
+     documents), resolved by the wiring; None falls back to the
+     serve entries (dual-serve v2.5.1, par164). *)
+  mutable config_entries_for : (string -> Json.t list option) option;
   worktree : Worktree_wire.wiring option;
   deep : Session_deep.state;
   (* execution.wake after a compaction admission: drains the
@@ -151,6 +156,7 @@ let make_context ?(directory = Sys.getcwd ()) ?(project_id = "")
     refresh_catalog_lists = None;
     agents;
     config_entries;
+    config_entries_for = None;
     worktree;
     deep;
     compaction_wake;
@@ -2346,8 +2352,29 @@ let agent_get ctx request params =
                [ ("agentID", Json.String agent_id) ]
                ("Agent not found: " ^ agent_id)))
 
-let config_get ctx =
-  Ok (Http_server.json_response (Json.Array ctx.config_entries))
+let config_get (ctx : context) request =
+  let directory =
+    match Http_server.query_param request "location[directory]" with
+    | Some directory when directory <> "" ->
+        Server_gap.normalize_directory directory
+    | _ -> (
+        match Http_server.header request "x-opencode-directory" with
+        | Some directory when directory <> "" ->
+            Server_gap.normalize_directory
+              (Http_server.percent_decode directory)
+        | _ -> ctx.directory)
+  in
+  let entries =
+    if directory = ctx.directory then ctx.config_entries
+    else
+      match ctx.config_entries_for with
+      | Some resolve -> (
+          match resolve directory with
+          | Some entries -> entries
+          | None -> ctx.config_entries)
+      | None -> ctx.config_entries
+  in
+  Ok (Http_server.json_response (Json.Array entries))
 
 (* A config reload (config.updated) replaces the entries config.get
    serves, as the original reads them fresh per request. *)
@@ -6787,7 +6814,7 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
     | "provider.get" -> Some (provider_get ctx request params)
     | "agent.list" -> Some (agent_list ctx request)
     | "agent.get" -> Some (agent_get ctx request params)
-    | "config.get" -> Some (config_get ctx)
+    | "config.get" -> Some (config_get ctx request)
     | "worktree.list" | "worktree.create" | "worktree.remove"
     | "worktree.refresh" -> (
         match ctx.worktree with

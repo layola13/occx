@@ -503,6 +503,8 @@ let serve_fd ?password ?(heartbeat = heartbeat_interval) ?should_stop ~bus
       try
         let raw = Http_server.read_request client in
         match Http_server.parse_request raw with
+        | Ok request when request.method_ = "CONNECT" ->
+            Unix.close client
         | Ok request -> (
             let is_event =
               match

@@ -2870,6 +2870,23 @@ let insert_remote_entries entries =
 
 let insert_console_entry = insert_remote_entries
 
+(* config.get entries for a non-serve location: discover and load
+   that directory's documents fresh, remote entries inserted as
+   for the serve location (dual-serve v2.5.1, par164). *)
+let config_entries_json_for directory =
+  try
+    let paths = Global_paths.current () in
+    let sources = discover_sources paths directory in
+    let loaded =
+      Config_load.load
+        ?content:(Sys.getenv_opt "OPENCODE_CONFIG_CONTENT")
+        ~paths ~sources ~start:directory ()
+    in
+    Some
+      (Server_seed.entries_json
+         (insert_remote_entries loaded.Config_load.entries))
+  with _ -> None
+
 (* Managed-policy lockdown statements (config.ts supplies): only
    managed policies can withhold an integration document. *)
 let lockdown_statements entries =
@@ -10710,6 +10727,8 @@ and ensure_codemode ?ask ?saved ctx (session : Session.t) ~agent_id
             ~persist_session:(persist_session ctx)
             ctx.store
         in
+        server_ctx.Server_handlers.config_entries_for <-
+          Some config_entries_json_for;
         let response =
           Http_server.handle ~handler:(Server_handlers.handler server_ctx)
             {
@@ -21898,6 +21917,8 @@ let serve_command args =
                  in
                  server_ctx.Server_handlers.refresh_catalog_lists <-
                    Some (fun () -> server_catalog_lists ctx);
+                 server_ctx.Server_handlers.config_entries_for <-
+                   Some config_entries_json_for;
                  start_config_watcher ctx ~paths ~directory;
                  (* experimental.config.update reloads synchronously
                     after writing the global document (config.ts

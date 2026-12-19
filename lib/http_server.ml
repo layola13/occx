@@ -278,7 +278,21 @@ let parse_request raw =
       | request_line :: header_lines -> (
           match String.split_on_char ' ' (trim request_line) with
           | [ method_; target; version ]
-            when version = "HTTP/1.1" || version = "HTTP/1.0" -> (
+            when (version = "HTTP/1.1" || version = "HTTP/1.0")
+                 (* Node's llhttp only knows its method table: an
+                    unknown or lowercase method is a bare 400
+                    before routing (dual-serve v2.5.1, par164). *)
+                 && List.mem method_
+                      [
+                        "ACL"; "BIND"; "CHECKOUT"; "CONNECT"; "COPY";
+                        "DELETE"; "GET"; "HEAD"; "LINK"; "LOCK";
+                        "M-SEARCH"; "MERGE"; "MKACTIVITY"; "MKCALENDAR";
+                        "MKCOL"; "MOVE"; "NOTIFY"; "OPTIONS"; "PATCH";
+                        "POST"; "PROPFIND"; "PROPPATCH"; "PURGE"; "PUT";
+                        "QUERY"; "REBIND"; "REPORT"; "SEARCH"; "SOURCE";
+                        "SUBSCRIBE"; "TRACE"; "UNBIND"; "UNLINK"; "UNLOCK";
+                        "UNSUBSCRIBE";
+                      ] -> (
               let token_char c =
                 match c with
                 | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
@@ -388,7 +402,14 @@ let parse_request raw =
                     (match body_result with
                      | Error _ as error -> error
                      | Ok body -> (
-                         match normalize_target target with
+                         match
+                           (* CONNECT authority-form targets parse;
+                              the accept loops close the socket with
+                              no response, as Node does with no
+                              connect handler (par164). *)
+                           if method_ = "CONNECT" then Some target
+                           else normalize_target target
+                         with
                          | None -> Error "invalid request target"
                          | Some target ->
                          let raw_path, query = split_target target in
@@ -1533,10 +1554,14 @@ let rec handle_inner ?password ~(handler : handler) request =
      segment is not a pairing URL (401, code not consumed);
      other methods on the exact URL skip auth and 404. *)
   let connect_prefix = "/auth/connect/" in
+  (* The auth mount is exact but the connect segment matches
+     case-insensitively, like the api router (par164). *)
   let is_connect_path =
     String.length request.path > String.length connect_prefix
-    && String.sub request.path 0 (String.length connect_prefix)
-       = connect_prefix
+    && String.sub request.path 0 6 = "/auth/"
+    && String.lowercase_ascii
+         (String.sub request.path 6 (String.length connect_prefix - 6))
+       = "connect/"
   in
   if is_connect_path then
     let code =
@@ -1893,6 +1918,7 @@ let handle ?password ~(handler : handler) request =
           | None -> false)
       && response.status = 200
     in
+    let empty_body = response.body = "" in
     let response =
       if event_head then
         {
@@ -1924,12 +1950,15 @@ let handle ?password ~(handler : handler) request =
     let vary =
       if List.mem_assoc "vary" response.headers then []
       else if
-        (response.status = 404 && response.body = "")
+        empty_body || shell_head
         || List.mem_assoc "x-no-compress" response.headers
       then
-        (* Unknown routes / missing static assets and raw
-           Uint8Array successes (skill.file) bypass the
-           compression middleware in the original: Origin only. *)
+        (* Empty responses (204 config.update, web-fallback 405,
+           bare 404), the HEAD web shell and raw Uint8Array
+           successes (skill.file) bypass the compression
+           middleware in the original: Origin only (par164).
+           HEAD on an api route keeps Accept-Encoding: its body
+           was non-empty before the strip. *)
         [ ("vary", "Origin") ]
       else [ ("vary", "Origin, Accept-Encoding") ]
     in
@@ -2274,6 +2303,9 @@ let handle_client ?password ~(handler : handler) client =
      let rec loop () =
        let raw = read_request client in
        match parse_request raw with
+       | Ok request when request.method_ = "CONNECT" ->
+           (* No connect handler: Node destroys the socket. *)
+           ()
        | Ok request when !upgrade_hook request client ->
            upgraded := true
        | Ok request ->
