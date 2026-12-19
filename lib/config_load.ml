@@ -2032,16 +2032,22 @@ let normalize_legacy value =
             ("oauth", Json.Object fields) :: List.remove_assoc "oauth" server
         | _ -> server
       in
-      let normalize_server name value =
+      let normalize_server ~legacy name value =
         match value with
         | Json.Object server -> (
-            (* migrateMcp: legacy [enabled] becomes [disabled]. *)
+            (* migrateMcp (dual-serve par151): the legacy spelling
+               [enabled] becomes [disabled] and a legacy [disabled]
+               is dropped; the native servers spelling keeps
+               [disabled] and drops [enabled]. *)
             let server =
-              match List.assoc_opt "enabled" server with
-              | Some (Json.Bool enabled) ->
-                  ("disabled", Json.Bool (not enabled))
-                  :: List.remove_assoc "enabled" server
-              | _ -> server
+              if legacy then
+                match List.assoc_opt "enabled" server with
+                | Some (Json.Bool enabled) ->
+                    ("disabled", Json.Bool (not enabled))
+                    :: List.remove_assoc "disabled"
+                         (List.remove_assoc "enabled" server)
+                | _ -> List.remove_assoc "disabled" server
+              else List.remove_assoc "enabled" server
             in
             let server = normalize_oauth server in
             let server =
@@ -2143,22 +2149,27 @@ let normalize_legacy value =
                List.fold_left
                  (fun acc (name, value) ->
                    (match List.assoc_opt name acc with
-                    | Some existing when not (Json.equal existing value) ->
+                    | Some (_, existing)
+                      when not (Json.equal existing value) ->
                         diagnose Conflict [ "mcp"; "servers"; name ]
                           "retained native value over legacy value"
                     | _ -> ());
                    if List.mem_assoc name acc then
                      List.map
                        (fun (key, item) ->
-                         if key = name then (key, value) else (key, item))
+                         if key = name then (key, (false, value))
+                         else (key, item))
                        acc
-                   else acc @ [ (name, value) ])
-                 legacy_servers native_servers
+                   else acc @ [ (name, (false, value)) ])
+                 (List.map
+                    (fun (name, value) -> (name, (true, value)))
+                    legacy_servers)
+                 native_servers
              in
              List.filter_map
-               (fun (name, value) ->
+               (fun (name, (legacy, value)) ->
                  Option.map (fun server -> (name, server))
-                   (normalize_server name value))
+                   (normalize_server ~legacy name value))
                merged
            in
            let timeout =

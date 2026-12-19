@@ -247,14 +247,19 @@ type state = {
 }
 
 and mcp_provider = {
-  mcp_list : unit -> Json.t list;
-  mcp_add : string -> Json.t -> unit;
-  mcp_remove : string -> bool;
-  mcp_connect : string -> bool;
-  mcp_disconnect : string -> bool;
-  mcp_catalog : unit -> Json.t;
-  mcp_app_resource : string -> string -> (Json.t, string) result;
-  mcp_app_call : string -> string -> Json.t -> (Json.t, string) result;
+  (* Every entry point takes the request location directory:
+     handlers/mcp.ts reads that location's MCP service, so a
+     server added or configured under one directory is invisible
+     (and not found) under another (dual-serve par151). *)
+  mcp_list : string -> Json.t list;
+  mcp_add : string -> string -> Json.t -> unit;
+  mcp_remove : string -> string -> bool;
+  mcp_connect : string -> string -> bool;
+  mcp_disconnect : string -> string -> bool;
+  mcp_catalog : string -> Json.t;
+  mcp_app_resource : string -> string -> string -> (Json.t, string) result;
+  mcp_app_call :
+    string -> string -> string -> Json.t -> (Json.t, string) result;
 }
 
 and automation_watch_update =
@@ -2220,7 +2225,8 @@ let crud state request route params ~wrap =
               !items)
         | "mcp.list" -> (
             match state.mcp_provider with
-            | Some provider -> provider.mcp_list ()
+            | Some provider ->
+                provider.mcp_list (requested_directory state request)
             | None -> !items)
         | _ -> !items
       in
@@ -6377,7 +6383,7 @@ let mcp_handler state request operation params =
           | None -> Some (invalid ~field:"config" "config is required")
           | Some config ->
               (match state.mcp_provider with
-               | Some provider -> provider.mcp_add server config
+               | Some provider -> provider.mcp_add directory server config
                | None ->
                    let item =
                      Json.Object
@@ -6390,7 +6396,7 @@ let mcp_handler state request operation params =
                    servers :=
                      List.sort
                        (fun a b ->
-                         String.compare
+                         Fuzzy.locale_compare
                            (Option.value (string_field a "name") ~default:"")
                            (Option.value (string_field b "name") ~default:""))
                        (List.filter
@@ -6402,7 +6408,7 @@ let mcp_handler state request operation params =
   | "experimental.mcp.remove" -> (
       match state.mcp_provider with
       | Some provider ->
-          if provider.mcp_remove server then Some no_content
+          if provider.mcp_remove directory server then Some no_content
           else Some (mcp_not_found server)
       | None ->
           if find_server () = None then Some (mcp_not_found server)
@@ -6418,8 +6424,8 @@ let mcp_handler state request operation params =
       | Some provider ->
           let ok =
             if operation = "experimental.mcp.connect" then
-              provider.mcp_connect server
-            else provider.mcp_disconnect server
+              provider.mcp_connect directory server
+            else provider.mcp_disconnect directory server
           in
           if ok then Some no_content else Some (mcp_not_found server)
       | None -> (
@@ -6449,7 +6455,7 @@ let mcp_handler state request operation params =
       Some
         (loc
            (match state.mcp_provider with
-            | Some provider -> provider.mcp_catalog ()
+            | Some provider -> provider.mcp_catalog directory
             | None ->
                 Json.Object
                   [
@@ -6470,10 +6476,10 @@ let mcp_handler state request operation params =
                  per-tool visibility check. *)
               let result =
                 if operation = "experimental.mcp.app.resource" then
-                  provider.mcp_app_resource server
+                  provider.mcp_app_resource directory server
                     (Option.value (string_field payload "uri") ~default:"")
                 else
-                  provider.mcp_app_call server
+                  provider.mcp_app_call directory server
                     (Option.value (string_field payload "name") ~default:"")
                     (Option.value (Json.find "arguments" payload)
                        ~default:(Json.Object []))

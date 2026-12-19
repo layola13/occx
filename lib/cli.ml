@@ -20508,10 +20508,58 @@ let seed_server_lists ctx (paths : Global_paths.t) directory =
   (* handlers/mcp.ts over the live registry: add/remove/connect/
      disconnect mutate it, the resource catalog and MCP Apps calls
      read it; mcp.list answers current statuses, name-sorted. *)
+  (* handlers/mcp.ts reads the request location's MCP service:
+     each directory owns a registry built from that location's
+     config, created on first use (dual-serve par151). *)
+  let mcp_registries = Hashtbl.create 4 in
+  let mcp_registries_mutex = Mutex.create () in
+  Hashtbl.replace mcp_registries
+    (Server_gap.normalize_directory directory) mcp_registry;
+  let registry_for requested =
+    let key = Server_gap.normalize_directory requested in
+    Mutex.lock mcp_registries_mutex;
+    match Hashtbl.find_opt mcp_registries key with
+    | Some registry ->
+        Mutex.unlock mcp_registries_mutex;
+        registry
+    | None ->
+        let registry =
+          try
+            let sources = discover_sources paths requested in
+            let loaded =
+              Config_load.load
+                ?content:(Sys.getenv_opt "OPENCODE_CONFIG_CONTENT")
+                ~paths ~sources ~start:requested ()
+            in
+            let entries = insert_remote_entries loaded.Config_load.entries in
+            let registry =
+              Mcp_wiring.of_config ~directory:requested ~version
+                ~managed:(Managed_policy.statements_of_entries entries)
+                ~apps:(flag_enabled ctx "mcp_apps") ~form_state:ctx.deep
+                ?kv_db:(Option.map Store_wiring.db ctx.wired)
+                ?workspace_id:None ~credentials:ctx.credentials
+                ?identity_service:(identity_service_of ctx)
+                ~identities:
+                  (Identity_wire.configured
+                     (Cli_wire.entries_configs entries))
+                loaded.Config_load.config
+            in
+            ignore (Mcp_wiring.connect_all registry);
+            registry
+          with _ ->
+            Mcp_wiring.of_config ~directory:requested ~version
+              ~apps:(flag_enabled ctx "mcp_apps") ~form_state:ctx.deep
+              ?kv_db:(Option.map Store_wiring.db ctx.wired)
+              ?workspace_id:None ~credentials:ctx.credentials Config.empty
+        in
+        Hashtbl.replace mcp_registries key registry;
+        Mutex.unlock mcp_registries_mutex;
+        registry
+  in
   Server_gap.set_mcp_provider Server_gap.default_state
     {
       Server_gap.mcp_list =
-        (fun () ->
+        (fun requested ->
           Server_seed.mcp_servers
             (List.map
                (fun (server : Mcp_wiring.server_state) ->
@@ -20521,28 +20569,34 @@ let seed_server_lists ctx (paths : Global_paths.t) directory =
                      title = server.title;
                    },
                    server.integration_id ))
-               mcp_registry.servers));
-      mcp_add = Mcp_wiring.add_server mcp_registry;
-      mcp_remove = Mcp_wiring.remove_server mcp_registry;
+               (registry_for requested).servers));
+      mcp_add =
+        (fun requested -> Mcp_wiring.add_server (registry_for requested));
+      mcp_remove =
+        (fun requested -> Mcp_wiring.remove_server (registry_for requested));
       mcp_connect =
-        (fun name ->
-          match Mcp_wiring.connect_one mcp_registry name with
+        (fun requested name ->
+          let registry = registry_for requested in
+          match Mcp_wiring.connect_one registry name with
           | Ok () -> true
-          | Error _ -> Mcp_wiring.find mcp_registry name <> None);
-      mcp_disconnect = Mcp_wiring.disconnect_one mcp_registry;
+          | Error _ -> Mcp_wiring.find registry name <> None);
+      mcp_disconnect =
+        (fun requested ->
+          Mcp_wiring.disconnect_one (registry_for requested));
       mcp_catalog =
-        (fun () ->
-          Mcp_wiring.catalog_json (Mcp_wiring.resource_catalog mcp_registry));
+        (fun requested ->
+          Mcp_wiring.catalog_json
+            (Mcp_wiring.resource_catalog (registry_for requested)));
       mcp_app_resource =
-        (fun server uri ->
-          Mcp_wiring.app_resource mcp_registry
+        (fun requested server uri ->
+          Mcp_wiring.app_resource (registry_for requested)
             ~authorize:(fun ~action:_ ~resources:_ ~save:_ ~metadata:_ ->
               `Allow)
             ~server ~uri
           |> Result.map Mcp_wiring.resource_content_json);
       mcp_app_call =
-        (fun server name arguments ->
-          Mcp_wiring.app_call mcp_registry
+        (fun requested server name arguments ->
+          Mcp_wiring.app_call (registry_for requested)
             ~authorize:(fun ~action:_ ~resources:_ ~save:_ ~metadata:_ ->
               `Allow)
             ~server ~name ~input:arguments);

@@ -532,7 +532,7 @@ let mcp_servers statuses =
   statuses
   |> List.sort
        (fun ((a : Mcp.server_status), _) ((b : Mcp.server_status), _) ->
-         String.compare a.name b.name)
+         Fuzzy.locale_compare a.name b.name)
   |> List.map (fun ((server : Mcp.server_status), integration_id) ->
          obj
            ([ ("name", str server.name);
