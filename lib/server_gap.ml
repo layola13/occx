@@ -3571,6 +3571,14 @@ let fs_read state request params =
 let fs_list state request =
   let directory = location_directory state request in
   let input = Http_server.query_param request "path" in
+  (* A NUL in the path makes the original's readdir throw a defect
+     (500 UnknownError), not the mapped not-found (par154). *)
+  if
+    match input with
+    | Some path -> String.contains path '\x00'
+    | None -> false
+  then unknown_defect ()
+  else
   let target = resolve_path directory (Option.value input ~default:".") in
   match (try Some (Sys.readdir target) with Sys_error _ -> None) with
   | None ->

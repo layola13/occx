@@ -6384,6 +6384,12 @@ let pv_validate operation (request : Http_server.request) =
       else None
   | "session.form.cancel" -> q_dup "message"
   | "fs.list" -> q_dup "path"
+  | "fs.find" -> q_dup "limit"
+  | "experimental.fs.write" -> q_dup "path"
+  | "vcs.diff" ->
+      if List.length (List.filter (fun (n, _) -> n = "mode") request.query) > 1
+      then q_error "Expected Vcs.Mode\n  at [\"mode\"]"
+      else None
   | "debug.heapDump" -> q_dup "directory"
   | "vcs.init" -> q_dup "provider"
   | _ -> None
