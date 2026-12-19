@@ -1241,18 +1241,40 @@ let form_field_json field =
             base @ [ "type"; "options"; "minItems"; "maxItems"; "custom"; "default" ]
         | Some (Json.String ("number" | "integer")) ->
             base @ [ "type"; "minimum"; "maximum"; "default" ]
+        | Some (Json.String "boolean") -> base @ [ "type"; "default" ]
         | _ -> base @ [ "type"; "default"; "options"; "custom" ]
       in
-      let ranked =
-        List.filter_map
-          (fun key ->
-            Option.map (fun value -> (key, value)) (List.assoc_opt key fields))
-          order
+      (* Schema decode drops keys outside the variant (par131:
+         label/min/max/bogus never echo back), including nested
+         option/when members. *)
+      let ranked_keys keys = function
+        | Json.Object member ->
+            Json.Object
+              (List.filter_map
+                 (fun key ->
+                   Option.map
+                     (fun value -> (key, value))
+                     (List.assoc_opt key member))
+                 keys)
+        | other -> other
       in
-      let rest =
-        List.filter (fun (key, _) -> not (List.mem key order)) fields
+      let normalize key value =
+        match (key, value) with
+        | "options", Json.Array options ->
+            Json.Array
+              (List.map (ranked_keys [ "value"; "label"; "description" ]) options)
+        | "when", Json.Array conditions ->
+            Json.Array
+              (List.map (ranked_keys [ "key"; "op"; "value" ]) conditions)
+        | _ -> value
       in
-      Json.Object (ranked @ rest)
+      Json.Object
+        (List.filter_map
+           (fun key ->
+             Option.map
+               (fun value -> (key, normalize key value))
+               (List.assoc_opt key fields))
+           order)
   | other -> other
 
 let form_info_json entry =

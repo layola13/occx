@@ -5847,7 +5847,29 @@ let pv_validate operation (request : Http_server.request) =
                    ~required:true p "fields") ])
   | "session.form.reply" ->
       with_payload (fun p ->
-          [ pv_req_object ~expected:"Form.Answer" p "answer" ])
+          [ pv_req_object ~expected:"Form.Answer" p "answer";
+            (* Form.Value: string | number | boolean | string[];
+               payload decode runs before the settled check. *)
+            (match Json.find "answer" p with
+             | Some (Json.Object fields) ->
+                 List.find_map
+                   (fun (key, value) ->
+                     match value with
+                     | Json.String _ | Json.Number _ | Json.Bool _ -> None
+                     | Json.Array items ->
+                         List.find_map
+                           (fun (index, item) ->
+                             match item with
+                             | Json.String _ -> None
+                             | _ ->
+                                 pv_expected "string"
+                                   [ pv_k "answer"; pv_k key;
+                                     string_of_int index ])
+                           (List.mapi (fun i item -> (i, item)) items)
+                     | _ ->
+                         pv_expected "Form.Value" [ pv_k "answer"; pv_k key ])
+                   fields
+             | _ -> None) ])
   | "session.permission.create" ->
       with_payload (fun p ->
           [ pv_opt_string ~expected:"Permission.ID" ~null_ok:true ~starts_with:"per" p "id";
