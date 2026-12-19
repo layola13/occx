@@ -10303,10 +10303,20 @@ and wake_session_ids ctx ?current_session_id ~inbox_ids session_id =
                                        (Turn.finish_reason_to_string
                                           turn.finish.reason)
                                      ~tokens:turn.tokens turn.content));
+                             (* SessionMessageIdle: every execution
+                                end records the idle marker after
+                                the assistant message (failure does
+                                the same in record_turn_failure);
+                                run's poll and finalError read it. *)
+                             let idle_message = Message.idle "succeeded" in
+                             ignore
+                               (Session.add_message session idle_message);
                              Session_view.apply_execution session
-                               ~now:(Message.now_ms ())
+                               ~now:(Message.time_created idle_message)
                                ~outcome:"succeeded" ~reason:"user"
-                         | Error _ -> ())
+                         | Error message ->
+                             Session.record_turn_failure
+                               ~agent:agent_id ~model session message)
                      | Error message ->
                          let typed_error =
                            take_turn_error session_id message
@@ -12506,39 +12516,6 @@ let read_piped_input ?(grace = piped_input_grace_seconds) ~has_message fd =
     | _ -> some_of (read_fd_all fd)
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> None
 
-(* Run turn: Runner_routing over the session history run_cmd just
-   admitted; explicit -m wins, otherwise selection falls through
-   agent/history/configured to the free default. *)
-let run_transport ctx (request : Run_cmd.request) emit =
-  match Session_store.get ctx.store request.session_id with
-  | None -> Error ("Session not found: " ^ request.session_id)
-  | Some session -> (
-      Run_cmd.set_structured_error None;
-      match
-        stream_turn
-          ~ask:(fun permission_request ->
-            let reply =
-              Permission.noninteractive_reply ~auto:request.auto
-                permission_request
-            in
-            (match reply with
-             | Permission.Reject, _ ->
-                 prerr_endline
-                   ("\x1b[93m\x1b[1m! \x1b[0m"
-                   ^ Permission.noninteractive_requested_message
-                       permission_request)
-             | _ -> ());
-            reply)
-          ctx ~session ~agent_id:request.agent
-          ~model:(Option.value request.model ~default:empty_model_ref)
-          ~emit
-      with
-      | Ok () -> Ok ()
-      | Error message ->
-          Run_cmd.set_structured_error
-            (take_turn_error request.session_id message);
-          Error message)
-
 (* Worktree wiring (session-target.ts + handlers/worktree.ts):
    service over the current project checkout, config worktree
    directory applied, stored inventory seeded with the root. *)
@@ -12691,10 +12668,39 @@ let move_session_to ctx (session : Session.t) directory =
       move_one session;
       Ok session
 
-(* run --server (run.ts execute over the client): prompt admitted
-   on the server session, permission asks auto-replied, question
-   forms cancelled with feedback, messages polled until the idle
-   marker after our prompt, then rendered. *)
+(* Self command for server children (standalone/managed):
+   argv0, not Sys.executable_name. executable_name resolves
+   symlinks, so a child spawned through it loses the directory
+   the user actually invoked from -- where sqrequest sits next
+   to the occ symlink -- and free models then fail to find
+   sqrequest in the server process while the TUI (argv0 dir
+   searched) works. Also hand the child the sqrequest this
+   process discovered, so discovery survives any argv0 shape. *)
+let self_executable () =
+  (match Sys.getenv_opt "OPENCODE_SQREQUEST" with
+   | Some value when value <> "" -> ()
+   | _ -> (
+       match Sqrequest.find () with
+       | Some path -> Unix.putenv "OPENCODE_SQREQUEST" path
+       | None -> ()));
+  if Array.length Sys.argv > 0 && Sys.argv.(0) <> "" then Sys.argv.(0)
+  else Sys.executable_name
+
+(* run --server / standalone / managed (run.ts execute over the
+   client + noninteractive.ts): the original run never executes
+   in-process. ServerConnection.resolve({autostart:false}) uses
+   the background service when it is already up and otherwise
+   starts a private standalone server for this run alone
+   (--standalone forces the private server, --server names an
+   explicit one). Execution therefore always happens in a
+   server process, with the same provider transport (sqrequest
+   host) and companion requests as serve mode; the in-process
+   path this replaced could diverge from serve (free-model
+   429s in run while serve worked). Prompt admitted on the
+   server session, permission asks auto-replied, question forms
+   cancelled with feedback, messages polled until the idle
+   marker after our prompt, then rendered (reconcile shape:
+   step_start / text / reasoning / tool_use / step_finish). *)
 let run_signal_exit = ref 0
 
 let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
@@ -12742,10 +12748,44 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
   let data_of json =
     match Json.find "data" json with Some data -> data | None -> json
   in
-  let fail ?session_id message =
+  let error_message_of text =
+    match Json.parse text with
+    | Ok json -> (
+        let find_message value =
+          match Json.find "message" value with
+          | Some (Json.String message) -> Some message
+          | _ -> None
+        in
+        match find_message (data_of json) with
+        | Some message -> message
+        | None -> (
+            match find_message json with
+            | Some message -> message
+            | None -> text))
+    | Error _ -> text
+  in
+  (* A mutating call whose failure message must surface (session
+     create/update, switchAgent/switchModel, fork). *)
+  let call ~method_ path body =
+    match request ~method_ path body with
+    | Some (code, text) when code >= 200 && code < 300 ->
+        if String.trim text = "" then Ok Json.Null
+        else (
+          match Json.parse text with
+          | Ok json -> Ok (data_of json)
+          | Error _ -> Ok Json.Null)
+    | Some (_, text) -> Error (error_message_of text)
+    | None -> Error "request failed"
+  in
+  let fail ?session_id ?error message =
     Run_cmd.report_error ~sink ~format:options.Run_cmd.format ?session_id
-      message;
+      ?error message;
     1
+  in
+  let string_field name json =
+    match Json.find name json with
+    | Some (Json.String value) -> Some value
+    | _ -> None
   in
   match Run_cmd.prepare_message options piped with
   | Error message -> fail message
@@ -12773,11 +12813,6 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                 | Run_cmd.Text_file _ -> None)
               file_parts
           in
-          (* run.ts parseRunModel + session-target: the explicit -m
-             model rides session.create and, for a resumed/forked
-             session, session.switchModel before the prompt (same for
-             --agent / switchAgent). Dropping it made run --server
-             silently use the server default model. *)
           let model_result =
             match options.Run_cmd.model with
             | None | Some "" -> Ok None
@@ -12802,73 +12837,149 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                      | Some variant -> [ ("variant", Json.String variant) ]
                      | None -> []))
           in
-          let session_id =
+          (* session-target.ts resolveSessionTarget: --session
+             resumes or creates with that id, --continue takes
+             the newest root non-archived session in this
+             directory, --fork copies the resolved session. *)
+          let create_session ?id () =
+            let payload =
+              Json.Object
+                ((match id with
+                  | Some id -> [ ("id", Json.String id) ]
+                  | None -> [])
+                @ [ ("location",
+                     Json.Object
+                       [ ("directory", Json.String directory) ]) ]
+                @ (match options.Run_cmd.agent with
+                   | Some agent -> [ ("agent", Json.String agent) ]
+                   | None -> [])
+                @ (match model_json with
+                   | Some model -> [ ("model", model) ]
+                   | None -> []))
+            in
+            match
+              call ~method_:"POST" "/api/session"
+                (Some (Json.to_string payload))
+            with
+            | Ok json -> (
+                match string_field "id" json with
+                | Some id -> Ok (id, false)
+                | None -> Error "Session not found")
+            | Error message -> Error message
+          in
+          let get_session id =
+            match json_request ~method_:"GET" ("/api/session/" ^ id) None with
+            | Some json -> Some (data_of json)
+            | None -> None
+          in
+          let fork_session id =
+            match
+              call ~method_:"POST" ("/api/session/" ^ id ^ "/fork")
+                (Some "{}")
+            with
+            | Ok json -> (
+                match string_field "id" json with
+                | Some forked -> Ok (forked, true)
+                | None -> Error "Session not found")
+            | Error _ -> Error "Session not found"
+          in
+          let target_result =
             match options.Run_cmd.session with
-            | Some id when id <> "" -> Some id
-            | _ ->
+            | Some session_id
+              when String.length session_id < 3
+                   || String.sub session_id 0 3 <> "ses" ->
+                Error
+                  (Printf.sprintf
+                     "Expected a string starting with \"ses\"\n  at \
+                      [\"%s\"]"
+                     (if session_id = "" then "id" else "sessionID"))
+            | Some session_id -> (
+                match get_session session_id with
+                | Some _ ->
+                    if options.Run_cmd.fork then fork_session session_id
+                    else Ok (session_id, true)
+                | None ->
+                    if options.Run_cmd.fork then Error "Session not found"
+                    else create_session ~id:session_id ())
+            | None ->
                 if options.Run_cmd.continue_ then
+                  let latest =
+                    match
+                      json_request ~method_:"GET"
+                        "/api/session?limit=50&order=desc" None
+                    with
+                    | Some json -> (
+                        match data_of json with
+                        | Json.Array sessions ->
+                            List.find_map
+                              (fun session ->
+                                let root =
+                                  match Json.find "parentID" session with
+                                  | None | Some Json.Null -> true
+                                  | _ -> false
+                                in
+                                let archived =
+                                  match Json.find "time" session with
+                                  | Some time ->
+                                      Json.find "archived" time <> None
+                                      && Json.find "archived" time
+                                         <> Some Json.Null
+                                  | None -> false
+                                in
+                                let here =
+                                  match Json.find "location" session with
+                                  | Some location ->
+                                      string_field "directory" location
+                                      = Some directory
+                                  | None -> false
+                                in
+                                if root && not archived && here then
+                                  string_field "id" session
+                                else None)
+                              sessions
+                        | _ -> None)
+                    | None -> None
+                  in
+                  match latest with
+                  | Some id ->
+                      if options.Run_cmd.fork then fork_session id
+                      else Ok (id, true)
+                  | None -> create_session ()
+                else create_session ()
+          in
+          match target_result with
+          | Error message -> fail message
+          | Ok (session_id, resume) ->
+              (* run.ts: title only for a fresh session (empty
+                 --title falls back to the message head), archived
+                 for a fresh session or a fork, before the prompt. *)
+              let title =
+                Run_cmd.title_update options ~resume ~message
+              in
+              let archived =
+                Run_cmd.archived_update options ~resume
+              in
+              let updated =
+                if title = None && not archived then Ok ()
+                else
+                  let payload =
+                    Json.Object
+                      ((match title with
+                        | Some title -> [ ("title", Json.String title) ]
+                        | None -> [])
+                      @ if archived then [ ("archived", Json.Bool true) ]
+                        else [])
+                  in
                   match
-                    json_request ~method_:"GET"
-                      "/api/session?limit=50&order=desc" None
+                    call ~method_:"PATCH" ("/api/session/" ^ session_id)
+                      (Some (Json.to_string payload))
                   with
-                  | Some json -> (
-                      match data_of json with
-                      | Json.Array (first :: _) -> (
-                          match Json.find "id" first with
-                          | Some (Json.String id) -> Some id
-                          | _ -> None)
-                      | _ -> None)
-                  | None -> None
-                else None
-          in
-          let session_id =
-            match session_id with
-            | Some id when not options.Run_cmd.fork -> Some id
-            | Some id ->
-                (* A failed remote fork is an error (None -> fail
-                   "Session not found" below, like the local fork
-                   path), never a silent continue in the original
-                   session the user asked to fork away from. *)
-                (match
-                   json_request ~method_:"POST"
-                     ("/api/session/" ^ id ^ "/fork")
-                     (Some "{}")
-                 with
-                 | Some json -> (
-                     match Json.find "id" (data_of json) with
-                     | Some (Json.String forked) -> Some forked
-                     | _ -> None)
-                 | None -> None)
-            | None -> (
-                let payload =
-                  Json.Object
-                    ([ ("location",
-                         Json.Object
-                           [ ("directory", Json.String directory) ]) ]
-                    @ (match options.Run_cmd.agent with
-                       | Some agent -> [ ("agent", Json.String agent) ]
-                       | None -> [])
-                    @ (match model_json with
-                       | Some model -> [ ("model", model) ]
-                       | None -> [])
-                    @
-                    match options.Run_cmd.title with
-                    | Some title -> [ ("title", Json.String title) ]
-                    | None -> [])
-                in
-                match
-                  json_request ~method_:"POST" "/api/session"
-                    (Some (Json.to_string payload))
-                with
-                | Some json -> (
-                    match Json.find "id" (data_of json) with
-                    | Some (Json.String id) -> Some id
-                    | _ -> None)
-                | None -> None)
-          in
-          match session_id with
-          | None -> fail "Session not found"
-          | Some session_id ->
+                  | Ok _ -> Ok ()
+                  | Error message -> Error message
+              in
+              match updated with
+              | Error message -> fail ~session_id message
+              | Ok () ->
               let message_id = Message.create_id () in
               let payload =
                 Json.Object
@@ -12880,25 +12991,9 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
               (* noninteractive.ts lifecycle: switchAgent, then
                  switchModel, then admit the prompt. *)
               let switch path body =
-                match request ~method_:"POST" path (Some (Json.to_string body)) with
-                | Some (code, _) when code >= 200 && code < 300 -> Ok ()
-                | Some (_, text) ->
-                    let message =
-                      match Json.parse text with
-                      | Ok json -> (
-                          match
-                            Option.bind (Json.find "data" json)
-                              (Json.find "message")
-                          with
-                          | Some (Json.String message) -> message
-                          | _ -> (
-                              match Json.find "message" json with
-                              | Some (Json.String message) -> message
-                              | _ -> text))
-                      | Error _ -> text
-                    in
-                    Error message
-                | None -> Error "request failed"
+                match call ~method_:"POST" path (Some (Json.to_string body)) with
+                | Ok _ -> Ok ()
+                | Error message -> Error message
               in
               let switched =
                 match options.Run_cmd.agent with
@@ -12927,6 +13022,324 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                | None -> fail ~session_id "Prompt was not promoted"
                | Some _ ->
                    let replied = Hashtbl.create 8 in
+                   let rendered = Hashtbl.create 8 in
+                   let emit type_ timestamp data =
+                     match options.Run_cmd.format with
+                     | Run_cmd.Default -> false
+                     | Run_cmd.Json ->
+                         sink.Run_cmd.stdout
+                           (Run_cmd.json_line
+                              (("type", Json.String type_)
+                              :: ("timestamp", Json.Number timestamp)
+                              :: ("sessionID", Json.String session_id)
+                              :: data));
+                         true
+                   in
+                   let number_text = function
+                     | Some (Json.Number text) -> text
+                     | _ -> Int64.to_string (Message.now_ms ())
+                   in
+                   let part_id message_id suffix =
+                     let base =
+                       if
+                         String.length message_id > 4
+                         && String.sub message_id 0 4 = "msg_"
+                       then
+                         String.sub message_id 4
+                           (String.length message_id - 4)
+                       else message_id
+                     in
+                     "prt_" ^ base ^ "_" ^ suffix
+                   in
+                   (* noninteractive.ts renderer.reconcile over one
+                      settled assistant message. *)
+                   let render_message m =
+                     let mid =
+                       Option.value (string_field "id" m) ~default:""
+                     in
+                     if mid = "" || Hashtbl.mem rendered mid then ()
+                     else begin
+                       Hashtbl.replace rendered mid ();
+                       let time = Json.find "time" m in
+                       let created =
+                         number_text
+                           (Option.bind time (Json.find "created"))
+                       in
+                       let completed =
+                         match Option.bind time (Json.find "completed") with
+                         | Some _ as value -> number_text value
+                         | None -> created
+                       in
+                       let snapshot_field key =
+                         match Json.find "snapshot" m with
+                         | Some snapshot -> (
+                             match Json.find key snapshot with
+                             | Some value -> [ ("snapshot", value) ]
+                             | None -> [])
+                         | None -> []
+                       in
+                       let step_start =
+                         Json.Object
+                           ([ ("id",
+                               Json.String (part_id mid "step-start"));
+                              ("sessionID", Json.String session_id);
+                              ("messageID", Json.String mid);
+                              ("type", Json.String "step-start") ]
+                           @ snapshot_field "start")
+                       in
+                       if not (emit "step_start" created [ ("part", step_start) ])
+                       then begin
+                         let agent =
+                           Option.value (string_field "agent" m)
+                             ~default:
+                               (Option.value options.Run_cmd.agent
+                                  ~default:"build")
+                         in
+                         let model =
+                           match Json.find "model" m with
+                           | Some model ->
+                               Option.value (string_field "id" model)
+                                 ~default:""
+                           | None -> (
+                               match model_ref with
+                               | Some ref -> ref.Model_ref.model_id
+                               | None -> "")
+                         in
+                         sink.Run_cmd.stderr
+                           ("\n> " ^ agent ^ " · " ^ model ^ "\n\n")
+                       end;
+                       let ordinals = Hashtbl.create 4 in
+                       let next_ordinal kind =
+                         let n =
+                           Option.value (Hashtbl.find_opt ordinals kind)
+                             ~default:0
+                         in
+                         Hashtbl.replace ordinals kind (n + 1);
+                         n
+                       in
+                       let render_text kind item =
+                         if kind = "reasoning" && not options.Run_cmd.thinking
+                         then ()
+                         else
+                           let text =
+                             Option.value (string_field "text" item)
+                               ~default:""
+                           in
+                           let ordinal = next_ordinal kind in
+                           if text = "" then ()
+                           else
+                             let part =
+                               Json.Object
+                                 ([ ("id",
+                                     Json.String
+                                       (part_id mid
+                                          (kind ^ "-"
+                                          ^ string_of_int ordinal)));
+                                    ("sessionID", Json.String session_id);
+                                    ("messageID", Json.String mid);
+                                    ("type", Json.String kind);
+                                    ("text", Json.String text) ]
+                                 @ (if kind = "reasoning" then
+                                      [ ("metadata",
+                                         Option.value
+                                           (Json.find "native" item)
+                                           ~default:Json.Null) ]
+                                    else [])
+                                 @ [ ("time",
+                                      Json.Object
+                                        [ ("start", Json.Number created);
+                                          ("end", Json.Number completed) ]) ])
+                             in
+                             if emit kind completed [ ("part", part) ] then ()
+                             else
+                               let trimmed = String.trim text in
+                               if trimmed <> "" then
+                                 let line =
+                                   if kind = "text" then trimmed
+                                   else "Thinking: " ^ trimmed
+                                 in
+                                 if not sink.Run_cmd.is_tty then
+                                   sink.Run_cmd.stdout (line ^ "\n")
+                                 else
+                                   sink.Run_cmd.stderr
+                                     ("\n"
+                                     ^ (if kind = "text" then line
+                                        else
+                                          Run_cmd.text_dim ^ "\x1b[3m" ^ line
+                                          ^ "\x1b[0m" ^ Run_cmd.text_normal)
+                                     ^ "\n\n")
+                       in
+                       let render_tool item =
+                         let tool_id =
+                           Option.value (string_field "id" item) ~default:""
+                         in
+                         let name =
+                           Option.value (string_field "name" item)
+                             ~default:"tool"
+                         in
+                         let state =
+                           Option.value (Json.find "state" item)
+                             ~default:Json.Null
+                         in
+                         let status = string_field "status" state in
+                         if status = Some "streaming" || status = Some "running"
+                         then ()
+                         else
+                           let input =
+                             Option.value (Json.find "input" state)
+                               ~default:(Json.Object [])
+                           in
+                           let content =
+                             Option.value (Json.find "content" state)
+                               ~default:(Json.Array [])
+                           in
+                           let output =
+                             match content with
+                             | Json.Array parts ->
+                                 String.concat "\n"
+                                   (List.filter_map
+                                      (fun part ->
+                                        if
+                                          string_field "type" part
+                                          = Some "text"
+                                        then string_field "text" part
+                                        else None)
+                                      parts)
+                             | _ -> ""
+                           in
+                           let tool_time = Json.find "time" item in
+                           let start =
+                             match
+                               Option.bind tool_time (Json.find "ran")
+                             with
+                             | Some _ as value -> number_text value
+                             | None ->
+                                 number_text
+                                   (Option.bind tool_time
+                                      (Json.find "created"))
+                           in
+                           let finish =
+                             match
+                               Option.bind tool_time (Json.find "completed")
+                             with
+                             | Some _ as value -> number_text value
+                             | None -> completed
+                           in
+                           let time_json =
+                             Json.Object
+                               [ ("start", Json.Number start);
+                                 ("end", Json.Number finish) ]
+                           in
+                           let metadata =
+                             Json.Object
+                               [ ("metadata",
+                                  Option.value (Json.find "metadata" state)
+                                    ~default:Json.Null);
+                                 ("content", content) ]
+                           in
+                           let error_message =
+                             match Json.find "error" state with
+                             | Some error -> string_field "message" error
+                             | None -> None
+                           in
+                           let state_json =
+                             if status = Some "error" then
+                               Json.Object
+                                 [ ("status", Json.String "error");
+                                   ("input", input);
+                                   ("error",
+                                    Json.String
+                                      (Option.value error_message
+                                         ~default:""));
+                                   ("metadata", metadata);
+                                   ("time", time_json) ]
+                             else
+                               Json.Object
+                                 [ ("status", Json.String "completed");
+                                   ("input", input);
+                                   ("output", Json.String output);
+                                   ("title", Json.String name);
+                                   ("metadata", metadata);
+                                   ("time", time_json) ]
+                           in
+                           let part =
+                             Json.Object
+                               [ ("partID",
+                                  Json.String
+                                    (part_id mid ("tool-" ^ tool_id)));
+                                 ("sessionID", Json.String session_id);
+                                 ("messageID", Json.String mid);
+                                 ("type", Json.String "tool");
+                                 ("id", Json.String tool_id);
+                                 ("tool", Json.String name);
+                                 ("state", state_json) ]
+                           in
+                           if emit "tool_use" finish [ ("part", part) ] then ()
+                           else
+                             match (status, error_message) with
+                             | Some "error", Some message ->
+                                 sink.Run_cmd.stderr
+                                   (Run_cmd.text_normal ^ "✗ "
+                                   ^ Run_cmd.text_normal ^ name
+                                   ^ " failed\n");
+                                 Run_cmd.report_error ~sink
+                                   ~format:Run_cmd.Default message
+                             | _ ->
+                                 if name = "bash" || name = "shell" then begin
+                                   let command =
+                                     Option.value
+                                       (string_field "command" input)
+                                       ~default:""
+                                   in
+                                   sink.Run_cmd.stderr
+                                     ("\n" ^ Run_cmd.text_normal ^ "$ "
+                                     ^ Run_cmd.text_normal ^ command ^ "\n");
+                                   if String.trim output <> "" then
+                                     sink.Run_cmd.stderr (output ^ "\n");
+                                   sink.Run_cmd.stderr "\n"
+                                 end
+                                 else
+                                   sink.Run_cmd.stderr
+                                     (Run_cmd.text_normal ^ "⚙ "
+                                     ^ Run_cmd.text_normal ^ name ^ " "
+                                     ^ Json.to_string input ^ "\n")
+                       in
+                       (match Json.find "content" m with
+                        | Some (Json.Array parts) ->
+                            List.iter
+                              (fun item ->
+                                match string_field "type" item with
+                                | Some "text" -> render_text "text" item
+                                | Some "reasoning" ->
+                                    render_text "reasoning" item
+                                | Some "tool" -> render_tool item
+                                | _ -> ())
+                              parts
+                        | _ -> ());
+                       match
+                         (string_field "finish" m, Json.find "tokens" m)
+                       with
+                       | Some finish, Some tokens ->
+                           let part =
+                             Json.Object
+                               ([ ("id",
+                                   Json.String (part_id mid "step-finish"));
+                                  ("sessionID", Json.String session_id);
+                                  ("messageID", Json.String mid);
+                                  ("type", Json.String "step-finish");
+                                  ("reason", Json.String finish) ]
+                               @ snapshot_field "end"
+                               @ [ ("cost",
+                                    Option.value (Json.find "cost" m)
+                                      ~default:(Json.Number "0"));
+                                   ("tokens", tokens) ])
+                           in
+                           ignore
+                             (emit "step_finish" completed
+                                [ ("part", part) ])
+                       | _ -> ()
+                     end
+                   in
                    let rec poll () =
                      if !run_signal_exit <> 0 then begin
                        ignore
@@ -13068,6 +13481,17 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                                      = Some (Json.String "idle"))
                                    after
                                in
+                               (* Settled steps render as they land;
+                                  the idle marker reconciles the rest. *)
+                               List.iter
+                                 (fun m ->
+                                   if
+                                     Json.find "type" m
+                                     = Some (Json.String "assistant")
+                                     && (idle <> None
+                                        || string_field "finish" m <> None)
+                                   then render_message m)
+                                 after;
                                (match idle with
                                 | None ->
                                     Thread.delay 0.2;
@@ -13078,66 +13502,48 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                                       | Some (Json.String o) -> o
                                       | _ -> "succeeded"
                                     in
-                                    List.iter
-                                      (fun m ->
-                                        if
-                                          Json.find "type" m
-                                          = Some (Json.String "assistant")
-                                        then
-                                          match Json.find "content" m with
-                                          | Some (Json.Array parts) ->
-                                              List.iter
-                                                (fun part ->
-                                                  match
-                                                    ( Json.find "type" part,
-                                                      Json.find "text" part )
-                                                  with
-                                                  | Some (Json.String "text"),
-                                                    Some (Json.String text)
-                                                    when String.trim text <> ""
-                                                    ->
-                                                      if
-                                                        options.Run_cmd.format
-                                                        = Run_cmd.Json
-                                                      then
-                                                        sink.Run_cmd.stdout
-                                                          (Json.to_string
-                                                             (Json.Object
-                                                                [ ("type",
-                                                                   Json.String
-                                                                     "text");
-                                                                  ("timestamp",
-                                                                   Json.Number
-                                                                     (Int64
-                                                                      .to_string
-                                                                        (Message
-                                                                         .now_ms
-                                                                           ())));
-                                                                  ("sessionID",
-                                                                   Json.String
-                                                                     session_id);
-                                                                  ("part",
-                                                                   part) ])
-                                                          ^ "\n")
-                                                      else
-                                                        sink.Run_cmd.stdout
-                                                          (String.trim text
-                                                          ^ "\n")
-                                                  | _ -> ())
-                                                parts
-                                          | _ -> ())
-                                      after;
                                     if outcome = "succeeded" then 0
                                     else begin
+                                      let error_json = Json.find "error" idle in
                                       let message =
-                                        match Json.find "error" idle with
+                                        match error_json with
                                         | Some error -> (
-                                            match Json.find "message" error with
-                                            | Some (Json.String m) -> m
-                                            | _ -> "Session " ^ outcome)
+                                            match
+                                              string_field "message" error
+                                            with
+                                            | Some m -> m
+                                            | None -> "Session " ^ outcome)
                                         | None -> "Session " ^ outcome
                                       in
-                                      fail ~session_id message
+                                      let error =
+                                        match error_json with
+                                        | Some error ->
+                                            Some
+                                              {
+                                                Message.type_ =
+                                                  Option.value
+                                                    (string_field "type" error)
+                                                    ~default:"unknown";
+                                                message;
+                                                status =
+                                                  (match
+                                                     Json.find "status" error
+                                                   with
+                                                   | Some (Json.Number text) ->
+                                                       int_of_string_opt text
+                                                   | _ -> None);
+                                                retryAfterMs =
+                                                  (match
+                                                     Json.find "retryAfterMs"
+                                                       error
+                                                   with
+                                                   | Some (Json.Number text) ->
+                                                       int_of_string_opt text
+                                                   | _ -> None);
+                                              }
+                                        | None -> None
+                                      in
+                                      fail ~session_id ?error message
                                     end)
                            | _ ->
                                Thread.delay 0.2;
@@ -13160,7 +13566,6 @@ let run_command args =
     match Run_cmd.parse args with
     | Error message -> error_exit run_help message
     | Ok options ->
-        let ctx = load_context () in
         let sink : Run_cmd.sink =
           {
             (* process.stdout.write per event: flush each write so
@@ -13174,7 +13579,8 @@ let run_command args =
           }
         in
         (* SIGINT/SIGTERM/SIGHUP (index.ts + shutdown-deadline):
-           cancel the session, persist, exit 130/143. *)
+           cancel the session, persist, exit 130/143. The remote
+           poll interrupts the server session on signal. *)
         run_signal_exit := 0;
         Run_cmd.set_cancelled false;
         noninteractive_forms := true;
@@ -13203,7 +13609,6 @@ let run_command args =
             Run_cmd.report_error ~sink ~format:options.Run_cmd.format
               message;
             restore_signals ();
-            close_context ctx;
             1
         | Ok () ->
         flush_deps_gate ();
@@ -13241,88 +13646,77 @@ let run_command args =
               match options.Run_cmd.worktree with
           | None -> Ok directory
           | Some worktree ->
-              let wiring, project = worktree_wiring ctx ~directory in
-              let name =
-                match worktree with
-                | Run_cmd.Unnamed -> None
-                | Run_cmd.Named name -> Some name
-              in
-              (match
-                 Worktree_wire.create_location wiring ~project ~directory
-                   ?name ()
-               with
-               | Ok location ->
-                   prerr_endline (Worktree_wire.run_line location.root);
-                   Ok location.directory
-               | Error error -> Error (Worktree.error_message error)))
-        in
-        let server_outcome =
-          match (worktree_directory, options.Run_cmd.server) with
-          | Ok directory, Some _ -> (
-              if options.Run_cmd.standalone then
-                Some
-                  (Run_cmd.report_error ~sink
-                     ~format:options.Run_cmd.format
-                     "--server and --standalone cannot be combined";
-                   1)
-              else
+              (* Worktree creation still runs over the local
+                 wiring; the context is closed before the server
+                 child starts so the two never share the DB. *)
+              let ctx = load_context () in
+              let result =
+                let wiring, project = worktree_wiring ctx ~directory in
+                let name =
+                  match worktree with
+                  | Run_cmd.Unnamed -> None
+                  | Run_cmd.Named name -> Some name
+                in
                 match
-                  Service.resolve_connection
-                    ?server:options.Run_cmd.server ~standalone:false
-                    ~autostart:false ~mismatch:`Ignore ~version
-                    (Global_paths.current ()) ()
+                  Worktree_wire.create_location wiring ~project ~directory
+                    ?name ()
                 with
-                | Error message ->
-                    Some
-                      (Run_cmd.report_error ~sink
-                         ~format:options.Run_cmd.format message;
-                       1)
-                | Ok connection ->
-                    Some
-                      (run_remote
-                         ~endpoint:(Service.connection_endpoint connection)
-                         ~options ~sink ~directory ~piped))
-          | _ -> None
+                | Ok location ->
+                    prerr_endline (Worktree_wire.run_line location.root);
+                    Ok location.directory
+                | Error error -> Error (Worktree.error_message error)
+              in
+              close_context ctx;
+              result)
         in
+        (* handlers/run.ts: ServerConnection.resolve({
+             autostart: false }) -- the background service when
+           already up, otherwise a private standalone server for
+           this run alone; --standalone forces the private
+           server, --server names an explicit one. Execution is
+           never in-process, so run shares serve mode's provider
+           transport exactly. *)
         let outcome =
-          match server_outcome with
-          | Some code ->
-              { Run_cmd.exit_code = code; session_id = None; resume = false;
-                forked_from = None; title = None; archived = false;
-                worktree = options.worktree }
-          | None -> (
           match worktree_directory with
           | Error message ->
               Run_cmd.report_error ~sink ~format:options.Run_cmd.format
                 message;
-              {
-                Run_cmd.exit_code = 1;
-                session_id = None;
-                resume = false;
-                forked_from = None;
-                title = None;
-                archived = false;
-                worktree = options.worktree;
-              }
-          | Ok directory ->
-              Run_cmd.execute ~store:ctx.store
-                ~transport:(run_transport ctx) ~sink ?piped ~directory
-                ~validate_agent:(fun agent ->
-                  match Agent.get ctx.agents agent with
-                  | Some _ -> Ok ()
-                  | None ->
-                      Error (Printf.sprintf "Agent not found: %S" agent))
-                options)
+              1
+          | Ok directory -> (
+              match
+                Service.resolve_connection
+                  ?server:
+                    (Option.map
+                       (fun url ->
+                         match Service.infer_server_url url with
+                         | Ok inferred -> inferred
+                         | Error _ -> url)
+                       options.Run_cmd.server)
+                  ~standalone:options.Run_cmd.standalone
+                  ~autostart:false ~mismatch:`Ignore ~version
+                  ~standalone_command:[ self_executable (); "serve" ]
+                  ~command:[ self_executable (); "serve"; "--service" ]
+                  (Global_paths.current ()) ()
+              with
+              | Error message ->
+                  Run_cmd.report_error ~sink
+                    ~format:options.Run_cmd.format message;
+                  1
+              | Ok connection ->
+                  let code =
+                    run_remote
+                      ~endpoint:(Service.connection_endpoint connection)
+                      ~options ~sink ~directory ~piped
+                  in
+                  (match connection with
+                   | Service.Standalone_conn standalone ->
+                       Service.stop_standalone standalone
+                   | Service.Explicit _ | Service.Managed _ -> ());
+                  code)
         in
-        (match outcome.Run_cmd.session_id with
-         | Some session_id -> (
-             match Session_store.get ctx.store session_id with
-             | Some session -> persist_session ctx session
-             | None -> ())
-         | None -> ());
         restore_signals ();
-        close_context ctx;
-        if !run_signal_exit <> 0 then !run_signal_exit else outcome.exit_code
+        if !run_signal_exit <> 0 then !run_signal_exit else outcome
+
 
 (* --- mini / root TUI --- *)
 
@@ -15506,7 +15900,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
               match
                 Service.restart ~version
                   ~command:
-                    [ Sys.executable_name; "serve"; "--service" ]
+                    [ self_executable (); "serve"; "--service" ]
                   ()
               with
               | Ok _endpoint -> Ok ()
@@ -19171,7 +19565,7 @@ let stats_command args =
 (* --- service / serve --- *)
 
 let service_command_line () =
-  [ Sys.executable_name; "serve"; "--service" ]
+  [ self_executable (); "serve"; "--service" ]
 
 let service_simple_command name description action args =
   if has_help args then begin
@@ -24037,8 +24431,8 @@ let resolve_endpoint parsed =
     Service.resolve_connection ?server:(value_of parsed "--server")
       ~standalone:(has_bool parsed "--standalone") ~mismatch:`Ignore
       ~version
-      ~standalone_command:[ Sys.executable_name; "serve" ]
-      ~command:[ Sys.executable_name; "serve"; "--service" ]
+      ~standalone_command:[ self_executable (); "serve" ]
+      ~command:[ self_executable (); "serve"; "--service" ]
       paths ()
   with
   | Ok connection -> Ok (Service.connection_endpoint connection)
@@ -25096,7 +25490,7 @@ let pair_command args =
                  (Service.service_set paths ~key:"remote" ~value:"true" ());
              (match
                 Service.ensure ~version
-                  ~command:[ Sys.executable_name; "serve"; "--service" ]
+                  ~command:[ self_executable (); "serve"; "--service" ]
                   ()
               with
               | Error message ->
