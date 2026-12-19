@@ -6068,6 +6068,23 @@ let pv_validate operation (request : Http_server.request) =
     | None, error -> error
     | Some payload, _ -> pv_first (checks payload)
   in
+  (* Named payload schemas: a non-object/empty body reports the
+     schema name, not generic "Expected object" (par142). *)
+  let with_payload_named name checks =
+    match pv_payload request with
+    | None, Some response
+      when (let body = response.Http_server.body in
+            let needle = "Expected object" in
+            let rec go i =
+              i + String.length needle <= String.length body
+              && (String.sub body i (String.length needle) = needle
+                  || go (i + 1))
+            in
+            go 0) ->
+        Some (payload_error ("Expected " ^ name))
+    | None, error -> error
+    | Some payload, _ -> pv_first (checks payload)
+  in
   match operation with
   | "session.create" ->
       with_payload (fun p ->
@@ -6236,7 +6253,7 @@ let pv_validate operation (request : Http_server.request) =
              | None -> pv_missing [ pv_k "value" ]
              | Some _ -> None) ])
   | "worktree.create" ->
-      with_payload (fun p ->
+      with_payload_named "Worktree.CreateInput" (fun p ->
           [ pv_req_string ~expected:"Project.ID" p "projectID";
             pv_opt_string ~expected:"AbsolutePath" p "from";
             (match Json.find "branch" p with
@@ -6249,7 +6266,7 @@ let pv_validate operation (request : Http_server.request) =
             pv_opt_string ~expected:"AbsolutePath" p "directory";
             pv_opt_string p "name" ])
   | "worktree.remove" ->
-      with_payload (fun p ->
+      with_payload_named "Worktree.RemoveInput" (fun p ->
           [ pv_req_string ~expected:"Project.ID" p "projectID";
             pv_req_string ~expected:"AbsolutePath" p "directory";
             pv_req_bool p "force" ])

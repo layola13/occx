@@ -1348,6 +1348,7 @@ let payload_operations =
     "persistentPty.update";
     "plugin.check";
     "plugin.update";
+    "project.update";
     "pty.create";
     "pty.update";
     "push.device.register";
@@ -1385,6 +1386,9 @@ let payload_operations =
     "space.unsubscribe";
     "space.write";
     "voice.session";
+    "worktree.create";
+    "worktree.refresh";
+    "worktree.remove";
     "websearch.query";
   ]
 

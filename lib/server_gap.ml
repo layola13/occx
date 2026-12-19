@@ -3056,18 +3056,10 @@ let record_location ?(events = true) state directory =
   else
     state.opened_locations <-
       state.opened_locations @ [ (directory, now, now) ];
-  (* Location activation touches ProjectTable.time_active
-     (project.ts touch on location open); the row itself is
-     created by wiring/session paths. *)
-  (match state.db with
-   | Some db ->
-       let project_id = activation_project_id state directory in
-       ignore
-         (Sqlite_store.exec db
-            (Printf.sprintf
-               "UPDATE project SET time_active = %d WHERE id = %s;"
-               (int_of_float now) (Sqlite_store.sql_text project_id)))
-   | None -> ());
+  (* ProjectTable.time_active is touched once, on first
+     activation in this process (activation_project_hook);
+     re-opening an already-activated location does not bump it
+     (dual-serve par142: project list order stays). *)
   (* Activation events are gated per project inside the helpers,
      not per directory: subdir activation covers the root, and a
      directory first named by a non-location request still
@@ -12199,6 +12191,19 @@ let pv_validate operation (request : Http_server.request) params =
   (* The router rejects an undecodable :server segment before
      payload decode: bare 404 (mcp add/remove/connect/disconnect
      and app resource/call). *)
+  let project_bad_segment =
+    match operation with
+    | "project.update" -> (
+        let path =
+          Option.value
+            (Http_server.header request "x-raw-path")
+            ~default:request.Http_server.path
+        in
+        match String.split_on_char '/' path with
+        | _ :: _ :: _ :: segment :: _ -> strict_decode_uri segment = None
+        | _ -> false)
+    | _ -> false
+  in
   let mcp_bad_segment =
     match operation with
     | "experimental.mcp.add" | "experimental.mcp.remove"
@@ -12215,7 +12220,7 @@ let pv_validate operation (request : Http_server.request) params =
         | _ -> false)
     | _ -> false
   in
-  if mcp_bad_segment then
+  if mcp_bad_segment || project_bad_segment then
     Some { Http_server.status = 404; headers = []; body = "" }
   else
   let with_payload checks =
