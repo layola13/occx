@@ -4598,14 +4598,130 @@ let job_cancel _state params =
 
 (* --- skill.file (handlers/skill.ts) --- *)
 
+(* decodeURIComponent: strict %XX and UTF-8, None on failure. *)
+let decode_uri_component s =
+  let n = String.length s in
+  let hex c =
+    match c with
+    | '0' .. '9' -> Char.code c - Char.code '0'
+    | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+    | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+    | _ -> -1
+  in
+  let buf = Buffer.create n in
+  let rec go i =
+    if i >= n then Some (Buffer.contents buf)
+    else if s.[i] = '%' then
+      if i + 2 < n && hex s.[i + 1] >= 0 && hex s.[i + 2] >= 0 then begin
+        Buffer.add_char buf (Char.chr ((hex s.[i + 1] * 16) + hex s.[i + 2]));
+        go (i + 3)
+      end
+      else None
+    else begin
+      Buffer.add_char buf s.[i];
+      go (i + 1)
+    end
+  in
+  match go 0 with
+  | None -> None
+  | Some text ->
+      (* UTF-8 validity (decodeURIComponent rejects lone surrogates /
+         invalid sequences). *)
+      let m = String.length text in
+      let rec valid i =
+        if i >= m then true
+        else
+          let c = Char.code text.[i] in
+          let cont j =
+            j < m && Char.code text.[j] land 0xc0 = 0x80
+          in
+          if c < 0x80 then valid (i + 1)
+          else if c >= 0xc2 && c <= 0xdf then cont (i + 1) && valid (i + 2)
+          else if c >= 0xe0 && c <= 0xef then
+            cont (i + 1) && cont (i + 2) && valid (i + 3)
+          else if c >= 0xf0 && c <= 0xf4 then
+            cont (i + 1) && cont (i + 2) && cont (i + 3) && valid (i + 4)
+          else false
+      in
+      if valid 0 then Some text else None
+
+(* SkillDiscovery.isSafeRelativePath over the decoded value. *)
+let skill_safe_relative_path value =
+  let has c = String.contains value c in
+  let url_parseable =
+    (* URL.canParse: scheme ':' with a valid scheme. *)
+    match String.index_opt value ':' with
+    | Some i when i > 0 ->
+        let scheme = String.sub value 0 i in
+        let first = scheme.[0] in
+        (first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z')
+        && String.for_all
+             (fun c ->
+               c >= 'a' && c <= 'z'
+               || c >= 'A' && c <= 'Z'
+               || c >= '0' && c <= '9'
+               || c = '+' || c = '-' || c = '.')
+             scheme
+    | _ -> false
+  in
+  let win_absolute =
+    String.length value >= 3
+    && value.[1] = ':'
+    && (value.[2] = '/' || value.[2] = '\\')
+    && (value.[0] >= 'a' && value.[0] <= 'z'
+        || value.[0] >= 'A' && value.[0] <= 'Z')
+  in
+  value <> "" && not (has '\\') && not (has '\x00') && not (has '?')
+  && not (has '#') && not url_parseable
+  && not (String.length value > 0 && value.[0] = '/')
+  && not win_absolute
+  && List.for_all
+       (fun segment ->
+         match decode_uri_component segment with
+         | None -> false
+         | Some decoded ->
+             decoded <> "" && decoded <> "." && decoded <> ".."
+             && not (String.contains decoded '/')
+             && not (String.contains decoded '\\')
+             && not (String.contains decoded '\x00'))
+       (String.split_on_char '/' value)
+
 let skill_file state request params =
   let skill_id =
     Option.value (List.assoc_opt "skillID" params) ~default:""
   in
+  (* handlers/skill.ts reads the raw URL pathname: WHATWG URL
+     normalization (backslash separators, dot segments incl. %2e
+     spellings) applies before slicing off the route prefix, and
+     percent-encoding survives in the raw remainder. *)
   let raw =
-    let path = request.Http_server.path in
+    let path =
+      Option.value
+        (Http_server.header request "x-raw-path")
+        ~default:request.Http_server.path
+    in
+    let path = String.map (fun c -> if c = '\\' then '/' else c) path in
+    let is_dot segment =
+      let lower = String.lowercase_ascii segment in
+      lower = "." || lower = "%2e"
+    in
+    let is_dotdot segment =
+      let lower = String.lowercase_ascii segment in
+      lower = ".." || lower = "%2e%2e" || lower = "%2e." || lower = ".%2e"
+    in
     let parts = String.split_on_char '/' path in
-    (* ["", "api", "experimental", "skill", id, "file", ...rest] *)
+    let rec normalize acc = function
+      | [] -> List.rev acc
+      | segment :: rest when is_dot segment ->
+          normalize (if rest = [] then "" :: acc else acc) rest
+      | segment :: rest when is_dotdot segment ->
+          let acc =
+            match acc with _ :: tail -> tail | [] -> []
+          in
+          normalize (if rest = [] then "" :: acc else acc) rest
+      | segment :: rest -> normalize (segment :: acc) rest
+    in
+    let parts = normalize [] parts in
     let rec drop n = function
       | [] -> []
       | _ :: rest when n > 0 -> drop (n - 1) rest
@@ -4613,69 +4729,43 @@ let skill_file state request params =
     in
     String.concat "/" (drop 6 parts)
   in
-  let relative = Http_server.percent_decode raw in
-  let skills = skill_rows state request in
-  let skill =
-    List.find_opt
-      (fun item ->
-        item_id item = Some skill_id
-        || string_field item "id" = Some skill_id)
-      skills
-  in
-  match skill with
+  match decode_uri_component raw with
   | None ->
-      error "SkillNotFoundError"
-        [ ("skill", Json.String skill_id) ]
-        ("Skill not found: " ^ skill_id)
-  | Some skill -> (
-      (* SKILL.md returns the body (content), frontmatter stripped;
-         virtual builtin files come from the embedded set. *)
-      if relative = "SKILL.md" then
-        match string_field skill "content" with
-        | Some body ->
-            serve_file_bytes request ~path:relative
-              ~mime:"text/markdown" ~mtime:None body
-        | None -> file_not_found relative
-      else if
-        string_field skill "path" = Some "skill://opencode/SKILL.md"
-        && (match string_field skill "content" with
-            | Some content -> (let n = String.length content in let rec go i = i + 11 <= n && (String.sub content i 11 = "opencode://" || go (i + 1)) in go 0)
-            | None -> false)
-      then
-        match List.assoc_opt relative Skill_builtins.opencode_api_files with
-        | Some body ->
-            serve_file_bytes request ~path:relative
-              ~mime:"text/markdown" ~mtime:None body
-        | None -> file_not_found relative
+      (* The router rejects an undecodable wildcard before the
+         handler: bare 404. *)
+      { Http_server.status = 404; headers = []; body = "" }
+  | Some relative ->
+      if not (skill_safe_relative_path relative) then file_not_found raw
       else
-      let base =
-        match string_field skill "location" with
-        | Some location -> Filename.dirname location
-        | None -> (
-            match string_field skill "path" with
-            | Some path -> Filename.dirname path
-            | None -> "")
-      in
-      if base = "" || relative = "" || String.contains relative '\x00' then
-        file_not_found relative
-      else
-        let target = resolve_path base relative in
-        if not (path_contains (normalize_path base) target) then
-          file_not_found relative
-        else
-          match read_file_bytes target with
-          | None -> file_not_found relative
-          | Some body ->
-              let stat =
-                try Some (Unix.stat target) with Unix.Unix_error _ -> None
-              in
-              serve_file_bytes request ~path:relative
-                ~mime:
-                  (Option.value (Mime.extension_media_type target)
-                     ~default:"application/octet-stream")
-                ~mtime:
-                  (Option.map (fun s -> s.Unix.st_mtime) stat)
-                body)
+        let skills = skill_rows state request in
+        let skill =
+          List.find_opt
+            (fun item -> item_id item = Some skill_id)
+            skills
+        in
+        (match skill with
+        | None ->
+            error "SkillNotFoundError"
+              [ ("skill", Json.String skill_id) ]
+              ("Skill not found: " ^ skill_id)
+        | Some skill ->
+            (* Skill.read serves only the manifest (SKILL.md body,
+               frontmatter stripped) plus files registered by whoever
+               added the skill; directory skills register none, so
+               sibling files on disk are not served. The Uint8Array
+               success is plain application/octet-stream: no ETag,
+               range, or disposition handling. *)
+            if relative = "SKILL.md" then
+              match string_field skill "content" with
+              | Some body ->
+                  {
+                    Http_server.status = 200;
+                    headers =
+                      [ ("content-type", "application/octet-stream") ];
+                    body;
+                  }
+              | None -> file_not_found relative
+            else file_not_found relative)
 
 
 (* --- integration / mcp / plugin / push ---
