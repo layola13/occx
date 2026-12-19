@@ -5758,7 +5758,7 @@ let pv_import_info info =
                 | Some (Json.Object _ as boundary) -> (
                     match Json.find "type" boundary with
                     | Some (Json.String ("through" | "before")) ->
-                        pv_opt_string
+                        pv_opt_string ~expected:"Session.Message.ID"
                           ~prefix:(at @ [ pv_k "fork"; pv_k "boundary" ])
                           ~starts_with:"msg_" boundary "messageID"
                     | _ ->
@@ -5768,7 +5768,7 @@ let pv_import_info info =
                     pv_expected "Session.ForkBoundary"
                       (at @ [ pv_k "fork"; pv_k "boundary" ])) ]
        | Some _ -> pv_expected "object" (at @ [ pv_k "fork" ]));
-      pv_req_string ~prefix:at info "projectID";
+      pv_req_string ~expected:"Project.ID" ~prefix:at info "projectID";
       pv_opt_string ~expected:"Agent.ID" ~prefix:at info "agent";
       pv_model ~prefix:at info "model";
       pv_req_number ~expected:"Money.USD" ~prefix:at info "cost";
