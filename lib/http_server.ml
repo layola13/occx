@@ -96,9 +96,12 @@ let split_target target =
 
 let percent_decode_path s =
   (* URL pathname decoding: %XX only, '+' stays literal. Encoded
-     separators (%2F/%5C) and delimiters (%3F/%23) stay encoded so
-     segment boundaries survive (new URL().pathname keeps them;
-     fs/read decodes verbatim). The first segment is matched raw
+     separators (%2F/%5C), delimiters (%3F/%23) and the percent
+     sign itself (%25) stay encoded so segment boundaries survive
+     and the router's single param decode yields a%2f for
+     a%252f, not a/ (par162 dual-serve; new URL().pathname keeps
+     them, fs/read decodes verbatim). The first segment is
+     matched raw
      against the api/auth prefixes by the original router, so a
      percent-encoded spelling (/%61pi/info) is not an API path
      and falls through to the web shell. *)
@@ -116,7 +119,7 @@ let percent_decode_path s =
         let hi = hex s.[i + 1] and lo = hex s.[i + 2] in
         if hi >= 0 && lo >= 0 && (hi * 16) + lo <> 0x2f
            && (hi * 16) + lo <> 0x5c && (hi * 16) + lo <> 0x3f
-           && (hi * 16) + lo <> 0x23 then begin
+           && (hi * 16) + lo <> 0x23 && (hi * 16) + lo <> 0x25 then begin
           Buffer.add_char buf (Char.chr ((hi * 16) + lo));
           go (i + 3)
         end
@@ -207,6 +210,37 @@ let decode_chunked body =
              end)
   in
   go 0
+
+(* Request-target forms (par162 dual-serve): origin-form must
+   start with '/', absolute-form (scheme://authority/path) routes
+   on its path; anything else (api/info, *, \api\info) is Node's
+   bare 400. *)
+let normalize_target target =
+  let n = String.length target in
+  if n > 0 && target.[0] = '/' then Some target
+  else
+    let rec find_scheme_end i =
+      if i + 2 < n && target.[i] = ':' && target.[i + 1] = '/'
+         && target.[i + 2] = '/'
+      then Some i
+      else if i < n && target.[i] <> '/' && target.[i] <> '?'
+              && target.[i] <> '#'
+      then find_scheme_end (i + 1)
+      else None
+    in
+    match find_scheme_end 0 with
+    | Some i when i > 0 ->
+        let authority_start = i + 3 in
+        let rec find_path j =
+          if j >= n then Some "/"
+          else if target.[j] = '/' then
+            Some (String.sub target j (n - j))
+          else if target.[j] = '?' || target.[j] = '#' then
+            Some ("/" ^ String.sub target j (n - j))
+          else find_path (j + 1)
+        in
+        if authority_start >= n then None else find_path authority_start
+    | _ -> None
 
 let parse_request raw =
   let header_end =
@@ -353,7 +387,10 @@ let parse_request raw =
                     in
                     (match body_result with
                      | Error _ as error -> error
-                     | Ok body ->
+                     | Ok body -> (
+                         match normalize_target target with
+                         | None -> Error "invalid request target"
+                         | Some target ->
                          let raw_path, query = split_target target in
                          let path = percent_decode_path raw_path in
                          Ok
@@ -375,7 +412,7 @@ let parse_request raw =
                                     (fun (name, _) -> name <> "x-raw-path")
                                     headers;
                              body;
-                           }))
+                           })))
           | [ _; _; _ ] -> Error "unsupported HTTP version"
           | _ -> Error "malformed request line"))
 
@@ -1517,21 +1554,22 @@ let rec handle_inner ?password ~(handler : handler) request =
 
 and handle_inner_dispatch ?password ~(handler : handler) request =
   (* Web UI before authentication, but API routes win: a path
-     the protocol knows is never the shell. A double-slash
-     target goes to the API in the original and matches no
-     route there (plain 404 after authentication), even though
-     segment matching would collapse it onto a known route. *)
-  let raw_path =
-    match header request "x-raw-path" with
-    | Some raw -> raw
-    | None -> request.path
+     the protocol knows is never the shell. Leading duplicate
+     slashes collapse in segment matching, as in the original
+     router (//api/info and //openapi.json route, par162
+     dual-serve). *)
+  let collapsed_path =
+    let rec strip i =
+      if i < String.length request.path && request.path.[i] = '/' then
+        strip (i + 1)
+      else i
+    in
+    "/" ^ String.sub request.path (strip 0)
+            (String.length request.path - strip 0)
   in
   match
-    if String.length raw_path >= 2 && String.sub raw_path 0 2 = "//" then
-      (None, [])
-    else
-      ( Protocol.match_route ~method_:request.method_ ~path:request.path,
-        allowed_methods request.path )
+    ( Protocol.match_route ~method_:request.method_ ~path:request.path,
+      allowed_methods request.path )
   with
   | None, [] -> (
       match web_ui_response request with
@@ -1540,7 +1578,7 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
           if not (authorized ?password request) then
             unauthorized request
           else if
-            request.method_ = "GET" && request.path = "/openapi.json"
+            request.method_ = "GET" && collapsed_path = "/openapi.json"
           then openapi_response ()
           else { status = 404; headers = []; body = "" })
   | _ ->
@@ -1677,14 +1715,14 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
                     (Failure ("No handler for " ^ route.Protocol.operation))))
         | None
           when request.method_ = "GET"
-               && request.path = "/openapi.json" ->
+               && collapsed_path = "/openapi.json" ->
             openapi_response ()
         | None -> (
             match allowed_methods request.path with
             | [] -> { status = 404; headers = []; body = "" }
             | _
-              when String.length request.path >= 5
-                   && String.sub request.path 0 5 = "/api/" ->
+              when String.length collapsed_path >= 5
+                   && String.sub collapsed_path 0 5 = "/api/" ->
                 (* HttpApi router: unmatched method is a plain 404 *)
                 { status = 404; headers = []; body = "" }
             | methods ->
