@@ -6302,7 +6302,8 @@ let pv_validate operation (request : Http_server.request) =
              | Some (Json.String branch)
                when String.trim branch <> "" -> None
              | Some (Json.String _) ->
-                 pv_expected "a non-empty string" [ pv_k "branch" ]
+                 pv_expected "a value with a length of at least 1"
+                   [ pv_k "branch" ]
              | Some _ -> pv_expected "string" [ pv_k "branch" ]);
             pv_opt_string ~expected:"AbsolutePath" p "directory";
             pv_opt_string p "name" ])

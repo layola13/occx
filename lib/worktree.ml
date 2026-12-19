@@ -275,7 +275,9 @@ let exists path = try ignore (Unix.lstat path); true with _ -> false
 (* worktree/directory.ts canonical: resolve, must be a directory; the error
    carries the original input *)
 let canonical input =
-  let resolved = try Unix.realpath input with _ -> input in
+  (* path.resolve("") is the process cwd in the original *)
+  let target = if input = "" then "." else input in
+  let resolved = try Unix.realpath target with _ -> target in
   if is_dir resolved then Ok resolved else Error (Directory_unavailable input)
 
 let mkdir_p path =
@@ -696,28 +698,71 @@ let get_strategy settings id =
   | Some strategy -> Ok strategy
   | None -> Error (Strategy_unavailable id)
 
+(* Start command runs as bash -lc in the new worktree with
+   OPENCODE_WORKTREE_BASE/PATH set; stdout is discarded and a
+   failure reports "Command failed (exit N): bash -lc <command>"
+   plus the trimmed stderr when non-empty. A signal death has no
+   exit code: "Command failed: bash -lc <command>: Unknown:
+   ChildProcess.exitCode (bash -lc <command>)". *)
 let run_start_command_in ~command ~cwd ~source_directory ~directory =
+  let err_file = Filename.temp_file "opencode-worktree-start" ".err" in
+  let cleanup () = try Sys.remove err_file with _ -> () in
+  let read_stderr () =
+    try
+      let ic = open_in_bin err_file in
+      let len = in_channel_length ic in
+      let len = min len (4 * 1024 * 1024) in
+      let buf = Bytes.create len in
+      really_input ic buf 0 len;
+      close_in ic;
+      trim (Bytes.to_string buf)
+    with _ -> ""
+  in
   match Unix.fork () with
   | 0 ->
       (try Unix.chdir cwd with _ -> ());
       Unix.putenv "OPENCODE_WORKTREE_BASE" source_directory;
       Unix.putenv "OPENCODE_WORKTREE_PATH" directory;
+      (try
+         let devnull =
+           Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0o666
+         in
+         Unix.dup2 devnull Unix.stdout;
+         let errfd =
+           Unix.openfile err_file [ Unix.O_WRONLY; Unix.O_TRUNC ] 0o600
+         in
+         Unix.dup2 errfd Unix.stderr
+       with _ -> ());
       (try Unix.execvp "bash" [| "bash"; "-lc"; command |]
        with _ -> Unix._exit 127)
   | pid -> (
-      match Unix.waitpid [] pid with
-      | _, Unix.WEXITED 0 -> Ok ()
-      | _, Unix.WEXITED code ->
+      let status =
+        try snd (Unix.waitpid [] pid) with _ -> Unix.WEXITED 127
+      in
+      let stderr = read_stderr () in
+      cleanup ();
+      match status with
+      | Unix.WEXITED 0 -> Ok ()
+      | Unix.WEXITED code ->
           Error
             (Operation
                {
-                 message = "Worktree start command failed with exit code " ^ string_of_int code;
+                 message =
+                   "Command failed (exit " ^ string_of_int code
+                   ^ "): bash -lc " ^ command
+                   ^ (if stderr = "" then "" else ": " ^ stderr);
                  force_required = None;
                })
       | _ ->
           Error
             (Operation
-               { message = "Worktree start command failed"; force_required = None }))
+               {
+                 message =
+                   "Command failed: bash -lc " ^ command
+                   ^ ": Unknown: ChildProcess.exitCode (bash -lc "
+                   ^ command ^ ")";
+                 force_required = None;
+               }))
 
 let create service (project : project) (input : create_input) =
   if not service.local then Error (unavailable ())
@@ -735,7 +780,16 @@ let create service (project : project) (input : create_input) =
             with
             | Error _ as e -> e
             | Ok source_directory ->
+                (* mkdir recursive in the original throws on an
+                   empty directory or a path through a file,
+                   surfacing as a 500 defect, not a WorktreeError *)
+                if directory = "" then
+                  raise
+                    (Unix.Unix_error (Unix.ENOENT, "mkdir", directory));
                 mkdir_p directory;
+                if not (is_dir directory) then
+                  raise
+                    (Unix.Unix_error (Unix.ENOTDIR, "mkdir", directory));
                 let name = Option.value input.name ~default:(slug_create ()) in
                 let rec pick suffix =
                   let candidate =

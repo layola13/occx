@@ -12588,8 +12588,17 @@ let worktree_wiring ctx ~directory =
       ~db:(Option.map Store_wiring.db ctx.wired)
       ~id:project_id ~worktree:checkout
   in
+  (* Resolve fresh on every call: a project.update of
+     commands.start after serve startup must take effect on the
+     next worktree.create, as the original reads the row each
+     time. *)
   let resolve_project id =
-    if id = project_id then Some project else None
+    if id = project_id then
+      Some
+        (Cli_wire.worktree_project
+           ~db:(Option.map Store_wiring.db ctx.wired)
+           ~id:project_id ~worktree:checkout)
+    else None
   in
   let wiring =
     match ctx.wired with
@@ -12649,7 +12658,12 @@ let workspace_wiring_for_session ctx (session : Session.t) =
       ~id:session.Session.projectID ~worktree:checkout
   in
   let resolve_project id =
-    if id = session.Session.projectID then Some project else None
+    if id = session.Session.projectID then
+      Some
+        (Cli_wire.worktree_project
+           ~db:(Option.map Store_wiring.db ctx.wired)
+           ~id:session.Session.projectID ~worktree:checkout)
+    else None
   in
   let wiring =
     match ctx.wired with
