@@ -62,8 +62,11 @@ let () =
   check "invalid model type dropped, model kept"
     (contains json {|"emb":{"name":"Emb"}|}
     && not (contains json "embedding"));
-  check "valid model type kept"
-    (contains json {|"img":{"type":"image","name":"Img"}|});
+  (* par174: legacy migration drops model type entirely (native
+     providers spelling keeps it); the model stays a chat model. *)
+  check "legacy model type dropped"
+    (contains json {|"img":{"name":"Img"}|}
+    && not (contains json {|"type":"image"|}));
   (* model.list types filter: unset type is chat *)
   let dir = Filename.temp_file "par163" "" in
   Sys.remove dir;

@@ -525,11 +525,46 @@ let normalize_legacy value =
               | Some _ -> false)
           | _ -> false)
         "provider" "providers" (fun entries ->
+          (* Legacy model decode is strict about object-shaped
+             fields: a non-object variants/limit/cost/modalities/
+             options, a non-object variant value, or a non-string
+             status drops the whole provider entry. *)
+          let models_ok fields =
+            match List.assoc_opt "models" fields with
+            | Some (Json.Object models) ->
+                List.for_all
+                  (fun (_, model) ->
+                    match model with
+                    | Json.Object model_fields ->
+                        let object_field key =
+                          match List.assoc_opt key model_fields with
+                          | Some (Json.Object _) | None -> true
+                          | Some _ -> false
+                        in
+                        List.for_all object_field
+                          [ "limit"; "cost"; "modalities"; "options" ]
+                        && (match List.assoc_opt "variants" model_fields with
+                           | Some (Json.Object variants) ->
+                               List.for_all
+                                 (fun (_, variant) ->
+                                   match variant with
+                                   | Json.Object _ -> true
+                                   | _ -> false)
+                                 variants
+                           | Some _ -> false
+                           | None -> true)
+                        && (match List.assoc_opt "status" model_fields with
+                           | Some (Json.String _) | None -> true
+                           | Some _ -> false)
+                    | _ -> true)
+                  models
+            | _ -> true
+          in
           let valid =
             List.filter
               (fun (name, value) ->
                 match value with
-                | Json.Object fields -> (
+                | Json.Object fields when models_ok fields -> (
                     match List.assoc_opt "options" fields with
                     | Some (Json.Object options) ->
                         let headers_invalid =
@@ -733,11 +768,25 @@ let normalize_legacy value =
                               (fun (id, value) ->
                                 let options =
                                   match value with
-                                  | Json.Object options ->
-                                      List.remove_assoc "disabled" options
+                                  | Json.Object options -> options
                                   | _ -> []
                                 in
                                 let vsettings, vbody = split options in
+                                let vsettings =
+                                  if compatible then
+                                    List.filter_map
+                                      (fun key ->
+                                        Option.map
+                                          (fun value -> (key, value))
+                                          (List.assoc_opt key vsettings))
+                                      compatible_keys
+                                    @ List.filter
+                                        (fun (key, _) ->
+                                          not
+                                            (List.mem key compatible_keys))
+                                        vsettings
+                                  else vsettings
+                                in
                                 Json.Object
                                   ([ ("id", Json.String id) ]
                                   @ (if vsettings = [] then []
@@ -782,7 +831,7 @@ let normalize_legacy value =
                            [
                              "id"; "tool_call"; "modalities"; "cost";
                              "status"; "provider"; "options"; "variants";
-                             "limit"; "interleaved";
+                             "limit"; "interleaved"; "type";
                            ]))
                     fields
                 in

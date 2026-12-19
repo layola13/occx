@@ -306,12 +306,24 @@ let without_prompt_cache_compatibility = function
 
 (* Settings encode order: apiKey first, remaining keys in merge
    order (provider last when snapshot_model appends it). *)
+(* Settings encode in schema order for the named Provider.Settings
+   keys (timeout..tls), remaining keys in their existing order. *)
 let order_settings = function
   | Some (Json.Object fields) ->
-      let api_key, rest =
-        List.partition (fun (name, _) -> name = "apiKey") fields
+      let named =
+        [
+          "timeout"; "headerTimeout"; "chunkTimeout"; "compaction";
+          "cache"; "transport"; "encoding"; "tls";
+        ]
       in
-      Some (Json.Object (api_key @ rest))
+      Some
+        (Json.Object
+           (List.filter_map
+              (fun key ->
+                Option.map (fun value -> (key, value))
+                  (List.assoc_opt key fields))
+              named
+           @ List.filter (fun (key, _) -> not (List.mem key named)) fields))
   | other -> other
 
 (* Provider.mergeHeaders: case-insensitive keys, overlay wins. *)

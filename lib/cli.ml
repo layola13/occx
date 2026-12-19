@@ -4506,7 +4506,7 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
       plugin_entries
   in
   let seed_commands =
-    Server_seed.commands config
+    Server_seed.commands_with ~entries:config_entries ~mcp_prompts:[] config
     |> List.filter_map (fun command ->
            match Json.find "name" command with
            | Some (Json.String name) ->
