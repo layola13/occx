@@ -37,20 +37,50 @@ let normalize path =
 let resolve path =
   try Unix.realpath path with Unix.Unix_error _ -> normalize path
 
-let parent dir =
-  let dir = normalize dir in
-  if dir = "/" then "/" else Filename.dirname dir
+(* Node path.normalize (POSIX): "." and empty segments collapse,
+   ".." pops a normal segment, leading ".." survives on relative
+   paths and is dropped at the root; empty becomes ".". *)
+let node_normalize path =
+  let absolute = String.length path > 0 && path.[0] = '/' in
+  let parts = String.split_on_char '/' path in
+  let rec go acc = function
+    | [] -> List.rev acc
+    | "" :: rest | "." :: rest -> go acc rest
+    | ".." :: rest -> (
+        match acc with
+        | ".." :: _ -> go (".." :: acc) rest
+        | _ :: tail -> go tail rest
+        | [] -> if absolute then go [] rest else go [ ".." ] rest)
+    | part :: rest -> go (part :: acc) rest
+  in
+  match go [] parts with
+  | [] -> if absolute then "/" else "."
+  | segments ->
+      (if absolute then "/" else "") ^ String.concat "/" segments
+
+(* Node path.dirname on an already-normalized path. *)
+let node_dirname dir =
+  if dir = "/" then "/"
+  else
+    match String.rindex_opt dir '/' with
+    | None -> "."
+    | Some 0 -> "/"
+    | Some i -> String.sub dir 0 i
+
+(* Node path.join: concatenation, then normalize. *)
+let node_join dir name = node_normalize (dir ^ "/" ^ name)
 
 (* Directories from [start] up to the root, nearest first, matching
-   FSUtil.up with targets ["."]. *)
+   FSUtil.up with targets ["."]: the start is normalized lexically
+   (a relative start stays relative, so "." walks to itself and
+   ".." walks through "."), then path.dirname until fixed point. *)
 let directories_up start =
   let rec go dir acc =
-    let dir = normalize dir in
     let acc = dir :: acc in
-    let up = parent dir in
+    let up = node_dirname dir in
     if up = dir then List.rev acc else go up acc
   in
-  go start []
+  go (node_normalize start) []
 
 let dedup list =
   let seen = Hashtbl.create 16 in
@@ -85,7 +115,7 @@ let discover ?(global_enabled = true) ?(project_enabled = true)
     else if
       List.mem current
         (List.map resolve config_directories)
-    then [ normalize start ]
+    then [ node_normalize start ]
     else directories_up start
   in
   (* Candidate order per directory in the original:
@@ -98,7 +128,7 @@ let discover ?(global_enabled = true) ?(project_enabled = true)
       (fun dir ->
         List.map
           (fun name ->
-            let item = join dir name in
+            let item = node_join dir name in
             (item, resolve item, not (exists item)))
           candidates)
       directories

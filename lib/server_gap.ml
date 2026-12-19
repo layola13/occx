@@ -3257,9 +3257,13 @@ let normalize_path path =
   in
   (if absolute then "/" else "") ^ String.concat "/" parts
 
+(* Node path.resolve(directory, path): an absolute path wins, a
+   relative directory resolves against the cwd first. *)
 let resolve_path directory path =
   if String.length path > 0 && path.[0] = '/' then normalize_path path
-  else normalize_path (directory ^ "/" ^ path)
+  else if String.length directory > 0 && directory.[0] = '/' then
+    normalize_path (directory ^ "/" ^ path)
+  else normalize_path (Sys.getcwd () ^ "/" ^ directory ^ "/" ^ path)
 
 let path_contains root path =
   let root = normalize_path root in
@@ -3470,7 +3474,10 @@ let serve_file_bytes request ~path ~mime ~mtime body =
       | Some value -> [ ("last-modified", value) ]
       | None -> [])
   in
-  let content = download_headers ~path ~mime in
+  (* The file success bypasses the compression middleware in the
+     original: vary Origin only, never gzip (par175 dual-serve,
+     same as skill.file in par152). *)
+  let content = download_headers ~path ~mime @ [ ("x-no-compress", "") ] in
   let strip_weak tag =
     let tag = Http_server.trim tag in
     if
@@ -3682,7 +3689,7 @@ let fs_read state request params =
       if String.contains display '\x00' then file_not_found display
       else
         let absolute = resolve_path directory display in
-        if not (path_contains (normalize_path directory) absolute) then
+        if not (path_contains (resolve_path directory ".") absolute) then
           file_not_found display
         else
           let real_root =
@@ -3738,6 +3745,10 @@ let fs_list state request =
         [ ("path", Json.String shown) ]
         ("Directory not found: " ^ shown)
   | Some names ->
+      (* Entry paths are relative to the location directory,
+         resolved absolute first so a relative location ("." or
+         "sub") still relativizes (par175 dual-serve). *)
+      let base = resolve_path directory "." in
       let entries =
         Array.to_list names
         |> List.filter_map (fun name ->
@@ -3747,11 +3758,9 @@ let fs_list state request =
                   with Unix.Unix_error _ -> None)
                with
                | Some stat when stat.Unix.st_kind = Unix.S_DIR ->
-                   Some
-                     ( "directory",
-                       relative_path directory absolute ^ "/" )
+                   Some ("directory", relative_path base absolute ^ "/")
                | Some stat when stat.Unix.st_kind = Unix.S_REG ->
-                   Some ("file", relative_path directory absolute)
+                   Some ("file", relative_path base absolute)
                | _ -> None)
         |> List.sort (fun (kind_a, path_a) (kind_b, path_b) ->
                if kind_a = kind_b then Fuzzy.locale_compare path_a path_b
@@ -3775,7 +3784,7 @@ let fs_find state request =
   (* filesystem/search.ts: FFF indexer in VCS locations, ripgrep +
      fuzzysort elsewhere; both over the ignore-aware index. *)
   let ranked =
-    Fs_search.find ~directory:(normalize_path directory) ~query ~kind ~limit
+    Fs_search.find ~directory:(resolve_path directory ".") ~query ~kind ~limit
   in
   location_data_at directory
     (Json.Array
@@ -3843,7 +3852,7 @@ let fs_watch state request ~watch =
           let absolute = resolve_path directory path in
           if watch then
             if
-              (not (path_contains (normalize_path directory) absolute))
+              (not (path_contains (resolve_path directory ".") absolute))
               || not (Sys.file_exists absolute)
               || Sys.is_directory absolute
             then file_not_found path
