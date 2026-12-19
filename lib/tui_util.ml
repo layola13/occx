@@ -1113,42 +1113,69 @@ let string_width s =
      clusters, grapheme width is exactly the sum of codepoint
      widths, so no cluster strings need allocating. ANSI CSI/OSC
      sequences are skipped inline (strip_ansi semantics). The
-     rare special clusters fall back to the grapheme path. *)
+     rare special clusters fall back to the grapheme path.
+     Imperative loop: the recursive version allocated a closure
+     per escape/ASCII run, and string_width runs over every
+     rendered line several times per frame. *)
   let n = String.length s in
-  let rec go i acc =
-    if i >= n then acc
-    else if s.[i] = '\027' && i + 1 < n && s.[i + 1] = '[' then begin
-      let rec skip j =
-        if j < n then
-          let c = Char.code s.[j] in
-          if c >= 0x40 && c <= 0x7E then go (j + 1) acc else skip (j + 1)
-        else acc
-      in
-      skip (i + 2)
+  let i = ref 0 in
+  let acc = ref 0 in
+  let special = ref false in
+  while !i < n && not !special do
+    let c = Char.code s.[!i] in
+    if c = 0x1B && !i + 1 < n && s.[!i + 1] = '[' then begin
+      i := !i + 2;
+      while
+        !i < n
+        && not (Char.code s.[!i] >= 0x40 && Char.code s.[!i] <= 0x7E)
+      do
+        incr i
+      done;
+      if !i < n then incr i
     end
-    else if s.[i] = '\027' && i + 1 < n && s.[i + 1] = ']' then begin
-      let rec skip j =
-        if j < n then
-          if s.[j] = '\007' then go (j + 1) acc
-          else if s.[j] = '\027' && j + 1 < n && s.[j + 1] = '\\' then
-            go (j + 2) acc
-          else skip (j + 1)
-        else acc
-      in
-      skip (i + 2)
+    else if c = 0x1B && !i + 1 < n && s.[!i + 1] = ']' then begin
+      i := !i + 2;
+      let closed = ref false in
+      while !i < n && not !closed do
+        if s.[!i] = '\007' then begin
+          incr i;
+          closed := true
+        end
+        else if
+          s.[!i] = '\027' && !i + 1 < n && s.[!i + 1] = '\\'
+        then begin
+          i := !i + 2;
+          closed := true
+        end
+        else incr i
+      done
+    end
+    else if c < 0x80 then begin
+      (* ASCII: cp_width is 1 except NUL/other C0 (bar CR/LF)
+         and DEL, which are 0; a lone ESC is a control too. *)
+      if
+        not
+          (c = 0 || c = 0x7F
+          || (c < 0x20 && c <> 0x0D && c <> 0x0A))
+      then incr acc;
+      incr i
     end
     else begin
-      let cp, step = decode s i in
+      let cp, step = decode s !i in
       if
         cp = 0x200D || cp = 0x20E3 || cp = 0xFE0F
         || (cp >= 0x1F1E6 && cp <= 0x1F1FF)
-      then
-        List.fold_left (fun a g -> a + grapheme_width g) 0
-          (graphemes (strip_ansi s))
-      else go (i + step) (acc + cp_width cp)
+      then special := true
+      else begin
+        acc := !acc + cp_width cp;
+        i := !i + step
+      end
     end
-  in
-  go 0 0
+  done;
+  if !special then
+    List.fold_left (fun a g -> a + grapheme_width g) 0
+      (graphemes (strip_ansi s))
+  else !acc
 
 (* --- util/locale.ts --- *)
 

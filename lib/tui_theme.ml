@@ -512,30 +512,45 @@ let style ?(enabled = true) ?fg ?bg ?(bold = false) ?(dim = false)
     ?(italic = false) ?(underline = false) text =
   if (not enabled) || text = "" then text
   else
-    let params =
-      (if bold then [ "1" ] else [])
-      @ (if dim then [ "2" ] else [])
-      @ (if italic then [ "3" ] else [])
-      @ (if underline then [ "4" ] else [])
-      @ (match fg with
-         | Some c when not (is_transparent c) ->
-             [
-               Printf.sprintf "38;2;%d;%d;%d" (clamp_channel c.r)
-                 (clamp_channel c.g) (clamp_channel c.b);
-             ]
-         | _ -> [])
-      @
-      match bg with
-      | Some c when not (is_transparent c) ->
-          [
-            Printf.sprintf "48;2;%d;%d;%d" (clamp_channel c.r)
-              (clamp_channel c.g) (clamp_channel c.b);
-          ]
-      | _ -> []
+    (* Buffer-built SGR, byte-identical to the Printf/list form:
+       style runs per segment per frame (sidebar, footer, prompt,
+       spinner cells) and Printf formatting churned. *)
+    let buf = Buffer.create (String.length text + 40) in
+    let first = ref true in
+    let param text =
+      if !first then begin
+        Buffer.add_string buf "\027[";
+        first := false
+      end
+      else Buffer.add_char buf ';';
+      Buffer.add_string buf text
     in
-    match params with
-    | [] -> text
-    | _ -> "\027[" ^ String.concat ";" params ^ "m" ^ text ^ reset
+    let color_param kind c =
+      param kind;
+      Buffer.add_string buf ";2;";
+      Buffer.add_string buf (string_of_int (clamp_channel c.r));
+      Buffer.add_char buf ';';
+      Buffer.add_string buf (string_of_int (clamp_channel c.g));
+      Buffer.add_char buf ';';
+      Buffer.add_string buf (string_of_int (clamp_channel c.b))
+    in
+    if bold then param "1";
+    if dim then param "2";
+    if italic then param "3";
+    if underline then param "4";
+    (match fg with
+     | Some c when not (is_transparent c) -> color_param "38" c
+     | _ -> ());
+    (match bg with
+     | Some c when not (is_transparent c) -> color_param "48" c
+     | _ -> ());
+    if !first then text
+    else begin
+      Buffer.add_char buf 'm';
+      Buffer.add_string buf text;
+      Buffer.add_string buf reset;
+      Buffer.contents buf
+    end
 
 (* --- terminal pane palette (component/terminal-pane.tsx
    terminalPalette): the 16 ANSI colors the embedded terminal

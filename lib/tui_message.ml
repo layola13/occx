@@ -110,18 +110,34 @@ let mapi_tail f xs =
 
 let trim = String.trim
 
+(* Allocation-free prefix/substring checks: these run per
+   markdown line per frame, and the sub/closure forms churned. *)
 let starts_with prefix s =
   let n = String.length prefix in
-  String.length s >= n && String.sub s 0 n = prefix
+  if String.length s < n then false
+  else begin
+    let i = ref 0 in
+    while !i < n && s.[!i] = prefix.[!i] do
+      incr i
+    done;
+    !i >= n
+  end
 
 let contains haystack needle =
   let h = String.length haystack and n = String.length needle in
-  let rec go i =
-    if i + n > h then false
-    else if String.sub haystack i n = needle then true
-    else go (i + 1)
-  in
-  n = 0 || go 0
+  if n = 0 then true
+  else begin
+    let found = ref false in
+    let i = ref 0 in
+    while not !found && !i + n <= h do
+      let j = ref 0 in
+      while !j < n && haystack.[!i + !j] = needle.[!j] do
+        incr j
+      done;
+      if !j >= n then found := true else incr i
+    done;
+    !found
+  end
 
 let replace_all ~pattern ~with_ s =
   let n = String.length pattern in
@@ -2513,6 +2529,10 @@ let markdown_lines ?(color = true) ?(theme = Tui_theme.default)
   in
   let html_block_start line =
     let t = trim line in
+    (* every HTML block opener starts with '<'; skip the
+       lowercase copy + tag-table scan for plain lines *)
+    if t = "" || t.[0] <> '<' then None
+    else
     let lower = String.lowercase_ascii t in
     if starts_with "<!--" t then
       if contains t "-->" then None else Some "-->"
@@ -5573,13 +5593,22 @@ let message_chunks_tagged ?color ?theme ?thinking ?(tps = true)
   (* Projection nodes assigned to the chunk of their first entry;
      a chunk's lines also depend on grouped neighbours, so the
      cache signature covers every node touching the chunk. *)
+  (* Only the projection-cache miss path needs the id->index
+     table; building it (with Hashtbl resizes) on every frame
+     was a top allocator on long histories. *)
   let chunk_index_of =
-    let table = Hashtbl.create 64 in
-    List.iteri
-      (fun index message -> Hashtbl.replace table (Message.id message) index)
-      messages;
+    let table = lazy (
+      let table = Hashtbl.create (max 64 (List.length messages)) in
+      List.iteri
+        (fun index message ->
+          Hashtbl.replace table (Message.id message) index)
+        messages;
+      table)
+    in
     fun message ->
-      Option.value (Hashtbl.find_opt table (Message.id message)) ~default:0
+      Option.value
+        (Hashtbl.find_opt (Lazy.force table) (Message.id message))
+        ~default:0
   in
   let entry_signature entry =
     let part_sig =
@@ -5677,47 +5706,57 @@ let message_chunks_tagged ?color ?theme ?thinking ?(tps = true)
             (messages, verbosity, chunk_nodes, chunk_contexts, chunk_static);
         (chunk_nodes, chunk_contexts, chunk_static)
   in
+  (* Hoisted out of the per-message loop: a render_chunk /
+     fingerprint closure per history message per frame was a
+     top frame allocator even when every chunk cache-hit. *)
+  let render_chunk index =
+    let lines = ref [] in
+    List.iter
+      (fun node ->
+        let node_lines, _ = render_node ctx node in
+        if node_lines <> [] then begin
+          let first_entry =
+            match node_entries node with
+            | entry :: _ -> entry
+            | [] -> assert false
+          in
+          let node_lines =
+            if first_entry.te_footer && !lines <> [] then
+              "" :: node_lines
+            else node_lines
+          in
+          lines := append_tail !lines node_lines
+        end)
+      chunk_nodes.(index);
+    !lines
+  in
+  let width_key = "|" ^ string_of_int width in
+  let fingerprint = ref None in
+  let fingerprint_of message =
+    match !fingerprint with
+    | Some value -> value
+    | None ->
+        let value = Digest.string (Marshal.to_string message []) in
+        fingerprint := Some value;
+        value
+  in
   let rec chunks_loop index acc = function
     | [] -> List.rev acc
     | message :: rest ->
       let metric = metric_of message in
       let params = params_of message in
       let context = chunk_signatures.(index) in
-      let render_chunk () =
-        let lines = ref [] in
-        List.iter
-          (fun node ->
-            let node_lines, _ = render_node ctx node in
-            if node_lines <> [] then begin
-              let first_entry =
-                match node_entries node with
-                | entry :: _ -> entry
-                | [] -> assert false
-              in
-              let node_lines =
-                if first_entry.te_footer && !lines <> [] then
-                  "" :: node_lines
-                else node_lines
-              in
-              lines := append_tail !lines node_lines
-            end)
-          chunk_nodes.(index);
-        !lines
-      in
       let lines =
-        if not chunk_static.(index) then render_chunk ()
+        if not chunk_static.(index) then render_chunk index
         else begin
           let key =
-            message_cache_id message ^ "|" ^ string_of_int width
-            ^ copy_state_of message
+            message_cache_id message ^ width_key ^ copy_state_of message
           in
-          let fingerprint_of () =
-            Digest.string (Marshal.to_string message [])
-          in
+          fingerprint := None;
           match cache_find message_cache key with
           | Some entry
             when (entry.cached_message == message
-                 || entry.cached_fingerprint = fingerprint_of ())
+                 || entry.cached_fingerprint = fingerprint_of message)
                  && entry.cached_theme == theme_value
                  && entry.cached_params = params
                  && entry.cached_context = context
@@ -5725,11 +5764,11 @@ let message_chunks_tagged ?color ?theme ?thinking ?(tps = true)
               entry.cached_message <- message;
               entry.cached_lines
           | _ ->
-              let lines = render_chunk () in
+              let lines = render_chunk index in
               cache_put message_cache key
                 {
                   cached_message = message;
-                  cached_fingerprint = fingerprint_of ();
+                  cached_fingerprint = fingerprint_of message;
                   cached_theme = theme_value;
                   cached_params = params;
                   cached_context = context;

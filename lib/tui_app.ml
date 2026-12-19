@@ -10144,15 +10144,25 @@ let content_lines ?color ~width ~height state =
   else
     let pad = if width < 44 then 1 else 2 in
     let inner = max 1 (width - (2 * pad)) in
+    let pad_str = String.make pad ' ' in
     content_lines_inner ?color ~width:inner ~height state
-    |> List.map (fun line ->
-           String.make pad ' ' ^ line ^ String.make pad ' ')
+    |> List.map (fun line -> String.concat "" [ pad_str; line; pad_str ])
 
 (* --- feature-plugin panel rendering --- *)
 
 let pad_line width line =
   let line = Tui.truncate width line in
-  line ^ String.make (max 0 (width - Tui.text_width line)) ' '
+  let missing = width - Tui.text_width line in
+  if missing <= 0 then line else line ^ String.make missing ' '
+
+(* Append [pad_line width line] to [buf] without the intermediate
+   padded-string copies: frame assembly pads three columns per
+   row, and the copies were a top frame allocator. *)
+let pad_line_to buf width line =
+  let line = Tui.truncate width line in
+  Buffer.add_string buf line;
+  let missing = width - Tui.text_width line in
+  if missing > 0 then Buffer.add_string buf (String.make missing ' ')
 
 let diff_visible_files state =
   let files = state.screens.diff_files in
@@ -10813,13 +10823,20 @@ let render_lines_base ?color ~width ~height state =
                    else pad_line layout.sidebar_width (" " ^ line))
       in
       let body =
+        let tabs_arr = Array.of_list tabs_lines in
+        let content_arr = Array.of_list content in
+        let sidebar_arr = Array.of_list sidebar_lines in
+        let nth_or_empty arr i =
+          if i < Array.length arr then arr.(i) else ""
+        in
         List.init body_height (fun i ->
-            let nth_or_empty lines =
-              Option.value (List.nth_opt lines i) ~default:""
-            in
-            pad_line layout.tabs_width (nth_or_empty tabs_lines)
-            ^ pad_line layout.content_width (nth_or_empty content)
-            ^ pad_line layout.sidebar_width (nth_or_empty sidebar_lines))
+            let buf = Buffer.create (width + 64) in
+            pad_line_to buf layout.tabs_width (nth_or_empty tabs_arr i);
+            pad_line_to buf layout.content_width
+              (nth_or_empty content_arr i);
+            pad_line_to buf layout.sidebar_width
+              (nth_or_empty sidebar_arr i);
+            Buffer.contents buf)
       in
       let lines =
         if strip = 1 then
