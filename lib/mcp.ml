@@ -1336,8 +1336,10 @@ let exited_message client =
   in
   let exited =
     match code with
-    | Some code -> Printf.sprintf "MCP server process exited with code %d" code
-    | None -> "MCP server process exited"
+    | Some code ->
+        Printf.sprintf "Connection closed: MCP server process exited with code %d"
+          code
+    | None -> "Connection closed: MCP server process exited"
   in
   let output = String.trim client.stderr_tail in
   if output = "" then exited else exited ^ ": " ^ output
@@ -2656,7 +2658,12 @@ let resolve_cwd directory cwd =
 
 let spawn ?(version = "unknown") ?(roots = true) ~directory ~name (local : local) =
   match local.command with
-  | [] -> Error "MCP local server command is empty"
+  | [] -> Error "MCP server command is empty"
+  | "" :: args ->
+      Error
+        (Printf.sprintf "Unknown: ChildProcess.spawn (%s%s)"
+           (String.concat " " local.command)
+           (if args = [] then " " else ""))
   | program :: args ->
       (* ChildProcess.spawn surfaces a missing program as
          NotFound with the joined command, not a 127 exit. *)

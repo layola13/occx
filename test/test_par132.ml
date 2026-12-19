@@ -4,7 +4,7 @@
      non-string values, a non-object timeout, and oauth.scope
      non-string (original: 400 Expected string/object/number at
      ["config"][...]).
-   - explicit connect on an enabled:false server stayed disabled
+   - explicit connect on a disabled:true server stayed disabled
      (original: connects).
    - remote failure wording: invalid URL, non-http scheme and a
      refused probe now match ("Invalid MCP server URL: ...",
@@ -115,7 +115,7 @@ let () =
       [
         ("type", Json.String "local");
         ("command", Json.Array [ Json.String "python3"; Json.String script ]);
-        ("enabled", Json.Bool false);
+        ("disabled", Json.Bool true);
       ]
   in
   Mcp_wiring.add_server registry "off" config;

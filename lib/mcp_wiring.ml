@@ -1720,8 +1720,8 @@ let await_startup registry =
     registry.servers
 
 (* handlers/mcp.ts connect: an explicit connect enables even a
-   config-disabled server (verified vs v2.5.1: connect on an
-   enabled:false server brings it to connected). *)
+   config-disabled server (verified vs v2.5.1: connect on a
+   disabled:true server brings it to connected). *)
 let connect_one registry name =
   match find registry name with
   | None -> Error (Mcp_remote.auth_not_found name)
@@ -1737,6 +1737,34 @@ let connect_one registry name =
    and connect; remove drops it; disconnect keeps the row as
    disabled. *)
 let add_server registry name config_json =
+  (* The API payload schema has no legacy [enabled] (config-file
+     migration only) and snake_case oauth keys only; unknown keys
+     are dropped by schema decode. *)
+  let config_json =
+    match config_json with
+    | Json.Object fields ->
+        Json.Object
+          (List.filter_map
+             (fun (key, value) ->
+               if key = "enabled" then None
+               else if key = "oauth" then
+                 match value with
+                 | Json.Object oauth ->
+                     Some
+                       ( key,
+                         Json.Object
+                           (List.filter
+                              (fun (k, _) ->
+                                not
+                                  (List.mem k
+                                     [ "clientId"; "clientSecret";
+                                       "callbackPort"; "redirectUri" ]))
+                              oauth) )
+                 | _ -> Some (key, value)
+               else Some (key, value))
+             fields)
+    | _ -> config_json
+  in
   match Mcp.decode_server config_json with
   | None -> ()
   | Some config ->

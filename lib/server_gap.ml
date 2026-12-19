@@ -12016,7 +12016,7 @@ let pv_string_record config name =
         fields
   | Some _ -> pv_expected "object" [ pv_k "config"; pv_k name ]
 
-(* mcp timeout: object with numeric startup/catalog/execution. *)
+(* mcp timeout: object with PositiveInt startup/catalog/execution. *)
 let pv_mcp_timeout config =
   match Json.find "timeout" config with
   | None -> None
@@ -12025,12 +12025,29 @@ let pv_mcp_timeout config =
         (List.map
            (fun field ->
              match Json.find field timeout with
-             | None | Some (Json.Number _) -> None
+             | None -> None
+             | Some (Json.Number raw) -> (
+                 match float_of_string_opt raw with
+                 | Some value when value <> Float.floor value ->
+                     pv_expected "an integer"
+                       [ pv_k "config"; pv_k "timeout"; pv_k field ]
+                 | Some value when value <= 0.0 ->
+                     pv_expected "a value greater than 0"
+                       [ pv_k "config"; pv_k "timeout"; pv_k field ]
+                 | _ -> None)
              | Some _ ->
                  pv_expected "number"
                    [ pv_k "config"; pv_k "timeout"; pv_k field ])
            [ "startup"; "catalog"; "execution" ])
   | Some _ -> pv_expected "object" [ pv_k "config"; pv_k "timeout" ]
+
+let pv_mcp_common config =
+  [ pv_opt_bool ~prefix:[ pv_k "config" ] config "disabled";
+    pv_opt_bool ~prefix:[ pv_k "config" ] config "codemode";
+    pv_mcp_timeout config;
+    pv_opt_enum ~expected:"Mcp.Protocol" ~prefix:[ pv_k "config" ]
+      [ "legacy"; "auto"; "2026-07-28" ] config "protocol";
+    pv_opt_bool ~prefix:[ pv_k "config" ] config "pool" ]
 
 let pv_mcp_config payload =
   let union =
@@ -12043,24 +12060,58 @@ let pv_mcp_config payload =
       match Json.find "type" config with
       | Some (Json.String "local") ->
           pv_first
-            [ pv_array ~required:true ~elem_string:true
-                ~prefix:[ pv_k "config" ] config "command";
-              pv_opt_string ~prefix:[ pv_k "config" ] config "cwd";
-              pv_string_record config "environment";
-              pv_mcp_timeout config ]
+            ([ pv_array ~required:true ~elem_string:true
+                 ~prefix:[ pv_k "config" ] config "command";
+               pv_opt_string ~prefix:[ pv_k "config" ] config "cwd";
+               pv_string_record config "environment" ]
+            @ pv_mcp_common config)
       | Some (Json.String "remote") ->
           pv_first
-            [ pv_req_string ~prefix:[ pv_k "config" ] config "url";
-              pv_string_record config "headers";
-              pv_mcp_timeout config;
-              (match Json.find "oauth" config with
-               | None | Some (Json.Bool false) -> None
-               | Some (Json.Object _ as oauth) ->
-                   pv_opt_string
-                     ~prefix:[ pv_k "config"; pv_k "oauth" ] oauth "scope"
-               | Some _ ->
-                   pv_expected "object | false"
-                     [ pv_k "config"; pv_k "oauth" ]) ]
+            ([ pv_req_string ~prefix:[ pv_k "config" ] config "url";
+               pv_string_record config "headers";
+               (match Json.find "oauth" config with
+                | None | Some (Json.Bool false) -> None
+                | Some (Json.Object _ as oauth) ->
+                    pv_first
+                      [ pv_opt_string
+                          ~prefix:[ pv_k "config"; pv_k "oauth" ] oauth
+                          "client_id";
+                        pv_opt_string
+                          ~prefix:[ pv_k "config"; pv_k "oauth" ] oauth
+                          "client_secret";
+                        pv_opt_string
+                          ~prefix:[ pv_k "config"; pv_k "oauth" ] oauth
+                          "scope";
+                        (match Json.find "callback_port" oauth with
+                         | None -> None
+                         | Some (Json.Number raw) -> (
+                             match float_of_string_opt raw with
+                             | Some value when value <> Float.floor value ->
+                                 pv_expected "an integer"
+                                   [ pv_k "config"; pv_k "oauth";
+                                     pv_k "callback_port" ]
+                             | Some value when value < 1.0 || value > 65535.0
+                               ->
+                                 pv_expected
+                                   "a value between 1 and 65535"
+                                   [ pv_k "config"; pv_k "oauth";
+                                     pv_k "callback_port" ]
+                             | _ -> None)
+                         | Some _ ->
+                             pv_expected "number"
+                               [ pv_k "config"; pv_k "oauth";
+                                 pv_k "callback_port" ]);
+                        pv_opt_string
+                          ~prefix:[ pv_k "config"; pv_k "oauth" ] oauth
+                          "redirect_uri";
+                        pv_opt_string
+                          ~prefix:[ pv_k "config"; pv_k "oauth" ] oauth
+                          "auth_server_metadata_url" ]
+                | Some _ ->
+                    pv_expected "object | false"
+                      [ pv_k "config"; pv_k "oauth" ]);
+               pv_opt_string ~prefix:[ pv_k "config" ] config "identity" ]
+            @ pv_mcp_common config)
       | _ -> pv_expected union [ pv_k "config" ])
   | Some _ -> pv_expected union [ pv_k "config" ]
 
@@ -12138,6 +12189,28 @@ let pv_size payload =
 (* Payload decode table for the operations this module owns, in
    schema field order. *)
 let pv_validate operation (request : Http_server.request) params =
+  (* The router rejects an undecodable :server segment before
+     payload decode: bare 404 (mcp add/remove/connect/disconnect
+     and app resource/call). *)
+  let mcp_bad_segment =
+    match operation with
+    | "experimental.mcp.add" | "experimental.mcp.remove"
+    | "experimental.mcp.connect" | "experimental.mcp.disconnect"
+    | "experimental.mcp.app.resource" | "experimental.mcp.app.call" -> (
+        let path =
+          Option.value
+            (Http_server.header request "x-raw-path")
+            ~default:request.Http_server.path
+        in
+        match String.split_on_char '/' path with
+        | _ :: _ :: _ :: _ :: segment :: _ ->
+            strict_decode_uri segment = None
+        | _ -> false)
+    | _ -> false
+  in
+  if mcp_bad_segment then
+    Some { Http_server.status = 404; headers = []; body = "" }
+  else
   let with_payload checks =
     match pv_payload request with
     | None, error -> error
