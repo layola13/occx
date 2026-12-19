@@ -383,6 +383,60 @@ let get store session_id =
                   Some session
               | None -> None)))
 
+(* Re-read a session from the backend into the cached object:
+   another process may have appended turns since this process
+   loaded it (two terminals, one session). Local messages the
+   backend does not have yet (a queued prompt admitted here)
+   survive after the persisted history. Returns the live object,
+   or [None] when the backend has no such session. *)
+let reload store session_id =
+  match store.backend with
+  | None -> get store session_id
+  | Some backend -> (
+      match backend.load session_id with
+      | None -> None
+      | Some loaded ->
+          with_lock store (fun () ->
+              match Hashtbl.find_opt store.table session_id with
+              | None ->
+                  ignore (insert_locked store ~persisted:true loaded);
+                  Some loaded
+              | Some entry ->
+                  let session = entry.session in
+                  let loaded_history = Session.history loaded in
+                  let loaded_ids = List.map Message.id loaded_history in
+                  let local_only =
+                    Session.history session
+                    |> List.filter (fun m ->
+                           not (List.mem (Message.id m) loaded_ids))
+                  in
+                  session.Session.fork <- loaded.Session.fork;
+                  session.Session.projectID <- loaded.Session.projectID;
+                  session.Session.agent <- loaded.Session.agent;
+                  session.Session.model <- loaded.Session.model;
+                  session.Session.cost <- loaded.Session.cost;
+                  session.Session.tokens <- loaded.Session.tokens;
+                  session.Session.outcome <- loaded.Session.outcome;
+                  session.Session.title <- loaded.Session.title;
+                  session.Session.location <- loaded.Session.location;
+                  session.Session.subpath <- loaded.Session.subpath;
+                  session.Session.metadata <- loaded.Session.metadata;
+                  session.Session.permissions <- loaded.Session.permissions;
+                  session.Session.revert <- loaded.Session.revert;
+                  session.Session.time_updated <-
+                    loaded.Session.time_updated;
+                  session.Session.time_busy <- loaded.Session.time_busy;
+                  session.Session.time_idle <- loaded.Session.time_idle;
+                  session.Session.messages_rev <-
+                    List.rev (loaded_history @ local_only);
+                  session.Session.history_cache <- None;
+                  entry.evicted <- false;
+                  entry.persisted <- true;
+                  entry.bytes <- estimate_bytes session;
+                  entry.fingerprint <- fingerprint session;
+                  touch store entry;
+                  Some session))
+
 (* Full session without retaining it: the cached copy when present
    (unsaved mutations visible), otherwise a backend load that is
    not inserted into the cache. For whole-database scans (stats,

@@ -1329,6 +1329,14 @@ type hooks = {
   (* turn settled (final assistant message in session): host
      persists immediately, not only at exit *)
   on_turn_settled : Session.t -> unit;
+  (* cross-process ownership: persist + durable claim at turn
+     start, release at settle; reload a session another process
+     appended to; resume prompt for a stale claim (owner process
+     died mid-turn: close terminal, crash) *)
+  on_turn_started : Session.t -> unit;
+  on_turn_released : Session.t -> unit;
+  on_reload_session : string -> Session.t option;
+  on_resume_prompt : Session.t -> string option;
   on_pending_admit : Tui_app.pending_prompt -> unit;
   on_pending_update :
     string -> string -> [ `Steer | `Queue | `Cancel ] -> unit;
@@ -1388,6 +1396,10 @@ let default_hooks =
     on_startup_data = (fun () -> None);
     on_plugin_pending_dialogs = (fun _ -> false);
     on_turn_settled = (fun _ -> ());
+    on_turn_started = (fun _ -> ());
+    on_turn_released = (fun _ -> ());
+    on_reload_session = (fun _ -> None);
+    on_resume_prompt = (fun _ -> None);
     on_pending_admit = (fun _ -> ());
     on_pending_update = (fun _ _ _ -> ());
   }
@@ -1417,28 +1429,91 @@ let hooks_of_env (env : Tui_data.env) =
              List.filter (fun pinned -> pinned <> id) pinned
            else pinned @ [ id ]));
     on_session_all_projects = save_session_all_projects;
+    on_turn_started =
+      (fun session ->
+        (* persist session + admitted user message and record
+           the durable claim before the turn runs: another
+           terminal switching here sees the active turn, and a
+           dead owner leaves a resumable claim behind *)
+        ignore (Session_store.put env.store session);
+        match Option.bind env.deep Session_deep.db_of with
+        | Some db ->
+            ignore (Sqlite_store.save_session db session);
+            ignore (Sqlite_store.claim_session db (Session.id session))
+        | None -> ());
+    on_turn_released =
+      (fun session ->
+        match Option.bind env.deep Session_deep.db_of with
+        | Some db ->
+            ignore
+              (Sqlite_store.release_session_claim db (Session.id session))
+        | None -> ());
+    on_reload_session = (fun id -> Session_store.reload env.store id);
+    on_resume_prompt =
+      (fun session ->
+        let id = Session.id session in
+        if Session_claim.foreign_active id then None
+        else
+          match Option.bind env.deep Session_deep.db_of with
+          | None -> None
+          | Some db -> (
+              match Sqlite_store.session_claimed db id with
+              | Ok true -> (
+                  (* stale claim: the owning process died mid-turn
+                     (terminal closed, crash). Resume from the
+                     last user prompt; it is already in history,
+                     so driving it does not duplicate it. A
+                     completed assistant tail means the turn had
+                     settled and only the release was lost. *)
+                  (* our copy may predate the dead owner's last
+                     turn; reload before judging the tail *)
+                  let session =
+                    Option.value (Session_store.reload env.store id)
+                      ~default:session
+                  in
+                  let history = Session.history session in
+                  let last_user =
+                    List.rev history
+                    |> List.find_opt (fun message ->
+                           Message.type_name message = "user")
+                  in
+                  match (List.rev history, last_user) with
+                  | Message.Assistant { time_completed = Some _; _ } :: _, _
+                    ->
+                      ignore (Sqlite_store.release_session_claim db id);
+                      None
+                  | _, Some user ->
+                      ignore (Sqlite_store.count_session_resume db id);
+                      Some (Message.text_of user)
+                  | _ -> None)
+              | _ -> None));
     on_activate_session =
       (fun state id ->
         (* persist the outgoing session first (it may exist only
            in state: initial session, /new draft), then load the
-           target; a target tab whose session never reached the
-           store materializes as a fresh session under its id so
-           the click always switches *)
+           target fresh from the store (another terminal may
+           have appended turns); a target tab whose session
+           never reached the store materializes as a fresh
+           session under its id so the click always switches --
+           unless another process is driving it, where
+           materializing would overwrite its live history *)
         let current = (Tui_app.tui state).Tui.session in
         if Session.id current = id then Some current
         else begin
           ignore (Session_store.put env.store current);
-          match Session_store.get env.store id with
+          match Session_store.reload env.store id with
           | Some _ as found -> found
           | None ->
-              let session =
-                Session.create
-                  ~location:
-                    { Session.directory = env.directory; workspaceID = None }
-                  id
-              in
-              ignore (Session_store.put env.store session);
-              Some session
+              if Session_claim.foreign_active id then None
+              else
+                let session =
+                  Session.create
+                    ~location:
+                      { Session.directory = env.directory; workspaceID = None }
+                    id
+                in
+                ignore (Session_store.put env.store session);
+                Some session
         end);
     on_session_lookup =
       (fun id ->
@@ -1569,6 +1644,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
     session =
   Tui_app.set_pending_hooks ~admit:hooks.on_pending_admit
     ~update:hooks.on_pending_update;
+  (* terminal settlement releases the durable claim;
+     shutdown/crash never reaches it, preserving the claim for
+     resume on next start *)
+  Tui_app.set_claim_hooks ~started:hooks.on_turn_started
+    ~settled:hooks.on_turn_released ~reload:hooks.on_reload_session;
   let directory =
     match directory with Some d -> d | None -> Sys.getcwd ()
   in
@@ -3007,7 +3087,40 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
           so its stop-the-world pause never lands on a keypress or
           a streaming frame *)
        let last_activity = ref (Unix.gettimeofday ()) in
+       let resume_attempted : (string, unit) Hashtbl.t = Hashtbl.create 8 in
+       let last_foreign_check = ref 0. in
        let rec loop () =
+         (* Multi-terminal / status restoration: viewing a
+            session another terminal drives refreshes its
+            persisted history about once a second (busy tab,
+            turns appear as they settle); a stale claim with no
+            live owner (terminal closed mid-turn, crash) resumes
+            the interrupted turn here, once per session. *)
+         let current_session = (Tui_app.tui !state).Tui.session in
+         let current_id = Session.id current_session in
+         let now = Unix.gettimeofday () in
+         if now -. !last_foreign_check >= 1.0 then begin
+           last_foreign_check := now;
+           if Session_claim.foreign_active current_id then begin
+             ignore (hooks.on_reload_session current_id);
+             needs_draw := true
+           end
+         end;
+         (match
+            if
+              Hashtbl.mem resume_attempted current_id
+              || Tui_app.drive_running current_id
+              || Session_claim.foreign_active current_id
+            then None
+            else
+              try hooks.on_resume_prompt current_session with _ -> None
+          with
+          | Some prompt ->
+              Hashtbl.replace resume_attempted current_id ();
+              draw ~force:true ();
+              drive prompt;
+              refresh ()
+          | None -> ());
          notify_session_changed ();
          apply_goal_changed ();
          let before_refresh = !state in

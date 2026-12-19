@@ -494,6 +494,21 @@ let set_pending_hooks ~admit ~update =
   pending_admit_hook := admit;
   pending_update_hook := update
 
+(* Cross-process turn ownership (session_claim.ml): the host
+   persists the session and records the durable claim when a
+   turn starts, releases it when the turn settles, and reloads
+   a session another process appended to. Without these hooks
+   (tests, mini) turns still take the file lock. *)
+let turn_started_hook : (Session.t -> unit) ref = ref (fun _ -> ())
+let turn_settled_hook : (Session.t -> unit) ref = ref (fun _ -> ())
+let reload_session_hook : (string -> Session.t option) ref =
+  ref (fun _ -> None)
+
+let set_claim_hooks ~started ~settled ~reload =
+  turn_started_hook := started;
+  turn_settled_hook := settled;
+  reload_session_hook := reload
+
 (* Server (session.command) slash execution, installed by the
    host: prompt/index.tsx submitInner checks the location
    command list (config/markdown commands, init/review/automation
@@ -6659,17 +6674,29 @@ let with_registry_lock f =
   Fun.protect ~finally:(fun () -> Mutex.unlock drive_registry_mutex) f
 
 let drive_claim session_id =
-  with_registry_lock (fun () ->
-      let me = Thread.id (Thread.self ()) in
-      match Hashtbl.find_opt drive_registry session_id with
-      | None ->
-          let flag = ref false in
-          Hashtbl.replace drive_registry session_id (me, flag, ref 1);
-          Some flag
-      | Some (owner, flag, depth) when owner = me ->
-          incr depth;
-          Some flag
-      | Some _ -> None)
+  (* Cross-process ownership first: another terminal driving
+     this session means this process must not drive it too.
+     Two drivers persist divergent histories under colliding
+     message seqs and silently lose each other's turns. *)
+  if not (Session_claim.acquire session_id) then None
+  else
+    let claimed =
+      with_registry_lock (fun () ->
+          let me = Thread.id (Thread.self ()) in
+          match Hashtbl.find_opt drive_registry session_id with
+          | None ->
+              let flag = ref false in
+              Hashtbl.replace drive_registry session_id (me, flag, ref 1);
+              Some flag
+          | Some (owner, flag, depth) when owner = me ->
+              incr depth;
+              Some flag
+          | Some _ -> None)
+    in
+    (match claimed with
+     | None -> Session_claim.release session_id
+     | Some _ -> ());
+    claimed
 
 let drive_release session_id =
   with_registry_lock (fun () ->
@@ -6677,7 +6704,8 @@ let drive_release session_id =
       | Some (owner, _, depth) when owner = Thread.id (Thread.self ()) ->
           decr depth;
           if !depth <= 0 then Hashtbl.remove drive_registry session_id
-      | _ -> ())
+      | _ -> ());
+  Session_claim.release session_id
 
 let drive_interrupt session_id =
   with_registry_lock (fun () ->
@@ -6781,11 +6809,63 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
   let rec run ~session:drive_session ~live:live0 prompt =
     let session_id = Session.id drive_session in
     match drive_claim session_id with
+    | None when Session_claim.foreign_active session_id ->
+        (* Another terminal is driving this session. Queue the
+           prompt (durable inbox admission, as the original
+           queues against its shared server) and wait for
+           ownership to free, then reload the history the owner
+           appended and drive the queued prompt here. Driving
+           concurrently would persist a divergent history under
+           colliding seqs and lose turns. *)
+        with_state_lock (fun () ->
+            if Session.id (tui !state).Tui.session = session_id then
+              state :=
+                {
+                  (queue_submitted !state prompt) with
+                  live =
+                    {
+                      !state.live with
+                      Tui_live.phase = Tui_live.Idle;
+                      turn = None;
+                    };
+                });
+        ignore
+          (Thread.create
+             (fun () ->
+               while Session_claim.foreign_active session_id do
+                 Thread.delay 0.5
+               done;
+               let session =
+                 match
+                   try !reload_session_hook session_id with _ -> None
+                 with
+                 | Some session -> session
+                 | None -> drive_session
+               in
+               with_state_lock (fun () ->
+                   state :=
+                     {
+                       !state with
+                       queued =
+                         List.filter
+                           (fun entry ->
+                             not
+                               (entry.pending_session_id = session_id
+                               && entry.pending_text = prompt))
+                           !state.queued;
+                     });
+               ignore
+                 (run ~session
+                    ~live:(Tui_live.begin_turn live0 prompt)
+                    prompt))
+             ());
+        Ok ()
     | None ->
         (* another drive owns this session; the prompt is in
            history/inbox and that drain picks it up *)
         Ok ()
     | Some interrupt_flag ->
+        (try !turn_started_hook drive_session with _ -> ());
         Fun.protect
           ~finally:(fun () -> drive_release session_id)
           (fun () ->
@@ -6979,7 +7059,13 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                 (fun () ->
                   Tui_live.drive
                     ~on_render:(fun live -> on_render (merge_live live))
-                    ?ask ~poll_interrupt ?on_settle ~transport live0 prompt)
+                    ?ask ~poll_interrupt
+                    ~on_settle:(fun session ->
+                      (match on_settle with
+                       | Some settle -> settle session
+                       | None -> ());
+                      try !turn_settled_hook session with _ -> ())
+                    ~transport live0 prompt)
             in
             ignore (merge_live live);
             (* Drain this session's parked prompts (steer first,
@@ -10690,6 +10776,7 @@ let tabs_with_status state (tabs_state : Tui_sidebar.tabs_state) =
           let busy =
             (tab.session_id = current && is_running state)
             || drive_running tab.session_id
+            || Session_claim.foreign_active tab.session_id
           in
           let attention =
             if

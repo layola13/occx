@@ -724,7 +724,17 @@ let tabs_of_json json =
       |> dedupe_tabs
   | _ -> []
 
-let load_stored_tabs ?path ?(scope = "cwd") ~directory () =
+(* Tabs this process last loaded/saved per file+scope+directory:
+   save merges against the on-disk draft (original storage
+   mutations apply under a file lock), so a second terminal's
+   tabs are not erased by this terminal's save, while tabs this
+   process closed stay closed. *)
+let tabs_last_known : (string, string list) Hashtbl.t = Hashtbl.create 8
+
+let tabs_known_key path scope directory =
+  path ^ "\x00" ^ scope ^ "\x00" ^ directory
+
+let load_stored_tabs_raw ?path ?(scope = "cwd") ~directory () =
   let path = Option.value path ~default:(tabs_file_path ()) in
   match read_tabs_file path with
   | None -> []
@@ -754,6 +764,14 @@ let load_stored_tabs ?path ?(scope = "cwd") ~directory () =
             | None -> [])
         | None -> [])
 
+let load_stored_tabs ?path ?(scope = "cwd") ~directory () =
+  let tabs = load_stored_tabs_raw ?path ~scope ~directory () in
+  let path = Option.value path ~default:(tabs_file_path ()) in
+  Hashtbl.replace tabs_last_known
+    (tabs_known_key path scope directory)
+    (List.map (fun tab -> tab.session_id) tabs);
+  tabs
+
 let save_stored_tabs ?path ?(scope = "cwd") ~directory tabs =
   let path = Option.value path ~default:(tabs_file_path ()) in
   let stored = dedupe_tabs (List.filter (fun tab -> not tab.draft) tabs) in
@@ -773,6 +791,29 @@ let save_stored_tabs ?path ?(scope = "cwd") ~directory tabs =
     match read_tabs_file path with
     | Some (Json.Object fields) -> fields
     | _ -> []
+  in
+  (* Merge against the on-disk draft: tabs another terminal
+     added since our last load/save survive; tabs we knew and
+     dropped (closed here) stay dropped. *)
+  let stored =
+    let key = tabs_known_key path scope directory in
+    let known = Hashtbl.find_opt tabs_last_known key in
+    let on_disk = load_stored_tabs_raw ~path ~scope ~directory () in
+    let ours = List.map (fun tab -> tab.session_id) stored in
+    let foreign =
+      List.filter
+        (fun tab ->
+          (not (List.mem tab.session_id ours))
+          &&
+          match known with
+          | Some known -> not (List.mem tab.session_id known)
+          | None -> true)
+        on_disk
+    in
+    let merged = dedupe_tabs (stored @ foreign) in
+    Hashtbl.replace tabs_last_known key
+      (List.map (fun tab -> tab.session_id) merged);
+    merged
   in
   let entry =
     Json.Object
@@ -811,7 +852,7 @@ let save_stored_tabs ?path ?(scope = "cwd") ~directory tabs =
     mkdir_p dir;
     (* Atomic replace: a crash mid-write must not corrupt the
        stored tabs into an empty landing on next start. *)
-    let tmp = path ^ ".tmp" in
+    let tmp = path ^ ".tmp." ^ string_of_int (Unix.getpid ()) in
     let channel = open_out_bin tmp in
     output_string channel (Json.to_string json);
     close_out channel;

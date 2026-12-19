@@ -15294,6 +15294,24 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                      persist_session ctx session)
                    ());
               Ok ());
+          on_turn_started =
+            (fun session ->
+              (* write-ahead: session + admitted user message
+                 persisted and the durable claim recorded before
+                 the turn runs, so another terminal sees the
+                 active turn and a dead owner leaves a resumable
+                 claim (original store.claim) *)
+              (* another terminal may have driven this session
+                 since we loaded it; merge its turns first or
+                 our new message collides on seq and is lost *)
+              ignore (Session_store.reload ctx.store session.Session.id);
+              persist_session ctx session;
+              match ctx.wired with
+              | Some wired ->
+                  ignore
+                    (Sqlite_store.claim_session (Store_wiring.db wired)
+                       session.Session.id)
+              | None -> ());
           on_turn_settled = persist_session ctx;
           on_session_changed =
             (fun session ->

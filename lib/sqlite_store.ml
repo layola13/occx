@@ -865,6 +865,61 @@ let exists store table id =
 
 let now_ms () = Message.now_ms ()
 
+(* session/store.ts claim/release/listSuspended: time_suspended is
+   the durable execution claim. Set when execution starts (the
+   null guard makes re-claiming a no-op), released by terminal
+   settlement; a claim surviving to the next boot marks a turn
+   whose process died or shut down mid-turn. Claim bookkeeping
+   never counts as user activity: time_updated is pinned. *)
+let claim_session store session_id =
+  let* _ =
+    exec store
+      (Printf.sprintf
+         "UPDATE session_v2 SET time_suspended = %Ld, time_updated = time_updated WHERE id = %s AND time_suspended IS NULL;"
+         (now_ms ()) (sql_text session_id))
+  in
+  Ok ()
+
+let release_session_claim store session_id =
+  let* _ =
+    exec store
+      (Printf.sprintf
+         "UPDATE session_v2 SET time_suspended = NULL, resume_attempts = 0, time_updated = time_updated WHERE id = %s;"
+         (sql_text session_id))
+  in
+  Ok ()
+
+let session_claimed store session_id =
+  let* row =
+    query_one store [ "1" ]
+      ("FROM session_v2 WHERE id = " ^ sql_text session_id
+     ^ " AND time_suspended IS NOT NULL LIMIT 1")
+  in
+  Ok (Option.is_some row)
+
+let list_suspended_sessions store =
+  let* rows =
+    query store [ "id" ]
+      "FROM session_v2 WHERE time_suspended IS NOT NULL"
+  in
+  Ok (List.filter_map (function [ Some id ] -> Some id | _ -> None) rows)
+
+let count_session_resume store session_id =
+  let* _ =
+    exec store
+      (Printf.sprintf
+         "UPDATE session_v2 SET resume_attempts = resume_attempts + 1, time_updated = time_updated WHERE id = %s;"
+         (sql_text session_id))
+  in
+  let* row =
+    query_one store [ "resume_attempts" ]
+      ("FROM session_v2 WHERE id = " ^ sql_text session_id ^ " LIMIT 1")
+  in
+  Ok
+    (match row with
+     | Some [ Some attempts ] -> int_of_string_opt attempts
+     | _ -> None)
+
 (* instruction-entry.ts: per-session instructions state rows
    (key -> stored value JSON text, removed flag). The codemode
    catalog delta reads/writes its core/codemode row here so a
