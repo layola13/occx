@@ -653,6 +653,16 @@ let http_get ~timeout_ms url headers path =
          | Some error -> raise (Unix.Unix_error (error, "connect", ""))
          | None -> ());
         Unix.clear_nonblock fd;
+        (* Generated client joins relative to baseUrl: a trailing
+           slash on --server must not become //api/info (404). *)
+        let base_path =
+          let rec strip s =
+            if ends_with "/" s then
+              strip (String.sub s 0 (String.length s - 1))
+            else s
+          in
+          strip base_path
+        in
         let target = base_path ^ path in
         let request =
           Printf.sprintf "GET %s HTTP/1.1\r\nhost: %s\r\n%sconnection: close\r\n\r\n"
@@ -2087,12 +2097,13 @@ let resolve_connection ?(env = Sys.getenv_opt) ?server ?(standalone = false)
                       response"
                      url))
         | Some (status, body) ->
-            (* server-connection health: the client error reason
-               rides the headline; cause encoded after \x00 for
-               the CLI Cause.pretty shape. 401 with a named JSON
-               error surfaces data.message; non-JSON bodies are
-               UnsupportedContentType; other statuses are
-               UnexpectedStatus. *)
+            (* server-connection connectError: a 401
+               UnauthorizedError ({_tag, message}) is not a health
+               protocol failure -- it names the password problem:
+               no password sent vs password rejected. Cause encoded
+               after \x00 for the CLI Cause.pretty shape. Non-JSON
+               bodies are UnsupportedContentType; other statuses
+               are UnexpectedStatus. *)
             let headline reason =
               Printf.sprintf
                 "Server at %s did not provide a compatible V2 health \
@@ -2103,14 +2114,41 @@ let resolve_connection ?(env = Sys.getenv_opt) ?server ?(standalone = false)
               match Json.parse body with
               | Ok json -> (
                   match
-                    ( Json.find "name" json,
-                      Option.bind (Json.find "data" json)
-                        (Json.find "message") )
+                    ( Json.find "_tag" json,
+                      Json.find "message" json )
                   with
-                  | Some (Json.String name), Some (Json.String message) ->
+                  | Some (Json.String "UnauthorizedError"), message ->
+                      let message =
+                        match message with
+                        | Some (Json.String message) -> message
+                        | _ -> "Authentication required"
+                      in
                       Error
-                        (headline message ^ "\x00" ^ name ^ ": " ^ message)
-                  | _ -> Error (headline "" ^ "\x00Error: "))
+                        ((if password = None then
+                            Printf.sprintf
+                              "Server at %s requires a password; set \
+                               OPENCODE_PASSWORD"
+                              url
+                          else
+                            Printf.sprintf
+                              "Server at %s rejected the password" url)
+                        ^ "\x00UnauthorizedError: " ^ message)
+                  | _ -> (
+                      match
+                        ( Json.find "name" json,
+                          Option.bind (Json.find "data" json)
+                            (Json.find "message") )
+                      with
+                      | Some (Json.String name), Some (Json.String message)
+                        ->
+                          Error
+                            (headline message ^ "\x00" ^ name ^ ": "
+                           ^ message)
+                      | _ ->
+                          Error
+                            (headline "UnexpectedStatus: 401"
+                            ^ "\x00ClientError: UnexpectedStatus: 401\x01401"
+                            )))
               | Error _ ->
                   Error
                     (headline "UnsupportedContentType"

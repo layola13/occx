@@ -242,6 +242,29 @@ let () =
     err
       (Service.resolve_connection ~server:url ~standalone:true paths ())
     = "--server and --standalone cannot be combined");
+  (* trailing slash on --server joins like the generated client,
+     not //api/info *)
+  (match
+     Service.resolve_connection ~env:(fun _ -> Some "secret")
+       ~server:(url ^ "/") paths ()
+   with
+   | Ok (Service.Explicit _) -> ()
+   | Ok _ -> failwith "expected explicit"
+   | Error message -> failwith message);
+  (* health 401 names the password problem (connectError), never an
+     empty compatible-V2 headline *)
+  assert (
+    contains
+      (err
+         (Service.resolve_connection ~env:(fun _ -> None) ~server:url
+            paths ()))
+      "requires a password; set OPENCODE_PASSWORD");
+  assert (
+    contains
+      (err
+         (Service.resolve_connection ~env:(fun _ -> Some "wrong")
+            ~server:url paths ()))
+      "rejected the password");
   Service.stop ~file ();
   assert (not (Service.process_running pid));
   assert (Service.status ~file () = "stopped");
