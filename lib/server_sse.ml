@@ -289,7 +289,7 @@ let invalid_types_response request =
       (Json.Object
          [
            ("_tag", Json.String "InvalidRequestError");
-           ("message", Json.String "Expected \"location.shutdown\" | \"models-dev.refreshed\" | \"credential.updated\" | \"credential.switched\" | \"integration.updated\" | \"provider.updated\" | \"model.updated\" | \"agent.updated\" | \"session.created\" | \"session.agent.selected\" | \"session.model.selected\" | \"session.moved\" | \"session.renamed\" | \"session.metadata.updated\" | \"session.permissions\" | \"session.viewed\" | \"session.archived\" | \"session.unarchived\" | \"session.usage.updated\" | \"session.deleted\" | \"session.forked\" | \"session.inbox.delivered\" | \"session.inbox.enqueued\" | \"session.inbox.cancelled\" | \"session.inbox.delivery.changed\" | \"session.execution.started\" | \"session.execution.succeeded\" | \"session.execution.failed\" | \"session.execution.interrupted\" | \"session.instructions.updated\" | \"session.synthetic\" | \"session.skill.activated\" | \"session.shell.started\" | \"session.shell.ended\" | \"session.step.started\" | \"session.step.first-token\" | \"session.step.streamed\" | \"session.step.ended\" | \"session.step.failed\" | \"session.text.started\" | \"session.text.delta... (4061 more chars)");
+           ("message", Json.String Protocol.event_types_expected_message);
            ("kind", Json.String "Query");
          ])
   in

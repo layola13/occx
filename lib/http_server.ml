@@ -674,15 +674,42 @@ let heartbeat_frame = ": heartbeat\n\n"
 
 let sse_headers =
   [
-    ("content-type", "text/event-stream");
     ("cache-control", "no-cache, no-transform");
     ("x-accel-buffering", "no");
     ("x-content-type-options", "nosniff");
+    ("content-type", "text/event-stream");
   ]
 
 let stream_counter = ref 0
 
 let event_response request =
+  let types =
+    List.filter_map
+      (fun (name, value) -> if name = "types" then Some value else None)
+      request.query
+  in
+  if
+    List.exists
+      (fun type_ ->
+        type_ = "server.connected" || not (Protocol.is_event_type type_))
+      types
+  then
+    let response =
+      json_response ~status:400
+        (Json.Object
+           [
+             ("_tag", Json.String "InvalidRequestError");
+             ("message", Json.String Protocol.event_types_expected_message);
+             ("kind", Json.String "Query");
+           ])
+    in
+    {
+      response with
+      headers =
+        response.headers
+        @ [ ("vary", "Origin, Accept-Encoding") ];
+    }
+  else begin
   incr stream_counter;
   let stream = Printf.sprintf "stream_%d" !stream_counter in
   let _types = query_param request "types" in
@@ -695,6 +722,7 @@ let event_response request =
       ]
   in
   { status = 200; headers = sse_headers; body = event_frame event }
+  end
 
 let allowed_methods path =
   Protocol.routes
@@ -1759,8 +1787,25 @@ let handle ?password ~(handler : handler) request =
            (String.length request.path >= 5
             && String.sub request.path 0 5 = "/api/")
     in
+    let event_head =
+      head
+      && (match Protocol.match_route ~method_:"GET" ~path:request.path with
+          | Some (route, _) -> route.operation = "event.subscribe"
+          | None -> false)
+      && response.status = 200
+    in
     let response =
-      if head && response.body <> "" then
+      if event_head then
+        {
+          response with
+          headers =
+            List.filter
+              (fun (name, _) -> name <> "content-length" && name <> "vary")
+              response.headers
+            @ [ ("vary", "Origin"); ("x-no-content-length", "") ];
+          body = "";
+        }
+      else if head && response.body <> "" then
         {
           response with
           headers =
@@ -1860,12 +1905,18 @@ let render_response ?(keep_alive = false) response =
     (reason response.status);
   List.iter
     (fun (name, value) ->
-      if name <> "x-http-version" && name <> "x-original-method" then
+      if
+        name <> "x-http-version" && name <> "x-original-method"
+        && name <> "x-no-content-length"
+      then
         Printf.bprintf buf "%s: %s\r\n" name value)
     response.headers;
   if not (List.mem_assoc "date" response.headers) then
     Printf.bprintf buf "date: %s\r\n" (http_date_now ());
-  if not (List.mem_assoc "content-length" response.headers) then
+  if
+    (not (List.mem_assoc "content-length" response.headers))
+    && not (List.mem_assoc "x-no-content-length" response.headers)
+  then
     Printf.bprintf buf "content-length: %d\r\n"
       (String.length response.body);
   Buffer.add_string buf

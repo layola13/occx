@@ -474,9 +474,14 @@ let durable_version type_ =
 
 let event_types = session_event_types @ other_event_types
 
+(* Effect Schema query decode error for the types enum: the
+   truncated expected-union rendering (dual-serve v2.5.1). *)
+let event_types_expected_message =
+  "Expected \"location.shutdown\" | \"models-dev.refreshed\" | \"credential.updated\" | \"credential.switched\" | \"integration.updated\" | \"provider.updated\" | \"model.updated\" | \"agent.updated\" | \"session.created\" | \"session.agent.selected\" | \"session.model.selected\" | \"session.moved\" | \"session.renamed\" | \"session.metadata.updated\" | \"session.permissions\" | \"session.viewed\" | \"session.archived\" | \"session.unarchived\" | \"session.usage.updated\" | \"session.deleted\" | \"session.forked\" | \"session.inbox.delivered\" | \"session.inbox.enqueued\" | \"session.inbox.cancelled\" | \"session.inbox.delivery.changed\" | \"session.execution.started\" | \"session.execution.succeeded\" | \"session.execution.failed\" | \"session.execution.interrupted\" | \"session.instructions.updated\" | \"session.synthetic\" | \"session.skill.activated\" | \"session.shell.started\" | \"session.shell.ended\" | \"session.step.started\" | \"session.step.first-token\" | \"session.step.streamed\" | \"session.step.ended\" | \"session.step.failed\" | \"session.text.started\" | \"session.text.delta... (4061 more chars)"
+
 let is_event_type type_ =
   List.mem type_ event_types
-  || (String.length type_ > 4 && String.sub type_ 0 4 = "rpc.")
+  || (String.length type_ >= 4 && String.sub type_ 0 4 = "rpc.")
 
 (* Tagged errors from packages/protocol/src/errors.ts with their
    httpApiStatus. WorktreeError is defined in groups/worktree.ts. *)
