@@ -230,6 +230,21 @@ long __isoc23_strtol(const char *nptr, char **endptr, int base) {
   return ocaml_opencode_strtol(nptr, endptr, base);
 }
 
+/* lowmem2's /proc/self/maps parsing (lib/mem_stubs.c) calls
+   sscanf, which the C23 headers redirect to
+   __isoc23_sscanf@GLIBC_2.38; forward to the classic vsscanf. */
+#include <stdarg.h>
+extern int ocaml_opencode_vsscanf(const char *, const char *, va_list)
+    __asm__("vsscanf");
+
+int __isoc23_sscanf(const char *str, const char *format, ...) {
+  va_list ap;
+  va_start(ap, format);
+  int r = ocaml_opencode_vsscanf(str, format, ap);
+  va_end(ap);
+  return r;
+}
+
 #endif
 
 /* OCaml 4.14 Unix has no unsetenv; index.ts deletes
