@@ -82,7 +82,11 @@ let utc_day () =
 
 (* --- subprocess capture (temp files, no pipe deadlock) --- *)
 
-let run_capture prog args input =
+let rec run_capture prog args input =
+  run_capture_with prog args
+    (Option.map (fun text channel -> output_string channel text) input)
+
+and run_capture_with prog args write_input =
   let in_path = Filename.temp_file "catalog-fetch-in" ".tmp" in
   let out_path = Filename.temp_file "catalog-fetch-out" ".tmp" in
   let err_path = Filename.temp_file "catalog-fetch-err" ".tmp" in
@@ -92,11 +96,12 @@ let run_capture prog args input =
         (fun path -> try Sys.remove path with Sys_error _ -> ())
         [ in_path; out_path; err_path ])
     (fun () ->
-      (match input with
-       | Some text ->
+      (match write_input with
+       | Some write ->
            let channel = open_out_bin in_path in
-           output_string channel text;
-           close_out channel
+           Fun.protect
+             ~finally:(fun () -> close_out_noerr channel)
+             (fun () -> write channel)
        | None -> ());
       let in_fd = Unix.openfile in_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
       let out_fd = Unix.openfile out_path [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_TRUNC ] 0o600 in
@@ -251,10 +256,26 @@ let gunzip_text text =
    of the normalized snapshot array. Falls back to plain JSON text
    when gzip is unavailable so population never dies on cache write. *)
 let encode_base catalog =
-  let json = Json.to_string (Models_catalog.catalog_to_json catalog) in
-  match gzip_text json with
+  (* the JSON goes straight to gzip's input file, one provider at
+     a time: neither the whole-catalog Json tree nor the ~9 MB JSON
+     string is ever resident (catalog refresh transient) *)
+  let gz =
+    match gzip_program () with
+    | None -> None
+    | Some gzip -> (
+        match
+          run_capture_with gzip [ "-cn" ]
+            (Some
+               (fun channel ->
+                 Models_catalog.output_catalog_json channel catalog))
+        with
+        | 0, out, _ -> Some out
+        | _ -> None
+        | exception Failure _ -> None)
+  in
+  match gz with
   | Some gz -> base64_encode gz
-  | None -> json
+  | None -> Models_catalog.catalog_to_json_string catalog
 
 let decode_base base =
   let text =
@@ -265,7 +286,9 @@ let decode_base base =
   let text = match text with Some _ -> text | None -> Some base in
   match text with
   | None -> None
-  | Some text -> Models_catalog.catalog_of_json_text text
+  | Some text ->
+      Option.map Hashcons_obj.share
+        (Models_catalog.catalog_of_json_text text)
 
 (* --- file-backed KV --- *)
 
@@ -309,7 +332,11 @@ let ensure_dir dir =
    MUST be bumped whenever any type reachable from
    Models_catalog.catalog changes shape; the Obj.size walk is a
    second line of defence if it is ever forgotten. *)
-let decoded_cache_schema = "ocaml-opencode-catalog-v3"
+(* v3 (par124): integration_id on catalog providers. v4: same
+   shapes; bumped so caches written before the catalog was
+   hash-consed (Hashcons_obj, ~4x smaller resident) are re-made
+   once instead of staying unshared. *)
+let decoded_cache_schema = "ocaml-opencode-catalog-v4"
 
 let decoded_cache_path options payload =
   let digest =
@@ -566,31 +593,41 @@ let write_meta t (meta : Models_catalog.cache_meta) =
 type fetch_error = { message : string; status : int option }
 
 let parse_http_response raw =
-  (* curl -i -L: one header block per response; the last one wins. *)
-  let rec split_blocks text acc =
-    match String.index_opt text '\n' with
-    | None -> List.rev acc
-    | Some _ -> (
-        let marker = "\r\n\r\n" in
-        let rec find from =
-          if from + 4 > String.length text then None
-          else if String.sub text from 4 = marker then Some from
-          else find (from + 1)
-        in
-        match find 0 with
-        | None -> List.rev acc
-        | Some at ->
-            let head = String.sub text 0 at in
-            let rest =
-              String.sub text (at + 4) (String.length text - at - 4)
-            in
-            if String.length rest >= 5 && String.sub rest 0 5 = "HTTP/" then
-              split_blocks rest acc
-            else List.rev ((head, rest) :: acc))
+  (* curl -i -L: one header block per response (proxy CONNECT,
+     redirects, the final response); the last one wins. Works on
+     offsets and copies only the final head and the body once: the
+     previous version copied the whole remaining text per header
+     block (3 x 7 MB for the models.dev catalog behind a proxy). *)
+  let length = String.length raw in
+  let rec find_blank from =
+    if from + 4 > length then None
+    else if
+      String.unsafe_get raw from = '\r'
+      && String.unsafe_get raw (from + 1) = '\n'
+      && String.unsafe_get raw (from + 2) = '\r'
+      && String.unsafe_get raw (from + 3) = '\n'
+    then Some from
+    else find_blank (from + 1)
   in
-  match split_blocks raw [] with
-  | [] -> None
-  | (head, body) :: _ ->
+  let rec last_block start =
+    if not (String.contains_from raw start '\n') then None
+    else
+      match find_blank start with
+      | None -> None
+      | Some at ->
+          let body = at + 4 in
+          if body + 5 <= length && String.sub raw body 5 = "HTTP/" then
+            last_block body
+          else Some (start, at, body)
+  in
+  match (if length = 0 then None else last_block 0) with
+  | None -> None
+  | Some (start, at, body_start) ->
+      let head = String.sub raw start (at - start) in
+      let body =
+        if body_start = 0 then raw
+        else String.sub raw body_start (length - body_start)
+      in
       let lines =
         String.split_on_char '\n' head |> List.map String.trim
       in
@@ -645,14 +682,25 @@ let curl_once t ~url ~etag =
       ~headers ~body:None ~redirects:20 ~curl_argv
       ~deadline:
         (Unix.gettimeofday () +. float_of_int t.options.timeout_seconds)
-      ()
+      ~split_head:true ()
   with
   | Error message -> Error { message; status = None }
   | Ok collected ->
       let code = Http_engine.exit_code collected.status in
-      let out = collected.raw and err = collected.stderr in
+      let err = collected.stderr in
+      (* split_head: the ~7 MB catalog body arrives as its own
+         string instead of being cut out of a head+body copy *)
+      let parsed =
+        match collected.head with
+        | Some head -> (
+            match parse_http_response (head ^ "\r\n\r\n") with
+            | Some (status, headers, _) ->
+                Some (status, headers, collected.raw)
+            | None -> None)
+        | None -> parse_http_response collected.raw
+      in
       (
-      match parse_http_response out with
+      match parsed with
       | Some (status, headers, body) ->
           Ok
             {
@@ -909,9 +957,7 @@ let get ?now_ms t =
                  RSS for the process lifetime (TUI idle ~71MiB).
                  One compaction on first load returns them; ~50ms
                  on the catalog thread, before steady state. *)
-              let stat = Gc.quick_stat () in
-              if stat.Gc.heap_words * (Sys.word_size / 8) > 24 * 1024 * 1024
-              then Gc.compact ();
+              Gc_policy.compact_if_heap_over ~mb:24;
               Ok catalog
           | Error _ as error -> error))
 
@@ -976,9 +1022,17 @@ let refresh ?(force = false) ?(now_ms = now_ms ()) ?on_event t =
         | _ -> None
       else None
     in
+    Gc_policy.trace "refresh.fetch_start";
     match fetch_api t ~etag with
     | Error error -> Failed error
     | Ok response ->
+        Gc_policy.trace "refresh.fetched";
+        (* the read chunks are garbage now; let the decode reuse
+           their pages instead of growing the heap past them *)
+        if Option.is_some response then begin
+          Gc_policy.reclaim_gently ();
+          Gc_policy.trace "refresh.reclaimed"
+        end;
         let digest =
           Option.map
             (fun (r : Free_models.fetch_response) ->
@@ -1017,8 +1071,14 @@ let refresh ?(force = false) ?(now_ms = now_ms ()) ?on_event t =
               | Ok
                   (Free_models.Updated
                      { catalog; date_costs; etag; digest = _ }) ->
+                  (* stays resident (pending, callbacks): share it
+                     like the startup decode *)
+                  Gc_policy.trace "refresh.decoded";
+                  let catalog = Hashcons_obj.share catalog in
+                  Gc_policy.trace "refresh.shared";
                   ignore
                     (write_cache ~date_costs t ~now_ms catalog ~etag ~digest);
+                  Gc_policy.trace "refresh.cache_written";
                   with_state_lock t (fun () ->
                       t.pending <- Some (catalog, date_costs);
                       (* The refreshed catalog supersedes the

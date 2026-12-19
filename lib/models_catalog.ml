@@ -1739,7 +1739,9 @@ let decode_catalog_text_collect ?(today = utc_day ()) ~collect text =
 
 let decode_catalog_text text =
   match decode_catalog_text_collect ~collect:false text with
-  | Ok (catalog, _, _) -> Ok catalog
+  (* runtime catalogs stay resident: share repeated substructure
+     (Hashcons_obj; ~12.7 -> ~2.9 MB for the bundled snapshot) *)
+  | Ok (catalog, _, _) -> Ok (Hashcons_obj.share catalog)
   | Error error -> Error error
 
 (* plugin/models-dev.ts snapshots(): deprecated aliases and models,
@@ -2952,6 +2954,34 @@ let apply_discovery_overlay (catalog : snapshot list)
     catalog overlay
 
 let catalog_to_json catalog = Json.Array (List.map snapshot_to_json catalog)
+
+(* [Json.to_string (catalog_to_json catalog)], byte for byte, built
+   one snapshot at a time: the whole-catalog Json tree was the
+   largest transient of a catalog refresh's cache write (tens of
+   MB on top of the decoded catalog and the response body). *)
+let catalog_to_json_string catalog =
+  let buf = Buffer.create (1 lsl 20) in
+  Buffer.add_char buf '[';
+  List.iteri
+    (fun i snapshot ->
+      if i > 0 then Buffer.add_char buf ',';
+      Json.to_buffer buf (snapshot_to_json snapshot))
+    catalog;
+  Buffer.add_char buf ']';
+  Buffer.contents buf
+
+(* Same bytes, streamed to a channel: no whole-catalog string. *)
+let output_catalog_json channel catalog =
+  let buf = Buffer.create 65536 in
+  output_char channel '[';
+  List.iteri
+    (fun i snapshot ->
+      if i > 0 then output_char channel ',';
+      Buffer.clear buf;
+      Json.to_buffer buf (snapshot_to_json snapshot);
+      Buffer.output_buffer channel buf)
+    catalog;
+  output_char channel ']'
 
 let cost_of_json value =
   match (field_float "input" value, field_float "output" value) with

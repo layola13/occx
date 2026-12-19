@@ -2754,33 +2754,40 @@ let load_catalog ?on_refresh (paths : Global_paths.t) =
                   compaction once startup settles returns those
                   pages too (~50ms, once, 10s in). *)
                Thread.delay 10.0;
-               let stat = Gc.quick_stat () in
-               if stat.Gc.heap_words * (Sys.word_size / 8) > 28 * 1024 * 1024
-               then Gc.compact ();
+               Gc_policy.compact_if_heap_over ~mb:28;
                Thread.delay 50.0;
                let rec loop () =
-                 (* A refresh defect must not kill the thread:
-                    the next TTL tick retries, as the original's
-                    background refresh swallows errors. *)
-                 (try
-                    match Catalog_fetch.refresh fetch with
-                    | Catalog_fetch.Refreshed_catalog raw ->
-                        List.iter
-                          (fun apply -> try apply raw with _ -> ())
-                          !(singleton.callbacks);
-                        (* Raw pending/bundled copies are duplicates
-                           once applied; do not keep them resident. *)
-                        Catalog_fetch.release_transient fetch
-                    | _ -> ()
-                  with _ -> ());
+                 (* low-memory mode: only when the TUI is idle *)
+                 Gc_policy.wait_for_idle ();
+                 Gc_policy.with_burst_gc (fun () ->
+                  (* A refresh defect must not kill the thread:
+                     the next TTL tick retries, as the original's
+                     background refresh swallows errors. *)
+                  (try
+                     match Catalog_fetch.refresh fetch with
+                     | Catalog_fetch.Refreshed_catalog raw ->
+                         List.iter
+                           (fun apply -> try apply raw with _ -> ())
+                           !(singleton.callbacks);
+                         (* Raw pending/bundled copies are duplicates
+                            once applied; do not keep them resident. *)
+                         Catalog_fetch.release_transient fetch
+                     | _ -> ()
+                   with _ -> ()));
                  (* catalog JSON parse churn leaves the major heap
                     mostly empty; compact so idle RSS returns the
                     pages instead of holding ~70MB. Only when the
                     heap is actually bloated: compacting with two
                     catalogs live transiently doubles the copy. *)
-                 let stat = Gc.quick_stat () in
-                 if stat.Gc.heap_words > 2 * stat.Gc.live_words then
-                   Gc.compact ();
+                 (* quick_stat reports live_words = 0, so the old
+                    "heap > 2 x live" test was always true and this
+                    background thread compacted (stop-the-world,
+                    stalling the UI) every TTL. Hand the compaction
+                    to the TUI's idle window instead; without a TUI
+                    loop, compact only when actually bloated. *)
+                 if Gc_policy.has_idle_loop () then
+                   Gc_policy.request_compact ()
+                 else Gc_policy.compact_if_bloated ();
                  Thread.delay
                    (float_of_int Models_catalog.cache_ttl_ms /. 1000.);
                  loop ()
@@ -4348,7 +4355,13 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
               (fun () ->
                 let rec loop () =
                   (try discovery_poll discovery with _ -> ());
-                  Thread.delay 30.0;
+                  (* each pass re-runs the local/gateway probes
+                     (child processes, connects) and allocates a
+                     full discovered catalog; on a low-memory host
+                     poll every 5 min instead of 30 s (config
+                     changes still retry at once, below) *)
+                  Thread.delay
+                    (if Gc_policy.low_mem () then 300.0 else 30.0);
                   loop ()
                 in
                 loop ())
@@ -4552,15 +4565,17 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
   in
   catalog_refresh_apply :=
     (fun raw ->
-      let base =
-        discover_models
-          (fst
-             (Models_catalog.apply_config (Models_catalog.prepare raw) config))
-      in
+      let prepared = Models_catalog.prepare raw in
+      Gc_policy.trace "refresh.apply.prepared";
+      let configured = fst (Models_catalog.apply_config prepared config) in
+      Gc_policy.trace "refresh.apply.configured";
+      let base = discover_models configured in
+      Gc_policy.trace "refresh.apply.discovered";
       catalog_base := base;
       merged_base := base;
       ctx.config_entries <- insert_console_entry ctx.config_entries;
-      ctx.catalog <- finalize_catalog base);
+      ctx.catalog <- finalize_catalog base;
+      Gc_policy.trace "refresh.apply.finalized");
   let refresh_agents () =
     ctx.agents <-
       Agent.apply_documents ~home:paths.home
