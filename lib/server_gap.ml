@@ -2437,7 +2437,7 @@ let pty_handler state request operation params =
               }
           with
           | Ok info -> Some (location_data_for state request (Pty.info_json info))
-          | Error message -> Some (unavailable "pty" message)))
+          | Error _message -> Some (unknown_defect ())))
   | "pty.get" -> (
       match Pty.get registry pty_id with
       | Some info -> Some (location_data_for state request (Pty.info_json info))
@@ -12180,7 +12180,7 @@ let pv_size payload =
                 pv_expected "a value greater than 0"
                   [ pv_k "size"; pv_k name ]
             | _ -> pv_expected "an integer" [ pv_k "size"; pv_k name ])
-        | Some _ -> pv_expected "an integer" [ pv_k "size"; pv_k name ]
+        | Some _ -> pv_expected "number" [ pv_k "size"; pv_k name ]
       in
       pv_first [ positive "rows"; positive "cols" ]
   | Some _ -> pv_expected "object" [ pv_k "size" ]

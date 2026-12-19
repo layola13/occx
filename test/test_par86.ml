@@ -79,11 +79,9 @@ let () =
   check "project id directory"
     (Project_id.resolve "/nonexistent-par86-dir"
      = Project_id.sha1_hex "directory:/nonexistent-par86-dir");
-  (* pty.create: shell command is the realpath (/usr/bin/bash). *)
+  (* pty.create: shell command as given (/bin/bash, par147). *)
   (match Shell_select.select (Some "/bin/sh") with
-   | shell ->
-       check "shell realpath"
-         (shell = (try Unix.realpath "/bin/sh" with _ -> "/bin/sh")));
+   | shell -> check "shell as given" (shell = "/bin/sh"));
   (* integration.list form fields: placeholder, default, options,
      custom order. *)
   let field =

@@ -459,6 +459,33 @@ let create registry input =
     try if Sys.is_directory cwd then cwd else registry.directory
     with _ -> registry.directory
   in
+  (* bun-pty spawn validates the command is executable before
+     forking (slash path checked against cwd, bare name searched
+     in the env PATH); a miss throws, surfacing as a defect.
+     A resolvable-but-unexecable file (directory, bad interpreter)
+     still spawns and exits in the child. *)
+  let executable path =
+    try Unix.access path [ Unix.X_OK ]; true with _ -> false
+  in
+  let resolvable =
+    if String.contains command '/' then
+      executable
+        (if Filename.is_relative command then
+           Filename.concat spawn_cwd command
+         else command)
+    else
+      let path =
+        match List.assoc_opt "PATH" input.env with
+        | Some path -> path
+        | None -> Option.value (Sys.getenv_opt "PATH") ~default:""
+      in
+      String.split_on_char ':' path
+      |> List.exists (fun dir ->
+             let dir = if dir = "" then spawn_cwd else dir in
+             executable (Filename.concat dir command))
+  in
+  if not resolvable then Error ("spawn " ^ command ^ " ENOENT")
+  else
   try
     let proc =
       spawn ~command ~args ~cwd:spawn_cwd ~env:input.env ~cols:80 ~rows:24
