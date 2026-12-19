@@ -1587,15 +1587,33 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
                 (Option.value (header request "x-opencode-directory")
                    ~default:"")
         in
-        json_response ~status:404
-          (Json.Object
-             [
-               ("_tag", Json.String "LocationNotFoundError");
-               ( "location",
-                 Json.Object [ ("directory", Json.String directory) ] );
-               ( "message",
-                 Json.String ("Location not found: " ^ directory) );
-             ])
+        (* Location activation: a missing directory is
+           LocationNotFoundError, but an existing non-directory
+           throws during activation and surfaces as UnknownError
+           (par141 dual-serve skill/command/model list). *)
+        if Sys.file_exists directory then
+          json_response ~status:500
+            (Json.Object
+               [
+                 ("_tag", Json.String "UnknownError");
+                 ( "message",
+                   Json.String
+                     "Server failed to handle the request. Check server \
+                      logs for details." );
+                 ( "ref",
+                   Json.String
+                     (Printf.sprintf "err_%08x" (Random.int 0x10000000)) );
+               ])
+        else
+          json_response ~status:404
+            (Json.Object
+               [
+                 ("_tag", Json.String "LocationNotFoundError");
+                 ( "location",
+                   Json.Object [ ("directory", Json.String directory) ] );
+                 ( "message",
+                   Json.String ("Location not found: " ^ directory) );
+               ])
       else
         match
           Protocol.match_route ~method_:request.method_ ~path:request.path

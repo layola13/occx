@@ -1279,17 +1279,37 @@ let parse_markdown content =
       String.sub line 0 (String.length line - 1)
     else line
   in
+  (* gray-matter delimiter: [---] with optional trailing spaces;
+     [--- ] opens and closes, [... ] does not close, and an
+     unclosed opener is unparseable (par141 dual-serve). *)
+  let is_delimiter line =
+    let line = strip_cr line in
+    let rec trailing index =
+      index >= String.length line
+      || (line.[index] = ' ' && trailing (index + 1))
+    in
+    String.length line >= 3 && String.sub line 0 3 = "---" && trailing 3
+  in
   match lines with
-  | first :: rest when strip_cr first = "---" -> (
+  | first :: rest when is_delimiter first -> (
       let rec find_close acc = function
         | [] -> None
         | line :: tail ->
-            if strip_cr line = "---" || strip_cr line = "..." then
-              Some (List.rev acc, tail)
+            if is_delimiter line then
+              (* The body starts right after the three dashes, so
+                 trailing spaces on the closing delimiter lead the
+                 content (gray-matter, par141 dual-serve). *)
+              let stripped = strip_cr line in
+              let rest =
+                String.sub stripped 3 (String.length stripped - 3)
+              in
+              Some
+                ( List.rev acc,
+                  if rest = "" then tail else rest :: tail )
             else find_close (strip_cr line :: acc) tail
       in
       match find_close [] rest with
-      | None -> Some ({ fields = []; metadata = [] }, content)
+      | None -> None
       | Some (yaml_lines, body_lines) ->
           let indent_of line =
             let rec go index =
@@ -1729,6 +1749,10 @@ type parse_result =
   | Skipped_frontmatter
 
 let parse_skill_file ~directory ~filepath content =
+  (* An empty SKILL.md is not a skill (par141 dual-serve); a
+     whitespace-only or frontmatter-only file still is. *)
+  if content = "" then Skipped_markdown
+  else
   match parse_markdown content with
   | None -> Skipped_markdown
   | Some (frontmatter, body) -> (

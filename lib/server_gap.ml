@@ -4789,7 +4789,7 @@ let skill_file state request params =
      normalization (backslash separators, dot segments incl. %2e
      spellings) applies before slicing off the route prefix, and
      percent-encoding survives in the raw remainder. *)
-  let raw =
+  let raw_id, raw =
     let path =
       Option.value
         (Http_server.header request "x-raw-path")
@@ -4822,8 +4822,15 @@ let skill_file state request params =
       | _ :: rest when n > 0 -> drop (n - 1) rest
       | list -> list
     in
-    String.concat "/" (drop 6 parts)
+    ( (match drop 4 parts with id :: _ -> id | [] -> ""),
+      String.concat "/" (drop 6 parts) )
   in
+  (* The router strict-decodes the skillID segment too: an
+     undecodable id (%zz, %c3%28, alpha%2) is a bare 404, not
+     SkillNotFoundError (par141 dual-serve). *)
+  match decode_uri_component raw_id with
+  | None -> { Http_server.status = 404; headers = []; body = "" }
+  | Some _ -> (
   match decode_uri_component raw with
   | None ->
       (* The router rejects an undecodable wildcard before the
@@ -4860,7 +4867,7 @@ let skill_file state request params =
                     body;
                   }
               | None -> file_not_found relative
-            else file_not_found relative)
+            else file_not_found relative))
 
 
 (* --- integration / mcp / plugin / push ---
