@@ -625,6 +625,7 @@ let scan_skills root =
 
 type yaml_value =
   | YString of string
+  | YDate of string
   | YBool of bool
   | YNumber of float
   | YNull
@@ -641,9 +642,91 @@ let yaml_unquote value =
     && value.[0] = '"'
     && value.[String.length value - 1] = '"'
   then
-    Some
-      (try Scanf.unescaped (String.sub value 1 (String.length value - 2))
-       with _ -> String.sub value 1 (String.length value - 2))
+    (* YAML double-quoted escapes; an unknown or malformed escape is
+       a parse error (None here, YInvalid in yaml_scalar). *)
+    let inner = String.sub value 1 (String.length value - 2) in
+    let length = String.length inner in
+    let buffer = Buffer.create length in
+    let add_utf8 code =
+      if code < 0x80 then Buffer.add_char buffer (Char.chr code)
+      else if code < 0x800 then begin
+        Buffer.add_char buffer (Char.chr (0xc0 lor (code lsr 6)));
+        Buffer.add_char buffer (Char.chr (0x80 lor (code land 0x3f)))
+      end
+      else if code < 0x10000 then begin
+        Buffer.add_char buffer (Char.chr (0xe0 lor (code lsr 12)));
+        Buffer.add_char buffer
+          (Char.chr (0x80 lor ((code lsr 6) land 0x3f)));
+        Buffer.add_char buffer (Char.chr (0x80 lor (code land 0x3f)))
+      end
+      else begin
+        Buffer.add_char buffer (Char.chr (0xf0 lor (code lsr 18)));
+        Buffer.add_char buffer
+          (Char.chr (0x80 lor ((code lsr 12) land 0x3f)));
+        Buffer.add_char buffer
+          (Char.chr (0x80 lor ((code lsr 6) land 0x3f)));
+        Buffer.add_char buffer (Char.chr (0x80 lor (code land 0x3f)))
+      end
+    in
+    let hex_value count index =
+      if index + count > length then None
+      else
+        let rec go offset acc =
+          if offset = count then Some acc
+          else
+            let c = inner.[index + offset] in
+            let digit =
+              if c >= '0' && c <= '9' then Char.code c - 48
+              else if c >= 'a' && c <= 'f' then Char.code c - 87
+              else if c >= 'A' && c <= 'F' then Char.code c - 55
+              else -1
+            in
+            if digit < 0 then None else go (offset + 1) ((acc * 16) + digit)
+        in
+        go 0 0
+    in
+    let rec go index =
+      if index >= length then Some (Buffer.contents buffer)
+      else if inner.[index] <> '\\' then begin
+        Buffer.add_char buffer inner.[index];
+        go (index + 1)
+      end
+      else if index + 1 >= length then None
+      else
+        match inner.[index + 1] with
+        | '0' -> Buffer.add_char buffer '\000'; go (index + 2)
+        | 'a' -> Buffer.add_char buffer '\007'; go (index + 2)
+        | 'b' -> Buffer.add_char buffer '\008'; go (index + 2)
+        | 't' | '\t' -> Buffer.add_char buffer '\t'; go (index + 2)
+        | 'n' -> Buffer.add_char buffer '\n'; go (index + 2)
+        | 'v' -> Buffer.add_char buffer '\011'; go (index + 2)
+        | 'f' -> Buffer.add_char buffer '\012'; go (index + 2)
+        | 'r' -> Buffer.add_char buffer '\r'; go (index + 2)
+        | 'e' -> Buffer.add_char buffer '\027'; go (index + 2)
+        | ' ' -> Buffer.add_char buffer ' '; go (index + 2)
+        | '"' -> Buffer.add_char buffer '"'; go (index + 2)
+        | '/' -> Buffer.add_char buffer '/'; go (index + 2)
+        | '\\' -> Buffer.add_char buffer '\\'; go (index + 2)
+        | 'N' -> add_utf8 0x85; go (index + 2)
+        | '_' -> add_utf8 0xa0; go (index + 2)
+        | 'L' -> add_utf8 0x2028; go (index + 2)
+        | 'P' -> add_utf8 0x2029; go (index + 2)
+        | 'x' -> (
+            match hex_value 2 (index + 2) with
+            | Some code -> add_utf8 code; go (index + 4)
+            | None -> None)
+        | 'u' -> (
+            match hex_value 4 (index + 2) with
+            | Some code -> add_utf8 code; go (index + 6)
+            | None -> None)
+        | 'U' -> (
+            match hex_value 8 (index + 2) with
+            | Some code when code <= 0x10ffff ->
+                add_utf8 code; go (index + 10)
+            | _ -> None)
+        | _ -> None
+    in
+    go 0
   else if
     String.length value >= 2
     && value.[0] = '\''
@@ -671,8 +754,9 @@ let yaml_unquote value =
   else None
 
 
-(* js-yaml 3 (gray-matter's parser) plain-scalar resolution: YAML 1.1
-   booleans, nulls, hex/octal/binary/sexagesimal numbers, .inf/.nan,
+(* js-yaml (gray-matter's parser) plain-scalar resolution: YAML 1.2
+   core booleans (yes/no/on/off/y/n stay strings, par160 dual-serve),
+   nulls, hex/octal/binary/sexagesimal numbers, .inf/.nan,
    underscores, and timestamps (which js-yaml returns as Dates, here
    their ISO string form). Anchors/aliases are scoped to one document;
    [parse_markdown] resets the table. *)
@@ -796,24 +880,12 @@ let yaml_timestamp raw =
 let yaml_resolve_plain raw =
   if raw = "" || raw = "~" || List.mem raw [ "null"; "Null"; "NULL" ] then
     YNull
-  else if
-    List.mem raw
-      [
-        "true"; "True"; "TRUE"; "yes"; "Yes"; "YES"; "on"; "On"; "ON"; "y";
-        "Y";
-      ]
-  then YBool true
-  else if
-    List.mem raw
-      [
-        "false"; "False"; "FALSE"; "no"; "No"; "NO"; "off"; "Off"; "OFF";
-        "n"; "N";
-      ]
-  then YBool false
+  else if List.mem raw [ "true"; "True"; "TRUE" ] then YBool true
+  else if List.mem raw [ "false"; "False"; "FALSE" ] then YBool false
   else if List.mem raw [ ".nan"; ".NaN"; ".NAN" ] then YNumber nan
   else
     match yaml_timestamp raw with
-    | Some iso -> YString iso
+    | Some iso -> YDate iso
     | None -> (
         match yaml_number raw with
         | Some number -> YNumber number
@@ -826,13 +898,23 @@ let yaml_split_prefix raw =
     let text = trim text in
     if text <> "" && (text.[0] = '&' || text.[0] = '!') then
       let stop =
-        let rec find i =
-          if i >= String.length text then i
-          else if List.mem text.[i] [ ' '; '\t'; '\n'; '['; '{'; ','; ']' ]
-          then i
-          else find (i + 1)
-        in
-        find 1
+        if String.length text > 2 && text.[1] = '<' then
+          (* Verbatim tag !<...>: commas belong to the tag. *)
+          let rec find i =
+            if i >= String.length text then i
+            else if text.[i] = '>' then i + 1
+            else find (i + 1)
+          in
+          find 2
+        else
+          let rec find i =
+            if i >= String.length text then i
+            else if
+              List.mem text.[i] [ ' '; '\t'; '\n'; '['; '{'; ','; ']' ]
+            then i
+            else find (i + 1)
+          in
+          find 1
       in
       let token = String.sub text 0 stop in
       let rest = trim (String.sub text stop (String.length text - stop)) in
@@ -862,7 +944,17 @@ let yaml_apply_tag tag value =
       | YBool _ as value -> value
       | _ -> YInvalid)
   | Some "!!null", _ -> YNull
-  | _ -> value
+  | Some ("!!str" | "!<tag:yaml.org,2002:str>"), YDate iso -> YString iso
+  | Some
+      ( "!" | "!!seq" | "!!map" | "!!set" | "!!omap" | "!!pairs"
+      | "!!timestamp" | "!!binary" | "!!int" | "!!float" | "!!bool"
+      | "!!str" | "!<tag:yaml.org,2002:str>" ),
+    _ ->
+      value
+  | Some _, _ ->
+      (* An unknown tag is a js-yaml parse error (par160 dual-serve). *)
+      YInvalid
+  | None, _ -> value
 
 (* Merge-key (<<) expansion and duplicate-key rejection, js-yaml
    semantics: merged entries fill only keys not set explicitly, later
@@ -958,7 +1050,7 @@ let parse_flow text =
     | Some raw -> (
         match yaml_unquote (String.make 1 quote ^ raw ^ String.make 1 quote) with
         | Some value -> Some value
-        | None -> Some raw)
+        | None -> if quote = '"' then None else Some raw)
   in
   let plain stop_chars =
     let start = !pos in
@@ -991,12 +1083,21 @@ let parse_flow text =
     end
     else if text.[!pos] = '&' || text.[!pos] = '!' then begin
       let start = !pos in
-      while
-        !pos < length
-        && not (String.contains " \t\n[{,]}" text.[!pos])
-      do
-        incr pos
-      done;
+      if
+        text.[!pos] = '!' && !pos + 1 < length && text.[!pos + 1] = '<'
+      then begin
+        while !pos < length && text.[!pos] <> '>' do
+          incr pos
+        done;
+        if !pos < length then incr pos
+      end
+      else
+        while
+          !pos < length
+          && not (String.contains " \t\n[{,]}" text.[!pos])
+        do
+          incr pos
+        done;
       let token = String.sub text start (!pos - start) in
       match value () with
       | None -> None
@@ -1212,6 +1313,11 @@ let yaml_scalar raw =
     else
       match yaml_unquote value with
       | Some text -> YString text
+      | None
+        when String.length value >= 2
+             && value.[0] = '"'
+             && value.[String.length value - 1] = '"' ->
+          YInvalid
       | None ->
           let value =
             (* A trailing comment ends a plain scalar. *)
@@ -1240,6 +1346,7 @@ let yaml_scalar raw =
 
 let rec yaml_to_json = function
   | YString value -> Json.String value
+  | YDate value -> Json.String value
   | YBool value -> Json.Bool value
   | YNumber value ->
       Json.Number
@@ -1279,23 +1386,54 @@ let parse_markdown content =
       String.sub line 0 (String.length line - 1)
     else line
   in
-  (* gray-matter delimiter: [---] with optional trailing spaces;
-     [--- ] opens and closes, [... ] does not close, and an
-     unclosed opener is unparseable (par141 dual-serve). *)
-  let is_delimiter line =
-    let line = strip_cr line in
-    let rec trailing index =
-      index >= String.length line
-      || (line.[index] = ' ' && trailing (index + 1))
-    in
-    String.length line >= 3 && String.sub line 0 3 = "---" && trailing 3
+  (* gray-matter opening delimiter: [---] plus an optional engine
+     name (yaml/yml/Yaml, json, js/javascript; par160 dual-serve).
+     [----] is not a delimiter; an unknown engine is unparseable.
+     The closing delimiter is any line starting [---], and the
+     rest of that line leads the body (par141/par160). *)
+  let starts_dashes line =
+    String.length line >= 3 && String.sub line 0 3 = "---"
   in
-  match lines with
-  | first :: rest when is_delimiter first -> (
+  let opening =
+    match lines with
+    | first :: _ ->
+        let first = strip_cr first in
+        if
+          starts_dashes first
+          && (String.length first = 3 || first.[3] <> '-')
+        then
+          let lang =
+            trim (String.sub first 3 (String.length first - 3))
+          in
+          Some
+            (match lang with
+             | "" | "yaml" | "yml" | "Yaml" -> `Yaml
+             | "json" -> `Json
+             | "js" | "javascript" -> `Js
+             | _ -> `Unknown)
+        else None
+    | [] -> None
+  in
+  if
+    (not (String.contains content '\n'))
+    && starts_dashes content
+  then
+    (* A lone [---] line, or a CR-only file ending in CR, yields
+       empty frontmatter and empty body; otherwise the opener is
+       unclosed (par160 dual-serve). *)
+    if
+      content = "---"
+      || (content <> "" && content.[String.length content - 1] = '\r')
+    then Some ({ fields = []; metadata = [] }, "")
+    else None
+  else
+  match (lines, opening) with
+  | _ :: _, Some `Unknown -> None
+  | _first :: rest, Some engine -> (
       let rec find_close acc = function
         | [] -> None
         | line :: tail ->
-            if is_delimiter line then
+            if starts_dashes (strip_cr line) then
               (* The body starts right after the three dashes, so
                  trailing spaces on the closing delimiter lead the
                  content (gray-matter, par141 dual-serve). *)
@@ -1310,7 +1448,108 @@ let parse_markdown content =
       in
       match find_close [] rest with
       | None -> None
-      | Some (yaml_lines, body_lines) ->
+      | Some (yaml_lines, body_lines) -> (
+          match engine with
+          | `Json | `Js ->
+              let text = String.concat "\n" yaml_lines in
+              let rec of_json = function
+                | Json.Null -> YNull
+                | Json.Bool value -> YBool value
+                | Json.Number raw ->
+                    YNumber (Option.value (float_of_string_opt raw) ~default:0.)
+                | Json.String value -> YString value
+                | Json.Array items -> YList (List.map of_json items)
+                | Json.Object entries ->
+                    YMap
+                      (List.map (fun (key, value) -> (key, of_json value)) entries)
+              in
+              let fields =
+                match engine with
+                | `Json -> (
+                    (* gray-matter json is strict JSON.parse, not
+                       JSONC: reject comments and trailing commas
+                       outside strings. *)
+                    let strict =
+                      let rec scan index in_string escaped =
+                        if index >= String.length text then true
+                        else if in_string then
+                          if escaped then scan (index + 1) true false
+                          else if text.[index] = '\\' then
+                            scan (index + 1) true true
+                          else if text.[index] = '"' then
+                            scan (index + 1) false false
+                          else scan (index + 1) true false
+                        else if text.[index] = '"' then
+                          scan (index + 1) true false
+                        else if
+                          text.[index] = '/'
+                          && index + 1 < String.length text
+                          && (text.[index + 1] = '/'
+                             || text.[index + 1] = '*')
+                        then false
+                        else if text.[index] = ',' then
+                          let rec skip i =
+                            if
+                              i < String.length text
+                              && List.mem text.[i] [ ' '; '\t'; '\n'; '\r' ]
+                            then skip (i + 1)
+                            else i
+                          in
+                          let next = skip (index + 1) in
+                          if
+                            next < String.length text
+                            && (text.[next] = '}' || text.[next] = ']')
+                          then false
+                          else scan (index + 1) false false
+                        else scan (index + 1) false false
+                      in
+                      scan 0 false false
+                    in
+                    if not strict then None
+                    else
+                      match Json.parse text with
+                      | Ok (Json.Object entries) ->
+                          Some
+                            (List.map
+                               (fun (key, value) -> (key, of_json value))
+                               entries)
+                      | _ -> None)
+                | `Js ->
+                    let text = trim text in
+                    let text =
+                      if
+                        text <> ""
+                        && text.[String.length text - 1] = ';'
+                      then trim (String.sub text 0 (String.length text - 1))
+                      else text
+                    in
+                    let text =
+                      if
+                        String.length text >= 2
+                        && text.[0] = '('
+                        && text.[String.length text - 1] = ')'
+                      then
+                        trim (String.sub text 1 (String.length text - 2))
+                      else text
+                    in
+                    (match parse_flow text with
+                     | Some (YMap entries, "") -> Some entries
+                     | _ -> None)
+                | `Yaml | `Unknown -> None
+              in
+              (match fields with
+               | None -> None
+               | Some fields ->
+                   let metadata =
+                     match List.assoc_opt "metadata" fields with
+                     | Some (YMap entries) -> entries
+                     | _ -> []
+                   in
+                   Some
+                     ( { fields; metadata },
+                       String.concat "\n" body_lines ))
+          | `Unknown -> None
+          | `Yaml ->
           let indent_of line =
             let rec go index =
               if index < String.length line && line.[index] = ' ' then
@@ -1424,6 +1663,7 @@ let parse_markdown content =
                   end
             in
             collect ();
+            let at_document_end = !lines = [] in
             let dedent =
               match !block_indent with Some value -> value | None -> indent + 2
             in
@@ -1480,6 +1720,11 @@ let parse_markdown content =
             | `Clip -> if text = "" then text else text ^ "\n"
             | `Keep ->
                 if text = "" then String.make trailing_blanks '\n'
+                else if at_document_end then
+                  (* Trailing blank lines at the end of the
+                     frontmatter document lose one break in
+                     js-yaml (par160 dual-serve). *)
+                  text ^ String.make (max 1 trailing_blanks) '\n'
                 else text ^ "\n" ^ String.make trailing_blanks '\n'
           in
           let rec parse_node indent =
@@ -1654,6 +1899,10 @@ let parse_markdown content =
             else if
               (bare.[0] = '"' || bare.[0] = '\'')
               && yaml_unquote bare = None
+              && not
+                   (String.length bare >= 2
+                   && bare.[String.length bare - 1] = bare.[0]
+                   && bare.[String.length bare - 2] <> '\\')
             then begin
               (* Multi-line quoted scalar: fold breaks to spaces. *)
               let joined = ref bare in
@@ -1716,7 +1965,7 @@ let parse_markdown content =
             end
           in
           (match parse_node 0 with
-           | Some (YMap fields) ->
+           | Some (YMap fields) when peek () = None ->
                let metadata =
                  match List.assoc_opt "metadata" fields with
                  | Some (YMap entries) -> entries
@@ -1725,11 +1974,12 @@ let parse_markdown content =
                Some
                  ( { fields; metadata },
                    String.concat "\n" body_lines )
-           | Some YNull when List.for_all is_blank yaml_lines ->
+           | Some YNull
+             when List.for_all is_blank yaml_lines && peek () = None ->
                Some
                  ( { fields = []; metadata = [] },
                    String.concat "\n" body_lines )
-           | _ -> None))
+           | _ -> None)))
   | _ -> Some ({ fields = []; metadata = [] }, content)
 
 let boolean_value = function
@@ -1741,7 +1991,7 @@ let boolean_value = function
       | "true" | "yes" | "on" | "1" -> Some true
       | "false" | "no" | "off" | "0" -> Some false
       | _ -> None)
-  | YNull | YOther | YInvalid | YList _ | YMap _ -> None
+  | YNull | YDate _ | YOther | YInvalid | YList _ | YMap _ -> None
 
 type parse_result =
   | Parsed of skill
