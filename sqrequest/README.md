@@ -35,12 +35,17 @@ are drained streaming, never buffered. Authorization is stripped
 on cross-origin redirect hops (kept same-origin), and a non-empty
 GET/HEAD body is rejected, as fetch does. The proxy environment
 is honored per fetch hop like Bun: http_proxy/https_proxy/
-all_proxy (either case, ALL as fallback, non-http(s) values such
-as socks5:// ignored), no_proxy/NO_PROXY bypass (suffix, IP,
-CIDR, :port, *), absolute-form for http targets, CONNECT tunnel
-for https targets (non-2xx fails with ERR_PROXY_TUNNEL), https
-proxies included. The WebSocket mode does not read the proxy
-environment, matching Bun.
+all_proxy (either case, ALL as fallback), no_proxy/NO_PROXY
+bypass (suffix, IP, CIDR, :port, *), absolute-form for http
+targets, CONNECT tunnel for https targets (non-2xx fails with
+ERR_PROXY_TUNNEL), https proxies included. Extension beyond
+Bun: socks5:// and socks5h:// values (e.g. ALL_PROXY pointing
+at a sing-box inbound) open a real SOCKS5 tunnel — no-auth or
+username/password from the URL userinfo, hostnames sent as
+domain addresses for proxy-side resolution, IPv4/IPv6 literals
+as IP addresses, TLS layered over the tunnel for https targets;
+handshake failures fail with ERR_PROXY_TUNNEL. The WebSocket
+mode does not read the proxy environment, matching Bun.
 
 ## Streaming + decompression contract
 

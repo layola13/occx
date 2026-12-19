@@ -303,7 +303,11 @@ let parse_url s =
                 (String.length authority - j - 1) )
         | None -> (None, authority)
       in
-      let default_port = if scheme = "https" || scheme = "wss" then 443 else 80 in
+      let default_port =
+        if scheme = "https" || scheme = "wss" then 443
+        else if scheme = "socks5" || scheme = "socks5h" then 1080
+        else 80
+      in
       let host, port =
         if String.length authority > 0 && authority.[0] = '[' then
           match String.index_opt authority ']' with
@@ -682,8 +686,10 @@ let parse_head head =
 
 (* Bun fetch reads HTTP_PROXY / HTTPS_PROXY / ALL_PROXY (upper or
    lower case) on every fetch, ALL_PROXY as fallback when the
-   scheme variable is unset; a value naming another kind of
-   proxy (socks5://...) is ignored. no_proxy lists bypass hosts,
+   scheme variable is unset. Extension beyond Bun (user order,
+   VPN egress via sing-box): a socks5:// or socks5h:// value is
+   honored with a real SOCKS5 tunnel instead of ignored; any
+   other proxy kind is still ignored. no_proxy lists bypass hosts,
    NO_PROXY is read when no_proxy is unset or empty. Entries are
    comma/whitespace separated: *, example.com / .example.com /
    *.example.com (host + subdomains), IPs, CIDR blocks, and any
@@ -1034,7 +1040,9 @@ let proxy_for url =
         match parse_url with_scheme with
         | Ok proxy_url
           when proxy_url.scheme = "http"
-               || proxy_url.scheme = "https" ->
+               || proxy_url.scheme = "https"
+               || proxy_url.scheme = "socks5"
+               || proxy_url.scheme = "socks5h" ->
             Some
               {
                 proxy_url;
@@ -1042,8 +1050,8 @@ let proxy_for url =
                   basic_auth_of_userinfo proxy_url.userinfo;
               }
         | Ok _ ->
-            (* another kind of proxy (socks5://...): Bun ignores
-               the value and connects directly *)
+            (* another kind of proxy: Bun ignores the value and
+               connects directly *)
             None
         | Error _ ->
             (* never echo the value: it may carry credentials *)
@@ -1076,6 +1084,129 @@ let authority_of url =
     Printf.sprintf "[%s]:%d" url.host url.port
   else Printf.sprintf "%s:%d" url.host url.port
 
+(* SOCKS5 tunnel (RFC 1928, username/password auth RFC 1929) to
+   [target] over the already-connected proxy channel [ch].
+   Hostnames go as ATYP=domain so the proxy resolves them
+   (socks5h caliber for both socks5:// and socks5h://; local
+   resolution would defeat a VPN egress). IPv4/IPv6 literals go
+   as ATYP=1/4. Credentials come from the proxy URL userinfo,
+   percent-decoded; they are never echoed in errors. Every
+   failure is ERR_PROXY_TUNNEL, like a failed CONNECT. The
+   channel already carries the phase read/write timeout, so a
+   silent proxy cannot block the handshake forever. *)
+let socks5_handshake ch ~proxy_url ~target =
+  let fail msg = failwith ("ERR_PROXY_TUNNEL: " ^ msg) in
+  let read_exactly n =
+    let buf = Bytes.create n in
+    let rec go off =
+      if off < n then begin
+        let got = ch.read buf off (n - off) in
+        if got <= 0 then
+          fail "proxy closed the SOCKS5 tunnel during handshake"
+        else go (off + got)
+      end
+    in
+    go 0;
+    buf
+  in
+  let byte buf i = Char.code (Bytes.get buf i) in
+  let credentials =
+    match proxy_url.userinfo with
+    | None -> None
+    | Some ui ->
+        let decoded = percent_decode ui in
+        let user, pass =
+          match String.index_opt decoded ':' with
+          | Some j ->
+              ( String.sub decoded 0 j,
+                String.sub decoded (j + 1)
+                  (String.length decoded - j - 1) )
+          | None -> (decoded, "")
+        in
+        if
+          user = "" || String.length user > 255
+          || String.length pass > 255
+        then
+          fail
+            "invalid SOCKS5 credentials in proxy URL in \
+             environment"
+        else Some (user, pass)
+  in
+  let method_offered =
+    match credentials with Some _ -> 0x02 | None -> 0x00
+  in
+  ch.write_all
+    (String.init 3 (fun i ->
+         Char.chr
+           (match i with 0 -> 0x05 | 1 -> 0x01 | _ -> method_offered)));
+  let greeting = read_exactly 2 in
+  if byte greeting 0 <> 0x05 then
+    fail "proxy replied with a non-SOCKS5 greeting";
+  let method_chosen = byte greeting 1 in
+  if method_chosen = 0xff then
+    fail
+      (if credentials = None then
+         "SOCKS5 proxy requires authentication but the proxy \
+          URL carries no credentials"
+       else "SOCKS5 proxy rejected the offered authentication");
+  if method_chosen <> method_offered then
+    fail "SOCKS5 proxy chose an authentication method not offered";
+  (match credentials with
+   | None -> ()
+   | Some (user, pass) ->
+       let buf = Buffer.create (3 + String.length user + String.length pass) in
+       Buffer.add_char buf '\x01';
+       Buffer.add_char buf (Char.chr (String.length user));
+       Buffer.add_string buf user;
+       Buffer.add_char buf (Char.chr (String.length pass));
+       Buffer.add_string buf pass;
+       ch.write_all (Buffer.contents buf);
+       let reply = read_exactly 2 in
+       if byte reply 0 <> 0x01 || byte reply 1 <> 0x00 then
+         fail "SOCKS5 proxy rejected the credentials");
+  let buf = Buffer.create 64 in
+  Buffer.add_string buf "\x05\x01\x00";
+  (match parse_ipv4 target.host with
+   | Some octets ->
+       Buffer.add_char buf '\x01';
+       List.iter (fun o -> Buffer.add_char buf (Char.chr o)) octets
+   | None -> (
+       match parse_ipv6 target.host with
+       | Some octets ->
+           Buffer.add_char buf '\x04';
+           List.iter (fun o -> Buffer.add_char buf (Char.chr o)) octets
+       | None ->
+           if target.host = "" || String.length target.host > 255
+           then fail "target host too long for SOCKS5 domain address"
+           else begin
+             Buffer.add_char buf '\x03';
+             Buffer.add_char buf (Char.chr (String.length target.host));
+             Buffer.add_string buf target.host
+           end));
+  Buffer.add_char buf (Char.chr ((target.port lsr 8) land 0xff));
+  Buffer.add_char buf (Char.chr (target.port land 0xff));
+  ch.write_all (Buffer.contents buf);
+  let head = read_exactly 4 in
+  if byte head 0 <> 0x05 then
+    fail "proxy replied with a non-SOCKS5 connect response";
+  let rep = byte head 1 in
+  if rep <> 0x00 then
+    fail
+      (Printf.sprintf
+         "SOCKS5 proxy CONNECT to %s failed with reply code %d"
+         (authority_of target) rep);
+  (* bound address + port, shape by ATYP; contents unused *)
+  let bound_len =
+    match byte head 3 with
+    | 0x01 -> 4
+    | 0x04 -> 16
+    | 0x03 ->
+        let len = read_exactly 1 in
+        byte len 0
+    | _ -> fail "SOCKS5 proxy replied with an unknown address type"
+  in
+  ignore (read_exactly (bound_len + 2))
+
 (* Connect for one fetch hop, through the environment proxy
    when one applies. Returns the channel, the request target
    (origin-form direct / through CONNECT, absolute-form for a
@@ -1089,6 +1220,38 @@ let connect_target url =
       | Ok ch -> (ch, url.path, [])
       | Error e -> failwith e)
   | Some { proxy_url; proxy_auth } ->
+      if
+        proxy_url.scheme = "socks5" || proxy_url.scheme = "socks5h"
+      then begin
+        (* SOCKS5 tunnel straight to the origin: origin-form
+           target and no proxy headers for both schemes, TLS
+           layered over the tunnel for https like CONNECT *)
+        let proxy_ch =
+          connect_plain ~host:proxy_url.host ~port:proxy_url.port
+        in
+        try
+          socks5_handshake proxy_ch ~proxy_url ~target:url;
+          if url.scheme = "https" then
+            match
+              Tls.connect_over ~host:url.host ~port:url.port
+                ~raw_read:proxy_ch.read
+                ~raw_write_all:proxy_ch.write_all
+                ~raw_close:proxy_ch.close
+            with
+            | Ok c ->
+                ( {
+                    (channel_of_tls c) with
+                    set_read_timeout = proxy_ch.set_read_timeout;
+                  },
+                  url.path,
+                  [] )
+            | Error e -> failwith e
+          else (proxy_ch, url.path, [])
+        with e ->
+          (try proxy_ch.close () with _ -> ());
+          raise e
+      end
+      else begin
       let proxy_ch =
         if proxy_url.scheme = "https" then
           match
@@ -1165,6 +1328,7 @@ let connect_target url =
         ( proxy_ch,
           url.scheme ^ "://" ^ url.host_header ^ url.path,
           auth_headers )
+      end
 
 (* ---------- pull source: framed response body ---------- *)
 

@@ -45,8 +45,12 @@ cli.ml 里 `/$bunfs/` 等是原版错误文案复刻字符串，不是运行时�
   调用点保留原响应解析与错误分类，curl argv 经回调原样保留。
   par26 已补齐 Bun fetch 语义：proxy 环境变量
   （http/https/all_proxy 大小写、ALL 兜底、no_proxy/NO_PROXY
-  含 CIDR/:port、socks 值忽略、http 目标 absolute-form、
+  含 CIDR/:port、http 目标 absolute-form、
   https 目标 CONNECT 隧道、https 代理、ERR_PROXY_TUNNEL）、
+  socks5/socks5h 值走真实 SOCKS5 隧道（无认证或 URL
+  userinfo 用户名密码、域名 ATYP 代理侧解析、IPv4/IPv6
+  字面量、https 目标隧道上叠 TLS，失败 ERR_PROXY_TUNNEL；
+  超出 Bun 忽略 socks 的语义，用户令 VPN 出口用）、
   跨 origin 重定向剥 Authorization（同源保留）、GET/HEAD
   非空 body 拒绝（fetch TypeError 语义）、HRR cookie 回送
   + session_id 复用。WebSocket 不读 proxy 环境（同 Bun）。
