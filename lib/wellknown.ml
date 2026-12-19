@@ -155,18 +155,16 @@ let manifest_to_json manifest =
 (* HttpClient.filterStatusOk + schemaBodyJson, with the original
    error wording. *)
 let fetch_json http ~url ~headers ~what =
+  (* wellknown.ts mapError keeps only "Failed to load <what> from
+     <url>"; the cause is attached, never appended to the message *)
+  let failed = Error (Printf.sprintf "Failed to load %s from %s" what url) in
   match (http : http).get ~url ~headers with
-  | Error cause -> Error (Printf.sprintf "Failed to load %s from %s: %s" what url cause)
-  | Ok (status, _) when status < 200 || status >= 300 ->
-      Error
-        (Printf.sprintf "Failed to load %s from %s: status %d" what url status)
+  | Error _cause -> failed
+  | Ok (status, _) when status < 200 || status >= 300 -> failed
   | Ok (_, body) -> (
       match Json.parse body with
       | Ok value -> Ok value
-      | Error error ->
-          Error
-            (Printf.sprintf "Failed to load %s from %s: %s" what url
-               (Json.error_to_string error)))
+      | Error _error -> failed)
 
 let inspect http origin =
   let url = strip_trailing_slashes origin ^ "/.well-known/opencode" in

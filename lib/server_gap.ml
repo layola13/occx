@@ -1757,10 +1757,130 @@ let sync_credentials state =
   | Some db -> load_credentials state db
   | None -> Ok ()
 
+(* core/src/integration.ts resolveConnections: connections are
+   projected from the credential table at read time (own saved
+   credentials newest first, then env), not frozen at seed time.
+   Seeded rows carry status/shared-identity annotations; reuse a
+   seeded credential row when its credential still exists so those
+   survive, drop rows whose credential was removed. *)
+let integration_with_connections state item =
+  match string_field item "id" with
+  | None -> item
+  | Some integration_id ->
+      ignore (sync_credentials state);
+      let credentials = !(collection state "credential") in
+      let seeded =
+        match Json.find "connections" item with
+        | Some (Json.Array rows) -> rows
+        | _ -> []
+      in
+      let seeded_credential id =
+        List.find_opt
+          (fun row ->
+            string_field row "type" = Some "credential"
+            && string_field row "id" = Some id)
+          seeded
+      in
+      let own =
+        credentials
+        |> List.filter (fun cred ->
+               string_field cred "integrationID" = Some integration_id)
+        |> List.rev
+        |> List.map (fun cred ->
+               let id =
+                 Option.value (string_field cred "id") ~default:""
+               in
+               match seeded_credential id with
+               | Some row -> row
+               | None ->
+                   let method_name =
+                     match Json.find "value" cred with
+                     | Some value ->
+                         Option.value (string_field value "type")
+                           ~default:"key"
+                     | None -> "key"
+                   in
+                   Json.Object
+                     [
+                       ("type", Json.String "credential");
+                       ("id", Json.String id);
+                       ( "label",
+                         Json.String
+                           (Option.value (string_field cred "label")
+                              ~default:"default") );
+                       ("method", Json.String method_name);
+                     ])
+      in
+      (* Shared sign-in rows (experimental.identity) belong to
+         another integration's credentials; keep them while that
+         credential exists, ahead of own rows (core order). *)
+      let shared =
+        List.filter
+          (fun row ->
+            string_field row "type" = Some "credential"
+            && (match Json.find "experimental" row with
+               | Some experimental ->
+                   string_field experimental "identity" <> None
+               | None -> false)
+            && List.exists
+                 (fun cred -> string_field cred "id" = string_field row "id")
+                 credentials)
+          seeded
+      in
+      let env =
+        List.filter
+          (fun row -> string_field row "type" = Some "env")
+          seeded
+      in
+      merge
+        (Json.Object
+           [ ("connections", Json.Array (shared @ own @ env)) ])
+        item
+
+(* Effect.die in core (unknown oauth/key/command method) surfaces
+   as 500 UnknownError with a ref, not a tagged client error. *)
+let unknown_defect () =
+  error "UnknownError"
+    [ ("ref", Json.String (unknown_error_ref ())) ]
+    "Server failed to handle the request. Check server logs for details."
+
 (* Integration connect stores a credential (integration.ts
    connection.key / connection.external): key value with form
    answers as metadata, or an external reference by methodID. *)
 let store_connect_credential state ~integration_id ~label value =
+  (* core createCredential: an unlabeled connect credential is
+     named after the integration, deduplicated "Name", "Name 2",
+     ... (credential.create keeps its own "default"). *)
+  let label =
+    match label with
+    | Some _ -> label
+    | None ->
+        ignore (sync_credentials state);
+        let name =
+          match
+            List.find_opt
+              (fun item -> string_field item "id" = Some integration_id)
+              !(collection state "integration")
+          with
+          | Some item ->
+              Option.value (string_field item "name") ~default:integration_id
+          | None -> integration_id
+        in
+        let labels =
+          !(collection state "credential")
+          |> List.filter (fun cred ->
+                 string_field cred "integrationID" = Some integration_id)
+          |> List.filter_map (fun cred -> string_field cred "label")
+        in
+        let rec pick index =
+          let candidate =
+            if index = 0 then name
+            else name ^ " " ^ string_of_int (index + 1)
+          in
+          if List.mem candidate labels then pick (index + 1) else candidate
+        in
+        Some (pick 0)
+  in
   match state.db with
   | Some db -> (
       match
@@ -2049,7 +2169,8 @@ let crud state request route params ~wrap =
                 | None -> true)
               (skill_rows state request)
         | "integration.list" ->
-            List.filter
+            List.map (integration_with_connections state)
+              (List.filter
               (fun item ->
                 let is_mcp =
                   match Json.find "metadata" item with
@@ -2062,7 +2183,7 @@ let crud state request route params ~wrap =
                 match item_id item with
                 | Some id -> not (denied "integration.connect" id)
                 | None -> true)
-              !items
+              !items)
         | "mcp.list" -> (
             match state.mcp_provider with
             | Some provider -> provider.mcp_list ()
@@ -5519,7 +5640,7 @@ let integration_handler state request operation params =
   match operation with
   | "integration.get" -> (
       match find_integration state integration_id with
-      | Some item -> Some (loc item)
+      | Some item -> Some (loc (integration_with_connections state item))
       | None -> Some (integration_not_found integration_id))
   | "experimental.integration.wellknown.add" -> (
       match parse_body request with
@@ -5680,10 +5801,15 @@ let integration_handler state request operation params =
       | None -> (
       match find_integration state integration_id with
       | None -> Some (integration_not_found integration_id)
-      | Some _ -> (
+      | Some item -> (
           match parse_body request with
           | Error response -> Some response
           | Ok payload ->
+              let methods =
+                match Json.find "methods" item with
+                | Some (Json.Array rows) -> rows
+                | _ -> []
+              in
               if
                 operation = "integration.connect.key"
                 && string_field payload "key" = None
@@ -5692,6 +5818,31 @@ let integration_handler state request operation params =
                 operation = "integration.connect.external"
                 && string_field payload "methodID" = None
               then Some (invalid ~field:"methodID" "methodID is required")
+              else if
+                operation = "integration.connect.key"
+                && not
+                     (List.exists
+                        (fun method_ ->
+                          string_field method_ "type" = Some "key")
+                        methods)
+              then
+                (* core connection.key dies on a missing key method *)
+                Some (unknown_defect ())
+              else if
+                operation = "integration.connect.external"
+                && not
+                     (List.exists
+                        (fun method_ ->
+                          string_field method_ "type" = Some "external"
+                          && string_field method_ "id"
+                             = string_field payload "methodID")
+                        methods)
+              then
+                Some
+                  (invalid ~kind:"integration_authorization"
+                     ("External method not found: "
+                     ^ Option.value (string_field payload "methodID")
+                         ~default:""))
               else
                 (* connection.key / connection.external: store the
                    credential (credential table when attached). *)
@@ -5744,6 +5895,12 @@ let integration_handler state request operation params =
                   ~method_id ~answer:(oauth_answer payload)
                   ~label:(string_field payload "label")
               with
+              | Error message
+                when String.length message >= 23
+                     && String.sub message 0 23
+                        = "OAuth method not found:" ->
+                  (* core connectOAuth dies on an unknown method *)
+                  Some (unknown_defect ())
               | Error message ->
                   Some
                     (invalid ~kind:"integration_authorization" message)
@@ -5897,27 +6054,42 @@ let integration_handler state request operation params =
       | None -> (
       match find_integration state integration_id with
       | None -> Some (integration_not_found integration_id)
-      | Some _item -> (
+      | Some item -> (
           match parse_body request with
           | Error response -> Some response
           | Ok payload -> (
               match string_field payload "methodID" with
               | None ->
                   Some (invalid ~field:"methodID" "methodID is required")
+              | Some method_id
+                when not
+                       (match Json.find "methods" item with
+                       | Some (Json.Array rows) ->
+                           List.exists
+                             (fun method_ ->
+                               string_field method_ "type" = Some "command"
+                               && string_field method_ "id" = Some method_id)
+                             rows
+                       | _ -> false) ->
+                  (* handlers/integration.ts pre-checks the command
+                     method before core connectCommand *)
+                  Some
+                    (error "IntegrationMethodNotFoundError"
+                       [
+                         ("integrationID", Json.String integration_id);
+                         ("methodID", Json.String method_id);
+                       ]
+                       ("Integration method not found: " ^ method_id))
               | Some method_id -> (
                   let executor = oauth_executor state in
                   match
                     executor.Oauth_exec.command_connect ~integration_id
                       ~method_id
                   with
-                  | Error message ->
-                      Some
-                        (error "IntegrationMethodNotFoundError"
-                           [
-                             ("integrationID", Json.String integration_id);
-                             ("methodID", Json.String method_id);
-                           ]
-                           message)
+                  | Error _message ->
+                      (* core connectCommand dies past the handler
+                         pre-check (e.g. empty command) *)
+                      Some (unknown_defect ())
                   | Ok attempt ->
                       remember_attempt ~integration_id ~kind:"command"
                         ~attempt_id:
