@@ -226,11 +226,22 @@ type create_input = {
 }
 
 let create ?shell ?env registry input =
+  (* shell.ts resolves the cwd with path.resolve against the
+     location directory after expanding a leading ~ (only "~" and
+     "~/...", not "~user"): "."/".."/duplicate-slash/trailing-slash
+     segments collapse in the reported cwd (dual-serve v2.5.1,
+     par177). *)
   let cwd =
     match input.cwd with
     | Some cwd when cwd <> "" ->
-        if Filename.is_relative cwd then Filename.concat registry.directory cwd
-        else cwd
+        let expanded =
+          if cwd = "~" then Global_paths.os_home Sys.getenv_opt
+          else if String.length cwd >= 2 && String.sub cwd 0 2 = "~/" then
+            Global_paths.join (Global_paths.os_home Sys.getenv_opt)
+              (String.sub cwd 2 (String.length cwd - 2))
+          else cwd
+        in
+        Global_paths.resolve_path registry.directory expanded
     | _ -> registry.directory
   in
   let shell =

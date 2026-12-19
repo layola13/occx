@@ -468,20 +468,22 @@ let create registry input =
     try if Sys.is_directory cwd then cwd else registry.directory
     with _ -> registry.directory
   in
-  (* bun-pty spawn validates the command is executable before
-     forking (slash path checked against cwd, bare name searched
-     in the env PATH); a miss throws, surfacing as a defect.
-     A resolvable-but-unexecable file (directory, bad interpreter)
-     still spawns and exits in the child. *)
-  let executable path =
-    try Unix.access path [ Unix.X_OK ]; true with _ -> false
+  (* bun-pty spawn validates the command before forking; a miss
+     throws, surfacing as a defect. An absolute slash path must be
+     executable (a non-executable absolute file throws), while a
+     relative slash path (checked against cwd) and a bare name
+     (searched in the env PATH) need only exist: a
+     resolvable-but-unexecable file (directory, bad interpreter,
+     non-executable relative/bare path) still spawns and exits 1
+     in the child (dual-serve v2.5.1, par177). *)
+  let accessible mode path =
+    try Unix.access path [ mode ]; true with _ -> false
   in
   let resolvable =
     if String.contains spawn_command '/' then
-      executable
-        (if Filename.is_relative spawn_command then
-           Filename.concat spawn_cwd spawn_command
-         else spawn_command)
+      if Filename.is_relative spawn_command then
+        accessible Unix.F_OK (Filename.concat spawn_cwd spawn_command)
+      else accessible Unix.X_OK spawn_command
     else
       let path =
         match List.assoc_opt "PATH" input.env with
@@ -491,7 +493,7 @@ let create registry input =
       String.split_on_char ':' path
       |> List.exists (fun dir ->
              let dir = if dir = "" then spawn_cwd else dir in
-             executable (Filename.concat dir spawn_command))
+             accessible Unix.F_OK (Filename.concat dir spawn_command))
   in
   if not resolvable then Error ("spawn " ^ command ^ " ENOENT")
   else

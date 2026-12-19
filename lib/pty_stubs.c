@@ -27,7 +27,10 @@ extern char **environ;
 
 /* argv/env are OCaml string arrays (argv includes argv[0]); the
    returned pair is (pid, master_fd). On exec/chdir failure the child
-   exits 127 after writing nothing, matching a failed spawn surfacing
+   exits 1 after writing nothing (bun-pty's child exit code for a
+   resolvable-but-unexecable command: directory, bad interpreter,
+   non-executable relative/bare path; dual-serve v2.5.1, par177),
+   matching a failed spawn surfacing
    as an immediately-exited terminal; pre-fork failures raise
    Unix_error. */
 CAMLprim value ocaml_pty_spawn(value argv, value env, value cwd,
@@ -62,10 +65,10 @@ CAMLprim value ocaml_pty_spawn(value argv, value env, value cwd,
   if (pid == 0) {
     /* Child: controlling terminal is stdin/stdout/stderr. */
     signal(SIGPIPE, SIG_DFL);
-    if (ccwd[0] != '\0' && chdir(ccwd) != 0) _exit(127);
+    if (ccwd[0] != '\0' && chdir(ccwd) != 0) _exit(1);
     environ = cenv;
     execvp(cargv[0], cargv);
-    _exit(127);
+    _exit(1);
   }
   /* Master is parent-only: close-on-exec so a concurrent spawn
      cannot inherit it and hold the terminal open past close.
