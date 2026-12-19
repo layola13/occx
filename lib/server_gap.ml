@@ -13025,7 +13025,11 @@ let handler state (request : Http_server.request)
             | Some value when value <> "" -> true
             | _ -> false)
       in
-      if explicit && not (Sys.file_exists directory) then
+      if
+        explicit
+        && (not (Sys.file_exists directory))
+        && not (String.contains directory '\x00')
+      then
         Some
           (error "LocationNotFoundError"
              [ ( "location",

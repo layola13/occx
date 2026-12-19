@@ -321,7 +321,19 @@ let parse_request raw =
                               (String.sub line (i + 1)
                                  (String.length line - i - 1))
                           in
-                          parse_headers ((name, value) :: acc) rest)
+                          (* llhttp header values: HTAB, SP, VCHAR
+                             and obs-text only; other control bytes
+                             are a bare 400 (par165 dual-serve). *)
+                          if
+                            not
+                              (String.for_all
+                                 (fun c ->
+                                   c = '\t'
+                                   || (c >= ' ' && c <> '\x7f'))
+                                 value)
+                          then Error "malformed header value"
+                          else
+                            parse_headers ((name, value) :: acc) rest)
               in
               match parse_headers [] header_lines with
               | Error _ as error -> error
@@ -355,6 +367,25 @@ let parse_request raw =
                           match List.assoc_opt name acc with
                           | None -> acc @ [ (name, value) ]
                           | Some existing ->
+                              (* Node drops duplicates of these
+                                 headers (first wins); the rest join
+                                 with ", " (cookie "; ") (par165). *)
+                              if
+                                List.mem name
+                                  [
+                                    "age"; "authorization";
+                                    "content-length"; "content-type";
+                                    "etag"; "expires"; "from"; "host";
+                                    "if-modified-since";
+                                    "if-unmodified-since";
+                                    "last-modified"; "location";
+                                    "max-forwards";
+                                    "proxy-authorization"; "referer";
+                                    "retry-after"; "server";
+                                    "user-agent";
+                                  ]
+                              then acc
+                              else
                               let separator =
                                 if name = "cookie" then "; " else ", "
                               in
@@ -407,7 +438,15 @@ let parse_request raw =
                               the accept loops close the socket with
                               no response, as Node does with no
                               connect handler (par164). *)
-                           if method_ = "CONNECT" then Some target
+                           if
+                             (* llhttp rejects control bytes and
+                                HTAB in the request target (par165). *)
+                             not
+                               (String.for_all
+                                  (fun c -> c > ' ' && c <> '\x7f')
+                                  target)
+                           then None
+                           else if method_ = "CONNECT" then Some target
                            else normalize_target target
                          with
                          | None -> Error "invalid request target"
@@ -1660,8 +1699,11 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
         (* Location activation: a missing directory is
            LocationNotFoundError, but an existing non-directory
            throws during activation and surfaces as UnknownError
-           (par141 dual-serve skill/command/model list). *)
-        if Sys.file_exists directory then
+           (par141 dual-serve skill/command/model list). A NUL in
+           the directory also throws (fs stat rejects it) instead
+           of reporting not-found (par165). *)
+        if String.contains directory '\x00' || Sys.file_exists directory
+        then
           json_response ~status:500
             (Json.Object
                [
