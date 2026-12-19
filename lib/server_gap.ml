@@ -12737,7 +12737,11 @@ let config_update state (request : Http_server.request) =
   | Error response -> response
   | Ok payload -> (
       match Config_update.update payload with
-      | Error _ -> error "UnknownError" [] "Unknown error"
+      | Error _ ->
+          error "UnknownError"
+            [ ("ref", Json.String (unknown_error_ref ())) ]
+            "Server failed to handle the request. Check server logs \
+             for details."
       | Ok _filepath ->
           (match state.config_reload with
            | Some reload -> (try reload () with _ -> ())

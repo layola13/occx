@@ -21,10 +21,11 @@ let own_record parent key =
 let has_own parent key = lookup key parent <> None
 
 (* editConfigJson: modify(text, path, value) with tabSize 2;
-   [None] value deletes the property. A document the JSONC scanner
-   cannot walk (non-object root) is replaced by the nested object a
-   set needs, or left alone by a delete; malformed JSONC is an
-   error, as applyPatch throwing surfaces through Config.update. *)
+   [None] value deletes the property. A non-object root (or a
+   non-object intermediate) makes the original's modify throw,
+   surfacing through Config.update as a defect; an empty or
+   comment-only document gets a fresh object on set and throws on
+   delete. *)
 let edit text path value =
   let edited =
     match value with
@@ -33,18 +34,7 @@ let edit text path value =
   in
   match edited with
   | Some updated -> Ok updated
-  | None -> (
-      match Json.parse text with
-      | Error error -> Error (Json.error_to_string error)
-      | Ok _ -> (
-          match value with
-          | None -> Ok text
-          | Some value ->
-              let rec nest = function
-                | [] -> value
-                | key :: rest -> Json.Object [ (key, nest rest) ]
-              in
-              Ok (Json.to_string_pretty (nest path))))
+  | None -> Error "config edit failed"
 
 let ( >>= ) result next =
   match result with Ok value -> next value | Error _ as error -> error
