@@ -6417,28 +6417,27 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
          | _ -> None)
    with
    | Some directory
-     when (try Sys.is_directory directory with Sys_error _ -> false) ->
-       (* Activation events only for location-scoped groups; a
-          session create naming another directory still creates
-          in the serve directory with no project.updated
-          (dual-serve par138). *)
-       Server_gap.record_location
-         ~events:
-           (List.mem route.Protocol.group
+     when (try Sys.is_directory directory with Sys_error _ -> false) && route.operation <> "location.reload"
+     && List.mem route.Protocol.group
               [ "server.agent"; "server.command"; "server.config";
                 "server.flag"; "server.form"; "server.fs";
                 "server.integration"; "server.location"; "server.mcp";
                 "server.model"; "server.permission"; "server.plugin";
                 "server.provider"; "server.pty"; "server.reference";
                 "server.shell"; "server.skill"; "server.vcs";
-                "server.websearch" ])
+                "server.websearch" ] ->
+       (* Only location-scoped groups activate a named directory
+          (info/debug/project/session/reload do not, par146). *)
+       Server_gap.record_location
+         ~events:true
          Server_gap.default_state directory
    | Some _ -> ()
    | None ->
        (* Location-scoped groups activate the serve directory;
           server.info/debug.location do not (par127). *)
        if
-         List.mem route.Protocol.group
+         route.operation <> "location.reload"
+         && List.mem route.Protocol.group
            [ "server.agent"; "server.command"; "server.config";
              "server.flag"; "server.form"; "server.fs";
              "server.integration"; "server.location"; "server.mcp";

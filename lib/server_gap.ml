@@ -12822,17 +12822,17 @@ let handler state (request : Http_server.request)
          | _ -> None)
    with
    | Some directory
-     when (try Sys.is_directory directory with Sys_error _ -> false) ->
-       record_location
-         ~events:
-           (List.mem route.Protocol.group
+     when (try Sys.is_directory directory with Sys_error _ -> false) && route.operation <> "location.reload"
+     && List.mem route.Protocol.group
               [ "server.agent"; "server.command"; "server.config";
                 "server.flag"; "server.form"; "server.fs";
                 "server.integration"; "server.location"; "server.mcp";
                 "server.model"; "server.permission"; "server.plugin";
                 "server.provider"; "server.pty"; "server.reference";
                 "server.shell"; "server.skill"; "server.vcs";
-                "server.websearch" ])
+                "server.websearch" ] ->
+       record_location
+         ~events:true
          state directory
    | _ -> ());
   let operation = route.operation in

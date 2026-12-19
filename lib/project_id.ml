@@ -255,7 +255,12 @@ let resolve directory =
                match root_commit with
                | Some id -> id
                | None -> sha1_hex ("directory:" ^ root))))
-  | None -> sha1_hex ("directory:" ^ directory)
+  | None ->
+      (* Non-git: id hashes the canonical directory (symlinks and
+         relative segments resolve, dual-serve par146). *)
+      sha1_hex
+        ("directory:"
+        ^ (try Unix.realpath directory with _ -> directory))
 
 (* Project root for a location directory (location.get): the git
    checkout root when inside one, else the realpath of the
