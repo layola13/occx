@@ -2778,6 +2778,12 @@ let load_catalog ?on_refresh (paths : Global_paths.t) =
                          (* Raw pending/bundled copies are duplicates
                             once applied; do not keep them resident. *)
                          Catalog_fetch.release_transient fetch
+                     | Catalog_fetch.Failed error ->
+                         (* original: tapCause logError "Failed to
+                            fetch models.dev", then ignore *)
+                         Logging.error
+                           ("Failed to fetch models.dev: "
+                           ^ error.Catalog_fetch.message)
                      | _ -> ()
                    with _ -> ()));
                  (* catalog JSON parse churn leaves the major heap

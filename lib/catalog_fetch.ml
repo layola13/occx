@@ -749,6 +749,31 @@ let curl_once t ~url ~etag =
       ~split_head:true ()
   with
   | Error message -> Error { message; status = None }
+  | Ok collected when collected.timed_out ->
+      (* Effect.timeout("10 seconds") covers the body read in the
+         original: a deadline kill mid-body is a transport error
+         (retryTransient retries it), never a truncated 200. *)
+      Error
+        {
+          message =
+            Printf.sprintf "models.dev fetch timed out after %d seconds"
+              t.options.timeout_seconds;
+          status = None;
+        }
+  | Ok collected when collected.status <> Unix.WEXITED 0 ->
+      (* Neither engine exits nonzero for an HTTP error status
+         (curl runs without -f, sqrequest exits 1 only on
+         transport error), so a nonzero/signal exit means the
+         body may be truncated: transport error, retried. *)
+      let code = Http_engine.exit_code collected.status in
+      let err = String.trim collected.stderr in
+      Error
+        {
+          message =
+            (if err <> "" then err
+             else Printf.sprintf "curl exited with code %d" code);
+          status = None;
+        }
   | Ok collected ->
       let code = Http_engine.exit_code collected.status in
       let err = collected.stderr in

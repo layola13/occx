@@ -325,6 +325,65 @@ let () =
     (Catalog_fetch.kv_get opts_old old_key = None
     && Catalog_fetch.kv_get opts_old (old_key ^ ":meta") = None);
 
+  (* deadline kill mid-body is a transport error, retried, never a
+     truncated 200 (komodo 68934): fake curl prints a 200 head and
+     partial body, then stalls past the 1s deadline *)
+  let fake_curl script =
+    let count_path = Filename.temp_file "catalog-fetch-attempts" ".log" in
+    let path = Filename.temp_file "catalog-fetch-fake-curl" ".sh" in
+    let channel = open_out_bin path in
+    output_string channel
+      (Printf.sprintf "#!/bin/sh\necho attempt >> %s\n%s\n" count_path script);
+    close_out channel;
+    Unix.chmod path 0o700;
+    (path, count_path)
+  in
+  let attempt_count path =
+    read_log path |> String.split_on_char '\n'
+    |> List.filter (fun line -> line = "attempt")
+    |> List.length
+  in
+  let slow_curl, slow_count =
+    fake_curl
+      "printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 999999\\r\\n\\r\\n{\"anthropic\"'\nsleep 5"
+  in
+  let opts_slow =
+    {
+      (options ~port:1 ~cache_dir:(temp_dir ())) with
+      Catalog_fetch.curl_path = slow_curl;
+      timeout_seconds = 1;
+    }
+  in
+  (match Catalog_fetch.get ~now_ms:t0 (Catalog_fetch.create opts_slow) with
+   | Error e ->
+       check "slow body timeout error"
+         (let needle = "timed out" in
+          let rec find i =
+            i + String.length needle <= String.length e.message
+            && (String.sub e.message i (String.length needle) = needle
+               || find (i + 1))
+          in
+          find 0)
+   | Ok _ -> failwith "slow body: expected timeout error");
+  check "slow body retried" (attempt_count slow_count = 3);
+  (* nonzero transport exit with a parseable head is also an error,
+     retried (curl exit 18: partial file) *)
+  let partial_curl, partial_count =
+    fake_curl
+      "printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 999999\\r\\n\\r\\n{\"anthropic\"'\nexit 18"
+  in
+  let opts_partial =
+    {
+      (options ~port:1 ~cache_dir:(temp_dir ())) with
+      Catalog_fetch.curl_path = partial_curl;
+      timeout_seconds = 5;
+    }
+  in
+  (match Catalog_fetch.get ~now_ms:t0 (Catalog_fetch.create opts_partial) with
+   | Error _ -> ()
+   | Ok _ -> failwith "partial body: expected transport error");
+  check "partial body retried" (attempt_count partial_count = 3);
+
   (* base64 round-trip *)
   check "base64 round-trip"
     (Catalog_fetch.base64_decode (Catalog_fetch.base64_encode "hello?")
