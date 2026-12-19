@@ -6007,57 +6007,51 @@ let pv_import_message at item =
       | Some checks -> pv_first ([ id_check; time_check; metadata_check ] @ checks))
   | _ -> pv_expected "Session.Message.Info" at
 
+(* Router strict-decodes every path segment (decodeURIComponent):
+   an undecodable segment (%zz, %c3%28, a%2) never reaches a
+   handler and is a bare 404. Auth still runs first (par148;
+   provider/agent covered in par144). *)
+let bad_path_segment (request : Http_server.request) =
+  let path =
+    Option.value
+      (Http_server.header request "x-raw-path")
+      ~default:request.Http_server.path
+  in
+  String.split_on_char '/' path
+  |> List.exists (fun segment ->
+         segment <> ""
+         &&
+         let hex c =
+           match c with
+           | '0' .. '9' -> Char.code c - Char.code '0'
+           | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+           | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+           | _ -> -1
+         in
+         let buf = Buffer.create (String.length segment) in
+         let rec go i =
+           if i >= String.length segment then
+             String.is_valid_utf_8 (Buffer.contents buf)
+           else if segment.[i] = '%' then
+             if i + 2 >= String.length segment then false
+             else
+               let hi = hex segment.[i + 1] and lo = hex segment.[i + 2] in
+               if hi < 0 || lo < 0 then false
+               else begin
+                 Buffer.add_char buf (Char.chr ((hi * 16) + lo));
+                 go (i + 3)
+               end
+           else begin
+             Buffer.add_char buf segment.[i];
+             go (i + 1)
+           end
+         in
+         not (go 0))
+
 (* Payload decode table for the operations this module owns, in
    schema field order. [None] = operation has no payload schema
    checked here (or the payload decoded cleanly). *)
 let pv_validate operation (request : Http_server.request) =
-  (* Router strict-decodes providerID/agentID: an undecodable
-     segment (%zz, %c3%28, a%2) is a bare 404 (par144). *)
-  let bad_segment =
-    match operation with
-    | "provider.get" | "agent.get" ->
-        let path =
-          Option.value
-            (Http_server.header request "x-raw-path")
-            ~default:request.Http_server.path
-        in
-        String.split_on_char '/' path
-        |> List.exists (fun segment ->
-               segment <> ""
-               &&
-               let hex c =
-                 match c with
-                 | '0' .. '9' -> Char.code c - Char.code '0'
-                 | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
-                 | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
-                 | _ -> -1
-               in
-               let buf = Buffer.create (String.length segment) in
-               let rec go i =
-                 if i >= String.length segment then
-                   String.is_valid_utf_8 (Buffer.contents buf)
-                 else if segment.[i] = '%' then
-                   if i + 2 >= String.length segment then false
-                   else
-                     let hi = hex segment.[i + 1]
-                     and lo = hex segment.[i + 2] in
-                     if hi < 0 || lo < 0 then false
-                     else begin
-                       Buffer.add_char buf
-                         (Char.chr ((hi * 16) + lo));
-                       go (i + 3)
-                     end
-                 else begin
-                   Buffer.add_char buf segment.[i];
-                   go (i + 1)
-                 end
-               in
-               not (go 0))
-    | _ -> false
-  in
-  if bad_segment then
-    Some { Http_server.status = 404; headers = []; body = "" }
-  else
   let q name = Http_server.query_param request name in
   let q_error message = Some (kind_error "Query" message) in
   let q_dup name =
@@ -6403,6 +6397,9 @@ let pv_middleware_operation = function
 
 let handler ctx (request : Http_server.request) (route : Protocol.route)
     params =
+  if bad_path_segment request then
+    Some { Http_server.status = 404; headers = []; body = "" }
+  else
   match ctx.config_defect with
   | Some _ when route.operation <> "server.info" -> Some (defect_error ())
   | _ ->
