@@ -70,7 +70,10 @@ let publish_id producer ~metadata ~location:id_location ~id ~type_ ~data =
       let aggregate_id =
         match Json.find "sessionID" data with
         | Some (Json.String session_id) -> session_id
-        | _ -> producer.project_id
+        | _ -> (
+            match Json.find "projectID" data with
+            | Some (Json.String project_id) -> project_id
+            | _ -> producer.project_id)
       in
       let seq =
         match durable_event with
@@ -148,22 +151,23 @@ let publish_id producer ~metadata ~location:id_location ~id ~type_ ~data =
            "pty.";
          ]
   in
-  let with_location =
-    match id_location with Some value -> value | None -> with_location
-  in
   let location =
-    if not with_location then None
-    else
-      (* session.created stamps the session's own location. *)
-      let directory =
-        match Json.find "location" data with
-        | Some loc -> (
-            match Json.find "directory" loc with
-            | Some (Json.String directory) -> directory
-            | _ -> producer.directory)
-        | None -> producer.directory
-      in
-      Some (Json.Object [ ("directory", Json.String directory) ])
+    match id_location with
+    | Some directory ->
+        Some (Json.Object [ ("directory", Json.String directory) ])
+    | None ->
+        if not with_location then None
+        else
+          (* session.created stamps the session's own location. *)
+          let directory =
+            match Json.find "location" data with
+            | Some loc -> (
+                match Json.find "directory" loc with
+                | Some (Json.String directory) -> directory
+                | _ -> producer.directory)
+            | None -> producer.directory
+          in
+          Some (Json.Object [ ("directory", Json.String directory) ])
   in
   Server_sse.publish producer.bus
     (Server_sse.make_event ~id ~type_ ~data ?metadata ?durable ?location ());
@@ -268,7 +272,11 @@ let publish producer ~type_ ~data =
     ~id:(Server_sse.create_event_id ()) ~type_ ~data
 
 let publish_with producer ?metadata ?location ~type_ ~data () =
-  publish_id producer ~metadata ~location
+  publish_id producer ~metadata
+    ~location:
+      (match location with
+       | Some true -> Some producer.directory
+       | _ -> None)
     ~id:(Server_sse.create_event_id ()) ~type_ ~data
 
 (* JSON numbers: string_of_float 0. is "0.", invalid JSON. *)
@@ -324,6 +332,14 @@ let session_created producer ?slug ?metadata ?permissions (session : Session.t) 
     |> opt "metadata" metadata
     |> opt "permissions" permissions
   in
+  (* First session in a git project resolves the worktree
+     before session.created (dual-serve par138). *)
+  (match
+     Server_gap.take_resolved_event Server_gap.default_state
+       session.location.directory
+   with
+   | Some data -> publish producer ~type_:"worktree.resolved" ~data
+   | None -> ());
   publish producer ~type_:"session.created" ~data:(Json.Object fields)
 
 let session_agent_selected producer ~session_id ~agent ?previous () =
@@ -2167,11 +2183,13 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
   let publish_registry_events () =
     Server_gap.poll_registries Server_gap.default_state;
     List.iter
-      (fun (type_, data, id) ->
+      (fun (type_, data, id, location) ->
         match id with
         | Some id ->
-            publish_id producer ~metadata:None ~location:None ~id ~type_ ~data
-        | None -> publish producer ~type_ ~data)
+            publish_id producer ~metadata:None ~location ~id ~type_ ~data
+        | None ->
+            publish_id producer ~metadata:None ~location
+              ~id:(Server_sse.create_event_id ()) ~type_ ~data)
       (Server_gap.drain_events_with_id Server_gap.default_state)
   in
   (* One thread per accepted connection: a trickling client blocks

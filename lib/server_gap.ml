@@ -110,7 +110,10 @@ type state = {
   mutable handshakes : int;
   (* Real PTY / persistent-PTY / shell registries. Lifecycle events
      queue here for the serve loop to publish on the event bus. *)
-  mutable events : (string * Json.t * string option) list;
+  mutable events : (string * Json.t * string option * string option) list;
+  resolved_projects : (string, unit) Hashtbl.t;
+  activated_projects : (string, unit) Hashtbl.t;
+  activation_seen : (string, unit) Hashtbl.t;
   pty : (string, Pty.registry) Hashtbl.t;
   mutable persistent_pty : Pty.Persistent.registry option;
   shell : (string, Shell_registry.registry) Hashtbl.t;
@@ -264,19 +267,25 @@ and automation_watch_update =
     }
 
 let record_event state type_ data =
-  state.events <- state.events @ [ (type_, data, None) ]
+  state.events <- state.events @ [ (type_, data, None, None) ]
+
+(* Envelope location directory for location-context publishes
+   (project.updated on location activation carries the activated
+   directory, which may differ from the serve directory). *)
+let record_event_loc state ~location type_ data =
+  state.events <- state.events @ [ (type_, data, None, Some location) ]
 
 (* Bus publish with a caller-chosen event id (session.ts shell:
    the started event id is the shell message id with msg_ swapped
    to evt_, so the projector fold and clients agree on the
    message identity). *)
 let record_event_id state ~id type_ data =
-  state.events <- state.events @ [ (type_, data, Some id) ]
+  state.events <- state.events @ [ (type_, data, Some id, None) ]
 
 let drain_events state =
   let events = state.events in
   state.events <- [];
-  List.map (fun (type_, data, _) -> (type_, data)) events
+  List.map (fun (type_, data, _, _) -> (type_, data)) events
 
 let drain_events_with_id state =
   let events = state.events in
@@ -357,6 +366,9 @@ let make_state ?(password = None) ?(machines_enabled = false)
     registry = None;
     handshakes = 0;
     events = [];
+    resolved_projects = Hashtbl.create 8;
+    activated_projects = Hashtbl.create 8;
+    activation_seen = Hashtbl.create 8;
     pty = Hashtbl.create 4;
     persistent_pty = None;
     shell = Hashtbl.create 4;
@@ -2974,11 +2986,68 @@ let socket_connect state ~password request route params fd =
 
 let location_directory state request = requested_directory state request
 
-let record_location state directory =
+let activation_project_id state directory =
+  if directory = normalize_directory state.directory
+     && state.project_id <> ""
+  then state.project_id
+  else Project_id.resolve directory
+
+(* worktree.resolved (dual-serve par138): published once per git
+   project, ever (durable v1, aggregate = projectID, seq 0),
+   when the project is first resolved -- location activation or
+   first session creation. directory is the checkout root,
+   previous the directory-hash id the project had before git
+   resolution. Plain (non-git) directories never resolve.
+   Returns the event data when this call is the first. *)
+let take_resolved_event state directory =
+  match Project_id.git_dir_of directory with
+  | None -> None
+  | Some (root, _) ->
+      let project_id = activation_project_id state directory in
+      if Hashtbl.mem state.resolved_projects project_id then None
+      else begin
+        Hashtbl.replace state.resolved_projects project_id ();
+        let already =
+          match state.db with
+          | None -> false
+          | Some db -> (
+              match
+                Sqlite_store.query db [ "id" ]
+                  (Printf.sprintf
+                     "FROM event WHERE aggregate_id = %s AND type = \
+                      'worktree.resolved' LIMIT 1"
+                     (Sqlite_store.sql_text project_id))
+              with
+              | Ok (_ :: _) -> true
+              | _ -> false)
+        in
+        if already then None
+        else
+          Some
+            (Json.Object
+               [
+                 ("projectID", Json.String project_id);
+                 ("directory", Json.String root);
+                 ( "previous",
+                   Json.String
+                     (Project_id.sha1_hex ("directory:" ^ root)) );
+               ])
+      end
+
+(* project.updated on first location activation in this process
+   (dual-serve par138), installed below once the project row
+   projection exists. *)
+let activation_project_hook : (state -> string -> unit) ref =
+  ref (fun _ _ -> ())
+
+let record_location ?(events = true) state directory =
   let directory = normalize_directory directory in
   let now = Unix.gettimeofday () *. 1000. in
-  if List.exists (fun (dir, _, _) -> dir = directory) state.opened_locations
-  then
+  let first =
+    not
+      (List.exists (fun (dir, _, _) -> dir = directory) state.opened_locations)
+  in
+  if not first then
     state.opened_locations <-
       List.map
         (fun (dir, created, active) ->
@@ -2992,18 +3061,25 @@ let record_location state directory =
      created by wiring/session paths. *)
   (match state.db with
    | Some db ->
-       let project_id =
-         if directory = normalize_directory state.directory
-            && state.project_id <> ""
-         then state.project_id
-         else Project_id.resolve directory
-       in
+       let project_id = activation_project_id state directory in
        ignore
          (Sqlite_store.exec db
             (Printf.sprintf
                "UPDATE project SET time_active = %d WHERE id = %s;"
                (int_of_float now) (Sqlite_store.sql_text project_id)))
-   | None -> ())
+   | None -> ());
+  (* Activation events are gated per project inside the helpers,
+     not per directory: subdir activation covers the root, and a
+     directory first named by a non-location request still
+     activates on its first location-scoped request. *)
+  ignore first;
+  if events && not (Hashtbl.mem state.activation_seen directory) then begin
+    Hashtbl.replace state.activation_seen directory ();
+    (match take_resolved_event state directory with
+     | Some data -> record_event state "worktree.resolved" data
+     | None -> ());
+    !activation_project_hook state directory
+  end
 
 (* debug.location lists activated locations only; the serve
    directory appears once a location-scoped request resolves it
@@ -5418,11 +5494,21 @@ let asset_follow_pending state session_id =
    durable definition): aggregate is the session. Followed
    sessions index the event as it lands (asset.ts subscribe). *)
 let record_durable_event state ~type_ ~data =
-  match (state.db, Json.find "sessionID" data) with
-  | Some db, Some (Json.String session_id)
+  (* Aggregate is the session, except worktree.resolved whose
+     aggregate is the project (schema/worktree.ts). *)
+  let aggregate =
+    match Json.find "sessionID" data with
+    | Some (Json.String session_id) -> Some session_id
+    | _ -> (
+        match Json.find "projectID" data with
+        | Some (Json.String project_id) -> Some project_id
+        | _ -> None)
+  in
+  match (state.db, aggregate) with
+  | Some db, Some aggregate_id
     when Protocol.is_durable_event_type type_ -> (
       match
-        Sqlite_store.event_append db ~aggregate_id:session_id ~type_ ~data
+        Sqlite_store.event_append db ~aggregate_id ~type_ ~data
       with
       | Ok event ->
           asset_follow_event state ~type_ ~data ~seq:event.seq;
@@ -11331,6 +11417,62 @@ let project_row state project_id =
           | _ -> None)
       | _ -> None)
 
+(* First location activation in this process publishes
+   project.updated with the activated directory as envelope
+   location (dual-serve par138); the project row is created on
+   activation like the original. *)
+let () =
+  activation_project_hook :=
+    fun state directory ->
+      let root = Project_id.root directory in
+      let project_id = activation_project_id state directory in
+      if Hashtbl.mem state.activated_projects project_id then ()
+      else begin
+      Hashtbl.replace state.activated_projects project_id ();
+      let is_git = Project_id.git_dir_of directory <> None in
+      (match state.db with
+       | Some db ->
+           ignore
+             (Sqlite_store.upsert_project db ~id:project_id ~worktree:root
+                ?vcs:(if is_git then Some "git" else None)
+                ());
+           ignore
+             (Sqlite_store.exec db
+                (Printf.sprintf
+                   "UPDATE project SET time_active = %d WHERE id = %s;"
+                   (now_ms ()) (Sqlite_store.sql_text project_id)))
+       | None -> ());
+      let info =
+        match state.db with
+        | Some db -> (
+            match
+              Sqlite_store.query db project_columns
+                (Printf.sprintf "FROM project WHERE id = %s"
+                   (Sqlite_store.sql_text project_id))
+            with
+            | Ok (row :: _) -> project_info_of_row row
+            | _ -> None)
+        | None -> None
+      in
+      let info =
+        match info with
+        | Some info -> info
+        | None ->
+            let now = Json.Number (string_of_int (now_ms ())) in
+            Json.Object
+              ([ ("id", Json.String project_id);
+                 ("canonical", Json.String root) ]
+              @ (if is_git then [ ("vcs", Json.String "git") ] else [])
+              @ [
+                  ( "time",
+                    Json.Object
+                      [ ("created", now); ("updated", now); ("active", now) ] );
+                  ("sandboxes", Json.Array []);
+                ])
+      in
+      record_event_loc state ~location:directory "project.updated" info
+      end
+
 let project_list_rows state archived =
   match state.db with
   | None -> None
@@ -12533,7 +12675,17 @@ let handler state (request : Http_server.request)
    with
    | Some directory
      when (try Sys.is_directory directory with Sys_error _ -> false) ->
-       record_location state directory
+       record_location
+         ~events:
+           (List.mem route.Protocol.group
+              [ "server.agent"; "server.command"; "server.config";
+                "server.flag"; "server.form"; "server.fs";
+                "server.integration"; "server.location"; "server.mcp";
+                "server.model"; "server.permission"; "server.plugin";
+                "server.provider"; "server.pty"; "server.reference";
+                "server.shell"; "server.skill"; "server.vcs";
+                "server.websearch" ])
+         state directory
    | _ -> ());
   let operation = route.operation in
   let loc value = location_data_for state request value in

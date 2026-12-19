@@ -6333,7 +6333,21 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
    with
    | Some directory
      when (try Sys.is_directory directory with Sys_error _ -> false) ->
-       Server_gap.record_location Server_gap.default_state directory
+       (* Activation events only for location-scoped groups; a
+          session create naming another directory still creates
+          in the serve directory with no project.updated
+          (dual-serve par138). *)
+       Server_gap.record_location
+         ~events:
+           (List.mem route.Protocol.group
+              [ "server.agent"; "server.command"; "server.config";
+                "server.flag"; "server.form"; "server.fs";
+                "server.integration"; "server.location"; "server.mcp";
+                "server.model"; "server.permission"; "server.plugin";
+                "server.provider"; "server.pty"; "server.reference";
+                "server.shell"; "server.skill"; "server.vcs";
+                "server.websearch" ])
+         Server_gap.default_state directory
    | Some _ -> ()
    | None ->
        (* Location-scoped groups activate the serve directory;
