@@ -3199,6 +3199,29 @@ let discovery_poll state =
 (* Copilot discovery snapshot for Auto routing (github-copilot.ts
    discovered.current): root/token/remotes/tiers from the last
    successful /models + /meta pass. *)
+(* Claude Agent login status (claude/status.ts), refreshed by
+   the catalog discovery pass; integration.ts maps it to the
+   connection needs_auth problem. *)
+let claude_agent_status : Claude_agent.status ref =
+  ref Claude_agent.Checking
+
+let claude_agent_connection_status id connections =
+  if id <> Claude_agent.provider_id then connections
+  else
+    match Claude_agent.status_problem !claude_agent_status with
+    | None -> connections
+    | Some (message, url) ->
+        List.map
+          (function
+            | Auth_models.Credential_connection connection ->
+                Auth_models.Credential_connection
+                  {
+                    connection with
+                    status = Some { Auth_models.message; url };
+                  }
+            | other -> other)
+          connections
+
 let copilot_discovered :
     (string * string * Subscription_models.Copilot.remote list
      * string list option)
@@ -4400,6 +4423,52 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
      snapshots. google-ai-plan is a pure catalog transform and
      well-known documents have their own reload/poll, so both
      stay inline in [discover_models]. *)
+  (* Claude Agent catalog (provider.ts + claude/status.ts): the
+     saved model list injects at once; when connected, a probe
+     (never sends a message) refreshes models and login status.
+     Remote environments skip the plugin in the original; this
+     process is always local. *)
+  let discover_claude catalog =
+    let storage =
+      Claude_agent.file_storage
+        (Filename.concat paths.state "plugin-storage.json")
+    in
+    let saved = Claude_agent.catalog_load storage in
+    let catalog = Claude_agent.inject_catalog catalog saved in
+    let connected =
+      Credential.list credentials Claude_agent.provider_id <> []
+    in
+    if not connected then (catalog, [])
+    else
+      let snapshot =
+        List.find_opt
+          (fun (snap : Models_catalog.snapshot) ->
+            snap.provider.id = Claude_agent.provider_id)
+          catalog
+      in
+      let connection =
+        match snapshot with
+        | Some snapshot ->
+            Claude_agent_proc.connection_env Sys.getenv_opt
+              ~settings:snapshot.provider.settings
+              ~headers:snapshot.provider.headers
+              ~body:snapshot.provider.body
+        | None -> []
+      in
+      let status =
+        Claude_agent.refresh_status ~getenv:Sys.getenv_opt
+          ~directory:start ~connection
+      in
+      claude_agent_status := status;
+      (match status with
+       | Claude_agent.Ready { probe; _ } ->
+           let models =
+             Claude_agent.catalog_from_probe probe.models saved
+           in
+           Claude_agent.catalog_save storage models;
+           (Claude_agent.inject_catalog catalog models, [])
+       | _ -> (catalog, []))
+  in
   let discover_pass base =
     let catalog, failed = discover_local base in
     let catalog, failed' = discover_gateway catalog in
@@ -4407,6 +4476,7 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
     let catalog, failed''' = discover_digitalocean catalog in
     let catalog, failed'''' = discover_litellm catalog in
     let catalog, failed''''' = discover_gitlab catalog in
+    let catalog, _failed_claude = discover_claude catalog in
     let catalog = discover_console catalog in
     let notify_key =
       match !console_entry with
@@ -4557,7 +4627,12 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
     let started = Unix.gettimeofday () in
     let overlaid = discover_models overlaid in
     Tui_wiring.timing_log "catalog.discovery" started;
-    overlaid
+    (* Claude Agent provider + saved models are present before
+       the first discovery poll lands (provider.ts register). *)
+    Claude_agent.inject_catalog overlaid
+      (Claude_agent.catalog_load
+         (Claude_agent.file_storage
+            (Filename.concat paths.state "plugin-storage.json")))
   in
   (* --mem 32 and below: only usable providers are decoded *)
   if Gc_policy.minimal_ui () then begin
@@ -5301,7 +5376,12 @@ let runner_config ?session ?tools ?kind ?output_cap ?verbatim_system
                  (Store_wiring.db wired) session.id values)
        | _ -> None)
     ?request_kind:kind ?output_cap ?verbatim_system ?native_safety
-    ~config_entries:ctx.config_entries ()
+    ~config_entries:ctx.config_entries
+    ~directory:
+      (match session with
+       | Some session -> session_directory session
+       | None -> Sys.getcwd ())
+    ()
 
 let agent_info ctx agent_id =
   match Agent.resolve ctx.agents (Some agent_id) with
@@ -12157,9 +12237,16 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
         ~session
         ~agent_id ~model ~emit
   | Error error ->
+      Claude_agent.idle session.Session.id;
       stash_turn_error session.Session.id error.Session_runner.error;
       Error error.Session_runner.error.message
   | Ok _ ->
+      (* Claude Agent: execution ended, arm the idle retire timer
+         for a parked process; a finished subagent retires now
+         (index.ts experimental.idle; background check omitted). *)
+      Claude_agent.idle session.Session.id;
+      if session.Session.parentID <> None then
+        Claude_agent.retire session.Session.id;
       (* Step boundary: consume a compaction control admitted
          during the step before going idle. *)
       Option.iter
@@ -18649,6 +18736,9 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
               (match result with
                | Ok () ->
                    Goal_wire.notify_deleted session_id;
+                   Claude_agent.remove ~getenv:Sys.getenv_opt
+                     ~storage:(Claude_agent.default_storage ())
+                     session_id;
                    Tui_wiring.save_pinned
                      (List.filter
                         (fun pinned -> pinned <> session_id)
@@ -19042,13 +19132,14 @@ let auth_fail message =
   1
 
 let auth_connections ctx id =
-  Auth_models.connections ~store:ctx.credentials ~integration_id:id
+  claude_agent_connection_status id
+    (Auth_models.connections ~store:ctx.credentials ~integration_id:id
     ~env_names:(provider_env_names ctx id) ~getenv:Sys.getenv_opt
     ~shared:
       (Identity_wire.shared_groups
              ~entries:(Cli_wire.entries_configs ctx.config_entries)
          ~provider_id:id)
-    ()
+    ())
 
 (* integration.list equivalent: built-in console/plan/plugin
    integrations, then catalog/configured/credential-only providers
@@ -19097,11 +19188,12 @@ let auth_integrations_of ~activated ~config ~entries ~catalog ~credentials :
           | None -> [])
   in
   let connections id =
-    Auth_models.connections ~store:credentials ~integration_id:id
+    claude_agent_connection_status id
+      (Auth_models.connections ~store:credentials ~integration_id:id
       ~env_names:(env_names id) ~getenv:Sys.getenv_opt
       ~shared:(Identity_wire.shared_groups
         ~entries:(Cli_wire.entries_configs entries) ~provider_id:id)
-      ()
+      ())
   in
   let catalog_name id =
     List.find_map

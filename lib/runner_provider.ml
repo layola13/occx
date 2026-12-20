@@ -29,6 +29,7 @@
    the wrong wire protocol. *)
 
 type route =
+  | Claude_agent
   | Openai_chat
   | Anthropic_messages
   | Mistral_chat
@@ -37,6 +38,7 @@ type route =
   | Alibaba_messages
 
 let route_to_string = function
+  | Claude_agent -> Claude_agent.package
   | Openai_chat -> Provider_openai.adapter
   | Anthropic_messages -> Provider_anthropic.adapter
   | Mistral_chat -> Provider_mistral.adapter
@@ -46,6 +48,7 @@ let route_to_string = function
 
 (* model-request.ts unsupportedParts api name per route. *)
 let route_api_name = function
+  | Claude_agent -> "messages"
   | Openai_chat | Mistral_chat | Cohere_chat | Alibaba_chat ->
       "chat-completions"
   | Anthropic_messages | Alibaba_messages -> "messages"
@@ -150,6 +153,11 @@ type config = {
      interactions routes only. *)
   verbatim_system : bool;
   native_safety : (string * string) list option;
+  (* Claude Agent: the session directory the local `claude`
+     process runs in, and its plugin storage (catalog models +
+     session records). *)
+  directory : string;
+  claude_storage : Claude_agent.storage option;
 }
 
 (* ---------- tool definitions ---------- *)
@@ -2198,7 +2206,7 @@ let create ~catalog ~credentials ?(getenv = Provider_env.getenv)
     ?(catalog_mode = Codemode.plain_mode) ?(catalog_image = true)
     ?(catalog_video = true) ?catalog_artifact_description ?catalog_state ?on_catalog_state
     ?catalog_state_on_change ?(request_kind = "primary") ?output_cap
-    ?(verbatim_system = false) ?native_safety () =
+    ?(verbatim_system = false) ?native_safety ?directory ?claude_storage () =
   {
     catalog;
     credentials;
@@ -2256,6 +2264,8 @@ let create ~catalog ~credentials ?(getenv = Provider_env.getenv)
     request_kind;
     verbatim_system;
     native_safety;
+    directory = Option.value directory ~default:(Sys.getcwd ());
+    claude_storage;
   }
 
 (* ---------- errors ---------- *)
@@ -2910,6 +2920,10 @@ let route_of_package package =
     ]
   in
   if
+    package = Claude_agent.package
+    || package = "aisdk:" ^ Claude_agent.package
+  then Some Claude_agent
+  else if
     package = "@opencode/ai/providers/mistral"
     || package = "aisdk:@ai-sdk/mistral" || package = "@ai-sdk/mistral"
   then Some Mistral_chat
@@ -3006,6 +3020,7 @@ let join_url ?provider_id route base_url =
     if ends_with path base then base else base ^ path
   in
   match route with
+  | Claude_agent -> base
   | Openai_chat | Alibaba_chat -> append Provider_openai.path
   | Mistral_chat -> append Provider_mistral.path
   | Cohere_chat -> append Provider_cohere.path
@@ -3024,6 +3039,7 @@ let join_url ?provider_id route base_url =
 
 let default_base_url route package provider_id =
   match route with
+  | Claude_agent -> Some ""
   | Anthropic_messages -> Some Provider_anthropic.default_base_url
   | Mistral_chat -> Some Provider_mistral.default_base_url
   | Cohere_chat -> Some Provider_cohere.default_base_url
@@ -3249,6 +3265,20 @@ let identity_apply config snapshot headers =
                    ~message:(Identity.error_message error) ())))
 
 let resolve_auth config snapshot model route settings =
+  (* Claude Agent auth is the local `claude auth login`
+     subscription state (external claude-login); settings
+     apiKey/authToken/baseURL/headers/body become child env in
+     Claude_agent_proc.connection_env, never HTTP auth. Login is
+     checked when the process opens. *)
+  if route = Claude_agent then
+    Ok
+      ( Provider_transport.No_auth,
+        Keyless,
+        Option.map
+          (fun (entry : Credential.entry) -> entry.id)
+          (Credential.active_entry config.credentials
+             (integration_id snapshot)) )
+  else
   let provider = snapshot.Models_catalog.provider in
   let credential =
     Credential.active_entry config.credentials (integration_id snapshot)
@@ -3494,6 +3524,7 @@ let resolve config (request : Session_runner.request) =
                   in
                   let base_url =
                     match route with
+                    | Claude_agent -> Ok ""
                     | Alibaba_chat | Alibaba_messages -> (
                         (* providers/alibaba.ts placement: an explicit
                            baseURL replaces every API base; otherwise
@@ -5178,6 +5209,7 @@ let native_keys_of_route = function
       ]
   | Alibaba_messages ->
       [ "effort"; "thinking"; "region"; "workspaceID" ]
+  | Claude_agent -> []
   | Anthropic_messages ->
       [
         "thinking"; "contextManagement"; "context_management"; "metadata";
@@ -5194,6 +5226,14 @@ let body_or_fail = function
 let prepare_inner config (request : Session_runner.request) =
   match resolve config request with
   | Error _ as error -> error
+  | Ok resolved when resolved.route = Claude_agent ->
+      (* No HTTP request exists for Claude Agent; the transport
+         request is a placeholder and [stream] dispatches to the
+         local process instead. *)
+      Ok
+        ( resolved,
+          Provider_transport.make_request ~url:"" ~body:""
+            ~timeouts:resolved.timeouts ~curl_path:config.curl_path () )
   | Ok resolved ->
       let request = optimize_system config request resolved.model in
       (* model-request.ts prepare: unsupportedParts, then
@@ -5622,6 +5662,9 @@ let prepare_inner config (request : Session_runner.request) =
               }
             in
             body_or_fail (Provider_alibaba.chat_body provider_request)
+        | Claude_agent ->
+            (* Unreachable: prepare bypasses HTTP for Claude Agent. *)
+            Message.Object []
         | Alibaba_messages ->
             let provider_request =
               {
@@ -5653,7 +5696,7 @@ let prepare_inner config (request : Session_runner.request) =
                     Provider3_wire.Hosted_anthropic
                 | Mistral_chat -> Provider3_wire.Hosted_mistral
                 | Cohere_chat -> Provider3_wire.Hosted_cohere
-                | Openai_chat | Alibaba_chat -> Provider3_wire.Hosted_chat)
+                | Openai_chat | Alibaba_chat | Claude_agent -> Provider3_wire.Hosted_chat)
              ~model_id:resolved.model.model_id
              ?sanitizer:(Provider3_wire.sanitizer_of_settings settings)
              (Provider3_wire.hosted_declarations settings overlay))
@@ -5695,7 +5738,8 @@ let prepare_inner config (request : Session_runner.request) =
                               resolved.headers)
                          body );
                    ]
-             | Openai_chat | Mistral_chat | Cohere_chat | Alibaba_chat ->
+             | Openai_chat | Mistral_chat | Cohere_chat | Alibaba_chat
+                | Claude_agent ->
                  None);
             Some resolved.headers;
             Some (session_headers config request);
@@ -5732,6 +5776,116 @@ let prepare config request =
     Error
       (make_provider_error ~type_:"provider.invalid-request" ~message ())
 
+(* Claude Agent dispatch: no HTTP prepare/transport. The request
+   kind header (x-opencode-claude-agent-kind) and session header
+   (x-opencode-session-id) of the original become fields here:
+   primary runs on the session's parked process with tools and
+   the claude_code preset system; compaction/generate are
+   throwaway branches with tools and the same preset (forkSession
+   is cut, they replay a checkpoint); title and other utility
+   kinds run tool-less with opencode's own system prompt.
+   Streaming only, as the original's doGenerate throws. *)
+let stream_claude_agent ?on_event config (request : Session_runner.request)
+    resolved =
+  let events = ref [] in
+  let emit event =
+    events := event :: !events;
+    config.on_event event;
+    Option.iter (fun callback -> callback event) on_event
+  in
+  let kind = config.request_kind in
+  let primary = kind = "primary" in
+  let branch = kind = "generate" || kind = "compaction" in
+  let tools =
+    if (primary || branch) && resolved.model.capabilities.tools then
+      List.map
+        (fun (tool : Provider_openai.tool) ->
+          {
+            Claude_agent_proc.name = tool.name;
+            description = tool.description;
+            input_schema = json_of_message_json tool.input_schema;
+          })
+        config.tools
+    else []
+  in
+  let system =
+    if primary || branch then
+      Claude_agent.primary_system ~role:request.agent.Agent.system
+        ~instructions:
+          (Claude_agent.instructions_of_system_parts request.system)
+    else Claude_agent.utility_system request.system
+  in
+  let effort =
+    match resolved.variant with
+    | Some variant when List.mem variant.id Claude_agent.efforts ->
+        Some variant.id
+    | _ -> json_string_field "effort" resolved.settings
+  in
+  let max_output_tokens =
+    match
+      first_some
+        [
+          json_int_field "maxTokens" resolved.settings;
+          json_int_field "maxOutputTokens" resolved.settings;
+        ]
+    with
+    | Some tokens when tokens > 0 -> Some tokens
+    | _ -> None
+  in
+  let connection =
+    Claude_agent_proc.connection_env config.getenv
+      ~settings:resolved.settings ~headers:(Some resolved.headers)
+      ~body:resolved.body_overlay
+  in
+  let storage =
+    match config.claude_storage with
+    | Some storage -> storage
+    | None -> Claude_agent.default_storage ()
+  in
+  try
+    Claude_agent.run
+      {
+        Claude_agent.session_id =
+          (if primary then Some request.session_id else None);
+        model = resolved.model.model_id;
+        effort = Claude_agent.parse_effort effort;
+        max_output_tokens;
+        connection;
+        system;
+        prompt =
+          Claude_agent.prompt_of_history
+            ?paths:(config.attachment_paths request.history)
+            request.history;
+        tools;
+        emit;
+        directory = config.directory;
+        getenv = config.getenv;
+        storage;
+      };
+    Ok (List.rev !events)
+  with
+  | Claude_agent.Failure failure ->
+      let type_ =
+        if failure.limited then "provider.quota"
+        else if
+          Provider_openai.contains_ci failure.message "not logged in"
+          || Provider_openai.contains_ci failure.message
+               "Install Claude Code"
+        then "provider.auth"
+        else
+          match failure.status with
+          | Some status when status >= 500 -> "provider.internal"
+          | Some 429 -> "provider.rate-limit"
+          | _ -> "provider.unknown"
+      in
+      Error
+        (make_provider_error ~retryable:false ~type_
+           ~message:failure.message ?status:failure.status
+           ?retry_after_ms:failure.retry_after_ms ?body:failure.body ())
+  | Failure message ->
+      Error
+        (make_provider_error ~type_:"provider.invalid-request" ~message ())
+
 let stream ?on_event ?(include_raw = false) ?prepared config request =
   (* runner/{llm,step}.ts recoverMedia: a MediaLimit /
      PayloadTooLarge failure before any output records the learned
@@ -5745,6 +5899,9 @@ let stream ?on_event ?(include_raw = false) ?prepared config request =
       | _ -> prepare config request
     with
     | Error _ as error -> error
+    | Ok (resolved, _)
+      when resolved.route = Claude_agent ->
+        stream_claude_agent ?on_event config request resolved
     | Ok (resolved, transport_request) ->
         let events = ref [] in
         let emit event =
@@ -5811,6 +5968,12 @@ let stream ?on_event ?(include_raw = false) ?prepared config request =
           | Alibaba_messages ->
               Provider_transport.stream_anthropic ~metadata_key:"alibaba"
                 ~include_raw transport_request ~on_event:emit
+          | Claude_agent ->
+              (* Unreachable: dispatched above. *)
+              Error
+                (Provider_transport.make_error ~problem:"unknown"
+                   ~message:"Claude Agent models only support streaming"
+                   ())
         in
         (match result with
          | Ok _ -> Ok (List.rev !events)
