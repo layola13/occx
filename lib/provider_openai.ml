@@ -122,6 +122,11 @@ type request = {
   reasoning_format : string option;
   include_reasoning : bool option;
   user : string option;
+  (* capabilities.systemUpdates (2.6.6 openai-chat.ts
+     nativeMidTurnSystem): mid-conversation System_update lowers
+     as a standalone role:"system" message, deferred across
+     pending tool calls, instead of the wrapped user turn. *)
+  system_updates : bool;
 }
 
 let default_request ~provider ~model messages =
@@ -157,6 +162,7 @@ let default_request ~provider ~model messages =
     reasoning_format = None;
     include_reasoning = None;
     user = None;
+    system_updates = false;
   }
 
 (* --- JSON helpers over Message.json --- *)
@@ -637,13 +643,28 @@ let lower_message_cached ?(custom = []) ?(groq = false) marker = function
        | _ -> base)
 
 (* lowerMessages: a tool result with media emits the tool message
-   then a user message carrying the media parts. *)
+   then a user message carrying the media parts. 2.6.6: hoisted
+   image/video/audio attachments carry a preceding text part with
+   the file name (parallel tool results stay distinguishable);
+   PDF file parts carry file.filename directly, no label. *)
 let lower_messages_cached ?(custom = []) ?(groq = false) marker = function
   | Tool_result_content { content; _ } as message ->
       let media =
         List.filter
           (function Ai_core.Content_part.Media _ -> true | _ -> false)
           content
+      in
+      let labelled =
+        List.concat_map
+          (function
+            | Ai_core.Content_part.Media { asset; filename = Some name; _ }
+              as part
+              when name <> ""
+                   && Mime.essence asset.Ai_core.Media.media_type
+                      <> "application/pdf" ->
+                [ Ai_core.Content_part.Text name; part ]
+            | part -> [ part ])
+          media
       in
       lower_message_cached ~custom ~groq marker message
       :: (if media = [] then []
@@ -652,7 +673,7 @@ let lower_messages_cached ?(custom = []) ?(groq = false) marker = function
               obj
                 [
                   ("role", str "user");
-                  ("content", lower_user_content None media);
+                  ("content", lower_user_content None labelled);
                 ];
             ])
   | message -> [ lower_message_cached ~custom ~groq marker message ]
@@ -741,9 +762,14 @@ let split_system messages =
 
 let abstract_part kind : Cache.part = { kind; cache = None }
 
-let abstract_message = function
+let abstract_message ?(system_updates = false) = function
   | System _ -> { Cache.role = "system"; content = [ abstract_part "text" ]; marker = false }
-  | System_update _ -> { Cache.role = "user"; content = [ abstract_part "text" ]; marker = false }
+  | System_update _ ->
+      {
+        Cache.role = (if system_updates then "system" else "user");
+        content = [ abstract_part "text" ];
+        marker = false;
+      }
   | User _ -> { Cache.role = "user"; content = [ abstract_part "text" ]; marker = false }
   | User_content parts ->
       {
@@ -809,7 +835,10 @@ let cache_placement request : Cache.manual =
                (fun (tool : tool) -> Cache.Tool { name = tool.name; cache = None })
                request.tools;
            system = List.map (fun _ -> abstract_part "text") system;
-           messages = List.map abstract_message rest;
+           messages =
+             List.map
+               (abstract_message ~system_updates:request.system_updates)
+               rest;
            cache = request.cache;
            explicit = explicit_of_request request;
          }
@@ -880,6 +909,121 @@ let cache_markers request =
     in
     (message_markers, tool_markers)
 
+(* openai-chat.ts lowerMessages assembly over lowered items:
+   - a reasoning-only / whitespace-only assistant message is
+     omitted (2.6.6);
+   - native system updates (capabilities.systemUpdates) stand as
+     role:"system" and defer across pending tool calls until the
+     last tool result lands (or the next non-tool message);
+   - otherwise a system update merges into the previous user turn
+     (string concat or array append), else stands as its own. *)
+let blank_assistant = function
+  | Assistant { text; tool_calls = []; _ } -> String.trim text = ""
+  | Assistant_content parts ->
+      List.for_all
+        (function
+          | Ai_core.Content_part.Text text -> String.trim text = ""
+          | Ai_core.Content_part.Media _ -> false)
+        parts
+  | _ -> false
+
+let assemble_messages request lowered =
+  let acc = ref [] in
+  let pending_calls = ref [] in
+  let deferred = ref [] in
+  let emit items = acc := List.rev_append items !acc in
+  let flush_deferred () =
+    emit !deferred;
+    deferred := []
+  in
+  let merge_update items =
+    match (items, !acc) with
+    | [ item ], previous :: rest
+      when string_field "role" previous = Some "user" -> (
+        let update_text =
+          match field "content" item with
+          | Some (Message.String text) -> Some text
+          | Some (Message.Array [ part ]) -> string_field "text" part
+          | _ -> None
+        in
+        match (update_text, field "content" previous) with
+        | Some text, Some (Message.String content) ->
+            let has_marker =
+              match field "content" item with
+              | Some (Message.Array _) -> true
+              | _ -> false
+            in
+            let merged =
+              if has_marker then
+                obj
+                  [
+                    ("role", str "user");
+                    ( "content",
+                      Message.Array
+                        [
+                          obj
+                            [
+                              ("type", str "text"); ("text", str content);
+                            ];
+                          (match field "content" item with
+                           | Some (Message.Array [ part ]) -> part
+                           | _ ->
+                               obj
+                                 [
+                                   ("type", str "text");
+                                   ("text", str text);
+                                 ]);
+                        ] );
+                  ]
+              else
+                obj
+                  [
+                    ("role", str "user");
+                    ("content", str (content ^ "\n" ^ text));
+                  ]
+            in
+            acc := merged :: rest
+        | Some text, Some (Message.Array parts) ->
+            let part =
+              match field "content" item with
+              | Some (Message.Array [ part ]) -> part
+              | _ -> obj [ ("type", str "text"); ("text", str text) ]
+            in
+            acc :=
+              obj
+                [
+                  ("role", str "user");
+                  ("content", Message.Array (parts @ [ part ]));
+                ]
+              :: rest
+        | _ -> emit items)
+    | _ -> emit items
+  in
+  List.iter
+    (fun (message, items) ->
+      match message with
+      | System_update _ when request.system_updates ->
+          if !pending_calls <> [] then deferred := !deferred @ items
+          else emit items
+      | Tool_result { id; _ } | Tool_result_content { id; _ } ->
+          emit items;
+          pending_calls := List.filter (fun call -> call <> id) !pending_calls;
+          if !pending_calls = [] then flush_deferred ()
+      | System _ -> emit items
+      | System_update _ -> merge_update items
+      | Assistant { tool_calls; _ } ->
+          pending_calls := [];
+          flush_deferred ();
+          emit items;
+          pending_calls := List.map (fun call -> call.id) tool_calls
+      | _ ->
+          pending_calls := [];
+          flush_deferred ();
+          emit items)
+    lowered;
+  flush_deferred ();
+  List.rev !acc
+
 let body request =
   let custom = custom_tools request.tools request.freeform_formats in
   let message_markers, tool_markers = cache_markers request in
@@ -891,85 +1035,27 @@ let body request =
           (let lowered =
              List.mapi
                (fun index message ->
+                 let marker =
+                   Option.join (List.assoc_opt index message_markers)
+                 in
                  ( message,
-                   lower_messages_cached ~custom ~groq:request.groq
-                     (Option.join (List.assoc_opt index message_markers))
-                     message ))
-               request.messages
-           in
-           (* openai-chat.ts lowerMessages: a system update merges
-              into the previous user turn (string concat or array
-              append); otherwise it stands as its own user turn. *)
-           List.fold_left
-             (fun acc (message, items) ->
-               match (message, items, List.rev acc) with
-               | System_update _, [ item ], previous :: rest
-                 when string_field "role" previous = Some "user" -> (
-                   let update_text =
-                     match field "content" item with
-                     | Some (Message.String text) -> Some text
-                     | Some (Message.Array [ part ]) ->
-                         string_field "text" part
-                     | _ -> None
-                   in
-                   match (update_text, field "content" previous) with
-                   | Some text, Some (Message.String content) ->
-                       let has_marker =
-                         match field "content" item with
-                         | Some (Message.Array _) -> true
-                         | _ -> false
-                       in
-                       let merged =
-                         if has_marker then
+                   if blank_assistant message then []
+                   else
+                     match message with
+                     | System_update text when request.system_updates ->
+                         [
                            obj
                              [
-                               ("role", str "user");
-                               ( "content",
-                                 Message.Array
-                                   [
-                                     obj
-                                       [
-                                         ("type", str "text");
-                                         ("text", str content);
-                                       ];
-                                     (match field "content" item with
-                                      | Some (Message.Array [ part ]) ->
-                                          part
-                                      | _ ->
-                                          obj
-                                            [
-                                              ("type", str "text");
-                                              ("text", str text);
-                                            ]);
-                                   ] );
-                             ]
-                         else
-                           obj
-                             [
-                               ("role", str "user");
-                               ("content", str (content ^ "\n" ^ text));
-                             ]
-                       in
-                       List.rev rest @ [ merged ]
-                   | Some text, Some (Message.Array parts) ->
-                       let part =
-                         match field "content" item with
-                         | Some (Message.Array [ part ]) -> part
-                         | _ ->
-                             obj
-                               [ ("type", str "text"); ("text", str text) ]
-                       in
-                       List.rev rest
-                       @ [
-                           obj
-                             [
-                               ("role", str "user");
-                               ("content", Message.Array (parts @ [ part ]));
+                               ("role", str "system");
+                               ("content", text_content text marker);
                              ];
                          ]
-                   | _ -> acc @ items)
-               | _ -> acc @ items)
-             [] lowered) );
+                     | _ ->
+                         lower_messages_cached ~custom ~groq:request.groq
+                           marker message ))
+               request.messages
+           in
+           assemble_messages request lowered) );
     ]
   in
   let fields =

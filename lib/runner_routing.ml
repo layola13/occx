@@ -2652,6 +2652,8 @@ let body_of config (request : Session_runner.request) resolved =
             freeform_formats =
               Option.value resolved.model.capabilities.tools_freeform
                 ~default:[];
+            system_updates =
+              resolved.model.capabilities.system_updates = Some true;
           }
     | Bedrock_mantle_messages ->
         let keep_effort_markers, frozen_effort =
@@ -2998,6 +3000,8 @@ let body_of config (request : Session_runner.request) resolved =
             freeform_formats =
               Option.value resolved.model.capabilities.tools_freeform
                 ~default:[];
+            system_updates =
+              resolved.model.capabilities.system_updates = Some true;
           }
           (venice_messages ?paths request)
     | Cloudflare_workers_chat | Cloudflare_gateway_chat ->
@@ -3044,6 +3048,8 @@ let body_of config (request : Session_runner.request) resolved =
               freeform_formats =
                 Option.value resolved.model.capabilities.tools_freeform
                   ~default:[];
+              system_updates =
+                resolved.model.capabilities.system_updates = Some true;
             }
         in
         cloudflare_chat_body ~provider_id:resolved.model.provider_id

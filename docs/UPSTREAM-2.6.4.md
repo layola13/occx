@@ -179,3 +179,50 @@ video job resume after restart, persistent-shell configured
 shell/quiet-cancel, don't-boot-idle-locations permission list,
 durable doorbell wake refactor (internal), Tear models
 (test-only). Next: ai+codemode+plugin, then cli, then Web UI.
+
+## Batch 6 (par209): ai + codemode + plugin
+
+Scanned 2.5.1->2.6.6 ai (598 files, mostly catalog refreshes,
+Promise/Effect entry split, error-taxonomy renames, examples),
+codemode (11), plugin (46, mostly desktop GUI SDK contract 1.22).
+Absorbed the wire-visible Chat batch:
+
+- OpenAI Chat `capabilities.systemUpdates` (ai #71264): models
+  declaring it (DeepSeek V4.1-Flash / V4-Pro) emit mid-conversation
+  system updates as standalone `role:"system"` messages instead of
+  the wrapped user turn, deferred across pending tool calls until
+  the last tool result (flushed early by the next non-tool
+  message). Wired from model capabilities on the Chat routes
+  (runner_provider Openai_chat; runner_routing Mantle/Venice/
+  Cloudflare chat). Alibaba Chat keeps its own lowering (wrapped),
+  as before. Cache abstract role follows native system.
+- Reasoning-only / reasoning+whitespace assistant messages are
+  omitted from Chat lowering; reasoning beside text/tool calls is
+  preserved.
+- Hoisted tool-result attachments: image/video/audio parts hoisted
+  into the trailing user message carry a preceding text part with
+  the file name; PDF `file` parts carry `file.filename`, no label.
+- Already present, locked by test: retry-after[-ms] whitespace
+  trimming (header_value), Google array-wrapped error message
+  unwrap, Responses image detail "auto" + no tool_choice without
+  tools, integration OAuth `notice`, interactions-images and xAI
+  speech routes, async tools module.
+
+Still open in ai/codemode/plugin: Meta Muse Video 2
+(`meta-video` protocol), OpenAI transcription word/segment times
+(batch 5 list), Bedrock inline/s3 audio+video, Cohere tool-result
+images, pooled Responses WebSocket lifecycle (pool pure logic
+exists; session socket reuse/rotation unproven), persistent
+reasoning + hosted clock/video_read tools, OpenRouter
+reasoning_details replay after tool calls, Foundry Claude cache
+breakpoints, media-download cross-origin redirect stripping,
+codemode TypeScript type-erasure / session globalThis / warmup /
+unlisted-tool resolver (registry tools outside the inventory,
+offered-gated; our execute is the OCaml subset and resolves only
+inventory tools), plugin `experimental.step` hook trigger with
+synthetic step messages (name registered, never fired; goal
+reminder rides session/context instead), promise-adapter
+SessionNotFound mapping + generate.transcription (our plugin host
+is NDJSON executables, no promise surface), GUI plugin entrypoint
+psychoscript `plugin.toml`/`guiError` (desktop surface). Next:
+cli, then Web UI.

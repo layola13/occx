@@ -5322,6 +5322,8 @@ let prepare_inner config (request : Session_runner.request) =
                 freeform_formats =
                   Option.value resolved.model.capabilities.tools_freeform
                     ~default:[];
+                system_updates =
+                  resolved.model.capabilities.system_updates = Some true;
                 groq =
                   resolved.package = "@opencode/ai/providers/groq"
                   || resolved.model.provider_id = "groq";
