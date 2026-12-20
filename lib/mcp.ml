@@ -2668,15 +2668,63 @@ let spawn ?(version = "unknown") ?(roots = true) ~directory ~name (local : local
       (* ChildProcess.spawn surfaces a missing program as
          NotFound with the joined command, not a 127 exit. *)
       let cwd0 = resolve_cwd directory local.cwd in
+      let spawn_error kind =
+        Printf.sprintf "%s: ChildProcess.spawn (%s%s)" kind
+          (String.concat " " local.command)
+          (if args = [] then " " else "")
+      in
+      (* The original checks cwd access before spawning: a
+         missing cwd is NotFound FileSystem.access on the
+         resolved path, a non-directory cwd fails the spawn
+         itself as BadResource. *)
+      let cwd_error =
+        match local.cwd with
+        | None | Some "" -> None
+        | Some _ -> (
+            match Unix.stat cwd0 with
+            | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+                Some
+                  (Printf.sprintf "NotFound: FileSystem.access (%s)" cwd0)
+            | exception Unix.Unix_error (Unix.ENAMETOOLONG, _, _) ->
+                Some (spawn_error "Unknown")
+            | exception Unix.Unix_error (Unix.EACCES, _, _) ->
+                Some
+                  (Printf.sprintf
+                     "PermissionDenied: FileSystem.access (%s)" cwd0)
+            | exception _ -> Some (spawn_error "Unknown")
+            | stat ->
+                if stat.Unix.st_kind = Unix.S_DIR then None
+                else Some (spawn_error "BadResource"))
+      in
       let executable path =
         try Unix.access path [ Unix.X_OK ]; true with _ -> false
       in
-      let found =
+      (* Spawn errno classification: ENOENT NotFound, EACCES
+         (existing non-executable or directory) PermissionDenied,
+         ENAMETOOLONG and anything else Unknown. *)
+      let program_error =
         if String.contains program '/' then
-          executable
-            (if Filename.is_relative program then
-               Filename.concat cwd0 program
-             else program)
+          let path =
+            if Filename.is_relative program then
+              Filename.concat cwd0 program
+            else program
+          in
+          match Unix.stat path with
+          | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+              Some (spawn_error "NotFound")
+          | exception Unix.Unix_error (Unix.ENAMETOOLONG, _, _) ->
+              Some (spawn_error "Unknown")
+          | exception Unix.Unix_error (Unix.EACCES, _, _) ->
+              Some (spawn_error "PermissionDenied")
+          | exception _ -> Some (spawn_error "Unknown")
+          | stat ->
+              if stat.Unix.st_kind = Unix.S_DIR || not (executable path)
+              then Some (spawn_error "PermissionDenied")
+              else None
+        else None
+      in
+      let found =
+        if String.contains program '/' then program_error = None
         else
           let path_env =
             match
@@ -2697,11 +2745,9 @@ let spawn ?(version = "unknown") ?(roots = true) ~directory ~name (local : local
                        program))
                 (String.split_on_char ':' path)
       in
-      if not found then
-        Error
-          (Printf.sprintf "NotFound: ChildProcess.spawn (%s%s)"
-             (String.concat " " local.command)
-             (if args = [] then " " else ""))
+      if cwd_error <> None then Error (Option.get cwd_error)
+      else if program_error <> None then Error (Option.get program_error)
+      else if not found then Error (spawn_error "NotFound")
       else
       let stdin_read, stdin_write = Unix.pipe ~cloexec:true () in
       let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
