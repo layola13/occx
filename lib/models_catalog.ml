@@ -1957,6 +1957,37 @@ let bedrock_profile_only_ids =
     "writer.palmyra-x5-v1:0";
   ]
 
+(* plugin/provider/claude-context-caps.ts: a claude-family model
+   whose input window exceeds 432k is capped to a 432k context
+   (Anthropic compacts these at 367k; 432k with the 15% reserve
+   starts compaction at the same point). Applies across
+   providers, on the input window (min(input, context) when
+   both are known). *)
+let claude_context_caps catalog =
+  List.map
+    (fun snapshot ->
+      {
+        snapshot with
+        models =
+          List.map
+            (fun (model : model_info) ->
+              let input_window =
+                match model.limit_input with
+                | Some input when model.limit_context > 0 ->
+                    min input model.limit_context
+                | Some input -> input
+                | None -> model.limit_context
+              in
+              match model.family with
+              | Some family
+                when String.starts_with ~prefix:"claude" family
+                     && input_window > 432_000 ->
+                  { model with limit_context = 432_000 }
+              | _ -> model)
+            snapshot.models;
+      })
+    catalog
+
 let prepare catalog =
   catalog
   |> List.filter (fun snapshot ->

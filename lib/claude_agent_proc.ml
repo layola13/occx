@@ -376,8 +376,8 @@ let control_subtype subtype fields =
 
 (* session.ts controls: set_model, apply_flag_settings
    {effortLevel}, get_context_usage, interrupt. *)
-let set_model proc ~on_reverse model = ignore
-    (control proc ~on_reverse ~timeout_ms:(Some 30_000)
+let set_model proc ~on_reverse ?(timeout_ms = 30_000) model = ignore
+    (control proc ~on_reverse ~timeout_ms:(Some timeout_ms)
        (control_subtype "set_model" [ ("model", Json.String model) ]))
 
 let set_effort proc ~on_reverse effort = ignore
@@ -386,8 +386,8 @@ let set_effort proc ~on_reverse effort = ignore
                     match effort with
                     | Some effort -> Json.String effort | None -> Json.Null ); ] ); ]))
 
-let context_usage proc ~on_reverse =
-  control proc ~on_reverse ~timeout_ms:(Some 30_000)
+let context_usage proc ~on_reverse ?(timeout_ms = 30_000) () =
+  control proc ~on_reverse ~timeout_ms:(Some timeout_ms)
     (control_subtype "get_context_usage"
        [ ("detail", Json.String "summary") ])
 

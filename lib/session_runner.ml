@@ -211,7 +211,9 @@ type tool_hooks = {
     result)
     option;
   media_handler :
-    (string ->
+    (message_id:string option ->
+    call_id:string ->
+    string ->
     Message.json ->
     (string * Message.json option * (string * Message.json) list option,
      string)
@@ -919,10 +921,16 @@ let drain runner ~session_id ?(reach_queue = true) () =
                           | Some build -> build ~session_id ~agent
                           | None -> no_tool_hooks
                         in
+                        (* The step's assistant message id is
+                           allocated before tools settle so tool
+                           authorization context (permission source,
+                           video recovery target) names the message
+                           the calls land in. *)
+                        let message_id = Message.create_id () in
                         let context =
                           Tool_loop.make_context ~cwd:runner.cwd
                             ~permission_scope:(Project_id.resolve runner.cwd)
-                            ~session_id
+                            ~session_id ~message_id
                             ~policy:
                               (Permission.from_rules [ agent.permissions ])
                             ~saved ~ask:runner.ask ~last_step
@@ -959,7 +967,8 @@ let drain runner ~session_id ?(reach_queue = true) () =
                         in
                         let result = Tool_loop.settle_turn context turn in
                         let message =
-                          Message.assistant ~agent:agent.id ~model
+                          Message.assistant ~id:message_id ~agent:agent.id
+                            ~model
                             ?error:
                               (if result.declined || interrupted runner session_id
                                then

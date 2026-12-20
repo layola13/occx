@@ -386,7 +386,9 @@ type context = {
      wording, structured output and metadata. [None] settles with
      the no-model-available wording. *)
   media_handler :
-    (string ->
+    (message_id:string option ->
+    call_id:string ->
+    string ->
     Message.json ->
     (string * Message.json option * (string * Message.json) list option,
      string)
@@ -2118,7 +2120,8 @@ let execute_call_inner context call =
               | Some handler -> (
                   match
                     with_leaf_authorizer context call (fun () ->
-                        handler name call.input)
+                        handler ~message_id:context.message_id ~call_id:call.id name
+                          call.input)
                   with
                   | Error message -> failed call "tool.execution" message
                   | Ok (content, output, metadata) ->

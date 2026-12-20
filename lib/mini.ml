@@ -139,8 +139,11 @@ let mini_config_of_json = function
             match List.assoc_opt "replay_limit" mini with
             | None -> None
             | Some (Json.Number text) -> (
-                match int_of_string_opt text with
-                | Some n when n > 0 -> Some n
+                (* Schema.Int accepts 5.0, rejects 1.5. *)
+                match float_of_string_opt text with
+                | Some n
+                  when Float.is_finite n && Float.is_integer n && n > 0. ->
+                    Some (int_of_float n)
                 | _ ->
                     valid := false;
                     None)

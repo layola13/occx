@@ -601,3 +601,66 @@ find}.tsx / mini/footer.ts at v2.6.6):
 Still open after this batch: the subdivided list above minus
 the TUI line (core/cli, Claude Agent, Web bundle, not
 absorbing).
+
+## Batch 13 (par217): core/cli remaining + Claude window/pricing
+
+Absorbed (codemode shell.ts startJob / cli config config.ts +
+schema.ts / video-generate.ts + session restart sweep /
+claude-agent probe.ts + provider.ts PRICE_SOURCES /
+claude-context-caps.ts at v2.6.6):
+
+- Codemode persistent shells are background jobs from start
+  (id = shellID, title/command, persistent marker), so
+  job.list/wait/cancel and the completion notice see them like
+  direct background shells; reconnect reattach re-registers
+  idempotently, cancel quiet-cancels the job first. job_json
+  path/model now ride only image/video resp. image (schema/
+  job.ts; a shell job's stored output-file path no longer
+  leaks). Still open: cross-restart shell recovery rows
+  (in-memory registry; direct shell lacks them too) and
+  non-persistent codemode foreground shell job registration.
+- cli.json is decoded with the original Effect Schema
+  semantics: excess fields stripped recursively (never an
+  error; the published schema's additionalProperties:false is
+  document-generation only), a known field with the wrong
+  type/literal/constraint (null included) fails the whole
+  decode and load falls back to last-good instead of resetting
+  settings. Env OPENCODE_CLI_CONFIG_CONTENT is whole-decoded
+  (schema-invalid env dropped whole, plugins included);
+  update() refuses a schema-invalid disk file untouched and
+  writes only changed leaf paths back into the raw document,
+  so excess fields stay in the file and env content is not
+  persisted. Legacy tui.json fallback keeps its v1 shape (no
+  cli schema decode on the migration input).
+- Video recovery: messageID/callID threaded from the tool
+  call (step message id pre-allocated before tools settle,
+  codemode-inner calls via the active-turn id) into the
+  recovery target; re-tracked rows complete with resume=true
+  (wakes the owner); the sweep also runs on TUI/mini startup
+  (once-guarded, skipped for remote --server; catalog ensured
+  before tracking). Still open: recovery authorize does not
+  yet use the target agent/message/call context (global leaf
+  authorizer), and our serve sweeps in all modes where the
+  original sweeps only from the managed service / embedded
+  host (kept wider; run-standalone recovery depends on it).
+- Claude Agent: probe context discovery now runs
+  unconditionally on a supporting version (setModel +
+  getContextUsage summary rawMaxTokens per non-default model
+  inside one shared 30s budget; failures keep the 1M catalog
+  default, never a login failure). Pricing is borrowed from
+  the billing catalog provider (PRICE_SOURCES by apiProvider;
+  subscription / custom base URL / unknown provider shows no
+  cost but still borrows family metadata), priceSource
+  persisted with the catalog so restarts show prices without
+  running claude; listed lookup strips [1m] and anthropic.
+  and falls back to id@default. claude-context-caps: a
+  claude-family model whose input window exceeds 432k is
+  capped to a 432k context across providers. Still open:
+  chat live context measurement (probe picks changes up at
+  next refresh), experimental.defaultVariant (no field in our
+  model_info), accounts rotation, websearch, forkSession,
+  real-account verification.
+
+Still open after this batch: the subdivided list above minus
+the core/cli line and minus Claude window/pricing (Web bundle,
+not absorbing, plus the per-item gaps named here).

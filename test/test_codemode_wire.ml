@@ -202,7 +202,7 @@ let () =
   (* ---- direct dispatch through media handler ---- *)
   let context =
     Tool_loop.make_context ~cwd:"/tmp" ~session_id:"ses_test"
-      ~media_handler:(fun name _input ->
+      ~media_handler:(fun ~message_id:_ ~call_id:_ name _input ->
         Ok ("started " ^ name, None, Some [ ("jobID", Message.String "j1") ]))
       ()
   in

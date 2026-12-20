@@ -327,21 +327,12 @@ let flag_enabled_of ?getenv ~config ~channel flag =
       | Some value -> value
       | None -> channel = "local" || channel = "dev")
 
-(* config.update draft: experimental.<id> = next, persisted. *)
+(* config.update draft: experimental.<id> = next, persisted
+   through the same update() path as settings (schema-invalid
+   disk file refuses, excess fields stay in the file). *)
 let save_experiment ~path config id next =
-  let config =
-    Tui_effects.set_path config [ "experimental"; id ] (Json.Bool next)
-  in
-  Tui_effects.mkdir_p (Filename.dirname path);
-  let tmp = path ^ ".tmp" in
-  let channel = open_out_bin tmp in
-  Fun.protect
-    ~finally:(fun () -> close_out_noerr channel)
-    (fun () ->
-      output_string channel (Json.to_string config);
-      output_char channel '\n');
-  Unix.rename tmp path;
-  config
+  Tui_effects.update_config ~path config (fun current ->
+      Tui_effects.set_path current [ "experimental"; id ] (Json.Bool next))
 
 (* ---------- DialogStash (prompt/stash.tsx) ---------- *)
 
@@ -1915,15 +1906,11 @@ let screens_of_env ?(plugin_lines = []) ?(plugin_infos = [])
                entries
          | _ -> []
        in
-       let targets =
-         match Sys.getenv_opt "OPENCODE_CLI_CONFIG_CONTENT" with
-         | Some text when text <> "" -> (
-             match Json.parse text with
-             | Ok json when Json.find "plugins" json <> None ->
-                 targets_of json
-             | _ -> targets_of config)
-         | _ -> targets_of config
-       in
+       (* [config] is the decoded cli.json + env content merge
+          (load_config), so its plugins already carry the env
+          replacement; a schema-invalid env document was dropped
+          whole at decode, plugins included. *)
+       let targets = targets_of config in
        let enabled id = Plugin.tui_enabled_of_targets targets id in
        Tui_feature.sort_plugin_entries
          (Tui_feature.builtin_plugin_entries

@@ -4433,8 +4433,13 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
       Claude_agent.file_storage
         (Filename.concat paths.state "plugin-storage.json")
     in
-    let saved = Claude_agent.catalog_load storage in
-    let catalog = Claude_agent.inject_catalog catalog saved in
+    let saved, saved_price_source =
+      Claude_agent.catalog_load_full storage
+    in
+    let catalog =
+      Claude_agent.inject_catalog ?price_source:saved_price_source catalog
+        saved
+    in
     let connected =
       Credential.list credentials Claude_agent.provider_id <> []
     in
@@ -4465,8 +4470,17 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
            let models =
              Claude_agent.catalog_from_probe probe.models saved
            in
-           Claude_agent.catalog_save storage models;
-           (Claude_agent.inject_catalog catalog models, [])
+           let base_url =
+             match List.assoc_opt "ANTHROPIC_BASE_URL" connection with
+             | Some _ as url -> url
+             | None -> Sys.getenv_opt "ANTHROPIC_BASE_URL"
+           in
+           let price_source =
+             Claude_agent.price_source_of_account probe.account base_url
+           in
+           Claude_agent.catalog_save_full storage ?price_source models;
+           ( Claude_agent.inject_catalog ?price_source catalog models,
+             [] )
        | _ -> (catalog, []))
   in
   let discover_pass base =
@@ -4629,10 +4643,12 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
     Tui_wiring.timing_log "catalog.discovery" started;
     (* Claude Agent provider + saved models are present before
        the first discovery poll lands (provider.ts register). *)
-    Claude_agent.inject_catalog overlaid
-      (Claude_agent.catalog_load
-         (Claude_agent.file_storage
-            (Filename.concat paths.state "plugin-storage.json")))
+    let saved, price_source =
+      Claude_agent.catalog_load_full
+        (Claude_agent.file_storage
+           (Filename.concat paths.state "plugin-storage.json"))
+    in
+    Claude_agent.inject_catalog ?price_source overlaid saved
   in
   (* --mem 32 and below: only usable providers are decoded *)
   if Gc_policy.minimal_ui () then begin
@@ -5100,6 +5116,43 @@ let plugin_action_hook :
 (* External TUI plugin host lifecycle (startup auto-load, command
    table feed, keymap dispatch) lives with the plugin section. *)
 let tui_plugin_startup_hook : (context -> unit) option ref = ref None
+
+(* Video recovery sweep (restart.ts recoverVideoJob): the original
+   sweeps on managed/embedded server boot, and the TUI autostarts
+   that service. Our TUI/mini run in-process with no service boot
+   behind them, so the frontend start runs the same sweep once
+   (polling layer + pending rows) instead of leaving rows from a
+   previous frontend session untouched until a serve/run. The
+   configure half lives with generate ops below; the once-guard
+   keeps frontend switches (frontend_loop re-entry) from
+   re-tracking rows a live track thread already owns. *)
+let video_recovery_hook : (context -> unit) option ref = ref None
+let video_recovery_started = ref false
+let video_recovery_mutex = Mutex.create ()
+
+let claim_video_recovery () =
+  Mutex.lock video_recovery_mutex;
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock video_recovery_mutex)
+    (fun () ->
+      if !video_recovery_started then false
+      else begin
+        video_recovery_started := true;
+        true
+      end)
+
+let start_video_recovery ctx =
+  if claim_video_recovery () then
+    ignore
+      (Thread.create
+         (fun () ->
+           (* The catalog may still be deferred (root TUI);
+              track's video_get must not route against an empty
+              catalog and terminally fail a recoverable row. *)
+           ensure_catalog ctx;
+           Option.iter (fun start -> try start ctx with _ -> ())
+             !video_recovery_hook)
+         ())
 
 let tui_plugin_commands_hook :
     (unit -> Tui_plugin_js.command list) option ref =
@@ -8995,7 +9048,11 @@ let sweep_video_recovery ctx =
                ~notification_id:record.Job_recovery.notification_id
                ~video_id:record.Job_recovery.recovery.video_id
                ~path:record.Job_recovery.recovery.path ~model:None
-               ~target:record.Job_recovery.recovery.target ~resume:false));
+               ~target:record.Job_recovery.recovery.target
+               (* re-track completion wakes the owner, like the
+                  original synthetic default; only terminal-row
+                  replay is resume:false. *)
+               ~resume:true));
       deliver =
         (fun record ~state ~body ~resume ->
           match
@@ -9014,7 +9071,16 @@ let sweep_video_recovery ctx =
               else `Conflict);
     }
 
+(* The step message currently settling tools, for codemode-inner
+   media calls whose dispatch context carries no message id (the
+   inner registry context is built before the step). Set around
+   settle_turn in stream_turn; direct calls pass their own. *)
+let active_tool_message_id : string option ref = ref None
+
 let media_handler_of ctx ~session ~(agent : Agent.info) =
+  (* auth.context {messageID, id} of the in-flight call, filled
+     at handler entry for the video recovery target. *)
+  let call_ids = ref ("", "") in
   let cwd = session_directory session in
   let wait =
     flag_of ctx "full_codemode" && flag_of ctx "codemode_wait"
@@ -9656,11 +9722,8 @@ let media_handler_of ctx ~session ~(agent : Agent.info) =
                                    cwd =
                                      Some (session_cwd_directory session);
                                    agent = Some agent.Agent.id;
-                                   (* The media handler has no tool-call
-                                      context; messageID/callID persist
-                                      empty (see job_recovery). *)
-                                   message_id = "";
-                                   call_id = "";
+                                   message_id = fst !call_ids;
+                                   call_id = snd !call_ids;
                                    authorized_external =
                                      (if
                                         Tool_read.contains ~root:cwd file
@@ -9697,7 +9760,14 @@ let media_handler_of ctx ~session ~(agent : Agent.info) =
                                        ("jobID", Message.String id);
                                      ] )))))))
   in
-  fun name input ->
+  fun ~message_id ~call_id name input ->
+    call_ids :=
+      ( Option.value
+          (match message_id with
+           | Some _ as id -> id
+           | None -> !active_tool_message_id)
+          ~default:"",
+        call_id );
     if name = "generate_image" then generate_image input
     else generate_video input
 
@@ -11977,8 +12047,13 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                own metadata (publish-stream-event failureSnapshot). *)
             let progress_by_id = Hashtbl.create 8 in
             let progress_mutex = Mutex.create () in
+            (* Pre-allocated step message id: tool authorization
+               context and the video recovery target name the
+               assistant message the calls land in. *)
+            let message_id = Message.create_id () in
             let context =
-              Tool_loop.make_context ~cwd:(session_cwd_directory session)
+              Tool_loop.make_context ~message_id
+                ~cwd:(session_cwd_directory session)
                 ~location:(session_directory session)
                 ~project_directory:
                   (System_prompt.project_directory
@@ -12049,7 +12124,12 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                      structured)
                 ()
             in
-            let result = Tool_loop.settle_turn context turn in
+            active_tool_message_id := Some message_id;
+            let result =
+              Fun.protect
+                ~finally:(fun () -> active_tool_message_id := None)
+                (fun () -> Tool_loop.settle_turn context turn)
+            in
             List.iter
               (fun (settled : Tool_loop.settled) ->
                 emit
@@ -12127,7 +12207,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                   turn.content
               in
               let assistant =
-                Message.assistant ~agent:agent.id ~model
+                Message.assistant ~id:message_id ~agent:agent.id ~model
                   ?time_first_token:turn.time_first_token
                   ?time_streamed:turn.time_streamed
                   ~time_completed:(Message.now_ms ())
@@ -17154,6 +17234,7 @@ let mini_command ?(plugin_frontend = false) ?layout ?renderer_path args =
                else begin
                flush_deps_gate ();
                let ctx = load_context () in
+               start_video_recovery ctx;
                (* Spawn the plugin frontend renderer up front: its
                   hello declares the single global conversation
                   (sessionId/title, globalSession) it resumes. *)
@@ -17321,17 +17402,27 @@ let mini_command ?(plugin_frontend = false) ?layout ?renderer_path args =
                in
                let mini_config =
                  let paths = Global_paths.current () in
+                 (* Whole-document Info decode first: a
+                    schema-invalid section anywhere drops the
+                    document (file -> content-only, env -> dropped
+                    whole), as Config.get would. *)
+                 let decoded text =
+                   match Json.parse text with
+                   | Ok json ->
+                       Option.bind (Tui_effects.decode_cli_config json)
+                         Mini.mini_config_of_json
+                   | Error _ -> None
+                 in
                  let file =
                    Option.bind
                      (cli_config_text
                         (Filename.concat paths.Global_paths.config
                            "cli.json"))
-                     Mini.mini_config_of_text
+                     decoded
                  in
                  let content =
                    match Sys.getenv_opt "OPENCODE_CLI_CONFIG_CONTENT" with
-                   | Some text when text <> "" ->
-                       Mini.mini_config_of_text text
+                   | Some text when text <> "" -> decoded text
                    | _ -> None
                  in
                  Mini.merge_mini_config file content
@@ -17762,6 +17853,12 @@ let remote_int json name =
 
 let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
   let ctx = load_context ~defer_plugins:true ~defer_catalog:true () in
+  (* Local frontend: run the video recovery sweep the managed
+     service boot would have run. A remote --server TUI leaves
+     the rows to that server. *)
+  (match server_endpoint with
+   | None -> start_video_recovery ctx
+   | Some _ -> ());
   (* plugin/context.tsx: external TUI plugins activate
      asynchronously after the first frame (plugin loading never
      blocks startup); the startup refresh below lands their
@@ -23191,7 +23288,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
    runner serves text (fresh session id for gateway attribution, no
    Session stored), catalog + credentials resolve media and voice
    models, Realtime.connect negotiates over the same transport. *)
-let configure_generate_ops ctx =
+let configure_generate_ops ?(sweep = true) ctx =
   let text_generate ~prompt ~model =
     let model_ref =
       match model with
@@ -23252,8 +23349,10 @@ let configure_generate_ops ctx =
        ~text_generate ~language_generate:(language_generate_of ctx)
        ~user_agent:(user_agent ()) ());
   (* Video recovery sweep after the polling layer starts
-     (restart.ts recoverVideoJob). *)
-  sweep_video_recovery ctx
+     (restart.ts recoverVideoJob), once per process. *)
+  if sweep then sweep_video_recovery ctx
+
+let () = video_recovery_hook := Some (configure_generate_ops)
 
 (* Seed the location list endpoints with real data (command /
    reference / skill / form / mcp / plugin / shell / pty /
@@ -24719,7 +24818,8 @@ let serve_command args =
                  Cli_wire.start_v1_migration ~db_path:paths.db
                    ~data_dir:paths.data;
                  ignore (goal_of ctx);
-                 configure_generate_ops ctx;
+                 configure_generate_ops
+                  ~sweep:(claim_video_recovery ()) ctx;
                  let mcp_registry = seed_server_lists ctx paths directory in
                  configure_server_hooks ctx ~directory ~mcp_registry;
                  let worktree, _project =
@@ -25652,9 +25752,8 @@ let mcp_command args =
    OPENCODE_CLI_CONFIG_CONTENT is parsed as a record and deep-merged
    over cli.json (mergeRecords), so its plugins array replaces the
    file's array wholesale (arrays are not records; an empty array
-   clears the file list, a missing key keeps it). Content that is
-   not a record, or whose plugins value fails the Plugin schema
-   (string | {package, options?}), fails the Info decode and is
+   clears the file list, a missing key keeps it). Content that
+   fails the whole Info decode (any field, not just plugins) is
    ignored entirely, keeping the file list. An invalid cli.json
    fails the load and get() returns the service's last-good
    value (config.ts `last`, starting as merge(content)): within
@@ -25666,30 +25765,22 @@ let mcp_command args =
 let cli_config_plugins_last : (string * Json.t list) list ref = ref []
 
 let cli_config_plugins path =
-  let valid_entry = function
-    | Json.String _ -> true
-    | Json.Object fields -> (
-        match List.assoc_opt "package" fields with
-        | Some (Json.String _) -> (
-            match List.assoc_opt "options" fields with
-            | None | Some (Json.Object _) -> true
-            | Some _ -> false)
-        | _ -> false)
-    | _ -> false
-  in
-  (* Some (Some entries): plugins present; Some None: absent;
-     None: document invalid for the plugins field. *)
+  (* The whole document goes through the Info decode first: a
+     schema-invalid field anywhere (not just plugins) fails the
+     load, and a schema-invalid env document is dropped whole,
+     its plugins included. *)
   let plugins_field fields =
     match List.assoc_opt "plugins" fields with
-    | None -> Some None
-    | Some (Json.Array entries) when List.for_all valid_entry entries ->
-        Some (Some entries)
-    | Some _ -> None
+    | Some (Json.Array entries) -> Some (Some entries)
+    | _ -> Some None
   in
   let of_text text =
     match Json.parse text with
-    | Ok (Json.Object fields) -> plugins_field fields
-    | _ -> None
+    | Ok json -> (
+        match Tui_effects.decode_cli_config json with
+        | Some (Json.Object fields) -> plugins_field fields
+        | _ -> None)
+    | Error _ -> None
   in
   let file =
     match (try Some (read_file path) with Sys_error _ -> None) with

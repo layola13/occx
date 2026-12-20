@@ -432,7 +432,9 @@ let test_probe_catalog () =
   let info = Claude_agent.model_info_of_catalog opus in
   check "model name brand" (info.name = "Claude Opus 5.5");
   check "model package" (info.package = Some "aisdk:@opencode/claude-agent");
-  check "model context default 1M" (info.limit_context = 1_000_000);
+  (* probe discovery measured the window (fake claude reports
+     rawMaxTokens 200000); unmeasured models keep the 1M default *)
+  check "model context measured" (info.limit_context = 200_000);
   check "model output unknown" (info.limit_output = 0);
   check "model capabilities"
     (info.capabilities.tools

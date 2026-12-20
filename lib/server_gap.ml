@@ -4896,12 +4896,17 @@ let job_json (job : Background_jobs.job) =
     @ (match job.command with
        | Some command -> [ ("command", Json.String command) ]
        | None -> [])
-    @ (match job.path with
-       | Some path -> [ ("path", Json.String path) ]
-       | None -> [])
-    @ match job.model with
-      | Some model -> [ ("model", Json.String model) ]
-      | None -> [])
+    (* schema/job.ts: path rides image/video only (a shell job's
+       stored path is its output file, never listed), model
+       rides image only. *)
+    @ (match (job.kind, job.path) with
+       | (Background_jobs.Image | Background_jobs.Video), Some path ->
+           [ ("path", Json.String path) ]
+       | _ -> [])
+    @ match (job.kind, job.model) with
+      | Background_jobs.Image, Some model ->
+          [ ("model", Json.String model) ]
+      | _ -> [])
 
 (* schema/job.ts CodeMode: kind/id/sessionID/status/title/time.
    Title is codemode/job.ts "Code Mode script". *)

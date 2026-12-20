@@ -11,10 +11,9 @@
    MVP cuts (named, not silent): multi-account rotation
    (claude/accounts.ts), forkSession branching (changed/fork/
    compaction rebuild fresh with a full checkpoint replay instead
-   of claude/fork.ts), websearch, per-model price lookup (a
-   subscription shows no cost), and context-window measurement
-   during probe (get_context_usage is wired; catalog defaults to
-   1M as provider.ts does when unmeasured). *)
+   of claude/fork.ts), websearch, and the chat live context
+   measurement (probe discovery measures every model; a window
+   that changes mid-session is picked up at the next probe). *)
 
 module Proc = Claude_agent_proc
 
@@ -931,9 +930,14 @@ let status_problem = function | Checking -> None | Missing -> Some
 
 (* claude/probe.ts run: the input never sends a message, so no
    model call is made and no tokens are used; nothing is
-   persisted. 30s to initialize. Context measurement is opt-in
-   here (MVP cut); each model is set and measured in turn. *)
-let probe ~getenv ~executable ~directory ~connection ?(discover_context = false) () =
+   persisted. 30s to initialize. Context discovery runs
+   unconditionally on a supporting version: each non-default
+   model is set and measured (getContextUsage summary,
+   rawMaxTokens -- not maxTokens, the auto-compact window)
+   inside one shared 30s budget; a model that fails or runs out
+   of budget keeps no window (the catalog defaults it to 1M)
+   and discovery never turns into a login failure. *)
+let probe ~getenv ~executable ~directory ~connection ?(discover_context = true) () =
   let connection = Proc.without_default_folder getenv connection in let proc =
     Proc.spawn ~getenv ~executable ~directory ~connection ~max_output_tokens:None ~args:
         (Proc.argv ~model:None ~effort:None ~include_partial:false
@@ -945,15 +949,37 @@ let probe ~getenv ~executable ~directory ~connection ?(discover_context = false)
         with Proc.Ended "timeout" ->
           fail "claude did not start within 30 seconds" in
       let result = probe_of_init init in
-      if discover_context && supports_context result.version then { result with models =
+      if discover_context && supports_context result.version then
+        let deadline = Unix.gettimeofday () +. 30. in
+        let remaining_ms () =
+          int_of_float ((deadline -. Unix.gettimeofday ()) *. 1000.)
+        in
+        { result with models =
             List.map (fun model ->
-                if model.value = "default" then model else try
-                    Proc.set_model proc ~on_reverse model.value;
-                    let usage = Proc.context_usage proc ~on_reverse in
-                    match Json.find "rawMaxTokens" usage with | Some value -> (
-                        match Json.as_int value with | Some window when window > 0 ->
-                            { model with context_window = Some window } | _ -> model)
-                    | None -> model with _ -> model) result.models; } else result)
+                if model.value = "default" then model
+                else
+                  let budget = remaining_ms () in
+                  if budget <= 0 then model
+                  else
+                    try
+                      Proc.set_model proc ~on_reverse ~timeout_ms:budget
+                        model.value;
+                      let budget = remaining_ms () in
+                      if budget <= 0 then model
+                      else
+                        let usage =
+                          Proc.context_usage proc ~on_reverse
+                            ~timeout_ms:budget ()
+                        in
+                        match Json.find "rawMaxTokens" usage with
+                        | Some value -> (
+                            match Json.as_int value with
+                            | Some window when window > 0 ->
+                                { model with context_window = Some window }
+                            | _ -> model)
+                        | None -> model
+                    with _ -> model) result.models; }
+      else result)
 
 (* status.ts refresh, synchronous form. *)
 let refresh_status ~getenv ~directory ~connection =
@@ -1000,11 +1026,49 @@ let catalog_to_json models = Json.Object [ ( "models", Json.Array (List.map (fun
                  @ if model.hidden then [ ("hidden", Json.Bool true) ] else [])) models) );
     ]
 
-let catalog_load storage =
+(* provider.ts Catalog {priceSource?, models}: the price source
+   persists with the list so a restart shows prices without
+   running claude. Older saves without it load as None. *)
+let catalog_load_full storage =
   match storage.get catalog_key with
-  | Some json -> catalog_of_json json | None -> []
+  | Some json ->
+      (catalog_of_json json, Proc.string_field "priceSource" json)
+  | None -> ([], None)
 
-let catalog_save storage models = storage.set catalog_key (catalog_to_json models)
+let catalog_load storage = fst (catalog_load_full storage)
+
+let catalog_save_full storage ?price_source models =
+  let json = catalog_to_json models in
+  let json =
+    match (price_source, json) with
+    | Some source, Json.Object fields ->
+        Json.Object (("priceSource", Json.String source) :: fields)
+    | _ -> json
+  in
+  storage.set catalog_key json
+
+let catalog_save storage models = catalog_save_full storage models
+
+(* provider.ts PRICE_SOURCES + priceSource(): prices are borrowed
+   from the catalog provider that bills this account (Mantle is
+   Bedrock serving Anthropic's API, so it borrows anthropic).
+   A subscription (firstParty without an API key source), a
+   custom base URL, or an unknown apiProvider shows no cost. *)
+let price_source_of_account account base_url =
+  match base_url with
+  | Some url when url <> "" -> None
+  | _ -> (
+      match Proc.string_field "apiProvider" account with
+      | None -> None
+      | Some "firstParty" ->
+          if Json.find "apiKeySource" account = None then None
+          else Some "anthropic"
+      | Some ("anthropicAws" | "anthropicGoogleCloud" | "mantle") ->
+          Some "anthropic"
+      | Some "bedrock" -> Some "amazon-bedrock"
+      | Some "vertex" -> Some "google-vertex"
+      | Some "foundry" -> Some "azure"
+      | Some _ -> None)
 
 (* provider.ts fromClaude: "default" is dropped (it follows
    Claude Code's own default, which can change under a running
@@ -1053,17 +1117,55 @@ let family_of id =
               (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) families
   then "Claude " ^ label else label
 
-(* provider.ts toModel. A subscription covers usage, so no cost
-   is shown (per-model API pricing is an MVP cut). *) let model_info_of_catalog model =
+(* provider.ts toModel: family and (when billable) cost are
+   borrowed from the listed catalog entry; a subscription still
+   borrows family metadata but never prices. *)
+let listed_model (source : Models_catalog.model_info list) model =
+  let id = Option.value model.resolved_model ~default:model.id in
+  let id =
+    if String.ends_with ~suffix:"[1m]" id then
+      String.sub id 0 (String.length id - 4)
+    else id
+  in
+  let find candidate =
+    List.find_opt
+      (fun (item : Models_catalog.model_info) -> item.id = candidate)
+      source
+  in
+  match find id with
+  | Some _ as listed -> listed
+  | None -> (
+      let unprefixed =
+        if String.starts_with ~prefix:"anthropic." id then
+          String.sub id 10 (String.length id - 10)
+        else id
+      in
+      match find unprefixed with
+      | Some _ as listed -> listed
+      | None -> find (id ^ "@default"))
+
+let model_info_of_catalog ?listed ?(billable = false) model =
   let base = Models_catalog.empty_model provider_id model.id in { base with
     Models_catalog.name = model_name model.name;
-    family = family_of (Option.value model.resolved_model ~default:model.id);
+    family =
+      (match listed with
+       | Some (item : Models_catalog.model_info)
+         when item.family <> None ->
+           item.family
+       | _ ->
+           family_of (Option.value model.resolved_model ~default:model.id));
     package = Some ("aisdk:" ^ package); capabilities = { base.capabilities with
         tools = true;
         input = [ "text"; "image"; "pdf" ]; output = [ "text" ]; }; variants = List.map
         (fun effort -> { Models_catalog.id = effort; settings =
               Some (Json.Object [ ("effort", Json.String effort) ]); headers = None;
-            body = None; }) model.efforts; cost = [];
+            body = None; }) model.efforts;
+    cost =
+      (if billable then
+         match listed with
+         | Some (item : Models_catalog.model_info) -> item.cost
+         | None -> []
+       else []);
     status = (if model.hidden then "deprecated" else base.status);
     (* The SDK reports context windows before a prompt, but not
        output limits. 0 means unknown in OpenCode. *)
@@ -1074,22 +1176,53 @@ let family_of id =
    models (activation auto, package aisdk:@opencode/claude-agent),
    configured settings/headers/body carried over when the config
    already names the provider. *)
-let snapshot_of_catalog ?existing models = let provider = match existing with
+let snapshot_of_catalog ?existing ?price_source ?(source_models = []) models =
+  let provider = match existing with
     | Some (snapshot : Models_catalog.snapshot) -> { snapshot.provider with
           Models_catalog.name = "Claude Agent"; package = "aisdk:" ^ package; } | None -> {
           (Models_catalog.empty_provider provider_id) with
           Models_catalog.name = "Claude Agent"; activation = Models_catalog.Auto;
           package = "aisdk:" ^ package; } in { Models_catalog.provider;
-    models = List.map model_info_of_catalog models; environment = []; }
+    models =
+      List.map
+        (fun model ->
+          model_info_of_catalog
+            ?listed:(listed_model source_models model)
+            ~billable:(price_source <> None) model)
+        models;
+    environment = []; }
 
-(* Inject/refresh the claude-agent snapshot in a catalog. *)
-let inject_catalog catalog models = let existing = List.find_opt
+(* Inject/refresh the claude-agent snapshot in a catalog. The
+   price/family source is the persisted priceSource provider, or
+   anthropic for family metadata when not billable. The
+   claude-context-caps transform runs over the whole catalog
+   here, the one seam every catalog rebuild passes through. *)
+let inject_catalog ?price_source catalog models =
+  let existing = List.find_opt
       (fun (snapshot : Models_catalog.snapshot) ->
         snapshot.provider.id = provider_id) catalog in
-  let snapshot = snapshot_of_catalog ?existing models in match existing with
-  | None -> catalog @ [ snapshot ] | Some _ -> List.map
-        (fun (item : Models_catalog.snapshot) ->
-          if item.provider.id = provider_id then snapshot else item) catalog
+  let source_id = Option.value price_source ~default:"anthropic" in
+  let source_models =
+    match
+      List.find_opt
+        (fun (snapshot : Models_catalog.snapshot) ->
+          snapshot.provider.id = source_id)
+        catalog
+    with
+    | Some snapshot -> snapshot.models
+    | None -> []
+  in
+  let snapshot =
+    snapshot_of_catalog ?existing ?price_source ~source_models models
+  in
+  Models_catalog.claude_context_caps
+    (match existing with
+     | None -> catalog @ [ snapshot ]
+     | Some _ ->
+         List.map
+           (fun (item : Models_catalog.snapshot) ->
+             if item.provider.id = provider_id then snapshot else item)
+           catalog)
 
 (* ---------- system prompt (language-model/system-prompt.ts) ---------- *)
 

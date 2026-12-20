@@ -35,14 +35,17 @@ let () =
   Unix.mkdir dir 0o755;
   let path = Filename.concat dir "cli.json" in
   let oc = open_out path in
-  output_string oc "{\"theme\":\"dark\",\"tabs\":{\"mode\":\"on\",\"scope\":\"cwd\"}}";
+  output_string oc "{\"theme\":{\"mode\":\"dark\"},\"tabs\":{\"mode\":\"on\",\"scope\":\"cwd\"}}";
   close_out oc;
   Unix.putenv "OPENCODE_CLI_CONFIG_CONTENT"
-    "{\"theme\":\"light\",\"tabs\":{\"scope\":\"global\"}}";
+    "{\"theme\":{\"mode\":\"light\"},\"tabs\":{\"scope\":\"global\"}}";
   let config = Tui_effects.load_config path in
   assert_eq "cli content theme" "light"
     (match Json.find "theme" config with
-     | Some (Json.String s) -> s
+     | Some theme -> (
+         match Json.find "mode" theme with
+         | Some (Json.String s) -> s
+         | _ -> "?")
      | _ -> "?");
   assert_eq "cli content nested merge" "on"
     (match Json.find "tabs" config with
@@ -62,7 +65,10 @@ let () =
   let config = Tui_effects.load_config path in
   assert_eq "cli content invalid ignored" "dark"
     (match Json.find "theme" config with
-     | Some (Json.String s) -> s
+     | Some theme -> (
+         match Json.find "mode" theme with
+         | Some (Json.String s) -> s
+         | _ -> "?")
      | _ -> "?");
   Unix.putenv "OPENCODE_CLI_CONFIG_CONTENT" "";
   (* payload wording helpers via handler surface: string_field is

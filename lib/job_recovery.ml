@@ -14,9 +14,9 @@
    here, so [target.base]/[target.cwd] persist only the directory
    (encoded in the original Place shape {absolute, environment:
    {id:"local"}} so rows stay readable both ways; decoding also
-   accepts a bare string). messageID/callID are carried but the
-   media tool handler has no tool-call context to fill them, so
-   they persist as empty strings. *)
+   accepts a bare string). messageID/callID carry the
+   authorization context of the generate_video call (the step
+   message id is pre-allocated before tools settle). *)
 
 type target = {
   base_directory : string;

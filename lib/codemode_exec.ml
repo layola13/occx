@@ -6470,6 +6470,49 @@ let shell_durable_phases ~registry ~authorize ~cwd ?session_id
     Tool_bash.timed_out_message ~command ~timeout ~output ~full_output_path
       ~capped:codemode_timeout
   in
+  (* shell.ts startJob: a persistent codemode shell is a
+     background job from start (id = shellID, title = command,
+     recovery kind shell with the persistent marker), so
+     job.list/wait/cancel and the completion notice see it like
+     a direct background shell. Idempotent: resume/reattach
+     calls this again and must not replace the live job (a
+     second watch thread would double-deliver the notice). *)
+  let ensure_background_job (info : Shell_registry.info) =
+    match session_id with
+    | Some session_id
+      when Background_jobs.find session_id info.id = None ->
+        let notice_metadata = ref [] in
+        Background_jobs.watch
+          (Background_jobs.register ~session_id ~notice_metadata
+             ~kind:Background_jobs.Shell ~id:info.id ~persistent:true
+             ~command:info.command ~path:info.file
+             ~cancel:(fun () ->
+               ignore (Shell_registry.stop registry info.id "killed");
+               ignore (Shell_registry.release registry info.id))
+             ~poll:(fun () ->
+               match Shell_registry.get registry info.id with
+               | Some current when current.status <> "running" ->
+                   let _json, text, truncated =
+                     output_json current ~running:false ~background:true
+                   in
+                   let output : Shell_result.output =
+                     {
+                       output = text;
+                       truncated;
+                       exit = current.exit;
+                       signal = current.signal;
+                       timeout = current.status = "timeout";
+                       killed = current.killed;
+                     }
+                   in
+                   notice_metadata :=
+                     Shell_result.metadata output
+                     @ Shell_result.background_metadata output;
+                   Some (Background_jobs.Completed, text)
+               | _ -> None)
+             ())
+    | _ -> ()
+  in
   {
     start =
       (fun ~key input ->
@@ -6571,6 +6614,8 @@ let shell_durable_phases ~registry ~authorize ~cwd ?session_id
                   (diagnostic "ToolFailure"
                      ("Unable to execute command: " ^ command ^ ": " ^ message))
             | Ok info ->
+                if persistent && not automation then
+                  ensure_background_job info;
                 Ok
                   (Message.Object
                      [
@@ -6605,6 +6650,18 @@ let shell_durable_phases ~registry ~authorize ~cwd ?session_id
                 | Some (Message.Bool b) -> b
                 | _ -> false
               in
+              (* reconnect reattach: a persistent shell resumed
+                 in a process that never registered its job gets
+                 the background entry back before the handle
+                 returns. *)
+              (match
+                 ( field_of data "persistent",
+                   Shell_registry.get registry id )
+               with
+               | Some (Message.Bool true), Some info
+                 when not automation ->
+                   ensure_background_job info
+               | _ -> ());
               let rec settle () =
                 match Shell_registry.get registry id with
                 | None ->
@@ -6648,8 +6705,20 @@ let shell_durable_phases ~registry ~authorize ~cwd ?session_id
       (fun data ->
         match field_of data "shellID" with
         | Some (Message.String id) ->
-            ignore (Shell_registry.stop registry id "killed");
-            ignore (Shell_registry.release registry id)
+            (* Quiet-cancel the background job first (its cancel
+               stops/releases the shell and suppresses the
+               notice); an unregistered shell stops directly. *)
+            let cancelled =
+              match session_id with
+              | Some session_id ->
+                  Background_jobs.cancel ~quiet:true session_id id
+                  = Background_jobs.Cancelled_now
+              | None -> false
+            in
+            if not cancelled then begin
+              ignore (Shell_registry.stop registry id "killed");
+              ignore (Shell_registry.release registry id)
+            end
         | _ -> ());
   }
 

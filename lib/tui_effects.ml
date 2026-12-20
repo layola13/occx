@@ -114,12 +114,372 @@ let rec merge_records base overlay =
            base_fields overlay_fields)
   | _, overlay -> overlay
 
+(* cli/src/config/schema.ts Info = $schema + tui config Info,
+   decoded with Effect Schema.decodeUnknownOption and no
+   onExcessProperty option: excess fields are stripped
+   (recursively), never an error; a known field with the wrong
+   type/literal/constraint (JSON null included, since every
+   field is Schema.optional) fails the whole decode. The
+   published JSON Schema's additionalProperties:false comes from
+   script/schema.ts passing onExcessProperty:"error" for the
+   document only. Exceptions that keep excess: keybind
+   BindingObject rest, plugins[].options, experimental values
+   (bool-checked). Returns the stripped document. *)
+let decode_cli_config json =
+  let v_string = function Json.String _ as v -> Some v | _ -> None in
+  let v_bool = function Json.Bool _ as v -> Some v | _ -> None in
+  let v_literals values = function
+    | Json.String value as v when List.mem value values -> Some v
+    | _ -> None
+  in
+  let v_number check = function
+    | Json.Number raw as v -> (
+        match float_of_string_opt raw with
+        | Some number
+          when Float.is_finite number && check number ->
+            Some v
+        | _ -> None)
+    | _ -> None
+  in
+  let v_int_gt0 =
+    v_number (fun n -> Float.is_integer n && n > 0.)
+  in
+  (* Struct: object only, known fields validated, excess stripped.
+     Duplicate keys keep the first, as List.assoc_opt reads. *)
+  let v_struct fields = function
+    | Json.Object entries ->
+        let rec go seen acc = function
+          | [] -> Some (Json.Object (List.rev acc))
+          | (key, value) :: rest ->
+              if List.mem key seen then go seen acc rest
+              else (
+                match List.assoc_opt key fields with
+                | None -> go (key :: seen) acc rest
+                | Some validate -> (
+                    match validate value with
+                    | Some decoded ->
+                        go (key :: seen) ((key, decoded) :: acc) rest
+                    | None -> None))
+        in
+        go [] [] entries
+    | _ -> None
+  in
+  let v_record validate = function
+    | Json.Object entries ->
+        let rec go acc = function
+          | [] -> Some (Json.Object (List.rev acc))
+          | (key, value) :: rest -> (
+              match validate value with
+              | Some decoded -> go ((key, decoded) :: acc) rest
+              | None -> None)
+        in
+        go [] entries
+    | _ -> None
+  in
+  let show_hide = v_literals [ "show"; "hide" ] in
+  (* tui config/keybind.ts BindingValue *)
+  let key_stroke =
+    v_struct
+      [
+        ("name", v_string);
+        ("ctrl", v_bool);
+        ("shift", v_bool);
+        ("meta", v_bool);
+        ("super", v_bool);
+        ("hyper", v_bool);
+      ]
+  in
+  let key_stroke value =
+    match value with
+    | Json.Object fields when List.mem_assoc "name" fields ->
+        key_stroke value
+    | _ -> None
+  in
+  let binding_object = function
+    | Json.Object fields -> (
+        match List.assoc_opt "key" fields with
+        | Some key -> (
+            let key_ok =
+              match key with
+              | Json.String _ -> true
+              | _ -> key_stroke key <> None
+            in
+            let field_ok name validate =
+              match List.assoc_opt name fields with
+              | None -> true
+              | Some value -> validate value <> None
+            in
+            if
+              key_ok
+              && field_ok "event" (v_literals [ "press"; "release" ])
+              && field_ok "preventDefault" v_bool
+              && field_ok "fallthrough" v_bool
+            then Some (Json.Object fields)
+            else None)
+        | None -> None)
+    | _ -> None
+  in
+  let binding_item value =
+    match value with
+    | Json.String _ -> Some value
+    | Json.Object fields ->
+        if List.mem_assoc "key" fields then binding_object value
+        else key_stroke value
+    | _ -> None
+  in
+  let binding_value = function
+    | Json.Bool false as v -> Some v
+    | Json.String _ as v -> Some v
+    | Json.Object _ as v -> binding_item v
+    | Json.Array items ->
+        let rec go acc = function
+          | [] -> Some (Json.Array (List.rev acc))
+          | item :: rest -> (
+              match binding_item item with
+              | Some decoded -> go (decoded :: acc) rest
+              | None -> None)
+        in
+        go [] items
+    | _ -> None
+  in
+  let keybinds =
+    v_struct
+      (List.map
+         (fun (definition : Tui_keybind.definition) ->
+           (definition.name, binding_value))
+         Tui_keybind.definitions)
+  in
+  let plugin_entry = function
+    | Json.String _ as v -> Some v
+    | Json.Object fields -> (
+        match List.assoc_opt "package" fields with
+        | Some (Json.String _) -> (
+            match List.assoc_opt "options" fields with
+            | None -> Some (Json.Object [ ("package", List.assoc "package" fields) ])
+            | Some (Json.Object _ as options) ->
+                Some
+                  (Json.Object
+                     [
+                       ("package", List.assoc "package" fields);
+                       ("options", options);
+                     ])
+            | Some _ -> None)
+        | _ -> None)
+    | _ -> None
+  in
+  let plugins = function
+    | Json.Array entries ->
+        let rec go acc = function
+          | [] -> Some (Json.Array (List.rev acc))
+          | entry :: rest -> (
+              match plugin_entry entry with
+              | Some decoded -> go (decoded :: acc) rest
+              | None -> None)
+        in
+        go [] entries
+    | _ -> None
+  in
+  v_struct
+    [
+      ("$schema", v_string);
+      ( "theme",
+        v_struct
+          [
+            ("name", v_string);
+            ("mode", v_literals [ "system"; "dark"; "light" ]);
+          ] );
+      ("keybinds", keybinds);
+      ("plugins", plugins);
+      ("leader", v_struct [ ("timeout", v_int_gt0) ]);
+      ( "scroll",
+        v_struct
+          [
+            ("speed", v_number (fun n -> n >= 0.001));
+            ("acceleration", v_bool);
+          ] );
+      ( "attention",
+        v_struct
+          [
+            ("notifications", v_bool);
+            ("sound", v_bool);
+            ("volume", v_number (fun n -> n >= 0. && n <= 1.));
+            ("sound_pack", v_string);
+            ( "sounds",
+              (* Record(AttentionSoundName, String): an unknown
+                 sound key is a decode failure, not excess. *)
+              fun value ->
+                match value with
+                | Json.Object entries
+                  when List.for_all
+                         (fun (key, entry) ->
+                           List.mem key
+                             [
+                               "default";
+                               "question";
+                               "permission";
+                               "error";
+                               "done";
+                               "subagent_done";
+                             ]
+                           && v_string entry <> None)
+                         entries ->
+                    Some value
+                | _ -> None );
+          ] );
+      ( "diffs",
+        v_struct
+          [
+            ( "source",
+              v_literals [ "working"; "branch"; "committed"; "turn" ] );
+            ("wrap", v_literals [ "word"; "none" ]);
+            ("tree", v_bool);
+            ("single", v_bool);
+            ("fullscreen", v_bool);
+            ("view", v_literals [ "auto"; "split"; "unified" ]);
+          ] );
+      ( "terminal",
+        v_struct
+          [
+            ("title", v_bool);
+            ("copy", v_literals [ "manual"; "select" ]);
+          ] );
+      ( "prompt",
+        v_struct
+          [
+            ("editor", v_bool);
+            ("paste", v_literals [ "compact"; "full" ]);
+            ("image_preview", v_bool);
+            ("hints", v_bool);
+          ] );
+      ( "session",
+        v_struct
+          [
+            ("sidebar", v_literals [ "auto"; "hide" ]);
+            ("scrollbar", v_bool);
+            ("submit_scroll", v_literals [ "bottom"; "keep" ]);
+            ("thinking", show_hide);
+            ("grouping", v_literals [ "auto"; "none" ]);
+            ("verbosity", v_literals [ "low"; "medium"; "high" ]);
+            ("image_preview", v_bool);
+            ("tps", v_bool);
+            ("markdown", v_literals [ "source"; "rendered" ]);
+            ("new_location", v_literals [ "launch"; "inherit" ]);
+            ("permissions", v_literals [ "prompt"; "autoaccept" ]);
+          ] );
+      ( "tabs",
+        v_struct
+          [
+            ("mode", v_literals [ "auto"; "on"; "off" ]);
+            ("enabled", v_bool);
+            ("scope", v_literals [ "global"; "cwd" ]);
+            ("layout", v_literals [ "horizontal"; "vertical" ]);
+            ("indicators", v_literals [ "status"; "numbers" ]);
+          ] );
+      ( "mini",
+        v_struct
+          [
+            ("thinking", show_hide);
+            ("tools", show_hide);
+            ("shell_output", show_hide);
+            ("turn_summary", show_hide);
+            ("footer", show_hide);
+            ("splash", show_hide);
+            ( "work_spinner",
+              v_literals
+                [
+                  "block-soft-slide";
+                  "block-soft-sweep";
+                  "block-low-comet";
+                  "block-low-duet";
+                  "block-shuttle";
+                  "block-bridge";
+                  "block-squeeze";
+                  "small-toggle";
+                  "square-toggle";
+                  "grow-shrink";
+                  "quadrant-orbit";
+                  "crosshatch";
+                  "density-wave";
+                  "seed";
+                ] );
+            ("mono", v_bool);
+            ("replay", v_bool);
+            ("replay_limit", v_int_gt0);
+          ] );
+      ( "debug",
+        v_struct
+          [
+            ("devtools", v_bool);
+            ("timing", v_bool);
+            ( "turn_tokens",
+              fun value ->
+                match value with
+                | Json.Bool _ -> Some value
+                | Json.String "verbose" -> Some value
+                | _ -> None );
+          ] );
+      ("experimental", v_record v_bool);
+      ("animations", v_bool);
+      ("highlights", v_bool);
+      ("mouse", v_bool);
+      ( "cursor",
+        v_struct
+          [
+            ( "style",
+              v_literals [ "block"; "underline"; "line"; "default" ] );
+            ("blinking", v_bool);
+          ] );
+    ]
+    json
+
+(* cli config/schema.ts normalizeLegacyTabs: tabs.enabled feeds
+   mode when mode is absent, then enabled is dropped. Applied to
+   each merge input, not to the merged result. *)
+let normalize_legacy_tabs = function
+  | Json.Object fields as json -> (
+      match List.assoc_opt "tabs" fields with
+      | Some (Json.Object tabs) -> (
+          match List.assoc_opt "enabled" tabs with
+          | Some (Json.Bool enabled) ->
+              let tabs =
+                List.filter (fun (key, _) -> key <> "enabled") tabs
+              in
+              let tabs =
+                if List.mem_assoc "mode" tabs then tabs
+                else
+                  tabs
+                  @ [
+                      ( "mode",
+                        Json.String (if enabled then "on" else "off") );
+                    ]
+              in
+              Json.Object
+                (List.map
+                   (fun (key, value) ->
+                     if key = "tabs" then (key, Json.Object tabs)
+                     else (key, value))
+                   fields)
+          | _ -> json)
+      | _ -> json)
+  | json -> json
+
+(* config.ts merge(...values): deep-merge the normalized inputs,
+   decode the result; a merged document that fails decode is
+   {} (it replaces last, it does not fall back). *)
+let merge_cli_config file content =
+  let merged =
+    merge_records (normalize_legacy_tabs file)
+      (normalize_legacy_tabs
+         (Option.value content ~default:(Json.Object [])))
+  in
+  Option.value (decode_cli_config merged) ~default:(Json.Object [])
+
 let cli_config_content () =
   match Sys.getenv_opt "OPENCODE_CLI_CONFIG_CONTENT" with
   | Some text when text <> "" -> (
       match Json.parse text with
-      | Ok (Json.Object _ as json) -> Some json
-      | _ -> None)
+      | Ok json -> decode_cli_config json
+      | Error _ -> None)
   | _ -> None
 
 (* cli/src/config/config.ts `last`: the service keeps the last
@@ -136,10 +496,7 @@ let with_last_good f =
   Mutex.lock last_good_mutex;
   Fun.protect ~finally:(fun () -> Mutex.unlock last_good_mutex) f
 
-let initial_last () =
-  match cli_config_content () with
-  | Some content -> content
-  | None -> Json.Object []
+let initial_last () = merge_cli_config (Json.Object []) (cli_config_content ())
 
 let remember_last path config =
   with_last_good (fun () -> Hashtbl.replace last_good path config);
@@ -167,26 +524,35 @@ let read_config_file path =
           with Sys_error _ -> `Unreadable)
 
 let load_config path =
-  let merged file =
-    match cli_config_content () with
-    | Some content -> merge_records file content
-    | None -> file
-  in
+  let content = cli_config_content () in
+  (* The legacy tui.json migration source keeps its v1 shape
+     (theme as a string and friends); the cli schema decode
+     applies to cli.json itself, not to the migration input. *)
+  let legacy = ref false in
   let source =
     match read_config_file path with
     | `Missing when Filename.basename path = "cli.json" ->
-        (* legacy tui.json migration source, read only while
-           cli.json does not exist *)
+        legacy := true;
         read_config_file
           (Filename.concat (Filename.dirname path) "tui.json")
     | source -> source
   in
   match source with
-  | `Missing -> remember_last path (merged (Json.Object []))
+  | `Missing -> remember_last path (merge_cli_config (Json.Object []) content)
   | `Unreadable -> recall_last path
   | `Text text -> (
       match Json.parse text with
-      | Ok (Json.Object _ as json) -> remember_last path (merged json)
+      | Ok (Json.Object _ as json) ->
+          if !legacy then
+            remember_last path
+              (match content with
+               | Some content -> merge_records json content
+               | None -> json)
+          else (
+            match decode_cli_config json with
+            | Some decoded ->
+                remember_last path (merge_cli_config decoded content)
+            | None -> recall_last path)
       | Ok _ | Error _ -> recall_last path)
 
 let stored_of_config config (setting : Tui_dialogs.setting) =
@@ -202,37 +568,120 @@ let rec mkdir_p dir =
     try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ()
   end
 
-(* Persist one setting change; returns the new config. Writing
-   goes through a temp file + rename so a crash cannot truncate
-   the user's TUI config. config.ts update() loads first and
-   fails ("Failed to update CLI config") when the file on disk
-   is invalid, leaving it untouched; the caller keeps the
-   previous config, so an invalid file is never overwritten
-   from the last-good copy. *)
-let save_setting ~path config (setting : Tui_dialogs.setting) value =
-  let disk_valid =
+(* config.ts update(): load first -- a schema-invalid (or
+   unreadable/non-record) file on disk fails the whole update
+   ("Failed to update CLI config") and is left untouched, so an
+   invalid file is never overwritten from the last-good copy.
+   The edit applies to the merged decoded config; only the
+   changed leaf paths are written back into the raw file
+   document, so excess fields stay in the file (stripped only
+   from the returned config) and env content is not persisted.
+   An edit whose result fails decode is not written either.
+   Writing goes through a temp file + rename so a crash cannot
+   truncate the user's TUI config. *)
+let update_config ~path config apply =
+  let disk =
     match read_config_file path with
-    | `Missing -> true
-    | `Unreadable -> false
+    | `Missing ->
+        (* update() edits into {"$schema": SchemaURL} when the
+           file does not exist yet. *)
+        Some
+          (Json.Object
+             [ ("$schema", Json.String "https://opencode.ai/v2/cli.json") ])
+    | `Unreadable -> None
     | `Text text -> (
-        match Json.parse text with Ok (Json.Object _) -> true | _ -> false)
+        match Json.parse text with
+        | Ok (Json.Object _ as json) -> (
+            match decode_cli_config json with
+            | Some _ -> Some json
+            | None -> None)
+        | _ -> None)
   in
-  if not disk_valid then config
-  else begin
-    let config =
-      set_path config setting.path (json_of_setting_value value)
-    in
-    mkdir_p (Filename.dirname path);
-    let tmp = path ^ ".tmp" in
-    let channel = open_out_bin tmp in
-    Fun.protect
-      ~finally:(fun () -> close_out_noerr channel)
-      (fun () ->
-        output_string channel (Json.to_string_pretty config);
-        output_char channel '\n');
-    Unix.rename tmp path;
-    remember_last path config
-  end
+  match disk with
+  | None -> config
+  | Some raw ->
+      let content = cli_config_content () in
+      let current =
+        merge_cli_config
+          (Option.value (decode_cli_config raw) ~default:(Json.Object []))
+          content
+      in
+      let next = apply current in
+      (match decode_cli_config next with
+       | None ->
+           (* last was already replaced by the pre-edit load. *)
+           ignore (remember_last path current);
+           config
+       | Some next ->
+           let rec edits path before after =
+             if before = after then []
+             else
+               match (before, after) with
+               | Json.Object before_fields, Json.Object after_fields ->
+                   let keys =
+                     List.sort_uniq String.compare
+                       (List.map fst before_fields
+                       @ List.map fst after_fields)
+                   in
+                   List.concat_map
+                     (fun key ->
+                       match
+                         ( List.assoc_opt key before_fields,
+                           List.assoc_opt key after_fields )
+                       with
+                       | Some old, Some value ->
+                           edits (path @ [ key ]) old value
+                       | None, Some value -> [ (path @ [ key ], Some value) ]
+                       | Some _, None -> [ (path @ [ key ], None) ]
+                       | None, None -> [])
+                     keys
+               | _ -> [ (path, Some after) ]
+           in
+           let rec remove_path json = function
+             | [] -> json
+             | [ key ] -> (
+                 match json with
+                 | Json.Object fields ->
+                     Json.Object
+                       (List.filter (fun (k, _) -> k <> key) fields)
+                 | _ -> json)
+             | key :: rest -> (
+                 match json with
+                 | Json.Object fields ->
+                     Json.Object
+                       (List.map
+                          (fun (k, v) ->
+                            if k = key then (k, remove_path v rest)
+                            else (k, v))
+                          fields)
+                 | _ -> json)
+           in
+           let written =
+             List.fold_left
+               (fun document (edit_path, value) ->
+                 match value with
+                 | Some value -> set_path document edit_path value
+                 | None -> remove_path document edit_path)
+               raw (edits [] current next)
+           in
+           mkdir_p (Filename.dirname path);
+           let tmp = path ^ ".tmp" in
+           let channel = open_out_bin tmp in
+           Fun.protect
+             ~finally:(fun () -> close_out_noerr channel)
+             (fun () ->
+               output_string channel (Json.to_string_pretty written);
+               output_char channel '\n');
+           Unix.rename tmp path;
+           remember_last path
+             (merge_cli_config
+                (Option.value (decode_cli_config written)
+                   ~default:(Json.Object []))
+                content))
+
+let save_setting ~path config (setting : Tui_dialogs.setting) value =
+  update_config ~path config (fun current ->
+      set_path current setting.path (json_of_setting_value value))
 
 let find_setting id =
   List.find_opt
