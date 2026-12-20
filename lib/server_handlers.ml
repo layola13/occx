@@ -6767,6 +6767,62 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
             Some (kind_error "Query" "Expected Vcs.Mode\n  at [\"mode\"]"))
     | _ -> None
   in
+  (* Query schema: location is an object
+     (location[directory]=...); a bare scalar location=...
+     fails query decode on every location-bearing operation
+     (par195 integration, par196 provider/model/agent/command
+     and the remaining groups dual-serve). Params decode runs
+     first (pty/shell/artifacts id patterns win); the scalar
+     error beats missing-query-key and payload errors.
+     Operations without a location query (credential, session,
+     project, worktree, config.shells/update, location.reload,
+     permission.saved, debug.location get, pty.connect, ...)
+     ignore it. *)
+  let scalar_location_error =
+    if
+      List.mem route.operation
+        [ "agent.list"; "agent.get";
+          "experimental.artifacts.providers";
+          "experimental.artifacts.list"; "experimental.artifacts.create";
+          "experimental.artifacts.get"; "experimental.artifacts.update";
+          "experimental.artifacts.delete"; "experimental.artifacts.view";
+          "command.list"; "config.get"; "debug.location.evict";
+          "experimental.flag.get"; "form.list";
+          "fs.read"; "fs.list"; "fs.find";
+          "experimental.fs.write"; "experimental.fs.watch";
+          "experimental.fs.unwatch";
+          "integration.list"; "integration.get";
+          "experimental.integration.wellknown.add";
+          "integration.connect.key"; "integration.connect.external";
+          "integration.oauth.connect"; "integration.oauth.status";
+          "integration.oauth.complete"; "integration.oauth.cancel";
+          "integration.command.connect"; "integration.command.status";
+          "integration.command.cancel";
+          "location.get";
+          "mcp.list"; "experimental.mcp.add"; "experimental.mcp.remove";
+          "experimental.mcp.connect"; "experimental.mcp.disconnect";
+          "mcp.resource.catalog"; "experimental.mcp.app.resource";
+          "experimental.mcp.app.call"; "experimental.mcp.clientToken";
+          "experimental.mcp.client";
+          "model.list"; "model.default"; "permission.request.list";
+          "plugin.list"; "plugin.gui"; "plugin.check"; "plugin.update";
+          "provider.list"; "provider.get";
+          "pty.list"; "pty.create"; "pty.get"; "pty.update";
+          "pty.remove"; "pty.connectToken";
+          "reference.list"; "rpc.call";
+          "shell.list"; "shell.create"; "shell.get"; "shell.output";
+          "shell.remove";
+          "skill.list"; "experimental.skill.file";
+          "experimental.usage.limits";
+          "vcs.init"; "vcs.get"; "vcs.base"; "vcs.status";
+          "vcs.branch.list"; "vcs.diff";
+          "websearch.providers"; "websearch.query" ]
+      && List.mem_assoc "location" request.query
+    then
+      Some
+        (kind_error "Query" "Expected object\n  at [\"location\"]")
+    else None
+  in
   let pv_error =
     let inbox_param_error =
       match (route.operation, param params "inboxID") with
@@ -6828,6 +6884,9 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
     match param_pattern_error with
     | Some _ as error -> error
     | None -> (
+    match scalar_location_error with
+    | Some _ as error -> error
+    | None -> (
     match query_pattern_error with
     | Some _ as error -> error
     | None -> (
@@ -6842,7 +6901,7 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
                  decode (handlers/session.ts middleware). *)
               Some (session_not_found session_id)
           | _ -> pv_validate route.operation request
-        else pv_validate route.operation request)))
+        else pv_validate route.operation request))))
   in
   match pv_error with
   | Some response -> Some response
