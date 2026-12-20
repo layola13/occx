@@ -9,7 +9,8 @@
      "<tokens> tokens", "<percent>% used", "<cached>% cached"
      (2.6.4 cacheHitPercent; "cold start \u{00b7} 0% cached" on a
      cache-capable model with no cache read yet), "$<cost> spent"
-     muted;
+     (family total) and "$<subagentCost> subagents" (family
+     minus own, root only) muted;
      shown only with usage or cost > 0.
    - feature-plugins/sidebar/limit.tsx: "Limit" bold,
      "<dollars> remaining" muted, error color when out/reached.
@@ -131,13 +132,7 @@ let group_thousands n =
     s;
   Buffer.contents buf
 
-(* Intl.NumberFormat en-US USD: $1,234.56 *)
-let money amount =
-  let cents = int_of_float (Float.round (abs_float amount *. 100.)) in
-  Printf.sprintf "%s$%s.%02d"
-    (if amount < 0. then "-" else "")
-    (group_thousands (cents / 100))
-    (cents mod 100)
+let money = Tui_util.money
 
 (* --- sidebar --- *)
 
@@ -170,7 +165,8 @@ type sidebar = {
   percent : int option;
   cached_percent : string option;
   cold_start : bool;
-  cost : float;
+  cost : float; (* family total (data.session.cost) *)
+  subagent_cost : float; (* family minus own, root only *)
   limit_left : float option;
   limit_danger : bool;
   mcp : mcp_server list;
@@ -186,7 +182,7 @@ type sidebar = {
 
 let create_sidebar ?(visible = true) ?(title = "Untitled session")
     ?(title_pending = false) ?tokens ?percent ?cached_percent
-    ?(cold_start = false) ?(cost = 0.)
+    ?(cold_start = false) ?(cost = 0.) ?(subagent_cost = 0.)
     ?limit_left
     ?(limit_danger = false) ?(mcp = []) ?(mcp_open = true) ?(todos = [])
     ?(todo_open = true) ?(onboarding = false) ?(scroll = 0) ?directory
@@ -200,6 +196,7 @@ let create_sidebar ?(visible = true) ?(title = "Untitled session")
     cached_percent;
     cold_start;
     cost;
+    subagent_cost;
     limit_left;
     limit_danger;
     mcp;
@@ -254,6 +251,12 @@ let context_section ?color ~width s =
                        else cached ^ "% cached") ]))
     @ (if s.cost > 0. then
          [ sidebar_line ?color ~width s muted false (money s.cost ^ " spent") ]
+         @ (if s.subagent_cost > 0. then
+              [
+                sidebar_line ?color ~width s muted false
+                  (money s.subagent_cost ^ " subagents");
+              ]
+            else [])
        else [])
 
 let limit_section ?color ~width s =

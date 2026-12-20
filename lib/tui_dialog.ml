@@ -401,6 +401,7 @@ let default_commands =
     cmd ~palette:false "session.toggle.exploration_grouping"
       "Show tool calls individually" "Session";
     cmd "session.verbosity.cycle" "Verbosity: Low" "Session";
+    cmd "session.compaction.toggle" "Toggle compaction summary" "Session";
   ]
 
 let session_only_commands =
@@ -414,6 +415,7 @@ let session_only_commands =
     "session.first"; "session.last"; "session.toggle.scrollbar";
     "session.toggle.thinking";
     "session.toggle.exploration_grouping"; "session.verbosity.cycle";
+    "session.compaction.toggle";
   ]
 
 (* command-palette.tsx settingOptions: every DialogConfig setting
@@ -438,11 +440,12 @@ type session_entry = {
   updated_ms : int64;
   footer : string option;
   gutter : string option;
+  cost : float; (* session info cost (family-cost data layer) *)
 }
 
 let make_session_entry ?(directory = "") ?(project_id = "") ?subpath
     ?parent_id ?(archived = false) ?(created_ms = 0L) ?(updated_ms = 0L)
-    ?footer ?gutter ~id ~title () =
+    ?footer ?gutter ?(cost = 0.) ~id ~title () =
   {
     id;
     title;
@@ -455,6 +458,7 @@ let make_session_entry ?(directory = "") ?(project_id = "") ?subpath
     updated_ms;
     footer;
     gutter;
+    cost;
   }
 
 (* util/session-mention.ts parseSessionID: a complete
@@ -504,7 +508,8 @@ let truncate_chars limit text =
 
 let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(home = false) ?(has_sessions = false) ?(connected = false)
-    ?(has_variants = false) ?(settings = []) ?(sessions = [])
+    ?(has_variants = false) ?(has_compaction_fold = false)
+    ?(settings = []) ?(sessions = [])
     ?(projects = []) ?(filter = "") ?remote_session ?(searching = false)
     () =
   let command_options =
@@ -514,6 +519,10 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
            (* app.tsx variant.list: palette only when the current
               model has variants *)
            && (item.id <> "variant.list" || has_variants)
+           (* routes/session: enabled only with a foldable
+              compaction shown (fold experiment on) *)
+           && (item.id <> "session.compaction.toggle"
+               || has_compaction_fold)
            && not (home && List.mem item.id session_only_commands))
     |> List.map (fun item ->
            make_item ~value:item.id ~title:item.title

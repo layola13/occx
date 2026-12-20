@@ -116,3 +116,27 @@ shared resize ordering.
   historical dual-serve comments keep their probed version. The
   catalog marshal cache digest includes app_version, so the bump
   forces one re-decode, no stale-shape read.
+
+## Batch 4 (par207): family cost, @alias references, compaction fold
+
+- Subagent family cost (client data.ts session.cost): child shows
+  own cost, root sums the descendant family. Session entries now
+  carry cost (assistant steps + compaction, max with the stored
+  column); sidebar Context shows family "$ spent" plus
+  "$ subagents" when descendants spent; prompt footer core is
+  usage + family total, extras cache% + "$ sub" (sheds first);
+  subagents composer rows append subtree cost / Running.
+  Inline subagent tool-row cost+model label still open.
+- Reference-completion @alias: bare alias and nested entries
+  were already matched (par41); submitted mentions now carry
+  the reference root server path, so the file uri resolves
+  under the reference (not cwd), line ranges become
+  ?start=&end=, Windows drive/UNC server paths emit
+  server-flavor file urls, and symlinked directories inside a
+  reference are not listed/descended (fs/list parity).
+- Compaction fold (experimental compaction_fold): completed
+  non-empty summaries fold to "+ Compaction" (high verbosity
+  opens by default), header click and palette
+  session.compaction.toggle (lowest shown, gated) flip in
+  place; running/failed never fold. Find-match force-open and
+  fold scroll anchoring still open.

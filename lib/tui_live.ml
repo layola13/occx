@@ -1308,6 +1308,7 @@ let transcript_lines ?color ?diff_view ?diff_wrap ~width ~height state =
       ~markdown:(markdown_of_tui tui)
       ~tps:tui.tps_show
       ~expanded_groups:state.expanded_reasoning_groups
+      ~compaction_fold:tui.compaction_fold
       ~frame:(state.frame / 2) ?diff_view ?diff_wrap ~width history
     |> fun history_lines ->
     List.rev_append (List.rev history_lines)
@@ -1354,6 +1355,7 @@ let transcript_total ?color ?diff_view ?diff_wrap ~width ~height state =
       ~markdown:(markdown_of_tui tui)
         ~tps:tui.tps_show
         ~expanded_groups:state.expanded_reasoning_groups
+        ~compaction_fold:tui.compaction_fold
         (* same copy-icons variant as the body window, or the
            two calls evict each other's per-message cache
            entries and re-render the whole history per frame *)
@@ -1411,7 +1413,8 @@ let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lin
       ~verbosity:(verbosity_of_tui tui) ~grouping:(grouping_of_tui tui)
       ~markdown:(markdown_of_tui tui)
       ~tps:tui.tps_show
-      ~expanded_groups:state.expanded_reasoning_groups ~frame:state.frame
+      ~expanded_groups:state.expanded_reasoning_groups
+      ~compaction_fold:tui.compaction_fold ~frame:state.frame
       ~copy_icons:true ?copied_id ?diff_view ?diff_wrap
       ~width ~height:(height + List.length live)
       ~offset:

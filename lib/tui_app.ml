@@ -2302,6 +2302,9 @@ let set_screens state (screens : Tui_screens.data) =
       session_grouping_auto = screens.session_grouping_auto;
       session_verbosity = screens.session_verbosity;
       session_markdown_source = screens.session_markdown_source;
+      compaction_fold =
+        List.assoc_opt "compaction_fold" screens.experiments_config
+        = Some true;
     }
   in
   {
@@ -2929,6 +2932,10 @@ let open_dialog state kind =
                    setting_keywords = setting.keywords;
                  })
                Tui_dialogs.settings)
+          ~has_compaction_fold:
+            (tui.Tui.compaction_fold
+             && List.exists Tui_message.compaction_can_fold
+                  (Session.history tui.Tui.session))
           ~has_sessions:(state.sessions <> [])
           ~has_variants:
             (match
@@ -3320,7 +3327,11 @@ let rebuild_palette_dialog state =
                           setting_keywords = setting.keywords;
                         })
                       Tui_dialogs.settings)
-                 ~has_sessions:(state.sessions <> [])
+                 ~has_compaction_fold:
+            (tui.Tui.compaction_fold
+             && List.exists Tui_message.compaction_can_fold
+                  (Session.history tui.Tui.session))
+          ~has_sessions:(state.sessions <> [])
                  ~has_variants:
                    (match
                       List.assoc_opt
@@ -3998,6 +4009,7 @@ let message_line_offset state message_id =
                 (if tui.Tui.session_markdown_source then Tui_message.Source
                  else Tui_message.Rendered)
               ~expanded_groups:state.live.expanded_reasoning_groups
+              ~compaction_fold:tui.Tui.compaction_fold
               ~diff_view:(diff_view_of_setting state)
               ~diff_wrap:(diff_wrap_of_setting state) ~width message
           in
@@ -4584,10 +4596,39 @@ let open_subagents_composer state =
           e.id <> root && root_of e.id = root && not e.archived)
         state.sessions
     in
+    (* subagents-tab.tsx status: data.session.cost(entry) (its
+       subtree family sum) and Running, joined " \u{00b7} " *)
+    let subtree_cost (entry : Tui_dialog.session_entry) =
+      let rec under seen id =
+        if id = entry.id then true
+        else if List.mem id seen then false
+        else
+          match parent_of id with
+          | Some parent -> under (id :: seen) parent
+          | None -> false
+      in
+      List.fold_left
+        (fun acc (e : Tui_dialog.session_entry) ->
+          if under [] e.id then acc +. max 0. e.cost else acc)
+        0. state.sessions
+    in
     let labels =
       List.map
         (fun (e : Tui_dialog.session_entry) ->
-          (match e.gutter with Some g -> g ^ " " | None -> "") ^ e.title)
+          let cost = subtree_cost e in
+          let status =
+            List.filter_map
+              (fun item -> item)
+              [
+                (if cost > 0. then Some (Tui_util.money cost) else None);
+                (if drive_running e.id then Some "Running" else None);
+              ]
+          in
+          (match e.gutter with Some g -> g ^ " " | None -> "")
+          ^ e.title
+          ^ (match status with
+             | [] -> ""
+             | parts -> "  " ^ String.concat " \u{00b7} " parts))
         descendants
     in
     let ids = List.map (fun (e : Tui_dialog.session_entry) -> e.id) descendants in
@@ -5785,6 +5826,72 @@ let rec dispatch_command state command =
           },
         Setting_changed
           ("session.verbosity", Tui_dialogs.SString next) )
+  | "session.compaction.toggle" ->
+      (* session.compaction.toggle (routes/session, palette only):
+         flip the lowest foldable compaction on screen; disabled
+         (no-op) when none is shown or the fold experiment is
+         off. *)
+      let tui = tui state in
+      if not tui.Tui.compaction_fold then (close_dialog state, Continue)
+      else
+        let _, view, _, offset = transcript_metrics state in
+        let rows =
+          Tui_message.group_summary_rows ~color:false
+            ~theme:tui.Tui.theme
+            ?model_name:
+              (if tui.Tui.model_label <> "" then Some tui.Tui.model_label
+               else None)
+            ~thinking:
+              (if tui.Tui.thinking_show then Tui_message.Show else Hide)
+            ~tps:tui.Tui.tps_show
+            ~verbosity:
+              (Tui_message.verbosity_of_string tui.Tui.session_verbosity)
+            ~grouping:
+              (if tui.Tui.session_grouping_auto then
+                 Tui_message.Grouping_auto
+               else Tui_message.Grouping_none)
+            ~markdown:
+              (if tui.Tui.session_markdown_source then Tui_message.Source
+               else Tui_message.Rendered)
+            ~expanded_groups:state.live.expanded_reasoning_groups
+            ~compaction_fold:true ~frame:state.live.frame
+            ~diff_view:(diff_view_of_setting state)
+            ~diff_wrap:(diff_wrap_of_setting state)
+            ~width:(transcript_inner_width state)
+            (Session.history tui.Tui.session)
+        in
+        let shown =
+          rows
+          |> List.filter (fun (key, row) ->
+                 String.length key > 11
+                 && String.sub key 0 11 = "compaction:"
+                 && row + 1 >= offset && row + 1 < offset + view)
+          |> List.fold_left
+               (fun best (key, row) ->
+                 match best with
+                 | Some (_, best_row) when best_row >= row -> best
+                 | _ -> Some (key, row))
+               None
+        in
+        (match shown with
+         | None -> (close_dialog state, Continue)
+         | Some (key, _) ->
+             let groups = state.live.expanded_reasoning_groups in
+             let groups =
+               if List.mem key groups then
+                 List.filter (fun k -> k <> key) groups
+               else key :: groups
+             in
+             ( close_dialog
+                 {
+                   state with
+                   live =
+                     {
+                       state.live with
+                       expanded_reasoning_groups = groups;
+                     };
+                 },
+               Continue ))
   | "session.page.up" ->
       let _, view, _, _ = transcript_metrics state in
       (move_transcript state (-(max 1 (view / 2))), Continue)
@@ -10763,6 +10870,9 @@ let content_lines_inner ?color ~width ~height state =
       else
           [
             Tui.footer_line ?color ~prefix:footer_prefix
+              ~cost:
+                ( state.sidebar.Tui_sidebar.cost,
+                  state.sidebar.Tui_sidebar.subagent_cost )
               ~width:prompt_width (tui state);
           ]
       in
@@ -12319,6 +12429,7 @@ let copy_icon_hit state ~x ~y =
                 (if tui.Tui.session_markdown_source then Tui_message.Source
                  else Tui_message.Rendered)
               ~expanded_groups:state.live.expanded_reasoning_groups
+              ~compaction_fold:tui.Tui.compaction_fold
               ~frame:state.live.frame
               ~diff_view:(diff_view_of_setting state)
               ~diff_wrap:(diff_wrap_of_setting state)
@@ -13960,6 +14071,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          (if tui.Tui.session_markdown_source then Tui_message.Source
                           else Tui_message.Rendered)
                        ~expanded_groups:state.live.expanded_reasoning_groups
+                       ~compaction_fold:tui.Tui.compaction_fold
                        ~frame:state.live.frame
                        ~diff_view:(diff_view_of_setting state)
                        ~diff_wrap:(diff_wrap_of_setting state)

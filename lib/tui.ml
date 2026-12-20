@@ -28,6 +28,9 @@ type state = {
   session_verbosity : string;
   (* config session.markdown: true = "source", default rendered *)
   session_markdown_source : bool;
+  (* experimental.compaction_fold: finished compactions fold to
+     one line (routes/session CompactionMessage) *)
+  compaction_fold : bool;
   (* config session.tps: default true (AssistantFooter tok/s) *)
   tps_show : bool;
   (* context/local.tsx agent color: config color override (hex)
@@ -136,6 +139,7 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
     ?(directory = "") ?(theme = Tui_theme.default) ?(color_enabled = true)
     ?(thinking_show = false) ?(session_grouping_auto = true)
     ?(session_verbosity = "low") ?(session_markdown_source = false)
+    ?(compaction_fold = false)
     ?(tps_show = true) ?agent_color_override
     ?agent_index
     ?(auto = false) ?context_limit session =
@@ -160,6 +164,7 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
     session_grouping_auto;
     session_verbosity;
     session_markdown_source;
+    compaction_fold;
     tps_show;
     agent_color_override;
     agent_index =
@@ -410,77 +415,124 @@ let git_branch directory =
    left of the usage in the right cluster: live counts
    ("\u{2193} 6 subagents") and goal status (footer.tsx order:
    live, goal, usage/cost, ctrl+p commands); location stays left. *)
-let footer_line ?color ?(prefix = []) ~width state =
+let footer_line ?color ?(prefix = []) ?cost ~width state =
   let theme = state.theme in
-  (* feature-plugins/prompt/footer.tsx: context usage + cost
-     replace the agents hint; ctrl+p commands stays right *)
+  (* feature-plugins/prompt/footer.tsx: core = context usage +
+     family total cost, extras = cache % (hidden on cold start)
+     + "$<sub> sub"; promptFooterLayout sheds extras first.
+     [cost] is (family total, subagent cost) from the caller's
+     sessions snapshot; without it the session's own summed cost
+     is the total. Usage/cost replace the agents hint; ctrl+p
+     commands stays right. *)
   let usage =
     match state.mode with
     | Shell -> None
     | Normal ->
+        let history = Session.history state.session in
         let last =
-          Session.history state.session
-          |> List.rev
+          history |> List.rev
           |> List.find_map (function
                | Message.Assistant { tokens = Some t; _ } -> Some t
                | _ -> None)
         in
-        (match last with
-         | None -> None
-         | Some t ->
-             let tokens =
-               int_of_float
-                 (t.Message.input +. t.output +. t.reasoning
-                +. t.cache_read +. t.cache_write)
-             in
-             if tokens <= 0 then None
-             else
-               let percent =
-                 match state.context_limit with
-                 | Some limit when limit > 0 ->
-                     Some
-                       (int_of_float
-                          (Float.round
-                             (float_of_int tokens
-                             /. float_of_int limit *. 100.)))
-                 | _ -> None
-               in
-               (* footer.tsx (2.6.4): core = usage + cost, extras =
-                  cache % (hidden on cold start) shed first by
-                  promptFooterLayout as width shrinks. *)
-               let usage = Tui_util.format_context_usage tokens percent in
-               let history = Session.history state.session in
-               let any_cache =
-                 List.exists
-                   (function
-                     | Message.Assistant { tokens = Some u; _ } ->
-                         u.cache_read > 0. || u.cache_write > 0.
-                     | _ -> false)
-                   history
-               in
-               let cold_start =
-                 any_cache
-                 && max 0. t.Message.input +. max 0. t.cache_read
-                    +. max 0. t.cache_write > 0.
-                 && t.cache_read <= 0.
-               in
-               let extras =
-                 if (not any_cache) || cold_start then []
-                 else
-                   match
-                     Tui_util.cache_hit_percent ~input:t.input
-                       ~cache_read:t.cache_read
-                       ~cache_write:t.cache_write
-                   with
-                   | Some cached -> [ cached ^ "% cache" ]
-                   | None -> []
-               in
-               let items, _shortcuts =
-                 Tui_util.prompt_footer_layout
-                   ~width:(max 0 (width - 8)) ~core:[ usage ] ~extras
-                   ~shortcuts:[ "ctrl+p commands" ]
-               in
-               Some (String.concat " \u{00b7} " items))
+        let usage_item, cache_extra =
+          match last with
+          | None -> (None, None)
+          | Some t ->
+              let tokens =
+                int_of_float
+                  (t.Message.input +. t.output +. t.reasoning
+                 +. t.cache_read +. t.cache_write)
+              in
+              if tokens <= 0 then (None, None)
+              else
+                let percent =
+                  match state.context_limit with
+                  | Some limit when limit > 0 ->
+                      Some
+                        (int_of_float
+                           (Float.round
+                              (float_of_int tokens
+                              /. float_of_int limit *. 100.)))
+                  | _ -> None
+                in
+                let any_cache =
+                  List.exists
+                    (function
+                      | Message.Assistant { tokens = Some u; _ } ->
+                          u.cache_read > 0. || u.cache_write > 0.
+                      | _ -> false)
+                    history
+                in
+                let cold_start =
+                  any_cache
+                  && max 0. t.Message.input +. max 0. t.cache_read
+                     +. max 0. t.cache_write > 0.
+                  && t.cache_read <= 0.
+                in
+                let cache_extra =
+                  if (not any_cache) || cold_start then None
+                  else
+                    Option.map
+                      (fun cached -> cached ^ "% cache")
+                      (Tui_util.cache_hit_percent ~input:t.input
+                         ~cache_read:t.cache_read
+                         ~cache_write:t.cache_write)
+                in
+                ( Some (Tui_util.format_context_usage tokens percent),
+                  cache_extra )
+        in
+        let total_cost, subagent_cost =
+          match cost with
+          | Some pair -> pair
+          | None ->
+              let own =
+                List.fold_left
+                  (fun acc message ->
+                    acc
+                    +. (match message with
+                        | Message.Assistant { cost; _ } ->
+                            Option.value cost ~default:0.
+                        | Message.Compaction
+                            {
+                              status =
+                                Message.Compaction_completed { cost; _ }
+                                | Message.Compaction_failed { cost; _ };
+                              _;
+                            } ->
+                            Option.value cost ~default:0.
+                        | _ -> 0.))
+                  0. history
+              in
+              (max state.session.cost own, 0.)
+        in
+        let core =
+          List.filter_map
+            (fun item -> item)
+            [
+              usage_item;
+              (if total_cost > 0. then Some (Tui_util.money total_cost)
+               else None);
+            ]
+        in
+        let extras =
+          List.filter_map
+            (fun item -> item)
+            [
+              cache_extra;
+              (if subagent_cost > 0. then
+                 Some (Tui_util.money subagent_cost ^ " sub")
+               else None);
+            ]
+        in
+        if core = [] && extras = [] then None
+        else
+          let items, _shortcuts =
+            Tui_util.prompt_footer_layout ~width:(max 0 (width - 8))
+              ~core ~extras ~shortcuts:[ "ctrl+p commands" ]
+          in
+          if items = [] then None
+          else Some (String.concat " \u{00b7} " items)
   in
   let prefix_visible =
     String.concat " \u{00b7} " (List.map fst prefix)

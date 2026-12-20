@@ -114,7 +114,9 @@ let () =
   assert (contains text "123,456 tokens");
   assert (contains text "42% used");
   assert (not (contains text "Ask anything"));
-  assert (contains text "shift+tab agents");
+  (* footer core cost replaces the agents hint (footer.tsx) *)
+  assert (contains text "$1.25");
+  assert (not (contains text "shift+tab agents"));
   assert (contains text "ctrl+p commands");
   let _, narrow = make_state ~width:80 ~height:24 () in
   let layout = Tui_app.layout narrow in

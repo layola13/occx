@@ -90,6 +90,7 @@ let () =
             start = 0;
             stop = 12;
             text = "@src/main.ml";
+            path = None;
           };
           {
             kind = Tui_input.Agent;
@@ -97,6 +98,7 @@ let () =
             start = 13;
             stop = 21;
             text = "@explore";
+            path = None;
           };
           {
             kind = Tui_input.Skill;
@@ -104,6 +106,7 @@ let () =
             start = 22;
             stop = 29;
             text = "@skill1";
+            path = None;
           };
         ];
       files =

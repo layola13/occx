@@ -228,6 +228,31 @@ let session_title_fallback (session : Session.t) =
         tm.tm_sec
         (Int64.to_int (Int64.rem session.time_created 1000L))
 
+(* Session info cost (client data.ts session.cost source):
+   assistant step costs plus compaction request costs, matching
+   the server usage aggregation; the stored column can lag a
+   live session, so take the larger of the two. *)
+let cost_of_session (session : Session.t) =
+  let summed =
+    List.fold_left
+      (fun acc message ->
+        acc
+        +. (match message with
+            | Message.Assistant { cost; _ } ->
+                Option.value cost ~default:0.
+            | Message.Compaction
+                {
+                  status =
+                    Message.Compaction_completed { cost; _ }
+                    | Message.Compaction_failed { cost; _ };
+                  _;
+                } ->
+                Option.value cost ~default:0.
+            | _ -> 0.))
+      0. (Session.history session)
+  in
+  max session.cost summed
+
 (* dialog-session-list.tsx snapshot: every session the picker can
    reach (scoped list, global pins, exact-id lookup); the dialog
    applies scope/search/order/limit. Footer is the relative
@@ -259,7 +284,7 @@ let session_entry_of ?directory (session : Session.t) =
     ?subpath:session.subpath ?parent_id:session.parentID
     ~archived:(session.time_archived <> None)
     ~created_ms:session.time_created ~updated_ms:session.time_updated
-    ?footer ?gutter ()
+    ?footer ?gutter ~cost:(cost_of_session session) ()
 
 let sessions_of_store ?directory ?(limit = 500) store =
   Session_store.list store ~limit ()
@@ -381,7 +406,18 @@ let file_candidates ?(cap = 2000) ?(prefix = "") ?(kind = Tui_input.OFile) direc
                 let is_dir =
                   try Sys.is_directory path with Sys_error _ -> false
                 in
-                if is_dir then begin
+                (* reference-completion.ts listReferenceEntries:
+                   /api/fs/list omits symlink directories, so a
+                   reference walk never descends through one into
+                   files outside the referenced root. *)
+                let symlink_dir =
+                  kind = Tui_input.OReference && is_dir
+                  &&
+                  try (Unix.lstat path).Unix.st_kind = Unix.S_LNK
+                  with Unix.Unix_error _ -> false
+                in
+                if symlink_dir then ()
+                else if is_dir then begin
                   (* file.find entries include directories (value
                      with trailing slash); tab expands them *)
                   incr count;
@@ -396,6 +432,11 @@ let file_candidates ?(cap = 2000) ?(prefix = "") ?(kind = Tui_input.OFile) direc
                       queueable = false;
                       takes_arguments = false;
                       command_id = None;
+                      server_path =
+                        (if kind = Tui_input.OReference then
+                           Some
+                             (Filename.concat directory rel ^ "/")
+                         else None);
                     }
                     :: !found;
                   walk (depth + 1) rel
@@ -413,6 +454,10 @@ let file_candidates ?(cap = 2000) ?(prefix = "") ?(kind = Tui_input.OFile) direc
                       queueable = false;
                       takes_arguments = false;
                       command_id = None;
+                      server_path =
+                        (if kind = Tui_input.OReference then
+                           Some (Filename.concat directory rel)
+                         else None);
                     }
                     :: !found
                 end
@@ -465,7 +510,8 @@ let candidates_of ?(files = true) ?(skills = []) ?(references = [])
             aliases = [];
             queueable = false;
             takes_arguments = false;
-                      command_id = None;
+            command_id = None;
+            server_path = None;
           })
         agents;
     skills =
@@ -481,6 +527,7 @@ let candidates_of ?(files = true) ?(skills = []) ?(references = [])
             queueable = false;
             takes_arguments = false;
             command_id = None;
+            server_path = None;
           })
         skills;
     references =
@@ -497,6 +544,7 @@ let candidates_of ?(files = true) ?(skills = []) ?(references = [])
                queueable = false;
                takes_arguments = false;
                command_id = None;
+               server_path = Some reference.ref_path;
              });
     commands =
       (* slash completion candidates are the Tui_slash registry
@@ -557,6 +605,14 @@ let usage_of_session session =
           cost := !cost +. Option.value c ~default:0.
       | Message.Assistant { cost = c; _ } ->
           cost := !cost +. Option.value c ~default:0.
+      | Message.Compaction
+          {
+            status =
+              Message.Compaction_completed { cost = c; _ }
+              | Message.Compaction_failed { cost = c; _ };
+            _;
+          } ->
+          cost := !cost +. Option.value c ~default:0.
       | _ -> ())
     (Session.history session);
   (* util/session.ts contextUsage (2.6.4): cacheHitPercent shows
@@ -579,6 +635,43 @@ let usage_of_session session =
             prompt > 0. && t.cache_read <= 0. )
   in
   (!tokens, !cost, !model, cached_percent, cold_start)
+
+(* client data.ts session.cost(sessionID) (2.6.6): a child
+   session reports its own cost; a root reports the family sum
+   (itself plus every descendant). Sidebar/footer subagent cost
+   is family minus own, root only. [own_cost] is the live
+   session's summed cost (fresher than its snapshot entry);
+   descendants come from the sessions snapshot entries. *)
+let family_costs ~(sessions : Tui_dialog.session_entry list)
+    (session : Session.t) ~own_cost =
+  if session.parentID <> None then (own_cost, 0.)
+  else
+    let parent_of id =
+      match
+        List.find_opt
+          (fun (e : Tui_dialog.session_entry) -> e.id = id)
+          sessions
+      with
+      | Some entry -> entry.parent_id
+      | None -> None
+    in
+    let rec in_family seen id =
+      if id = session.id then true
+      else if List.mem id seen then false
+      else
+        match parent_of id with
+        | Some parent -> in_family (id :: seen) parent
+        | None -> false
+    in
+    let subagent =
+      List.fold_left
+        (fun acc (entry : Tui_dialog.session_entry) ->
+          if entry.id <> session.id && in_family [] entry.id then
+            acc +. max 0. entry.cost
+          else acc)
+        0. sessions
+    in
+    (own_cost +. subagent, subagent)
 
 (* util/todo.ts sessionTodos: last completed todowrite input. *)
 let todos_of_session session =
@@ -659,9 +752,13 @@ let sidebar_title = session_title_fallback
 
 let sidebar_of ?context_limit ?(context_limits = []) ?usage_view
     ?provider ?model ?previous ?(mcp_servers = [])
-    ?(onboarding = false) ~directory ~theme ~color_enabled session =
-  let tokens, cost, last_model, cached_percent, cold_start =
+    ?(onboarding = false) ?(sessions = []) ~directory ~theme
+    ~color_enabled session =
+  let tokens, own_cost, last_model, cached_percent, cold_start =
     usage_of_session session
+  in
+  let cost, subagent_cost =
+    family_costs ~sessions session ~own_cost
   in
   let limit =
     match last_model with
@@ -716,7 +813,7 @@ let sidebar_of ?context_limit ?(context_limits = []) ?usage_view
     ~title:(sidebar_title session)
     ~title_pending:(session.title = None) ?tokens ?percent ?cached_percent
     ~cold_start
-    ~cost
+    ~cost ~subagent_cost
     ?limit_left ~limit_danger ~mcp ~todos:(todos_of_session session)
     ~onboarding
     ~directory:
@@ -1003,10 +1100,14 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
       ~session_grouping_auto:data.screens.session_grouping_auto
       ~session_verbosity:data.screens.session_verbosity
       ~session_markdown_source:data.screens.session_markdown_source
+      ~compaction_fold:
+        (List.assoc_opt "compaction_fold"
+           data.screens.experiments_config
+         = Some true)
       ~tps_show:data.screens.session_tps session
   in
   let sidebar =
-    sidebar_of
+    sidebar_of ~sessions:data.sessions
       ?context_limit:tui.context_limit ~context_limits:data.context_limits
       ~usage_view:data.usage_view ?provider ?model
       ~mcp_servers:data.mcp_servers
@@ -1072,8 +1173,11 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
    state so the draw skip still applies. *)
 let refresh_sidebar_usage state data =
   let tui = Tui_app.tui state in
-  let tokens, cost, last_model, cached_percent, cold_start =
+  let tokens, own_cost, last_model, cached_percent, cold_start =
     usage_of_session tui.Tui.session
+  in
+  let cost, subagent_cost =
+    family_costs ~sessions:data.sessions tui.Tui.session ~own_cost
   in
   let limit =
     match last_model with
@@ -1097,13 +1201,15 @@ let refresh_sidebar_usage state data =
      && sidebar.Tui_sidebar.cached_percent = cached_percent
      && sidebar.Tui_sidebar.cold_start = cold_start
      && sidebar.Tui_sidebar.cost = cost
+     && sidebar.Tui_sidebar.subagent_cost = subagent_cost
   then state
   else
     {
       state with
       Tui_app.sidebar =
         { sidebar with
-          Tui_sidebar.tokens; percent; cached_percent; cold_start; cost };
+          Tui_sidebar.tokens; percent; cached_percent; cold_start; cost;
+          subagent_cost };
     }
 
 (* Refresh the caller-fed snapshots in place (catalog/store may
@@ -1244,7 +1350,8 @@ let refresh_data state data =
       s with
       Tui_app.tabs = { s.Tui_app.tabs with Tui_sidebar.tabs };
       Tui_app.sidebar =
-        sidebar_of ?context_limit:tui.Tui.context_limit
+        sidebar_of ~sessions:data.sessions
+          ?context_limit:tui.Tui.context_limit
           ~context_limits:data.context_limits ~usage_view:data.usage_view
           ~provider:tui.Tui.provider ~model:tui.Tui.model
           ~previous:s.Tui_app.sidebar ~mcp_servers:data.mcp_servers

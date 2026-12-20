@@ -32,6 +32,12 @@ type mention = {
   start : int;
   stop : int;
   text : string; (* "@name" as shown *)
+  (* Server path for a reference mention (reference-completion.ts
+     resolveReferenceFile): the alias display name resolves under
+     the reference root, so the submitted file uri points there,
+     not at a same-named path in the project. None for project
+     files/agents/skills. *)
+  path : string option;
 }
 
 (* Inline attachment chip (prompt/attachment.ts): [Image N]/[PDF N]
@@ -70,11 +76,12 @@ type completion_option = {
   queueable : bool; (* server commands *)
   takes_arguments : bool; (* slash commands with arguments *)
   command_id : string option; (* keymap command id (plugin slash) *)
+  server_path : string option; (* reference root / nested entry *)
 }
 
 let completion_option ?description ?(is_directory = false) ?(aliases = [])
-    ?(queueable = false) ?(takes_arguments = false) ?command_id ~kind
-    ~display value =
+    ?(queueable = false) ?(takes_arguments = false) ?command_id
+    ?server_path ~kind ~display value =
   {
     display;
     value;
@@ -85,6 +92,7 @@ let completion_option ?description ?(is_directory = false) ?(aliases = [])
     queueable;
     takes_arguments;
     command_id;
+    server_path;
   }
 
 type autocomplete_mode = Reference | Command
@@ -1090,6 +1098,7 @@ let select_reference state ac opt =
         start = ac.index;
         stop = ac.index + String.length shown;
         text = shown;
+        path = opt.server_path;
       }
     in
     let mentions =

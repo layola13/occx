@@ -277,6 +277,7 @@ let () =
             start = 4;
             stop = 15;
             text = "@lib/tui.ml";
+            path = None;
           };
         ];
     }

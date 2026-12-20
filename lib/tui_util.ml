@@ -2007,6 +2007,25 @@ let prompt_footer_layout ~width ~core ~extras ~shortcuts =
           then ([], true)
           else ([], false))
 
+(* Intl.NumberFormat en-US USD (sidebar/context.tsx + prompt/
+   footer.tsx money): $1,234.56, negative -$1.23. *)
+let money amount =
+  let group n =
+    let s = string_of_int (abs n) in
+    let len = String.length s in
+    let buf = Buffer.create (len + len / 3) in
+    String.iteri
+      (fun i c ->
+        if i > 0 && (len - i) mod 3 = 0 then Buffer.add_char buf ',';
+        Buffer.add_char buf c)
+      s;
+    Buffer.contents buf
+  in
+  let cents = int_of_float (Float.round (abs_float amount *. 100.)) in
+  Printf.sprintf "%s$%s.%02d"
+    (if amount < 0. then "-" else "")
+    (group (cents / 100)) (cents mod 100)
+
 let format_context_usage tokens percent =
   let value = locale_number (float_of_int tokens) in
   match percent with

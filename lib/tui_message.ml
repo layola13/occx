@@ -4535,6 +4535,7 @@ let reasoning_group_key message_id index =
 let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
     ?(thinking = Hide) ?(tps = true) ?(expanded_reasoning = false)
     ?(expanded_groups = []) ?(markdown = Rendered)
+    ?(compaction_fold = false) ?(compaction_expanded = true)
     ?(animations = not (Gc_policy.minimal_ui ())) ?(frame = 0) ?(agent_index = 0) ?model_name
     ?duration ?tokens_per_second ?copy_icon ?diff_view ?diff_wrap
     ?(pending = false) ~width (message : Message.t) =
@@ -4821,11 +4822,25 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
               Printf.sprintf " \u{00b7} %d in \u{00b7} %d out"
                 (int_of_float input) (int_of_float output)
       in
-      let icon =
+      (* compaction_fold experiment (routes/session
+         CompactionMessage): only a finished summary folds;
+         +/- marks the disclosure, a running one streams and a
+         failure shows its error. *)
+      let foldable =
+        compaction_fold
+        &&
         match status with
-        | Message.Compaction_running _ -> "⋯ "
-        | Message.Compaction_failed _ when failed -> "✗ "
-        | _ -> ""
+        | Message.Compaction_completed { summary; _ } ->
+            trim summary <> ""
+        | _ -> false
+      in
+      let icon =
+        if foldable then if compaction_expanded then "− " else "+ "
+        else
+          match status with
+          | Message.Compaction_running _ -> "⋯ "
+          | Message.Compaction_failed _ when failed -> "✗ "
+          | _ -> ""
       in
       let center =
         " " ^ icon ^ label
@@ -4848,7 +4863,8 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
                  (fun _ -> "─")))
       in
       let summary = trim summary in
-      if summary = "" then [ divider ]
+      if summary = "" || (foldable && not compaction_expanded) then
+        [ divider ]
       else
         divider :: ""
         :: indent3
@@ -5094,8 +5110,29 @@ type render_ctx = {
   rc_width : int;
   rc_verbosity : verbosity;
   rc_grouping : grouping_mode;
+  rc_compaction_fold : bool;
   rc_metrics : (string, int option * float option) Hashtbl.t;
 }
+
+(* routes/session compaction fold: disclosure key is the
+   compaction message id (groupExpanded(session, messageID,
+   "compaction")); high verbosity opens by default, a toggle in
+   expanded_groups flips it. *)
+let compaction_key message_id = "compaction:" ^ message_id
+
+let compaction_can_fold = function
+  | Message.Compaction
+      { status = Message.Compaction_completed { summary; _ }; _ } ->
+      trim summary <> ""
+  | _ -> false
+
+let compaction_foldable ctx message =
+  ctx.rc_compaction_fold && compaction_can_fold message
+
+let compaction_expanded ctx message =
+  (ctx.rc_verbosity = High)
+  <> List.mem (compaction_key (Message.id message))
+       ctx.rc_expanded_groups
 
 let group_expanded ctx kind key =
   let default =
@@ -5161,6 +5198,9 @@ let render_entry ctx entry =
         message_lines_flat ~color ~theme ~thinking:ctx.rc_thinking
           ~tps:ctx.rc_tps ~expanded_reasoning:ctx.rc_expanded_reasoning
           ~expanded_groups:ctx.rc_expanded_groups ~markdown:ctx.rc_markdown
+          ~compaction_fold:ctx.rc_compaction_fold
+          ~compaction_expanded:
+            (compaction_expanded ctx entry.te_message)
           ~animations:ctx.rc_animations ~frame:ctx.rc_frame
           ~agent_index:ctx.rc_agent_index ?model_name:ctx.rc_model_name
           ?duration:ctx.rc_duration ?diff_view:ctx.rc_diff_view
@@ -5332,7 +5372,11 @@ let exploration_label entries completed =
 
 let rec render_node ctx node =
   match node with
-  | TEntry entry -> (render_entry ctx entry, [])
+  | TEntry entry ->
+      ( render_entry ctx entry,
+        if compaction_foldable ctx entry.te_message then
+          [ (compaction_key (Message.id entry.te_message), 0) ]
+        else [] )
   | TGroup { kind; children; completed; key } -> (
       let entries = concat_map_tail node_entries children in
       let expanded = group_expanded ctx kind key in
@@ -5577,7 +5621,8 @@ let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
     ?(expanded_groups = []) ?(markdown = Rendered) ?(animations = not (Gc_policy.minimal_ui ()))
     ?(frame = 0) ?(agent_index = 0) ?model_name ?duration
     ?(copy_icons = false) ?copied_id ?diff_view ?diff_wrap ?(pending = false)
-    ?(verbosity = Low) ?(grouping = Grouping_auto) ~width messages =
+    ?(verbosity = Low) ?(grouping = Grouping_auto)
+    ?(compaction_fold = false) ~width messages =
   {
     rc_color = color;
     rc_theme = theme;
@@ -5599,13 +5644,14 @@ let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
     rc_width = width;
     rc_verbosity = verbosity;
     rc_grouping = grouping;
+    rc_compaction_fold = compaction_fold;
     rc_metrics = turn_metrics_map messages;
   }
 
 let message_lines ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
     ?duration ?tokens_per_second ?copy_icon ?diff_view ?diff_wrap ?pending
-    ?verbosity ?grouping ~width (message : Message.t) =
+    ?verbosity ?grouping ?compaction_fold ~width (message : Message.t) =
   let ctx =
     make_render_ctx ?color ?theme ?thinking ?tps ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
@@ -5614,7 +5660,7 @@ let message_lines ?color ?theme ?thinking ?tps ?expanded_reasoning
         (match copy_icon with
          | Some `Check -> Some (Message.id message)
          | _ -> None)
-      ?diff_view ?diff_wrap ?pending ?verbosity ?grouping ~width [ message ]
+      ?diff_view ?diff_wrap ?pending ?verbosity ?grouping ?compaction_fold ~width [ message ]
   in
   let ctx =
     match tokens_per_second with
@@ -5648,11 +5694,11 @@ let chunk_height lines =
    maps a click on a summary row back to its disclosure key. *)
 let group_summary_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
-    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ~width messages =
+    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ~width messages =
   let ctx =
     make_render_ctx ?color ?theme ?thinking ?tps ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
-      ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ~width messages
+      ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ~width messages
   in
   let chunks, summaries = render_projection ctx messages in
   let starts =
@@ -5783,14 +5829,15 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
     ?expanded_reasoning
     ?(expanded_groups = []) ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?(copy_icons = false) ?copied_id ?diff_view ?diff_wrap
-    ?(verbosity = Low) ?(grouping = Grouping_auto) ~width messages =
+    ?(verbosity = Low) ?(grouping = Grouping_auto)
+    ?(compaction_fold = false) ~width messages =
   let thinking_mode = Option.value thinking ~default:Hide in
   let theme_value = Option.value theme ~default:Tui_theme.default in
   let ctx =
     make_render_ctx ?color ?theme ?thinking ~tps ?expanded_reasoning
       ~expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
       ?duration ~copy_icons ?copied_id ?diff_view ?diff_wrap ~verbosity
-      ~grouping ~width messages
+      ~grouping ~compaction_fold ~width messages
   in
   let params =
     Printf.sprintf "%d|%b|%s|%b|%b|%s|%s|%b|%d|%s|%s|%s|%s" width
@@ -5806,6 +5853,8 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
       (match duration with Some d -> string_of_int d | None -> "")
       (string_of_verbosity verbosity)
       (match grouping with Grouping_auto -> "auto" | Grouping_none -> "none")
+    ^ "|fold:"
+    ^ (if compaction_fold then "1" else "0")
     ^ "|"
     ^ (match diff_view with
        | Some Split -> "split"
@@ -6125,21 +6174,21 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
 let message_chunks_tagged ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ~width messages =
+    ?verbosity ?grouping ?compaction_fold ~width messages =
   message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ~width messages
+    ?verbosity ?grouping ?compaction_fold ~width messages
   |> map_tail (fun (message, _, lines) -> (message, Lazy.force lines))
 
 let message_chunks ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ~width messages =
+    ?verbosity ?grouping ?compaction_fold ~width messages =
   message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ~width messages
+    ?verbosity ?grouping ?compaction_fold ~width messages
   |> map_tail (fun (_, _, lines) -> Lazy.force lines)
 
 (* (message id, footer row) for every assistant chunk, rows
@@ -6148,13 +6197,13 @@ let message_chunks ?color ?theme ?thinking ?tps ?expanded_reasoning
    copy glyph back to its message with this. *)
 let assistant_footer_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
-    ?model_name ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ~width
+    ?model_name ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ~width
     messages =
   let chunks =
     message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index
       ?model_name ?duration ~copy_icons:true ?diff_view ?diff_wrap ?verbosity
-      ?grouping ~width messages
+      ?grouping ?compaction_fold ~width messages
   in
   (* chunk_height = lines + 1 separator, so the last line of a
      non-empty chunk is at start + height - 2; no lines needed *)
@@ -6175,11 +6224,11 @@ let assistant_footer_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
 let render_messages ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ~width messages =
+    ?verbosity ?grouping ?compaction_fold ~width messages =
   message_chunks ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ~width messages
+    ?verbosity ?grouping ?compaction_fold ~width messages
   |> concat_map_tail (function
        | [] -> []
        | lines -> append_tail lines [ "" ])
@@ -6194,13 +6243,13 @@ let render_messages_window ?color ?theme ?thinking ?tps
     ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ~width ~height ~offset messages =
+    ?verbosity ?grouping ?compaction_fold ~width ~height ~offset messages =
   (* heights for all, lines only for the chunks the window shows *)
   let chunks =
     message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index
       ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-      ?verbosity ?grouping ~width messages
+      ?verbosity ?grouping ?compaction_fold ~width messages
   in
   let total =
     List.fold_left (fun acc (_, height, _) -> acc + height) 0 chunks

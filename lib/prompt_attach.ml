@@ -44,26 +44,63 @@ type attachment =
   | Svg_text of { content : string; filename : string }
   | File_data of { uri : string; filename : string; path : string }
 
-(* pathToFileURL: percent-encode everything outside the unreserved
-   set and the path separator. *)
+(* pathToFileURL / reference-completion.ts serverFileURL:
+   percent-encode everything outside the unreserved set and the
+   path separator; a Windows drive or UNC server path (a remote
+   reference root) keeps its flavor: file:///C:/... or
+   file://server/share/... *)
 let file_url_of_path path =
-  let absolute =
-    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
-    else path
+  let is_alpha c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
   in
-  let buf = Buffer.create (String.length absolute + 8) in
-  Buffer.add_string buf "file://";
-  String.iter
-    (fun c ->
-      if
-        (c >= 'a' && c <= 'z')
-        || (c >= 'A' && c <= 'Z')
-        || (c >= '0' && c <= '9')
-        || c = '/' || c = '-' || c = '_' || c = '.' || c = '~'
-      then Buffer.add_char buf c
-      else Buffer.add_string buf (Printf.sprintf "%%%02X" (Char.code c)))
-    absolute;
-  Buffer.contents buf
+  let windows_drive =
+    String.length path >= 3 && is_alpha path.[0] && path.[1] = ':'
+    && (path.[2] = '\\' || path.[2] = '/')
+  in
+  let unc =
+    String.length path >= 2
+    && ((path.[0] = '\\' && path.[1] = '\\')
+        || (path.[0] = '/' && path.[1] = '/'
+            && String.length path > 2 && path.[2] <> '/'))
+  in
+  let encode text =
+    let buf = Buffer.create (String.length text + 8) in
+    String.iter
+      (fun c ->
+        if
+          is_alpha c
+          || (c >= '0' && c <= '9')
+          || c = '/' || c = '-' || c = '_' || c = '.' || c = '~'
+          || c = ':'
+        then Buffer.add_char buf c
+        else Buffer.add_string buf (Printf.sprintf "%%%02X" (Char.code c)))
+      text;
+    Buffer.contents buf
+  in
+  if windows_drive then
+    "file:///"
+    ^ encode
+        (String.map (fun c -> if c = '\\' then '/' else c) path)
+  else if unc then
+    let normalized =
+      String.map (fun c -> if c = '\\' then '/' else c) path
+    in
+    let rest = String.sub normalized 2 (String.length normalized - 2) in
+    (match String.index_opt rest '/' with
+     | None -> "file://" ^ encode rest ^ "/"
+     | Some slash ->
+         "file://"
+         ^ encode (String.sub rest 0 slash)
+         ^ encode
+             (String.sub rest slash (String.length rest - slash)))
+  else
+    let absolute =
+      if Filename.is_relative path then
+        Filename.concat (Sys.getcwd ()) path
+      else path
+    in
+    (* a POSIX path's backslash is a filename byte, encoded *)
+    "file://" ^ encode absolute
 
 let absolute_path path =
   if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
@@ -661,6 +698,24 @@ let prune_prompt_media state_dir =
     | _ -> ()
 
 
+(* Submitted file uri for a file/reference mention
+   (autocomplete insertPart): the reference server path when the
+   mention came from a reference, else the mentioned path; a
+   #start(-end)? line range becomes ?start=&end= (open-ended
+   #9- is ?start=9), never part of the path. *)
+let mention_uri (m : Tui_input.mention) =
+  let parsed = Tui_util.parse_file_line_range m.name in
+  let base = Option.value m.path ~default:parsed.base in
+  let uri = file_url_of_path base in
+  match parsed.line_range with
+  | None -> uri
+  | Some (start_line, end_line) ->
+      uri ^ "?start=" ^ string_of_int start_line
+      ^ (match end_line with
+         | Some end_line when end_line <> start_line ->
+             "&end=" ^ string_of_int end_line
+         | _ -> "")
+
 let entry_to_json (entry : Tui_input.history_entry) =
   let pasted =
     Json.Array
@@ -723,7 +778,7 @@ let entry_to_json (entry : Tui_input.history_entry) =
           Some
             (Json.Object
                [
-                 ("uri", Json.String (file_url_of_path m.name));
+                 ("uri", Json.String (mention_uri m));
                  ("mention", mention_json m.start m.stop m.text);
                  ("name", Json.String m.name);
                ])
@@ -857,7 +912,8 @@ let entry_of_json json =
               (fun item ->
                 match (Json.find id_key item, mention_of item) with
                 | Some (Json.String name), Some (start, stop, text) ->
-                    Some { Tui_input.kind; name; start; stop; text }
+                    Some
+                      { Tui_input.kind; name; start; stop; text; path = None }
                 | _ -> None)
               items
         | _ -> []
@@ -876,6 +932,47 @@ let entry_of_json json =
                   start = f.start;
                   stop = f.stop;
                   text = f.label;
+                  (* restore the server path from the file uri so
+                     a recalled reference mention resubmits to the
+                     reference root, not the project *)
+                  path =
+                    (let uri = f.uri in
+                     let uri =
+                       match String.index_opt uri '?' with
+                       | Some at -> String.sub uri 0 at
+                       | None -> uri
+                     in
+                     if
+                       String.length uri > 7
+                       && String.sub uri 0 7 = "file://"
+                     then
+                       let raw =
+                         String.sub uri 7 (String.length uri - 7)
+                       in
+                       let buf = Buffer.create (String.length raw) in
+                       let rec go i =
+                         if i < String.length raw then
+                           if
+                             raw.[i] = '%' && i + 2 < String.length raw
+                           then
+                             match
+                               int_of_string_opt
+                                 ("0x" ^ String.sub raw (i + 1) 2)
+                             with
+                             | Some code ->
+                                 Buffer.add_char buf (Char.chr code);
+                                 go (i + 3)
+                             | None ->
+                                 Buffer.add_char buf raw.[i];
+                                 go (i + 1)
+                           else begin
+                             Buffer.add_char buf raw.[i];
+                             go (i + 1)
+                           end
+                       in
+                       go 0;
+                       Some (Buffer.contents buf)
+                     else None);
                 }
             else Right f)
           files
@@ -1070,7 +1167,7 @@ let mention_files_json (mentions : Tui_input.mention list) =
         Some
           (Message.Object
              [
-               ("uri", Message.String (file_url_of_path m.name));
+               ("uri", Message.String (mention_uri m));
                ("mention", mention_range m);
                ("name", Message.String m.name);
              ])
