@@ -217,17 +217,35 @@ let git_dir_of directory =
                 else git)
             | None -> git )
 
+(* A linked worktree's git dir (<main>/.git/worktrees/<name>)
+   carries a commondir file pointing at the main .git; config
+   and the cached opencode id live there, not in the per-
+   worktree dir (dual-serve par187). *)
+let common_git_dir git_dir =
+  match read_file (Filename.concat git_dir "commondir") with
+  | Some text ->
+      let path = trim text in
+      if path = "" then git_dir
+      else
+        let path =
+          if Filename.is_relative path then Filename.concat git_dir path
+          else path
+        in
+        (try Unix.realpath path with _ -> path)
+  | None -> git_dir
+
 (* Normalized origin remote as host/path (project detection for
    GitLab workflow discovery). *)
 let origin_normalized directory =
   match git_dir_of directory with
   | None -> None
   | Some (_root, git_dir) ->
-      Option.bind (origin_url git_dir) normalize_remote
+      Option.bind (origin_url (common_git_dir git_dir)) normalize_remote
 
 let resolve directory =
   match git_dir_of directory with
   | Some (root, git_dir) ->
+      let git_dir = common_git_dir git_dir in
       (match Option.bind (origin_url git_dir) normalize_remote with
        | Some normalized -> sha1_hex ("git-remote:" ^ normalized)
        | None -> (
@@ -268,4 +286,16 @@ let resolve directory =
 let root directory =
   match git_dir_of directory with
   | Some (root, _) -> root
+  | None -> (try Unix.realpath directory with _ -> directory)
+
+(* Canonical project directory (location.get project.canonical,
+   project row worktree): the main checkout for a linked
+   worktree (parent of the common .git), else the checkout
+   root / realpath like root (dual-serve par187: a worktree
+   location reports directory=<wt> canonical=<main>). *)
+let canonical directory =
+  match git_dir_of directory with
+  | Some (root, git_dir) ->
+      let common = common_git_dir git_dir in
+      if common = git_dir then root else Filename.dirname common
   | None -> (try Unix.realpath directory with _ -> directory)

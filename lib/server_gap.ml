@@ -11701,7 +11701,11 @@ let project_visible_now state info =
       | Some created when created >= state.started_ms ->
           List.exists
             (fun (dir, _, _) ->
-              dir = normalize_directory state.directory)
+              dir = normalize_directory state.directory
+              (* Opening a linked worktree of the serve project
+                 opens the project (par187). *)
+              || Project_id.canonical dir
+                 = Project_id.canonical state.directory)
             state.opened_locations
       | _ -> true)
   | _ -> true
@@ -11728,7 +11732,9 @@ let project_row state project_id =
 let () =
   activation_project_hook :=
     fun state directory ->
-      let root = Project_id.root directory in
+      (* Project row canonical is the main checkout for a
+         linked worktree (par187). *)
+      let root = Project_id.canonical directory in
       let project_id = activation_project_id state directory in
       if Hashtbl.mem state.activated_projects project_id then ()
       else begin
@@ -13298,6 +13304,13 @@ let handler state (request : Http_server.request)
         explicit
         && (not (Sys.file_exists directory))
         && not (String.contains directory '\x00')
+        (* Symlink loop: ELOOP throws in the original (500
+           below), dangling symlink is not-found (par187). *)
+        &&
+        (try
+           ignore (Unix.stat directory);
+           true
+         with Unix.Unix_error (Unix.ELOOP, _, _) -> false | _ -> true)
       then
         Some
           (error "LocationNotFoundError"
@@ -13333,7 +13346,8 @@ let handler state (request : Http_server.request)
                              then state.project_id
                              else Project_id.resolve directory) );
                         ("directory", Json.String project_directory);
-                        ("canonical", Json.String project_directory) ] )
+                        ( "canonical",
+                          Json.String (Project_id.canonical directory) ) ] )
                 ]))
       end
   | "location.reload" ->

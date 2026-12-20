@@ -1780,7 +1780,18 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
            (par141 dual-serve skill/command/model list). A NUL in
            the directory also throws (fs stat rejects it) instead
            of reporting not-found (par165). *)
-        if String.contains directory '\x00' || Sys.file_exists directory
+        if
+          String.contains directory '\x00'
+          || Sys.file_exists directory
+          (* A symlink loop stats as ELOOP, not ENOENT: the
+             original's realpath throws and surfaces UnknownError,
+             while a dangling symlink is LocationNotFoundError
+             (dual-serve par187). *)
+          ||
+          (try
+             ignore (Unix.stat directory);
+             false
+           with Unix.Unix_error (Unix.ELOOP, _, _) -> true | _ -> false)
         then
           json_response ~status:500
             (Json.Object
