@@ -12126,6 +12126,30 @@ let pv_opt_object ?(expected = "object") ?(null_ok = false) ?(prefix = [])
   | Some (Json.Object _) -> None
   | Some _ -> pv_expected (pv_suffix null_ok expected) (prefix @ [ pv_k name ])
 
+(* Record<string, JSON> field (mcp app/call arguments): finite
+   numbers recursively, failure reports "JSON value" at the
+   top-level key (par181, same as par180 metadata). *)
+let pv_json_record ?(null_ok = false) payload name =
+  let rec json_ok = function
+    | Json.Number text -> (
+        match float_of_string_opt text with
+        | Some value -> Float.is_finite value
+        | None -> false)
+    | Json.Array items -> List.for_all json_ok items
+    | Json.Object fields -> List.for_all (fun (_, v) -> json_ok v) fields
+    | _ -> true
+  in
+  match Json.find name payload with
+  | None -> None
+  | Some Json.Null when null_ok -> None
+  | Some (Json.Object fields) ->
+      List.find_map
+        (fun (key, value) ->
+          if json_ok value then None
+          else pv_expected "JSON value" [ pv_k name; pv_k key ])
+        fields
+  | Some _ -> pv_expected (pv_suffix null_ok "object") [ pv_k name ]
+
 (* Array field; [elem] names the element schema for non-object
    elements, [elem_string] requires string elements. *)
 let pv_array ?(expected = "array") ?elem ?(elem_string = false)
@@ -12665,7 +12689,7 @@ let pv_validate operation (request : Http_server.request) params =
           [ pv_req_string ~expected:"Session.ID" ~starts_with:"ses" p
               "sessionID";
             pv_req_string p "name";
-            pv_opt_object ~null_ok:true p "arguments" ])
+            pv_json_record ~null_ok:true p "arguments" ])
   | "experimental.mcp.clientToken" | "experimental.mcp.client" -> (
       match q_dup "name" with
       | Some _ as dup -> dup

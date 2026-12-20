@@ -2489,17 +2489,27 @@ let sort_catalog catalog =
    without implementing template listing). *)
 let catalog_of registry entry connection =
   let timeout = catalog_timeout registry entry in
+  (* Sequential: resources first, then templates (par181; a tuple
+     would evaluate templates first). *)
   let resources, templates =
     match connection with
     | Local_client client ->
-        ( Mcp.resources_list ~timeout_ms:timeout client,
+        let resources = Mcp.resources_list ~timeout_ms:timeout client in
+        let templates =
           Result.value ~default:[]
-            (Mcp.resource_templates_list ~timeout_ms:timeout client) )
+            (Mcp.resource_templates_list ~timeout_ms:timeout client)
+        in
+        (resources, templates)
     | Remote_client client ->
-        ( Result.map_error Mcp_remote.error_to_string
-            (Mcp_remote.resources_list ~timeout_ms:timeout client),
+        let resources =
+          Result.map_error Mcp_remote.error_to_string
+            (Mcp_remote.resources_list ~timeout_ms:timeout client)
+        in
+        let templates =
           Result.value ~default:[]
-            (Mcp_remote.resource_templates_list ~timeout_ms:timeout client) )
+            (Mcp_remote.resource_templates_list ~timeout_ms:timeout client)
+        in
+        (resources, templates)
   in
   Result.map
     (fun resources ->

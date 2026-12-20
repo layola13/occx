@@ -1363,9 +1363,7 @@ let http_request ?(curl_path = "curl") ~method_name ~url ~headers ~body
   | Error message -> Error (Transport message)
   | Ok collected ->
       if collected.timed_out then
-        Error
-          (Transport
-             (Printf.sprintf "MCP request timed out after %dms" timeout_ms))
+        Error (Transport "Request timed out")
       else
         match collected.status with
         | Unix.WEXITED 0 ->
@@ -2022,10 +2020,12 @@ let request ?(headers = []) client ~timeout_ms method_name params =
   in
   let deadline = Unix.gettimeofday () +. (float_of_int timeout_ms /. 1000.0) in
   let timeout_error () =
-    Error
-      (Transport
-         (Printf.sprintf "MCP request %s timed out after %dms" method_name
-            timeout_ms))
+    Error (Transport "Request timed out")
+  in
+  let headers =
+    if method_name = "server/discover" then
+      headers @ [ ("mcp-protocol-version", Mcp.modern_protocol_version) ]
+    else headers
   in
   let rec attempt refreshed =
     match spawn_stream ~extra_headers:headers client ~method_name:"POST" ~body with
@@ -2833,9 +2833,12 @@ let close client =
 
 (* ---------- prompts / resources catalog ---------- *)
 
-let catalog_list ~capability ~method_name ~key ~decode ~timeout_ms client =
+(* Resources/templates validate strictly (par181), like local. *)
+let catalog_list ?(strict = false) ~capability ~method_name ~key ~decode
+    ~timeout_ms client =
   if not (advertised client capability) then Ok []
   else
+    let invalid = Error (Transport "Invalid MCP catalog response") in
     let rec page cursor acc =
       let params =
         match cursor with
@@ -2844,18 +2847,31 @@ let catalog_list ~capability ~method_name ~key ~decode ~timeout_ms client =
       in
       match request client ~timeout_ms method_name params with
       | Error _ as error -> error
-      | Ok (Json.Object fields) ->
-          let items =
+      | Ok (Json.Object fields) -> (
+          let decoded =
             match List.assoc_opt key fields with
             | Some (Json.Array items) ->
-                List.filter_map (decode ~server:client.name) items
-            | _ -> []
+                let mapped = List.map (decode ~server:client.name) items in
+                if strict && List.exists Option.is_none mapped then None
+                else Some (List.filter_map Fun.id mapped)
+            | _ -> if strict then None else Some []
           in
-          let acc = acc @ items in
-          (match string_field fields "nextCursor" with
-           | Some cursor when cursor <> "" -> page (Some cursor) acc
-           | _ -> Ok acc)
-      | Ok _ -> Ok acc
+          let cursor_ok =
+            (not strict)
+            || (Mcp.meta_ok fields
+                &&
+                match List.assoc_opt "nextCursor" fields with
+                | None | Some (Json.String _) -> true
+                | Some _ -> false)
+          in
+          match (decoded, cursor_ok) with
+          | Some items, true ->
+              let acc = acc @ items in
+              (match string_field fields "nextCursor" with
+               | Some cursor when cursor <> "" -> page (Some cursor) acc
+               | _ -> Ok acc)
+          | _ -> invalid)
+      | Ok _ -> if strict then invalid else Ok acc
     in
     retrying ~timeout_ms (fun () -> page None [])
 
@@ -2864,11 +2880,12 @@ let prompts_list ~timeout_ms client =
     ~key:"prompts" ~decode:Mcp.decode_prompt ~timeout_ms client
 
 let resources_list ~timeout_ms client =
-  catalog_list ~capability:"resources" ~method_name:"resources/list"
-    ~key:"resources" ~decode:Mcp.decode_resource ~timeout_ms client
+  catalog_list ~strict:true ~capability:"resources"
+    ~method_name:"resources/list" ~key:"resources"
+    ~decode:Mcp.decode_resource ~timeout_ms client
 
 let resource_templates_list ~timeout_ms client =
-  catalog_list ~capability:"resources"
+  catalog_list ~strict:true ~capability:"resources"
     ~method_name:"resources/templates/list" ~key:"resourceTemplates"
     ~decode:Mcp.decode_resource_template ~timeout_ms client
 

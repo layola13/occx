@@ -2466,8 +2466,7 @@ let request_ex client ~timeout_ms method_name params =
                 {
                   code = None;
                   message =
-                    Printf.sprintf "MCP request %s timed out after %dms"
-                      method_name timeout_ms;
+                    "Request timed out";
                 }
             end
             else begin
@@ -3535,11 +3534,128 @@ let decode_prompt ~server value =
       | _ -> None)
   | _ -> None
 
+(* Resource/template entries validate against the MCP SDK schema
+   (par181 dual-serve): a malformed entry fails the whole list,
+   it is not filtered. Optional fields must be well-typed when
+   present (null is invalid); unknown fields pass. *)
+let opt_string_ok fields key =
+  match List.assoc_opt key fields with
+  | None | Some (Json.String _) -> true
+  | Some _ -> false
+
+let opt_number_ok fields key =
+  match List.assoc_opt key fields with
+  | None -> true
+  | Some (Json.Number text) -> (
+      match float_of_string_opt text with
+      | Some value -> Float.is_finite value
+      | None -> false)
+  | Some _ -> false
+
+let iso_datetime_ok text =
+  let len = String.length text in
+  let digit i = text.[i] >= '0' && text.[i] <= '9' in
+  let num i n =
+    let rec go j acc =
+      if j = i + n then acc
+      else if digit j then go (j + 1) ((acc * 10) + Char.code text.[j] - 48)
+      else -1
+    in
+    go i 0
+  in
+  len >= 20
+  && num 0 4 >= 0 && text.[4] = '-' && num 5 2 >= 1 && num 5 2 <= 12
+  && text.[7] = '-' && num 8 2 >= 1 && num 8 2 <= 31 && text.[10] = 'T'
+  && num 11 2 >= 0 && num 11 2 <= 23 && text.[13] = ':'
+  && num 14 2 >= 0 && num 14 2 <= 59 && text.[16] = ':'
+  && num 17 2 >= 0 && num 17 2 <= 60
+  &&
+  let rest = String.sub text 19 (len - 19) in
+  let rest =
+    if String.length rest > 0 && rest.[0] = '.' then
+      let rec digits i =
+        if i < String.length rest && rest.[i] >= '0' && rest.[i] <= '9'
+        then digits (i + 1)
+        else i
+      in
+      let stop = digits 1 in
+      if stop = 1 then "" else String.sub rest stop (String.length rest - stop)
+    else rest
+  in
+  rest = "Z"
+  || (String.length rest = 6
+      && (rest.[0] = '+' || rest.[0] = '-')
+      && rest.[3] = ':'
+      && (let d i = rest.[i] >= '0' && rest.[i] <= '9' in
+          d 1 && d 2 && d 4 && d 5))
+
+let annotations_ok fields =
+  match List.assoc_opt "annotations" fields with
+  | None -> true
+  | Some (Json.Object ann) ->
+      (match List.assoc_opt "audience" ann with
+       | None -> true
+       | Some (Json.Array items) ->
+           List.for_all
+             (function
+               | Json.String ("user" | "assistant") -> true | _ -> false)
+             items
+       | Some _ -> false)
+      && (match List.assoc_opt "priority" ann with
+          | None -> true
+          | Some (Json.Number text) -> (
+              match float_of_string_opt text with
+              | Some value -> Float.is_finite value && value >= 0.0 && value <= 1.0
+              | None -> false)
+          | Some _ -> false)
+      && (match List.assoc_opt "lastModified" ann with
+          | None -> true
+          | Some (Json.String text) -> iso_datetime_ok text
+          | Some _ -> false)
+  | Some _ -> false
+
+let icons_ok fields =
+  match List.assoc_opt "icons" fields with
+  | None -> true
+  | Some (Json.Array items) ->
+      List.for_all
+        (function
+          | Json.Object icon ->
+              (match List.assoc_opt "src" icon with
+               | Some (Json.String _) -> true
+               | _ -> false)
+              && opt_string_ok icon "mimeType"
+              && (match List.assoc_opt "sizes" icon with
+                  | None -> true
+                  | Some (Json.Array sizes) ->
+                      List.for_all
+                        (function Json.String _ -> true | _ -> false)
+                        sizes
+                  | Some _ -> false)
+              && (match List.assoc_opt "theme" icon with
+                  | None | Some (Json.String ("light" | "dark")) -> true
+                  | Some _ -> false)
+          | _ -> false)
+        items
+  | Some _ -> false
+
+let meta_ok fields =
+  match List.assoc_opt "_meta" fields with
+  | None | Some (Json.Object _) -> true
+  | Some _ -> false
+
+let resource_common_ok fields =
+  opt_string_ok fields "title" && opt_string_ok fields "description"
+  && opt_string_ok fields "mimeType" && annotations_ok fields
+  && icons_ok fields && meta_ok fields
+
 let decode_resource ~server value =
   match value with
   | Json.Object fields -> (
       match (string_field fields "name", string_field fields "uri") with
-      | Some name, Some uri ->
+      | Some name, Some uri
+        when resource_common_ok fields
+             && opt_number_ok fields "size" ->
           Some
             {
               server;
@@ -3557,7 +3673,7 @@ let decode_resource_template ~server value =
   match value with
   | Json.Object fields -> (
       match (string_field fields "name", string_field fields "uriTemplate") with
-      | Some name, Some uri_template ->
+      | Some name, Some uri_template when resource_common_ok fields ->
           Some
             {
               server;
@@ -3573,9 +3689,15 @@ let decode_resource_template ~server value =
 
 (* Cursor-paginated catalog list; unadvertised capability lists
    empty without a request (client.ts advertised). *)
-let catalog_list ~capability ~method_name ~key ~decode ~timeout_ms client =
+(* Resources/templates validate strictly (par181): a malformed
+   page or entry fails the list; prompts keep filtering. *)
+let catalog_list ?(strict = false) ~capability ~method_name ~key ~decode
+    ~timeout_ms client =
   if not (advertised client capability) then Ok []
   else
+    let invalid =
+      Error "Invalid MCP catalog response"
+    in
     let rec page cursor acc =
       let params =
         match cursor with
@@ -3584,18 +3706,31 @@ let catalog_list ~capability ~method_name ~key ~decode ~timeout_ms client =
       in
       match request client ~timeout_ms method_name params with
       | Error _ as error -> error
-      | Ok (Json.Object fields) ->
-          let items =
+      | Ok (Json.Object fields) -> (
+          let decoded =
             match List.assoc_opt key fields with
             | Some (Json.Array items) ->
-                List.filter_map (decode ~server:client.name) items
-            | _ -> []
+                let mapped = List.map (decode ~server:client.name) items in
+                if strict && List.exists Option.is_none mapped then None
+                else Some (List.filter_map Fun.id mapped)
+            | _ -> if strict then None else Some []
           in
-          let acc = acc @ items in
-          (match string_field fields "nextCursor" with
-           | Some cursor when cursor <> "" -> page (Some cursor) acc
-           | _ -> Ok acc)
-      | Ok _ -> Ok acc
+          let cursor_ok =
+            (not strict)
+            || (meta_ok fields
+                &&
+                match List.assoc_opt "nextCursor" fields with
+                | None | Some (Json.String _) -> true
+                | Some _ -> false)
+          in
+          match (decoded, cursor_ok) with
+          | Some items, true ->
+              let acc = acc @ items in
+              (match string_field fields "nextCursor" with
+               | Some cursor when cursor <> "" -> page (Some cursor) acc
+               | _ -> Ok acc)
+          | _ -> invalid)
+      | Ok _ -> if strict then invalid else Ok acc
     in
     page None []
 
@@ -3604,11 +3739,12 @@ let prompts_list ~timeout_ms client =
     ~key:"prompts" ~decode:decode_prompt ~timeout_ms client
 
 let resources_list ~timeout_ms client =
-  catalog_list ~capability:"resources" ~method_name:"resources/list"
-    ~key:"resources" ~decode:decode_resource ~timeout_ms client
+  catalog_list ~strict:true ~capability:"resources"
+    ~method_name:"resources/list" ~key:"resources" ~decode:decode_resource
+    ~timeout_ms client
 
 let resource_templates_list ~timeout_ms client =
-  catalog_list ~capability:"resources"
+  catalog_list ~strict:true ~capability:"resources"
     ~method_name:"resources/templates/list" ~key:"resourceTemplates"
     ~decode:decode_resource_template ~timeout_ms client
 
