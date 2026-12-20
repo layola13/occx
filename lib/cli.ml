@@ -14060,6 +14060,56 @@ let mini_live_terminal ctx ~options session =
             end;
             Mutex.unlock paint_mutex
           in
+          (* Mid-turn admission into the session inbox, as the
+             root TUI wires it: Enter steer promotes before the
+             next model call, leader+return queue stays parked. *)
+          Mini_live.set_pending_hooks
+            ~admit:(fun session_id (queued : Mini_service.queued_prompt) ->
+              let rec json_of_message = function
+                | Message.Null -> Json.Null
+                | Message.Bool value -> Json.Bool value
+                | Message.Int value -> Json.Number (string_of_int value)
+                | Message.Float value ->
+                    Json.Number (Printf.sprintf "%g" value)
+                | Message.String value -> Json.String value
+                | Message.Array items ->
+                    Json.Array (List.map json_of_message items)
+                | Message.Object fields ->
+                    Json.Object
+                      (List.map
+                         (fun (key, value) -> (key, json_of_message value))
+                         fields)
+              in
+              let payload =
+                Json.Object
+                  ([ ("text", Json.String queued.text) ]
+                  @
+                  match Prompt_attach.files_json queued.files with
+                  | Some files ->
+                      [ ("files", Json.Array (List.map json_of_message files)) ]
+                  | None -> [])
+              in
+              ignore
+                (Session_deep.admit_at ctx.deep
+                   ~time_created:queued.admitted_at ~session_id
+                   ~id:queued.message_id ~kind:"user" ~payload
+                   ~delivery:
+                     (match queued.delivery with
+                      | Mini_service.Steer -> "steer"
+                      | Mini_service.Queue -> "queue")
+                   ~admitted_after:0))
+            ~update:(fun session_id inbox_id action ->
+              match action with
+              | `Cancel ->
+                  Session_deep.cancel_inbox ctx.deep ~session_id ~inbox_id
+              | `Steer ->
+                  ignore
+                    (Session_deep.change_delivery ctx.deep ~session_id
+                       ~inbox_id ~delivery:"steer")
+              | `Queue ->
+                  ignore
+                    (Session_deep.change_delivery ctx.deep ~session_id
+                       ~inbox_id ~delivery:"queue"));
           let engine =
             Mini_live.create_engine ~on_frame:paint_state ~shell
               ~on_settle:(persist_session ctx) transport

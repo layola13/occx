@@ -119,6 +119,28 @@ let of_mini mini =
     next_id = 1;
   }
 
+(* Host inbox admission for mid-turn prompts (footer.prompt.tsx
+   submitPrompt delivery -> session prompt/command admission):
+   Enter admits delivery=steer and leader+return delivery=queue
+   into the session inbox at once, so a steer promotes before
+   the agent's next model call (runner advanceToStep) and a
+   queue stays parked until the turn ends. Without this the
+   pending list was local-only and every mid-turn prompt --
+   steer included -- waited for the whole turn to settle.
+   Update covers queued->steer (blank Enter / queued menu),
+   steer->queue and cancel. *)
+let pending_admit_hook :
+    (string -> Mini_service.queued_prompt -> unit) ref =
+  ref (fun _ _ -> ())
+
+let pending_update_hook :
+    (string -> string -> [ `Steer | `Queue | `Cancel ] -> unit) ref =
+  ref (fun _ _ _ -> ())
+
+let set_pending_hooks ~admit ~update =
+  pending_admit_hook := admit;
+  pending_update_hook := update
+
 let is_running state = state.mini.Mini.phase = Mini.Running
 let pending_count state = List.length state.pending
 
@@ -294,7 +316,27 @@ let settle ?(now = Unix.gettimeofday ()) state ?error () =
   let structured =
     match error with Some text -> take_structured_error text | None -> None
   in
-  let entries = live_entries state in
+  (* Steers promoted at a step boundary are already history
+     rows: their user entry lands ahead of the settled assistant
+     entries and they leave the pending list, so promote_next
+     does not drive them a second time. Queued prompts (not in
+     history) stay pending for their own turn. *)
+  let promoted, pending =
+    List.partition
+      (fun (queued : Mini_service.queued_prompt) ->
+        Session.history state.mini.Mini.session
+        |> List.exists (fun message ->
+               Message.id message = queued.message_id))
+      state.pending
+  in
+  let state = { state with pending } in
+  let entries =
+    List.map
+      (fun (queued : Mini_service.queued_prompt) ->
+        { Mini.kind = Mini.User; text = queued.text })
+      promoted
+    @ live_entries state
+  in
   let entries =
     match (entries, error) with
     | [], Some message -> [ { Mini.kind = Mini.Error_entry; text = message } ]
@@ -472,6 +514,9 @@ let submit_text state ?delivery ?(shell = false) ?files text =
           files;
         }
       in
+      !pending_admit_hook
+        (Session.id state.mini.Mini.session)
+        queued;
       ( {
           state with
           pending = state.pending @ [ queued ];
@@ -502,6 +547,9 @@ let submit_text state ?delivery ?(shell = false) ?files text =
              else (state, Continue))
 
 let steer_pending state message_id =
+  !pending_update_hook
+    (Session.id state.mini.Mini.session)
+    message_id `Steer;
   {
     state with
     pending =
@@ -510,6 +558,9 @@ let steer_pending state message_id =
   }
 
 let queue_pending state message_id =
+  !pending_update_hook
+    (Session.id state.mini.Mini.session)
+    message_id `Queue;
   {
     state with
     pending =
@@ -518,6 +569,9 @@ let queue_pending state message_id =
   }
 
 let cancel_pending state message_id =
+  !pending_update_hook
+    (Session.id state.mini.Mini.session)
+    message_id `Cancel;
   {
     state with
     pending =
