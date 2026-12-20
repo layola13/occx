@@ -167,14 +167,16 @@ let () =
   check "relative canonical tag"
     (contains response.body "\"_tag\":\"UnknownError\"");
   check "relative canonical ref" (contains response.body "\"ref\":\"err_");
-  (* unknown id still 404, even with relative canonical *)
+  (* unknown id with relative canonical: the AbsolutePath decode
+     dies before the row lookup, so 500 like the original
+     (par183; this assertion previously encoded the wrong 404) *)
   let response =
     call "PATCH" "/api/project/nope"
       ~body:{|{"canonical":"relative/path"}|} ()
   in
-  check "unknown id 404" (response.status = 404);
-  check "unknown id tag"
-    (contains response.body "ProjectNotFoundError");
+  check "unknown id relative canonical 500" (response.status = 500);
+  check "unknown id relative canonical tag"
+    (contains response.body "\"_tag\":\"UnknownError\"");
   (* worktree dup projectID wording *)
   let response =
     call "GET" "/api/worktree?projectID=a&projectID=b" ()

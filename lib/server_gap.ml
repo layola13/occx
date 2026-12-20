@@ -11687,17 +11687,21 @@ let project_update state request params =
   | Error response -> response
   | Ok payload -> (
       let canonical = string_field payload "canonical" in
+      (match canonical with
+       | Some value when value = "" || value.[0] <> '/' ->
+           (* AbsolutePath is a branded string; the DB column
+              decode dies on a relative canonical before the
+              project row is even looked up, so an unknown or
+              global id with a relative canonical is a 500, not
+              ProjectNotFoundError (par183). *)
+           error "UnknownError"
+             [ ("ref", Json.String (unknown_error_ref ())) ]
+             "Server failed to handle the request. Check \
+              server logs for details."
+       | _ ->
       (match state.db with
           | Some db when project_row state project_id <> None ->
-              (match canonical with
-               | Some value when value = "" || value.[0] <> '/' ->
-                   (* AbsolutePath is a branded string; the DB column
-                      decode dies on a relative canonical. *)
-                   error "UnknownError"
-                     [ ("ref", Json.String (unknown_error_ref ())) ]
-                     "Server failed to handle the request. Check \
-                      server logs for details."
-               | _ ->
+              (
               let set_text column = function
                 | None -> []
                 | Some value ->
@@ -11765,7 +11769,7 @@ let project_update state request params =
                          else candidate)
                        !projects;
                    record_event state "project.updated" updated;
-                   json updated)))
+                   json updated))))
 
 (* Saved approvals live in the permission table (written by the
    turn's on_save); the collection is only a cache for update/
