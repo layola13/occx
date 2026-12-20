@@ -330,3 +330,56 @@ empty-archive API-only mode. Next: Web UI.
   Tab scroll restore is still an absolute offset, not the
   original message+screenY anchor; in-place compaction
   completion without a reload does not re-anchor.
+
+## Batch 9 (par212): core/server leftovers from Batch 5
+
+- Tool-output head+tail (tool-output.ts): generic truncation now
+  keeps head+tail (ceil/floor halves, whole-line snap, UTF-8
+  boundary, marker not counted, single merged text part at the
+  first text position, file parts in place), cut note with
+  lines/part-of-line and save-failure wording; preset
+  metadata.truncated (incl. false) passes through.
+- Empty-stop continue (session/runner): stop with no visible
+  output (non-blank text or any tool call) publishes the synthetic
+  nudge and continues in the same step, at most two continuations;
+  the third empty stop fails empty-response. Wired in both the
+  cli loop and session_runner.
+- Read media text: "<Kind> read successfully: <path> [<mime>]".
+- MCP OAuth: same-origin config headers on authorize/discovery/
+  register/token/refresh requests (request header wins, cross-
+  origin never), Entra {tenantid} issuer template accepted
+  alongside trailing-slash tolerance, metadata issuer validated
+  in discover, refresh transport injected.
+- Gateway discovery cadence: fetches ride SharedCache (10 min
+  from load completion, failure keeps last list and still
+  timestamps); the 30s poll tick quantizes refresh to
+  completion+600..630s.
+- Claude Agent bare tool names + quota usage window: pure logic
+  only (toolAliases/short/original/rewrite, quota body =
+  JSON.stringify(rejected) when limited) -- the Claude Agent
+  runtime itself is still missing, so neither is wired.
+- Permission list no longer boots idle locations (list only;
+  create/get/reply keep session-location semantics).
+- Persistent terminals resolve the configured shell from the
+  session location (request location fallback) when create has
+  no command; explicit command untouched.
+- Quiet-cancel wire: job cancel ?quiet=true removes without a
+  cancellation notice; default/false queues the cancelled
+  notice. In-process callers pass quiet explicitly (TUI false).
+- Video jobs: generate configure starts the polling loop, so
+  standalone restart resumes provider video jobs. The background
+  recovery layer (persisted recovery record, cancelled synthetic
+  with the three failure wordings) is still open.
+- Transcription word/segment times: timestamps request field,
+  verbose_json + timestamp_granularities, segments/words only
+  when asked, whisper*/jeff-asr/diarize capabilities, exact
+  unsupported wording. The generate.transcription and
+  generate.speech routes are live again (2.6.6), schema-validated
+  instead of the v2.5.1 404.
+- Audio chat models: request validation order and wording,
+  transcription chat-completions catalog fallback, dedicated vs
+  chat routing rejections (image context, no-audio-input). The
+  language-model transcription path (verbatim system prompt,
+  audio markers, Gemini safetySettings, content-filter wording)
+  is still open; chat audio models currently return
+  UnsupportedModel instead of transcribing.
