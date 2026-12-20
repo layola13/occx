@@ -18,7 +18,11 @@
  (public_name ocmini)
  (modules ocmini_main ocmini_http sq_tls bear_tls_server bear_mlkem
   bear_chacha)
- (libraries unix threads ocmini_lib))
+ (libraries unix threads ocmini_lib)
+ (foreign_stubs
+  (language c)
+  (names ocmini_stubs)
+  (flags -D_GNU_SOURCE -fPIC)))
 
 (test
  (name test_ocmini)
