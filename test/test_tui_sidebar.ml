@@ -203,18 +203,19 @@ let () =
   assert (contains compact "⌕");
   (* composer: order, busy default, switch, close, hints *)
   assert (
-    Tui_sidebar.busy_tab ~scripts:1 ~subagents:2 ~shells:1
+    Tui_sidebar.busy_tab ~scripts:1 ~images:0 ~videos:0 ~subagents:2 ~shells:1
     = Tui_sidebar.Subagents);
   assert (
-    Tui_sidebar.busy_tab ~scripts:1 ~subagents:0 ~shells:1
-    = Tui_sidebar.Scripts);
+    Tui_sidebar.busy_tab ~scripts:1 ~images:0 ~videos:0 ~subagents:0
+      ~shells:1
+    = Tui_sidebar.Jobs);
   assert (
-    Tui_sidebar.busy_tab ~scripts:0 ~subagents:0 ~shells:1
+    Tui_sidebar.busy_tab ~scripts:0 ~images:0 ~videos:0 ~subagents:0 ~shells:1
     = Tui_sidebar.Shell);
   let composer =
     Tui_sidebar.create_composer ~open_:true
       ~registered:
-        [ Tui_sidebar.Shell; Tui_sidebar.Subagents; Tui_sidebar.Scripts ]
+        [ Tui_sidebar.Shell; Tui_sidebar.Subagents; Tui_sidebar.Jobs ]
       ~entries:
         [
           (Tui_sidebar.Subagents, [ "explore: find files" ]);

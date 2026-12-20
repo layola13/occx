@@ -1,13 +1,15 @@
-# Upstream 2.5.1 -> 2.6.4 alignment
+# Upstream 2.5.1 -> 2.6.6 alignment
 
 User directed 2026-12-20: update the original reference to the
-latest (2.6.4); the no-chasing-upstream rule is lifted. Note:
-remote also has v2.6.5/v2.6.6 tags; this line aligns to 2.6.4 as
-directed, next line should re-check.
+latest; the no-chasing-upstream rule is lifted. Target moved
+2.6.4 -> v2.6.6 (latest, user 2026-12-20). 2.6.4->2.6.6 is
+1767 files, mostly desktop (1542) + core (85) + cli-rs (60);
+tui only 4 files (dialog-model sign-in default
+gemini-4-hydrogen -> gemini-helium, absorbed in par205).
 
 ## Scale
 
-10924 files changed (+1.73M/-0.74M lines), mostly restructure:
+11221 files changed (2.5.1->2.6.6) (+1.73M/-0.74M lines), mostly restructure:
 desktop 5039, app 1493, gui-plugins 1303, ai 599, cli-rs 422
 (new Rust CLI/TUI beside TS), core 414, session-ui 383,
 ai-rs 302, tui 125, ui 72, server 48, plugin 46, data 44,
@@ -60,3 +62,28 @@ footer total-cost core item.
 3. ai+codemode+plugin: provider/tool/plugin surface.
 4. cli commands/flags/help.
 5. Web UI (app/session-ui) -- self-made bundle gap remains.
+
+## Batch 2 (par205): tui surface
+
+Absorbed: keybind defaults (command.palette.show
+ctrl+p,ctrl+shift+p,super+k; session.message.user.next/previous
+super+alt+]/[ -- handlers were missing entirely, added
+scrollToMessage semantics for message/user next/previous);
+composer scripts tab -> jobs tab (listedJobs: codemode+image+
+video, main session only; Scripts name/rows when scripts alone,
+Jobs + kind column when media joins; busyTab opens Jobs on
+scripts/images/videos; cancel covers media jobs);
+fitExecuteCallSummary (URL path -> sibling args -> host
+shedding, userinfo elision, wide-char width); dialog-model
+sign-in default gemini-helium/high (2.6.6).
+
+Still open in tui batch: reference-completion @alias
+autocomplete (needs location reference data in TUI), compaction
+fold experiment rendering + session.compaction.toggle,
+subagents-tab/inline subagent cost (needs family cost in TUI
+data, same as batch 1), stash flock/watch multi-terminal sync,
+program-status done/error states (terminal-results experiment),
+session-list pinned-global inclusion, dialog inset/layout
+refactors, Go refusal notice wording (usage.tsx), startup
+--continue/--session resolving flow, terminal-dimensions
+shared resize ordering.

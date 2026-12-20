@@ -28,7 +28,7 @@
      compact rail under width 12 with ⌕ search control, unread
      markers, open/close/reopen/move/cycle/history semantics.
    - routes/session/composer/: tab order subagents/shell/scripts/
-     terminals, labels Subagents/Shell/Scripts/Terminals, header
+     terminals, labels Subagents/Shell/Scripts|Jobs/Terminals, header
      with esc, footer hints + "tabs ←/→", left/right switch,
      escape/ctrl+c close (composer mode keymap layer).
    - config/keybind.ts: session.sidebar.toggle <leader>b,
@@ -1635,20 +1635,23 @@ let step_sidebar ~total_width ~tabs_width sidebar = function
 
 (* --- composer (routes/session/composer) --- *)
 
-type composer_tab_id = Subagents | Shell | Scripts | Terminals
+type composer_tab_id = Subagents | Shell | Jobs | Terminals
 
-let composer_tab_label = function
+(* jobs-tab.tsx: a list of scripts alone keeps the Scripts name;
+   one with an image or a video is Jobs (mixed set by the app). *)
+let composer_tab_label ?(mixed = false) = function
   | Subagents -> "Subagents"
   | Shell -> "Shell"
-  | Scripts -> "Scripts"
+  | Jobs -> if mixed then "Jobs" else "Scripts"
   | Terminals -> "Terminals"
 
-let composer_tab_order = [ Subagents; Shell; Scripts; Terminals ]
+let composer_tab_order = [ Subagents; Shell; Jobs; Terminals ]
 
-(* tabs.ts busyTab *)
-let busy_tab ~scripts ~subagents ~shells =
+(* tabs.ts busyTab (2.6.6): subagents, then scripts/media jobs,
+   then shell, else subagents *)
+let busy_tab ~scripts ~images ~videos ~subagents ~shells =
   if subagents > 0 then Subagents
-  else if scripts > 0 then Scripts
+  else if scripts > 0 || images > 0 || videos > 0 then Jobs
   else if shells > 0 then Shell
   else Subagents
 
@@ -1660,6 +1663,7 @@ type composer = {
   entries : (composer_tab_id * string list) list;
   entry_ids : (composer_tab_id * string list) list;
   selected : int;
+  jobs_mixed : bool;
   theme : Tui_theme.t;
   color_enabled : bool;
 }
@@ -1681,6 +1685,7 @@ let create_composer ?(open_ = false) ?(registered = [ Subagents; Shell ])
     registered;
     active_tab;
     chosen = false;
+    jobs_mixed = false;
     entries;
     entry_ids;
     selected = 0;
@@ -1695,7 +1700,7 @@ let composer_entries composer =
 let composer_empty_text = function
   | Subagents -> " No active subagents"
   | Shell -> " No shell commands"
-  | Scripts -> " No scripts"
+  | Jobs -> " No scripts"
   | Terminals -> " No terminals"
 
 (* Per-tab footer hints (label, shortcut) from the tab components. *)
@@ -1708,7 +1713,7 @@ let composer_hints composer =
   | Shell ->
       if has_entries then [ ("output", "return"); ("kill", "ctrl+d") ]
       else []
-  | Scripts -> if has_entries then [ ("cancel", "ctrl+d") ] else []
+  | Jobs -> if has_entries then [ ("cancel", "ctrl+d") ] else []
   | Terminals -> []
 
 type composer_key =
@@ -1804,7 +1809,7 @@ let render_composer ?color ~width composer =
     in
     let header_visible =
       let labels =
-        List.map composer_tab_label composer.registered
+        List.map (composer_tab_label ~mixed:composer.jobs_mixed) composer.registered
         |> String.concat "  "
       in
       let gap = max 1 (inner - 1 - text_width labels - 3) in
@@ -1817,12 +1822,12 @@ let render_composer ?color ~width composer =
                let active = id = composer.active_tab in
                Tui_theme.style ~enabled
                  ~fg:(if active then theme.text_base else theme.text_muted)
-                 ~bg ~bold:active (composer_tab_label id))
+                 ~bg ~bold:active (composer_tab_label ~mixed:composer.jobs_mixed id))
         |> String.concat
              (Tui_theme.style ~enabled ~bg "  ")
       in
       let labels_visible =
-        List.map composer_tab_label composer.registered
+        List.map (composer_tab_label ~mixed:composer.jobs_mixed) composer.registered
         |> String.concat "  "
       in
       let gap = max 1 (inner - 1 - text_width labels_visible - 3) in

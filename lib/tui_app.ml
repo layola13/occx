@@ -823,16 +823,58 @@ let script_elapsed (job : Codemode_exec.job_info) =
       Printf.sprintf "%dm %ds" (seconds / 60) (seconds mod 60)
     else Printf.sprintf "%dh %dm" (seconds / 3600) (seconds mod 3600 / 60)
 
-(* Refresh the composer's Shell/Scripts tabs from the live job
+(* Refresh the composer's Shell/Jobs tabs from the live job
    registries (shell-tab.tsx entries: running shells by command
-   first line; scripts-tab.tsx registers only while a script runs,
-   label + elapsed). Subagents/Terminals entries are state-owned. *)
+   first line; jobs-tab.tsx registers only while a listed job
+   runs -- codemode scripts plus image/video jobs, main session
+   only; a scripts-only list keeps the Scripts name and rows,
+   a mixed list names every row's kind, kind padded to 6).
+   Subagents/Terminals entries are state-owned. *)
+let running_media_jobs state =
+  let session = (tui state).Tui.session in
+  if session.Session.parentID <> None then []
+  else
+    Background_jobs.list session.Session.id
+    |> List.filter (fun (job : Background_jobs.job) ->
+           (job.kind = Background_jobs.Image
+           || job.kind = Background_jobs.Video)
+           && job.status = Running)
+
+let media_job_label (job : Background_jobs.job) =
+  (* util/session.ts jobLabel: basename of the output path (either
+     separator), image rows carry the model as detail *)
+  let path = Option.value job.path ~default:"" in
+  let title =
+    match
+      String.split_on_char '/' path
+      |> List.concat_map (String.split_on_char '\\')
+      |> List.rev
+    with
+    | last :: _ when last <> "" -> last
+    | _ -> path
+  in
+  match job.kind with
+  | Background_jobs.Image ->
+      ("Image", title, Option.value job.model ~default:"")
+  | _ -> ("Video", title, "")
+
+let elapsed_of_started started_at =
+  let ms = max 0. ((Unix.gettimeofday () -. started_at) *. 1000.) in
+  if ms < 60_000. then Printf.sprintf "%ds" (int_of_float (ms /. 1000.))
+  else
+    let seconds = int_of_float (ms /. 1000.) in
+    if seconds < 3600 then
+      Printf.sprintf "%dm %ds" (seconds / 60) (seconds mod 60)
+    else Printf.sprintf "%dh %dm" (seconds / 3600) (seconds mod 3600 / 60)
+
 let composer_with_live_jobs state =
   let composer = state.composer in
   if not composer.open_ then composer
   else
     let shells = running_shell_jobs state in
     let scripts = running_script_jobs state in
+    let media = running_media_jobs state in
+    let mixed = media <> [] in
     let shell_entries =
       List.map
         (fun (job : Background_jobs.job) ->
@@ -840,35 +882,54 @@ let composer_with_live_jobs state =
           |> String.split_on_char '\n' |> List.hd)
         shells
     in
-    let script_entries =
+    (* listedJobs order is start order across kinds *)
+    let listed =
       List.map
-        (fun job -> script_label state job ^ "  " ^ script_elapsed job)
+        (fun (job : Codemode_exec.job_info) ->
+          ( job.started_at,
+            job.id,
+            "Script",
+            script_label state job,
+            "" ))
         scripts
+      @ List.map
+          (fun (job : Background_jobs.job) ->
+            let kind, title, detail = media_job_label job in
+            (job.started_at, job.id, kind, title, detail))
+          media
+      |> List.sort (fun (a, _, _, _, _) (b, _, _, _, _) -> compare a b)
     in
+    let job_entries =
+      List.map
+        (fun (started_at, _, kind, title, detail) ->
+          (if mixed then Printf.sprintf "%-6s " kind else "")
+          ^ title
+          ^ (if detail = "" then "" else " " ^ detail)
+          ^ "  " ^ elapsed_of_started started_at)
+        listed
+    in
+    let job_ids = List.map (fun (_, id, _, _, _) -> id) listed in
     let entries =
       composer.entries
       |> List.filter (fun (tab, _) ->
-             tab <> Tui_sidebar.Shell && tab <> Tui_sidebar.Scripts)
+             tab <> Tui_sidebar.Shell && tab <> Tui_sidebar.Jobs)
       |> fun rest ->
       (Tui_sidebar.Shell, shell_entries)
-      :: (if scripts = [] then rest
-          else (Tui_sidebar.Scripts, script_entries) :: rest)
+      :: (if listed = [] then rest
+          else (Tui_sidebar.Jobs, job_entries) :: rest)
     in
     let entry_ids =
       composer.entry_ids
       |> List.filter (fun (tab, _) ->
-             tab <> Tui_sidebar.Shell && tab <> Tui_sidebar.Scripts)
+             tab <> Tui_sidebar.Shell && tab <> Tui_sidebar.Jobs)
       |> fun rest ->
       (Tui_sidebar.Shell, List.map (fun (j : Background_jobs.job) -> j.id) shells)
-      :: (if scripts = [] then rest
-          else
-            ( Tui_sidebar.Scripts,
-              List.map (fun (j : Codemode_exec.job_info) -> j.id) scripts )
-            :: rest)
+      :: (if listed = [] then rest
+          else (Tui_sidebar.Jobs, job_ids) :: rest)
     in
     let registered =
       [ Tui_sidebar.Subagents; Tui_sidebar.Shell ]
-      @ (if scripts = [] then [] else [ Tui_sidebar.Scripts ])
+      @ (if listed = [] then [] else [ Tui_sidebar.Jobs ])
       @ (if List.mem Tui_sidebar.Terminals composer.registered then
            [ Tui_sidebar.Terminals ]
          else [])
@@ -877,7 +938,14 @@ let composer_with_live_jobs state =
       if List.mem composer.active_tab registered then composer.active_tab
       else Tui_sidebar.Subagents
     in
-    { composer with registered; active_tab; entries; entry_ids }
+    {
+      composer with
+      registered;
+      active_tab;
+      entries;
+      entry_ids;
+      jobs_mixed = mixed;
+    }
 
 let leader_pending state =
   match state.live.app.leader with
@@ -4524,7 +4592,7 @@ let open_subagents_composer state =
     in
     let ids = List.map (fun (e : Tui_dialog.session_entry) -> e.id) descendants in
     (* routes/session/index.tsx openingTab: busyTab(busyCounts) --
-       a running clone shell opens on Shell, a script on Scripts,
+       a running clone shell opens on Shell, a listed job on Jobs,
        subagents first while one runs (child sessions always
        Subagents). *)
     let active_tab =
@@ -4532,6 +4600,18 @@ let open_subagents_composer state =
       else
         Tui_sidebar.busy_tab
           ~scripts:(List.length (running_script_jobs state))
+          ~images:
+            (List.length
+               (List.filter
+                  (fun (job : Background_jobs.job) ->
+                    job.kind = Background_jobs.Image)
+                  (running_media_jobs state)))
+          ~videos:
+            (List.length
+               (List.filter
+                  (fun (job : Background_jobs.job) ->
+                    job.kind = Background_jobs.Video)
+                  (running_media_jobs state)))
           ~subagents:
             (List.length
                (List.filter
@@ -5309,6 +5389,41 @@ let rec dispatch_command state command =
   | "model.cycle_recent_reverse" -> cycle_model state ~favorite:false (-1)
   | "model.cycle_favorite" -> cycle_model state ~favorite:true 1
   | "model.cycle_favorite_reverse" -> cycle_model state ~favorite:true (-1)
+  | "session.message.next" | "session.message.previous"
+  | "session.message.user.next" | "session.message.user.previous" ->
+      (* routes/session scrollToMessage: jump to the next/previous
+         message boundary from the current scroll top (userOnly
+         restricts to user messages); no target leaves the view *)
+      let user_only =
+        command = "session.message.user.next"
+        || command = "session.message.user.previous"
+      in
+      let forward =
+        command = "session.message.next"
+        || command = "session.message.user.next"
+      in
+      let _, _, _, offset = transcript_metrics state in
+      let offsets =
+        Session.history (tui state).Tui.session
+        |> List.filter_map (fun message ->
+               if user_only && Message.type_name message <> "user" then
+                 None
+               else
+                 Option.map
+                   (fun line -> (line, Message.id message))
+                   (message_line_offset state (Message.id message)))
+      in
+      let target =
+        if forward then
+          List.find_opt (fun (line, _) -> line > offset) offsets
+        else
+          List.rev offsets
+          |> List.find_opt (fun (line, _) -> line < offset)
+      in
+      (match target with
+       | Some (_, message_id) ->
+           (close_dialog (jump_to_message state message_id), Continue)
+       | None -> (state, Continue))
   | "session.messages_last_user" ->
       (* routes/session: jump to the most recent user message
          with non-empty text *)
@@ -6540,7 +6655,7 @@ let select_dialog state kind value =
       | _ -> (state, Continue))
 
 (* dialog-model.tsx openAfterSignIn: google-ai-plan preset selects
-   gemini-4-hydrogen/high when available, else the model picker
+   gemini-helium/high when available, else the model picker
    filtered to the integration just connected. *)
 let open_after_sign_in state integration_id =
   let preset =
@@ -6548,7 +6663,7 @@ let open_after_sign_in state integration_id =
       List.find_opt
         (fun (model : Tui_dialog.model_entry) ->
           model.provider_id = integration_id
-          && model.model_id = "gemini-4-hydrogen")
+          && model.model_id = "gemini-helium")
         state.models
     else None
   in
@@ -6557,11 +6672,11 @@ let open_after_sign_in state integration_id =
       let state, _ =
         select_dialog
           { state with model_integration = Some integration_id }
-          Models (integration_id ^ "/gemini-4-hydrogen")
+          Models (integration_id ^ "/gemini-helium")
       in
       let variants =
         Option.value
-          (List.assoc_opt (integration_id ^ "/gemini-4-hydrogen")
+          (List.assoc_opt (integration_id ^ "/gemini-helium")
              state.model_variants)
           ~default:[]
       in
@@ -16359,6 +16474,15 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   then dispatch_command state "model.cycle_favorite_reverse"
                   else if bound state "session.messages_last_user" event
                   then dispatch_command state "session.messages_last_user"
+                  else if bound state "session.message.user.next" event
+                  then dispatch_command state "session.message.user.next"
+                  else if bound state "session.message.user.previous" event
+                  then
+                    dispatch_command state "session.message.user.previous"
+                  else if bound state "session.message.next" event
+                  then dispatch_command state "session.message.next"
+                  else if bound state "session.message.previous" event
+                  then dispatch_command state "session.message.previous"
                   else if bound state "terminal.suspend" event then
                     dispatch_command state "terminal.suspend"
                   else if bound state "open.menu" event then

@@ -158,6 +158,219 @@ let replace_all ~pattern ~with_ s =
     go 0;
     Buffer.contents buf
 
+
+(* util/tool-display.ts fitExecuteCallSummary (2.6.6): an execute
+   inner-call summary that overflows its row sheds URL path first,
+   then sibling args, then the URL host, keeping host + final
+   segment where they fit. Non-HTTP summaries stay whole (the row
+   truncates). *)
+let collapse_whitespace s =
+  let buf = Buffer.create (String.length s) in
+  let pending = ref false in
+  String.iter
+    (fun c ->
+      if c = ' ' || c = '\t' || c = '\n' || c = '\r' then pending := true
+      else begin
+        if !pending && Buffer.length buf > 0 then Buffer.add_char buf ' ';
+        pending := false;
+        Buffer.add_char buf c
+      end)
+    s;
+  (* JS replace(/\s+/g," ") keeps one leading/trailing space *)
+  let lead =
+    String.length s > 0
+    && (s.[0] = ' ' || s.[0] = '\t' || s.[0] = '\n' || s.[0] = '\r')
+  in
+  let trail =
+    String.length s > 0
+    &&
+    let c = s.[String.length s - 1] in
+    c = ' ' || c = '\t' || c = '\n' || c = '\r'
+  in
+  (if lead then " " else "") ^ Buffer.contents buf
+  ^ if trail && Buffer.length buf > 0 then " " else ""
+
+type http_url = { url_head : string; url_rest : string }
+
+let parse_http_url value =
+  let trimmed = String.trim value in
+  let lower = String.lowercase_ascii trimmed in
+  let scheme_len =
+    if String.length lower >= 8 && String.sub lower 0 8 = "https://"
+    then Some 8
+    else if String.length lower >= 7 && String.sub lower 0 7 = "http://"
+    then Some 7
+    else None
+  in
+  match scheme_len with
+  | None -> None
+  | Some scheme_len ->
+      let rest_all =
+        String.sub trimmed scheme_len (String.length trimmed - scheme_len)
+      in
+      let authority_len =
+        let rec go i =
+          if i >= String.length rest_all then i
+          else
+            match rest_all.[i] with
+            | '/' | '?' | '#' | '\\' -> i
+            | _ -> go (i + 1)
+        in
+        go 0
+      in
+      if authority_len = 0 then None
+      else
+        let authority = String.sub rest_all 0 authority_len in
+        let host =
+          match String.rindex_opt authority '@' with
+          | Some at ->
+              String.sub authority (at + 1)
+                (String.length authority - at - 1)
+          | None -> authority
+        in
+        if host = "" || contains authority " " then None
+        else
+          let head =
+            match String.rindex_opt authority '@' with
+            | Some at ->
+                String.sub trimmed 0 scheme_len ^ "\u{2026}@"
+                ^ String.sub authority (at + 1)
+                    (String.length authority - at - 1)
+            | None -> String.sub trimmed 0 (scheme_len + authority_len)
+          in
+          Some
+            {
+              url_head = head;
+              url_rest =
+                String.sub rest_all authority_len
+                  (String.length rest_all - authority_len);
+            }
+
+let shorten_url url max_width =
+  let base = url.url_head ^ url.url_rest in
+  if Tui_util.string_width base <= max_width then base
+  else if
+    String.length url.url_rest = 0 || url.url_rest.[0] <> '/'
+  then Tui_util.truncate_width base max_width
+  else
+    let cut =
+      let rec go i =
+        if i >= String.length url.url_rest then None
+        else if url.url_rest.[i] = '?' || url.url_rest.[i] = '#' then
+          Some i
+        else go (i + 1)
+      in
+      go 0
+    in
+    let pathname =
+      match cut with
+      | Some i -> String.sub url.url_rest 0 i
+      | None -> url.url_rest
+    in
+    let segments =
+      String.split_on_char '/' pathname |> List.filter (fun x -> x <> "")
+    in
+    if List.length segments < 2 then
+      Tui_util.truncate_width base max_width
+    else
+      let compact =
+        url.url_head ^ "/\u{2026}/"
+        ^ List.nth segments (List.length segments - 1)
+        ^ (if pathname.[String.length pathname - 1] = '/' then "/"
+           else "")
+        ^
+        match cut with
+        | Some i ->
+            String.sub url.url_rest i (String.length url.url_rest - i)
+        | None -> ""
+      in
+      if Tui_util.string_width compact <= max_width then compact
+      else Tui_util.truncate_width base max_width
+
+let execute_call_summary tool entries =
+  let args =
+    List.map (fun (key, value) -> key ^ "=" ^ value) entries
+    |> String.concat ", "
+  in
+  collapse_whitespace
+    (tool ^ if args = "" then "" else " [" ^ args ^ "]")
+
+let fit_execute_call_summary tool entries max_width =
+  let full = execute_call_summary tool entries in
+  if max_width <= 0 then full
+  else
+    let overflow = ref (Tui_util.string_width full - max_width) in
+    if !overflow <= 0 then full
+    else
+      let entries =
+        List.map
+          (fun (key, value) ->
+            let raw = collapse_whitespace value in
+            (collapse_whitespace key, raw, parse_http_url raw))
+          entries
+      in
+      if not (List.exists (fun (_, _, url) -> url <> None) entries)
+      then full
+      else begin
+        let values = Array.of_list (List.map (fun (_, raw, _) -> raw) entries) in
+        let trim mode =
+          List.iteri
+            (fun index (_, _, url) ->
+              if !overflow > 0 then
+                let is_url = url <> None in
+                if (mode = `Other) <> is_url then begin
+                  let width = Tui_util.string_width values.(index) in
+                  let min_width =
+                    match mode with
+                    | `Url_path ->
+                        let url = Option.get url in
+                        min width
+                          (Tui_util.string_width url.url_head
+                          +
+                          if
+                            String.length url.url_rest > 0
+                            && url.url_rest.[0] = '/'
+                          then 2
+                          else if url.url_rest <> "" then 1
+                          else 0)
+                    | `Other -> if width <= 4 then width else 1
+                    | `Url_host -> 1
+                  in
+                  let limit = max min_width (width - !overflow) in
+                  if limit < width then begin
+                    let next =
+                      match url with
+                      | Some url -> shorten_url url limit
+                      | None -> Tui_util.truncate_width values.(index) limit
+                    in
+                    values.(index) <- next;
+                    overflow :=
+                      !overflow - (width - Tui_util.string_width next)
+                  end
+                end)
+            entries
+        in
+        trim `Url_path;
+        trim `Other;
+        let url_width =
+          List.fold_left
+            (fun sum (index, (_, _, url)) ->
+              sum
+              +
+              if url <> None then Tui_util.string_width values.(index)
+              else 0)
+            0
+            (List.mapi (fun i e -> (i, e)) entries)
+        in
+        if !overflow > 0 && !overflow < url_width then trim `Url_host;
+        tool ^ " ["
+        ^ (entries
+           |> List.mapi (fun index (label, _, _) ->
+                  label ^ "=" ^ values.(index))
+           |> String.concat ", ")
+        ^ "]"
+      end
+
 (* util/locale.ts titlecase: /\b\w/g upper-cased. *)
 let titlecase s =
   let buf = Bytes.of_string s in
@@ -3861,31 +4074,30 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                                         (fun (key, value) ->
                                           match value with
                                           | Message.String v ->
-                                              Some (key ^ "=" ^ v)
+                                              Some (key, v)
                                           | Message.Int i ->
                                               Some
-                                                (key ^ "="
-                                                ^ string_of_int i)
+                                                (key, string_of_int i)
                                           | Message.Float f ->
                                               Some
-                                                (key ^ "="
-                                                ^ string_of_float f)
+                                                ( key,
+                                                  (* JS String(number) *)
+                                                  if
+                                                    f = Float.trunc f
+                                                    && Float.abs f < 1e15
+                                                  then
+                                                    Printf.sprintf "%.0f" f
+                                                  else
+                                                    string_of_float f )
                                           | Message.Bool b ->
                                               Some
-                                                (key ^ "="
-                                                ^ string_of_bool b)
+                                                (key, string_of_bool b)
                                           | _ -> None)
                                | _ -> []
                              in
                              Some
-                               ( tool
-                                 ^ (if args = [] then ""
-                                    else
-                                      " ["
-                                      ^ String.concat ", " args
-                                      ^ "]")
-                                 |> replace_all ~pattern:"\n"
-                                      ~with_:" ",
+                               ( fit_execute_call_summary tool args
+                                   (max 1 (width - 5)),
                                  call_status )
                          | _ -> None)
                      | _ -> None)

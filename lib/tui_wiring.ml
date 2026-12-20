@@ -3532,7 +3532,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              true
          | Composer_select (tab, index) ->
              (* Only Subagents entries are sessions; Shell output /
-                Scripts select are handled in the tab components
+                Jobs select are handled in the tab components
                 (shell-tab.tsx DialogShellOutput) -- never activate
                 a job id as a session. *)
              (match tab with
@@ -3568,8 +3568,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                       ignore (Session_execution.interrupt id)
                   | Tui_sidebar.Shell ->
                       ignore (Background_jobs.cancel_any id)
-                  | Tui_sidebar.Scripts ->
-                      ignore (Codemode_exec.cancel_job id)
+                  | Tui_sidebar.Jobs ->
+                      (* jobs-tab.tsx cancel: experimental.job.cancel
+                         covers codemode and media jobs alike *)
+                      if not (Codemode_exec.cancel_job id) then
+                        ignore (Background_jobs.cancel_any id)
                   | Tui_sidebar.Terminals -> ())
               | None -> ());
              true

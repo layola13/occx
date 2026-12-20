@@ -3,8 +3,10 @@
 ## Direction (user, 2026-12-17)
 - Lightweight and fast, mainly for low-spec machines. Memory is the top
   priority: total RSS must never exceed 1G.
-- 1:1 semantic replica of opencode v2.5.1. Do not chase upstream 2.6.x;
-  adopt only bug-class fixes. No original design.
+- 1:1 semantic replica of opencode, alignment target v2.6.6
+  (user 2026-12-20: update to latest, diff table in
+  docs/UPSTREAM-2.6.4.md, absorb in batches). No original design
+  in the core; new features go in independent plugins.
 - **0.1.13 goal: remove Bun completely.** The system must not need Bun
   (or Node/JS) installed. Tool calls are written in OCaml.
 - The Bun fetch transport is replaced by **sqrequest**: an independent
