@@ -116,4 +116,29 @@ let () =
    with
    | Some c -> check "match-current-provider" (c.provider_id = "mock")
    | None -> check "match-current-provider" false);
+  (* slash commands share the same core API as dialogue commands *)
+  check "slash-model" (p "/model ember" = Ocmini_cmd.Switch_model "ember");
+  check "slash-model-bare" (p "/model" = Ocmini_cmd.List_models);
+  check "slash-agent" (p "/agent plan" = Ocmini_cmd.Switch_agent "plan");
+  check "slash-agent-bare" (p "/agent" = Ocmini_cmd.List_agents);
+  check "slash-variant"
+    (p "/variant high" = Ocmini_cmd.Switch_variant "high");
+  check "slash-cd" (p "/cd /tmp" = Ocmini_cmd.Switch_dir "/tmp");
+  check "slash-new" (p "/new" = Ocmini_cmd.New_session);
+  check "slash-compact" (p "/compact" = Ocmini_cmd.Compact);
+  check "slash-help" (p "/help" = Ocmini_cmd.Help);
+  check "slash-status" (p "/status" = Ocmini_cmd.Status);
+  check "slash-q" (p "/q" = Ocmini_cmd.Exit);
+  check "slash-thinking" (p "/thinking off" = Ocmini_cmd.Set_thinking false);
+  check "slash-tools" (p "/tools on" = Ocmini_cmd.Set_tools true);
+  (* placeholder: empty input shows muted hint, typing hides it *)
+  let state = Mini.create (Session.create "ses_placeholder") in
+  let empty = Mini.ocmini_input_line ~width:80 state in
+  check "placeholder-shown" (has empty "Ask anything, / for commands");
+  check "placeholder-hint" (has empty "切换到 ember 模型");
+  check "placeholder-muted" (has empty "\027[");
+  let typed = { state with Mini.input = "hi" } in
+  let line = Mini.ocmini_input_line ~width:80 typed in
+  check "placeholder-hidden" (not (has line "Ask anything"));
+  check "placeholder-typed" (has line "> hi");
   print_endline "test_ocmini ok"

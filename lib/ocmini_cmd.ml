@@ -78,7 +78,7 @@ let parse input =
   if text = "" then Prompt raw
   else if
     mem low
-      [ "退出"; "再见"; "exit"; "quit"; "/exit"; "/quit"; "q" ]
+      [ "退出"; "再见"; "exit"; "quit"; "/exit"; "/quit"; "/q"; "q" ]
   then Exit
   else if
     mem low
@@ -104,7 +104,7 @@ let parse input =
   else if
     mem low
       [
-        "当前状态"; "状态"; "status"; "pwd"; "当前目录"; "现在在哪个目录";
+        "当前状态"; "状态"; "status"; "/status"; "pwd"; "当前目录"; "现在在哪个目录";
         "现在用的什么模型"; "当前模型"; "用的什么模型";
       ]
   then Status
@@ -112,24 +112,24 @@ let parse input =
     mem low
       [
         "有哪些模型"; "模型列表"; "列出模型"; "/models"; "models";
-        "list models"; "可用模型";
+        "list models"; "可用模型"; "/model";
       ]
   then List_models
   else if
     mem low
-      [ "有哪些agent"; "agent列表"; "列出agent"; "/agents"; "agents" ]
+      [ "有哪些agent"; "agent列表"; "列出agent"; "/agents"; "/agent"; "agents" ]
   then List_agents
   else if
     mem low
-      [ "显示思考"; "打开思考"; "开启思考"; "thinking on"; "show thinking" ]
+      [ "显示思考"; "打开思考"; "开启思考"; "thinking on"; "show thinking"; "/thinking on"; "/thinking show" ]
   then Set_thinking true
   else if
     mem low
-      [ "隐藏思考"; "关闭思考"; "thinking off"; "hide thinking" ]
+      [ "隐藏思考"; "关闭思考"; "thinking off"; "hide thinking"; "/thinking off"; "/thinking hide" ]
   then Set_thinking false
-  else if mem low [ "显示工具"; "打开工具"; "tools on"; "show tools" ]
+  else if mem low [ "显示工具"; "打开工具"; "tools on"; "show tools"; "/tools on"; "/tools show" ]
   then Set_tools true
-  else if mem low [ "隐藏工具"; "关闭工具"; "tools off"; "hide tools" ]
+  else if mem low [ "隐藏工具"; "关闭工具"; "tools off"; "hide tools"; "/tools off"; "/tools hide" ]
   then Set_tools false
   else
     (* directory switches first: 切换到目录 X must not read as model *)
@@ -320,4 +320,7 @@ let help_text =
    · 当前状态 — 显示模型/agent/目录\n\
    · 帮助 — 本列表\n\
    · 退出 — 退出 ocmini\n\
-   其他任何话直接发给模型。"
+   其他任何话直接发给模型。\n\
+   slash 命令同样可用（与对话指令共用同一核心 API）：/model <模型> \
+   /agent <agent> /variant <等级> /cd <路径> /new /compact /status \
+   /models /agents /thinking on|off /tools on|off /help /q"

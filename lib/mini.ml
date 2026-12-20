@@ -874,6 +874,20 @@ let placeholder_text state =
         "Ask anything, / for commands, @ for context"
         ^ if state.options.mono then "..." else "…"
 
+(* ocmini input placeholder: like the original mini placeholder but
+   for conversation settings; shown only on empty input, in the
+   same muted tone as Thinking (text_muted), gone once typing. *)
+let ocmini_placeholder_text =
+  "Ask anything, / for commands, or say 切换到 ember 模型 / 帮助…"
+
+let ocmini_input_line ~width state =
+  pad width
+    ("> "
+    ^
+    if state.input = "" then
+      styled state mini_theme.text_muted ocmini_placeholder_text
+    else state.input)
+
 (* footerPromptLayout: padding 1 when height >= max rows + 4,
    textarea 1..6 rows. *)
 let prompt_padding ~height =

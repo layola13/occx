@@ -14097,7 +14097,7 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                      [ Mini.pad width ("Working" ^ dots) ]
                    else [])
                   @ [
-                    Mini.pad width ("> " ^ mini.Mini.input);
+                    Mini.ocmini_input_line ~width mini;
                     Mini.pad width
                       (Printf.sprintf
                          "%s/%s%s \xc2\xb7 %s \xc2\xb7 %s \xc2\xb7 %s"
