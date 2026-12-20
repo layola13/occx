@@ -187,6 +187,7 @@ let () =
                message = "boom";
                status = None;
                retryAfterMs = None;
+               response_body = None;
              };
            content = None;
            metadata = None;
@@ -281,6 +282,7 @@ let () =
           message = "Step interrupted";
           status = None;
           retryAfterMs = None;
+          response_body = None;
         }
       []
   in
@@ -298,6 +300,7 @@ let () =
           message = "nope";
           status = None;
           retryAfterMs = None;
+          response_body = None;
         }
       []
   in

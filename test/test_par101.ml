@@ -95,12 +95,26 @@ let () =
     (contains diff
        (fg_seq ~bold:true theme.Tui_theme.text_feedback_info.base
        ^ "@@ -1 +1 @@"));
-  check "diff add success"
+  check "diff add exact"
     (contains diff
-       (fg_seq theme.Tui_theme.text_feedback_success.base ^ "+new line"));
-  check "diff del error"
+       ("\027[" ^ Printf.sprintf "38;2;%d;%d;%d;48;2;%d;%d;%d"
+          theme.Tui_theme.diff.text_added.r
+          theme.Tui_theme.diff.text_added.g
+          theme.Tui_theme.diff.text_added.b
+          theme.Tui_theme.diff.background_added.r
+          theme.Tui_theme.diff.background_added.g
+          theme.Tui_theme.diff.background_added.b
+        ^ "m+new line"));
+  check "diff del exact"
     (contains diff
-       (fg_seq theme.Tui_theme.text_feedback_error.base ^ "-old line"));
+       ("\027[" ^ Printf.sprintf "38;2;%d;%d;%d;48;2;%d;%d;%d"
+          theme.Tui_theme.diff.text_removed.r
+          theme.Tui_theme.diff.text_removed.g
+          theme.Tui_theme.diff.text_removed.b
+          theme.Tui_theme.diff.background_removed.r
+          theme.Tui_theme.diff.background_removed.g
+          theme.Tui_theme.diff.background_removed.b
+        ^ "m-old line"));
   let plain = mdc "```\nlet x = 1\n```" in
   check "no-lang fence plain"
     (contains plain

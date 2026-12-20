@@ -1715,10 +1715,10 @@ let rec syntax_line ?lang ~color ~theme line =
   let md = theme.Tui_theme.markdown in
   let error_fg = theme.Tui_theme.text_feedback_error.base in
   let buf = Buffer.create (String.length line * 2) in
-  let emit ?(bold = false) ?(italic = false) fg text =
+  let emit ?(bold = false) ?(italic = false) ?bg fg text =
     if text <> "" then
       Buffer.add_string buf
-        (Tui_theme.style ~enabled:color ~fg ~bold ~italic text)
+        (Tui_theme.style ~enabled:color ~fg ?bg ~bold ~italic text)
   in
   let n = String.length line in
   let is_ident_start c =
@@ -1764,28 +1764,31 @@ let rec syntax_line ?lang ~color ~theme line =
     | _ -> false
   in
   (* whole-line languages: diff hunks, markdown source, plain *)
+  (* diff.plus/minus/delta (syntax.ts): diff text color on the
+     matching diff background; context lines are delta. *)
   let whole_line =
     match lang with
-    | None -> Some (md.code_block, false)
+    | None -> Some (md.code_block, false, None)
     | Some "diff" ->
+        let d = theme.Tui_theme.diff in
         if starts_with "@@" line then
-          Some (theme.Tui_theme.text_feedback_info.base, true)
+          Some (theme.Tui_theme.text_feedback_info.base, true, None)
         else if
           starts_with "diff " line || starts_with "index " line
           || starts_with "--- " line || starts_with "+++ " line
           || starts_with "Binary " line
-        then Some (theme.Tui_theme.text_muted, true)
+        then Some (theme.Tui_theme.text_muted, true, None)
         else if starts_with "+" line then
-          Some (theme.Tui_theme.text_feedback_success.base, false)
+          Some (d.text_added, false, Some d.background_added)
         else if starts_with "-" line then
-          Some (theme.Tui_theme.text_feedback_error.base, false)
-        else Some (md.code_block, false)
+          Some (d.text_removed, false, Some d.background_removed)
+        else Some (d.text_context, false, Some d.background_context)
     | Some "markdown" ->
         let t = trim line in
-        if starts_with "#" t then Some (md.heading, true)
+        if starts_with "#" t then Some (md.heading, true, None)
         else if starts_with "```" t || starts_with "~~~" t then
-          Some (theme.Tui_theme.text_muted, false)
-        else if starts_with ">" t then Some (md.block_quote, false)
+          Some (theme.Tui_theme.text_muted, false, None)
+        else if starts_with ">" t then Some (md.block_quote, false, None)
         else None
     | _ -> None
   in
@@ -1803,16 +1806,65 @@ let rec syntax_line ?lang ~color ~theme line =
            && starts_with "<!--" (String.sub line i (min 4 (n - i))))
       then
         let text = String.sub line i (n - i) in
-        let fg, bold =
-          if contains text "FIXME" || contains text "XXX" then
-            (theme.Tui_theme.text_feedback_error.base, true)
-          else if contains text "TODO" || contains text "HACK" then
-            (theme.Tui_theme.text_feedback_warning.base, true)
-          else if contains text "NOTE" then
-            (theme.Tui_theme.text_feedback_info.base, true)
-          else (syn.comment, false)
+        (* comment.error/warning/todo/note (syntax.ts): only the
+           tag word takes the feedback color (bold italic), the
+           rest stays comment. TODO/NOTE are info, HACK/WARNING
+           warning, FIXME/XXX error. *)
+        let tags =
+          [
+            ("FIXME", theme.Tui_theme.text_feedback_error.base);
+            ("XXX", theme.Tui_theme.text_feedback_error.base);
+            ("HACK", theme.Tui_theme.text_feedback_warning.base);
+            ("WARNING", theme.Tui_theme.text_feedback_warning.base);
+            ("TODO", theme.Tui_theme.text_feedback_info.base);
+            ("NOTE", theme.Tui_theme.text_feedback_info.base);
+          ]
         in
-        emit ~italic:true ~bold fg text
+        let rec emit_comment pos =
+          if pos < String.length text then
+            let hit =
+              List.find_map
+                (fun (tag, fg) ->
+                  let lt = String.length tag in
+                  if
+                    pos + lt <= String.length text
+                    && String.sub text pos lt = tag
+                    && (pos = 0
+                       || not
+                            (is_ident text.[pos - 1]))
+                    && (pos + lt = String.length text
+                       || not (is_ident text.[pos + lt]))
+                  then Some (tag, fg)
+                  else None)
+                tags
+            in
+            match hit with
+            | Some (tag, fg) ->
+                emit ~italic:true ~bold:true fg tag;
+                emit_comment (pos + String.length tag)
+            | None ->
+                let rec run m =
+                  if m < String.length text then
+                    let at_tag =
+                      List.exists
+                        (fun (tag, _) ->
+                          let lt = String.length tag in
+                          m + lt <= String.length text
+                          && String.sub text m lt = tag
+                          && (m = 0 || not (is_ident text.[m - 1]))
+                          && (m + lt = String.length text
+                             || not (is_ident text.[m + lt])))
+                        tags
+                    in
+                    if at_tag then m else run (m + 1)
+                  else m
+                in
+                let m = run (pos + 1) in
+                emit ~italic:true syn.comment
+                  (String.sub text pos (m - pos));
+                emit_comment m
+        in
+        emit_comment 0
       else if block_comment && c = '/' && i + 1 < n && line.[i + 1] = '*' then begin
         let rec stop j =
           if j + 1 >= n then n
@@ -2176,6 +2228,129 @@ let rec syntax_line ?lang ~color ~theme line =
         prev_char := '>';
         go (min n (j + 1))
       end
+      else if
+        c = '/'
+        && (lang = Some "javascript" || lang = Some "typescript")
+        && i + 1 < n && line.[i + 1] <> '/' && line.[i + 1] <> '*'
+        && line.[i + 1] <> ' ' && line.[i + 1] <> '='
+        && ((String.contains "=(:,[!&|?;{}+-*%<>^~:" !prev_char
+           || (!prev_char = ' ' && !prev_word = ""))
+           || List.mem !prev_word
+                [ "return"; "typeof"; "case"; "in"; "of"; "new";
+                  "delete"; "void"; "instanceof"; "yield"; "await";
+                  "else"; "do" ])
+      then begin
+        (* string.regexp: keyword color (syntax.ts). A slash in
+           operand position opens a regex literal; after a value
+           it is division and falls through to operator. *)
+        let rec scan j in_class =
+          if j >= n then None
+          else if line.[j] = '\\' then scan (j + 2) in_class
+          else if line.[j] = '[' then scan (j + 1) true
+          else if line.[j] = ']' then scan (j + 1) false
+          else if line.[j] = '/' && not in_class then Some j
+          else scan (j + 1) in_class
+        in
+        match scan (i + 1) false with
+        | Some close when close > i + 1 ->
+            let rec flags j =
+              if j < n && line.[j] >= 'a' && line.[j] <= 'z' then
+                flags (j + 1)
+              else j
+            in
+            let j = flags (close + 1) in
+            emit syn.keyword (String.sub line i (j - i));
+            prev_word := "";
+            prev_char := 'a';
+            go j
+        | _ ->
+            emit syn.operator "/";
+            prev_word := "";
+            prev_char := '/';
+            go (i + 1)
+      end
+      else if
+        c = '#' && lang = Some "rust" && i + 1 < n
+        && (line.[i + 1] = '['
+           || (line.[i + 1] = '!' && i + 2 < n && line.[i + 2] = '['))
+      then begin
+        (* attribute: feedback.warning, whole #[...] group *)
+        let rec scan j depth =
+          if j >= n then n
+          else if line.[j] = '[' then scan (j + 1) (depth + 1)
+          else if line.[j] = ']' then
+            if depth <= 1 then j + 1 else scan (j + 1) (depth - 1)
+          else scan (j + 1) depth
+        in
+        let j = scan i 0 in
+        emit theme.Tui_theme.text_feedback_warning.base
+          (String.sub line i (j - i));
+        prev_word := "";
+        prev_char := ']';
+        go j
+      end
+      else if
+        c = '#'
+        && (lang = Some "c" || lang = Some "cpp")
+        && i + 1 < n && is_ident_start line.[i + 1]
+        && (let rec only_space k =
+              k >= i || ((line.[k] = ' ' || line.[k] = '\t') && only_space (k + 1))
+            in
+            only_space 0)
+      then begin
+        (* keyword.directive: keyword italic; the rest of the
+           line (header string, macro body) tokenizes normally *)
+        let rec stop j =
+          if j < n && is_ident line.[j] then stop (j + 1) else j
+        in
+        let j = stop (i + 1) in
+        let word = String.sub line (i + 1) (j - i - 1) in
+        if
+          List.mem word
+            [ "include"; "define"; "undef"; "ifdef"; "ifndef"; "if";
+              "elif"; "else"; "endif"; "pragma"; "error"; "warning";
+              "line"; "import"; "embed" ]
+        then begin
+          emit ~italic:true syn.keyword (String.sub line i (j - i));
+          prev_word := word;
+          prev_char := '#';
+          go j
+        end
+        else begin
+          emit md.code_block "#";
+          prev_word := "";
+          prev_char := '#';
+          go (i + 1)
+        end
+      end
+      else if
+        c = ':'
+        && (lang = Some "ruby" || lang = Some "elixir")
+        && i + 1 < n && is_ident_start line.[i + 1]
+        && not (i > 0 && line.[i - 1] = ':')
+        && ((String.contains "=(:,[!&|?;{}+-*%<>^~:" !prev_char
+           || (!prev_char = ' ' && !prev_word = ""))
+           || List.mem !prev_word
+                [ "return"; "when"; "if"; "unless"; "while"; "until";
+                  "and"; "or"; "not"; "case"; "then"; "do"; "yield";
+                  "raise" ])
+      then begin
+        (* symbol: string color (syntax.ts) *)
+        let rec stop j =
+          if j < n && is_ident line.[j] then stop (j + 1) else j
+        in
+        let j = stop (i + 1) in
+        let j =
+          if j < n && (line.[j] = '?' || line.[j] = '!' || line.[j] = '=')
+             && lang = Some "ruby"
+          then j + 1
+          else j
+        in
+        emit syn.string_ (String.sub line i (j - i));
+        prev_word := "";
+        prev_char := 'a';
+        go j
+      end
       else if String.contains "+-*/%=<>!&|?:~^@" c then begin
         (* operator run: =>, ==, &&, ->, ::, ... *)
         let rec stop j =
@@ -2211,7 +2386,7 @@ let rec syntax_line ?lang ~color ~theme line =
       end
   in
   (match whole_line with
-   | Some (fg, bold) -> emit ~bold fg line
+   | Some (fg, bold, bg) -> emit ~bold ?bg fg line
    | None -> go 0);
   Buffer.contents buf
 
