@@ -46,8 +46,20 @@ let take_structured_error message =
   | Some error when error.Message.message = message -> Some error
   | _ -> None
 
+(* One settled permission decision, kept for the transcript so
+   plugin frontends can render approval history cells after the
+   blocker footer is gone. *)
+type permission_decision = {
+  request_id : string;
+  action : string;
+  resources : string list;
+  decision : string; (* once | always | reject *)
+  message : string option;
+}
+
 type state = {
   mini : Mini.state;
+  permission_decisions : permission_decision list;
   queue : Mini_service.queue_state;
   (* Durable admitted prompts (runtime.queue Admit): shown in the
      footer as "N pending" until promoted after the active turn. *)
@@ -91,6 +103,7 @@ let create ?options session =
   {
     mini = Mini.create ?options session;
     queue = Mini_service.empty_queue;
+    permission_decisions = [];
     pending = [];
     turn = None;
     permission = None;
@@ -107,6 +120,7 @@ let of_mini mini =
   {
     mini;
     queue = Mini_service.empty_queue;
+    permission_decisions = [];
     pending = [];
     turn = None;
     permission = None;
@@ -613,6 +627,23 @@ let request_permission state request =
     permission = Some (request, Mini_service.permission_create request);
   }
 
+let record_permission_decision state (request : Permission.request)
+    (reply : Permission.reply) message =
+  {
+    state with
+    permission_decisions =
+      state.permission_decisions
+      @ [
+          {
+            request_id = request.id;
+            action = request.action;
+            resources = request.resources;
+            decision = Permission.reply_to_string reply;
+            message;
+          };
+        ];
+  }
+
 let request_form state form =
   match Mini_service.form_unsupported form with
   | Some message ->
@@ -872,7 +903,10 @@ let step_permission state key =
         { state with permission = Some (request, footer) }
       in
       let reply reply =
-        ({ state with permission = None }, Permission_reply reply)
+        ( record_permission_decision
+            { state with permission = None }
+            request reply.Mini_service.decision reply.Mini_service.message,
+          Permission_reply reply )
       in
       (match key with
        | Mini.Ctrl_c -> (
@@ -1114,7 +1148,10 @@ let run ?(ask = default_ask) ?(on_frame = fun _ -> ())
     state := request_permission !state request;
     on_frame !state;
     let reply = ask request in
-    state := { !state with permission = None };
+    state :=
+      record_permission_decision
+        { !state with permission = None }
+        request (fst reply) (snd reply);
     on_frame !state;
     reply
   in
@@ -1337,9 +1374,14 @@ let engine_tick engine =
 let cancel_waiters_locked engine =
   List.iter
     (fun waiter ->
-      if !(waiter.p_reply) = None then
+      if !(waiter.p_reply) = None then begin
         waiter.p_reply :=
-          Some (Permission.Reject, Some Permission.permission_rejected_feedback))
+          Some (Permission.Reject, Some Permission.permission_rejected_feedback);
+        engine.engine_state <-
+          record_permission_decision engine.engine_state
+            waiter.p_request Permission.Reject
+            (Some Permission.permission_rejected_feedback)
+      end)
     engine.permission_waiters;
   List.iter
     (fun waiter ->

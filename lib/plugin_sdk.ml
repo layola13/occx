@@ -998,11 +998,14 @@ type frontend_frame = {
    - [on_header]: initial system entry text for the frontend
      ({"text":...}, empty for none), given the state snapshot.
    - [on_cleanup]: run when the host closes the renderer
-     (mode switch away / exit), e.g. to clear shared state. *)
+     (mode switch away / exit), e.g. to clear shared state;
+   - [blockers]: the renderer draws the question/permission
+     blocker footer itself (from the snapshot's
+     question/approval fields); without it the host keeps its
+     own blocker footer. *)
 let serve_frontend ~name ~exit_slashes ~keys ~render ~on_key
-    ?session_id ?(global_session = false) ?title ?on_context ?on_command ?on_tool ?on_header
-    ?on_cleanup () =
-  emit
+    ?(blockers = false) ?session_id ?(global_session = false) ?title
+    ?on_context ?on_command ?on_tool ?on_header ?on_cleanup () =  emit
     (Json.Object
        [
          ("type", Json.String "hello");
@@ -1010,6 +1013,7 @@ let serve_frontend ~name ~exit_slashes ~keys ~render ~on_key
          ( "exitSlashes",
            Json.Array (List.map (fun s -> Json.String s) exit_slashes) );
          ("keys", Json.Array (List.map (fun s -> Json.String s) keys));
+         ("blockers", Json.Bool blockers);
          ( "sessionId",
            match session_id with
            | Some id -> Json.String id
@@ -1092,6 +1096,15 @@ let serve_frontend ~name ~exit_slashes ~keys ~render ~on_key
             | _ -> loop ()))
   in
   loop ()
+
+(* variant for renderers that draw blocker footers themselves;
+   same capability hooks as [serve_frontend] *)
+let serve_frontend_blockers ~name ~exit_slashes ~keys ~render ~on_key
+    ?session_id ?global_session ?title ?on_context ?on_command ?on_tool
+    ?on_header ?on_cleanup () =
+  serve_frontend ~name ~exit_slashes ~keys ~render ~on_key ~blockers:true
+    ?session_id ?global_session ?title ?on_context ?on_command ?on_tool
+    ?on_header ?on_cleanup ()
 
 (* frame-request field accessors for renderer authors *)
 let fe_int name json =
@@ -1185,3 +1198,356 @@ let serve_layout ~name ~render =
             | _ -> loop ()))
   in
   loop ()
+
+(* ---- plain-language errors for simplified frontends ----
+   Every system/provider/tool error is shown as what it is, why,
+   and what to do, with the raw error kept after it. Never a bare
+   "429". Idempotent: text the host already explained (leading ⚠)
+   passes through unchanged. *)
+let fe_contains hay needle =
+  let n = String.length hay and m = String.length needle in
+  if m = 0 then true
+  else if m > n then false
+  else
+    let rec go i =
+      if i + m > n then false
+      else if String.sub hay i m = needle then true
+      else go (i + 1)
+    in
+    go 0
+
+let fe_retry_hint raw =
+  let low = String.lowercase_ascii raw in
+  let grab marker =
+    let rec find i =
+      if i + String.length marker > String.length low then None
+      else if String.sub low i (String.length marker) = marker then
+        Some (i + String.length marker)
+      else find (i + 1)
+    in
+    match find 0 with
+    | None -> None
+    | Some start ->
+        let rest =
+          String.sub raw start (String.length raw - start) |> String.trim
+        in
+        let rest =
+          if String.length rest > 0 && rest.[0] = ':' then
+            String.trim (String.sub rest 1 (String.length rest - 1))
+          else rest
+        in
+        let stop =
+          let rec go i =
+            if i >= String.length rest then i
+            else
+              match rest.[i] with
+              | ',' | '}' | '"' | '\n' -> i
+              | _ -> go (i + 1)
+          in
+          go 0
+        in
+        let value = String.trim (String.sub rest 0 stop) in
+        if value = "" then None else Some value
+  in
+  match grab "retryafterms" with
+  | Some ms -> (
+      match int_of_string_opt ms with
+      | Some n when n > 0 ->
+          let minutes = n / 60000 in
+          if minutes >= 1 then
+            Some (Printf.sprintf "约 %d 分钟后额度窗口重置" minutes)
+          else Some "额度窗口即将重置"
+      | _ -> None)
+  | None -> (
+      match grab "retry-after" with
+      | Some v -> Some ("服务端建议 " ^ v ^ " 后重试")
+      | None -> None)
+
+let fe_explain_error raw =
+  let raw = String.trim raw in
+  if raw = "" then ""
+  else if fe_contains raw "怎么办：" then raw
+  else
+    let low = String.lowercase_ascii raw in
+    let has s = fe_contains low s in
+    let what, why, fix =
+      if
+        has "freeusagelimit" || has "free usage limit" || has "free-limit"
+        || has "free limit"
+      then
+        ( "免费模型额度用完了（429）",
+          "这个出口 IP 的 free 额度窗口耗尽，不是程序坏了",
+          match fe_retry_hint raw with
+          | Some hint -> hint ^ "；也可以先切换到其他模型继续"
+          | None -> "等额度窗口重置，或切换到其他模型继续" )
+      else if
+        has "429" || has "rate limit" || has "rate_limit"
+        || has "too many requests"
+      then
+        ( "请求太频繁，被服务端限流了（429）",
+          "短时间内请求过多，触发了 provider 的速率限制",
+          match fe_retry_hint raw with
+          | Some hint -> hint ^ "；或切换到其他模型"
+          | None -> "稍等一会儿再发，或切换到其他模型" )
+      else if
+        has "401" || has "unauthorized" || has "invalid api key"
+        || has "invalid_api_key" || has "authentication"
+      then
+        ( "身份验证没通过（401）",
+          "这个 provider 的 API key 无效、过期，或还没登录",
+          "检查 key 是否正确，或换一个已登录的 provider/模型" )
+      else if has "403" || has "forbidden" || has "permission denied" then
+        ( "没有权限（403）",
+          "当前账号/key 无权访问这个模型或资源",
+          "换一个有权限的模型，或检查账号套餐" )
+      else if has "404" || has "not found" || has "model_not_found" then
+        ( "找不到请求的模型或资源（404）",
+          "模型名可能写错，或该模型已下线",
+          "用 /models 看可用模型，换一个再试" )
+      else if
+        has "context"
+        && (has "length" || has "window" || has "too long" || has "exceed")
+      then
+        ( "上下文太长了",
+          "对话历史超过了模型的上下文窗口",
+          "用 /compact 压缩上下文，或 /new 重新开始" )
+      else if
+        has "econnrefused" || has "connection refused" || has "err_proxy"
+        || has "proxy"
+      then
+        ( "连不上代理或服务端",
+          "代理没开、地址端口不对，或服务端拒绝连接",
+          "检查 ALL_PROXY/https_proxy 设置和代理是否在运行；不用代理就清掉这两个变量" )
+      else if
+        has "etimedout" || has "timed out" || has "timeout" || has "deadline"
+      then
+        ( "请求超时",
+          "网络太慢或服务端长时间没响应",
+          "重试一次；反复超时就检查网络/代理，或切换模型" )
+      else if
+        has "enotfound" || has "dns" || has "name resolution"
+        || has "could not resolve"
+      then
+        ( "域名解析失败",
+          "DNS 查不到服务端地址，通常是网络或代理问题",
+          "检查网络连接和 DNS；走代理的话确认代理能解析域名（socks5h）" )
+      else if
+        has "econnreset" || has "connection reset" || has "broken pipe"
+        || has "socket hang up"
+      then
+        ( "连接中途断了",
+          "服务端或中间网络把连接关了，回复没传完",
+          "直接重试；反复出现检查代理/网络稳定性" )
+      else if has "tls" || has "certificate" || has "ssl" || has "handshake"
+      then
+        ( "TLS 安全连接失败",
+          "证书校验或握手出问题，可能是代理拦截或系统时间不对",
+          "检查系统时间；走代理时确认代理支持 CONNECT 隧道" )
+      else if
+        has "500" || has "502" || has "503" || has "504"
+        || has "internal server error" || has "bad gateway"
+        || has "service unavailable" || has "overloaded"
+      then
+        ( "服务端自己出故障了（5xx）",
+          "provider 服务器错误或过载，不是本地问题",
+          "等一会儿重试，或切换到其他模型" )
+      else if has "no such file" || has "enoent" then
+        ( "文件或目录不存在",
+          "路径写错，或文件已被移动/删除",
+          "确认路径是否写对" )
+      else if
+        has "permission" && (has "denied" || has "eacces" || has "eperm")
+      then
+        ( "本地权限不足",
+          "当前用户无权读写这个文件/目录",
+          "换一个有权限的目录，或检查文件权限" )
+      else if
+        has "quota" || has "insufficient" || has "billing" || has "credit"
+      then
+        ( "额度/余额不足",
+          "这个 provider 的配额或余额用完了",
+          "充值/等配额重置，或切换到其他模型" )
+      else if has "sqrequest" then
+        ( "请求通道（sqrequest）出问题",
+          "独立请求程序没找到或退出了",
+          "确认 sqrequest 和主程序放在同一目录，或设置 OPENCODE_SQREQUEST 指向它" )
+      else
+        ( "出错了",
+          "暂时没归到已知类别，原始错误在下面",
+          "可以重试一次；反复出现把原始错误发给开发者看" )
+    in
+    Printf.sprintf "⚠ %s。%s。怎么办：%s。\n（原始错误：%s）" what why fix
+      raw
+
+(* Heuristic for notice/status text: only error-looking notices get
+   the plain-language treatment; ordinary notices pass through. *)
+let fe_looks_like_error text =
+  let low = String.lowercase_ascii text in
+  List.exists (fe_contains low)
+    [
+      "429"; "401"; "403"; "404"; "500"; "502"; "503"; "504"; "error";
+      "failed"; "failure"; "exception"; "timeout"; "timed out"; "refused";
+      "denied"; "invalid"; "unauthorized"; "forbidden"; "not found";
+      "econn"; "enotfound"; "enoent"; "eacces"; "quota"; "overloaded";
+      "⚠"; "失败"; "出错"; "错误"; "超时"; "限流"; "额度";
+    ]
+
+(* ---- generic snapshot extras: question / goal / agents / approval ----
+   The host sends these in every frame (null/[] when absent); older
+   hosts omit them and the parsers return None/[]. *)
+type fe_option = { label : string; description : string; checked : bool }
+
+type fe_field = {
+  key : string;
+  label : string;
+  description : string;
+  type_ : string;
+  required : bool;
+  custom : bool;
+  options : fe_option list;
+  answer : string;
+}
+
+type fe_question = {
+  title : string;
+  fields : fe_field list;
+  tab : int;
+  selected : int;
+  editing : bool;
+  text : string;
+  error : string;
+  review : bool;
+  single : bool;
+}
+
+let fe_question json =
+  match Json.find "question" json with
+  | Some (Json.Object _ as q) ->
+      let fields =
+        match Json.find "fields" q with
+        | Some (Json.Array items) ->
+            List.filter_map
+              (function
+                | Json.Object _ as field ->
+                    let options =
+                      match Json.find "options" field with
+                      | Some (Json.Array opts) ->
+                          List.filter_map
+                            (function
+                              | Json.Object _ as opt ->
+                                  Some
+                                    {
+                                      label = fe_string "label" opt;
+                                      description =
+                                        fe_string "description" opt;
+                                      checked = fe_bool "checked" opt;
+                                    }
+                              | _ -> None)
+                            opts
+                      | _ -> []
+                    in
+                    Some
+                      {
+                        key = fe_string "key" field;
+                        label = fe_string "label" field;
+                        description = fe_string "description" field;
+                        type_ = fe_string "type" field;
+                        required = fe_bool "required" field;
+                        custom = fe_bool "custom" field;
+                        options;
+                        answer = fe_string "answer" field;
+                      }
+                | _ -> None)
+              items
+        | _ -> []
+      in
+      Some
+        {
+          title = fe_string "title" q;
+          fields;
+          tab = fe_int "tab" q;
+          selected = fe_int "selected" q;
+          editing = fe_bool "editing" q;
+          text = fe_string "text" q;
+          error = fe_string "error" q;
+          review = fe_bool "review" q;
+          single = fe_bool "single" q;
+        }
+  | _ -> None
+
+type fe_goal = {
+  objective : string;
+  status : string; (* active | paused | complete *)
+  reason : string;
+  rounds : int;
+  max_rounds : int;
+}
+
+let fe_goal json =
+  match Json.find "goal" json with
+  | Some (Json.Object _ as goal) ->
+      Some
+        {
+          objective = fe_string "objective" goal;
+          status = fe_string "status" goal;
+          reason = fe_string "reason" goal;
+          rounds = fe_int "rounds" goal;
+          max_rounds = fe_int "maxRounds" goal;
+        }
+  | _ -> None
+
+type fe_agent = {
+  id : string;
+  name : string;
+  description : string;
+  mode : string; (* primary | subagent | all *)
+  current : bool;
+}
+
+let fe_agents json =
+  match Json.find "agents" json with
+  | Some (Json.Array items) ->
+      List.filter_map
+        (function
+          | Json.Object _ as agent ->
+              Some
+                {
+                  id = fe_string "id" agent;
+                  name = fe_string "name" agent;
+                  description = fe_string "description" agent;
+                  mode = fe_string "mode" agent;
+                  current = fe_bool "current" agent;
+                }
+          | _ -> None)
+        items
+  | _ -> []
+
+type fe_approval = {
+  action : string;
+  resources : string list;
+  message : string;
+  stage : string; (* permission | always | reject *)
+  options : string list;
+  selected : int;
+  always_lines : string list;
+  reject_message : string;
+}
+
+let fe_approval json =
+  match Json.find "approval" json with
+  | Some (Json.Object _ as approval) ->
+      Some
+        {
+          action = fe_string "action" approval;
+          resources = fe_strings "resources" approval;
+          message = fe_string "message" approval;
+          stage =
+            (match fe_string "stage" approval with
+             | "" -> "permission"
+             | stage -> stage);
+          options = fe_strings "options" approval;
+          selected = fe_int "selected" approval;
+          always_lines = fe_strings "alwaysLines" approval;
+          reject_message = fe_string "rejectMessage" approval;
+        }
+  | _ -> None

@@ -3,6 +3,30 @@ open Ocaml_opencode_lib
 let check name condition =
   if not condition then failwith ("check failed: " ^ name)
 
+let strip_ansi text =
+  let buf = Buffer.create (String.length text) in
+  let i = ref 0 in
+  while !i < String.length text do
+    if
+      text.[!i] = '\027' && !i + 1 < String.length text
+      && text.[!i + 1] = '['
+    then begin
+      i := !i + 2;
+      while
+        !i < String.length text
+        && not (text.[!i] >= '@' && text.[!i] <= '~')
+      do
+        incr i
+      done;
+      if !i < String.length text then incr i
+    end
+    else begin
+      Buffer.add_char buf text.[!i];
+      incr i
+    end
+  done;
+  Buffer.contents buf
+
 let contains haystack needle =
   let n = String.length needle and h = String.length haystack in
   let rec go i = i + n <= h && (String.sub haystack i n = needle || go (i + 1)) in
@@ -169,18 +193,24 @@ let () =
                              ("assistant", "done", "");
                              ( "tool",
                                "shell\nline1\nline2\nline3\nline4",
-                               "{\"command\":\"echo one\\necho two\\necho three\\necho four\"}" );
+                               "{\"command\":\"echo one\\necho two\\necho three\\necho four\",\"_status\":\"completed\",\"_metadata\":{\"exit\":2}}" );
                              ("tool", "read", "{\"filePath\":\"a.ml\"}");
                              ("tool", "read", "{\"filePath\":\"b.ml\"}");
                              ( "tool",
                                "grep",
-                               "{\"pattern\":\"shimmer\",\"path\":\"src\"}" );
+                               "{\"pattern\":\"shimmer\",\"path\":\"src\",\"_metadata\":{\"exit\":1}}" );
+                             ( "tool",
+                               "read",
+                               "{\"filePath\":\"c.ml\",\"_metadata\":{\"exit\":3}}" );
+                             ( "assistant",
+                               "Plan:\n<proposed_plan>\n# Steps\n- **inspect** `parser.ml`\n- ship it\n</proposed_plan>",
+                               "" );
                              ( "tool",
                                "todowrite",
                                "{\"todos\":[{\"content\":\"step one\",\"status\":\"completed\"},{\"content\":\"step two\",\"status\":\"in_progress\"}]}" );
                              ( "tool",
                                "edit",
-                               "{\"filePath\":\"x.ml\",\"diff\":\"-before\\n+after\"}" );
+                               "{\"filePath\":\"x.ml\",\"_metadata\":{\"files\":[{\"file\":\"x.ml\",\"status\":\"modified\",\"patch\":\"@@ -10,2 +10,2 @@\\n-let s = \\\"old\\\"\\n+let s = \\\"new\\\"\\n@@ -40,1 +40,1 @@\\n-let d = 4\\n+let d = 5\"}]}}" );
                            ]
                          ~live:[]
                          ~state_fields:
@@ -207,6 +237,32 @@ let () =
                                  ] );
                              ("contextUsed", Json.Number "62000");
                              ("contextLimit", Json.Number "112000");
+                             ("terminalFg", Json.String "240;240;240");
+                             ("terminalBg", Json.String "16;16;16");
+                             ( "approvalDecisions",
+                               Json.Array
+                                 [
+                                   Json.Object
+                                     [
+                                       ("id", Json.String "per_1");
+                                       ("action", Json.String "shell");
+                                       ( "resources",
+                                         Json.Array
+                                           [ Json.String "make test" ] );
+                                       ("decision", Json.String "once");
+                                       ("message", Json.String "");
+                                     ];
+                                   Json.Object
+                                     [
+                                       ("id", Json.String "per_2");
+                                       ("action", Json.String "shell");
+                                       ( "resources",
+                                         Json.Array
+                                           [ Json.String "rm -rf /" ] );
+                                       ("decision", Json.String "reject");
+                                       ("message", Json.String "");
+                                     ];
+                                 ] );
                              ("shell", Json.Bool false);
                              ("exitArmed", Json.Bool false);
                              ("now", Json.Number "1001.0");
@@ -215,11 +271,14 @@ let () =
                      (match frame2 with
                       | None -> failwith "parity frame"
                       | Some frame ->
-                          let settled =
+                          let raw_settled =
                             String.concat "\n" frame.Frontend_plugin.settled
                           in
+                          let settled = strip_ansi raw_settled in
                           let footer =
-                            String.concat "\n" frame.Frontend_plugin.footer
+                            strip_ansi
+                              (String.concat "\n"
+                                 frame.Frontend_plugin.footer)
                           in
                           check "exec Ran" (contains settled "Ran" && contains settled "echo one");
                           check "exec continuation"
@@ -241,13 +300,34 @@ let () =
                           check "plan in progress" (contains settled "□");
                           check "patch" (contains settled "Edited");
                           check "patch counts"
-                            (contains settled "+1" && contains settled "-1");
+                            (contains settled "+2" && contains settled "-2");
                           check "pending preview"
                             (contains footer "Queued follow-up inputs"
                              && contains footer "↳"
                              && contains footer "queued hello");
                           check "context left"
-                            (contains footer "50% context left"));
+                            (contains footer "50% context left");
+                          check "bash highlight ansi"
+                            (contains raw_settled "\027[");
+                          check "exploring search exit suffix"
+                            (contains settled "(exit 1)");
+                          check "exploring read exit suffix"
+                            (contains settled "c.ml (exit 3)");
+                          check "proposed plan block"
+                            (contains settled "Proposed Plan"
+                             && contains settled "inspect"
+                             && contains settled "parser.ml"
+                             && not (contains settled "<proposed_plan>"));
+                          check "patch hunk spacer"
+                            (contains settled "⋮");
+                          check "patch real line numbers"
+                            (contains settled "10 -let s"
+                             && contains settled "40 -let d");
+                          check "approval decision history"
+                            (contains settled
+                               "You approved codex to run make test this time"
+                             && contains settled
+                                  "You did not approve codex to run rm -rf /"));
                      (* transcript pager modal *)
                      check "pager opens modal"
                        (Frontend_plugin.key renderer "ctrl+t" = Some "modal"
@@ -255,7 +335,7 @@ let () =
                      ignore (Frontend_plugin.key renderer "home");
                      let pager_frame =
                        Frontend_plugin.frame renderer ~width:80
-                         ~height:24
+                         ~height:16
                          ~settled:
                            [
                              ("user", "hello codex", "");
@@ -292,6 +372,73 @@ let () =
                           check "pager body has history"
                             (contains footer "hello codex"));
                      ignore (Frontend_plugin.key renderer "up");
+                     (* wheel scroll *)
+                     ignore (Frontend_plugin.key renderer "wheel-up");
+                     ignore (Frontend_plugin.key renderer "wheel-down");
+                     (* search: / type, enter accept, esc latest *)
+                     ignore (Frontend_plugin.key renderer "/");
+                     List.iter
+                       (fun c ->
+                         ignore
+                           (Frontend_plugin.key renderer
+                              (String.make 1 c)))
+                       [ 'h'; 'e'; 'l'; 'l'; 'o' ];
+                     let search_frame =
+                       Frontend_plugin.frame renderer ~width:80
+                         ~height:16
+                         ~settled:
+                           [
+                             ("user", "hello codex", "");
+                             ("assistant", "done", "");
+                             ("tool", "shell", "{}");
+                             ("tool", "read", "{}");
+                             ("tool", "read", "{}");
+                             ("tool", "grep", "{}");
+                             ("tool", "todowrite", "{}");
+                             ("tool", "edit", "{}");
+                           ]
+                         ~live:[]
+                         ~state_fields:
+                           [
+                             ("input", Json.String "");
+                             ("model", Json.String "iceman-free");
+                             ("directory", Json.String "/tmp/proj");
+                             ("version", Json.String "2.5.1");
+                             ("running", Json.Bool false);
+                             ("pending", Json.Number "0");
+                             ("now", Json.Number "1003.0");
+                           ]
+                     in
+                     (match search_frame with
+                      | None -> failwith "search frame"
+                      | Some frame ->
+                          let footer =
+                            strip_ansi
+                              (String.concat "\n"
+                                 frame.Frontend_plugin.footer)
+                          in
+                          check "pager find prompt"
+                            (contains footer "Find: hello");
+                          check "pager find match count"
+                            (contains footer "match "));
+                     ignore (Frontend_plugin.key renderer "enter");
+                     ignore (Frontend_plugin.key renderer "ctrl+p");
+                     ignore (Frontend_plugin.key renderer "ctrl+n");
+                     ignore (Frontend_plugin.key renderer "esc");
+                     (* select + copy through host hook action *)
+                     ignore
+                       (Frontend_plugin.key renderer "ctrl+space");
+                     ignore (Frontend_plugin.key renderer "k");
+                     ignore (Frontend_plugin.key renderer "v");
+                     ignore (Frontend_plugin.key renderer "j");
+                     (match Frontend_plugin.key renderer "y" with
+                      | Some action ->
+                          check "pager copy action"
+                            (String.length action > 5
+                             && String.sub action 0 5 = "copy:"
+                             && String.length action > 6)
+                      | None -> failwith "pager copy");
+                     ignore (Frontend_plugin.key renderer "esc");
                      check "pager closes"
                        (Frontend_plugin.key renderer "q" = Some "unmodal"
                         && not renderer.Frontend_plugin.modal);

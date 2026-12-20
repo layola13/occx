@@ -14165,6 +14165,12 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
              core actions and paints returned lines *)
           let renderer = renderer in
           let renderer_cursor = ref (0, 0) in
+          (* goal snapshot cache: storage read only when the
+             session/message/running key moves (paint is hot) *)
+          let goal_cache = ref None in
+          (* terminal default fg/bg probed once after raw mode
+             (generic snapshot extra for plugin frontends) *)
+          let terminal_colors = ref (None, None) in
           let paint_state seq state =
             Mutex.lock paint_mutex;
             if (not !paint_suppressed) && seq >= !last_seq then begin
@@ -14206,6 +14212,237 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                              Message.input = 0.; output = 0.; reasoning = 0.;
                              cache_read = 0.; cache_write = 0.;
                            }
+                    in
+                    (* generic snapshot extras: question form,
+                       goal, agent roster, blocker kind. Any
+                       frontend may render them; missing on old
+                       hosts, null/[] when absent. *)
+                    let option_json ~label ~description ~checked =
+                      Json.Object
+                        [
+                          ("label", Json.String label);
+                          ( "description",
+                            Json.String
+                              (Option.value description ~default:"") );
+                          ("checked", Json.Bool checked);
+                        ]
+                    in
+                    let field_json ~key ~label ~description ~type_
+                        ~required ~custom ~options ~answer =
+                      Json.Object
+                        [
+                          ("key", Json.String key);
+                          ("label", Json.String label);
+                          ( "description",
+                            Json.String
+                              (Option.value description ~default:"") );
+                          ("type", Json.String type_);
+                          ("required", Json.Bool required);
+                          ("custom", Json.Bool custom);
+                          ("options", Json.Array options);
+                          ("answer", Json.String answer);
+                        ]
+                    in
+                    let question_json =
+                      match state.Mini_live.form_view with
+                      | Some view ->
+                          Json.Object
+                            [
+                              ("title", Json.String view.Form_present.view_title);
+                              ( "fields",
+                                Json.Array
+                                  (List.map
+                                     (fun (field : Form_present.field) ->
+                                       let checked value =
+                                         match
+                                           Form_present.answer_of view
+                                             field.key
+                                         with
+                                         | Some (Json.Array values) ->
+                                             List.mem value values
+                                         | Some answer -> answer = value
+                                         | None -> false
+                                       in
+                                       field_json ~key:field.key
+                                         ~label:
+                                           (Form_present.field_label field)
+                                         ~description:field.description
+                                         ~type_:field.type_
+                                         ~required:field.required
+                                         ~custom:
+                                           (Form_present.has_custom field)
+                                         ~options:
+                                           (List.map
+                                              (fun (value, label, desc) ->
+                                                option_json ~label
+                                                  ~description:desc
+                                                  ~checked:(checked value))
+                                              (Form_present.rows field))
+                                         ~answer:
+                                           (Form_present.display_value view
+                                              field))
+                                     view.view_fields) );
+                              ("tab", Json.Number (string_of_int view.tab));
+                              ( "selected",
+                                Json.Number (string_of_int view.selected) );
+                              ("editing", Json.Bool view.editing);
+                              ("text", Json.String view.text);
+                              ("error", Json.String view.error);
+                              ("review", Json.Bool (Form_present.confirm view));
+                              ("single", Json.Bool (Form_present.single view));
+                            ]
+                      | None -> (
+                          match state.Mini_live.form with
+                          | None -> Json.Null
+                          | Some (form, footer) ->
+                              let type_name = function
+                                | Mini_service.F_string -> "string"
+                                | Mini_service.F_number -> "number"
+                                | Mini_service.F_integer -> "integer"
+                                | Mini_service.F_boolean -> "boolean"
+                                | Mini_service.F_multiselect -> "multiselect"
+                                | Mini_service.F_external -> "external"
+                                | Mini_service.F_unknown name -> name
+                              in
+                              let answer_text field =
+                                match
+                                  List.assoc_opt field.Mini_service.key
+                                    footer.Mini_service.answers
+                                with
+                                | None -> ""
+                                | Some (Mini_service.Str value) -> value
+                                | Some (Mini_service.Num value) ->
+                                    if Float.is_integer value then
+                                      string_of_int (int_of_float value)
+                                    else string_of_float value
+                                | Some (Mini_service.Bool value) ->
+                                    string_of_bool value
+                                | Some (Mini_service.Str_list values) ->
+                                    String.concat ", " values
+                              in
+                              Json.Object
+                                [
+                                  ("title", Json.String "");
+                                  ( "fields",
+                                    Json.Array
+                                      (List.map
+                                         (fun (field : Mini_service.form_field) ->
+                                           let checked row_value =
+                                             match
+                                               List.assoc_opt field.key
+                                                 footer.answers
+                                             with
+                                             | Some (Mini_service.Str_list vs) ->
+                                                 (match row_value with
+                                                  | Mini_service.Str v ->
+                                                      List.mem v vs
+                                                  | _ -> false)
+                                             | Some value -> value = row_value
+                                             | None -> false
+                                           in
+                                           field_json ~key:field.key
+                                             ~label:
+                                               (Mini_service.form_label field)
+                                             ~description:None
+                                             ~type_:(type_name field.field_type)
+                                             ~required:field.required
+                                             ~custom:
+                                               (Mini_service.form_custom
+                                                  (Some field))
+                                             ~options:
+                                               (List.map
+                                                  (fun (row : Mini_service.form_row) ->
+                                                    option_json
+                                                      ~label:row.label
+                                                      ~description:
+                                                        row.description
+                                                      ~checked:
+                                                        (checked row.value))
+                                                  (Mini_service.form_rows
+                                                     (Some field)))
+                                             ~answer:(answer_text field))
+                                         form.fields) );
+                                  ( "tab",
+                                    Json.Number (string_of_int footer.field) );
+                                  ( "selected",
+                                    Json.Number
+                                      (string_of_int footer.selected) );
+                                  ("editing", Json.Bool footer.editing);
+                                  ( "text",
+                                    Json.String
+                                      (if footer.editing then mini.Mini.input
+                                       else "") );
+                                  ("error", Json.String footer.error);
+                                  ( "review",
+                                    Json.Bool
+                                      (Mini_service.form_confirm form footer) );
+                                  ( "single",
+                                    Json.Bool (Mini_service.form_single form) );
+                                ])
+                    in
+                    let goal_json =
+                      let key =
+                        ( mini.Mini.session.Session.id,
+                          Session.count mini.Mini.session,
+                          Mini_live.is_running state )
+                      in
+                      match !goal_cache with
+                      | Some (cached_key, json) when cached_key = key -> json
+                      | _ ->
+                          let json =
+                            match goal_of ctx with
+                            | None -> Json.Null
+                            | Some goal -> (
+                                match
+                                  Goal_wire.rpc_get goal
+                                    mini.Mini.session.Session.id
+                                with
+                                | None -> Json.Null
+                                | Some goal_state ->
+                                    Json.Object
+                                      [
+                                        ( "objective",
+                                          Json.String goal_state.Goal.objective );
+                                        ( "status",
+                                          Json.String
+                                            (Goal.status_to_string
+                                               goal_state.status) );
+                                        ( "reason",
+                                          Json.String
+                                            (Option.value goal_state.reason
+                                               ~default:"") );
+                                        ( "rounds",
+                                          Json.Number
+                                            (string_of_int goal_state.rounds) );
+                                        ( "maxRounds",
+                                          Json.Number
+                                            (string_of_int
+                                               goal_state.max_rounds) );
+                                      ])
+                          in
+                          goal_cache := Some (key, json);
+                          json
+                    in
+                    let agents_json =
+                      Json.Array
+                        (Agent.list ctx.agents
+                         |> List.filter (fun (agent : Agent.info) ->
+                                not agent.hidden)
+                         |> List.map (fun (agent : Agent.info) ->
+                                Json.Object
+                                  [
+                                    ("id", Json.String agent.id);
+                                    ("name", Json.String agent.name);
+                                    ( "description",
+                                      Json.String
+                                        (Option.value agent.description
+                                           ~default:"") );
+                                    ( "mode",
+                                      Json.String
+                                        (Agent.mode_to_string agent.mode) );
+                                    ( "current",
+                                      Json.Bool (agent.id = mini.Mini.agent) );
+                                  ]))
                     in
                     Frontend_plugin.frame renderer ~width ~height
                       ~settled:(List.map entry_pair mini.Mini.entries)
@@ -14261,13 +14498,55 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                                                 "queue") );
                                      ])
                                  state.Mini_live.pending) );
+                          (* contextUsed = last completed step's
+                             usage (tokens in the window now),
+                             not the cumulative session total *)
                           ( "contextUsed",
+                            Json.Number
+                              (string_of_int
+                                 (Mini.last_context_used
+                                    (Session.history
+                                       mini.Mini.session))) );
+                          ( "contextUsedTotal",
                             Json.Number
                               (string_of_int
                                  (int_of_float
                                     (totals.input +. totals.cache_read
                                    +. totals.cache_write
                                    +. totals.output))) );
+                          ( "approvalDecisions",
+                            Json.Array
+                              (List.map
+                                 (fun (d : Mini_live.permission_decision) ->
+                                   Json.Object
+                                     [
+                                       ("id", Json.String d.request_id);
+                                       ("action", Json.String d.action);
+                                       ( "resources",
+                                         Json.Array
+                                           (List.map
+                                              (fun r -> Json.String r)
+                                              d.resources) );
+                                       ( "decision",
+                                         Json.String d.decision );
+                                       ( "message",
+                                         Json.String
+                                           (Option.value d.message
+                                              ~default:"") );
+                                     ])
+                                 state.Mini_live.permission_decisions) );
+                          ( "terminalFg",
+                            Json.String
+                              (match fst !terminal_colors with
+                               | Some (r, g, b) ->
+                                   Printf.sprintf "%d;%d;%d" r g b
+                               | None -> "") );
+                          ( "terminalBg",
+                            Json.String
+                              (match snd !terminal_colors with
+                               | Some (r, g, b) ->
+                                   Printf.sprintf "%d;%d;%d" r g b
+                               | None -> "") );
                           ( "contextLimit",
                             Json.Number
                               (string_of_int
@@ -14281,7 +14560,21 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                           ( "approval",
                             match state.Mini_live.permission with
                             | None -> Json.Null
-                            | Some (request, _) ->
+                            | Some (request, footer) ->
+                                let options =
+                                  Mini_service.permission_options_of_state
+                                    footer
+                                in
+                                let selected =
+                                  let rec find index = function
+                                    | [] -> 0
+                                    | option :: _
+                                      when option = footer.selected ->
+                                        index
+                                    | _ :: rest -> find (index + 1) rest
+                                  in
+                                  find 0 options
+                                in
                                 Json.Object
                                   [
                                     ( "action",
@@ -14295,7 +14588,54 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                                       Json.String
                                         (Option.value request.Permission.message
                                            ~default:"") );
+                                    ( "stage",
+                                      Json.String
+                                        (match footer.stage with
+                                         | Mini_service.Permission ->
+                                             "permission"
+                                         | Mini_service.Always -> "always"
+                                         | Mini_service.Reject_stage ->
+                                             "reject") );
+                                    ( "options",
+                                      Json.Array
+                                        (List.map
+                                           (fun option ->
+                                             Json.String
+                                               (Mini_service.permission_label
+                                                  option))
+                                           options) );
+                                    ( "selected",
+                                      Json.Number (string_of_int selected) );
+                                    ( "alwaysLines",
+                                      Json.Array
+                                        (if footer.stage = Mini_service.Always
+                                         then
+                                           List.map
+                                             (fun line -> Json.String line)
+                                             (Mini_service
+                                              .permission_always_lines
+                                                ~action:request.action
+                                                ~save:
+                                                  (Option.value request.save
+                                                     ~default:[ "*" ]))
+                                         else []) );
+                                    ( "rejectMessage",
+                                      Json.String
+                                        (if
+                                           footer.stage
+                                           = Mini_service.Reject_stage
+                                         then footer.message
+                                         else "") );
                                   ] );
+                          ("question", question_json);
+                          ("goal", goal_json);
+                          ("agents", agents_json);
+                          ( "blocker",
+                            Json.String
+                              (match Mini_live.footer_view state with
+                               | Mini_live.Permission_blocker -> "permission"
+                               | Mini_live.Form_blocker -> "form"
+                               | Mini_live.Prompt_blocker -> "prompt") );
                         ]
                 | _ -> None
               in
@@ -14358,10 +14698,16 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                 | None ->
                     fallback_entry_lines (Mini_live.live_entries state)
               in
+              let renderer_owns_footer =
+                match (renderer, renderer_frame) with
+                | Some renderer, Some _ ->
+                    (not (Mini_live.awaiting_blocker state))
+                    || renderer.Frontend_plugin.blockers
+                | _ -> false
+              in
               let footer =
                 match renderer_frame with
-                | Some frame
-                  when not (Mini_live.awaiting_blocker state) ->
+                | Some frame when renderer_owns_footer ->
                     renderer_cursor :=
                       (frame.Frontend_plugin.cursor_row,
                        frame.Frontend_plugin.cursor_col);
@@ -14438,9 +14784,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                  | None -> List.length settled);
               frame_height := List.length frame;
               (match
-                 if renderer_frame <> None
-                    && not (Mini_live.awaiting_blocker state)
-                 then Some !renderer_cursor
+                 if renderer_owns_footer then Some !renderer_cursor
                  else
                    match layout with
                    | Some layout
@@ -15763,7 +16107,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
           let restore () =
             if plugin_frontend then frontend_context_host := None;
             Form_present.presenter := previous_presenter;
-            print_string "\027[?2004l";
+            print_string "\027[?1000l\027[?1006l\027[?2004l";
             flush stdout;
             Unix.tcsetattr input_fd Unix.TCSANOW original;
             close_input ()
@@ -15771,6 +16115,10 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
           Unix.tcsetattr input_fd Unix.TCSANOW raw;
           print_string "\027[?2004h";
           flush stdout;
+          (* one bounded OSC 10/11 probe for plugin frontends;
+             terminals that do not answer keep the empty fields *)
+          (if renderer <> None then
+             terminal_colors := Mini.probe_terminal_colors input_fd);
           (* form/question asks render in the mini footer and
              block the turn thread until answered/cancelled;
              without this they fell to terminal_form, which hangs
@@ -15866,6 +16214,13 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                              | Mini.Ctrl_u -> Some "ctrl+u"
                              | Mini.Tab -> Some "tab"
                              | Mini.Shift_tab -> Some "shift+tab"
+                             | Mini.Ctrl_space -> Some "ctrl+space"
+                             | Mini.Ctrl_f -> Some "ctrl+f"
+                             | Mini.Ctrl_n -> Some "ctrl+n"
+                             | Mini.Function_key n ->
+                                 Some ("f" ^ string_of_int n)
+                             | Mini.Wheel_up -> Some "wheel-up"
+                             | Mini.Wheel_down -> Some "wheel-down"
                              | _ -> None
                            in
                            (* while the renderer owns a modal
@@ -15873,19 +16228,33 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                               keys go to it *)
                            let modal_name =
                              if renderer.Frontend_plugin.modal then
+                               (* modal surface owns the keyboard:
+                                  forward navigation, search typing,
+                                  selection and wheel events *)
                                match key with
                                | Mini.Up -> Some "up"
                                | Mini.Down -> Some "down"
+                               | Mini.Left -> Some "left"
+                               | Mini.Right -> Some "right"
                                | Mini.Page_up -> Some "pageup"
                                | Mini.Page_down -> Some "pagedown"
                                | Mini.Home -> Some "home"
                                | Mini.End -> Some "end"
                                | Mini.Escape -> Some "esc"
+                               | Mini.Enter | Mini.Newline -> Some "enter"
+                               | Mini.Backspace -> Some "backspace"
                                | Mini.Ctrl_c -> Some "ctrl+c"
                                | Mini.Ctrl_u -> Some "ctrl+u"
                                | Mini.Ctrl_d -> Some "ctrl+d"
-                               | Mini.Char ("q" | "j" | "k" | " " as c) ->
-                                   Some c
+                               | Mini.Ctrl_n -> Some "ctrl+n"
+                               | Mini.Ctrl_p -> Some "ctrl+p"
+                               | Mini.Ctrl_f -> Some "ctrl+f"
+                               | Mini.Ctrl_space -> Some "ctrl+space"
+                               | Mini.Function_key n ->
+                                   Some ("f" ^ string_of_int n)
+                               | Mini.Wheel_up -> Some "wheel-up"
+                               | Mini.Wheel_down -> Some "wheel-down"
+                               | Mini.Char c -> Some c
                                | _ -> None
                              else None
                            in
@@ -15899,8 +16268,41 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                               when modal_name <> None
                                    || List.mem name
                                         renderer.Frontend_plugin.keys ->
-                                ignore
-                                  (Frontend_plugin.key renderer name);
+                                let was_modal =
+                                  renderer.Frontend_plugin.modal
+                                in
+                                (match
+                                   Frontend_plugin.key renderer name
+                                 with
+                                 | Some action
+                                   when String.length action > 5
+                                        && String.sub action 0 5
+                                           = "copy:" ->
+                                     (* generic clipboard hook: the
+                                        renderer asks the host (tty
+                                        owner) to copy plain text *)
+                                     ignore
+                                       (Tui_effects.copy_to_clipboard
+                                          (String.sub action 5
+                                             (String.length action - 5)))
+                                 | _ -> ());
+                                (* mouse reporting only while a
+                                   renderer modal surface is up, so
+                                   native selection/scrollback keep
+                                   working in the main view *)
+                                if renderer.Frontend_plugin.modal
+                                   && not was_modal
+                                then begin
+                                  print_string "\027[?1000h\027[?1006h";
+                                  flush stdout
+                                end
+                                else if
+                                  (not renderer.Frontend_plugin.modal)
+                                  && was_modal
+                                then begin
+                                  print_string "\027[?1000l\027[?1006l";
+                                  flush stdout
+                                end;
                                 paint_current ();
                                 true
                             | _ -> false)

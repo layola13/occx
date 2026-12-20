@@ -10,11 +10,17 @@
    exploring aggregation (• Explored + Read/Search/List),
    plan cells (Updated Plan ✔/□), approval decision cells
    (✔/✗), patch cells (• Edited file (+N -M) + diff rows),
-   pending-input preview sections, context-left percentage,
-   summary shimmer on the working header with reasoning-title
-   3.5s sampling + fade/reveal handoff, Ansi256/Ansi16 color
-   downgrade, and the ctrl+t transcript pager (full-height
-   overlay, ↑/↓/pgup/pgdn/home/end/q/esc). *)
+   pending-input preview sections, context-left percentage
+   (last-step usage), bash/patch syntax highlighting,
+   exploring exit suffixes, proposed-plan markdown block,
+   approval decision history cells, patch hunk ⋮ spacers,
+   summary shimmer against the probed terminal palette
+   (OSC 10/11 via host snapshot; dim when unknown) with
+   reasoning-title 3.5s sampling + fade/reveal handoff,
+   Ansi256/Ansi16 color downgrade, and the ctrl+t transcript
+   pager (scroll, mouse wheel, / + F3 find with ctrl+n/p,
+   ctrl+space line selection, y/enter copy via host clipboard
+   hook). *)
 open Plugin_sdk
 
 (* ---------- color level / downgrade ---------- *)
@@ -124,7 +130,22 @@ let bg_rgb (r, g, b) text =
       "\027[48;5;" ^ string_of_int (quantize256 (r, g, b)) ^ "m" ^ text
       ^ "\027[0m"
 
-let accent = "99;168;248" (* style.rs dark accent #63A8F8 *)
+(* terminal default colors from the host OSC 10/11 probe;
+   empty until probed / when the terminal does not answer *)
+let terminal_fg : (int * int * int) option ref = ref None
+let terminal_bg : (int * int * int) option ref = ref None
+
+let is_light_bg (r, g, b) =
+  (0.299 *. float_of_int r) +. (0.587 *. float_of_int g)
+  +. (0.114 *. float_of_int b)
+  > 160.
+
+let accent_rgb () =
+  match !terminal_bg with
+  | Some bg when is_light_bg bg -> "28;100;200" (* LIGHT_BG_ACCENT *)
+  | _ -> "99;168;248" (* style.rs dark accent #63A8F8 *)
+
+let accent = "99;168;248" (* default; prefer [accent_rgb ()] *)
 let red = "224;108;96"
 let green = "76;175;125"
 let magenta = "198;120;221"
@@ -142,8 +163,24 @@ let italic_dim text =
 let strike_dim text =
   if color_level = No_color then text else "\027[2;9m" ^ text ^ "\027[0m"
 
-(* user/composer/plan fill: unknown-bg fallback #444444 *)
-let filled width text = bg_rgb (68, 68, 68) (fe_pad width text)
+(* user/composer/plan fill (style.rs shade_rgb): blend the
+   terminal bg toward white 12% (dark) or black 4% (light);
+   unknown-bg fallback #444444 *)
+let fill_rgb () =
+  match !terminal_bg with
+  | None -> (68, 68, 68)
+  | Some ((r, g, b) as bg) ->
+      if is_light_bg bg then
+        ( int_of_float (0.96 *. float_of_int r),
+          int_of_float (0.96 *. float_of_int g),
+          int_of_float (0.96 *. float_of_int b) )
+      else
+        let mix c = int_of_float ((0.12 *. 255.) +. (0.88 *. float_of_int c)) in
+        (mix r, mix g, mix b)
+
+let filled width text =
+  let pad = max 0 (width - fe_width text) in
+  bg_rgb (fill_rgb ()) text ^ bg_rgb (fill_rgb ()) (String.make pad ' ')
 
 let home_relative directory =
   match Sys.getenv_opt "HOME" with
@@ -163,6 +200,24 @@ let working_since = ref None
 let all_settled : (string * string * string) list ref = ref []
 let pager_open = ref false
 let pager_offset = ref 0 (* lines from bottom; 0 = follow tail *)
+type pager_mode = Browse | Search_edit | Search_read | Select_mode
+
+let pager_mode = ref Browse
+let pager_query = ref ""
+let pager_matches : int list ref = ref []
+let pager_match_index = ref 0
+let pager_saved_offset = ref 0
+let pager_cursor = ref 0 (* absolute line in select mode *)
+let pager_anchor : int option ref = ref None
+let pager_notice = ref ""
+let pager_plain : string list ref = ref []
+let pager_body_height = ref 19
+(* approval decision history: ids already emitted as settled
+   cells, all decision lines (for the pager), and lines queued
+   while the pager is open *)
+let seen_decisions : string list ref = ref []
+let decision_lines_all : string list ref = ref []
+let queued_settled : string list ref = ref []
 let last_height = ref 24
 let last_width = ref 80
 
@@ -181,7 +236,7 @@ let header_lines ~width json =
   [
     "";
     fe_pad width
-      ("  " ^ fg accent ">_ " ^ bold "OpenAI Codex"
+      ("  " ^ fg (accent_rgb ()) ">_ " ^ bold "OpenAI Codex"
       ^ dim (" (v" ^ version ^ ")"));
     fe_pad width (dim ("     " ^ fe_truncate (max 1 (width - 5)) directory));
     "";
@@ -225,6 +280,19 @@ let detail_string fields name =
   match List.assoc_opt name fields with
   | Some (Json.String s) -> s
   | _ -> ""
+
+let detail_exit fields =
+  match List.assoc_opt "_metadata" fields with
+  | Some (Json.Object meta) -> (
+      match List.assoc_opt "exit" meta with
+      | Some (Json.Number n) -> int_of_string_opt n
+      | _ -> None)
+  | _ -> (
+      match List.assoc_opt "exit" fields with
+      | Some (Json.Number n) -> int_of_string_opt n
+      | _ -> None)
+
+let detail_status fields = detail_string fields "_status"
 
 let tool_name_of text =
   match String.split_on_char '\n' text with h :: _ -> String.trim h | [] -> ""
@@ -271,6 +339,460 @@ let explore_target name fields =
       Option.value (first_of [ "path"; "directory" ]) ~default:name
   | _ -> name
 
+(* ---------- syntax highlighting ----------
+   Tokenizer approximating syntect/two-face output for the two
+   places codex highlights: bash commands in exec heads
+   (highlight_bash_to_lines) and patch content by file
+   extension (highlight_code_prefix). Guardrail mirrors
+   highlight_bash_to_lines: a token over 256 bytes disables
+   highlighting for the whole command. *)
+
+let hl_keyword = "198;120;221"
+let hl_string = "152;195;121"
+let hl_number = "209;154;102"
+let hl_variable = "224;108;96"
+let hl_type = "229;192;123"
+let hl_operator = "86;182;194"
+
+let bash_keywords =
+  [
+    "if"; "then"; "else"; "elif"; "fi"; "for"; "while"; "until";
+    "do"; "done"; "case"; "esac"; "function"; "in"; "select";
+    "time"; "coproc"; "return"; "local"; "export"; "readonly";
+    "declare"; "typeset"; "set"; "unset"; "shift"; "source";
+    "alias"; "unalias"; "trap"; "eval"; "exec"; "exit"; "break";
+    "continue"; "test"; "echo"; "printf"; "read"; "cd"; "pwd";
+    "pushd"; "popd"; "dirs"; "jobs"; "fg"; "bg"; "kill"; "wait";
+    "true"; "false"; "let"; "getopts"; "umask"; "ulimit";
+  ]
+
+let code_keywords lang =
+  let common =
+    [
+      "if"; "else"; "for"; "while"; "return"; "break"; "continue";
+      "switch"; "case"; "default"; "try"; "catch"; "throw";
+      "throws"; "new"; "delete"; "sizeof"; "static"; "const";
+      "final"; "public"; "private"; "protected"; "void"; "int";
+      "long"; "short"; "char"; "float"; "double"; "bool";
+      "boolean"; "true"; "false"; "null"; "nil"; "None"; "True";
+      "False"; "this"; "self"; "super"; "import"; "from";
+      "package"; "namespace"; "using"; "include"; "struct";
+      "enum"; "union"; "typedef"; "class"; "interface"; "extends";
+      "implements"; "abstract"; "virtual"; "override"; "async";
+      "await"; "yield"; "lambda"; "pass"; "raise"; "with"; "as";
+      "in"; "is"; "not"; "and"; "or"; "def"; "fn"; "func";
+      "function"; "let"; "var"; "mut"; "ref"; "match"; "when";
+      "then"; "begin"; "end"; "module"; "open"; "type"; "of";
+      "rec"; "fun"; "val"; "go"; "defer"; "chan"; "map"; "range";
+      "select"; "impl"; "trait"; "pub"; "use"; "mod"; "where";
+      "do"; "done"; "object"; "method"; "inherit"; "initializer";
+      "exception"; "external"; "lazy"; "assert"; "print";
+    ]
+  in
+  ignore lang;
+  common
+
+let is_word_char c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  || (c >= '0' && c <= '9') || c = '_' || c = '-' || c = '.'
+  || c = '/' || c = '~' || c = ':' || c = '@' || c = '%'
+  || c = '+' || c = ','
+
+(* spans: (text, color option); None = plain, Some "dim" *)
+let render_spans spans =
+  String.concat ""
+    (List.map
+       (fun (text, color) ->
+         match color with
+         | None -> text
+         | Some "dim" -> italic_dim text
+         | Some rgb -> fg rgb text)
+       spans)
+
+let highlight_line ~bash ~lang line =
+  let n = String.length line in
+  let spans = ref [] in
+  let push text color =
+    if text <> "" then spans := (text, color) :: !spans
+  in
+  let i = ref 0 in
+  let command_pos = ref true in
+  let hash_comment =
+    bash || List.mem lang [ "py"; "rb"; "sh"; "bash"; "zsh"; "pl"; "r"; "toml"; "yaml"; "yml" ]
+  in
+  while !i < n do
+    let c = line.[!i] in
+    if c = ' ' || c = '\t' then begin
+      let start = !i in
+      while !i < n && (line.[!i] = ' ' || line.[!i] = '\t') do
+        incr i
+      done;
+      push (String.sub line start (!i - start)) None
+    end
+    else if hash_comment && c = '#'
+            && (!i = 0 || line.[!i - 1] = ' ' || line.[!i - 1] = '\t'
+                || line.[!i - 1] = ';')
+    then begin
+      push (String.sub line !i (n - !i)) (Some "dim");
+      i := n
+    end
+    else if (not bash) && c = '/' && !i + 1 < n && line.[!i + 1] = '/' then begin
+      push (String.sub line !i (n - !i)) (Some "dim");
+      i := n
+    end
+    else if (not bash) && c = '/' && !i + 1 < n && line.[!i + 1] = '*' then begin
+      let start = !i in
+      i := !i + 2;
+      while !i + 1 < n && not (line.[!i] = '*' && line.[!i + 1] = '/') do
+        incr i
+      done;
+      i := min n (!i + 2);
+      push (String.sub line start (!i - start)) (Some "dim")
+    end
+    else if (not bash) && c = '(' && !i + 1 < n && line.[!i + 1] = '*' then begin
+      let start = !i in
+      i := !i + 2;
+      while !i + 1 < n && not (line.[!i] = '*' && line.[!i + 1] = ')') do
+        incr i
+      done;
+      i := min n (!i + 2);
+      push (String.sub line start (!i - start)) (Some "dim")
+    end
+    else if c = '"' || c = '\'' || (not bash && c = '`') then begin
+      let quote = c in
+      let start = !i in
+      incr i;
+      while !i < n && line.[!i] <> quote do
+        if line.[!i] = '\\' && quote <> '\'' then incr i;
+        if !i < n then incr i
+      done;
+      if !i < n then incr i;
+      push (String.sub line start (!i - start)) (Some hl_string);
+      command_pos := false
+    end
+    else if bash && c = '$' then begin
+      let start = !i in
+      incr i;
+      if !i < n && (line.[!i] = '{' || line.[!i] = '(') then begin
+        let close = if line.[!i] = '{' then '}' else ')' in
+        let depth = ref 0 in
+        while !i < n do
+          if line.[!i] = '{' || line.[!i] = '(' then incr depth
+          else if line.[!i] = close then decr depth;
+          incr i;
+          if !depth = 0 then i := n
+        done;
+        (* rescan end: simpler bounded take *)
+        i := start + 1;
+        let depth = ref 0 in
+        let stop = ref false in
+        while !i < n && not !stop do
+          let ch = line.[!i] in
+          if ch = '{' || ch = '(' then incr depth
+          else if ch = '}' || ch = ')' then begin
+            decr depth;
+            if !depth = 0 then stop := true
+          end;
+          incr i
+        done
+      end
+      else
+        while
+          !i < n
+          && ((line.[!i] >= 'a' && line.[!i] <= 'z')
+              || (line.[!i] >= 'A' && line.[!i] <= 'Z')
+              || (line.[!i] >= '0' && line.[!i] <= '9')
+              || line.[!i] = '_' || line.[!i] = '@' || line.[!i] = '#'
+              || line.[!i] = '?' || line.[!i] = '!' || line.[!i] = '*')
+        do
+          incr i
+        done;
+      push (String.sub line start (!i - start)) (Some hl_variable);
+      command_pos := false
+    end
+    else if c >= '0' && c <= '9' then begin
+      let start = !i in
+      while
+        !i < n
+        && ((line.[!i] >= '0' && line.[!i] <= '9')
+            || line.[!i] = '.' || line.[!i] = 'x' || line.[!i] = 'X'
+            || (line.[!i] >= 'a' && line.[!i] <= 'f')
+            || (line.[!i] >= 'A' && line.[!i] <= 'F')
+            || line.[!i] = '_')
+      do
+        incr i
+      done;
+      push (String.sub line start (!i - start)) (Some hl_number);
+      command_pos := false
+    end
+    else if is_word_char c then begin
+      let start = !i in
+      while !i < n && is_word_char line.[!i] do
+        incr i
+      done;
+      let word = String.sub line start (!i - start) in
+      let assignment =
+        bash && !i < n && line.[!i] = '='
+        && String.length word > 0
+        && not (String.contains word '/')
+        && not (String.contains word '.')
+      in
+      let color =
+        if assignment then Some hl_variable
+        else if String.length word > 1 && word.[0] = '-' then
+          Some hl_type
+        else if
+          List.mem word
+            (if bash then bash_keywords else code_keywords lang)
+        then Some hl_keyword
+        else if
+          String.length word > 0 && word.[0] >= 'A' && word.[0] <= 'Z'
+          && not bash
+        then Some hl_type
+        else if !i < n && line.[!i] = '(' && not bash then
+          Some (accent_rgb ())
+        else if bash && !command_pos then Some (accent_rgb ())
+        else None
+      in
+      push word color;
+      if not assignment then command_pos := false
+    end
+    else begin
+      (* operators / punctuation *)
+      let start = !i in
+      while
+        !i < n
+        && List.mem line.[!i]
+             [ '|'; '&'; ';'; '<'; '>'; '='; '!'; '?'; '*'; '('; ')';
+               '['; ']'; '{'; '}'; '^' ]
+      do
+        incr i
+      done;
+      if !i = start then incr i;
+      let op = String.sub line start (!i - start) in
+      push op (Some hl_operator);
+      if String.contains op '|' || String.contains op '&'
+         || String.contains op ';' || String.contains op '('
+      then command_pos := true
+    end
+  done;
+  List.rev !spans
+
+let highlight_bash line =
+  let too_long =
+    String.split_on_char ' ' line
+    |> List.exists (fun token -> String.length token > 256)
+  in
+  if too_long then line
+  else render_spans (highlight_line ~bash:true ~lang:"bash" line)
+
+let lang_of_path path =
+  match String.rindex_opt path '.' with
+  | Some at when at + 1 < String.length path ->
+      String.lowercase_ascii
+        (String.sub path (at + 1) (String.length path - at - 1))
+  | _ -> ""
+
+let highlight_code ~path line =
+  let lang = lang_of_path path in
+  if lang = "sh" || lang = "bash" || lang = "zsh" then highlight_bash line
+  else render_spans (highlight_line ~bash:false ~lang line)
+
+(* ---------- markdown (proposed plan block) ----------
+   plans.rs: ProposedPlanCell renders raw markdown at
+   width-4 on the proposed-plan fill, 2-space prefix. *)
+
+let inline_spans text =
+  let n = String.length text in
+  let spans = ref [] in
+  let buf = Buffer.create 64 in
+  let flush () =
+    if Buffer.length buf > 0 then begin
+      spans := (Buffer.contents buf, None) :: !spans;
+      Buffer.clear buf
+    end
+  in
+  let i = ref 0 in
+  let find_close marker from =
+    let m = String.length marker in
+    let rec go j =
+      if j + m > n then None
+      else if String.sub text j m = marker then Some j
+      else go (j + 1)
+    in
+    go from
+  in
+  while !i < n do
+    if !i + 1 < n && text.[!i] = '*' && text.[!i + 1] = '*' then
+      match find_close "**" (!i + 2) with
+      | Some close ->
+          flush ();
+          spans :=
+            (String.sub text (!i + 2) (close - !i - 2), Some "bold")
+            :: !spans;
+          i := close + 2
+      | None ->
+          Buffer.add_char buf text.[!i];
+          incr i
+    else if text.[!i] = '`' then
+      match find_close "`" (!i + 1) with
+      | Some close ->
+          flush ();
+          spans :=
+            (String.sub text (!i + 1) (close - !i - 1), Some hl_operator)
+            :: !spans;
+          i := close + 1
+      | None ->
+          Buffer.add_char buf text.[!i];
+          incr i
+    else if text.[!i] = '*' || text.[!i] = '_' then
+      match find_close (String.make 1 text.[!i]) (!i + 1) with
+      | Some close when close > !i + 1 ->
+          flush ();
+          spans :=
+            (String.sub text (!i + 1) (close - !i - 1), Some "italic")
+            :: !spans;
+          i := close + 1
+      | _ ->
+          Buffer.add_char buf text.[!i];
+          incr i
+    else if text.[!i] = '[' then
+      match find_close "](" !i with
+      | Some mid -> (
+          match find_close ")" (mid + 2) with
+          | Some close ->
+              flush ();
+              spans :=
+                ( String.sub text (!i + 1) (mid - !i - 1),
+                  Some (accent_rgb ()) )
+                :: !spans;
+              i := close + 1
+          | None ->
+              Buffer.add_char buf text.[!i];
+              incr i)
+      | None ->
+          Buffer.add_char buf text.[!i];
+          incr i
+    else begin
+      Buffer.add_char buf text.[!i];
+      incr i
+    end
+  done;
+  flush ();
+  List.rev !spans
+  |> List.map (fun (text, color) ->
+         match color with
+         | Some "bold" -> (bold text, None)
+         | Some "italic" -> (italic_dim text, None)
+         | _ -> (text, color))
+
+let render_inline text = render_spans (inline_spans text)
+
+let markdown_lines ~width text =
+  let body_width = max 10 (width - 4) in
+  let in_fence = ref None in
+  String.split_on_char '\n' text
+  |> List.concat_map (fun raw ->
+         let line = String.trim raw in
+         match !in_fence with
+         | Some lang ->
+             if String.length line >= 3 && String.sub line 0 3 = "```"
+             then begin
+               in_fence := None;
+               []
+             end
+             else
+               [
+                 highlight_code ~path:("x." ^ lang)
+                   (fe_truncate body_width raw);
+               ]
+         | None ->
+             if String.length line >= 3 && String.sub line 0 3 = "```"
+             then begin
+               in_fence :=
+                 Some
+                   (String.trim
+                      (String.sub line 3 (String.length line - 3)));
+               []
+             end
+             else if line = "" then [ "" ]
+             else if line.[0] = '#' then
+               let title =
+                 let rec strip s =
+                   if String.length s > 0 && s.[0] = '#' then
+                     strip (String.sub s 1 (String.length s - 1))
+                   else String.trim s
+                 in
+                 strip line
+               in
+               [ bold (fg (accent_rgb ()) (fe_truncate body_width title)) ]
+             else if
+               String.length line > 2
+               && (String.sub line 0 2 = "- " || String.sub line 0 2 = "* "
+                   || String.sub line 0 2 = "+ ")
+             then
+               let item = String.sub line 2 (String.length line - 2) in
+               fe_wrap (body_width - 2) item
+               |> List.mapi (fun i part ->
+                      (if i = 0 then "• " else "  ")
+                      ^ render_inline part)
+             else if
+               String.length line > 0 && line.[0] >= '0' && line.[0] <= '9'
+               && String.contains line '.'
+               && (let dot = String.index line '.' in
+                   dot <= 3 && dot + 1 < String.length line
+                   && line.[dot + 1] = ' ')
+             then
+               let dot = String.index line '.' in
+               let marker = String.sub line 0 (dot + 2) in
+               let item =
+                 String.sub line (dot + 2) (String.length line - dot - 2)
+               in
+               fe_wrap (body_width - String.length marker) item
+               |> List.mapi (fun i part ->
+                      (if i = 0 then marker
+                       else String.make (String.length marker) ' ')
+                      ^ render_inline part)
+             else if line.[0] = '>' then
+               fe_wrap (body_width - 2)
+                 (String.trim (String.sub line 1 (String.length line - 1)))
+               |> List.map (fun part -> dim "│ " ^ italic_dim part)
+             else if line.[0] = '|' then
+               let cells =
+                 String.split_on_char '|' line
+                 |> List.map String.trim
+                 |> List.filter (fun c -> c <> "")
+               in
+               if
+                 List.for_all
+                   (fun c ->
+                     String.for_all
+                       (fun ch -> ch = '-' || ch = ':' || ch = ' ')
+                       c)
+                   cells
+               then [ dim (String.make (min body_width 40) '-') ]
+               else
+                 [
+                   fe_truncate body_width
+                     (String.concat (dim " │ ")
+                        (List.map render_inline cells));
+                 ]
+             else if line = "---" || line = "***" then
+               [ dim (String.make (min body_width 40) '-') ]
+             else
+               fe_wrap body_width line |> List.map render_inline)
+
+let proposed_plan_lines ~width markdown =
+  let body =
+    if String.trim markdown = "" then [ italic_dim "(empty)" ]
+    else markdown_lines ~width markdown
+  in
+  [ fe_pad width (dim "• " ^ bold "Proposed Plan"); "" ]
+  @ [ filled width "" ]
+  @ List.map (fun line -> filled width ("  " ^ line)) body
+  @ [ filled width ""; "" ]
+
+
 (* ---------- cells ---------- *)
 
 let exec_lines ~width ~running name detail output =
@@ -286,8 +808,17 @@ let exec_lines ~width ~running name detail output =
     | None -> if detail <> "" && detail.[0] <> '{' then detail else name
   in
   let title = if running then "Running" else "Ran" in
+  let failed =
+    (not running)
+    && (detail_status fields = "error"
+        || (match detail_exit fields with
+            | Some code -> code <> 0
+            | None -> false))
+  in
   let bullet =
-    if running then dim "•" else fg green (bold "•")
+    if running then dim "•"
+    else if failed then fg red (bold "•")
+    else fg green (bold "•")
   in
   let head_prefix = bullet ^ " " ^ bold title ^ " " in
   let head_width = max 10 (width - fe_width head_prefix) in
@@ -321,8 +852,10 @@ let exec_lines ~width ~running name detail output =
       ( List.filteri (fun i _ -> i < 3) output_rows,
         List.length output_rows - 3 )
   in
-  [ fe_pad width (head_prefix ^ head_shown) ]
-  @ List.map (fun line -> fe_pad width (dim ("  │ " ^ line))) cont_shown
+  [ fe_pad width (head_prefix ^ highlight_bash head_shown) ]
+  @ List.map
+      (fun line -> fe_pad width (dim "  │ " ^ highlight_bash line))
+      cont_shown
   @ (if cont_hidden > 0 then
        [
          fe_pad width
@@ -351,30 +884,42 @@ let exec_lines ~width ~running name detail output =
   @ [ "" ]
 
 let exploring_lines ~width ~running items =
-  (* items: (title, target) with consecutive Read merged *)
+  (* items: (title, target, exit); consecutive successful
+     Reads merge, a nonzero exit breaks the merge and gets an
+     " (exit N)" suffix on its last row (exec_cell/render.rs
+     exploring_display_lines); search exit 1 is dim, not red *)
   let merged =
     List.fold_left
-      (fun acc (title, target) ->
-        match (acc, title) with
-        | (("Read", prev) :: rest), "Read" ->
-            let names = String.split_on_char ',' prev |> List.map String.trim in
+      (fun acc (title, target, exit) ->
+        match (acc, title, exit) with
+        | (("Read", prev, None) :: rest), "Read", None ->
+            let names =
+              String.split_on_char ',' (fe_strip_ansi prev)
+              |> List.map String.trim
+            in
             if List.mem target names then acc
-            else ("Read", prev ^ dim ", " ^ target) :: rest
-        | _ -> (title, target) :: acc)
+            else ("Read", prev ^ dim ", " ^ target, None) :: rest
+        | _ -> (title, target, exit) :: acc)
       [] items
     |> List.rev
   in
   let head =
-    (if running then dim "•" else dim "•")
-    ^ " "
-    ^ bold (if running then "Exploring" else "Explored")
+    dim "•" ^ " " ^ bold (if running then "Exploring" else "Explored")
   in
   [ fe_pad width head ]
   @ List.mapi
-      (fun i (title, target) ->
+      (fun i (title, target, exit) ->
+        let suffix =
+          match exit with
+          | Some code when code <> 0 ->
+              let text = Printf.sprintf " (exit %d)" code in
+              if code = 1 && title = "Search" then dim text
+              else fg red text
+          | _ -> ""
+        in
         fe_pad width
           (dim (if i = 0 then "  └ " else "    ")
-          ^ fg accent title ^ " " ^ target))
+          ^ fg (accent_rgb ()) title ^ " " ^ target ^ suffix))
       merged
   @ [ "" ]
 
@@ -409,7 +954,21 @@ let plan_lines ~width detail =
     | _ -> ("", "")
   in
   let steps = List.map step_of todos |> List.filter (fun (t, _) -> t <> "") in
+  let explanation = detail_string fields "explanation" in
+  let proposed =
+    List.find_map
+      (fun n ->
+        match detail_string fields n with "" -> None | v -> Some v)
+      [ "proposedPlan"; "planMarkdown"; "proposed_plan" ]
+  in
   [ fe_pad width (dim "• " ^ bold "Updated Plan") ]
+  @ (if String.trim explanation = "" then []
+     else
+       fe_wrap (max 10 (width - 4)) (String.trim explanation)
+       |> List.mapi (fun i line ->
+              fe_pad width
+                (dim (if i = 0 then "  └ " else "    ")
+                ^ italic_dim line)))
   @ (if steps = [] then
        [ fe_pad width (dim "  └ " ^ italic_dim "(no steps provided)") ]
      else
@@ -420,105 +979,415 @@ let plan_lines ~width detail =
              | "completed" | "complete" | "done" ->
                  ("✔ ", strike_dim text)
              | "in_progress" | "inProgress" | "active" ->
-                 (fg accent (bold "□ "), fg accent (bold text))
+                 (fg (accent_rgb ()) (bold "□ "), fg (accent_rgb ()) (bold text))
              | _ -> (dim "□ ", dim text)
            in
            fe_pad width
              (dim (if i = 0 then "  └ " else "    ") ^ marker ^ styled))
          steps)
   @ [ "" ]
+  @ (match proposed with
+     | Some markdown -> proposed_plan_lines ~width markdown
+     | None -> [])
+
+(* Patch cell (diff_render.rs): header verb by change kind,
+   per-file counts, hunks separated by a dim ⋮ spacer row in
+   the line-number gutter, real old/new line numbers from @@
+   headers, syntax-highlighted content on add/delete tint. *)
+let parse_hunk_header line =
+  (* @@ -old[,n] +new[,n] @@ *)
+  try
+    let parts = String.split_on_char ' ' line in
+    let range prefix =
+      List.find_map
+        (fun part ->
+          if
+            String.length part > 1 && part.[0] = prefix
+          then
+            let body =
+              String.sub part 1 (String.length part - 1)
+            in
+            let start =
+              match String.split_on_char ',' body with
+              | h :: _ -> int_of_string_opt h
+              | [] -> None
+            in
+            start
+          else None)
+        parts
+    in
+    match (range '-', range '+') with
+    | Some old_start, Some new_start -> Some (old_start, new_start)
+    | _ -> None
+  with _ -> None
+
+let patch_file_lines ~width ~path ~status diff_text =
+  let lines =
+    let lines = String.split_on_char '\n' diff_text in
+    (* trailing newline is not a context row *)
+    match List.rev lines with
+    | "" :: rest -> List.rev rest
+    | _ -> lines
+  in
+  let added = ref 0 and removed = ref 0 in
+  List.iter
+    (fun l ->
+      if
+        String.length l > 0 && l.[0] = '+'
+        && not (String.length l >= 3 && String.sub l 0 3 = "+++")
+      then incr added
+      else if
+        String.length l > 0 && l.[0] = '-'
+        && not (String.length l >= 3 && String.sub l 0 3 = "---")
+      then incr removed)
+    lines;
+  (* first pass: max line number for gutter width *)
+  let max_ln = ref 1 in
+  let old_ln = ref 1 and new_ln = ref 1 in
+  List.iter
+    (fun l ->
+      if String.length l >= 2 && String.sub l 0 2 = "@@" then
+        match parse_hunk_header l with
+        | Some (o, n) ->
+            old_ln := o;
+            new_ln := n
+        | None -> ()
+      else if String.length l > 0 then
+        match l.[0] with
+        | '+' when not (String.length l >= 3 && String.sub l 0 3 = "+++") ->
+            max_ln := max !max_ln !new_ln;
+            incr new_ln
+        | '-' when not (String.length l >= 3 && String.sub l 0 3 = "---") ->
+            max_ln := max !max_ln !old_ln;
+            incr old_ln
+        | ' ' ->
+            max_ln := max !max_ln !new_ln;
+            incr old_ln;
+            incr new_ln
+        | _ -> ())
+    lines;
+  let gutter = max 1 (String.length (string_of_int !max_ln)) in
+  old_ln := 1;
+  new_ln := 1;
+  let seen_hunk = ref false in
+  let in_hunk = ref false in
+  let rows = ref [] in
+  let row_bg rgb content =
+    let pad = max 0 (width - fe_width content) in
+    bg_rgb rgb content ^ bg_rgb rgb (String.make pad ' ')
+  in
+  List.iter
+    (fun l ->
+      if String.length l >= 2 && String.sub l 0 2 = "@@" then begin
+        (match parse_hunk_header l with
+         | Some (o, n) ->
+             old_ln := o;
+             new_ln := n
+         | None -> ());
+        if !seen_hunk then
+          rows :=
+            fe_pad width
+              ("    " ^ String.make gutter ' ' ^ " " ^ dim "⋮")
+            :: !rows;
+        seen_hunk := true;
+        in_hunk := true
+      end
+      else if
+        String.length l >= 3
+        && (String.sub l 0 3 = "+++" || String.sub l 0 3 = "---")
+      then ()
+      else if
+        (not !in_hunk)
+        && (String.length l >= 4 && String.sub l 0 4 = "diff"
+            || String.length l >= 6 && String.sub l 0 6 = "index "
+            || String.length l >= 3 && String.sub l 0 3 = "***")
+      then ()
+      else if l = "" && not !in_hunk then ()
+      else begin
+        let sign, content, kind =
+          if String.length l > 0 && l.[0] = '+' then
+            ("+", String.sub l 1 (String.length l - 1), `Add)
+          else if String.length l > 0 && l.[0] = '-' then
+            ("-", String.sub l 1 (String.length l - 1), `Del)
+          else if String.length l > 0 && l.[0] = ' ' then
+            (" ", String.sub l 1 (String.length l - 1), `Ctx)
+          else (" ", l, `Ctx)
+        in
+        let ln =
+          match kind with
+          | `Add ->
+              let v = !new_ln in
+              incr new_ln;
+              v
+          | `Del ->
+              let v = !old_ln in
+              incr old_ln;
+              v
+          | `Ctx ->
+              let v = !new_ln in
+              incr old_ln;
+              incr new_ln;
+              v
+        in
+        let prefix =
+          Printf.sprintf "    %*d %s" gutter ln sign
+        in
+        let avail = max 10 (width - fe_width prefix) in
+        let content = fe_truncate avail content in
+        let highlighted = highlight_code ~path content in
+        let rendered =
+          match kind with
+          | `Add -> row_bg (33, 58, 43) (fg green prefix ^ highlighted)
+          | `Del -> row_bg (74, 34, 29) (fg red prefix ^ highlighted)
+          | `Ctx -> fe_pad width (dim prefix ^ highlighted)
+        in
+        rows := rendered :: !rows
+      end)
+    lines;
+  let verb =
+    match status with
+    | "added" | "add" | "created" -> "Added"
+    | "deleted" | "delete" | "removed" -> "Deleted"
+    | _ -> "Edited"
+  in
+  (verb, !added, !removed, List.rev !rows)
 
 let patch_lines ~width detail output =
   let fields = detail_fields detail in
-  let path =
-    match
-      List.find_map
-        (fun n ->
-          match detail_string fields n with "" -> None | s -> Some s)
-        [ "filePath"; "path"; "file" ]
-    with
-    | Some p -> p
-    | None -> "file"
+  let meta_files =
+    match List.assoc_opt "_metadata" fields with
+    | Some (Json.Object meta) -> (
+        match List.assoc_opt "files" meta with
+        | Some (Json.Array items) ->
+            List.filter_map
+              (function
+                | Json.Object f ->
+                    Some
+                      ( detail_string f "file",
+                        detail_string f "patch",
+                        detail_string f "status" )
+                | _ -> None)
+              items
+        | _ -> [])
+    | _ -> []
   in
-  let diff_text =
-    let from_detail =
-      List.find_map
-        (fun n ->
-          match detail_string fields n with "" -> None | s -> Some s)
-        [ "diff"; "patch"; "newString"; "content" ]
-    in
-    match from_detail with
-    | Some d -> d
-    | None -> String.concat "\n" output
+  let files =
+    if meta_files <> [] then meta_files
+    else
+      let path =
+        match
+          List.find_map
+            (fun n ->
+              match detail_string fields n with
+              | "" -> None
+              | s -> Some s)
+            [ "filePath"; "path"; "file" ]
+        with
+        | Some p -> p
+        | None -> "file"
+      in
+      let diff_text =
+        match
+          List.find_map
+            (fun n ->
+              match detail_string fields n with
+              | "" -> None
+              | s -> Some s)
+            [ "diff"; "patch"; "patchText" ]
+        with
+        | Some d -> d
+        | None -> (
+            (* write/edit input fallback: old/new strings *)
+            let old_s = detail_string fields "oldString" in
+            let new_s =
+              match detail_string fields "newString" with
+              | "" -> detail_string fields "content"
+              | s -> s
+            in
+            if old_s = "" && new_s = "" then
+              String.concat "\n" output
+            else
+              (if old_s = "" then ""
+               else
+                 String.split_on_char '\n' old_s
+                 |> List.map (fun l -> "-" ^ l)
+                 |> String.concat "\n")
+              ^ (if old_s <> "" && new_s <> "" then "\n" else "")
+              ^ (String.split_on_char '\n' new_s
+                 |> List.map (fun l -> "+" ^ l)
+                 |> String.concat "\n"))
+      in
+      (* apply_patch envelope: *** Update File: path sections *)
+      if
+        String.length diff_text >= 3
+        && String.sub diff_text 0 3 = "***"
+      then
+        let sections = ref [] in
+        let current_path = ref path in
+        let current = ref [] in
+        let flush () =
+          if !current <> [] then
+            sections :=
+              (!current_path, String.concat "\n" (List.rev !current), "")
+              :: !sections;
+          current := []
+        in
+        List.iter
+          (fun l ->
+            let header prefix =
+              String.length l > String.length prefix
+              && String.sub l 0 (String.length prefix) = prefix
+            in
+            if header "*** Update File: " then begin
+              flush ();
+              current_path :=
+                String.trim
+                  (String.sub l 17 (String.length l - 17))
+            end
+            else if header "*** Add File: " then begin
+              flush ();
+              current_path :=
+                String.trim
+                  (String.sub l 14 (String.length l - 14))
+            end
+            else if header "*** Delete File: " then begin
+              flush ();
+              current_path :=
+                String.trim
+                  (String.sub l 17 (String.length l - 17))
+            end
+            else if header "***" then ()
+            else current := l :: !current)
+          (String.split_on_char '\n' diff_text);
+        flush ();
+        match List.rev !sections with
+        | [] -> [ (path, diff_text, "") ]
+        | sections -> sections
+      else [ (path, diff_text, "") ]
   in
-  let lines = String.split_on_char '\n' diff_text in
-  let added =
-    List.length
-      (List.filter
-         (fun l -> String.length l > 0 && l.[0] = '+')
-         lines)
+  let rendered =
+    List.map
+      (fun (path, diff, status) ->
+        (path, patch_file_lines ~width ~path ~status diff))
+      files
   in
-  let removed =
-    List.length
-      (List.filter
-         (fun l -> String.length l > 0 && l.[0] = '-')
-         lines)
+  let total_added =
+    List.fold_left (fun acc (_, (_, a, _, _)) -> acc + a) 0 rendered
   in
-  let counts =
+  let total_removed =
+    List.fold_left (fun acc (_, (_, _, r, _)) -> acc + r) 0 rendered
+  in
+  let counts added removed =
     "(" ^ fg green (Printf.sprintf "+%d" added) ^ " "
     ^ fg red (Printf.sprintf "-%d" removed) ^ ")"
   in
-  let body =
-    lines
-    |> List.filter (fun l -> String.trim l <> "")
-    |> List.mapi (fun i line ->
-           let sign, content, style =
-             if String.length line > 0 && line.[0] = '+' then
-               ("+", String.sub line 1 (String.length line - 1), `Add)
-             else if String.length line > 0 && line.[0] = '-' then
-               ("-", String.sub line 1 (String.length line - 1), `Del)
-             else (" ", line, `Ctx)
-           in
-           let rendered =
-             Printf.sprintf "    %d %s%s" (i + 1) sign content
-           in
-           match style with
-           | `Add -> bg_rgb (33, 58, 43) (fe_pad width (fg green rendered))
-           | `Del -> bg_rgb (74, 34, 29) (fe_pad width (fg red rendered))
-           | `Ctx -> fe_pad width rendered)
-  in
-  let shown, _hidden =
-    if List.length body <= 10 then (body, 0)
-    else (List.filteri (fun i _ -> i < 10) body, List.length body - 10)
-  in
-  [
-    fe_pad width
-      (dim "• " ^ bold "Edited" ^ " " ^ path ^ " " ^ counts);
-  ]
-  @ shown @ [ "" ]
-
-let approval_lines ~width json =
-  match Json.find "approval" json with
-  | Some (Json.Object fields) ->
-      let action = detail_string fields "action" in
-      let resources =
-        match List.assoc_opt "resources" fields with
-        | Some (Json.Array items) ->
-            List.filter_map
-              (function Json.String s -> Some s | _ -> None)
-              items
-        | _ -> []
-      in
-      let target =
-        match resources with r :: _ -> r | [] -> action
-      in
-      [
+  let header =
+    match rendered with
+    | [ (path, (verb, added, removed, _)) ] ->
         fe_pad width
-          (fg green "✔ " ^ "You " ^ bold "approved" ^ " codex to run "
-          ^ dim target ^ " " ^ bold "this time");
-        "";
-      ]
-  | _ -> []
+          (dim "• " ^ bold verb ^ " " ^ path ^ " "
+          ^ counts added removed)
+    | _ ->
+        fe_pad width
+          (dim "• " ^ bold "Edited" ^ " "
+          ^ Printf.sprintf "%d files " (List.length rendered)
+          ^ counts total_added total_removed)
+  in
+  let body =
+    rendered
+    |> List.mapi (fun i (path, (_, added, removed, rows)) ->
+           (if i > 0 then [ "" ] else [])
+           @ (if List.length rendered > 1 then
+                [
+                  fe_pad width
+                    (dim "  └ " ^ path ^ " " ^ counts added removed);
+                ]
+              else [])
+           @ rows)
+    |> List.concat
+  in
+  let shown =
+    if List.length body <= 10 then body
+    else List.filteri (fun i _ -> i < 10) body
+  in
+  [ header ] @ shown @ [ "" ]
+
+
+(* Approval decision history cells (history_cell/approvals.rs):
+   settled into the transcript once the host reports the
+   decision, so they persist after the blocker footer is gone.
+   Snippet = first line (+ " ..."), truncated to 80 graphemes. *)
+let approval_snippet target =
+  let first =
+    match String.split_on_char '\n' target with
+    | h :: _ -> if String.contains target '\n' then h ^ " ..." else h
+    | [] -> target
+  in
+  fe_truncate 80 first
+
+let approval_decision_lines ~width fields =
+  let action = detail_string fields "action" in
+  let decision = detail_string fields "decision" in
+  let resources =
+    match List.assoc_opt "resources" fields with
+    | Some (Json.Array items) ->
+        List.filter_map
+          (function Json.String r -> Some r | _ -> None)
+          items
+    | _ -> []
+  in
+  let target =
+    match resources with r :: _ -> approval_snippet r | [] -> action
+  in
+  let subject =
+    if action = "shell" || action = "bash" then
+      " codex to run " ^ dim target
+    else " codex to " ^ action ^ " " ^ dim target
+  in
+  let symbol, summary =
+    match decision with
+    | "always" ->
+        ( fg green "✔ ",
+          "You " ^ bold "approved" ^ subject ^ " "
+          ^ bold "every time this session" )
+    | "reject" ->
+        ( fg red "✗ ",
+          "You " ^ bold "did not approve" ^ subject )
+    | _ ->
+        ( fg green "✔ ",
+          "You " ^ bold "approved" ^ subject ^ " "
+          ^ bold "this time" )
+  in
+  wrap_prefixed ~width ~first:symbol ~cont:"  "
+    ~style:(fun l -> l) summary
+  @ [ "" ]
+
+(* Emit decision cells for decisions not seen yet; returns the
+   settled lines to paint now (queued while the pager is open). *)
+let collect_decision_lines ~width json =
+  let decisions =
+    match Json.find "approvalDecisions" json with
+    | Some (Json.Array items) ->
+        List.filter_map
+          (function Json.Object f -> Some f | _ -> None)
+          items
+    | _ -> []
+  in
+  let fresh =
+    List.filter
+      (fun fields ->
+        not (List.mem (detail_string fields "id") !seen_decisions))
+      decisions
+  in
+  List.iter
+    (fun fields ->
+      seen_decisions := detail_string fields "id" :: !seen_decisions)
+    fresh;
+  let lines =
+    List.concat_map (approval_decision_lines ~width) fresh
+  in
+  decision_lines_all := !decision_lines_all @ lines;
+  lines
 
 let tool_lines ~width ~running (text, detail) =
   let name = tool_name_of text in
@@ -563,7 +1432,8 @@ let entries_lines ~width ~running entries =
               let name = tool_name_of t in
               collect
                 (( Option.value (explore_kind name) ~default:"Run",
-                   explore_target name (detail_fields d) )
+                   explore_target name (detail_fields d),
+                   detail_exit (detail_fields d) )
                 :: items)
                 r
           | rest -> (List.rev items, rest)
@@ -572,7 +1442,8 @@ let entries_lines ~width ~running entries =
           collect
             [
               ( Option.value (explore_kind (tool_name_of text)) ~default:"Run",
-                explore_target (tool_name_of text) (detail_fields detail) );
+                explore_target (tool_name_of text) (detail_fields detail),
+                detail_exit (detail_fields detail) );
             ]
             rest
         in
@@ -591,10 +1462,62 @@ let entries_lines ~width ~running entries =
           in
           filled width "" :: List.map (filled width) lines
           @ [ filled width ""; "" ]
-      | "assistant" ->
-          wrap_prefixed ~width ~first:(dim "• ") ~cont:"  "
-            ~style:(fun l -> l) text
-          @ [ "" ]
+      | "assistant" -> (
+          (* <proposed_plan>…</proposed_plan> renders as the
+             Proposed Plan markdown block (plans.rs), prose
+             around it stays a normal assistant cell *)
+          let open_tag = "<proposed_plan>" in
+          let close_tag = "</proposed_plan>" in
+          let find needle from =
+            let n = String.length needle and h = String.length text in
+            let rec go i =
+              if i + n > h then None
+              else if String.sub text i n = needle then Some i
+              else go (i + 1)
+            in
+            go from
+          in
+          match find open_tag 0 with
+          | None ->
+              wrap_prefixed ~width ~first:(dim "• ") ~cont:"  "
+                ~style:(fun l -> l) text
+              @ [ "" ]
+          | Some open_at ->
+              let body_start = open_at + String.length open_tag in
+              let close_at =
+                Option.value (find close_tag body_start)
+                  ~default:(String.length text)
+              in
+              let before =
+                String.trim (String.sub text 0 open_at)
+              in
+              let markdown =
+                String.trim
+                  (String.sub text body_start (close_at - body_start))
+              in
+              let after =
+                if close_at + String.length close_tag
+                   <= String.length text
+                then
+                  String.trim
+                    (String.sub text
+                       (close_at + String.length close_tag)
+                       (String.length text - close_at
+                      - String.length close_tag))
+                else ""
+              in
+              (if before = "" then []
+               else
+                 wrap_prefixed ~width ~first:(dim "• ") ~cont:"  "
+                   ~style:(fun l -> l) before
+                 @ [ "" ])
+              @ proposed_plan_lines ~width markdown
+              @
+              if after = "" then []
+              else
+                wrap_prefixed ~width ~first:(dim "• ") ~cont:"  "
+                  ~style:(fun l -> l) after
+                @ [ "" ])
       | "reasoning" ->
           let body =
             if
@@ -635,9 +1558,11 @@ let blend (r1, g1, b1) (r2, g2, b2) alpha =
 (* summary_shimmer.rs: 600ms delay, 1s sweep / 4s interval,
    fade 0.1s, reveal 0.74s, soft edge 2 cols *)
 let shimmer_header ~now ~elapsed_since_start text =
-  if color_level <> True_color then dim text
-  else
-    let fg_rgb = (240, 240, 240) and bg_rgb' = (16, 16, 16) in
+  (* summary_shimmer.rs palette(): truecolor + probed default
+     fg/bg, otherwise the plain dim header *)
+  match (!terminal_fg, !terminal_bg) with
+  | Some fg_rgb, Some bg_rgb' when color_level = True_color ->
+    begin
     let elapsed = elapsed_since_start in
     let outgoing = !sample_outgoing in
     match outgoing with
@@ -685,6 +1610,8 @@ let shimmer_header ~now ~elapsed_since_start text =
             col := !col + w)
           (fe_codepoints text);
         Buffer.contents buf
+    end
+  | _ -> dim text
 
 let reasoning_title live =
   (* last usable line of the live reasoning entry *)
@@ -859,14 +1786,138 @@ let context_left json =
     in
     Some percent
 
-(* ---------- pager ---------- *)
+(* ---------- pager ----------
+   ctrl+t transcript overlay (pager_overlay/transcript.rs +
+   transcript_view): scroll/wheel, / and F3 find (type to
+   search, ctrl+p older / ctrl+n newer, enter accept, esc
+   cancel), ctrl+space select mode (arrows/hjkl move, v/space/V
+   mark lines, y/ctrl+c copy, enter copy & latest, esc clear).
+   Copy goes through the host clipboard hook ("copy:" action). *)
+
+let pager_all_lines ~width live =
+  entries_lines ~width ~running:false !all_settled
+  @ !decision_lines_all
+  @ entries_lines ~width ~running:true live
+
+let contains_ci haystack needle =
+  let lower = String.lowercase_ascii in
+  let haystack = lower haystack and needle = lower needle in
+  let n = String.length needle and h = String.length haystack in
+  if n = 0 then false
+  else
+    let rec go i =
+      i + n <= h && (String.sub haystack i n = needle || go (i + 1))
+    in
+    go 0
+
+let pager_recompute_matches () =
+  pager_matches :=
+    if !pager_query = "" then []
+    else
+      List.concat
+        (List.mapi
+           (fun i line ->
+             if contains_ci line !pager_query then [ i ] else [])
+           !pager_plain)
+
+let pager_jump_to_line line =
+  let total = List.length !pager_plain in
+  let body = max 1 !pager_body_height in
+  (* put the line near the top third, clamped *)
+  let start = max 0 (min (max 0 (total - body)) (line - (body / 3))) in
+  pager_offset := max 0 (total - body - start)
+
+let pager_jump_match index =
+  match List.nth_opt !pager_matches index with
+  | Some line ->
+      pager_match_index := index;
+      pager_jump_to_line line
+  | None -> ()
+
+let pager_begin_search () =
+  if !pager_mode = Browse || !pager_mode = Select_mode then
+    pager_saved_offset := !pager_offset;
+  pager_mode := Search_edit;
+  pager_notice := "";
+  pager_recompute_matches ()
+
+let pager_begin_select () =
+  let total = List.length !pager_plain in
+  let body = max 1 !pager_body_height in
+  let start = max 0 (total - body - !pager_offset) in
+  pager_cursor := max 0 (min (total - 1) (start + body - 1));
+  while
+    !pager_cursor > start
+    && String.trim (List.nth !pager_plain !pager_cursor) = ""
+  do
+    decr pager_cursor
+  done;
+  pager_anchor := None;
+  pager_mode := Select_mode;
+  pager_notice := ""
+
+let pager_ensure_cursor_visible () =
+  let total = List.length !pager_plain in
+  let body = max 1 !pager_body_height in
+  let start = max 0 (total - body - !pager_offset) in
+  if !pager_cursor < start then
+    pager_offset := max 0 (total - body - !pager_cursor)
+  else if !pager_cursor >= start + body then
+    pager_offset :=
+      max 0 (total - body - (!pager_cursor - body + 1))
+
+let pager_selected_range () =
+  match !pager_anchor with
+  | Some anchor ->
+      (min anchor !pager_cursor, max anchor !pager_cursor)
+  | None -> (!pager_cursor, !pager_cursor)
+
+let pager_copy_text () =
+  let first, last = pager_selected_range () in
+  let lines =
+    List.filteri (fun i _ -> i >= first && i <= last) !pager_plain
+    |> List.map (fun line ->
+           (* trim trailing pad *)
+           let rec trim s =
+             if String.length s > 0 && s.[String.length s - 1] = ' '
+             then trim (String.sub s 0 (String.length s - 1))
+             else s
+           in
+           trim line)
+  in
+  (String.concat "\n" lines, List.length lines)
+
+let highlight_match ~width plain query =
+  let lower_plain = String.lowercase_ascii plain in
+  let lower_query = String.lowercase_ascii query in
+  let n = String.length lower_query and h = String.length lower_plain in
+  let rec find i =
+    if i + n > h then None
+    else if String.sub lower_plain i n = lower_query then Some i
+    else find (i + 1)
+  in
+  match find 0 with
+  | None -> fe_pad width plain
+  | Some at ->
+      let before = String.sub plain 0 at in
+      let hit = String.sub plain at n in
+      let after =
+        String.sub plain (at + n) (String.length plain - at - n)
+      in
+      fe_pad width
+        (before
+        ^ (if color_level = No_color then hit
+           else "\027[7m" ^ hit ^ "\027[27m")
+        ^ after)
 
 let pager_lines ~width ~height json live =
+  ignore json;
   let body_height = max 1 (height - 5) in
-  let all =
-    entries_lines ~width ~running:false !all_settled
-    @ entries_lines ~width ~running:true live
-  in
+  pager_body_height := body_height;
+  let all = pager_all_lines ~width live in
+  pager_plain := List.map fe_strip_ansi all;
+  if !pager_mode = Search_edit || !pager_mode = Search_read then
+    pager_recompute_matches ();
   let total = List.length all in
   let max_offset = max 0 (total - body_height) in
   if !pager_offset > max_offset then pager_offset := max_offset;
@@ -874,6 +1925,23 @@ let pager_lines ~width ~height json live =
   let start = max 0 (total - body_height - !pager_offset) in
   let body =
     List.filteri (fun i _ -> i >= start && i < start + body_height) all
+    |> List.mapi (fun i line ->
+           let index = start + i in
+           let plain = List.nth !pager_plain index in
+           if !pager_mode = Select_mode then
+             let first, last = pager_selected_range () in
+             if index >= first && index <= last then
+               if color_level = No_color then
+                 fe_pad width ("> " ^ fe_truncate (width - 2) plain)
+               else
+                 "\027[7m" ^ fe_pad width plain ^ "\027[27m"
+             else line
+           else if
+             (!pager_mode = Search_edit || !pager_mode = Search_read)
+             && !pager_query <> ""
+             && contains_ci plain !pager_query
+           then highlight_match ~width plain !pager_query
+           else line)
   in
   let body =
     body
@@ -893,20 +1961,69 @@ let pager_lines ~width ~height json live =
       ^ String.sub rule (min (String.length title) width)
           (max 0 (width - String.length title)))
   in
-  ignore json;
-  let status, hints =
-    if !pager_offset > 0 then
-      (fe_pad width (" " ^ bold "end" ^ dim " latest"), [ ""; "" ])
+  let match_status =
+    if !pager_query = "" then "Type to find"
+    else if !pager_matches = [] then "No matches"
     else
-      ( fe_pad width (" " ^ dim "ctrl+space select"),
-        [
-          fe_pad width
-            (dim " ↑/↓ to scroll · pgup/pgdn to page · home/end to jump");
-          fe_pad width
-            (dim " q close · esc browse prompts");
-        ] )
+      Printf.sprintf "match %d/%d" (!pager_match_index + 1)
+        (List.length !pager_matches)
+  in
+  let status, hints =
+    match !pager_mode with
+    | Search_edit ->
+        ( fe_pad width (" " ^ dim "Find: " ^ !pager_query),
+          [
+            fe_pad width
+              (dim
+                 (" " ^ match_status
+                ^ " · enter accept · ctrl+p older · ctrl+n newer"));
+            fe_pad width (dim " esc cancel");
+          ] )
+    | Search_read ->
+        ( fe_pad width
+            (" " ^ dim ("Find · " ^ match_status)),
+          [
+            fe_pad width (dim " ctrl+p older · ctrl+n newer");
+            fe_pad width (dim " esc latest · / find again");
+          ] )
+    | Select_mode ->
+        let first, last = pager_selected_range () in
+        ( fe_pad width
+            (" "
+            ^ bold
+                (Printf.sprintf "Select · %d line%s"
+                   (last - first + 1)
+                   (if last = first then "" else "s"))
+            ^ if !pager_notice <> "" then dim (" · " ^ !pager_notice)
+              else ""),
+          [
+            fe_pad width
+              (dim
+                 " arrows/hjkl move · v/space/V mark · y copy · enter copy & latest");
+            fe_pad width (dim " esc clear · q close");
+          ] )
+    | Browse ->
+        if !pager_notice <> "" then
+          ( fe_pad width (" " ^ dim !pager_notice),
+            [
+              fe_pad width
+                (dim " ↑/↓ to scroll · pgup/pgdn to page · home/end to jump");
+              fe_pad width
+                (dim " / find · ctrl+space select · q close");
+            ] )
+        else if !pager_offset > 0 then
+          (fe_pad width (" " ^ bold "end" ^ dim " latest"), [ ""; "" ])
+        else
+          ( fe_pad width (" " ^ dim "ctrl+space select"),
+            [
+              fe_pad width
+                (dim " ↑/↓ to scroll · pgup/pgdn to page · home/end to jump");
+              fe_pad width
+                (dim " / find · q close · esc browse prompts");
+            ] )
   in
   [ fe_pad width header ] @ body @ [ ""; status ] @ hints
+
 
 (* ---------- render ---------- *)
 
@@ -915,9 +2032,18 @@ let render json =
   let height = max 10 (fe_int "height" json) in
   last_width := width;
   last_height := height;
+  (match fe_string "terminalFg" json with
+   | "" -> ()
+   | text -> terminal_fg := Some (parse_rgb text));
+  (match fe_string "terminalBg" json with
+   | "" -> ()
+   | text -> terminal_bg := Some (parse_rgb text));
   if fe_bool "reset" json then begin
     started := false;
-    all_settled := []
+    all_settled := [];
+    seen_decisions := [];
+    decision_lines_all := [];
+    queued_settled := []
   end;
   let settled_entries = fe_entries_detail "settled" json in
   all_settled := !all_settled @ settled_entries;
@@ -929,14 +2055,23 @@ let render json =
         float_of_string_opt n |> Option.value ~default:0.
     | _ -> 0.
   in
-  if !pager_open then
+  let decision_fresh = collect_decision_lines ~width json in
+  if !pager_open then begin
+    queued_settled := !queued_settled @ decision_fresh;
     {
       settled = [];
       live = [];
       footer = pager_lines ~width ~height json live;
-      cursor_row = 0;
-      cursor_col = 0;
+      cursor_row =
+        (if !pager_mode = Search_edit then
+           max 0 (height - 3)
+         else 0);
+      cursor_col =
+        (if !pager_mode = Search_edit then
+           7 + fe_width !pager_query
+         else 0);
     }
+  end
   else begin
     let header =
       if !started then []
@@ -947,7 +2082,9 @@ let render json =
     in
     let settled =
       header @ entries_lines ~width ~running:false settled_entries
+      @ !queued_settled @ decision_fresh
     in
+    queued_settled := [];
     let live_lines = entries_lines ~width ~running live in
     (match (running, !working_since) with
      | true, None ->
@@ -964,7 +2101,7 @@ let render json =
           | None -> "0s"
         in
         let bullet =
-          if color_level = True_color then fg accent "•"
+          if color_level = True_color then fg (accent_rgb ()) "•"
           else if int_of_float (now /. 0.6) mod 2 = 0 then "•"
           else dim "◦"
         in
@@ -1028,9 +2165,8 @@ let render json =
     in
     let composer = filled width "" :: composer_rows @ [ filled width "" ] in
     let pending = pending_lines ~width json in
-    let approval = approval_lines ~width json in
     let cursor_row =
-      List.length working + List.length pending + List.length approval
+      List.length working + List.length pending
       + List.length overlay + 1
       + (List.length shown_rows - 1)
     in
@@ -1071,7 +2207,7 @@ let render json =
       settled;
       live = live_lines;
       footer =
-        working @ pending @ approval @ overlay @ composer @ [ footer_line ];
+        working @ pending @ overlay @ composer @ [ footer_line ];
       cursor_row;
       cursor_col;
     }
@@ -1089,46 +2225,230 @@ let () =
     ~keys:[ "ctrl+t"; "ctrl+p" ] ~render
     ~on_key:(fun key _ ->
       let page = max 1 (!last_height - 5) in
-      match key with
-      | "ctrl+t" ->
-          if !pager_open then begin
-            pager_open := false;
-            "unmodal"
-          end
-          else begin
+      let close_pager () =
+        pager_open := false;
+        pager_mode := Browse;
+        pager_anchor := None;
+        "unmodal"
+      in
+      if not !pager_open then
+        match key with
+        | "ctrl+t" ->
             pager_open := true;
             pager_offset := 0;
+            pager_mode := Browse;
+            pager_notice := "";
             "modal"
-          end
-      | "ctrl+p" ->
-          shortcuts := not !shortcuts;
-          "repaint"
-      | "up" | "k" ->
-          pager_offset := !pager_offset + 1;
-          "repaint"
-      | "down" | "j" ->
-          pager_offset := max 0 (!pager_offset - 1);
-          "repaint"
-      | "pageup" ->
-          pager_offset := !pager_offset + page;
-          "repaint"
-      | "pagedown" | " " ->
-          pager_offset := max 0 (!pager_offset - page);
-          "repaint"
-      | "ctrl+u" ->
-          pager_offset := !pager_offset + ((page + 1) / 2);
-          "repaint"
-      | "ctrl+d" ->
-          pager_offset := max 0 (!pager_offset - ((page + 1) / 2));
-          "repaint"
-      | "home" ->
-          pager_offset := 1_000_000;
-          "repaint"
-      | "end" ->
-          pager_offset := 0;
-          "repaint"
-      | "q" | "ctrl+c" | "esc" ->
-          pager_open := false;
-          "unmodal"
-      | _ -> "repaint")
+        | "ctrl+p" ->
+            shortcuts := not !shortcuts;
+            "repaint"
+        | _ -> "repaint"
+      else
+        match !pager_mode with
+        | Search_edit -> (
+            match key with
+            | "esc" | "ctrl+c" ->
+                pager_mode := Browse;
+                pager_offset := !pager_saved_offset;
+                "repaint"
+            | "enter" ->
+                pager_mode := Search_read;
+                "repaint"
+            | "ctrl+p" ->
+                if !pager_matches <> [] then
+                  pager_jump_match
+                    (max 0 (!pager_match_index - 1));
+                "repaint"
+            | "ctrl+n" ->
+                if !pager_matches <> [] then
+                  pager_jump_match
+                    (min
+                       (List.length !pager_matches - 1)
+                       (!pager_match_index + 1));
+                "repaint"
+            | "backspace" ->
+                let q = !pager_query in
+                if q <> "" then begin
+                  (* drop last codepoint *)
+                  let chars = fe_codepoints q in
+                  pager_query :=
+                    List.filteri
+                      (fun i _ -> i < List.length chars - 1)
+                      chars
+                    |> List.map snd |> String.concat "";
+                  pager_recompute_matches ();
+                  if !pager_matches <> [] then
+                    pager_jump_match
+                      (List.length !pager_matches - 1)
+                end;
+                "repaint"
+            | "up" ->
+                pager_offset := !pager_offset + 1;
+                "repaint"
+            | "down" ->
+                pager_offset := max 0 (!pager_offset - 1);
+                "repaint"
+            | "wheel-up" ->
+                pager_offset := !pager_offset + 3;
+                "repaint"
+            | "wheel-down" ->
+                pager_offset := max 0 (!pager_offset - 3);
+                "repaint"
+            | text when String.length text <= 4
+                        && not (String.contains text '+') ->
+                pager_query := !pager_query ^ text;
+                pager_recompute_matches ();
+                if !pager_matches <> [] then
+                  pager_jump_match (List.length !pager_matches - 1);
+                "repaint"
+            | _ -> "repaint")
+        | Search_read -> (
+            match key with
+            | "esc" ->
+                pager_mode := Browse;
+                pager_offset := 0;
+                "repaint"
+            | "ctrl+p" ->
+                if !pager_matches <> [] then
+                  pager_jump_match
+                    (max 0 (!pager_match_index - 1));
+                "repaint"
+            | "ctrl+n" ->
+                if !pager_matches <> [] then
+                  pager_jump_match
+                    (min
+                       (List.length !pager_matches - 1)
+                       (!pager_match_index + 1));
+                "repaint"
+            | "/" | "f3" | "ctrl+f" ->
+                pager_begin_search ();
+                "repaint"
+            | "ctrl+space" ->
+                pager_begin_select ();
+                "repaint"
+            | "q" | "ctrl+t" -> close_pager ()
+            | "up" | "k" ->
+                pager_offset := !pager_offset + 1;
+                "repaint"
+            | "down" | "j" ->
+                pager_offset := max 0 (!pager_offset - 1);
+                "repaint"
+            | "wheel-up" ->
+                pager_offset := !pager_offset + 3;
+                "repaint"
+            | "wheel-down" ->
+                pager_offset := max 0 (!pager_offset - 3);
+                "repaint"
+            | _ -> "repaint")
+        | Select_mode -> (
+            let total = List.length !pager_plain in
+            let move delta =
+              pager_cursor :=
+                max 0 (min (max 0 (total - 1)) (!pager_cursor + delta));
+              pager_ensure_cursor_visible ()
+            in
+            match key with
+            | "esc" ->
+                if !pager_anchor <> None then begin
+                  pager_anchor := None;
+                  "repaint"
+                end
+                else begin
+                  pager_mode := Browse;
+                  "repaint"
+                end
+            | "q" | "ctrl+t" -> close_pager ()
+            | "up" | "k" ->
+                move (-1);
+                "repaint"
+            | "down" | "j" ->
+                move 1;
+                "repaint"
+            | "pageup" | "ctrl+u" ->
+                move (-page);
+                "repaint"
+            | "pagedown" | "ctrl+d" ->
+                move page;
+                "repaint"
+            | "home" | "g" ->
+                pager_cursor := 0;
+                pager_ensure_cursor_visible ();
+                "repaint"
+            | "end" | "G" ->
+                pager_cursor := max 0 (total - 1);
+                pager_ensure_cursor_visible ();
+                "repaint"
+            | "wheel-up" ->
+                pager_offset := !pager_offset + 3;
+                "repaint"
+            | "wheel-down" ->
+                pager_offset := max 0 (!pager_offset - 3);
+                "repaint"
+            | "v" | "V" | " " ->
+                pager_anchor :=
+                  (match !pager_anchor with
+                   | Some _ -> None
+                   | None -> Some !pager_cursor);
+                "repaint"
+            | "/" | "f3" | "ctrl+f" ->
+                pager_begin_search ();
+                "repaint"
+            | "y" | "ctrl+c" ->
+                let text, count = pager_copy_text () in
+                pager_anchor := None;
+                pager_notice :=
+                  Printf.sprintf "Copied %d line%s" count
+                    (if count = 1 then "" else "s");
+                "copy:" ^ text
+            | "enter" ->
+                let text, count = pager_copy_text () in
+                pager_anchor := None;
+                pager_mode := Browse;
+                pager_offset := 0;
+                pager_notice :=
+                  Printf.sprintf "Copied %d line%s" count
+                    (if count = 1 then "" else "s");
+                "copy:" ^ text
+            | _ -> "repaint")
+        | Browse -> (
+            match key with
+            | "ctrl+t" | "q" | "ctrl+c" | "esc" -> close_pager ()
+            | "/" | "f3" | "ctrl+f" ->
+                pager_begin_search ();
+                "repaint"
+            | "ctrl+space" ->
+                pager_begin_select ();
+                "repaint"
+            | "up" | "k" ->
+                pager_offset := !pager_offset + 1;
+                "repaint"
+            | "down" | "j" ->
+                pager_offset := max 0 (!pager_offset - 1);
+                "repaint"
+            | "pageup" ->
+                pager_offset := !pager_offset + page;
+                "repaint"
+            | "pagedown" | " " ->
+                pager_offset := max 0 (!pager_offset - page);
+                "repaint"
+            | "ctrl+u" ->
+                pager_offset := !pager_offset + ((page + 1) / 2);
+                "repaint"
+            | "ctrl+d" ->
+                pager_offset :=
+                  max 0 (!pager_offset - ((page + 1) / 2));
+                "repaint"
+            | "home" | "g" ->
+                pager_offset := 1_000_000;
+                "repaint"
+            | "end" | "G" ->
+                pager_offset := 0;
+                "repaint"
+            | "wheel-up" ->
+                pager_offset := !pager_offset + 3;
+                "repaint"
+            | "wheel-down" ->
+                pager_offset := max 0 (!pager_offset - 3);
+                "repaint"
+            | _ -> "repaint"))
     ()

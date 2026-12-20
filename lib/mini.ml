@@ -432,14 +432,40 @@ let rec json_of_message_json = function
       Json.Object
         (List.map (fun (k, v) -> (k, json_of_message_json v)) fields)
 
-let tool_detail = function
-  | Message.Streaming { input } -> input
-  | Message.Running { input; _ }
-  | Message.Completed { input; _ }
-  | Message.Error { input; _ } ->
+(* Tool input JSON plus generic execution extras under
+   underscore keys (status + result metadata such as shell exit
+   code / edit file diffs) so plugin frontends can render
+   outcome-aware cells; host renderers ignore [detail]. *)
+let tool_detail state =
+  let input, status, metadata =
+    match state with
+    | Message.Streaming _ -> (None, "streaming", [])
+    | Message.Running { input; metadata; _ } ->
+        (Some input, "running", metadata)
+    | Message.Completed { input; metadata; _ } ->
+        (Some input, "completed", Option.value metadata ~default:[])
+    | Message.Error { input; metadata; _ } ->
+        (Some input, "error", Option.value metadata ~default:[])
+  in
+  match (input, state) with
+  | None, Message.Streaming { input } -> input
+  | _ ->
+      let fields =
+        List.map
+          (fun (k, v) -> (k, json_of_message_json v))
+          (Option.value input ~default:[])
+      in
       Json.to_string
         (Json.Object
-           (List.map (fun (k, v) -> (k, json_of_message_json v)) input))
+           (fields
+           @ [
+               ("_status", Json.String status);
+               ( "_metadata",
+                 Json.Object
+                   (List.map
+                      (fun (k, v) -> (k, json_of_message_json v))
+                      metadata) );
+             ]))
 
 let entries_of_message options message =
   match message with
@@ -1275,6 +1301,12 @@ type key =
   | Ctrl_u
   | Ctrl_w
   | Ctrl_x (* leader: leader+return queues the prompt *)
+  | Ctrl_f
+  | Ctrl_n
+  | Ctrl_space
+  | Function_key of int
+  | Wheel_up
+  | Wheel_down
   | Escape
   | Up
   | Down
@@ -1728,11 +1760,114 @@ let step state key =
   | Char "!" when state.mode = Normal && state.cursor = 0 ->
       ({ state with mode = Shell }, Continue)
   | Char text -> (insert_at_cursor state text, Continue)
-  | Other -> (state, Continue)
+  | Other | Ctrl_f | Ctrl_n | Ctrl_space | Wheel_up | Wheel_down
+  | Function_key _ ->
+      (state, Continue)
 
 (* --- terminal loop --- *)
 
 let terminal_size = Tui.terminal_size
+
+(* --- terminal default-color probe (OSC 10/11) ---
+   Generic capability for plugin frontends that blend against
+   the real terminal fg/bg. Bounded: one query, short deadline,
+   [None] for terminals that do not answer (callers fall back,
+   never guess). Reply shape: ESC ] 10 ; rgb:RRRR/GGGG/BBBB
+   terminated by BEL or ST; components are 1-4 hex digits
+   scaled to 8 bits. *)
+let parse_osc_color_reply text =
+  let find_sub needle =
+    let n = String.length needle and h = String.length text in
+    let rec go i =
+      if i + n > h then None
+      else if String.sub text i n = needle then Some i
+      else go (i + 1)
+    in
+    go 0
+  in
+  let component hex =
+    match int_of_string_opt ("0x" ^ hex) with
+    | None -> None
+    | Some value ->
+        let digits = String.length hex in
+        if digits = 0 || digits > 4 then None
+        else
+          let maxv = (1 lsl (4 * digits)) - 1 in
+          Some (value * 255 / maxv)
+  in
+  let slot code =
+    match find_sub (Printf.sprintf "]%d;rgb:" code) with
+    | None -> None
+    | Some at ->
+        let rest =
+          String.sub text (at + 8) (String.length text - at - 8)
+        in
+        let stop =
+          let rec go i =
+            if i >= String.length rest then i
+            else
+              match rest.[i] with
+              | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' | '/' -> go (i + 1)
+              | _ -> i
+          in
+          go 0
+        in
+        (match String.split_on_char '/' (String.sub rest 0 stop) with
+         | [ r; g; b ] -> (
+             match (component r, component g, component b) with
+             | Some r, Some g, Some b -> Some (r, g, b)
+             | _ -> None)
+         | _ -> None)
+  in
+  (slot 10, slot 11)
+
+(* Query on [fd] (already raw, echo off). Non-tty or no answer
+   within [timeout] seconds yields [(None, None)]. Any stray
+   bytes read are consumed here; late replies are swallowed by
+   the input decoder's OSC handling. *)
+let probe_terminal_colors ?(timeout = 0.15) fd =
+  if not (Unix.isatty fd) then (None, None)
+  else
+    try
+      let query = "\027]10;?\027\\\027]11;?\027\\" in
+      let bytes = Bytes.of_string query in
+      ignore (Unix.write Unix.stdout bytes 0 (Bytes.length bytes));
+      let deadline = Unix.gettimeofday () +. timeout in
+      let buf = Buffer.create 128 in
+      let chunk = Bytes.create 256 in
+      let rec loop () =
+        let fg, bg = parse_osc_color_reply (Buffer.contents buf) in
+        if fg <> None && bg <> None then (fg, bg)
+        else
+          let wait = deadline -. Unix.gettimeofday () in
+          if wait <= 0. then (fg, bg)
+          else
+            match Unix.select [ fd ] [] [] wait with
+            | [], _, _ -> (fg, bg)
+            | _ ->
+                let got = Unix.read fd chunk 0 (Bytes.length chunk) in
+                if got = 0 then (fg, bg)
+                else begin
+                  Buffer.add_subbytes buf chunk 0 got;
+                  loop ()
+                end
+      in
+      loop ()
+    with Unix.Unix_error _ -> (None, None)
+
+(* Tokens occupying the context window after the most recent
+   completed step (last assistant usage, not the session
+   cumulative total): input + cache + output of that step. *)
+let last_context_used messages =
+  List.fold_left
+    (fun acc message ->
+      match message with
+      | Message.Assistant { tokens = Some t; _ } ->
+          int_of_float
+            (t.Message.input +. t.cache_read +. t.cache_write
+           +. t.output)
+      | _ -> acc)
+    0 messages
 
 (* --- input decoding ---
    Streaming decoder: bytes may arrive in any chunking (fast
@@ -1752,6 +1887,8 @@ let ctrl_key_of_letter = function
   | 'c' -> Ctrl_c
   | 'd' -> Ctrl_d
   | 'e' -> Ctrl_e
+  | 'f' -> Ctrl_f
+  | 'n' -> Ctrl_n
   | 'k' -> Ctrl_k
   | 'l' -> Ctrl_l
   | 'p' -> Ctrl_p
@@ -1766,7 +1903,10 @@ let key_of_control code =
   | 1 -> Ctrl_a
   | 3 -> Ctrl_c
   | 4 -> Ctrl_d
+  | 0 -> Ctrl_space
   | 5 -> Ctrl_e
+  | 6 -> Ctrl_f
+  | 14 -> Ctrl_n
   | 9 -> Tab
   | 10 -> Newline (* ctrl+j *)
   | 11 -> Ctrl_k
@@ -1800,6 +1940,12 @@ let csi_key params final =
   | 'Z' -> Shift_tab
   | '~' -> (
       match first with
+      | 11 | 12 | 13 | 14 | 15 | 17 | 18 | 19 | 20 | 21 | 23 | 24 ->
+          Function_key
+            (match first with
+             | 11 -> 1 | 12 -> 2 | 13 -> 3 | 14 -> 4 | 15 -> 5
+             | 17 -> 6 | 18 -> 7 | 19 -> 8 | 20 -> 9 | 21 -> 10
+             | 23 -> 11 | _ -> 12)
       | 1 | 7 -> Home
       | 2 -> Other (* insert *)
       | 3 -> Delete
@@ -1816,7 +1962,8 @@ let csi_key params final =
       | _ -> Other)
   | 'u' ->
       (* kitty keyboard: ESC[code;mod u *)
-      if ctrl && first >= 97 && first <= 122 then
+      if ctrl && first = 32 then Ctrl_space
+      else if ctrl && first >= 97 && first <= 122 then
         ctrl_key_of_letter (Char.chr first)
       else if first = 13 then if shift then Newline else Enter
       else if first = 9 then if shift then Shift_tab else Tab
@@ -1847,6 +1994,27 @@ let parse_key s =
            | None -> None
            | Some i ->
                Some (Paste (String.sub s 6 (i - 6)), i + 6))
+        else if n >= 3 && s.[2] = '<' then
+          (* SGR mouse: ESC[<button;x;yM/m; wheel = 64/65 *)
+          let rec scan i =
+            if i >= n then None
+            else if s.[i] = 'M' || s.[i] = 'm' then
+              let button =
+                match
+                  String.split_on_char ';' (String.sub s 3 (i - 3))
+                with
+                | b :: _ -> int_of_string_opt b
+                | [] -> None
+              in
+              Some
+                ( (match button with
+                   | Some 64 -> Wheel_up
+                   | Some 65 -> Wheel_down
+                   | _ -> Other),
+                  i + 1 )
+            else scan (i + 1)
+          in
+          scan 3
         else
           let rec scan i =
             if i >= n then None
@@ -1860,6 +2028,17 @@ let parse_key s =
               else Some (Other, i)
           in
           scan 2
+      else if s.[1] = ']' then
+        (* OSC reply (e.g. late OSC 10/11 palette answer): swallow
+           through BEL or ST so it never reaches the composer *)
+        let rec find i =
+          if i >= n then None
+          else if s.[i] = '\007' then Some (Other, i + 1)
+          else if s.[i] = '\027' && i + 1 < n && s.[i + 1] = '\\' then
+            Some (Other, i + 2)
+          else find (i + 1)
+        in
+        find 2
       else if s.[1] = 'O' then
         if n < 3 then None
         else
@@ -1871,6 +2050,10 @@ let parse_key s =
                | 'D' -> Left
                | 'H' -> Home
                | 'F' -> End
+               | 'P' -> Function_key 1
+               | 'Q' -> Function_key 2
+               | 'R' -> Function_key 3
+               | 'S' -> Function_key 4
                | _ -> Other),
               3 )
       else if s.[1] = '\r' || s.[1] = '\n' then Some (Newline, 2)

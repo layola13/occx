@@ -15,6 +15,8 @@ type t = {
   session_id : string option;
   global_session : bool;
   title : string option;
+  (* renderer draws question/permission blocker footers itself *)
+  blockers : bool;
   mutex : Mutex.t;
   oc : out_channel;
   ic : in_channel;
@@ -93,6 +95,8 @@ let spawn path =
                     List.assoc_opt "globalSession" fields
                     = Some (Json.Bool true);
                   title = string_field fields "title";
+                  blockers =
+                    List.assoc_opt "blockers" fields = Some (Json.Bool true);
                   mutex = Mutex.create ();
                   oc;
                   ic;

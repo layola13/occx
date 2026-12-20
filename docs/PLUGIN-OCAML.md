@@ -177,7 +177,20 @@ the renderer returns. Layout, transcript cells, composer,
 footer/status, working animation and keymap state are the
 plugin's own TUI; the host owns the session engine, input
 editing and the tty. SDK: `serve_frontend` in `plugin_sdk.ml`
-(plus `fe_*` text helpers). See `plugins/codex-skin/`
+(plus `fe_*` text helpers). Frame snapshots also carry generic
+extras any frontend may render: `question` (pending question/form:
+title, fields with options/checked/answer, tab, selected, editing,
+text, error, review, single), `approval` (pending permission:
+action, resources, message, stage, options, selected, alwaysLines,
+rejectMessage), `goal` (objective, status, reason, rounds,
+maxRounds), `agents` (id, name, description, mode, current) and
+`blocker` (`prompt|permission|form`); absent state is null/[]. A
+renderer that draws the question/permission blocker footer itself
+declares `"blockers": true` in its hello (SDK: `serve_frontend_blockers`);
+otherwise the host keeps its own blocker footer. SDK parsers:
+`fe_question`/`fe_approval`/`fe_goal`/`fe_agents`;
+`fe_explain_error` renders any error in plain language (what/why/
+what to do, raw kept, never a bare code) for simplified frontends. See `plugins/codex-skin/`
 (`/codex-skin` enters the Codex CLI layout rendered by its
 `frontend` process, `/opencode` returns),
 `plugins/muse-mode/` and `plugins/ocmini/`. Switching between

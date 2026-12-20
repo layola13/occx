@@ -37,10 +37,23 @@ Parity round 2 (codexparity2) closed the former gap list:
 | Ansi downgrade | Ansi256 = xterm 16..255 CIE76 nearest; Ansi16 = named/reset (`terminal_palette.rs:17-47`) | exact quantization; named-color fallback |
 | Transcript pager | ctrl+t overlay `/ T R A N S C R I P T /`, body h-5, status+hints, ↑/↓/pgup/pgdn/home/end/q (`pager_overlay/transcript.rs:111-186`) | modal pager via generic host modal keys |
 
-Still not claimed: bash syntax highlighting in exec head,
-exploring exit suffixes, plan proposed-block markdown,
-approval decision history persistence, patch syntax highlight /
-hunk ⋮ rows, search/select/copy pager modes, mouse-wheel
-scroll (host scrollback), header shimmer palette detection
-(assumes dark fg/bg), context-left uses cumulative tokens
-(host snapshot) not last-step usage.
+Parity round 3 (plugindeep-codex) closed the nine items above:
+
+| Item | Codex (evidence) | Now |
+|---|---|---|
+| Bash syntax highlight | `highlight_bash_to_lines`, 256-byte token guardrail (`render/highlight.rs:763-787`), exec head + continuations (`exec_cell/render.rs:543-585`) | tokenizer: keywords/builtins, strings, `$var`/`${}`/`$()`, comments, numbers, flags, operators, command word accent; same guardrail; failed exec bullet red |
+| Patch syntax highlight | per-extension `highlight_code_prefix`, hunk-block state (`diff_render.rs:483-505,627-660`) | per-extension tokenizer (keywords/strings/comments/numbers/types/calls) on add/delete tint rows |
+| Exploring exit suffix | ` (exit N)` on last row, search exit 1 dim, nonzero breaks Read merge (`exec_cell/render.rs:393-488`) | exact, from generic `_metadata.exit` in tool detail |
+| Plan proposed-block markdown | `• Proposed Plan`, markdown at width-4 on plan fill, `(empty)` (`history_cell/plans.rs:143-186`, `style.rs:340-345`) | `<proposed_plan>` block + plan-tool markdown field: headings, bold/italic/code/links, lists, tables, fences, blockquote on shaded fill; plan explanation as dim-italic note |
+| Approval history persistence | decision cells ✔/✗ once/always/reject, snippet first line + ` ...`, 80 graphemes (`history_cell/approvals.rs:40-260`) | host records decisions (`Mini_live.permission_decisions`), snapshot `approvalDecisions`; renderer settles each decision once into scrollback (queued while pager open, replayed on reset) |
+| Patch hunk ⋮ rows | spacer = gutter-width blanks + dim `⋮` between hunks (`diff_render.rs:608-625`) | exact; real old/new line numbers from `@@` headers, multi-file header/`└` rows, Added/Deleted verbs, apply_patch envelope sections |
+| Pager search/select/copy | F3 find, `Find: ` footer, ctrl+p older/ctrl+n newer, enter accept, esc cancel (`transcript_view/search_footer.rs`, `keymap.rs:2100`); ctrl+space select (`keymap.rs:3239`), v/space/V mark, y copy, enter copy & latest (`transcript_view/footer.rs:142-148`) | `/`+F3 find with match count/highlight/jump, ctrl+space line selection with mark range, y/ctrl+c/enter copy via generic host `copy:` clipboard hook (OSC 52 + host tools), `Copied N lines` notice |
+| Mouse-wheel scroll | wheel in transcript view (`transcript_view/input.rs:484-491`) | host decodes SGR wheel, enables mouse reporting only while a renderer modal is up (native selection preserved otherwise), 3 lines/notch in pager/search/select |
+| Shimmer palette detection | OSC 10/11 probe, palette = probed fg/bg or dim fallback (`terminal_palette.rs:52-58,195-215`, `summary_shimmer.rs:87-97`) | host bounded probe (150ms) after raw mode, `terminalFg`/`terminalBg` snapshot; shimmer/fill/accent derive from probed colors (light-bg accent `#1C64C8`, shade fill), dim when unanswered; late OSC replies swallowed by input decoder |
+| Context-left last-step usage | `last_token_usage.tokens_in_context_window()` (`chatwidget/statusline_state/usage.rs:118`, `token_usage.rs:52-68`) | host `contextUsed` = last assistant step input+cache+output (`Mini.last_context_used`), cumulative kept as `contextUsedTotal`; 12k baseline formula unchanged |
+
+Still not claimed: syntect-exact grammar/theme colors (tokenizer
+approximation), character-level/vim-count selection and mouse-drag
+selection in the pager, incremental search over unloaded history,
+guardian/network approval wording variants, multi-line string
+highlight state across wrapped exec continuations.

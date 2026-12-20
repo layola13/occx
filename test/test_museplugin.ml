@@ -135,6 +135,34 @@ let tool renderer name input =
     ]
 
 let () =
+  (* slash table / muse tools now live in the plugins and are
+     exercised below through the generic host protocol *)
+  (* plain-language errors: never a bare code, raw kept, idempotent *)
+  let explained = Plugin_sdk.fe_explain_error "429" in
+  check "explain 429"
+    (contains explained "限流"
+     && contains explained "怎么办"
+     && contains explained "原始错误：429");
+  check "explain idempotent"
+    (Plugin_sdk.fe_explain_error explained = explained);
+  check "explain free limit"
+    (contains
+       (Plugin_sdk.fe_explain_error "FreeUsageLimitError retryAfterMs: 120000")
+       "免费模型额度用完了");
+  check "explain 401"
+    (contains (Plugin_sdk.fe_explain_error "401 Unauthorized")
+       "身份验证没通过");
+  check "explain unknown keeps raw"
+    (contains (Plugin_sdk.fe_explain_error "weird boom")
+       "原始错误：weird boom");
+  check "explain empty" (Plugin_sdk.fe_explain_error "  " = "");
+  check "looks error" (Plugin_sdk.fe_looks_like_error "503 overloaded");
+  check "looks notice" (not (Plugin_sdk.fe_looks_like_error "steering queued prompt"));
+  (* snapshot parsers tolerate old hosts (fields absent) *)
+  check "question absent" (Plugin_sdk.fe_question (Json.Object []) = None);
+  check "goal absent" (Plugin_sdk.fe_goal (Json.Object []) = None);
+  check "agents absent" (Plugin_sdk.fe_agents (Json.Object []) = []);
+  check "approval absent" (Plugin_sdk.fe_approval (Json.Object []) = None);
   let root = Filename.temp_file "museplugin" "" in
   Sys.remove root;
   Unix.mkdir root 0o755;
@@ -188,6 +216,7 @@ let () =
   check "muse global session"
     (renderer.Frontend_plugin.session_id = Some "ses_muse"
     && renderer.Frontend_plugin.global_session);
+  check "muse blockers declared" renderer.Frontend_plugin.blockers;
   let context = capability renderer "context" [] in
   let tool_names =
     match List.assoc_opt "tools" context with
@@ -234,6 +263,27 @@ let () =
   let action = command renderer "切换到 ember 模型" in
   check "natural language is prompt"
     (field_str action "kind" = "prompt");
+  (* original slash preserved inside the plugin: /models,
+     /compact, /goal family *)
+  let action = command renderer "/models" in
+  check "orig models"
+    (field_str action "kind" = "notice"
+    && contains (field_str action "text") "muse-ember-1.1-free");
+  let action = command renderer "/compact" in
+  check "orig compact"
+    (field_str action "kind" = "host"
+    && field_str action "op" = "compact");
+  let action = command renderer "/goal" in
+  check "goal view" (field_str action "kind" = "notice");
+  let action = command renderer "/goal 把测试跑绿" in
+  check "goal set"
+    (field_str action "kind" = "host"
+    && field_str action "op" = "goal_submit"
+    && field_str action "text" = "/goal 把测试跑绿");
+  let action = command renderer "/goal pause" in
+  check "goal pause"
+    (field_str action "op" = "goal_submit"
+    && field_str action "text" = "/goal pause");
   let action = command renderer "/mini-mode" in
   check "mode switch mini"
     (field_str action "kind" = "mode"
@@ -291,6 +341,7 @@ let () =
   check "mini declared session"
     (renderer.Frontend_plugin.session_id = Some "ses_ocmini"
     && not renderer.Frontend_plugin.global_session);
+  check "mini blockers declared" renderer.Frontend_plugin.blockers;
   let context = capability renderer "context" [] in
   let tool_names =
     match List.assoc_opt "tools" context with
