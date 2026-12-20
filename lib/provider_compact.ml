@@ -175,6 +175,71 @@ let compact_overlay = function
       List.filter (fun (key, _) -> key <> "stream" && key <> "store") fields
   | Some _ -> []
 
+(* openai-responses.ts compact endpoint transform: persistent
+   reasoning adds reasoning.experimental.persistent + the hosted
+   clock tool and drops effort; while it is off, timing items are
+   filtered from the input. Applied after the overlay merge so an
+   overlay cannot reintroduce effort or timing items. *)
+let apply_persistent_compact (request : Provider_responses.request) fields =
+  let map_input f fields =
+    List.map
+      (fun (key, value) ->
+        if key = "input" then
+          match value with
+          | Message.Array items -> (key, Message.Array (f items))
+          | _ -> (key, value)
+        else (key, value))
+      fields
+  in
+  match request.persistent_deadline with
+  | None ->
+      map_input
+        (List.filter
+           (fun item ->
+             not (Provider_responses.is_persistent_timing_item item)))
+        fields
+  | Some deadline ->
+      let reasoning =
+        match List.assoc_opt "reasoning" fields with
+        | Some (Message.Object entries) ->
+            List.filter
+              (fun (key, _) -> key <> "effort" && key <> "experimental")
+              entries
+        | _ -> []
+      in
+      let reasoning =
+        reasoning
+        @ [
+            ( "experimental",
+              Message.Object
+                [
+                  ( "persistent",
+                    Message.Object
+                      [ ("deadline", Message.String deadline) ] );
+                ] );
+          ]
+      in
+      let fields =
+        ("reasoning", Message.Object reasoning)
+        :: List.remove_assoc "reasoning" fields
+      in
+      let tools =
+        match List.assoc_opt "tools" fields with
+        | Some (Message.Array tools) -> tools
+        | _ -> []
+      in
+      let has_clock =
+        List.exists
+          (fun tool ->
+            Provider_responses.string_field "type" tool = Some "clock")
+          tools
+      in
+      let tools =
+        if has_clock then tools
+        else tools @ [ Message.Object [ ("type", Message.String "clock") ] ]
+      in
+      ("tools", Message.Array tools) :: List.remove_assoc "tools" fields
+
 let endpoint_body ?overlay (request : Provider_responses.request) =
   let fields =
     match Provider_responses.body request with
@@ -192,7 +257,7 @@ let endpoint_body ?overlay (request : Provider_responses.request) =
         else acc)
       kept (compact_overlay overlay)
   in
-  Message.Object (List.rev merged)
+  Message.Object (apply_persistent_compact request (List.rev merged))
 
 let field name = function
   | Message.Object fields -> List.assoc_opt name fields

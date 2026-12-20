@@ -606,6 +606,10 @@ let lower_message ~provider ?(custom = []) ?(call_names = []) = function
                 Message.Array (List.map (lower_content_part ~provider) parts) );
             ];
         ]
+  | Provider_openai.Assistant_hosted items ->
+      (* Verbatim replay at the history position the runner placed
+         them (open-responses.ts lowerConversation). *)
+      items
   | Provider_openai.Effort_update effort ->
       (* open-responses.ts: configuration_update, default effort
          medium; consecutive updates coalesce in body. *)
@@ -681,6 +685,87 @@ let lower_custom_tool (tool : tool) custom =
      ]
     @ if tool.async_ = Some true then [ ("async", Message.Bool true) ] else [])
 
+(* Hosted tool declaration validation (openai-responses.ts):
+   image_generation options and video_read execution. *)
+let validate_hosted_tool tool =
+  match string_field "type" tool with
+  | Some "image_generation" ->
+      let invalid =
+        let check name values =
+          match field name tool with
+          | None -> false
+          | Some (Message.String value) -> not (List.mem value values)
+          | Some _ -> true
+        in
+        check "action" [ "auto"; "generate"; "edit" ]
+        || check "background" [ "auto"; "opaque"; "transparent" ]
+        || check "input_fidelity" [ "low"; "high" ]
+        || check "output_format" [ "png"; "jpeg"; "webp" ]
+        || check "quality" [ "auto"; "low"; "medium"; "high" ]
+        || (match field "output_compression" tool with
+            | None -> false
+            | Some (Message.Int value) -> value < 0 || value > 100
+            | Some _ -> true)
+        || (match field "partial_images" tool with
+            | None -> false
+            | Some (Message.Int value) -> value < 0
+            | Some _ -> true)
+        || (match field "size" tool with
+            | None -> false
+            | Some (Message.String "auto") -> false
+            | Some (Message.String size) -> (
+                match String.split_on_char 'x' size with
+                | [ width; height ] -> (
+                    match (int_of_string_opt width, int_of_string_opt height) with
+                    | Some width, Some height -> width <= 0 || height <= 0
+                    | _ -> true)
+                | _ -> true)
+            | Some _ -> true)
+      in
+      if invalid then
+        failwith "OpenAI Responses image generation tool options are invalid"
+  | Some "video_read" -> (
+      match field "execution" tool with
+      | None | Some (Message.String "server") -> ()
+      | Some _ ->
+          failwith
+            "OpenAI Responses video_read tool supports only server execution")
+  | _ -> ()
+
+(* providers/openai.ts videoRead(): OpenAI's hosted video_read tool
+   definition. Empty input schema; the native declaration lowers to
+   {type: video_read, execution: server} on the OpenAI protocol and
+   rejects on generic Open Responses routes. Config surfaces that
+   declare hostedTools entries ({type: video_read, execution:
+   server}) reach the same wire shape through hosted_tools. *)
+let video_read_tool : tool =
+  {
+    name = "video_read";
+    description =
+      "Read metadata, frames and audio from referenced videos using \
+       OpenAI's hosted video_read tool.";
+    input_schema =
+      obj
+        [
+          ("type", str "object");
+          ("properties", obj []);
+          ("additionalProperties", Message.Bool false);
+        ];
+    async_ = None;
+    native =
+      Some
+        (obj
+           [
+             ( "openai",
+               obj
+                 [
+                   ("type", str "video_read");
+                   ("execution", str "server");
+                 ] );
+           ]);
+    freeform = None;
+  }
+
 let lower_tool ?(provider = "openai") ?native_tool_key ?custom (tool : tool) =
   let key =
     match native_tool_key with
@@ -731,7 +816,9 @@ let lower_tool ?(provider = "openai") ?native_tool_key ?custom (tool : tool) =
                       failwith
                         "Meta Responses native tool type must be web_search \
                          or image_generation")
-              | _ -> native)
+              | _ ->
+                  validate_hosted_tool native;
+                  native)
           | _ ->
               failwith
                 (Printf.sprintf "%s does not support provider-native tool %s"
@@ -766,52 +853,20 @@ let lower_tool_choice ?(custom = []) = function
           ("name", str name);
         ]
 
-(* Hosted tool declaration validation (openai-responses.ts):
-   image_generation options and video_read execution. *)
-let validate_hosted_tool tool =
-  match string_field "type" tool with
-  | Some "image_generation" ->
-      let invalid =
-        let check name values =
-          match field name tool with
-          | None -> false
-          | Some (Message.String value) -> not (List.mem value values)
-          | Some _ -> true
-        in
-        check "action" [ "auto"; "generate"; "edit" ]
-        || check "background" [ "auto"; "opaque"; "transparent" ]
-        || check "input_fidelity" [ "low"; "high" ]
-        || check "output_format" [ "png"; "jpeg"; "webp" ]
-        || check "quality" [ "auto"; "low"; "medium"; "high" ]
-        || (match field "output_compression" tool with
-            | None -> false
-            | Some (Message.Int value) -> value < 0 || value > 100
-            | Some _ -> true)
-        || (match field "partial_images" tool with
-            | None -> false
-            | Some (Message.Int value) -> value < 0
-            | Some _ -> true)
-        || (match field "size" tool with
-            | None -> false
-            | Some (Message.String "auto") -> false
-            | Some (Message.String size) -> (
-                match String.split_on_char 'x' size with
-                | [ width; height ] -> (
-                    match (int_of_string_opt width, int_of_string_opt height) with
-                    | Some width, Some height -> width <= 0 || height <= 0
-                    | _ -> true)
-                | _ -> true)
-            | Some _ -> true)
-      in
-      if invalid then
-        failwith "OpenAI Responses image generation tool options are invalid"
-  | Some "video_read" -> (
-      match field "execution" tool with
-      | None | Some (Message.String "server") -> ()
-      | Some _ ->
-          failwith
-            "OpenAI Responses video_read tool supports only server execution")
-  | _ -> ()
+(* Persistent timing items filtered while persistent reasoning is
+   off (openai-responses.ts PERSISTENT_ITEMS). *)
+let persistent_timing_types =
+  [
+    "reasoning_deadline";
+    "current_time_reminder";
+    "clock_call";
+    "clock_call_output";
+  ]
+
+let is_persistent_timing_item item =
+  match string_field "type" item with
+  | Some type_ -> List.mem type_ persistent_timing_types
+  | None -> false
 
 (* lowerGeneration + OpenAI extension fields. Undefined options are
    omitted, matching the original object construction. *)
@@ -883,14 +938,7 @@ let body request =
           | Message.Object fields -> (
               match List.assoc_opt "type" fields with
               | Some (Message.String type_) ->
-                  not
-                    (List.mem type_
-                       [
-                         "reasoning_deadline";
-                         "current_time_reminder";
-                         "clock_call";
-                         "clock_call_output";
-                       ])
+not (List.mem type_ persistent_timing_types)
               | _ -> true)
           | _ -> true)
         input
@@ -1216,6 +1264,9 @@ let openai_hosted =
       "clock_call";
       "clock_call_output";
     ]
+
+(* xai-responses.ts HOSTED_TOOLS: common + x_search/image_generation. *)
+let xai_hosted = common_hosted @ [ "x_search_call"; "image_generation_call" ]
 
 let create_parser ?(metadata_key = "openresponses") ?(include_raw = false)
     ?hosted ?(custom_tools = []) () =

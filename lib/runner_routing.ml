@@ -23,6 +23,12 @@
 module RP = Runner_provider
 module Vertex = Provider_bedrock.Vertex
 
+(* Pooled Responses sockets retire with their session: delete and
+   move close the socket (and forget sticky HTTP fallback). *)
+let () =
+  Session_execution.on_deleted Responses_ws.close;
+  Session_execution.on_moved Responses_ws.close
+
 type route =
   | Openai_responses
   | Gemini
@@ -258,6 +264,37 @@ type resolved = {
   bedrock_auth : Provider_bedrock.auth_plan option;
   vertex_auth : Vertex.auth_plan option;
 }
+
+(* Which Responses routes speak the OpenAI protocol
+   (openai-responses.ts) versus generic Open Responses / xAI:
+   openai + azure packages and the Cloudflare gateway's native
+   OpenAI endpoint reuse it; xai-responses and openai-compatible
+   do not. Persistent reasoning, the openai-beta handshake and
+   the OpenAI hosted vocabulary belong to the protocol, not to
+   the route name. *)
+let xai_responses_route resolved =
+  resolved.route = Openai_responses
+  && (resolved.model.provider_id = "xai"
+     || Provider_openai.contains_ci resolved.package "/xai")
+
+let azure_responses_route resolved =
+  resolved.route = Openai_responses
+  && (resolved.model.provider_id = "azure"
+     || Provider_openai.contains_ci resolved.package "/azure")
+
+let openai_protocol_route resolved =
+  match resolved.route with
+  | Cloudflare_gateway_responses -> true
+  | Openai_responses ->
+      (not (xai_responses_route resolved))
+      && not (Provider_openai.contains_ci resolved.package "openai-compatible")
+  | _ -> false
+
+let responses_hosted resolved =
+  if xai_responses_route resolved then Some Provider_responses.xai_hosted
+  else if openai_protocol_route resolved then
+    Some Provider_responses.openai_hosted
+  else None
 
 type prepared =
   | Legacy of RP.resolved * Provider_transport.request
@@ -2387,6 +2424,18 @@ let body_of config (request : Session_runner.request) resolved =
     | Openai_responses | Vertex_responses | Bedrock_mantle_responses
     | Venice_responses | Cloudflare_gateway_responses ->
         let native = Provider3_wire.responses_native settings overlay in
+        (* Persistent reasoning is OpenAI-protocol only: generic
+           Open Responses routes (Vertex/Bedrock/Venice/xAI/
+           openai-compatible) ignore experimental.persistentReasoning
+           instead of sending clock/experimental wire fields. *)
+        let persistent_deadline =
+          if openai_protocol_route resolved then begin
+            Provider3_wire.validate_persistent_deadline native;
+            native.persistent_deadline
+          end
+          else None
+        in
+        let persistent_requested = persistent_deadline <> None in
         let keep_effort_markers, frozen_effort =
           Provider3_wire.effort_plan
             ~protocol:
@@ -2415,12 +2464,12 @@ let body_of config (request : Session_runner.request) resolved =
             ?reasoning_mode:native.reasoning_mode
             ?body_reasoning_mode:
               (Provider3_wire.body_reasoning_mode overlay)
-            ~persistent_reasoning:native.persistent_requested
+            ~persistent_reasoning:persistent_requested
             ~current:(effort_of resolved settings overlay) request.history
             request.model
         in
         (if
-           native.persistent_deadline <> None
+           persistent_deadline <> None
            && RP.generation_string [ "truncation" ] settings overlay
               = Some "auto"
          then
@@ -2480,7 +2529,8 @@ let body_of config (request : Session_runner.request) resolved =
                ~provider:resolved.model.provider_id
                ~model:resolved.wire_model_id
                (RP.openai_messages ?paths ~exclude_result_ids:hosted_ids
-                  ~keep_effort_markers ~async_enabled request))
+                  ~keep_effort_markers ~async_enabled ~include_hosted:true
+                  request))
             with
             Provider_responses.tools;
             max_output_tokens = max_tokens;
@@ -2501,9 +2551,11 @@ let body_of config (request : Session_runner.request) resolved =
             reasoning_mode = native.reasoning_mode;
             reasoning_context = native.reasoning_context;
             context_management = native.context_management;
-            persistent_deadline = native.persistent_deadline;
+            persistent_deadline;
             hosted_tools;
-            hosted_items;
+            (* Hosted items ride inline at their history position
+               (Assistant_hosted), not tail-appended. *)
+            hosted_items = [];
             (* Generic Open Responses adapters (Vertex/Bedrock
                Mantle) have no nativeTool: provider-native tool
                definitions reject instead of lowering. *)
@@ -2710,7 +2762,7 @@ let body_of config (request : Session_runner.request) resolved =
                ~provider:resolved.model.provider_id
                ~model:resolved.model.model_id
                (RP.openai_messages ?paths ~exclude_result_ids:hosted_ids
-                  ~keep_effort_markers request))
+                  ~keep_effort_markers ~include_hosted:true request))
             with
             Provider_responses.tools;
             max_output_tokens = max_tokens;
@@ -2722,7 +2774,7 @@ let body_of config (request : Session_runner.request) resolved =
               RP.responses_prompt_cache_key config request
                 ~provider_id:resolved.model.provider_id
                 ~package:resolved.package ~settings;
-            hosted_items;
+            hosted_items = [];
             freeform_formats =
               Option.value resolved.model.capabilities.tools_freeform
                 ~default:[];
@@ -2766,7 +2818,8 @@ let body_of config (request : Session_runner.request) resolved =
                ~provider:resolved.model.provider_id
                ~model:resolved.model.model_id
                (RP.openai_messages ?paths ~exclude_result_ids:hosted_ids
-                  ~keep_effort_markers ~async_enabled request))
+                  ~keep_effort_markers ~async_enabled ~include_hosted:true
+                  request))
             with
             Provider_responses.max_output_tokens = max_tokens;
             temperature;
@@ -2784,7 +2837,7 @@ let body_of config (request : Session_runner.request) resolved =
                 ~provider_id:resolved.model.provider_id
                 ~package:resolved.package ~settings;
             hosted_tools;
-            hosted_items;
+            hosted_items = [];
             native_tool_key = Some Provider_meta.metadata_key;
             freeform_formats =
               Option.value resolved.model.capabilities.tools_freeform
@@ -3392,10 +3445,10 @@ let stream_sse_parser ?include_done ?terminal
   with Provider_failure e -> Error (error_of_provider (attach e))
 
 let stream_responses ?(metadata_key = "openresponses") ?include_raw
-    ?(custom_tools = []) transport_request ~on_event =
+    ?hosted ?(custom_tools = []) transport_request ~on_event =
   let parser =
-    Provider_responses.create_parser ~metadata_key ?include_raw ~custom_tools
-      ()
+    Provider_responses.create_parser ~metadata_key ?include_raw ?hosted
+      ~custom_tools ()
   in
   stream_sse_parser ~terminal:Stream.responses_terminal transport_request
     ~step:(Provider_responses.step parser)
@@ -3446,11 +3499,12 @@ let explicit_websocket resolved =
   RP.json_string_field "transport" resolved.settings = Some "websocket"
 
 let stream_responses_ws ~session_id ~name ?rotate_after_ms
-    ?(metadata_key = "openresponses") ?include_raw ?(custom_tools = [])
-    ?step ?finished transport_request ~on_event =
+    ?(metadata_key = "openresponses") ?include_raw ?hosted
+    ?(custom_tools = []) ?step ?finished ?shape ?openai_beta ?url_transform
+    transport_request ~on_event =
   let parser =
-    Provider_responses.create_parser ~metadata_key ?include_raw ~custom_tools
-      ()
+    Provider_responses.create_parser ~metadata_key ?include_raw ?hosted
+      ~custom_tools ()
   in
   let step =
     Option.value step ~default:(Provider_responses.step parser)
@@ -3465,7 +3519,8 @@ let stream_responses_ws ~session_id ~name ?rotate_after_ms
   in
   match
     Responses_ws.execute ~session:session_id ~name ~idle_timeout_ms
-      ?rotate_after_ms transport_request ~on_payload:(fun payload ->
+      ?rotate_after_ms ?shape ?openai_beta ?url_transform transport_request
+      ~on_payload:(fun payload ->
         match step payload with
         | Ok events -> List.iter on_event events
         | Error e -> failure := Some e)
@@ -3474,10 +3529,19 @@ let stream_responses_ws ~session_id ~name ?rotate_after_ms
   | Responses_ws.Failed error -> Some (Error (RP.error_of_transport error))
   | Responses_ws.Done -> (
       match !failure with
-      | Some e -> Some (Error (error_of_provider e))
+      | Some e ->
+          Responses_ws.discard_checkpoint session_id;
+          Some (Error (error_of_provider e))
       | None ->
-          if finished () then Some (Ok ())
-          else Some (Error (incomplete_stream ())))
+          if finished () then begin
+            (* Frames fully consumed: promote the staged checkpoint. *)
+            Responses_ws.complete session_id;
+            Some (Ok ())
+          end
+          else begin
+            Responses_ws.discard_checkpoint session_id;
+            Some (Error (incomplete_stream ()))
+          end)
 
 (* Gemini continuation (protocols/gemini.ts transport): a chunk may
    carry candidates[0].continuationToken; reaching the output cap
@@ -4021,19 +4085,36 @@ let stream ?on_event ?(include_raw = false) config request =
       let result =
         match resolved.route with
         | Openai_responses -> (
+            let hosted = responses_hosted resolved in
+            (* Azure upgrades only the v1 endpoint on an Azure host
+               (api-version dropped); anything else stays HTTP. *)
+            let azure_url =
+              if azure_responses_route resolved then
+                Responses_ws.azure_websocket_url transport_request.url
+              else Some transport_request.url
+            in
             match
-              if websocket_transport resolved then
+              if websocket_transport resolved && azure_url <> None then
                 stream_responses_ws ~session_id:request.session_id
                   ~name:(websocket_name resolved)
                   ~rotate_after_ms:(websocket_rotate_after_ms resolved)
-                  ~include_raw ~custom_tools transport_request
-                  ~on_event:emit
+                  ~include_raw ?hosted ~custom_tools
+                  ?shape:
+                    (if xai_responses_route resolved then
+                       Some Responses_ws.xai_continuation_shape
+                     else None)
+                  ~openai_beta:(openai_protocol_route resolved)
+                  ?url_transform:
+                    (if azure_responses_route resolved then
+                       Some (fun _ -> Option.get azure_url)
+                     else None)
+                  transport_request ~on_event:emit
               else None
             with
             | Some result -> result
             | None ->
-                stream_responses ~include_raw ~custom_tools transport_request
-                  ~on_event:emit)
+                stream_responses ~include_raw ?hosted ~custom_tools
+                  transport_request ~on_event:emit)
         | Vertex_responses -> (
             match
               if explicit_websocket resolved then
@@ -4185,20 +4266,23 @@ let stream ?on_event ?(include_raw = false) config request =
               ~metadata_key:resolved.model.provider_id ~include_raw
               ~custom_tools transport_request ~on_event:emit
         | Cloudflare_gateway_responses -> (
+            (* Gateway native endpoint reuses OpenAIResponses.api:
+               OpenAI hosted vocabulary + beta handshake. *)
             match
               if explicit_websocket resolved then
                 stream_responses_ws ~session_id:request.session_id
                   ~name:"OpenAI Responses"
                   ~rotate_after_ms:(websocket_rotate_after_ms resolved)
                   ~metadata_key:"cloudflare-ai-gateway" ~include_raw
-                  ~custom_tools transport_request ~on_event:emit
+                  ~hosted:Provider_responses.openai_hosted ~custom_tools
+                  ~openai_beta:true transport_request ~on_event:emit
               else None
             with
             | Some result -> result
             | None ->
                 stream_responses ~metadata_key:"cloudflare-ai-gateway"
-                  ~include_raw ~custom_tools transport_request
-                  ~on_event:emit)
+                  ~include_raw ~hosted:Provider_responses.openai_hosted
+                  ~custom_tools transport_request ~on_event:emit)
         | Cloudflare_gateway_messages -> (
             match
               Provider_transport.stream_anthropic
@@ -4340,7 +4424,8 @@ let compact_native config (request : Session_runner.request) ~retained =
                  ~provider:resolved.model.provider_id
                  ~model:resolved.model.model_id
                  (RP.openai_messages ?paths
-                    ~exclude_result_ids:hosted_ids request))
+                    ~exclude_result_ids:hosted_ids ~include_hosted:true
+                    request))
               with
               Provider_responses.tools =
                 (if resolved.model.capabilities.tools then config.RP.tools
@@ -4351,7 +4436,22 @@ let compact_native config (request : Session_runner.request) ~retained =
                   ~package:resolved.package ~settings:resolved.settings;
               hosted_tools =
                 hosted_declarations resolved.settings resolved.body_overlay;
-              hosted_items;
+              hosted_items = [];
+              (* /compact persistent transform lives in
+                 Provider_compact.endpoint_body; xAI has no
+                 persistent reasoning. *)
+              persistent_deadline =
+                (match api with
+                 | Provider_compact.Xai_responses
+                 | Provider_compact.Unsupported_api _ -> None
+                 | Provider_compact.Openai_responses
+                 | Provider_compact.Azure_responses ->
+                     let native =
+                       Provider3_wire.responses_native resolved.settings
+                         resolved.body_overlay
+                     in
+                     Provider3_wire.validate_persistent_deadline native;
+                     native.persistent_deadline);
               freeform_formats =
                 Option.value resolved.model.capabilities.tools_freeform
                 ~default:[];

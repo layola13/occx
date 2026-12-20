@@ -10,6 +10,74 @@
 
 let protocol = "open-responses.websocket.v1"
 
+(* openai-responses.ts transport headers: the beta opt-in rides the
+   handshake only; an existing openai-beta value is never replaced.
+   sqrequest --ws forwards init headers verbatim into the upgrade
+   request, so no sqrequest-side change is needed. *)
+let websocket_protocol_header = "responses_websockets=2026-02-06"
+
+let with_openai_beta headers =
+  if
+    List.exists
+      (fun (name, _) -> String.lowercase_ascii name = "openai-beta")
+      headers
+  then headers
+  else headers @ [ ("openai-beta", websocket_protocol_header) ]
+
+(* azure.ts channel enabled/url: only the v1 Responses endpoint on an
+   Azure OpenAI host upgrades, and api-version drops for the socket.
+   Returns the socket URL (still https; caller swaps scheme). *)
+let azure_websocket_url url =
+  let starts prefix =
+    String.length url >= String.length prefix
+    && String.sub url 0 (String.length prefix) = prefix
+  in
+  if not (starts "https://") then None
+  else
+    let rest = String.sub url 8 (String.length url - 8) in
+    match String.index_opt rest '/' with
+    | None -> None
+    | Some slash ->
+        let host = String.sub rest 0 slash in
+        let path_query =
+          String.sub rest slash (String.length rest - slash)
+        in
+        let path, query =
+          match String.index_opt path_query '?' with
+          | Some q ->
+              ( String.sub path_query 0 q,
+                String.sub path_query (q + 1)
+                  (String.length path_query - q - 1) )
+          | None -> (path_query, "")
+        in
+        let params =
+          if query = "" then [] else String.split_on_char '&' query
+        in
+        let ends suffix value =
+          String.length value >= String.length suffix
+          && String.sub value
+               (String.length value - String.length suffix)
+               (String.length suffix)
+             = suffix
+        in
+        if
+          ends ".openai.azure.com" (String.lowercase_ascii host)
+          && ends "/openai/v1/responses" path
+          && List.mem "api-version=v1" params
+        then
+          let kept =
+            List.filter
+              (fun param ->
+                not
+                  (String.length param >= 12
+                  && String.sub param 0 12 = "api-version="))
+              params
+          in
+          Some
+            ("https://" ^ host ^ path
+            ^ if kept = [] then "" else "?" ^ String.concat "&" kept)
+        else None
+
 let to_websocket_url url =
   let swap prefix replacement =
     if
@@ -174,7 +242,25 @@ let incremental request (checkpoint : checkpoint) =
 
 type mode = Full | Incremental
 
-let create ?checkpoint request =
+(* open-responses-continuation.ts Shape: fields to send beside
+   previous_response_id, or None to send the step in full. *)
+type continuation_shape = Json.t -> Json.t option
+
+(* xai-responses.ts continuation: a chain continues only from stored
+   responses (store:false, the xAI default, goes full over the reused
+   socket) and instructions never ride beside previous_response_id. *)
+let xai_continuation_shape : continuation_shape =
+ fun request ->
+  match request with
+  | Json.Object fields ->
+      if List.assoc_opt "store" fields = Some (Json.Bool false) then None
+      else
+        Some
+          (Json.Object
+             (List.filter (fun (name, _) -> name <> "instructions") fields))
+  | _ -> None
+
+let create ?shape ?checkpoint request =
   (* previous_response_id never rides a full send *)
   let request =
     match request with
@@ -185,22 +271,31 @@ let create ?checkpoint request =
   in
   match checkpoint with
   | Some checkpoint -> (
-      match incremental request checkpoint with
-      | Some delta -> (
-          match request with
-          | Json.Object fields ->
-              let fields =
-                List.filter (fun (name, _) -> name <> "input") fields
-              in
-              ( Json.Object
-                  (fields
-                  @ [
-                      ("input", Json.Array delta);
-                      ("previous_response_id", Json.String checkpoint.response_id);
-                    ]),
-                Incremental )
-          | _ -> (request, Full))
-      | None -> (request, Full))
+      (* Ask the route first: diffing the whole history is wasted
+         when it declines the continuation. *)
+      let shaped =
+        match shape with Some shape -> shape request | None -> Some request
+      in
+      match shaped with
+      | None -> (request, Full)
+      | Some shaped -> (
+          match incremental request checkpoint with
+          | Some delta -> (
+              match shaped with
+              | Json.Object fields ->
+                  let fields =
+                    List.filter (fun (name, _) -> name <> "input") fields
+                  in
+                  ( Json.Object
+                      (fields
+                      @ [
+                          ("input", Json.Array delta);
+                          ( "previous_response_id",
+                            Json.String checkpoint.response_id );
+                        ]),
+                    Incremental )
+              | _ -> (request, Full))
+          | None -> (request, Full)))
   | None -> (request, Full)
 
 (* ---- observer ---- *)
@@ -382,11 +477,18 @@ type host = {
   mutable buffer : string;
   mutable pending : string list;
   mutable checkpoint : checkpoint option;
+  (* Staged on the completed terminal; promoted by [complete] once
+     the caller consumed the frames (websocket-pool.ts pending). *)
+  mutable pending_checkpoint : checkpoint option;
   affinity : string;
   opened_at : float;
 }
 
 type entry = Host of host | Sticky_fallback
+
+(* websocket-pool.ts Fallback: sticky keeps a failed session on
+   HTTP until closed, request falls back once, never fails. *)
+type fallback_mode = Sticky | Request | Never
 
 let pool : (string, entry) Hashtbl.t = Hashtbl.create 8
 let pool_mutex = Mutex.create ()
@@ -516,6 +618,7 @@ let spawn_host ~url ~headers ~affinity =
           buffer = "";
           pending = [];
           checkpoint = None;
+          pending_checkpoint = None;
           affinity;
           opened_at = Unix.gettimeofday ();
         }
@@ -568,14 +671,14 @@ let set_entry session entry =
 
 (* Consecutive socket losses: after 5 a sticky session stays on
    HTTP (websocket-pool.ts streamFailure). Terminal resets. *)
-let note_stream_failure session =
+let note_stream_failure ?(fallback_mode = Sticky) session =
   Mutex.lock pool_mutex;
   let count =
     Option.value (Hashtbl.find_opt stream_failures session) ~default:0 + 1
   in
   Hashtbl.replace stream_failures session count;
   Mutex.unlock pool_mutex;
-  if count >= max_stream_failures then begin
+  if count >= max_stream_failures && fallback_mode = Sticky then begin
     set_entry session (Some Sticky_fallback);
     emit session "fallback" [ ("reason", "stream-failures") ]
   end
@@ -604,6 +707,49 @@ let close_all () =
   Mutex.unlock pool_mutex;
   List.iter close sessions
 
+(* Pool scope close: process exit forgets every socket. Writing
+   the close line to an already-dead host must not SIGPIPE the
+   process on the way out. *)
+let () =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  at_exit close_all
+
+(* Promote the staged checkpoint after the caller consumed a
+   completed exchange; a pending checkpoint that is never completed
+   is dropped (with the old checkpoint) at the next exchange. *)
+let complete session =
+  Mutex.lock pool_mutex;
+  (match Hashtbl.find_opt pool session with
+   | Some (Host host) -> (
+       match host.pending_checkpoint with
+       | Some checkpoint ->
+           host.checkpoint <- Some checkpoint;
+           host.pending_checkpoint <- None
+       | None -> ())
+   | _ -> ());
+  Mutex.unlock pool_mutex
+
+let discard_checkpoint session =
+  Mutex.lock pool_mutex;
+  (match Hashtbl.find_opt pool session with
+   | Some (Host host) ->
+       host.checkpoint <- None;
+       host.pending_checkpoint <- None
+   | _ -> ());
+  Mutex.unlock pool_mutex
+
+(* Test/observability seam: the promoted checkpoint's response id. *)
+let checkpoint_response_id session =
+  Mutex.lock pool_mutex;
+  let id =
+    match Hashtbl.find_opt pool session with
+    | Some (Host host) ->
+        Option.map (fun (c : checkpoint) -> c.response_id) host.checkpoint
+    | _ -> None
+  in
+  Mutex.unlock pool_mutex;
+  id
+
 (* One exchange on the session socket. [on_payload] receives each
    frame (the Responses parser step); rejected continuations retry
    full once, rotating the socket on connection-limit. Sockets
@@ -613,13 +759,20 @@ let close_all () =
 let execute_locked ~session ~name ~idle_timeout_ms
     ?(rotate_after_ms = default_rotate_after_ms)
     ?(connect_timeout_ms = default_connect_timeout_ms) ?on_handshake
-    ?on_send ?on_receive (request : Provider_transport.request) ~on_payload =
+    ?on_send ?on_receive ?shape ?(fallback_mode = Sticky)
+    ?(openai_beta = false) ?url_transform
+    (request : Provider_transport.request) ~on_payload =
   match channel_message request.body with
   | Error message ->
       Failed
         (Provider_transport.make_error ~message ~problem:"invalid-request" ())
   | Ok channel -> (
-      match to_websocket_url request.url with
+      let request_url =
+        match url_transform with
+        | Some transform -> transform request.url
+        | None -> request.url
+      in
+      match to_websocket_url request_url with
       | None -> Fallback
       | Some url -> (
           match Provider_transport.auth_headers request with
@@ -631,15 +784,22 @@ let execute_locked ~session ~name ~idle_timeout_ms
                     String.lowercase_ascii name <> "content-length")
                   headers
               in
+              let headers =
+                if openai_beta then with_openai_beta headers else headers
+              in
               let url, headers =
                 match on_handshake with
                 | Some hook -> hook (url, headers)
                 | None -> (url, headers)
               in
+              (* Affinity keys on sorted handshake headers, so header
+                 order alone never rotates the socket. *)
               let affinity =
                 url ^ "\n"
                 ^ String.concat "\n"
-                    (List.map (fun (k, v) -> k ^ ": " ^ v) headers)
+                    (headers
+                    |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+                    |> List.map (fun (k, v) -> k ^ ": " ^ v))
               in
               Mutex.lock pool_mutex;
               let entry = Hashtbl.find_opt pool session in
@@ -647,22 +807,45 @@ let execute_locked ~session ~name ~idle_timeout_ms
               match entry with
               | Some Sticky_fallback -> Fallback
               | _ ->
+                  (* Connect failure: sticky stays on HTTP, request
+                     falls back once, never fails (not-sent). No
+                     sqrequest at all always falls back. *)
+                  let connect_failure = ref false in
                   let spawn () =
                     match spawn_host ~url ~headers ~affinity with
                     | None -> None
                     | Some host ->
-                        if wait_ready host ~timeout_ms:connect_timeout_ms
-                        then begin
+                        let ready =
+                          try wait_ready host ~timeout_ms:connect_timeout_ms
+                          with Provider_transport.Interrupted_stream ->
+                            close_host host;
+                            emit session "cancellation" [];
+                            raise Provider_transport.Interrupted_stream
+                        in
+                        if ready then begin
                           emit session "connect" [];
                           Some host
                         end
                         else begin
                           close_host host;
+                          connect_failure := true;
                           emit session "connect-failure" [];
-                          emit session "fallback" [];
-                          set_entry session (Some Sticky_fallback);
+                          (match fallback_mode with
+                           | Sticky ->
+                               emit session "fallback" [];
+                               set_entry session (Some Sticky_fallback)
+                           | Request -> emit session "fallback" []
+                           | Never -> ());
                           None
                         end
+                  in
+                  let spawn_failed_outcome () =
+                    if !connect_failure && fallback_mode = Never then
+                      Failed
+                        (Provider_transport.make_error
+                           ~message:"WebSocket connect failed"
+                           ~problem:"network" ~retryable:true ())
+                    else Fallback
                   in
                   let host =
                     match entry with
@@ -688,12 +871,21 @@ let execute_locked ~session ~name ~idle_timeout_ms
                     | _ -> spawn ()
                   in
                   (match host with
-                   | None -> Fallback
+                   | None -> spawn_failed_outcome ()
                    | Some host ->
+                       (* A staged checkpoint nobody completed is
+                          dropped with the old one. *)
+                       if host.pending_checkpoint <> None then begin
+                         host.pending_checkpoint <- None;
+                         host.checkpoint <- None
+                       end;
+                       let current_host = ref host in
                        let rec attempt host retried =
+                         current_host := host;
                          let message, mode =
-                           create ?checkpoint:host.checkpoint channel
+                           create ?shape ?checkpoint:host.checkpoint channel
                          in
+                         if mode = Full then host.checkpoint <- None;
                          let observer =
                            make_observer ~name ~request:channel ~mode
                          in
@@ -713,10 +905,21 @@ let execute_locked ~session ~name ~idle_timeout_ms
                            with _ -> false
                          in
                          if not sent then begin
+                           (* Send not-sent: retire and fall back once
+                              for this request; never sticky, never
+                              mode fails instead. *)
                            close_host host;
-                           emit session "fallback" [];
-                           set_entry session (Some Sticky_fallback);
-                           Fallback
+                           set_entry session None;
+                           emit session "close" [];
+                           match fallback_mode with
+                           | Never ->
+                               Failed
+                                 (Provider_transport.make_error
+                                    ~message:"WebSocket send failed"
+                                    ~problem:"network" ~retryable:true ())
+                           | Sticky | Request ->
+                               emit session "fallback" [];
+                               Fallback
                          end
                          else begin
                            emit session "send" [];
@@ -726,7 +929,7 @@ let execute_locked ~session ~name ~idle_timeout_ms
                                  close_host host;
                                  set_entry session None;
                                  emit session "protocol-failure" [];
-                                 note_stream_failure session;
+                                 note_stream_failure ~fallback_mode session;
                                  Failed
                                    (Provider_transport.make_error
                                       ~message:"WebSocket idle timeout"
@@ -749,11 +952,23 @@ let execute_locked ~session ~name ~idle_timeout_ms
                                      if String.length frame > max_frame_bytes
                                      then begin
                                        close_host host;
-                                       emit session "fallback"
-                                         [ ("reason", "message-too-large") ];
-                                       set_entry session
-                                         (Some Sticky_fallback);
-                                       Fallback
+                                       match fallback_mode with
+                                       | Never ->
+                                           set_entry session None;
+                                           Failed
+                                             (Provider_transport.make_error
+                                                ~message:
+                                                  "WebSocket message too large"
+                                                ~problem:"network"
+                                                ~code:"1009" ())
+                                       | Sticky | Request ->
+                                           emit session "fallback"
+                                             [ ("reason", "message-too-large") ];
+                                           set_entry session
+                                             (if fallback_mode = Sticky then
+                                                Some Sticky_fallback
+                                              else None);
+                                           Fallback
                                      end
                                      else
                                        let observation =
@@ -766,7 +981,8 @@ let execute_locked ~session ~name ~idle_timeout_ms
                                        (match observation with
                                         | Frame -> read_loop ()
                                         | Completed checkpoint ->
-                                            host.checkpoint <- checkpoint;
+                                            host.pending_checkpoint <-
+                                              checkpoint;
                                             set_entry session (Some (Host host));
                                             reset_stream_failures session;
                                             emit session "terminal"
@@ -774,6 +990,7 @@ let execute_locked ~session ~name ~idle_timeout_ms
                                             Done
                                         | Incomplete ->
                                             host.checkpoint <- None;
+                                            host.pending_checkpoint <- None;
                                             set_entry session (Some (Host host));
                                             reset_stream_failures session;
                                             emit session "terminal"
@@ -806,7 +1023,7 @@ let execute_locked ~session ~name ~idle_timeout_ms
                                               match spawn () with
                                               | Some fresh ->
                                                   attempt fresh true
-                                              | None -> Fallback
+                                              | None -> spawn_failed_outcome ()
                                             end
                                             else begin
                                               host.checkpoint <- None;
@@ -814,17 +1031,50 @@ let execute_locked ~session ~name ~idle_timeout_ms
                                             end)
                                  | Ok json when field "closed" json <> None ->
                                      close_host host;
-                                     if observer.response_id = None then begin
-                                       emit session "connect-failure" [];
-                                       emit session "fallback" [];
+                                     let close_code =
+                                       match field "closed" json with
+                                       | Some (Json.Number n) ->
+                                           int_of_string_opt n
+                                       | _ -> None
+                                     in
+                                     if
+                                       close_code = Some 1009
+                                       && fallback_mode <> Never
+                                     then begin
+                                       (* Message too large: rejected
+                                          delivery, HTTP fallback. *)
+                                       emit session "fallback"
+                                         [ ("reason", "message-too-large") ];
                                        set_entry session
-                                         (Some Sticky_fallback);
+                                         (if fallback_mode = Sticky then
+                                            Some Sticky_fallback
+                                          else None);
                                        Fallback
+                                     end
+                                     else if observer.response_id = None then begin
+                                       emit session "connect-failure" [];
+                                       match fallback_mode with
+                                       | Never ->
+                                           set_entry session None;
+                                           Failed
+                                             (Provider_transport.make_error
+                                                ~message:
+                                                  "WebSocket closed before a \
+                                                   terminal event"
+                                                ~problem:"network"
+                                                ~retryable:true ())
+                                       | Sticky | Request ->
+                                           emit session "fallback" [];
+                                           set_entry session
+                                             (if fallback_mode = Sticky then
+                                                Some Sticky_fallback
+                                              else None);
+                                           Fallback
                                      end
                                      else begin
                                        set_entry session None;
                                        emit session "protocol-failure" [];
-                                       note_stream_failure session;
+                                       note_stream_failure ~fallback_mode session;
                                        Failed
                                          (Provider_transport.make_error
                                             ~message:
@@ -842,15 +1092,25 @@ let execute_locked ~session ~name ~idle_timeout_ms
                                      close_host host;
                                      if observer.response_id = None then begin
                                        emit session "connect-failure" [];
-                                       emit session "fallback" [];
-                                       set_entry session
-                                         (Some Sticky_fallback);
-                                       Fallback
+                                       match fallback_mode with
+                                       | Never ->
+                                           set_entry session None;
+                                           Failed
+                                             (Provider_transport.make_error
+                                                ~message ~problem:"network"
+                                                ~retryable:true ())
+                                       | Sticky | Request ->
+                                           emit session "fallback" [];
+                                           set_entry session
+                                             (if fallback_mode = Sticky then
+                                                Some Sticky_fallback
+                                              else None);
+                                           Fallback
                                      end
                                      else begin
                                        set_entry session None;
                                        emit session "protocol-failure" [];
-                                       note_stream_failure session;
+                                       note_stream_failure ~fallback_mode session;
                                        Failed
                                          (Provider_transport.make_error
                                             ~message ~problem:"network"
@@ -861,18 +1121,27 @@ let execute_locked ~session ~name ~idle_timeout_ms
                            read_loop ()
                          end
                        in
-                       attempt host false)))
+                       (* Cancellation (interrupt or a raising
+                          consumer) retires the socket: it is never
+                          left half-used for the next exchange. *)
+                       (try attempt host false
+                        with exn ->
+                          close_host !current_host;
+                          set_entry session None;
+                          emit session "cancellation" [];
+                          emit session "close" [];
+                          raise exn))))
 
 (* Concurrent calls on one session serialize; frames never
    interleave (websocket-pool.ts owner queue). *)
 let execute ~session ~name ~idle_timeout_ms ?rotate_after_ms
-    ?connect_timeout_ms ?on_handshake ?on_send ?on_receive request
-    ~on_payload =
+    ?connect_timeout_ms ?on_handshake ?on_send ?on_receive ?shape
+    ?fallback_mode ?openai_beta ?url_transform request ~on_payload =
   let lock = session_lock session in
   Mutex.lock lock;
   Fun.protect
     ~finally:(fun () -> Mutex.unlock lock)
     (fun () ->
       execute_locked ~session ~name ~idle_timeout_ms ?rotate_after_ms
-        ?connect_timeout_ms ?on_handshake ?on_send ?on_receive request
-        ~on_payload)
+        ?connect_timeout_ms ?on_handshake ?on_send ?on_receive ?shape
+        ?fallback_mode ?openai_beta ?url_transform request ~on_payload)

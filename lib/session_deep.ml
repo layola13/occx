@@ -946,7 +946,8 @@ let apply_move state ~session_id location =
       (fun (item : inbox_item) -> not (item.session_id = session_id && item.kind = "move"))
       !(state.inbox);
   set_location state session_id location;
-  persist_location state session_id location
+  persist_location state session_id location;
+  Session_execution.notify_moved session_id
 
 (* --- revert (session/revert.ts + projector) --- *)
 

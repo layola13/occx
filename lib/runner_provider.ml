@@ -4047,8 +4047,106 @@ let mark_async_responses_body ?(tools = []) ~settings ~history body =
       (Ai_async_tools.mark_responses_body ~async_names ~running_ids
          (json_of_message_json body))
 
+(* Detailed tool results for the native adapters (name/executed
+   matter there) and hosted-item replay. *)
+type tool_result_detail = {
+  id : string;
+  name : string;
+  executed : bool;
+  native : (string * Message.json) list option;
+  text : string;
+  is_error : bool;
+  content : Message.tool_content list;
+}
+
+let tool_result_details content =
+  List.filter_map
+    (function
+      | Message.Tool { id; name; executed; native; state; _ } -> (
+          match state with
+          | Message.Completed { content; _ } ->
+              Some
+                {
+                  id;
+                  name;
+                  executed = executed = Some true;
+                  native;
+                  text = text_of_tool_content content;
+                  is_error = false;
+                  content;
+                }
+          | Message.Error { error; content; _ } ->
+              let content = Option.value content ~default:[] in
+              Some
+                {
+                  id;
+                  name;
+                  executed = executed = Some true;
+                  native;
+                  text =
+                    (if content <> [] then text_of_tool_content content
+                     else error.message);
+                  is_error = true;
+                  content;
+                }
+          | _ -> None)
+      | _ -> None)
+    content
+
+(* Hosted Responses items to replay verbatim: a provider-executed
+   result stored as JSON text under the $opencodeJsonResult marker
+   whose item id matches the native itemId (to-llm-message.ts). *)
+let hosted_items_of_content content =
+  tool_result_details content
+  |> List.filter_map (fun result ->
+      if not result.executed then None
+      else
+        let native = Option.value result.native ~default:[] in
+        let marker =
+          List.assoc_opt "$opencodeJsonResult" native
+          = Some (Message.Bool true)
+        in
+        let item_id =
+          match List.assoc_opt "itemId" native with
+          | Some (Message.String id) -> Some id
+          | _ -> (
+              List.find_map
+                (function
+                  | _, Message.Object fields -> (
+                      match List.assoc_opt "itemId" fields with
+                      | Some (Message.String id) -> Some id
+                      | _ -> None)
+                  | _ -> None)
+                native)
+        in
+        match (marker, result.content) with
+        | true, [ Message.ToolText { text } ] -> (
+            match Json.parse text with
+            | Ok json ->
+                let item = message_json_of_json json in
+                let id =
+                  match item with
+                  | Message.Object fields -> (
+                      match List.assoc_opt "id" fields with
+                      | Some (Message.String id) -> Some id
+                      | _ -> None)
+                  | _ -> None
+                in
+                if id <> None && id = item_id then Some item
+                else None
+            | Error _ -> None)
+        | _ -> None)
+
+let hosted_items (request : Session_runner.request) =
+  List.concat_map
+    (function
+      | Message.Assistant { content; _ } -> hosted_items_of_content content
+      | _ -> [])
+    request.history
+
 let openai_messages ?paths ?(exclude_result_ids = [])
     ?(keep_effort_markers = false) ?(async_enabled = false)
+    ?(include_hosted = false)
     (request : Session_runner.request) =
   let request =
     if async_enabled then request
@@ -4110,6 +4208,11 @@ let openai_messages ?paths ?(exclude_result_ids = [])
                   { provider; id; encrypted; text })
               (compaction_parts content)
             @ assistant
+            @ (if include_hosted then
+                 match hosted_items_of_content content with
+                 | [] -> []
+                 | items -> [ Provider_openai.Assistant_hosted items ]
+               else [])
             @ List.map
                 (fun (id, content, _is_error, parts) ->
                   match parts with
@@ -4272,101 +4375,6 @@ let anthropic_messages ?paths ?(keep_effort_markers = false)
           else []
       | Message.AgentSelected _ | Message.Idle _ | Message.Compaction _ -> [])
     (Compaction.window_history request.history)
-
-(* Detailed tool results for the native adapters (name/executed
-   matter there) and hosted-item replay. *)
-type tool_result_detail = {
-  id : string;
-  name : string;
-  executed : bool;
-  native : (string * Message.json) list option;
-  text : string;
-  is_error : bool;
-  content : Message.tool_content list;
-}
-
-let tool_result_details content =
-  List.filter_map
-    (function
-      | Message.Tool { id; name; executed; native; state; _ } -> (
-          match state with
-          | Message.Completed { content; _ } ->
-              Some
-                {
-                  id;
-                  name;
-                  executed = executed = Some true;
-                  native;
-                  text = text_of_tool_content content;
-                  is_error = false;
-                  content;
-                }
-          | Message.Error { error; content; _ } ->
-              let content = Option.value content ~default:[] in
-              Some
-                {
-                  id;
-                  name;
-                  executed = executed = Some true;
-                  native;
-                  text =
-                    (if content <> [] then text_of_tool_content content
-                     else error.message);
-                  is_error = true;
-                  content;
-                }
-          | _ -> None)
-      | _ -> None)
-    content
-
-(* Hosted Responses items to replay verbatim: a provider-executed
-   result stored as JSON text under the $opencodeJsonResult marker
-   whose item id matches the native itemId (to-llm-message.ts). *)
-let hosted_items (request : Session_runner.request) =
-  List.concat_map
-    (function
-      | Message.Assistant { content; _ } ->
-          tool_result_details content
-          |> List.filter_map (fun result ->
-                 if not result.executed then None
-                 else
-                   let native = Option.value result.native ~default:[] in
-                   let marker =
-                     List.assoc_opt "$opencodeJsonResult" native
-                     = Some (Message.Bool true)
-                   in
-                   let item_id =
-                     match List.assoc_opt "itemId" native with
-                     | Some (Message.String id) -> Some id
-                     | _ -> (
-                         List.find_map
-                           (function
-                             | _, Message.Object fields -> (
-                                 match List.assoc_opt "itemId" fields with
-                                 | Some (Message.String id) -> Some id
-                                 | _ -> None)
-                             | _ -> None)
-                           native)
-                   in
-                   match (marker, result.content) with
-                   | true, [ Message.ToolText { text } ] -> (
-                       match Json.parse text with
-                       | Ok json ->
-                           let item = message_json_of_json json in
-                           let id =
-                             match item with
-                             | Message.Object fields -> (
-                                 match List.assoc_opt "id" fields with
-                                 | Some (Message.String id) -> Some id
-                                 | _ -> None)
-                             | _ -> None
-                           in
-                           if id <> None && id = item_id then Some item
-                           else None
-                       | Error _ -> None)
-                   | _ -> None)
-      | _ -> [])
-    request.history
 
 (* Native message lowering for Mistral/Cohere/Alibaba, sharing the
    canonical user parts (AttachmentPaths included). *)

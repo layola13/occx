@@ -17,6 +17,13 @@ let on_deleted hook = deleted_hooks := !deleted_hooks @ [ hook ]
 let notify_deleted session_id =
   List.iter (fun hook -> try hook session_id with _ -> ()) !deleted_hooks
 
+(* Session moved subscribers (transport close): the pooled socket
+   is keyed to the old location's affinity, so it retires. *)
+let moved_hooks : (string -> unit) list ref = ref []
+let on_moved hook = moved_hooks := !moved_hooks @ [ hook ]
+let notify_moved session_id =
+  List.iter (fun hook -> try hook session_id with _ -> ()) !moved_hooks
+
 (* InteractionSettlement seam: pending form asks cancel before
    remove awaits idle, so a drain blocked on a form can end. *)
 let settle_hooks : (string -> unit) list ref = ref []

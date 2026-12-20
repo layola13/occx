@@ -75,6 +75,10 @@ type message =
      configuration_update; other protocols strip it before lowering
      (effort-updates.ts applyEffortUpdates). *)
   | Effort_update of string option
+  (* Provider-executed hosted items (Responses) replayed verbatim at
+     their history position (open-responses.ts lowerConversation);
+     only constructed for Responses lowering. *)
+  | Assistant_hosted of Message.json list
 
 type tool_choice = Auto | None_choice | Required | Function of string
 
@@ -884,6 +888,10 @@ let lower_message ?(custom = []) ?(groq = false)
          and tool-call content for now"
   | Effort_update _ ->
       failwith "OpenAI Chat does not support effort updates"
+  | Assistant_hosted _ ->
+      failwith
+        "OpenAI Chat assistant messages only support text, reasoning, \
+         and tool-call content for now"
   | Tool_result { id; content } ->
       obj
         [
@@ -947,6 +955,7 @@ let lower_message_cached ?(custom = []) ?(groq = false)
   | Assistant_content _ as message -> lower_message ~custom ~replay message
   | Assistant_compaction _ as message -> lower_message ~custom ~replay message
   | Effort_update _ as message -> lower_message ~custom ~replay message
+  | Assistant_hosted _ as message -> lower_message ~custom ~replay message
   | Tool_result { id; content } ->
       obj
         [
@@ -1139,6 +1148,8 @@ let abstract_message ?(system_updates = false) = function
       { Cache.role = "assistant"; content = [ abstract_part "compaction" ]; marker = false }
   | Effort_update _ ->
       { Cache.role = "system"; content = [ abstract_part "effort" ]; marker = false }
+  | Assistant_hosted _ ->
+      { Cache.role = "assistant"; content = [ abstract_part "hosted" ]; marker = false }
   | Tool_result _ | Tool_result_content _ ->
       { Cache.role = "tool"; content = [ abstract_part "tool-result" ]; marker = false }
 
@@ -1216,7 +1227,8 @@ let cache_markers request =
                 | System _ | System_update _ | User _ | Tool_result _
                 | Tool_result_content _ ->
                     Some 0
-                | Assistant_compaction _ | Effort_update _ -> None
+                | Assistant_compaction _ | Effort_update _
+                | Assistant_hosted _ -> None
                 | Assistant_content parts | User_content parts ->
                     let rec first_text index = function
                       | [] -> None

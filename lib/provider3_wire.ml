@@ -217,6 +217,15 @@ let responses_native settings overlay =
     persistent_requested = persistent <> None;
   }
 
+(* PersistentReasoning schema: "24h" is the only deadline OpenAI
+   accepts today; anything else (or a missing deadline) is an
+   invalid request on the OpenAI protocol route. *)
+let validate_persistent_deadline (native : responses_native) =
+  if native.persistent_requested && native.persistent_deadline <> Some "24h"
+  then
+    failwith
+      "OpenAI persistent reasoning deadline must be \"24h\""
+
 (* http.body.reasoning.mode (supportsEffortUpdates body check) *)
 let body_reasoning_mode overlay =
   let field name = function
