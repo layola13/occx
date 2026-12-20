@@ -1886,6 +1886,33 @@ let unknown_defect () =
     [ ("ref", Json.String (unknown_error_ref ())) ]
     "Server failed to handle the request. Check server logs for details."
 
+(* credential.updated / credential.switched (core credential
+   service, dual-serve par184): no envelope location, data
+   {integrationID, credentialID} with credentialID null when the
+   active credential was removed and none remains. Create and
+   connect publish updated then switched (the new credential
+   becomes active); a label patch publishes updated only;
+   activate publishes switched only when the active row changes;
+   remove publishes updated, plus switched to the fallback (or
+   null) when the removed row was active. *)
+let credential_event state type_ integration_id credential_id =
+  record_event state type_
+    (Json.Object
+       [
+         ("integrationID", Json.String integration_id);
+         ( "credentialID",
+           match credential_id with
+           | Some id -> Json.String id
+           | None -> Json.Null );
+       ])
+
+let credential_created_events state integration_id credential_id active =
+  credential_event state "credential.updated" integration_id
+    (Some credential_id);
+  if active then
+    credential_event state "credential.switched" integration_id
+      (Some credential_id)
+
 (* Integration connect stores a credential (integration.ts
    connection.key / connection.external): key value with form
    answers as metadata, or an external reference by methodID. *)
@@ -1928,14 +1955,18 @@ let store_connect_credential state ~integration_id ~label value =
       match
         Sqlite_store.credential_create db ?label ~integration_id value
       with
-      | Ok _entry -> sync_credentials state
+      | Ok entry ->
+          credential_created_events state integration_id entry.Credential.id
+            entry.Credential.active;
+          sync_credentials state
       | Error error -> Error (Sqlite_store.error_to_string error))
   | None ->
       let credentials = collection state "credential" in
+      let entry_id = Credential.create_id () in
       let entry =
         Json.Object
           [
-            ("id", Json.String (Credential.create_id ()));
+            ("id", Json.String entry_id);
             ("integrationID", Json.String integration_id);
             ( "label",
               Json.String (Option.value label ~default:"default") );
@@ -1951,6 +1982,7 @@ let store_connect_credential state ~integration_id ~label value =
             else item)
           !credentials
         @ [ entry ];
+      credential_created_events state integration_id entry_id true;
       Ok ()
 
 (* --- push (kv) --- *)
@@ -11221,6 +11253,8 @@ let credential_handler state request operation params =
                           ~integration_id parsed
                       with
                       | Ok entry -> (
+                          credential_created_events state integration_id
+                            entry.Credential.id entry.Credential.active;
                           match sync_credentials state with
                           | Ok () ->
                               Some (data (credential_entry_json entry))
@@ -11293,6 +11327,7 @@ let credential_handler state request operation params =
                     ]
                 in
                 credentials := !credentials @ [ entry ];
+                credential_created_events state integration_id id activate;
                 Some (data entry)))
           | _ ->
               Some
@@ -11324,14 +11359,40 @@ let credential_handler state request operation params =
                       Some
                         (error "UnknownError" []
                            (Sqlite_store.error_to_string db_error))
-                  | Ok _ -> (
+                  | Ok updated -> (
                       match sync_credentials state with
-                      | Ok () -> Some no_content
+                      | Ok () ->
+                          (match
+                             ( updated,
+                               string_field payload "label",
+                               List.find_opt
+                                 (fun item ->
+                                   string_field item "id"
+                                   = Some credential_id)
+                                 !credentials )
+                           with
+                          | true, Some _, Some item -> (
+                              match string_field item "integrationID" with
+                              | Some integration_id ->
+                                  credential_event state
+                                    "credential.updated" integration_id
+                                    (Some credential_id)
+                              | None -> ())
+                          | _ -> ());
+                          Some no_content
                       | Error message ->
                           Some (error "UnknownError" [] message))))
           | None ->
               (match string_field payload "label" with
               | Some label ->
+                  let integration_id =
+                    List.find_map
+                      (fun item ->
+                        if string_field item "id" = Some credential_id then
+                          string_field item "integrationID"
+                        else None)
+                      !credentials
+                  in
                   credentials :=
                     List.map
                       (fun item ->
@@ -11340,12 +11401,33 @@ let credential_handler state request operation params =
                             (Json.Object [ ("label", Json.String label) ])
                             item
                         else item)
-                      !credentials
+                      !credentials;
+                  (match integration_id with
+                  | Some integration_id ->
+                      credential_event state "credential.updated"
+                        integration_id (Some credential_id)
+                  | None -> ())
               | None -> ());
               Some no_content))
   | "credential.activate" -> (
       let credential_id =
         Option.value (List.assoc_opt "credentialID" params) ~default:""
+      in
+      let was_active =
+        ignore (sync_credentials state);
+        List.exists
+          (fun item ->
+            string_field item "id" = Some credential_id
+            && Json.find "active" item = Some (Json.Bool true))
+          !credentials
+      in
+      let target_integration =
+        List.find_map
+          (fun item ->
+            if string_field item "id" = Some credential_id then
+              string_field item "integrationID"
+            else None)
+          !credentials
       in
       match state.db with
       | Some db -> (
@@ -11354,19 +11436,18 @@ let credential_handler state request operation params =
               Some
                 (error "UnknownError" []
                    (Sqlite_store.error_to_string db_error))
-          | Ok _ -> (
+          | Ok activated -> (
               match sync_credentials state with
-              | Ok () -> Some no_content
+              | Ok () ->
+                  (match (activated, was_active, target_integration) with
+                  | true, false, Some integration_id ->
+                      credential_event state "credential.switched"
+                        integration_id (Some credential_id)
+                  | _ -> ());
+                  Some no_content
               | Error message -> Some (error "UnknownError" [] message)))
       | None ->
-          let integration_id =
-            List.find_map
-              (fun item ->
-                if string_field item "id" = Some credential_id then
-                  string_field item "integrationID"
-                else None)
-              !credentials
-          in
+          let integration_id = target_integration in
           credentials :=
             List.map
               (fun item ->
@@ -11382,6 +11463,11 @@ let credential_handler state request operation params =
                     item
                 else item)
               !credentials;
+          (match (was_active, integration_id) with
+          | false, Some integration_id ->
+              credential_event state "credential.switched" integration_id
+                (Some credential_id)
+          | _ -> ());
           Some no_content)
   | "credential.remove" -> (
       let credential_id =
@@ -11429,6 +11515,38 @@ let credential_handler state request operation params =
       match entry_result with
       | Error message -> Some (error "UnknownError" [] message)
       | Ok entry ->
+          let was_active =
+            ignore (sync_credentials state);
+            List.exists
+              (fun item ->
+                string_field item "id" = Some credential_id
+                && Json.find "active" item = Some (Json.Bool true))
+              !credentials
+          in
+          let emit_remove_events () =
+            match entry with
+            | Some entry ->
+                credential_event state "credential.updated"
+                  entry.Credential.integration_id (Some credential_id);
+                if was_active then begin
+                  ignore (sync_credentials state);
+                  let fallback =
+                    List.find_map
+                      (fun item ->
+                        if
+                          string_field item "integrationID"
+                          = Some entry.Credential.integration_id
+                          && Json.find "active" item
+                             = Some (Json.Bool true)
+                        then string_field item "id"
+                        else None)
+                      !credentials
+                  in
+                  credential_event state "credential.switched"
+                    entry.Credential.integration_id fallback
+                end
+            | None -> ()
+          in
           (* connection.remove: revoke first (best-effort), then
              delete. *)
           (match entry with
@@ -11449,7 +11567,9 @@ let credential_handler state request operation params =
                         (Sqlite_store.error_to_string db_error))
                | Ok _ -> (
                    match sync_credentials state with
-                   | Ok () -> Some no_content
+                   | Ok () ->
+                       emit_remove_events ();
+                       Some no_content
                    | Error message ->
                        Some (error "UnknownError" [] message)))
            | None ->
@@ -11485,6 +11605,7 @@ let credential_handler state request operation params =
                           else candidate)
                         !credentials
                 | _ -> ());
+               emit_remove_events ();
                Some no_content))
   | _ -> None
 

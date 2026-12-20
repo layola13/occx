@@ -158,6 +158,16 @@ let fetch_json http ~url ~headers ~what =
   (* wellknown.ts mapError keeps only "Failed to load <what> from
      <url>"; the cause is attached, never appended to the message *)
   let failed = Error (Printf.sprintf "Failed to load %s from %s" what url) in
+  (* The original HttpClient carries the app User-Agent
+     (opencode/latest/2.5.1/cli) unless the manifest overrides it. *)
+  let headers =
+    if
+      List.exists
+        (fun (name, _) -> String.lowercase_ascii name = "user-agent")
+        headers
+    then headers
+    else ("user-agent", "opencode/latest/2.5.1/cli") :: headers
+  in
   match (http : http).get ~url ~headers with
   | Error _cause -> failed
   | Ok (status, _) when status < 200 || status >= 300 -> failed

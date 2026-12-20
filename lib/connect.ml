@@ -993,8 +993,26 @@ let console_device_code_request ~server =
 
 let console_instructions user_code = "Enter code: " ^ user_code
 
-(* Verification URL resolves against the server and must be http(s). *)
+(* Verification URL resolves against the server (WHATWG URL: an
+   absolute-path reference like /console/device?... replaces the
+   server path, a relative reference replaces its last segment)
+   and must be http(s). *)
 let console_verification_url ~server verification_uri_complete =
+  let origin =
+    match String.index_opt server '/' with
+    | None -> server
+    | Some first -> (
+        let rest =
+          String.sub server (first + 1) (String.length server - first - 1)
+        in
+        if String.length rest > 0 && rest.[0] = '/' then
+          let authority = String.sub rest 1 (String.length rest - 1) in
+          match String.index_opt authority '/' with
+          | Some slash ->
+              String.sub server 0 (first + 2 + slash)
+          | None -> server
+        else server)
+  in
   let absolute =
     if
       String.length verification_uri_complete >= 7
@@ -1002,7 +1020,21 @@ let console_verification_url ~server verification_uri_complete =
          || (String.length verification_uri_complete >= 8
             && String.sub verification_uri_complete 0 8 = "https://"))
     then verification_uri_complete
-    else server ^ "/" ^ verification_uri_complete
+    else if
+      String.length verification_uri_complete >= 2
+      && String.sub verification_uri_complete 0 2 = "//"
+    then
+      let scheme_end = String.index server ':' in
+      String.sub server 0 scheme_end ^ ":" ^ verification_uri_complete
+    else if
+      String.length verification_uri_complete > 0
+      && verification_uri_complete.[0] = '/'
+    then origin ^ verification_uri_complete
+    else
+      match String.rindex_opt server '/' with
+      | Some slash when slash > String.length origin ->
+          String.sub server 0 (slash + 1) ^ verification_uri_complete
+      | _ -> origin ^ "/" ^ verification_uri_complete
   in
   match normalize_server absolute with
   | Ok _ -> Ok absolute
