@@ -2199,6 +2199,31 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
       | Some event -> event
       | None -> `End
     in
+    (* GoalDialog pause/resume/clear via session.command;
+       failure toast Failed to update the goal. Shared by the
+       idle loop, the busy pending-action path and ask/form
+       navigation: every surface that can show the dialog must
+       execute the command, never drop it. *)
+    let execute_goal_command text =
+      (match !Tui_app.goal_command_hook with
+       | Some hook -> (
+           match
+             hook
+               ~session_id:(Session.id (Tui_app.tui !state).Tui.session)
+               ~text ~files:[] ~mentions:[] ~delivery:`Steer
+           with
+           | Ok _ -> ()
+           | Error message ->
+               state :=
+                 Tui_app.show_toast !state
+                   (Tui_screens.toast_make
+                      ~title:"Failed to update the goal"
+                      ~variant:Tui_screens.Toast_error message))
+       | None -> ());
+      match hooks.on_refresh_data () with
+      | Some data -> state := refresh_data !state data
+      | None -> ()
+    in
     let drive prompt =
       (* mid-turn terminal events step the drive state itself:
          typing, queueing, dialogs and tab clicks survive stream
@@ -2267,6 +2292,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              match !pty_current with
              | Some id -> ignore (Pty.write pty_registry id bytes)
              | None -> ())
+         | Tui_app.Goal_command text -> execute_goal_command text
          | Tui_app.Model_selected value -> hooks.on_model_selected value
          | Tui_app.Agent_selected value -> hooks.on_agent_selected value
          | Tui_app.Theme_selected value -> hooks.on_theme_selected value
@@ -2381,6 +2407,9 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
               wait ()
           | Tui_app.Setting_changed (id, value) ->
               hooks.on_setting_changed id value;
+              wait ()
+          | Tui_app.Goal_command text ->
+              execute_goal_command text;
               wait ()
           | Tui_app.Copy_selection text ->
               ignore (Tui_effects.copy_to_clipboard text);
@@ -2913,6 +2942,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
         | Tui_app.Theme_selected value -> hooks.on_theme_selected value
         | Tui_app.Setting_changed (id, value) ->
             hooks.on_setting_changed id value
+        | Tui_app.Goal_command text -> execute_goal_command text
         | Tui_app.Copy_selection text ->
             ignore (Tui_effects.copy_to_clipboard text)
         | Tui_app.Submit text ->
@@ -4072,28 +4102,28 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                        ~variant:Tui_screens.Toast_error
                        "Failed to export session"));
              loop ()
+         | Goal_command "resume" -> (
+             (* Idle resume must drive a turn: executing the hook
+                alone admitted the resume synthetic and flipped
+                the goal Active, but nothing woke a drive, so the
+                dialog showed Active and the session never
+                continued. Route through the typed /goal path,
+                whose transport executes the command and drives
+                the kickoff synthetic. *)
+             let next, action =
+               Tui_app.submit_prompt !state "/goal resume"
+             in
+             state := next;
+             (match action with
+              | Tui_app.Submit prompt ->
+                  draw ~force:true ();
+                  drive prompt;
+                  refresh ()
+              | _ -> execute_goal_command "resume");
+             draw ~force:true ();
+             loop ())
          | Goal_command text -> (
-             (* GoalDialog pause/resume/clear via session.command;
-                failure toast Failed to update the goal *)
-             (match !Tui_app.goal_command_hook with
-              | Some hook -> (
-                  match
-                    hook
-                      ~session_id:
-                        (Session.id (Tui_app.tui !state).Tui.session)
-                      ~text ~files:[] ~mentions:[] ~delivery:`Steer
-                  with
-                  | Ok _ -> ()
-                  | Error message ->
-                      state :=
-                        Tui_app.show_toast !state
-                          (Tui_screens.toast_make
-                             ~title:"Failed to update the goal"
-                             ~variant:Tui_screens.Toast_error message))
-              | None -> ());
-             (match hooks.on_refresh_data () with
-              | Some data -> state := refresh_data !state data
-              | None -> ());
+             execute_goal_command text;
              draw ~force:true ();
              loop ())
          | Go_upsell_action _ | Go_connect_cancel

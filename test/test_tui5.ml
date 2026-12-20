@@ -152,6 +152,49 @@ let () =
   assert (action = Tui_app.Goal_command "clear");
   assert (panel_kind state = None);
 
+  (* --- goal dialog mid-turn: r/x apply at once, not deferred
+     to settle (compaction/turn running made them look dead) --- *)
+  let state =
+    Tui_app.open_goal (make_state ()) (Some (goal Goal_paused))
+  in
+  let state, action = Tui_app.submit_prompt state "hi" in
+  assert (action = Tui_app.Submit "hi");
+  let applied = ref [] in
+  let pressed = ref false in
+  let poll_event state =
+    if !pressed then (state, Tui_app.Continue)
+    else begin
+      pressed := true;
+      Tui_app.step_term_event state (key 'x')
+    end
+  in
+  let on_pending_action action state =
+    (match action with
+     | Tui_app.Goal_command text -> applied := text :: !applied
+     | _ -> ());
+    state
+  in
+  let applied_before_finish = ref false in
+  let transport _request emit _ask =
+    emit
+      (Turn.Text_delta { id = "t1"; text = "reply"; native = None });
+    applied_before_finish := !applied = [ "clear" ];
+    emit
+      (Turn.Finish
+         {
+           finish = { Turn.reason = Turn.Stop; detail = None; raw = None };
+           usage = None;
+           native = None;
+         });
+    Ok ()
+  in
+  let _state, result =
+    Tui_app.drive ~transport ~poll_event ~on_pending_action state "hi"
+  in
+  assert (result = Ok ());
+  assert (!applied = [ "clear" ]);
+  assert !applied_before_finish;
+
   (* --- execute: copy code/output, empty is inert, scroll --- *)
   let view =
     {

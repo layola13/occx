@@ -6925,11 +6925,18 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                      | Submit text when current_id <> session_id ->
                          spawn_concurrent text
                      | Submit text -> state := queue_submitted !state text
-                     | Activate_session _ | Shell_command _ -> (
+                     | Activate_session _ | Shell_command _
+                     | Goal_command _ -> (
                          (* busy !shell runs at once like the
                             original's async session.shell send;
                             deferring to settle put it after the
-                            queued prompt and out of its context *)
+                            queued prompt and out of its context.
+                            GoalDialog pause/resume/clear likewise:
+                            session.command is async in the
+                            original, so it lands mid-turn (resume
+                            synthetic steers); deferring dropped it
+                            in on_pending_action and r/x looked dead
+                            while compaction/a turn was running *)
                          match on_pending_action with
                          | Some apply -> state := apply action !state
                          | None -> ())
