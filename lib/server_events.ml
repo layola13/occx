@@ -1372,7 +1372,7 @@ let turn_input_failure raw reason =
         (if String.length raw > String.length excerpt then "\n[truncated]"
          else "")
   in
-  { Message.type_; message; status = None; retryAfterMs = None }
+  { Message.type_; message; status = None; retryAfterMs = None; response_body = None }
 
 let turn_start_tool_input publisher ~id ~name ~provider_executed =
   match Hashtbl.find_opt publisher.tools id with
@@ -1682,7 +1682,7 @@ let turn_publish_event publisher (event : Turn.event) =
                            with
                            | Some (Message.String type_),
                              Some (Message.String message) ->
-                               { Message.type_; message; status = None; retryAfterMs = None }
+                               { Message.type_; message; status = None; retryAfterMs = None; response_body = None }
                            | _ ->
                                {
                                  Message.type_ = "tool.execution";
@@ -1691,7 +1691,7 @@ let turn_publish_event publisher (event : Turn.event) =
                                      (Session_cmd.json_of_message_json
                                         result);
                                  status = None;
-                                 retryAfterMs = None;
+                                 retryAfterMs = None; response_body = None;
                                })
                        | _ ->
                            {
@@ -1705,21 +1705,21 @@ let turn_publish_event publisher (event : Turn.event) =
                                          value)
                                 | None -> "");
                              status = None;
-                             retryAfterMs = None;
+                             retryAfterMs = None; response_body = None;
                            })
                    | Some (Message.String text) ->
                        {
                          Message.type_ = "tool.execution";
                          message = text;
                          status = None;
-                         retryAfterMs = None;
+                         retryAfterMs = None; response_body = None;
                        }
                    | _ ->
                        {
                          Message.type_ = "tool.execution";
                          message = "";
                          status = None;
-                         retryAfterMs = None;
+                         retryAfterMs = None; response_body = None;
                        }
                  in
                  tool.provider_executed <- executed;
@@ -1784,7 +1784,7 @@ let turn_publish_event publisher (event : Turn.event) =
                       "Provider blocked the response: " ^ detail
                   | None -> "Provider blocked the response");
                status = None;
-               retryAfterMs = None;
+               retryAfterMs = None; response_body = None;
              }
    | Turn.Compaction _ | Turn.Raw _ -> ());
   Mutex.unlock publisher.mutex

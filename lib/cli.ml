@@ -10172,7 +10172,7 @@ let rec stream_turn ?ask ?on_retry ?(settle_final = false) ctx ~session
                                     Message.type_ = "aborted";
                                     message = "Step interrupted";
                                     status = None;
-                                    retryAfterMs = None;
+                                    retryAfterMs = None; response_body = None;
                                   }
                             | Ok () -> None)
                          ?time_first_token:turn.Turn.time_first_token
@@ -11211,7 +11211,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
             Message.type_ = "aborted";
             message = "Step interrupted";
             status = None;
-            retryAfterMs = None;
+            retryAfterMs = None; response_body = None;
           }
       else if step = 1 then None
       else begin
@@ -11322,7 +11322,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                   Message.type_ = "aborted";
                   message = "Step interrupted";
                   status = None;
-                  retryAfterMs = None;
+                  retryAfterMs = None; response_body = None;
                 }))
       with
       | Error error -> (
@@ -11367,7 +11367,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                            Message.type_ = "provider.auth";
                            message;
                            status = error.Session_runner.error.status;
-                           retryAfterMs = None;
+                           retryAfterMs = None; response_body = None;
                          })
                 | None -> Error error
                 | Some delay_ms ->
@@ -11436,7 +11436,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                              Message.type_ = "aborted";
                              message = "Step interrupted";
                              status = None;
-                             retryAfterMs = None;
+                             retryAfterMs = None; response_body = None;
                            })))
       | result -> result
     in
@@ -11453,7 +11453,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                    Message.type_ = "incomplete-stream";
                    message;
                    status = None;
-                   retryAfterMs = None;
+                   retryAfterMs = None; response_body = None;
                  })
         | Ok turn
           when turn.finish.reason = Turn.Content_filter
@@ -11469,7 +11469,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                     Option.value turn.finish.detail
                       ~default:"The provider response was filtered.";
                   status = None;
-                  retryAfterMs = None;
+                  retryAfterMs = None; response_body = None;
                 }
               else
                 {
@@ -11478,7 +11478,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                     "The provider response ended with an unknown finish \
                      reason.";
                   status = None;
-                  retryAfterMs = None;
+                  retryAfterMs = None; response_body = None;
                 }
             in
             ignore
@@ -11620,7 +11620,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                      Message.type_ = "aborted";
                      message = "Step interrupted";
                      status = None;
-                     retryAfterMs = None;
+                     retryAfterMs = None; response_body = None;
                    })
             else if result.needs_continuation then
               (* Consume settled results in order: duplicate call
@@ -11691,7 +11691,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                          "Response still truncated after two output \
                           token limit continuations";
                        status = None;
-                       retryAfterMs = None;
+                       retryAfterMs = None; response_body = None;
                      })
               else begin
                 ignore
@@ -13704,6 +13704,15 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                                                    | Some (Json.Number text) ->
                                                        int_of_string_opt text
                                                    | _ -> None);
+                                                response_body =
+                                                  (match
+                                                     Json.find "response"
+                                                       error
+                                                   with
+                                                   | Some response ->
+                                                       string_field "body"
+                                                         response
+                                                   | None -> None);
                                               }
                                         | None -> None
                                       in

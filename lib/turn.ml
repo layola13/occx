@@ -642,7 +642,7 @@ let reduce state event =
                  Message.type_ = "tool.execution";
                  message;
                  status = None;
-                 retryAfterMs = None;
+                 retryAfterMs = None; response_body = None;
                };
              content;
              metadata = None;

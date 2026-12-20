@@ -42,6 +42,13 @@ type provider_error = {
 
 let provider_error ?code ?raw_message ?(retryable = false) ?body ?http
     ?delivery error =
+  (* par200: the raw provider body rides on the session error as
+     response.body, as the original records it. *)
+  let error =
+    match (body, error.Message.response_body) with
+    | Some body, None -> { error with Message.response_body = Some body }
+    | _ -> error
+  in
   { error; retryable; code; body; http; raw_message; delivery }
 
 type request = {
@@ -762,7 +769,7 @@ let drain runner ~session_id ?(reach_queue = true) () =
                   type_ = "agent-not-found";
                   message;
                   status = None;
-                  retryAfterMs = None;
+                  retryAfterMs = None; response_body = None;
                 }
               in
               append_idle runner session "failed" (Some error);
@@ -818,7 +825,7 @@ let drain runner ~session_id ?(reach_queue = true) () =
                             type_ = "stream";
                             message;
                             status = None;
-                            retryAfterMs = None;
+                            retryAfterMs = None; response_body = None;
                           }
                         in
                         append_idle runner session "failed" (Some error);
@@ -881,7 +888,7 @@ let drain runner ~session_id ?(reach_queue = true) () =
                                      Message.type_ = "aborted";
                                      message = "Step interrupted";
                                      status = None;
-                                     retryAfterMs = None;
+                                     retryAfterMs = None; response_body = None;
                                    }
                                else None)
                             ?time_first_token:turn.time_first_token

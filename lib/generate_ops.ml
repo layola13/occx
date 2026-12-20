@@ -632,6 +632,7 @@ let provider_error_of_transport (error : Provider_transport.error) =
          | "incomplete-stream" ->
              error.retry_after_ms
          | _ -> None);
+      response_body = None;
     }
 
 (* A failure with no transport error behind it (resolution, body
@@ -644,7 +645,7 @@ let provider_error_of_gen (gen : SM.gen_error) =
         Message.type_;
         message;
         status;
-        retryAfterMs = retry_after_ms;
+        retryAfterMs = retry_after_ms; response_body = None;
       }
   in
   match gen with

@@ -290,7 +290,7 @@ let interrupt_turn state =
               Message.type_ = "aborted";
               message = "Step interrupted";
               status = None;
-              retryAfterMs = None;
+              retryAfterMs = None; response_body = None;
             }
           ?time_created:(started_ms state)
           ?time_first_token:turn.Turn.time_first_token
@@ -1616,6 +1616,7 @@ let transport_of_provider ~build ~stream prompt_request on_event _ask =
                (match e.problem with
                 | "quota" | "rate-limit" | "internal" -> e.retry_after_ms
                 | _ -> None);
+                response_body = None;
               }));
       Error e.message
 

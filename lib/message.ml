@@ -107,6 +107,7 @@ type error = {
   message : string;
   status : int option;
   retryAfterMs : int option;
+  response_body : string option;
 }
 
 (* to-session-error.ts classification for errors that reach a
@@ -129,7 +130,7 @@ let error_of_message message =
     then "provider.free-limit"
     else "unknown"
   in
-  { type_; message; status = None; retryAfterMs = None }
+  { type_; message; status = None; retryAfterMs = None; response_body = None }
 
 (* to-session-error.ts legacyNames: a provider failure kind
    (rate-limit, quota, auth, ...) becomes its session error type
@@ -269,7 +270,7 @@ let tools_interrupted_error : error =
     type_ = "aborted";
     message = "Tool execution interrupted";
     status = None;
-    retryAfterMs = None;
+    retryAfterMs = None; response_body = None;
   }
 
 let fail_unsettled_tools content =

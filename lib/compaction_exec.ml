@@ -236,7 +236,7 @@ let default_ops ~summarize =
                 Message.type_ = "provider.unsupported-operation";
                 message = "Native compaction is not supported";
                 status = None;
-                retryAfterMs = None;
+                retryAfterMs = None; response_body = None;
               },
             None ));
     cache_ttl_of = (fun _ -> None);
@@ -1234,7 +1234,7 @@ let consume_boundary t ~session_id ~reach =
                   type_ = "compaction.failed";
                   message = Printexc.to_string exn;
                   status = None;
-                  retryAfterMs = None;
+                  retryAfterMs = None; response_body = None;
                 }
               in
               t.ops.publish
@@ -1599,7 +1599,7 @@ let start_summary t session entries ?window ?(idle = false) () =
                             Message.type_ = "compaction.failed";
                             message = Printexc.to_string exn;
                             status = None;
-                            retryAfterMs = None;
+                            retryAfterMs = None; response_body = None;
                           }
                     in
                     if not !cancelled then result := Some outcome

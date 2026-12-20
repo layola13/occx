@@ -376,6 +376,10 @@ let error_to_json (error : Message.error) =
     @ (match error.status with
        | Some status -> [ ("status", Message.Int status) ]
        | None -> [])
+    @ (match error.response_body with
+       | Some body ->
+           [ ("response", Message.Object [ ("body", Message.String body) ]) ]
+       | None -> [])
     @
     match error.retryAfterMs with
     | Some ms -> [ ("retryAfterMs", Message.Int ms) ]
@@ -1453,7 +1457,7 @@ let summary_filled text =
 (* Failure wording from summarize/stream *)
 let nothing_to_compact : Message.error =
   { type_ = "compaction.unavailable"; message = "Nothing to compact yet";
-    status = None; retryAfterMs = None }
+    status = None; retryAfterMs = None; response_body = None }
 
 let summary_rejected text : Message.error =
   {
@@ -1463,7 +1467,7 @@ let summary_rejected text : Message.error =
          "Compaction summary did not match the required template"
        else "Compaction produced no summary");
     status = None;
-    retryAfterMs = None;
+    retryAfterMs = None; response_body = None;
   }
 
 let summary_output_limit : Message.error =
@@ -1471,7 +1475,7 @@ let summary_output_limit : Message.error =
     type_ = "compaction.failed";
     message = "Compaction summary reached the output token limit";
     status = None;
-    retryAfterMs = None;
+    retryAfterMs = None; response_body = None;
   }
 
 let interrupted : Message.error =
@@ -1479,7 +1483,7 @@ let interrupted : Message.error =
     type_ = "compaction.interrupted";
     message = "Compaction was interrupted";
     status = None;
-    retryAfterMs = None;
+    retryAfterMs = None; response_body = None;
   }
 
 let cannot_reduce : Message.error =
@@ -1489,7 +1493,7 @@ let cannot_reduce : Message.error =
       "The compaction request cannot be reduced further without losing the \
        latest exchange or checkpoint";
     status = None;
-    retryAfterMs = None;
+    retryAfterMs = None; response_body = None;
   }
 
 (* ---------- transcript flattening / prune ---------- *)

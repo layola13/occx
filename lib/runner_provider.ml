@@ -2250,7 +2250,7 @@ let make_provider_error ?code ?raw_message ?(retryable = false) ~type_
     ~message ?status ?retry_after_ms ?body ?http ?delivery () =
   Session_runner.provider_error ?code ?raw_message ~retryable ?body ?http
     ?delivery
-    { Message.type_; message; status; retryAfterMs = retry_after_ms }
+    { Message.type_; message; status; retryAfterMs = retry_after_ms; response_body = None }
 
 let no_route message =
   make_provider_error ~type_:"provider.no-route" ~message ()
@@ -2427,7 +2427,7 @@ let session_error_of ~problem ~message ~body ~status ~code ~http =
   in
   let network_error =
     Session_runner.provider_error ?code ~retryable:false ?body ?http
-      { Message.type_ = "network"; message; status; retryAfterMs = None }
+      { Message.type_ = "network"; message; status; retryAfterMs = None; response_body = None }
   in
   let with_hint text =
     if problem = "network" && Session_runner.is_certificate_failure network_error

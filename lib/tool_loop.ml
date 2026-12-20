@@ -201,14 +201,14 @@ let max_steps_prompt =
 
 (* step.ts constants *)
 let tools_interrupted : Message.error =
-  { type_ = "aborted"; message = "Tool execution interrupted"; status = None; retryAfterMs = None }
+  { type_ = "aborted"; message = "Tool execution interrupted"; status = None; retryAfterMs = None; response_body = None }
 
 let result_missing : Message.error =
   {
     type_ = "tool.result-missing";
     message = "Provider did not return a tool result";
     status = None;
-    retryAfterMs = None;
+    retryAfterMs = None; response_body = None;
   }
 
 let declined_error : Message.error =
@@ -216,7 +216,7 @@ let declined_error : Message.error =
     type_ = "aborted";
     message = "The user declined this tool call";
     status = None;
-    retryAfterMs = None;
+    retryAfterMs = None; response_body = None;
   }
 
 (* QuestionTool.CancelledError dismissal (form esc, no
@@ -228,7 +228,7 @@ let dismissed_error : Message.error =
     type_ = "aborted";
     message = "The user dismissed this question";
     status = None;
-    retryAfterMs = None;
+    retryAfterMs = None; response_body = None;
   }
 
 
@@ -604,7 +604,7 @@ let settle ?error_metadata call outcome =
 
 let failed call type_ message =
   settle call
-    (Failed { Message.type_; message; status = None; retryAfterMs = None })
+    (Failed { Message.type_; message; status = None; retryAfterMs = None; response_body = None })
 
 (* ToolFailure metadata lands on the settled tool state's
    metadata (step.ts failTool), beside the error, and on the
@@ -629,7 +629,7 @@ let error_metadata settled = settled.error_metadata
 
 let failed_with_metadata call type_ message metadata =
   settle ?error_metadata:metadata call
-    (Failed { Message.type_; message; status = None; retryAfterMs = None })
+    (Failed { Message.type_; message; status = None; retryAfterMs = None; response_body = None })
 
 (* ---------- permission authorize wiring ---------- *)
 

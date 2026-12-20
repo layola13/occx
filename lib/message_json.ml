@@ -135,17 +135,23 @@ let model_ref_of_json value =
   let* variant = opt_string fields "variant" in
   Ok { Message.id; providerID; variant }
 
-(* SessionError.Error: { type, message, status?, retryAfterMs? }
-   The original also has optional response.body, which Message.error
-   does not carry yet. *)
+(* SessionError.Error: { type, message, status?, response?,
+   retryAfterMs? } (par200: response.body carries the raw
+   provider refusal body, as the original records it on the
+   idle/assistant error). *)
 let error_to_json (error : Message.error) =
   Message.Object
     (("type", Message.String error.type_)
      :: ("message", Message.String error.message)
      :: opt_field "status" (Option.map (fun v -> Message.Int v) error.status)
-          (opt_field "retryAfterMs"
-             (Option.map (fun v -> Message.Int v) error.retryAfterMs)
-             []))
+          (opt_field "response"
+             (Option.map
+                (fun body ->
+                  Message.Object [ ("body", Message.String body) ])
+                error.response_body)
+             (opt_field "retryAfterMs"
+                (Option.map (fun v -> Message.Int v) error.retryAfterMs)
+                [])))
 
 let error_of_json value =
   let* fields = record_of_json value in
@@ -153,7 +159,14 @@ let error_of_json value =
   let* message = Result.bind (required "message" fields) as_string in
   let* status = opt_int fields "status" in
   let* retryAfterMs = opt_int fields "retryAfterMs" in
-  Ok { Message.type_; message; status; retryAfterMs }
+  let* response_body =
+    match field "response" fields with
+    | None -> Ok None
+    | Some value ->
+        let* response = record_of_json value in
+        opt_string response "body"
+  in
+  Ok { Message.type_; message; status; retryAfterMs; response_body }
 
 let opt_error fields name =
   match field name fields with
