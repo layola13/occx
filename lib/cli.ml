@@ -13879,6 +13879,15 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
               { options with Mini.directory = Sys.getcwd () }
             else options
           in
+          let options =
+            if ocmini then
+              {
+                options with
+                Mini.thinking_show = true;
+                show_tokens = true;
+              }
+            else options
+          in
           (* No --model: footer/request model is the resolved
              default (configured -> recent -> free), as root TUI. *)
           let options =
@@ -13908,9 +13917,11 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
             Mini_live.set_structured_error None;
             let session = request.Mini_live.session in
             ignore (Session_store.put ctx.store session);
-            session.Session.agent <- Some request.agent;
+            ignore (Session.switch_agent session request.agent);
             (if request.Mini_live.model.Message.id <> "" then
-               session.Session.model <- Some request.Mini_live.model);
+               ignore
+                 (Session.switch_model session
+                    request.Mini_live.model));
             let prompt = String.trim request.prompt in
             let goal_text =
               if prompt = "/goal" then Some ""
@@ -14050,12 +14061,52 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                 if ocmini && not (Mini_live.awaiting_blocker state)
                 then
                   let mini = state.Mini_live.mini in
-                  [
-                    Mini.pad width
-                      (Printf.sprintf "%s/%s \xc2\xb7 %s \xc2\xb7 %s"
-                         mini.Mini.provider mini.Mini.model
-                         mini.Mini.agent (Sys.getcwd ()));
+                  let totals =
+                    Session.history mini.Mini.session
+                    |> List.fold_left
+                         (fun (acc : Message.tokens) message ->
+                           match message with
+                           | Message.Assistant { tokens = Some t; _ } ->
+                               {
+                                 Message.input = acc.input +. t.input;
+                                 output = acc.output +. t.output;
+                                 reasoning =
+                                   acc.reasoning +. t.reasoning;
+                                 cache_read =
+                                   acc.cache_read +. t.cache_read;
+                                 cache_write =
+                                   acc.cache_write +. t.cache_write;
+                               }
+                           | _ -> acc)
+                         {
+                           Message.input = 0.;
+                           output = 0.;
+                           reasoning = 0.;
+                           cache_read = 0.;
+                           cache_write = 0.;
+                         }
+                  in
+                  (if Mini_live.is_running state then
+                     let dots =
+                       let phase =
+                         int_of_float (Unix.gettimeofday () *. 3.)
+                         mod 4
+                       in
+                       [| "."; ".."; "..."; ".." |].(phase)
+                     in
+                     [ Mini.pad width ("Working" ^ dots) ]
+                   else [])
+                  @ [
                     Mini.pad width ("> " ^ mini.Mini.input);
+                    Mini.pad width
+                      (Printf.sprintf
+                         "%s/%s%s \xc2\xb7 %s \xc2\xb7 %s \xc2\xb7 %s"
+                         mini.Mini.provider mini.Mini.model
+                         (match mini.Mini.variant with
+                          | Some v -> "#" ^ v
+                          | None -> "")
+                         mini.Mini.agent (Sys.getcwd ())
+                         (Mini_live.format_tokens totals));
                   ]
                 else Mini_live.footer_lines ~width ~height state
               in
@@ -14081,7 +14132,7 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                  if ocmini && not (Mini_live.awaiting_blocker state)
                  then
                    Some
-                     ( 1,
+                     ( (if Mini_live.is_running state then 1 else 0),
                        2
                        + Mini.text_width
                            state.Mini_live.mini.Mini.input )
@@ -14397,7 +14448,14 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                         snap.Models_catalog.models)
                     ctx.catalog
                 in
-                match Ocmini_cmd.match_model query candidates with
+                let current_provider =
+                  (Mini_live.engine_state engine).Mini_live.mini
+                    .Mini.provider
+                in
+                match
+                  Ocmini_cmd.match_model
+                    ~current_provider query candidates
+                with
                 | None ->
                     ocmini_notice
                       (Ocmini_error.explain
@@ -14406,6 +14464,18 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                 | Some c ->
                     Mini_live.engine_update engine (fun state ->
                         let mini = state.Mini_live.mini in
+                        (* core API, same as serve switchModel and
+                           TUI commitModel: lands on the session
+                           (model-switched line) and persists, so
+                           the next drive really uses it *)
+                        if
+                          Session.switch_model mini.Mini.session
+                            {
+                              Message.id = c.Ocmini_cmd.model_id;
+                              providerID = c.Ocmini_cmd.provider_id;
+                              variant = None;
+                            }
+                        then persist_session ctx mini.Mini.session;
                         {
                           state with
                           Mini_live.mini =
@@ -14443,6 +14513,8 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                 if List.mem name ids then begin
                   Mini_live.engine_update engine (fun state ->
                       let mini = state.Mini_live.mini in
+                      if Session.switch_agent mini.Mini.session name
+                      then persist_session ctx mini.Mini.session;
                       {
                         state with
                         Mini_live.mini =
@@ -14470,6 +14542,137 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                        ^ String.concat ", " ids ^ "）"));
                   true
                 end
+            | Ocmini_cmd.Switch_variant name ->
+                Mini_live.engine_update engine (fun state ->
+                    let mini = state.Mini_live.mini in
+                    let variant =
+                      if
+                        List.mem (String.lowercase_ascii name)
+                          [ "default"; "默认"; "none"; "无" ]
+                      then None
+                      else Some name
+                    in
+                    if
+                      Session.switch_model mini.Mini.session
+                        {
+                          Message.id = mini.Mini.model;
+                          providerID = mini.Mini.provider;
+                          variant;
+                        }
+                    then persist_session ctx mini.Mini.session;
+                    {
+                      state with
+                      Mini_live.mini =
+                        {
+                          mini with
+                          Mini.variant;
+                          input = "";
+                          cursor = 0;
+                          entries =
+                            mini.Mini.entries
+                            @ [
+                                {
+                                  Mini.kind = Mini.System;
+                                  text =
+                                    "思考强度已切换到 "
+                                    ^ Option.value variant
+                                        ~default:"default";
+                                };
+                              ];
+                        };
+                    });
+                true
+            | Ocmini_cmd.List_models ->
+                let lines =
+                  List.concat_map
+                    (fun (snap : Models_catalog.snapshot) ->
+                      List.filter_map
+                        (fun (m : Models_catalog.model_info) ->
+                          if
+                            m.Models_catalog.enabled
+                            && m.Models_catalog.provider_id = "opencode"
+                          then
+                            Some
+                              (Printf.sprintf "%s/%s（%s）"
+                                 m.Models_catalog.provider_id
+                                 m.Models_catalog.model_id
+                                 m.Models_catalog.name)
+                          else None)
+                        snap.Models_catalog.models)
+                    ctx.catalog
+                in
+                ocmini_notice
+                  ("可用模型（free，切换到 <名字>模型 即可）：\n"
+                  ^ String.concat "\n" lines);
+                true
+            | Ocmini_cmd.List_agents ->
+                let ids =
+                  Agent.list ctx.agents
+                  |> List.filter (fun (agent : Agent.info) ->
+                         agent.mode <> Agent.Subagent
+                         && not agent.hidden)
+                  |> List.map (fun (agent : Agent.info) -> agent.id)
+                in
+                ocmini_notice
+                  ("可用 agent（切换到 <名字> agent 即可）："
+                  ^ String.concat ", " ids);
+                true
+            | Ocmini_cmd.Set_thinking on ->
+                Mini_live.engine_update engine (fun state ->
+                    let mini = state.Mini_live.mini in
+                    {
+                      state with
+                      Mini_live.mini =
+                        {
+                          mini with
+                          Mini.options =
+                            {
+                              mini.Mini.options with
+                              Mini.thinking_show = on;
+                            };
+                          input = "";
+                          cursor = 0;
+                          entries =
+                            mini.Mini.entries
+                            @ [
+                                {
+                                  Mini.kind = Mini.System;
+                                  text =
+                                    if on then "思考内容已显示"
+                                    else "思考内容已隐藏";
+                                };
+                              ];
+                        };
+                    });
+                true
+            | Ocmini_cmd.Set_tools on ->
+                Mini_live.engine_update engine (fun state ->
+                    let mini = state.Mini_live.mini in
+                    {
+                      state with
+                      Mini_live.mini =
+                        {
+                          mini with
+                          Mini.options =
+                            {
+                              mini.Mini.options with
+                              Mini.tools_show = on;
+                            };
+                          input = "";
+                          cursor = 0;
+                          entries =
+                            mini.Mini.entries
+                            @ [
+                                {
+                                  Mini.kind = Mini.System;
+                                  text =
+                                    if on then "工具行已显示"
+                                    else "工具行已隐藏";
+                                };
+                              ];
+                        };
+                    });
+                true
             | Ocmini_cmd.Switch_dir raw ->
                 let dir =
                   let raw = String.trim raw in

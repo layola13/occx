@@ -9,6 +9,11 @@ type command =
   | Switch_model of string (* raw query, fuzzy-matched by caller *)
   | Switch_dir of string
   | Switch_agent of string
+  | Switch_variant of string
+  | List_models
+  | List_agents
+  | Set_thinking of bool
+  | Set_tools of bool
   | New_session
   | Compact
   | Status
@@ -53,6 +58,22 @@ let mem x xs = List.mem x xs
 let parse input =
   let raw = trim input in
   let text = strip_punct raw in
+  let text =
+    let rec strip_polite t =
+      let prefixes =
+        [ "请帮我"; "帮我"; "请"; "麻烦"; "please " ]
+      in
+      match
+        List.find_opt
+          (fun p ->
+            starts_with t p || starts_with (lower_ascii t) p)
+          prefixes
+      with
+      | Some p -> strip_polite (strip_prefix t p)
+      | None -> t
+    in
+    strip_polite text
+  in
   let low = lower_ascii text in
   if text = "" then Prompt raw
   else if
@@ -87,6 +108,29 @@ let parse input =
         "现在用的什么模型"; "当前模型"; "用的什么模型";
       ]
   then Status
+  else if
+    mem low
+      [
+        "有哪些模型"; "模型列表"; "列出模型"; "/models"; "models";
+        "list models"; "可用模型";
+      ]
+  then List_models
+  else if
+    mem low
+      [ "有哪些agent"; "agent列表"; "列出agent"; "/agents"; "agents" ]
+  then List_agents
+  else if
+    mem low
+      [ "显示思考"; "打开思考"; "开启思考"; "thinking on"; "show thinking" ]
+  then Set_thinking true
+  else if
+    mem low
+      [ "隐藏思考"; "关闭思考"; "thinking off"; "hide thinking" ]
+  then Set_thinking false
+  else if mem low [ "显示工具"; "打开工具"; "tools on"; "show tools" ]
+  then Set_tools true
+  else if mem low [ "隐藏工具"; "关闭工具"; "tools off"; "hide tools" ]
+  then Set_tools false
   else
     (* directory switches first: 切换到目录 X must not read as model *)
     let dir_prefixes =
@@ -126,8 +170,10 @@ let parse input =
         | _ -> (
             let switch_prefixes =
               [
-                "切换到"; "切换成"; "换成"; "换到"; "switch to ";
-                "use "; "使用"; "用";
+                "把模型切换到"; "把模型换成"; "模型换成"; "模型改成";
+                "切换到"; "切换成"; "切换至"; "换成"; "换到"; "改成";
+                "改用"; "switch to "; "switch model to ";
+                "change model to "; "use model "; "use "; "使用"; "用";
               ]
             in
             match find_prefix switch_prefixes with
@@ -145,9 +191,30 @@ let parse input =
                     in
                     if rest = "" then Prompt raw else Switch_model rest)
             | _ -> (
+                let variant_prefixes =
+                  [
+                    "思考强度"; "思考等级"; "推理强度"; "variant ";
+                    "/variant "; "effort ";
+                  ]
+                in
+                match find_prefix variant_prefixes with
+                | Some name when name <> "" ->
+                    let name =
+                      List.fold_left
+                        (fun acc p ->
+                          if starts_with acc p then strip_prefix acc p
+                          else acc)
+                        name
+                        [ "调到"; "调成"; "设为"; "设置为"; "到"; "为" ]
+                    in
+                    Switch_variant name
+                | _ -> (
                 (* 切换模型到 X / model X *)
                 let model_prefixes =
-                  [ "切换模型到"; "模型切换到"; "/model "; "model " ]
+                  [
+                    "切换模型到"; "模型切换到"; "换模型到"; "换个模型";
+                    "/model "; "model ";
+                  ]
                 in
                 match find_prefix model_prefixes with
                 | Some name when name <> "" ->
@@ -156,7 +223,7 @@ let parse input =
                       else name
                     in
                     Switch_model name
-                | _ -> Prompt raw)))
+                | _ -> Prompt raw))))
 
 (* --- fuzzy model matching over the catalog --- *)
 
@@ -187,7 +254,7 @@ let contains hay needle =
 
 (* Score: exact > prefix > substring > subsequence; ties prefer the
    opencode (free) provider, then the shorter model id. *)
-let match_model query candidates =
+let match_model ?current_provider query candidates =
   let q = normalize query in
   if q = "" then None
   else
@@ -213,8 +280,10 @@ let match_model query candidates =
          bonus so "ember" lands on muse-ember-1.1-free, not a
          same-named paid model on another provider *)
       if base = 0 then 0
-      else if c.provider_id = "opencode" then base + 25
-      else base
+      else
+        base
+        + (if Some c.provider_id = current_provider then 30 else 0)
+        + (if c.provider_id = "opencode" then 25 else 0)
     in
     let ranked =
       List.filter_map
@@ -242,6 +311,10 @@ let help_text =
    · 切换到 <模型>模型 / 用 <模型> 模型 — 切换模型（模糊匹配，如：切换到 ember 模型）\n\
    · 工作目录切换到 <路径> / cd <路径> — 切换工作目录\n\
    · 切换到 <agent> agent — 切换 agent\n\
+   · 思考强度 <等级> — 切换 variant/思考强度（如：思考强度 high）\n\
+   · 有哪些模型 / 有哪些agent — 列出可用模型/agent\n\
+   · 显示思考 / 隐藏思考 — 思考内容开关\n\
+   · 显示工具 / 隐藏工具 — 工具行开关\n\
    · 新会话 — 开始新会话\n\
    · 压缩上下文 — 压缩当前上下文\n\
    · 当前状态 — 显示模型/agent/目录\n\

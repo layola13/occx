@@ -1158,24 +1158,9 @@ let session_switch_agent ctx request params =
       let* agent = string_field payload "agent" in
       match agent with
       | Some agent ->
-          (* switchAgent: same agent (stored, or last assistant's
-             when unset) is a no-op: no write, no event. *)
-          let current =
-            match session.Session.agent with
-            | Some _ as value -> value
-            | None ->
-                Session.history session
-                |> List.rev
-                |> List.find_map (function
-                     | Message.Assistant { agent; _ } -> Some agent
-                     | _ -> None)
-          in
-          if current <> Some agent then begin
-            session.Session.agent <- Some agent;
-            Session.touch session;
+          if Session.switch_agent session agent then
             Option.iter (fun persist -> persist session)
-              ctx.persist_session
-          end;
+              ctx.persist_session;
           Ok no_content
       | None ->
           Error (invalid_request ~field:"agent" "agent is required"))

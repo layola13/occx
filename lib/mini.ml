@@ -45,6 +45,8 @@ type options = {
   (* runtime.boot.ts resolveMiniSettings: thinking show, tools hide *)
   thinking_show : bool;
   tools_show : bool;
+  (* ocmini: per-turn token usage in the summary line *)
+  show_tokens : bool;
 }
 
 let default_options =
@@ -68,6 +70,7 @@ let default_options =
     turn_summary_show = true;
     thinking_show = true;
     tools_show = false;
+    show_tokens = false;
   }
 
 let default_replay_limit = 200

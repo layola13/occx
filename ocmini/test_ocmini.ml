@@ -79,4 +79,41 @@ let () =
   check "err-5xx" (has (e "503 Service Unavailable") "服务端自己出故障");
   check "err-enoent" (has (e "ENOENT: no such file") "不存在");
   check "err-unknown" (has (e "weird boom") "原始错误：weird boom");
+  check "model-polite"
+    (p "请帮我切换到 ember 模型" = Ocmini_cmd.Switch_model "ember");
+  check "model-ba"
+    (p "把模型换成 iceman" = Ocmini_cmd.Switch_model "iceman");
+  check "model-gaiyong"
+    (p "改用 ember" = Ocmini_cmd.Switch_model "ember");
+  check "model-en2"
+    (p "switch model to ember" = Ocmini_cmd.Switch_model "ember");
+  check "model-use-model"
+    (p "use model ember" = Ocmini_cmd.Switch_model "ember");
+  check "variant"
+    (p "思考强度 high" = Ocmini_cmd.Switch_variant "high");
+  check "variant2"
+    (p "思考强度调到 low" = Ocmini_cmd.Switch_variant "low");
+  check "list-models" (p "有哪些模型" = Ocmini_cmd.List_models);
+  check "list-agents" (p "有哪些agent" = Ocmini_cmd.List_agents);
+  check "thinking-off" (p "隐藏思考" = Ocmini_cmd.Set_thinking false);
+  check "tools-on" (p "显示工具" = Ocmini_cmd.Set_tools true);
+  (* current provider wins over the free bonus on ties *)
+  let cands2 =
+    {
+      Ocmini_cmd.provider_id = "mock";
+      model_id = "alpha-model";
+      name = "Alpha Model";
+    }
+    :: {
+         Ocmini_cmd.provider_id = "opencode";
+         model_id = "seaglass-alpha-free";
+         name = "Seaglass Alpha Free";
+       }
+    :: cands
+  in
+  (match
+     Ocmini_cmd.match_model ~current_provider:"mock" "alpha" cands2
+   with
+   | Some c -> check "match-current-provider" (c.provider_id = "mock")
+   | None -> check "match-current-provider" false);
   print_endline "test_ocmini ok"

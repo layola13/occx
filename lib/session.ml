@@ -227,6 +227,26 @@ let switch_model session (model : Message.model_ref) =
        | None -> touch session);
       true
 
+(* session.switchAgent: same agent (stored, or last assistant's
+   when unset) is a no-op; a change records the selection.
+   Shared by serve, TUI and ocmini conversation commands. *)
+let switch_agent session agent =
+  let current =
+    match session.agent with
+    | Some _ as value -> value
+    | None ->
+        session.messages_rev
+        |> List.find_map (function
+             | Message.Assistant { agent; _ } -> Some agent
+             | _ -> None)
+  in
+  if current = Some agent then false
+  else begin
+    session.agent <- Some agent;
+    touch session;
+    true
+  end
+
 let add_user ?id ?time_created session text =
   ignore (add_message session (Message.user ?id ?time_created text))
 

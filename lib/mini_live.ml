@@ -288,7 +288,13 @@ let format_duration seconds =
 
 (* turn_summary (default show): "agent \xc2\xb7 model \xc2\xb7 duration"
    appended after a model turn settles; shell turns never get one. *)
-let turn_summary_entry state ~now =
+let format_tokens (t : Message.tokens) =
+  Printf.sprintf "in %d · out %d · reasoning %d · cache %d/%d"
+    (int_of_float t.input) (int_of_float t.output)
+    (int_of_float t.reasoning) (int_of_float t.cache_read)
+    (int_of_float t.cache_write)
+
+let turn_summary_entry ?tokens state ~now =
   let shell =
     match state.queue.active with
     | Some prompt -> prompt.Mini_service.shell
@@ -309,10 +315,14 @@ let turn_summary_entry state ~now =
       @ (if state.mini.Mini.model = "" then []
          else [ Mini.display_label state.mini.Mini.model ])
       @ [ duration ]
+      @ (match tokens with
+         | Some t when state.mini.Mini.options.Mini.show_tokens ->
+             [ format_tokens t ]
+         | _ -> [])
     in
     [ { Mini.kind = Mini.Summary; text = String.concat separator parts } ]
 
-let settle ?(now = Unix.gettimeofday ()) state ?error () =
+let settle ?(now = Unix.gettimeofday ()) state ?error ?tokens () =
   let structured =
     match error with Some text -> take_structured_error text | None -> None
   in
@@ -345,6 +355,12 @@ let settle ?(now = Unix.gettimeofday ()) state ?error () =
   (match live_message state with
    | Some message ->
        let message =
+         let message =
+           match (message, tokens) with
+           | Message.Assistant m, Some t ->
+               Message.Assistant { m with tokens = Some t }
+           | message, _ -> message
+         in
          match error with
          | None -> message
          | Some text -> (
@@ -374,7 +390,7 @@ let settle ?(now = Unix.gettimeofday ()) state ?error () =
         interrupt_armed = false;
         entries =
           state.mini.Mini.entries @ entries
-          @ turn_summary_entry state ~now;
+          @ turn_summary_entry ?tokens state ~now;
       };
     queue = Mini_service.finish_active state.queue;
     turn = None;
@@ -445,7 +461,7 @@ let finish_turn state =
                    ~default:"The model returned an error.")
             else None
           in
-          let state = settle state ?error () in
+          let state = settle state ?error ~tokens:result.Turn.tokens () in
           let state, next = promote_next state in
           (state, next, error))
 
@@ -1505,7 +1521,7 @@ let rec engine_run_loop engine (prompt : Mini_service.prompt) =
                            ~default:"The model returned an error.")
                     else None
                   in
-                  settle state ?error ()))
+                  settle state ?error ~tokens:turn_result.Turn.tokens ()))
   in
   let state, next, locals = promote_next_locals state in
   List.iter
