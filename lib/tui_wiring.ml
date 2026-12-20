@@ -2224,6 +2224,18 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
       | Some data -> state := refresh_data !state data
       | None -> ()
     in
+    (* The shared action executor is defined just before the idle
+       loop (it needs drive/refresh/connect polling/plugin dialog);
+       the busy pending path, permission ask and form navigation
+       below call it through this ref. It is assigned before the
+       loop starts, and drive/ask/form only run from the loop, so
+       the placeholder is never observed. Actions that must wait
+       for idle (external editor) queue here. *)
+    let execute_action_ref :
+        (idle:bool -> Tui_app.action -> bool) ref =
+      ref (fun ~idle:_ _ -> true)
+    in
+    let idle_action_queue : Tui_app.action list ref = ref [] in
     let drive prompt =
       (* mid-turn terminal events step the drive state itself:
          typing, queueing, dialogs and tab clicks survive stream
@@ -2242,120 +2254,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
       in
       let on_pending_action action pending_state =
         state := pending_state;
-        (match action with
-         | Tui_app.Exit -> raise Exit_loop
-         | Tui_app.Activate_session session_id -> (
-             match hooks.on_activate_session !state session_id with
-             | Some session ->
-                 state := Tui_app.switch_session !state session
-             | None -> ())
-         | Tui_app.Command command ->
-             let starts prefix =
-               String.length command > String.length prefix
-               && String.sub command 0 (String.length prefix) = prefix
-             in
-             if command = "session.fork" || starts "session.fork:" then begin
-               let before =
-                 if command = "session.fork" then None
-                 else
-                   Some
-                     (String.sub command 13
-                        (String.length command - 13))
-               in
-               match hooks.on_fork !state before with
-               | Ok (forked, restored) ->
-                   state :=
-                     Tui_app.fork_settled !state forked
-                       ~restored_prompt:restored
-               | Error message ->
-                   state := Tui_app.fork_failed !state message
-             end
-             else if starts "session.revert:" then begin
-               let message_id =
-                 String.sub command 15 (String.length command - 15)
-               in
-               match hooks.on_revert !state message_id with
-               | Ok restored ->
-                   state :=
-                     Tui_app.revert_settled !state
-                       ~restored_prompt:restored
-               | Error message ->
-                   state :=
-                     Tui_app.show_toast !state
-                       (Tui_screens.toast_make
-                          ~variant:Tui_screens.Toast_error
-                          ~duration_ms:5000 message)
-             end
-             else ignore (hooks.on_command command)
-         | Tui_app.Shell_command command -> ignore (hooks.on_shell command)
-         | Tui_app.Terminal_input bytes -> (
-             match !pty_current with
-             | Some id -> ignore (Pty.write pty_registry id bytes)
-             | None -> ())
-         | Tui_app.Goal_command text -> execute_goal_command text
-         | Tui_app.Model_selected value -> hooks.on_model_selected value
-         | Tui_app.Agent_selected value -> hooks.on_agent_selected value
-         | Tui_app.Theme_selected value -> hooks.on_theme_selected value
-         | Tui_app.Variant_selected variant ->
-             let tui = (!state).live.app.tui in
-             if tui.Tui.provider <> "" && tui.Tui.model <> "" then
-               Model_preference.save_variant
-                 {
-                   Model_preference.provider_id = tui.Tui.provider;
-                   model_id = tui.Tui.model;
-                 }
-                 variant
-         | Tui_app.Setting_changed (id, value) ->
-             hooks.on_setting_changed id value
-         | Tui_app.Mcp_toggle name ->
-             hooks.on_mcp_toggle name;
-             state := Tui_app.mcp_settled !state name
-         | Tui_app.Rename_submit (session_id, title) ->
-             ignore (hooks.on_rename_submit session_id title)
-         | Tui_app.Session_delete session_id ->
-             ignore (hooks.on_session_delete session_id)
-         | Tui_app.Session_pin_toggle session_id ->
-             hooks.on_session_pin_toggle session_id
-         | Tui_app.Session_all_projects all_projects ->
-             hooks.on_session_all_projects all_projects
-         | Tui_app.Open_selected target -> (
-             match hooks.on_open_selected target with
-             | Some session ->
-                 state := Tui_app.switch_session !state session
-             | None -> ())
-         | Tui_app.Open_editor text -> (
-             let result =
-               Tui_input.open_editor ~cwd:directory ~suspend:suspend_term
-                 ~resume:resume_term text
-             in
-             match result with
-             | Ok content ->
-                 state :=
-                   {
-                     !state with
-                     input =
-                       Tui_input.apply_editor_result !state.input content;
-                   }
-             | Error _ -> ())
-         | Tui_app.Connect_selected value ->
-             state := hooks.on_connect_selected !state value
-         | Tui_app.Connect_prompt_warning ->
-             state := hooks.on_connect_prompt_warning !state
-         | ( Tui_app.Connect_method_selected _
-           | Tui_app.Connect_key_submit _
-           | Tui_app.Connect_account_activate _
-           | Tui_app.Connect_account_rename _
-           | Tui_app.Connect_account_delete _
-           | Tui_app.Connect_oauth_open _
-           | Tui_app.Connect_oauth_copy _
-           | Tui_app.Connect_oauth_complete _
-           | Tui_app.Connect_form_answer _ ) as connect_action ->
-             (* paint the Starting authorization panel before the
-                executor's synchronous device-code request, like
-                the original's async authorize *)
-             draw ~force:true ();
-             state := hooks.on_connect_action !state connect_action
-         | _ -> ());
+        ignore (!execute_action_ref ~idle:false action);
         !state
       in
       (* Permission footer: the transport blocks in [ask] while
@@ -2390,34 +2289,12 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
           | Tui_app.Permission_reply reply ->
               state := Tui_app.set_permission_owner !state None;
               (reply.Mini_service.decision, reply.Mini_service.message)
-          | Tui_app.Activate_session session_id -> (
-              (match hooks.on_activate_session !state session_id with
-               | Some session ->
-                   state := Tui_app.switch_session !state session
-               | None -> ());
-              wait ())
-          | Tui_app.Model_selected value ->
-              hooks.on_model_selected value;
-              wait ()
-          | Tui_app.Agent_selected value ->
-              hooks.on_agent_selected value;
-              wait ()
-          | Tui_app.Theme_selected value ->
-              hooks.on_theme_selected value;
-              wait ()
-          | Tui_app.Setting_changed (id, value) ->
-              hooks.on_setting_changed id value;
-              wait ()
-          | Tui_app.Goal_command text ->
-              execute_goal_command text;
-              wait ()
-          | Tui_app.Copy_selection text ->
-              ignore (Tui_effects.copy_to_clipboard text);
-              wait ()
           | Tui_app.Submit text ->
               state := Tui_app.queue_submitted !state text;
               wait ()
-          | _ -> wait ()
+          | action ->
+              ignore (!execute_action_ref ~idle:false action);
+              wait ()
         in
         wait ()
       in
@@ -2928,26 +2805,13 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
       let navigate event =
         let next, action = Tui_app.step_term_event !state event in
         state := next;
-        (* actions that only move the view / pick a setting are
-           safe while the asking tool blocks; submits and
-           commands wait for the form to settle *)
+        (* every dialog/panel action executes through the shared
+           executor while the asking tool blocks; submits park as
+           steer for their session's drive *)
         match action with
-        | Tui_app.Activate_session session_id -> (
-            match hooks.on_activate_session !state session_id with
-            | Some session ->
-                state := Tui_app.switch_session !state session
-            | None -> ())
-        | Tui_app.Model_selected value -> hooks.on_model_selected value
-        | Tui_app.Agent_selected value -> hooks.on_agent_selected value
-        | Tui_app.Theme_selected value -> hooks.on_theme_selected value
-        | Tui_app.Setting_changed (id, value) ->
-            hooks.on_setting_changed id value
-        | Tui_app.Goal_command text -> execute_goal_command text
-        | Tui_app.Copy_selection text ->
-            ignore (Tui_effects.copy_to_clipboard text)
         | Tui_app.Submit text ->
             state := Tui_app.queue_submitted !state text
-        | _ -> ()
+        | action -> ignore (!execute_action_ref ~idle:false action)
       in
       let mouse_outside_form x y =
         let layout =
@@ -3128,7 +2992,782 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
        let last_activity = ref (Unix.gettimeofday ()) in
        let resume_attempted : (string, unit) Hashtbl.t = Hashtbl.create 8 in
        let last_foreign_check = ref 0. in
+      (* Single action executor for every surface that can produce
+         a dialog/panel action: the idle loop, the busy drive's
+         pending queue (applied at settle, some immediately), the
+         permission ask wait and the form/question presenter
+         navigation. Each surface used to keep its own partial
+         match with a catch-all drop, so actions that worked idle
+         silently died busy or behind a blocker (goal r/x was the
+         reported case; export/workspace/secret/stash/connect/
+         composer-interrupt and friends were the same class).
+         Returns false only when the caller should stop looping
+         (on_command declined). [idle] gates the two actions that
+         must not run mid-turn/behind a blocker: goal resume
+         drives a turn only from idle (elsewhere the synthetic
+         steers the running turn), and the external editor
+         suspends the terminal, so non-idle it queues for the
+         idle loop instead of fighting the drive ticker. *)
+      let execute_action ~idle action =
+        match action with
+        | Tui_app.Exit -> raise Exit_loop
+        | Tui_app.Continue | Tui_app.Permission_reply _ -> true
+        | Tui_app.Interrupt ->
+            Tui_app.drive_interrupt
+              (Session.id (Tui_app.tui !state).Tui.session);
+            true
+        | Tui_app.Background ->
+            let current_id =
+              Session.id (Tui_app.tui !state).Tui.session
+            in
+            let backgrounded =
+              Background_jobs.background_all current_id
+            in
+            if backgrounded <> [] then
+              state :=
+                {
+                  !state with
+                  queued =
+                    !state.queued
+                    @ [
+                        {
+                          Tui_app.pending_session_id = current_id;
+                          pending_id =
+                            "msg_" ^ Message.Identifier.ascending ();
+                          pending_text =
+                            Background_jobs.background_synthetic_text
+                              backgrounded;
+                          pending_files = [];
+                          pending_mentions = [];
+                          pending_delivery = Tui_app.Steer;
+                          pending_admitted_at = Message.now_ms ();
+                        };
+                      ];
+                };
+            true
+        | Tui_app.Submit text ->
+            state := Tui_app.queue_submitted !state text;
+            true
+        | Tui_app.Goal_command "resume" when not idle ->
+            execute_goal_command "resume";
+            true
+        | Tui_app.Open_editor _ when not idle ->
+            idle_action_queue := !idle_action_queue @ [ action ];
+            true
+         | Shell_command command ->
+             ignore (hooks.on_shell command);
+             refresh ();
+             true
+         | Terminal_input bytes ->
+             (match !pty_current with
+              | Some id -> ignore (Pty.write pty_registry id bytes)
+              | None -> ());
+             true
+         | Command command ->
+             let starts prefix =
+               String.length command > String.length prefix
+               && String.sub command 0 (String.length prefix) = prefix
+             in
+             let arg prefix =
+               String.sub command (String.length prefix)
+                 (String.length command - String.length prefix)
+             in
+             if starts "model.favorite:" then begin
+              let value = arg "model.favorite:" in
+              (match String.index_opt value '/' with
+               | Some slash ->
+                   let provider_id = String.sub value 0 slash in
+                   let model_id =
+                     String.sub value (slash + 1)
+                       (String.length value - slash - 1)
+                   in
+                   let enabled =
+                     Model_preference.toggle_favorite
+                       { Model_preference.provider_id; model_id }
+                   in
+                   let models =
+                     List.map
+                       (fun (m : Tui_dialog.model_entry) ->
+                         if
+                           m.provider_id = provider_id
+                           && m.model_id = model_id
+                         then { m with favorite = enabled }
+                         else m)
+                       !state.models
+                   in
+                   state :=
+                     Tui_app.reopen_dialog
+                       { !state with models } Tui_app.Models
+               | None -> ());
+              draw ~force:true ();
+              true
+            end
+            else if command = "session.fork" || starts "session.fork:" then begin
+               draw ~force:true ();
+               let before =
+                 if command = "session.fork" then None
+                 else Some (arg "session.fork:")
+               in
+               (match hooks.on_fork !state before with
+                | Ok (forked, restored) ->
+                    state :=
+                      Tui_app.fork_settled !state forked
+                        ~restored_prompt:restored
+                | Error message ->
+                    state := Tui_app.fork_failed !state message);
+               draw ~force:true ();
+               true
+             end
+             else if starts "session.revert:" then begin
+               (match hooks.on_revert !state (arg "session.revert:") with
+                | Ok restored ->
+                    state :=
+                      Tui_app.revert_settled !state
+                        ~restored_prompt:restored
+                | Error message ->
+                    state :=
+                      Tui_app.show_toast !state
+                        (Tui_screens.toast_make
+                           ~variant:Tui_screens.Toast_error
+                           ~duration_ms:5000 message));
+               true
+             end
+             else if starts "message.copy:" then begin
+               if not (hooks.on_copy_message !state (arg "message.copy:"))
+               then
+                 state :=
+                   Tui_app.set_toast !state
+                     (Some "Failed to copy message");
+               true
+             end
+             else if
+               starts "plugins.toggle:" || starts "dialog.plugins.update:"
+               || command = "dialog.plugins.check"
+             then begin
+               (match hooks.on_plugin_action command with
+                | Ok entries ->
+                    (match entries with
+                     | Some entries ->
+                         state :=
+                           {
+                             !state with
+                             screens =
+                               {
+                                 !state.screens with
+                                 plugin_entries =
+                                   Tui_feature.sort_plugin_entries entries;
+                               };
+                           }
+                     | None -> ())
+                | Error message ->
+                    if starts "plugins.toggle:" then
+                      state :=
+                        Tui_app.plugin_toggle_revert !state
+                          (arg "plugins.toggle:");
+                    let message =
+                      if starts "plugins.toggle:" then
+                        "Failed to update plugin " ^ arg "plugins.toggle:"
+                      else message
+                    in
+                    state :=
+                      Tui_app.show_toast !state
+                        (Tui_screens.toast_make
+                           ~variant:Tui_screens.Toast_error message));
+               state := Tui_app.set_plugin_checking !state false;
+               state := Tui_app.set_plugin_updating !state [];
+               true
+             end
+             else if starts "diff.source:" || starts "diff.base:" then begin
+               let files, detail =
+                 if starts "diff.base:" then
+                   hooks.on_diff_base !state (arg "diff.base:")
+                 else hooks.on_diff_source !state (arg "diff.source:")
+               in
+               state :=
+                 {
+                   !state with
+                   screens =
+                     {
+                       !state.screens with
+                       diff_files = files;
+                       diff_source_detail = detail;
+                       diff_loading = false;
+                     };
+                 };
+               state := Tui_app.open_panel !state Tui_app.Diff;
+               true
+             end
+             else if command = "session.terminal" || starts "session.terminal:"
+             then begin
+               let existing =
+                 if starts "session.terminal:" then
+                   Pty.get pty_registry (arg "session.terminal:")
+                 else None
+               in
+               let info =
+                 match existing with
+                 | Some info -> Ok info
+                 | None ->
+                     Pty.create pty_registry
+                       {
+                         Pty.command = None;
+                         args = [];
+                         cwd = Some directory;
+                         title = None;
+                         env = [];
+                       }
+               in
+               (match info with
+                | Ok info ->
+                    pty_current := Some info.Pty.id;
+                    if not (Hashtbl.mem pty_attachments info.Pty.id) then
+                      (match
+                         Pty.attach pty_registry info.Pty.id ~cursor:(Some 0)
+                           ~on_data:(fun data ->
+                             Buffer.add_string pty_output data)
+                           ~on_end:(fun _ ->
+                             state :=
+                               Tui_app.set_terminal_failure !state
+                                 "Terminal disconnected")
+                       with
+                       | Ok attachment ->
+                           Hashtbl.replace pty_attachments info.Pty.id
+                             attachment;
+                           Buffer.add_string pty_output attachment.replay;
+                           attachment.activate ()
+                       | Error _ -> ());
+                    let width, height = Notty_unix.Term.size !term in
+                    state :=
+                      Tui_app.open_terminal_pane !state
+                        ~title:info.Pty.title ~cols:width
+                        ~rows:(max 1 (height - 1));
+                    state :=
+                      Tui_app.set_terminal_entries !state
+                        (Pty.list pty_registry
+                         |> List.map (fun (i : Pty.info) -> (i.id, i.title)));
+                    Pty.poll pty_registry;
+                    if Buffer.length pty_output > 0 then begin
+                      let output = Buffer.contents pty_output in
+                      Buffer.clear pty_output;
+                      state := Tui_app.feed_terminal !state output;
+                      let responses =
+                        Tui_app.drain_terminal_responses !state
+                      in
+                      if responses <> "" then
+                        ignore
+                          (Pty.write pty_registry info.Pty.id responses)
+                    end
+                | Error message ->
+                    state :=
+                      Tui_app.set_toast !state
+                        (Some ("Unable to load terminal: " ^ message)));
+               draw ~force:true ();
+               true
+             end
+             else if starts "plugin.command:" then begin
+               let rest = arg "plugin.command:" in
+               let id, input =
+                 match String.index_opt rest '\n' with
+                 | Some i ->
+                     ( String.sub rest 0 i,
+                       Some
+                         (String.sub rest (i + 1)
+                            (String.length rest - i - 1)) )
+                 | None -> (rest, None)
+               in
+               let on_dialog = plugin_dialog_answer in
+               let toasts = hooks.on_plugin_command on_dialog id input in
+               refresh ();
+               (match toasts with
+                | [] -> ()
+                | messages ->
+                    state :=
+                      Tui_app.set_toast !state
+                        (Some (List.hd (List.rev messages))));
+               draw ~force:true ();
+               true
+             end
+             else if command = "terminal.suspend" then begin
+               (* app.tsx terminal.suspend (ctrl+z, non-Windows):
+                  renderer.suspend, SIGTSTP the process group,
+                  resume on SIGCONT *)
+               suspend_term ();
+               (try Unix.kill 0 Sys.sigtstp with Unix.Unix_error _ -> ());
+               resume_term ();
+               draw ~force:true ();
+               true
+             end
+             else if command = "service.restart" then begin
+               state := Tui_app.close_dialog !state;
+               run_async_command ~info:"Restarting service\xe2\x80\xa6"
+                 ~success:"Service restarted" hooks.on_service_restart;
+               true
+             end
+             else if command = "location.reload" then begin
+               state := Tui_app.close_dialog !state;
+               run_async_command ~info:"Reloading configuration\xe2\x80\xa6"
+                 ~success:"Configuration reloaded"
+                 hooks.on_location_reload;
+               true
+             end
+             else begin
+               (* visible feedback for commands handled by the caller
+                  (compact/undo/redo/reload/restart/custom): toast
+                  the command title *)
+               let title =
+                 match
+                   List.find_opt
+                     (fun c -> c.Tui_slash.id = command)
+                     Tui_slash.registry
+                 with
+                 | Some c -> c.Tui_slash.title
+                 | None -> command
+               in
+               state := Tui_app.set_toast !state (Some title);
+               draw ~force:true ();
+               hooks.on_command command
+             end
+         | Activate_session session_id ->
+             (match hooks.on_activate_session !state session_id with
+              | Some session ->
+                  state := Tui_app.switch_session !state session
+              | None -> ());
+             true
+         | Palette_session_lookup session_id ->
+             draw ~force:true ();
+             ignore
+               (Thread.create
+                  (fun () ->
+                    palette_lookup_slot :=
+                      Some
+                        ( session_id,
+                          try hooks.on_session_lookup session_id
+                          with _ -> None ))
+                  ());
+             true
+         | Model_selected value ->
+             hooks.on_model_selected value;
+             true
+         | Agent_selected value ->
+             hooks.on_agent_selected value;
+             true
+         | Theme_selected value ->
+             hooks.on_theme_selected value;
+             true
+         | Connect_selected value ->
+             state := hooks.on_connect_selected !state value;
+             true
+         | Connect_prompt_warning ->
+             state := hooks.on_connect_prompt_warning !state;
+             true
+         | ( Connect_method_selected _ | Connect_key_submit _
+           | Connect_account_activate _ | Connect_account_rename _
+           | Connect_account_delete _ | Connect_oauth_open _
+           | Connect_oauth_copy _ | Connect_oauth_complete _
+           | Connect_form_answer _ ) as action ->
+             draw ~force:true ();
+             state := hooks.on_connect_action !state action;
+             let next, active = hooks.on_connect_poll !state in
+             state := next;
+             connect_polling := active;
+             true
+         | Composer_select (tab, index) ->
+             (* Only Subagents entries are sessions; Shell output /
+                Scripts select are handled in the tab components
+                (shell-tab.tsx DialogShellOutput) -- never activate
+                a job id as a session. *)
+             (match tab with
+              | Tui_sidebar.Subagents -> (
+                  match
+                    List.nth_opt
+                      (Option.value
+                         (List.assoc_opt tab (!state).composer.entry_ids)
+                         ~default:[])
+                      index
+                  with
+                  | Some session_id -> (
+                      match hooks.on_activate_session !state session_id with
+                      | Some session ->
+                          state := Tui_app.switch_session !state session
+                      | None -> ())
+                  | None -> ())
+              | _ -> ());
+             true
+         | Composer_interrupt (tab, index) ->
+             (match
+                List.nth_opt
+                  (Option.value
+                     (List.assoc_opt tab (!state).composer.entry_ids)
+                     ~default:[])
+                  index
+              with
+              | Some id -> (
+                  match tab with
+                  | Tui_sidebar.Subagents ->
+                      ignore (Session_execution.interrupt id)
+                  | Tui_sidebar.Shell ->
+                      ignore (Background_jobs.cancel_any id)
+                  | Tui_sidebar.Scripts ->
+                      ignore (Codemode_exec.cancel_job id)
+                  | Tui_sidebar.Terminals -> ())
+              | None -> ());
+             true
+         | Variant_selected variant ->
+             let tui = (!state).live.app.tui in
+             if tui.Tui.provider <> "" && tui.Tui.model <> "" then
+               Model_preference.save_variant
+                 {
+                   Model_preference.provider_id = tui.Tui.provider;
+                   model_id = tui.Tui.model;
+                 }
+                 variant;
+             true
+         | Mcp_selected _ | Skill_selected _
+         | Setting_open_picker _ -> true
+         | Setting_changed (id, value) ->
+             hooks.on_setting_changed id value;
+             true
+         | Mcp_toggle name ->
+             hooks.on_mcp_toggle name;
+             state := Tui_app.mcp_settled !state name;
+             true
+         | Mcp_sign_in integration ->
+             state := hooks.on_mcp_sign_in !state integration;
+             let next, active = hooks.on_connect_poll !state in
+             state := next;
+             connect_polling := active;
+             true
+         | Debug_copy text ->
+             if not (hooks.on_debug_copy text) then
+               state :=
+                 Tui_app.set_toast !state
+                   (Some "Failed to copy debug info");
+             true
+         | Rename_submit (session_id, title) ->
+             (match hooks.on_rename_submit session_id title with
+              | Ok () -> ()
+              | Error message ->
+                  state :=
+                    Tui_app.show_toast !state
+                      (Tui_screens.toast_make
+                         ~variant:Tui_screens.Toast_error ~duration_ms:5000
+                         (Tui_dialogs.rename_error message)));
+             true
+         | Session_delete session_id ->
+             (match hooks.on_session_delete session_id with
+              | Ok () -> ()
+              | Error message ->
+                  state :=
+                    Tui_app.show_toast !state
+                      (Tui_screens.toast_make
+                         ~variant:Tui_screens.Toast_error ~duration_ms:5000
+                         ("Failed to delete session: " ^ message)));
+             true
+         | Session_pin_toggle session_id ->
+             hooks.on_session_pin_toggle session_id;
+             true
+         | Session_all_projects all_projects ->
+             hooks.on_session_all_projects all_projects;
+             true
+         | Secret_submit (name, value) ->
+             (match hooks.on_secret_submit name value with
+              | Ok () ->
+                  state :=
+                    Tui_app.set_toast !state
+                      (Some (name ^ " is now set"))
+              | Error message ->
+                  state := Tui_app.set_toast !state (Some message));
+             true
+         | Secret_remove name ->
+             (match hooks.on_secret_remove name with
+              | Ok () ->
+                  state :=
+                    Tui_app.set_toast !state (Some (name ^ " removed"))
+              | Error message ->
+                  state := Tui_app.set_toast !state (Some message));
+             true
+         | Open_selected target ->
+             (match hooks.on_open_selected target with
+              | Some session ->
+                  state := Tui_app.switch_session !state session
+              | None -> ());
+             true
+         | Open_new_worktree (project_id, name) ->
+             (match hooks.on_open_new_worktree project_id name with
+              | Ok session ->
+                  state := Tui_app.switch_session !state session
+              | Error message ->
+                  state :=
+                    Tui_app.show_toast !state
+                      (Tui_screens.toast_make
+                         ~title:
+                           Tui_screens.open_creating_worktree_failed_title
+                         ~variant:Tui_screens.Toast_error message));
+             true
+         | Experiment_changed (id, next) ->
+             hooks.on_experiment_changed id next;
+             true
+         | Stash_selected stash_id ->
+             (match hooks.on_stash_selected stash_id with
+              | Some text ->
+                  state :=
+                    {
+                      !state with
+                      input =
+                        {
+                          (Tui_input.create ~width:!state.input.width ()) with
+                          text;
+                          cursor = String.length text;
+                        };
+                    }
+              | None -> ());
+             true
+         | Stash_delete stash_id ->
+             hooks.on_stash_delete stash_id;
+             true
+         | Update_action action ->
+             hooks.on_update_action action;
+             true
+         | Workspace_delete directory ->
+             hooks.on_workspace_delete directory;
+             (match hooks.on_refresh_data () with
+              | Some data -> state := refresh_data !state data
+              | None -> ());
+             state :=
+               {
+                 !state with
+                 Tui_app.workspace_removing = None;
+                 workspace_to_delete = None;
+               };
+             state := Tui_app.open_dialog !state Tui_app.Workspaces;
+             true
+         | Workspace_refresh ->
+             hooks.on_workspace_refresh ();
+             (match hooks.on_refresh_data () with
+              | Some data -> state := refresh_data !state data
+              | None -> ());
+             state := Tui_app.open_dialog !state Tui_app.Workspaces;
+             true
+         | Workspace_selected selection ->
+             (match hooks.on_workspace_move !state `Select selection with
+              | Ok session ->
+                  state :=
+                    Tui_app.switch_session
+                      { !state with Tui_app.workspace_recovery = false }
+                      session
+              | Error message ->
+                  let title =
+                    match selection with
+                    | Worktree.New _ -> "Creating workspace failed"
+                    | Worktree.Directory _ -> "Failed to move session"
+                  in
+                  state :=
+                    Tui_app.show_toast !state
+                      (Tui_screens.toast_make ~title
+                         ~variant:Tui_screens.Toast_error message));
+             true
+         | Workspace_move directory ->
+             (match
+                hooks.on_workspace_move !state `Move
+                  (Worktree.Directory
+                     { directory; subdirectory = false })
+              with
+              | Ok session ->
+                  state :=
+                    Tui_app.switch_session
+                      { !state with Tui_app.workspace_recovery = false }
+                      session
+              | Error message ->
+                  state :=
+                    Tui_app.show_toast !state
+                      (Tui_screens.toast_make
+                         ~title:"Failed to move session"
+                         ~variant:Tui_screens.Toast_error message));
+             true
+         | Onboarding_dismiss ->
+             Tui_sidebar.dismiss_onboarding ();
+             true
+         | Sidebar_mcp_open_changed open_ ->
+             Tui_sidebar.save_mcp_open open_;
+             true
+         | Sidebar_todo_open_changed open_ ->
+             Tui_sidebar.save_todo_open open_;
+             true
+         | Plugin_panel_close ->
+             hooks.on_plugin_panel_close ();
+             true
+         | Workspace_new | Error_back | Toast_action _ -> true
+         | Shell_copy (_, text) | Error_copy text ->
+             ignore (Tui_effects.copy_to_clipboard text);
+             true
+         | Open_url url | Go_connect_open url ->
+             ignore (Tui_effects.open_url url);
+             true
+         | Go_upsell_action "subscribe" ->
+             ignore (Tui_effects.open_url Tui_screens.go_url);
+             true
+         | Go_connect_copy text | Btw_copy text | Copy_selection text
+         | Export_result_copy text | Execute_copy (_, text) ->
+             ignore (Tui_effects.copy_to_clipboard text);
+             true
+         | Paste_clipboard ->
+             (* ctrl+v prompt.paste: bounded clipboard read, image
+                chip or text paste; never blocks past the timeout *)
+             (match Prompt_attach.read_clipboard () with
+              | Some content ->
+                  let next, _ = Tui_app.apply_clipboard !state content in
+                  state := next
+              | None -> ());
+             true
+         | Go_upsell_action "don't show again" ->
+             (try
+                let path =
+                  Filename.concat
+                    (try Sys.getenv "HOME" with Not_found -> ".")
+                    ".local/state/opencode/go-upsell.json"
+                in
+                ignore
+                  (Sys.command
+                     ("mkdir -p " ^ Filename.quote (Filename.dirname path)));
+                let oc = open_out path in
+                output_string oc
+                  (Json.to_string
+                     (Tui_screens.go_upsell_store_to_json
+                        {
+                          Tui_screens.last_seen_at =
+                            Some (Unix.gettimeofday () *. 1000.);
+                          dont_show = true;
+                        }));
+                close_out oc
+              with _ -> ());
+             true
+         | Export_confirm (options, action) ->
+             (* routes/session session.export: markdown is
+                formatSessionTranscript(thinking, tools), json is
+                the export payload (sanitize option); copy writes
+                the clipboard, export writes
+                session-<uuid>.<md|json> under temp/project and
+                shows DialogExportResult *)
+             let session = (Tui_app.tui !state).Tui.session in
+             (try
+                let content =
+                  match options.Tui_screens.export_format with
+                  | Tui_screens.Export_markdown ->
+                      Session_cmd.format_session_transcript
+                        ~thinking:options.export_thinking
+                        ~tools:options.export_tools session
+                        (Session.history session)
+                  | Tui_screens.Export_json ->
+                      Session_cmd.export
+                        {
+                          Session_cmd.session;
+                          project_id = session.Session.projectID;
+                          directory;
+                        }
+                        ~sanitize:options.export_sanitize ()
+                in
+                if action = "copy" then begin
+                  ignore (Tui_effects.copy_to_clipboard content);
+                  state :=
+                    Tui_app.show_toast !state
+                      (Tui_screens.toast_make
+                         ~variant:Tui_screens.Toast_success
+                         "Copied to clipboard")
+                end
+                else begin
+                  let dir =
+                    match options.export_location with
+                    | Tui_screens.Export_temp -> Filename.get_temp_dir_name ()
+                    | Tui_screens.Export_project -> directory
+                  in
+                  let ext =
+                    match options.export_format with
+                    | Tui_screens.Export_markdown -> "md"
+                    | Tui_screens.Export_json -> "json"
+                  in
+                  let path =
+                    Filename.concat dir
+                      (Printf.sprintf "session-%s.%s"
+                         (Service.random_uuid ()) ext)
+                  in
+                  let oc = open_out_bin path in
+                  output_string oc content;
+                  close_out oc;
+                  state := Tui_app.open_export_result !state path
+                end
+              with _ ->
+                state :=
+                  Tui_app.show_toast !state
+                    (Tui_screens.toast_make
+                       ~variant:Tui_screens.Toast_error
+                       "Failed to export session"));
+             true
+         | Goal_command "resume" -> (
+             (* Idle resume must drive a turn: executing the hook
+                alone admitted the resume synthetic and flipped
+                the goal Active, but nothing woke a drive, so the
+                dialog showed Active and the session never
+                continued. Route through the typed /goal path,
+                whose transport executes the command and drives
+                the kickoff synthetic. *)
+             let next, action =
+               Tui_app.submit_prompt !state "/goal resume"
+             in
+             state := next;
+             (match action with
+              | Tui_app.Submit prompt ->
+                  draw ~force:true ();
+                  drive prompt;
+                  refresh ()
+              | _ -> execute_goal_command "resume");
+             draw ~force:true ();
+             true)
+         | Goal_command text -> (
+             execute_goal_command text;
+             draw ~force:true ();
+             true)
+         | Go_upsell_action _ | Go_connect_cancel
+         | Alert_confirm | Export_result_close
+         | Workspace_changes_choice _ | Workspace_changes_cancel ->
+             true
+         | Error_investigate prompt ->
+             state :=
+               {
+                 !state with
+                 input =
+                   {
+                     (Tui_input.create ~width:!state.input.width ()) with
+                     text = prompt;
+                     cursor = String.length prompt;
+                   };
+               };
+             true
+         | Open_editor text ->
+             let result =
+               Tui_input.open_editor ~cwd:directory ~suspend:suspend_term
+                 ~resume:resume_term text
+             in
+             (match result with
+              | Ok content ->
+                  state :=
+                    {
+                      !state with
+                      input =
+                        Tui_input.apply_editor_result !state.input content;
+                    }
+              | Error _ -> ());
+             true
+      in
+      execute_action_ref := execute_action;
        let rec loop () =
+         (match !idle_action_queue with
+          | [] -> ()
+          | queued ->
+              idle_action_queue := [];
+              List.iter
+                (fun action ->
+                  ignore (execute_action ~idle:true action))
+                queued);
          (* Multi-terminal / status restoration: viewing a
             session another terminal drives refreshes its
             persisted history about once a second (busy tab,
@@ -3367,7 +4006,6 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
           | _ -> ());
          match action with
          | Tui_app.Exit -> ()
-         | Continue | Interrupt | Background | Permission_reply _ -> loop ()
          | Submit prompt ->
              (* user message enters the transcript waterfall before
                 the (blocking) transport drive starts *)
@@ -3454,709 +4092,8 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
               | _ -> ());
              draw ~force:true ();
              loop ()
-         | Shell_command command ->
-             ignore (hooks.on_shell command);
-             refresh ();
-             loop ()
-         | Terminal_input bytes ->
-             (match !pty_current with
-              | Some id -> ignore (Pty.write pty_registry id bytes)
-              | None -> ());
-             loop ()
-         | Command command ->
-             let starts prefix =
-               String.length command > String.length prefix
-               && String.sub command 0 (String.length prefix) = prefix
-             in
-             let arg prefix =
-               String.sub command (String.length prefix)
-                 (String.length command - String.length prefix)
-             in
-             if starts "model.favorite:" then begin
-              let value = arg "model.favorite:" in
-              (match String.index_opt value '/' with
-               | Some slash ->
-                   let provider_id = String.sub value 0 slash in
-                   let model_id =
-                     String.sub value (slash + 1)
-                       (String.length value - slash - 1)
-                   in
-                   let enabled =
-                     Model_preference.toggle_favorite
-                       { Model_preference.provider_id; model_id }
-                   in
-                   let models =
-                     List.map
-                       (fun (m : Tui_dialog.model_entry) ->
-                         if
-                           m.provider_id = provider_id
-                           && m.model_id = model_id
-                         then { m with favorite = enabled }
-                         else m)
-                       !state.models
-                   in
-                   state :=
-                     Tui_app.reopen_dialog
-                       { !state with models } Tui_app.Models
-               | None -> ());
-              draw ~force:true ();
-              loop ()
-            end
-            else if command = "session.fork" || starts "session.fork:" then begin
-               draw ~force:true ();
-               let before =
-                 if command = "session.fork" then None
-                 else Some (arg "session.fork:")
-               in
-               (match hooks.on_fork !state before with
-                | Ok (forked, restored) ->
-                    state :=
-                      Tui_app.fork_settled !state forked
-                        ~restored_prompt:restored
-                | Error message ->
-                    state := Tui_app.fork_failed !state message);
-               draw ~force:true ();
-               loop ()
-             end
-             else if starts "session.revert:" then begin
-               (match hooks.on_revert !state (arg "session.revert:") with
-                | Ok restored ->
-                    state :=
-                      Tui_app.revert_settled !state
-                        ~restored_prompt:restored
-                | Error message ->
-                    state :=
-                      Tui_app.show_toast !state
-                        (Tui_screens.toast_make
-                           ~variant:Tui_screens.Toast_error
-                           ~duration_ms:5000 message));
-               loop ()
-             end
-             else if starts "message.copy:" then begin
-               if not (hooks.on_copy_message !state (arg "message.copy:"))
-               then
-                 state :=
-                   Tui_app.set_toast !state
-                     (Some "Failed to copy message");
-               loop ()
-             end
-             else if
-               starts "plugins.toggle:" || starts "dialog.plugins.update:"
-               || command = "dialog.plugins.check"
-             then begin
-               (match hooks.on_plugin_action command with
-                | Ok entries ->
-                    (match entries with
-                     | Some entries ->
-                         state :=
-                           {
-                             !state with
-                             screens =
-                               {
-                                 !state.screens with
-                                 plugin_entries =
-                                   Tui_feature.sort_plugin_entries entries;
-                               };
-                           }
-                     | None -> ())
-                | Error message ->
-                    if starts "plugins.toggle:" then
-                      state :=
-                        Tui_app.plugin_toggle_revert !state
-                          (arg "plugins.toggle:");
-                    let message =
-                      if starts "plugins.toggle:" then
-                        "Failed to update plugin " ^ arg "plugins.toggle:"
-                      else message
-                    in
-                    state :=
-                      Tui_app.show_toast !state
-                        (Tui_screens.toast_make
-                           ~variant:Tui_screens.Toast_error message));
-               state := Tui_app.set_plugin_checking !state false;
-               state := Tui_app.set_plugin_updating !state [];
-               loop ()
-             end
-             else if starts "diff.source:" || starts "diff.base:" then begin
-               let files, detail =
-                 if starts "diff.base:" then
-                   hooks.on_diff_base !state (arg "diff.base:")
-                 else hooks.on_diff_source !state (arg "diff.source:")
-               in
-               state :=
-                 {
-                   !state with
-                   screens =
-                     {
-                       !state.screens with
-                       diff_files = files;
-                       diff_source_detail = detail;
-                       diff_loading = false;
-                     };
-                 };
-               state := Tui_app.open_panel !state Tui_app.Diff;
-               loop ()
-             end
-             else if command = "session.terminal" || starts "session.terminal:"
-             then begin
-               let existing =
-                 if starts "session.terminal:" then
-                   Pty.get pty_registry (arg "session.terminal:")
-                 else None
-               in
-               let info =
-                 match existing with
-                 | Some info -> Ok info
-                 | None ->
-                     Pty.create pty_registry
-                       {
-                         Pty.command = None;
-                         args = [];
-                         cwd = Some directory;
-                         title = None;
-                         env = [];
-                       }
-               in
-               (match info with
-                | Ok info ->
-                    pty_current := Some info.Pty.id;
-                    if not (Hashtbl.mem pty_attachments info.Pty.id) then
-                      (match
-                         Pty.attach pty_registry info.Pty.id ~cursor:(Some 0)
-                           ~on_data:(fun data ->
-                             Buffer.add_string pty_output data)
-                           ~on_end:(fun _ ->
-                             state :=
-                               Tui_app.set_terminal_failure !state
-                                 "Terminal disconnected")
-                       with
-                       | Ok attachment ->
-                           Hashtbl.replace pty_attachments info.Pty.id
-                             attachment;
-                           Buffer.add_string pty_output attachment.replay;
-                           attachment.activate ()
-                       | Error _ -> ());
-                    let width, height = Notty_unix.Term.size !term in
-                    state :=
-                      Tui_app.open_terminal_pane !state
-                        ~title:info.Pty.title ~cols:width
-                        ~rows:(max 1 (height - 1));
-                    state :=
-                      Tui_app.set_terminal_entries !state
-                        (Pty.list pty_registry
-                         |> List.map (fun (i : Pty.info) -> (i.id, i.title)));
-                    Pty.poll pty_registry;
-                    if Buffer.length pty_output > 0 then begin
-                      let output = Buffer.contents pty_output in
-                      Buffer.clear pty_output;
-                      state := Tui_app.feed_terminal !state output;
-                      let responses =
-                        Tui_app.drain_terminal_responses !state
-                      in
-                      if responses <> "" then
-                        ignore
-                          (Pty.write pty_registry info.Pty.id responses)
-                    end
-                | Error message ->
-                    state :=
-                      Tui_app.set_toast !state
-                        (Some ("Unable to load terminal: " ^ message)));
-               draw ~force:true ();
-               loop ()
-             end
-             else if starts "plugin.command:" then begin
-               let rest = arg "plugin.command:" in
-               let id, input =
-                 match String.index_opt rest '\n' with
-                 | Some i ->
-                     ( String.sub rest 0 i,
-                       Some
-                         (String.sub rest (i + 1)
-                            (String.length rest - i - 1)) )
-                 | None -> (rest, None)
-               in
-               let on_dialog = plugin_dialog_answer in
-               let toasts = hooks.on_plugin_command on_dialog id input in
-               refresh ();
-               (match toasts with
-                | [] -> ()
-                | messages ->
-                    state :=
-                      Tui_app.set_toast !state
-                        (Some (List.hd (List.rev messages))));
-               draw ~force:true ();
-               loop ()
-             end
-             else if command = "terminal.suspend" then begin
-               (* app.tsx terminal.suspend (ctrl+z, non-Windows):
-                  renderer.suspend, SIGTSTP the process group,
-                  resume on SIGCONT *)
-               suspend_term ();
-               (try Unix.kill 0 Sys.sigtstp with Unix.Unix_error _ -> ());
-               resume_term ();
-               draw ~force:true ();
-               loop ()
-             end
-             else if command = "service.restart" then begin
-               state := Tui_app.close_dialog !state;
-               run_async_command ~info:"Restarting service\xe2\x80\xa6"
-                 ~success:"Service restarted" hooks.on_service_restart;
-               loop ()
-             end
-             else if command = "location.reload" then begin
-               state := Tui_app.close_dialog !state;
-               run_async_command ~info:"Reloading configuration\xe2\x80\xa6"
-                 ~success:"Configuration reloaded"
-                 hooks.on_location_reload;
-               loop ()
-             end
-             else begin
-               (* visible feedback for commands handled by the caller
-                  (compact/undo/redo/reload/restart/custom): toast
-                  the command title *)
-               let title =
-                 match
-                   List.find_opt
-                     (fun c -> c.Tui_slash.id = command)
-                     Tui_slash.registry
-                 with
-                 | Some c -> c.Tui_slash.title
-                 | None -> command
-               in
-               state := Tui_app.set_toast !state (Some title);
-               draw ~force:true ();
-               if hooks.on_command command then loop ()
-             end
-         | Activate_session session_id ->
-             (match hooks.on_activate_session !state session_id with
-              | Some session ->
-                  state := Tui_app.switch_session !state session
-              | None -> ());
-             loop ()
-         | Palette_session_lookup session_id ->
-             draw ~force:true ();
-             ignore
-               (Thread.create
-                  (fun () ->
-                    palette_lookup_slot :=
-                      Some
-                        ( session_id,
-                          try hooks.on_session_lookup session_id
-                          with _ -> None ))
-                  ());
-             loop ()
-         | Model_selected value ->
-             hooks.on_model_selected value;
-             loop ()
-         | Agent_selected value ->
-             hooks.on_agent_selected value;
-             loop ()
-         | Theme_selected value ->
-             hooks.on_theme_selected value;
-             loop ()
-         | Connect_selected value ->
-             state := hooks.on_connect_selected !state value;
-             loop ()
-         | Connect_prompt_warning ->
-             state := hooks.on_connect_prompt_warning !state;
-             loop ()
-         | ( Connect_method_selected _ | Connect_key_submit _
-           | Connect_account_activate _ | Connect_account_rename _
-           | Connect_account_delete _ | Connect_oauth_open _
-           | Connect_oauth_copy _ | Connect_oauth_complete _
-           | Connect_form_answer _ ) as action ->
-             draw ~force:true ();
-             state := hooks.on_connect_action !state action;
-             let next, active = hooks.on_connect_poll !state in
-             state := next;
-             connect_polling := active;
-             loop ()
-         | Composer_select (tab, index) ->
-             (* Only Subagents entries are sessions; Shell output /
-                Scripts select are handled in the tab components
-                (shell-tab.tsx DialogShellOutput) -- never activate
-                a job id as a session. *)
-             (match tab with
-              | Tui_sidebar.Subagents -> (
-                  match
-                    List.nth_opt
-                      (Option.value
-                         (List.assoc_opt tab (!state).composer.entry_ids)
-                         ~default:[])
-                      index
-                  with
-                  | Some session_id -> (
-                      match hooks.on_activate_session !state session_id with
-                      | Some session ->
-                          state := Tui_app.switch_session !state session
-                      | None -> ())
-                  | None -> ())
-              | _ -> ());
-             loop ()
-         | Composer_interrupt (tab, index) ->
-             (match
-                List.nth_opt
-                  (Option.value
-                     (List.assoc_opt tab (!state).composer.entry_ids)
-                     ~default:[])
-                  index
-              with
-              | Some id -> (
-                  match tab with
-                  | Tui_sidebar.Subagents ->
-                      ignore (Session_execution.interrupt id)
-                  | Tui_sidebar.Shell ->
-                      ignore (Background_jobs.cancel_any id)
-                  | Tui_sidebar.Scripts ->
-                      ignore (Codemode_exec.cancel_job id)
-                  | Tui_sidebar.Terminals -> ())
-              | None -> ());
-             loop ()
-         | Variant_selected variant ->
-             let tui = (!state).live.app.tui in
-             if tui.Tui.provider <> "" && tui.Tui.model <> "" then
-               Model_preference.save_variant
-                 {
-                   Model_preference.provider_id = tui.Tui.provider;
-                   model_id = tui.Tui.model;
-                 }
-                 variant;
-             loop ()
-         | Mcp_selected _ | Skill_selected _
-         | Setting_open_picker _ -> loop ()
-         | Setting_changed (id, value) ->
-             hooks.on_setting_changed id value;
-             loop ()
-         | Mcp_toggle name ->
-             hooks.on_mcp_toggle name;
-             state := Tui_app.mcp_settled !state name;
-             loop ()
-         | Mcp_sign_in integration ->
-             state := hooks.on_mcp_sign_in !state integration;
-             let next, active = hooks.on_connect_poll !state in
-             state := next;
-             connect_polling := active;
-             loop ()
-         | Debug_copy text ->
-             if not (hooks.on_debug_copy text) then
-               state :=
-                 Tui_app.set_toast !state
-                   (Some "Failed to copy debug info");
-             loop ()
-         | Rename_submit (session_id, title) ->
-             (match hooks.on_rename_submit session_id title with
-              | Ok () -> ()
-              | Error message ->
-                  state :=
-                    Tui_app.show_toast !state
-                      (Tui_screens.toast_make
-                         ~variant:Tui_screens.Toast_error ~duration_ms:5000
-                         (Tui_dialogs.rename_error message)));
-             loop ()
-         | Session_delete session_id ->
-             (match hooks.on_session_delete session_id with
-              | Ok () -> ()
-              | Error message ->
-                  state :=
-                    Tui_app.show_toast !state
-                      (Tui_screens.toast_make
-                         ~variant:Tui_screens.Toast_error ~duration_ms:5000
-                         ("Failed to delete session: " ^ message)));
-             loop ()
-         | Session_pin_toggle session_id ->
-             hooks.on_session_pin_toggle session_id;
-             loop ()
-         | Session_all_projects all_projects ->
-             hooks.on_session_all_projects all_projects;
-             loop ()
-         | Secret_submit (name, value) ->
-             (match hooks.on_secret_submit name value with
-              | Ok () ->
-                  state :=
-                    Tui_app.set_toast !state
-                      (Some (name ^ " is now set"))
-              | Error message ->
-                  state := Tui_app.set_toast !state (Some message));
-             loop ()
-         | Secret_remove name ->
-             (match hooks.on_secret_remove name with
-              | Ok () ->
-                  state :=
-                    Tui_app.set_toast !state (Some (name ^ " removed"))
-              | Error message ->
-                  state := Tui_app.set_toast !state (Some message));
-             loop ()
-         | Open_selected target ->
-             (match hooks.on_open_selected target with
-              | Some session ->
-                  state := Tui_app.switch_session !state session
-              | None -> ());
-             loop ()
-         | Open_new_worktree (project_id, name) ->
-             (match hooks.on_open_new_worktree project_id name with
-              | Ok session ->
-                  state := Tui_app.switch_session !state session
-              | Error message ->
-                  state :=
-                    Tui_app.show_toast !state
-                      (Tui_screens.toast_make
-                         ~title:
-                           Tui_screens.open_creating_worktree_failed_title
-                         ~variant:Tui_screens.Toast_error message));
-             loop ()
-         | Experiment_changed (id, next) ->
-             hooks.on_experiment_changed id next;
-             loop ()
-         | Stash_selected stash_id ->
-             (match hooks.on_stash_selected stash_id with
-              | Some text ->
-                  state :=
-                    {
-                      !state with
-                      input =
-                        {
-                          (Tui_input.create ~width:!state.input.width ()) with
-                          text;
-                          cursor = String.length text;
-                        };
-                    }
-              | None -> ());
-             loop ()
-         | Stash_delete stash_id ->
-             hooks.on_stash_delete stash_id;
-             loop ()
-         | Update_action action ->
-             hooks.on_update_action action;
-             loop ()
-         | Workspace_delete directory ->
-             hooks.on_workspace_delete directory;
-             (match hooks.on_refresh_data () with
-              | Some data -> state := refresh_data !state data
-              | None -> ());
-             state :=
-               {
-                 !state with
-                 Tui_app.workspace_removing = None;
-                 workspace_to_delete = None;
-               };
-             state := Tui_app.open_dialog !state Tui_app.Workspaces;
-             loop ()
-         | Workspace_refresh ->
-             hooks.on_workspace_refresh ();
-             (match hooks.on_refresh_data () with
-              | Some data -> state := refresh_data !state data
-              | None -> ());
-             state := Tui_app.open_dialog !state Tui_app.Workspaces;
-             loop ()
-         | Workspace_selected selection ->
-             (match hooks.on_workspace_move !state `Select selection with
-              | Ok session ->
-                  state :=
-                    Tui_app.switch_session
-                      { !state with Tui_app.workspace_recovery = false }
-                      session
-              | Error message ->
-                  let title =
-                    match selection with
-                    | Worktree.New _ -> "Creating workspace failed"
-                    | Worktree.Directory _ -> "Failed to move session"
-                  in
-                  state :=
-                    Tui_app.show_toast !state
-                      (Tui_screens.toast_make ~title
-                         ~variant:Tui_screens.Toast_error message));
-             loop ()
-         | Workspace_move directory ->
-             (match
-                hooks.on_workspace_move !state `Move
-                  (Worktree.Directory
-                     { directory; subdirectory = false })
-              with
-              | Ok session ->
-                  state :=
-                    Tui_app.switch_session
-                      { !state with Tui_app.workspace_recovery = false }
-                      session
-              | Error message ->
-                  state :=
-                    Tui_app.show_toast !state
-                      (Tui_screens.toast_make
-                         ~title:"Failed to move session"
-                         ~variant:Tui_screens.Toast_error message));
-             loop ()
-         | Onboarding_dismiss ->
-             Tui_sidebar.dismiss_onboarding ();
-             loop ()
-         | Sidebar_mcp_open_changed open_ ->
-             Tui_sidebar.save_mcp_open open_;
-             loop ()
-         | Sidebar_todo_open_changed open_ ->
-             Tui_sidebar.save_todo_open open_;
-             loop ()
-         | Plugin_panel_close ->
-             hooks.on_plugin_panel_close ();
-             loop ()
-         | Workspace_new | Error_back | Toast_action _ -> loop ()
-         | Shell_copy (_, text) | Error_copy text ->
-             ignore (Tui_effects.copy_to_clipboard text);
-             loop ()
-         | Open_url url | Go_connect_open url ->
-             ignore (Tui_effects.open_url url);
-             loop ()
-         | Go_upsell_action "subscribe" ->
-             ignore (Tui_effects.open_url Tui_screens.go_url);
-             loop ()
-         | Go_connect_copy text | Btw_copy text | Copy_selection text
-         | Export_result_copy text | Execute_copy (_, text) ->
-             ignore (Tui_effects.copy_to_clipboard text);
-             loop ()
-         | Paste_clipboard ->
-             (* ctrl+v prompt.paste: bounded clipboard read, image
-                chip or text paste; never blocks past the timeout *)
-             (match Prompt_attach.read_clipboard () with
-              | Some content ->
-                  let next, _ = Tui_app.apply_clipboard !state content in
-                  state := next
-              | None -> ());
-             loop ()
-         | Go_upsell_action "don't show again" ->
-             (try
-                let path =
-                  Filename.concat
-                    (try Sys.getenv "HOME" with Not_found -> ".")
-                    ".local/state/opencode/go-upsell.json"
-                in
-                ignore
-                  (Sys.command
-                     ("mkdir -p " ^ Filename.quote (Filename.dirname path)));
-                let oc = open_out path in
-                output_string oc
-                  (Json.to_string
-                     (Tui_screens.go_upsell_store_to_json
-                        {
-                          Tui_screens.last_seen_at =
-                            Some (Unix.gettimeofday () *. 1000.);
-                          dont_show = true;
-                        }));
-                close_out oc
-              with _ -> ());
-             loop ()
-         | Export_confirm (options, action) ->
-             (* routes/session session.export: markdown is
-                formatSessionTranscript(thinking, tools), json is
-                the export payload (sanitize option); copy writes
-                the clipboard, export writes
-                session-<uuid>.<md|json> under temp/project and
-                shows DialogExportResult *)
-             let session = (Tui_app.tui !state).Tui.session in
-             (try
-                let content =
-                  match options.Tui_screens.export_format with
-                  | Tui_screens.Export_markdown ->
-                      Session_cmd.format_session_transcript
-                        ~thinking:options.export_thinking
-                        ~tools:options.export_tools session
-                        (Session.history session)
-                  | Tui_screens.Export_json ->
-                      Session_cmd.export
-                        {
-                          Session_cmd.session;
-                          project_id = session.Session.projectID;
-                          directory;
-                        }
-                        ~sanitize:options.export_sanitize ()
-                in
-                if action = "copy" then begin
-                  ignore (Tui_effects.copy_to_clipboard content);
-                  state :=
-                    Tui_app.show_toast !state
-                      (Tui_screens.toast_make
-                         ~variant:Tui_screens.Toast_success
-                         "Copied to clipboard")
-                end
-                else begin
-                  let dir =
-                    match options.export_location with
-                    | Tui_screens.Export_temp -> Filename.get_temp_dir_name ()
-                    | Tui_screens.Export_project -> directory
-                  in
-                  let ext =
-                    match options.export_format with
-                    | Tui_screens.Export_markdown -> "md"
-                    | Tui_screens.Export_json -> "json"
-                  in
-                  let path =
-                    Filename.concat dir
-                      (Printf.sprintf "session-%s.%s"
-                         (Service.random_uuid ()) ext)
-                  in
-                  let oc = open_out_bin path in
-                  output_string oc content;
-                  close_out oc;
-                  state := Tui_app.open_export_result !state path
-                end
-              with _ ->
-                state :=
-                  Tui_app.show_toast !state
-                    (Tui_screens.toast_make
-                       ~variant:Tui_screens.Toast_error
-                       "Failed to export session"));
-             loop ()
-         | Goal_command "resume" -> (
-             (* Idle resume must drive a turn: executing the hook
-                alone admitted the resume synthetic and flipped
-                the goal Active, but nothing woke a drive, so the
-                dialog showed Active and the session never
-                continued. Route through the typed /goal path,
-                whose transport executes the command and drives
-                the kickoff synthetic. *)
-             let next, action =
-               Tui_app.submit_prompt !state "/goal resume"
-             in
-             state := next;
-             (match action with
-              | Tui_app.Submit prompt ->
-                  draw ~force:true ();
-                  drive prompt;
-                  refresh ()
-              | _ -> execute_goal_command "resume");
-             draw ~force:true ();
-             loop ())
-         | Goal_command text -> (
-             execute_goal_command text;
-             draw ~force:true ();
-             loop ())
-         | Go_upsell_action _ | Go_connect_cancel
-         | Alert_confirm | Export_result_close
-         | Workspace_changes_choice _ | Workspace_changes_cancel ->
-             loop ()
-         | Error_investigate prompt ->
-             state :=
-               {
-                 !state with
-                 input =
-                   {
-                     (Tui_input.create ~width:!state.input.width ()) with
-                     text = prompt;
-                     cursor = String.length prompt;
-                   };
-               };
-             loop ()
-         | Open_editor text ->
-             let result =
-               Tui_input.open_editor ~cwd:directory ~suspend:suspend_term
-                 ~resume:resume_term text
-             in
-             (match result with
-              | Ok content ->
-                  state :=
-                    {
-                      !state with
-                      input =
-                        Tui_input.apply_editor_result !state.input content;
-                    }
-              | Error _ -> ());
-             loop ()
+         | action ->
+             if execute_action ~idle:true action then loop ()
        in
        loop ()
      with

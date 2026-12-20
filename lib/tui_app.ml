@@ -6926,7 +6926,23 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                          spawn_concurrent text
                      | Submit text -> state := queue_submitted !state text
                      | Activate_session _ | Shell_command _
-                     | Goal_command _ -> (
+                     | Goal_command _ | Composer_interrupt _
+                     | Composer_select _ | Terminal_input _
+                     | Palette_session_lookup _ | Model_selected _
+                     | Agent_selected _ | Theme_selected _
+                     | Variant_selected _ | Setting_changed _
+                     | Copy_selection _ | Shell_copy _ | Error_copy _
+                     | Execute_copy _ | Btw_copy _ | Go_connect_copy _
+                     | Export_result_copy _ | Debug_copy _
+                     | Open_url _ | Go_connect_open _
+                     | Go_upsell_action _ | Toast_action _
+                     | Error_investigate _ | Paste_clipboard
+                     | Mcp_selected _ | Skill_selected _
+                     | Setting_open_picker _ | Alert_confirm
+                     | Export_result_close | Error_back | Workspace_new
+                     | Onboarding_dismiss | Sidebar_mcp_open_changed _
+                     | Sidebar_todo_open_changed _
+                     | Plugin_panel_close -> (
                          (* busy !shell runs at once like the
                             original's async session.shell send;
                             deferring to settle put it after the
@@ -6936,7 +6952,21 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                             original, so it lands mid-turn (resume
                             synthetic steers); deferring dropped it
                             in on_pending_action and r/x looked dead
-                            while compaction/a turn was running *)
+                            while compaction/a turn was running.
+                            Same class, dialogscan: composer
+                            interrupt/select, terminal pane input,
+                            palette lookup, model/agent/theme/
+                            variant/setting picks and copy/open-url
+                            feedback are time-sensitive or pure
+                            view/setting actions -- deferring them
+                            to settle made the click/key look dead
+                            (interrupt after the turn ends is no
+                            interrupt at all). Heavier surface
+                            actions (connect, workspace, export,
+                            session delete, commands...) still defer
+                            to settle, where the shared executor in
+                            tui_wiring now runs every one of them
+                            instead of dropping the unlisted. *)
                          match on_pending_action with
                          | Some apply -> state := apply action !state
                          | None -> ())

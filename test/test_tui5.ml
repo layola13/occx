@@ -195,6 +195,93 @@ let () =
   assert (!applied = [ "clear" ]);
   assert !applied_before_finish;
 
+  (* --- dialogscan: every dialog action reaches the executor
+     busy -- time-sensitive/view actions apply mid-turn, heavier
+     surface actions apply at settle, none are dropped --- *)
+  let drive_actions actions =
+    let state, _ = Tui_app.submit_prompt (make_state ()) "hi" in
+    let remaining = ref actions in
+    let applied = ref [] in
+    let poll_event state =
+      match !remaining with
+      | [] -> (state, Tui_app.Continue)
+      | action :: rest ->
+          remaining := rest;
+          (state, action)
+    in
+    let on_pending_action action state =
+      applied := action :: !applied;
+      state
+    in
+    let applied_at_finish = ref [] in
+    let transport _request emit _ask =
+      (* give the poller a chance to step every queued action *)
+      let deadline = Unix.gettimeofday () +. 2. in
+      while !remaining <> [] && Unix.gettimeofday () < deadline do
+        Thread.delay 0.01
+      done;
+      Thread.delay 0.05;
+      applied_at_finish := List.rev !applied;
+      emit
+        (Turn.Finish
+           {
+             finish =
+               { Turn.reason = Turn.Stop; detail = None; raw = None };
+             usage = None;
+             native = None;
+           });
+      Ok ()
+    in
+    let _state, result =
+      Tui_app.drive ~transport ~poll_event ~on_pending_action state
+        "hi"
+    in
+    assert (result = Ok ());
+    (!applied_at_finish, List.rev !applied)
+  in
+  let immediate =
+    [
+      Tui_app.Composer_interrupt (Tui_sidebar.Shell, 0);
+      Tui_app.Composer_select (Tui_sidebar.Subagents, 0);
+      Tui_app.Terminal_input "ls\n";
+      Tui_app.Palette_session_lookup "ses_x";
+      Tui_app.Model_selected "test/other";
+      Tui_app.Agent_selected "plan";
+      Tui_app.Theme_selected "opencode";
+      Tui_app.Copy_selection "text";
+      Tui_app.Open_url "https://example.invalid";
+    ]
+  in
+  let at_finish, after = drive_actions immediate in
+  assert (at_finish = immediate);
+  assert (after = immediate);
+  let deferred =
+    [
+      Tui_app.Export_confirm
+        ( {
+            Tui_screens.export_format = Tui_screens.Export_markdown;
+            export_location = Tui_screens.Export_project;
+            export_thinking = true;
+            export_tools = true;
+            export_sanitize = false;
+            export_active = "markdown";
+          },
+          "copy" );
+      Tui_app.Workspace_delete "/tmp/ws";
+      Tui_app.Secret_submit ("KEY", "value");
+      Tui_app.Session_delete "ses_x";
+      Tui_app.Rename_submit ("ses_x", "title");
+      Tui_app.Connect_selected "provider";
+      Tui_app.Command "diff.source:turn";
+      Tui_app.Mcp_toggle "server";
+      Tui_app.Stash_selected "stash_x";
+      Tui_app.Open_new_worktree ("proj", None);
+    ]
+  in
+  let at_finish, after = drive_actions deferred in
+  assert (at_finish = []);
+  assert (after = deferred);
+
   (* --- execute: copy code/output, empty is inert, scroll --- *)
   let view =
     {
