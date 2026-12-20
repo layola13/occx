@@ -1,8 +1,8 @@
-(* ocmini command recognition: rule-based (no LLM) natural-language
-   system commands, rehearsing a future voice-input mode. Anything
-   not recognized is a prompt for the model. Pure and unit-tested;
-   the frontend (ocmini_main) executes the actions against the
-   shared core. *)
+(* ocmini slash commands: exact local commands only. Natural
+   language is never pattern-matched here -- it goes to the model,
+   which changes settings through the ocmini settings tools
+   (Ocmini_tools). Pure and unit-tested; the frontend executes
+   slash actions against the shared core API. *)
 
 type command =
   | Prompt of string
@@ -90,289 +90,114 @@ let strip_punct s =
 
 let mem x xs = List.mem x xs
 
+(* Slash commands only: exact, local, no model round-trip.
+   Natural-language settings are NOT matched here anymore -- every
+   non-slash input is a prompt, and the model decides via the
+   ocmini settings tools (Ocmini_tools). Regex matching misfired
+   (e.g. switching a git branch read as switching a model). *)
 let parse input =
   let raw = trim input in
-  let text = strip_punct raw in
-  let text =
-    let rec strip_polite t =
-      let prefixes =
-        [ "请帮我"; "帮我"; "请"; "麻烦"; "please " ]
-      in
-      match
-        List.find_opt
-          (fun p ->
-            starts_with t p || starts_with (lower_ascii t) p)
-          prefixes
-      with
-      | Some p -> strip_polite (strip_prefix t p)
-      | None -> t
-    in
-    strip_polite text
-  in
-  let low = lower_ascii text in
-  if text = "" then Prompt raw
-  else if
-    mem low
-      [ "退出"; "再见"; "exit"; "quit"; "/exit"; "/quit"; "/q"; "q" ]
-  then Exit
-  else if
-    mem low
-      [
-        "帮助"; "help"; "/help"; "指令"; "有哪些指令"; "你能做什么";
-        "能做什么"; "commands";
-      ]
-  then Help
-  else if
-    mem low
-      [
-        "新会话"; "新建会话"; "新对话"; "新建对话"; "清空会话";
-        "new session"; "new chat"; "/new"; "clear";
-      ]
-  then New_session
-  else if
-    mem low
-      [
-        "压缩上下文"; "压缩"; "压缩对话"; "compact"; "/compact";
-        "compact context";
-      ]
-  then Compact
-  else if
-    mem low
-      [
-        "当前状态"; "状态"; "status"; "/status"; "pwd"; "当前目录"; "现在在哪个目录";
-        "现在用的什么模型"; "当前模型"; "用的什么模型";
-      ]
-  then Status
-  else if
-    mem low
-      [
-        "有哪些模型"; "模型列表"; "列出模型"; "/models"; "models";
-        "list models"; "可用模型"; "/model";
-      ]
-  then List_models
-  else if
-    mem low
-      [ "有哪些agent"; "agent列表"; "列出agent"; "/agents"; "/agent"; "agents" ]
-  then List_agents
-  else if
-    mem low
-      [ "显示思考"; "打开思考"; "开启思考"; "thinking on"; "show thinking"; "/thinking on"; "/thinking show" ]
-  then Set_thinking true
-  else if
-    mem low
-      [ "隐藏思考"; "关闭思考"; "thinking off"; "hide thinking"; "/thinking off"; "/thinking hide" ]
-  then Set_thinking false
-  else if mem low [ "显示工具"; "打开工具"; "tools on"; "show tools"; "/tools on"; "/tools show" ]
-  then Set_tools true
-  else if mem low [ "隐藏工具"; "关闭工具"; "tools off"; "hide tools"; "/tools off"; "/tools hide" ]
-  then Set_tools false
-  else if
-    mem low
-      [
-        "查看目标"; "当前目标"; "目标是什么"; "goal"; "/goal"; "/goal view";
-        "show goal"; "goal status";
-      ]
-  then Goal_view
-  else if mem low [ "暂停目标"; "/goal pause"; "pause goal" ] then Goal_pause
-  else if mem low [ "恢复目标"; "继续目标"; "/goal resume"; "resume goal" ]
-  then Goal_resume
-  else if mem low [ "清除目标"; "取消目标"; "/goal clear"; "clear goal" ]
-  then Goal_clear
-  else if
-    mem low
-      [
-        "会话列表"; "有哪些会话"; "历史会话"; "列出会话"; "/sessions";
-        "/session"; "sessions"; "list sessions"; "/resume"; "/continue";
-      ]
-  then List_sessions
-  else if mem low [ "分叉会话"; "fork"; "/fork"; "fork session" ] then
-    Fork_session
-  else if mem low [ "撤销"; "undo"; "/undo" ] then Undo
-  else if mem low [ "重做"; "redo"; "/redo" ] then Redo
-  else if
-    mem low [ "复制上一条"; "复制回答"; "copy"; "/copy"; "copy last" ]
-  then Copy_last
-  else if mem low [ "导出会话"; "export"; "/export"; "export session" ] then
-    Export_session
-  else if mem low [ "时间线"; "timeline"; "/timeline" ] then Timeline
-  else if
-    mem low
-      [
-        "用量"; "token用量"; "使用量"; "统计"; "usage"; "/usage"; "stats";
-        "/stats";
-      ]
-  then Usage
-  else if mem low [ "mcp列表"; "有哪些mcp"; "/mcps"; "mcps"; "list mcp" ]
-  then List_mcps
-  else if
-    mem low [ "插件列表"; "有哪些插件"; "/plugins"; "plugins"; "list plugins" ]
-  then List_plugins
-  else if mem low [ "技能列表"; "有哪些技能"; "/skills"; "skills" ] then
-    List_skills
-  else if mem low [ "主题列表"; "有哪些主题"; "/themes"; "/theme"; "themes" ]
-  then List_themes
-  else if mem low [ "连接"; "登录"; "/connect"; "connect"; "/login"; "/auth" ]
-  then Connect None
-  else if mem low [ "diff"; "/diff"; "看diff"; "查看diff"; "改了什么" ] then
-    Diff
-  else if mem low [ "todo"; "/todo"; "待办"; "任务列表"; "todos" ] then Todo
-  else if
-    mem low [ "后台任务"; "jobs"; "/jobs"; "background jobs"; "后台" ]
-  then Jobs
-  else if
-    mem low [ "子agent"; "子会话"; "subagents"; "/subagents"; "children" ]
-  then Subagents
-  else if mem low [ "worktrees"; "/worktrees"; "工作区列表" ] then Worktrees
-  else if mem low [ "设置"; "settings"; "/settings" ] then Settings
-  else if mem low [ "编辑器"; "editor"; "/editor"; "打开编辑器" ] then Editor
-  else if mem low [ "清屏"; "clear screen"; "/clear" ] then Clear_screen
-  else if mem low [ "重新加载配置"; "reload"; "/reload" ] then Reload_config
-  else if mem low [ "调试信息"; "debug"; "/debug" ] then Debug_info
+  if not (starts_with raw "/") then Prompt raw
   else
-    (* argument commands: goal / session switch / rename / find /
-       theme / connect / btw. Checked before model switches so
-       设置目标 X never reads as a model name. *)
-    let arg_prefixes =
-      [
-        (Goal_set "", [ "/goal "; "设置目标"; "目标是"; "目标为"; "set goal " ]);
-        ( Switch_session "",
-          [
-            "切换到会话"; "打开会话"; "恢复会话"; "/sessions "; "/session ";
-            "switch session ";
-          ] );
-        (Rename_session "", [ "重命名会话"; "改名为"; "/rename "; "rename " ]);
-        (Find_in_session "", [ "查找"; "搜索会话"; "/find "; "find " ]);
-        (Switch_theme "", [ "切换主题到"; "换主题"; "/themes "; "/theme " ]);
-        (Btw "", [ "/btw " ]);
-      ]
+    let text = strip_punct raw in
+    let low = lower_ascii text in
+    let arg prefix =
+      if starts_with low prefix then
+        let value = strip_prefix text prefix in
+        if value = "" then None else Some value
+      else None
     in
-    let rec find_arg = function
-      | [] -> None
-      | (cmd, prefixes) :: rest -> (
-          match
-            List.find_opt
-              (fun p -> starts_with text p || starts_with low p)
-              prefixes
-          with
-          | Some p ->
-              let arg =
-                strip_prefix text p
-                |> fun a ->
-                if starts_with a "为" || starts_with a "到" then
-                  strip_prefix a (String.sub a 0 3)
-                else a
-              in
-              if arg = "" then find_arg rest
-              else
-                Some
-                  (match cmd with
-                   | Goal_set _ -> Goal_set arg
-                   | Switch_session _ -> Switch_session arg
-                   | Rename_session _ -> Rename_session arg
-                   | Find_in_session _ -> Find_in_session arg
-                   | Switch_theme _ -> Switch_theme arg
-                   | Btw _ -> Btw arg
-                   | other -> other)
-          | None -> find_arg rest)
-    in
-    match find_arg arg_prefixes with
-    | Some cmd -> cmd
-    | None ->
-    if starts_with low "/connect " then
-      Connect (Some (strip_prefix text "/connect "))
+    if mem low [ "/exit"; "/quit"; "/q" ] then Exit
+    else if low = "/help" then Help
+    else if low = "/new" then New_session
+    else if low = "/compact" then Compact
+    else if low = "/status" then Status
+    else if mem low [ "/models"; "/model" ] then List_models
+    else if mem low [ "/agents"; "/agent" ] then List_agents
+    else if mem low [ "/thinking on"; "/thinking show" ] then
+      Set_thinking true
+    else if mem low [ "/thinking off"; "/thinking hide" ] then
+      Set_thinking false
+    else if mem low [ "/tools on"; "/tools show" ] then Set_tools true
+    else if mem low [ "/tools off"; "/tools hide" ] then Set_tools false
+    else if mem low [ "/goal"; "/goal view" ] then Goal_view
+    else if low = "/goal pause" then Goal_pause
+    else if low = "/goal resume" then Goal_resume
+    else if low = "/goal clear" then Goal_clear
+    else if mem low [ "/sessions"; "/session"; "/resume"; "/continue" ]
+    then List_sessions
+    else if low = "/fork" then Fork_session
+    else if low = "/undo" then Undo
+    else if low = "/redo" then Redo
+    else if low = "/copy" then Copy_last
+    else if low = "/export" then Export_session
+    else if low = "/timeline" then Timeline
+    else if mem low [ "/usage"; "/stats" ] then Usage
+    else if low = "/mcps" then List_mcps
+    else if low = "/plugins" then List_plugins
+    else if low = "/skills" then List_skills
+    else if mem low [ "/themes"; "/theme" ] then List_themes
+    else if mem low [ "/connect"; "/login"; "/auth" ] then Connect None
+    else if low = "/diff" then Diff
+    else if low = "/todo" then Todo
+    else if low = "/jobs" then Jobs
+    else if low = "/subagents" then Subagents
+    else if low = "/worktrees" then Worktrees
+    else if low = "/settings" then Settings
+    else if low = "/editor" then Editor
+    else if low = "/clear" then Clear_screen
+    else if low = "/reload" then Reload_config
+    else if low = "/debug" then Debug_info
     else
-    (* directory switches first: 切换到目录 X must not read as model *)
-    let dir_prefixes =
-      [
-        "工作目录切换到"; "切换工作目录到"; "切换到目录"; "切换目录到";
-        "工作目录换到"; "目录切换到"; "cd "; "/cd ";
-        "change directory to "; "switch directory to "; "go to directory ";
-      ]
-    in
-    let rec find_prefix prefixes =
-      match prefixes with
-      | [] -> None
-      | p :: rest ->
-          if starts_with text p then Some (strip_prefix text p)
-          else if starts_with low p then
-            Some (strip_prefix text p)
-          else find_prefix rest
-    in
-    match find_prefix dir_prefixes with
-    | Some path when path <> "" -> Switch_dir path
-    | _ -> (
-        (* agent switches *)
-        let agent_of s =
-          let s = trim s in
-          if ends_with s "智能体" then Some (strip_suffix s "智能体")
-          else if ends_with (lower_ascii s) " agent" then
-            Some (strip_suffix s " agent")
-          else if ends_with (lower_ascii s) "agent" then
-            Some (strip_suffix s "agent")
-          else None
-        in
-        let agent_prefixes =
-          [ "切换agent到"; "切换智能体到"; "/agent "; "switch agent to " ]
-        in
-        match find_prefix agent_prefixes with
-        | Some name when name <> "" -> Switch_agent name
-        | _ -> (
-            let switch_prefixes =
-              [
-                "把模型切换到"; "把模型换成"; "模型换成"; "模型改成";
-                "切换到"; "切换成"; "切换至"; "换成"; "换到"; "改成";
-                "改用"; "switch to "; "switch model to ";
-                "change model to "; "use model "; "use "; "使用"; "用";
-              ]
-            in
-            match find_prefix switch_prefixes with
-            | Some rest when rest <> "" -> (
-                match agent_of rest with
-                | Some name when name <> "" -> Switch_agent name
-                | _ ->
-                    let rest =
-                      if ends_with rest "模型" then strip_suffix rest "模型"
-                      else if ends_with (lower_ascii rest) " model" then
-                        strip_suffix rest " model"
-                      else if starts_with rest "模型" then
-                        strip_prefix rest "模型"
-                      else rest
-                    in
-                    if rest = "" then Prompt raw else Switch_model rest)
-            | _ -> (
-                let variant_prefixes =
-                  [
-                    "思考强度"; "思考等级"; "推理强度"; "variant ";
-                    "/variant "; "effort ";
-                  ]
-                in
-                match find_prefix variant_prefixes with
-                | Some name when name <> "" ->
-                    let name =
-                      List.fold_left
-                        (fun acc p ->
-                          if starts_with acc p then strip_prefix acc p
-                          else acc)
-                        name
-                        [ "调到"; "调成"; "设为"; "设置为"; "到"; "为" ]
-                    in
-                    Switch_variant name
-                | _ -> (
-                (* 切换模型到 X / model X *)
-                let model_prefixes =
-                  [
-                    "切换模型到"; "模型切换到"; "换模型到"; "换个模型";
-                    "/model "; "model ";
-                  ]
-                in
-                match find_prefix model_prefixes with
-                | Some name when name <> "" ->
-                    let name =
-                      if ends_with name "模型" then strip_suffix name "模型"
-                      else name
-                    in
-                    Switch_model name
-                | _ -> Prompt raw))))
+      match arg "/goal " with
+      | Some objective -> Goal_set objective
+      | None -> (
+          match arg "/sessions " with
+          | Some query -> Switch_session query
+          | None -> (
+              match arg "/session " with
+              | Some query -> Switch_session query
+              | None -> (
+                  match arg "/rename " with
+                  | Some title -> Rename_session title
+                  | None -> (
+                      match arg "/find " with
+                      | Some query -> Find_in_session query
+                      | None -> (
+                          match arg "/themes " with
+                          | Some name -> Switch_theme name
+                          | None -> (
+                              match arg "/theme " with
+                              | Some name -> Switch_theme name
+                              | None -> (
+                                  match arg "/connect " with
+                                  | Some target ->
+                                      Connect (Some target)
+                                  | None -> (
+                                      match arg "/btw " with
+                                      | Some question -> Btw question
+                                      | None -> (
+                                          match arg "/cd " with
+                                          | Some path -> Switch_dir path
+                                          | None -> (
+                                              match arg "/agent " with
+                                              | Some name ->
+                                                  Switch_agent name
+                                              | None -> (
+                                                  match
+                                                    arg "/variant "
+                                                  with
+                                                  | Some name ->
+                                                      Switch_variant name
+                                                  | None -> (
+                                                      match
+                                                        arg "/model "
+                                                      with
+                                                      | Some name ->
+                                                          Switch_model
+                                                            name
+                                                      | None ->
+                                                          Prompt raw))))))))))))
 
 (* --- fuzzy model matching over the catalog --- *)
 
@@ -456,31 +281,18 @@ let match_model ?current_provider query candidates =
     | (_, c) :: _ -> Some c
 
 let help_text =
-  "指令（打字或语音转文字都可以）：\n\
-   · 切换到 <模型>模型 / 用 <模型> 模型 — 切换模型（模糊匹配，如：切换到 ember 模型）\n\
-   · 工作目录切换到 <路径> / cd <路径> — 切换工作目录\n\
-   · 切换到 <agent> agent — 切换 agent\n\
-   · 思考强度 <等级> — 切换 variant/思考强度（如：思考强度 high）\n\
-   · 有哪些模型 / 有哪些agent — 列出可用模型/agent\n\
-   · 显示思考 / 隐藏思考 — 思考内容开关\n\
-   · 显示工具 / 隐藏工具 — 工具行开关\n\
-   · 设置目标 <目标> / 查看目标 / 暂停目标 / 恢复目标 / 清除目标 — goal\n\
-   · 会话列表 / 切换到会话 <序号|标题> / 重命名会话 <标题> / 分叉会话\n\
-   · 时间线 / 查找 <文本> / 撤销 / 重做 / 复制上一条 / 导出会话\n\
-   · 用量 — token 与费用统计；待办 — todo；后台任务；子会话\n\
-   · mcp列表 / 插件列表 / 技能列表 / 主题列表 / 连接 — 集成状态\n\
-   · diff — 工作区改动；设置；编辑器；清屏；重新加载配置\n\
-   · 新会话 — 开始新会话\n\
-   · 压缩上下文 — 压缩当前上下文\n\
-   · 当前状态 — 显示模型/agent/目录\n\
-   · 帮助 — 本列表\n\
-   · 退出 — 退出 ocmini\n\
+  "直接对话就能改设置（模型会调用设置工具执行）：\n\
+   · 切换到 <模型>模型 / 有哪些模型 — 换模型/列模型（实时 catalog）\n\
+   · 切换到 <agent> agent / 有哪些agent — 换 agent\n\
+   · 思考强度 high — variant；工作目录切换到 <路径> — 换目录\n\
+   · 新会话 / 压缩上下文 / 当前状态 / 设置目标 <目标>\n\
+   · 显示思考 / 隐藏工具 / 会话列表 / 切换到会话 <序号>\n\
+   esc：忙时中断当前轮；question/permission 出现时取消；闲时清空输入。\n\
    question/permission 出现时直接打字选择：↑↓ 选、Enter 确认、Esc 取消，\n\
    也可以输入选项序号。\n\
-   其他任何话直接发给模型。\n\
-   slash 命令同样可用（与对话指令共用同一核心 API）：/model <模型> \
-   /agent <agent> /variant <等级> /cd <路径> /new /compact /status \
-   /models /agents /thinking on|off /tools on|off /goal <目标> /sessions \
-   /rename <标题> /fork /undo /redo /copy /export /timeline /find <文本> \
-   /usage /mcps /plugins /skills /themes /connect /diff /todo /settings \
-   /editor /clear /reload /debug /btw <问题> /help /q"
+   slash 命令同样可用（精确、本地执行，与对话共用同一核心 API）：\n\
+   /model <模型> /agent <agent> /variant <等级> /cd <路径> /new /compact\n\
+   /status /models /agents /thinking on|off /tools on|off /goal <目标>\n\
+   /sessions /rename <标题> /fork /undo /redo /copy /export /timeline\n\
+   /find <文本> /usage /mcps /plugins /skills /themes /connect /diff\n\
+   /todo /settings /editor /clear /reload /debug /btw <问题> /help /q"

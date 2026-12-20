@@ -2640,6 +2640,23 @@ let simulated_permission_list tools =
       else [ (name, permission); (catalog_path, permission) ])
     tools
 
+(* ocmini settings tools host: registered by the ocmini frontend
+   (mini_live_terminal ~ocmini:true) for its current session only.
+   Given a session id it returns the tool handler when that session
+   is the ocmini frontend's live session, [None] otherwise -- so
+   occ TUI/mini/serve/run turns and subagent children never see the
+   settings tools, keeping the occ tool surface 1:1. *)
+let ocmini_settings_host :
+    (string -> (string -> Message.json -> (string, string) result) option)
+    option
+    ref =
+  ref None
+
+let ocmini_settings_handler session_id =
+  match !ocmini_settings_host with
+  | Some host -> host session_id
+  | None -> None
+
 (* Process-wide catalog fetch singleton (memory red line): every
    load_context / config reload used to build a fresh
    Catalog_fetch.t, re-decode the whole catalog into a new copy,
@@ -11095,6 +11112,14 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
       ~local_id:(session.Session.location.workspaceID = None)
       ()
   in
+  (* ocmini only: dialogue settings tools, decided by the model.
+     [None] on every occ surface and for subagent children. *)
+  let ocmini_handler = ocmini_settings_handler session.Session.id in
+  let tools =
+    match ocmini_handler with
+    | Some _ -> tools @ Ocmini_tools.definitions
+    | None -> tools
+  in
   (* History is loaded fresh at every step (advanceToStep), not
      snapshotted at turn start: messages admitted mid-turn (steer
      prompt, background-child notice, goal synthetic, a landed
@@ -11167,6 +11192,11 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
   let system =
     system_parts_for ~directory:(session_directory session) ~session ctx agent
   in
+  let system =
+    match ocmini_handler with
+    | Some _ -> system @ [ Ocmini_tools.instruction ]
+    | None -> system
+  in
   (* Whether the attempt that just failed had produced output;
      overflow recovery is barred once it has (step.ts). *)
   let last_attempt_output = ref false in
@@ -11209,6 +11239,13 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
       match agent.Agent.steps with
       | Some max -> step >= max
       | None -> false
+    in
+    (* ocmini switch_model lands on the session during a step; the
+       next step of the same turn already uses the new model. *)
+    let model =
+      match ocmini_handler with
+      | Some _ -> Option.value session.Session.model ~default:model
+      | None -> model
     in
     let request : Session_runner.request =
       {
@@ -11516,6 +11553,11 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                        emit
                          (Turn.Tool_progress
                             { id = "simulated"; metadata })))
+                ~extra_tools:
+                  (match ocmini_handler with
+                   | Some _ -> Ocmini_tools.names
+                   | None -> [])
+                ?extra_handler:ocmini_handler
                 ?ends_turn_tool:
                   (Option.map (fun _ -> "structured_output") structured)
                 ?structured_output:
@@ -14512,22 +14554,19 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                 paint_current ();
                 true
             | Ocmini_cmd.Switch_model query -> (
+                (* live available chat models only: never a
+                   hardcoded list, never video/image models *)
                 let candidates =
-                  List.concat_map
-                    (fun (snap : Models_catalog.snapshot) ->
-                      List.filter_map
-                        (fun (m : Models_catalog.model_info) ->
-                          if m.Models_catalog.enabled then
-                            Some
-                              {
-                                Ocmini_cmd.provider_id =
-                                  m.Models_catalog.provider_id;
-                                model_id = m.Models_catalog.model_id;
-                                name = m.Models_catalog.name;
-                              }
-                          else None)
-                        snap.Models_catalog.models)
-                    ctx.catalog
+                  Models_catalog.available_catalog
+                    ~getenv:Sys.getenv_opt
+                    ~connected_ids:ctx.connected_ids ctx.catalog
+                  |> Models_catalog.available_models
+                  |> List.map (fun (m : Models_catalog.model_info) ->
+                         {
+                           Ocmini_cmd.provider_id = m.provider_id;
+                           model_id = m.id;
+                           name = m.name;
+                         })
                 in
                 let current_provider =
                   (Mini_live.engine_state engine).Mini_live.mini
@@ -14665,25 +14704,16 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                 true
             | Ocmini_cmd.List_models ->
                 let lines =
-                  List.concat_map
-                    (fun (snap : Models_catalog.snapshot) ->
-                      List.filter_map
-                        (fun (m : Models_catalog.model_info) ->
-                          if
-                            m.Models_catalog.enabled
-                            && m.Models_catalog.provider_id = "opencode"
-                          then
-                            Some
-                              (Printf.sprintf "%s/%s（%s）"
-                                 m.Models_catalog.provider_id
-                                 m.Models_catalog.model_id
-                                 m.Models_catalog.name)
-                          else None)
-                        snap.Models_catalog.models)
-                    ctx.catalog
+                  Models_catalog.available_catalog
+                    ~getenv:Sys.getenv_opt
+                    ~connected_ids:ctx.connected_ids ctx.catalog
+                  |> Models_catalog.available_models
+                  |> List.map (fun (m : Models_catalog.model_info) ->
+                         Printf.sprintf "%s/%s（%s）" m.provider_id m.id
+                           m.name)
                 in
                 ocmini_notice
-                  ("可用模型（free，切换到 <名字>模型 即可）：\n"
+                  ("可用模型（实时 catalog，切换到 <名字>模型 即可）：\n"
                   ^ String.concat "\n" lines);
                 true
             | Ocmini_cmd.List_agents ->
@@ -15261,6 +15291,440 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                            (Unix.error_message err))));
                 true
           in
+          (* --- ocmini settings tools host: dialogue settings are
+             decided by the model (no regex matching); it calls a
+             settings tool, this executes it against the same core
+             API as the slash commands and returns the receipt.
+             Model/agent lists and switch validation resolve live
+             against catalog/config at call time -- never a
+             hardcoded list, so upstream/customer models work. --- *)
+          let ocmini_live_models () =
+            Models_catalog.available_catalog ~getenv:Sys.getenv_opt
+              ~connected_ids:ctx.connected_ids ctx.catalog
+            |> Models_catalog.available_models
+          in
+          let ocmini_live_agents () =
+            Agent.list ctx.agents
+            |> List.filter (fun (agent : Agent.info) ->
+                   agent.mode <> Agent.Subagent && not agent.hidden)
+          in
+          let ocmini_pending_switch : Session.t option ref = ref None in
+          let ocmini_tool_handler name input =
+            let field key =
+              match input with
+              | Message.Object fields -> List.assoc_opt key fields
+              | _ -> None
+            in
+            let string_field key =
+              match field key with
+              | Some (Message.String value) -> Some value
+              | _ -> None
+            in
+            let bool_field key =
+              match field key with
+              | Some (Message.Bool value) -> Some value
+              | _ -> None
+            in
+            let mini = ocmini_mini () in
+            match name with
+            | "list_models" ->
+                let models = ocmini_live_models () in
+                if models = [] then
+                  Ok "No chat models are currently available."
+                else
+                  Ok
+                    (Printf.sprintf
+                       "Available chat models (%d, live catalog):\n%s"
+                       (List.length models)
+                       (String.concat "\n"
+                          (List.map
+                             (fun (m : Models_catalog.model_info) ->
+                               Printf.sprintf "%s/%s (%s)%s"
+                                 m.provider_id m.id m.name
+                                 (match m.variants with
+                                  | [] -> ""
+                                  | variants ->
+                                      " variants: "
+                                      ^ String.concat ","
+                                          (List.map
+                                             (fun
+                                               (v :
+                                                 Models_catalog.variant)
+                                               -> v.id)
+                                             variants)))
+                             models)))
+            | "switch_model" -> (
+                match string_field "model" with
+                | None -> Error "switch_model requires a model argument"
+                | Some query ->
+                    let models = ocmini_live_models () in
+                    let exact =
+                      List.find_opt
+                        (fun (m : Models_catalog.model_info) ->
+                          m.provider_id ^ "/" ^ m.id = query
+                          || m.id = query)
+                        models
+                    in
+                    let chosen =
+                      match exact with
+                      | Some _ as found -> found
+                      | None ->
+                          let candidates =
+                            List.map
+                              (fun (m : Models_catalog.model_info) ->
+                                {
+                                  Ocmini_cmd.provider_id = m.provider_id;
+                                  model_id = m.id;
+                                  name = m.name;
+                                })
+                              models
+                          in
+                          Ocmini_cmd.match_model
+                            ~current_provider:mini.Mini.provider query
+                            candidates
+                          |> Option.map (fun c ->
+                                 List.find
+                                   (fun (m : Models_catalog.model_info) ->
+                                     m.provider_id
+                                     = c.Ocmini_cmd.provider_id
+                                     && m.id = c.Ocmini_cmd.model_id)
+                                   models)
+                    in
+                    match chosen with
+                    | None ->
+                        Error
+                          (Printf.sprintf
+                             "Model not available: %s. It is not in \
+                              the live catalog of available chat \
+                              models; call list_models to see what \
+                              can be switched to."
+                             query)
+                    | Some m ->
+                        if
+                          Session.switch_model mini.Mini.session
+                            {
+                              Message.id = m.id;
+                              providerID = m.provider_id;
+                              variant = None;
+                            }
+                        then persist_session ctx mini.Mini.session;
+                        Mini_live.engine_update engine (fun state ->
+                            {
+                              state with
+                              Mini_live.mini =
+                                {
+                                  state.Mini_live.mini with
+                                  Mini.model = m.id;
+                                  provider = m.provider_id;
+                                  variant = None;
+                                };
+                            });
+                        Ok
+                          (Printf.sprintf
+                             "Switched model to %s/%s (%s). It takes \
+                              effect from the next step/turn."
+                             m.provider_id m.id m.name))
+            | "list_agents" ->
+                Ok
+                  ("Available agents (live registry): "
+                  ^ String.concat ", "
+                      (List.map
+                         (fun (a : Agent.info) -> a.id)
+                         (ocmini_live_agents ())))
+            | "switch_agent" -> (
+                match string_field "agent" with
+                | None -> Error "switch_agent requires an agent argument"
+                | Some agent_id ->
+                    let agents = ocmini_live_agents () in
+                    if
+                      List.exists
+                        (fun (a : Agent.info) -> a.id = agent_id)
+                        agents
+                    then begin
+                      if Session.switch_agent mini.Mini.session agent_id
+                      then persist_session ctx mini.Mini.session;
+                      Mini_live.engine_update engine (fun state ->
+                          {
+                            state with
+                            Mini_live.mini =
+                              {
+                                state.Mini_live.mini with
+                                Mini.agent = agent_id;
+                              };
+                          });
+                      Ok ("Switched agent to " ^ agent_id ^ ".")
+                    end
+                    else
+                      Error
+                        (Printf.sprintf
+                           "Agent not available: %s. Available: %s"
+                           agent_id
+                           (String.concat ", "
+                              (List.map
+                                 (fun (a : Agent.info) -> a.id)
+                                 agents))))
+            | "set_variant" -> (
+                match string_field "variant" with
+                | None -> Error "set_variant requires a variant argument"
+                | Some raw ->
+                    let variant =
+                      if
+                        List.mem (String.lowercase_ascii (String.trim raw))
+                          [ "default"; "none"; "" ]
+                      then None
+                      else Some (String.trim raw)
+                    in
+                    let known =
+                      match
+                        List.find_opt
+                          (fun (m : Models_catalog.model_info) ->
+                            m.provider_id = mini.Mini.provider
+                            && m.id = mini.Mini.model)
+                          (ocmini_live_models ())
+                      with
+                      | Some m ->
+                          List.map
+                            (fun (v : Models_catalog.variant) -> v.id)
+                            m.variants
+                      | None -> []
+                    in
+                    match variant with
+                    | Some v when known <> [] && not (List.mem v known) ->
+                        Error
+                          (Printf.sprintf
+                             "Variant %s is not available for %s/%s. \
+                              Available variants: %s"
+                             v mini.Mini.provider mini.Mini.model
+                             (String.concat ", " known))
+                    | _ ->
+                        if
+                          Session.switch_model mini.Mini.session
+                            {
+                              Message.id = mini.Mini.model;
+                              providerID = mini.Mini.provider;
+                              variant;
+                            }
+                        then persist_session ctx mini.Mini.session;
+                        Mini_live.engine_update engine (fun state ->
+                            {
+                              state with
+                              Mini_live.mini =
+                                {
+                                  state.Mini_live.mini with
+                                  Mini.variant;
+                                };
+                            });
+                        Ok
+                          ("Variant set to "
+                          ^ Option.value variant ~default:"default"
+                          ^ "."))
+            | "change_directory" -> (
+                match string_field "path" with
+                | None ->
+                    Error "change_directory requires a path argument"
+                | Some raw ->
+                    let dir =
+                      let raw = String.trim raw in
+                      if raw = "~" then
+                        Option.value (Sys.getenv_opt "HOME") ~default:raw
+                      else if
+                        String.length raw > 2
+                        && String.sub raw 0 2 = "~/"
+                      then
+                        Filename.concat
+                          (Option.value (Sys.getenv_opt "HOME")
+                             ~default:"~")
+                          (String.sub raw 2 (String.length raw - 2))
+                      else raw
+                    in
+                    try
+                      Unix.chdir dir;
+                      let cwd = Sys.getcwd () in
+                      Mini_live.engine_update engine (fun state ->
+                          let m = state.Mini_live.mini in
+                          m.Mini.session.Session.location <-
+                            {
+                              m.Mini.session.Session.location with
+                              Session.directory = cwd;
+                            };
+                          {
+                            state with
+                            Mini_live.mini =
+                              {
+                                m with
+                                Mini.options =
+                                  { m.Mini.options with
+                                    Mini.directory = cwd };
+                              };
+                          });
+                      persist_session ctx mini.Mini.session;
+                      Ok ("Working directory changed to " ^ cwd ^ ".")
+                    with Unix.Unix_error (err, _, _) ->
+                      Error
+                        (Printf.sprintf "Cannot change directory to %s: %s"
+                           dir (Unix.error_message err)))
+            | "new_session" ->
+                ignore (Mini_live.engine_submit engine "/new");
+                Ok
+                  "A new session will start after this turn, keeping \
+                   the current model/agent/directory."
+            | "compact" ->
+                ignore (Mini_live.engine_submit engine "/compact");
+                Ok "Context compaction queued after this turn."
+            | "status" ->
+                Ok
+                  (Printf.sprintf
+                     "model %s/%s%s · agent %s · directory %s · \
+                      session %s"
+                     mini.Mini.provider mini.Mini.model
+                     (match mini.Mini.variant with
+                      | Some v -> "#" ^ v
+                      | None -> "")
+                     mini.Mini.agent (Sys.getcwd ())
+                     mini.Mini.session.Session.id)
+            | "set_thinking" -> (
+                match bool_field "enabled" with
+                | None -> Error "set_thinking requires enabled"
+                | Some on ->
+                    Mini_live.engine_update engine (fun state ->
+                        let m = state.Mini_live.mini in
+                        {
+                          state with
+                          Mini_live.mini =
+                            {
+                              m with
+                              Mini.options =
+                                { m.Mini.options with
+                                  Mini.thinking_show = on };
+                            };
+                        });
+                    Ok
+                      (if on then "Thinking display on."
+                       else "Thinking display off."))
+            | "set_tools" -> (
+                match bool_field "enabled" with
+                | None -> Error "set_tools requires enabled"
+                | Some on ->
+                    Mini_live.engine_update engine (fun state ->
+                        let m = state.Mini_live.mini in
+                        {
+                          state with
+                          Mini_live.mini =
+                            {
+                              m with
+                              Mini.options =
+                                { m.Mini.options with
+                                  Mini.tools_show = on };
+                            };
+                        });
+                    Ok
+                      (if on then "Tool lines display on."
+                       else "Tool lines display off."))
+            | "goal" -> (
+                match (string_field "action", goal_of ctx) with
+                | _, None -> Error "Goal is not enabled in this config."
+                | None, Some _ -> Error "goal requires an action"
+                | Some "view", Some goal -> (
+                    match
+                      Goal_wire.rpc_get goal mini.Mini.session.Session.id
+                    with
+                    | Some state ->
+                        Ok
+                          (Goal.describe state
+                          ^ Printf.sprintf "\nrounds %d/%d"
+                              state.Goal.rounds state.Goal.max_rounds)
+                    | None -> Ok "No goal is set for this session.")
+                | Some action, Some goal ->
+                    let text =
+                      match action with
+                      | "set" ->
+                          Option.value (string_field "objective")
+                            ~default:""
+                      | "pause" -> "pause"
+                      | "resume" -> "resume"
+                      | "clear" -> "clear"
+                      | other -> other
+                    in
+                    if action = "set" && String.trim text = "" then
+                      Error "goal set requires an objective"
+                    else
+                      match
+                        Goal_wire.execute_outcome goal
+                          ~session_id:mini.Mini.session.Session.id
+                          {
+                            Goal_wire.text;
+                            files = [];
+                            agents = [];
+                            skills = [];
+                            delivery = Session_runner.Steer;
+                          }
+                      with
+                      | Error message -> Error message
+                      | Ok _ -> Ok ("Goal " ^ action ^ " applied."))
+            | "list_sessions" ->
+                let current = mini.Mini.session.Session.id in
+                Ok
+                  ("Sessions:\n"
+                  ^ String.concat "\n"
+                      (List.mapi
+                         (fun i s ->
+                           Printf.sprintf "%s%d. %s (%s)"
+                             (if s.Session.id = current then "› "
+                              else "  ")
+                             (i + 1)
+                             (Option.value s.Session.title
+                                ~default:"(untitled)")
+                             s.Session.id)
+                         (ocmini_sessions ())))
+            | "switch_session" -> (
+                match string_field "session" with
+                | None ->
+                    Error "switch_session requires a session argument"
+                | Some query ->
+                    let sessions = ocmini_sessions () in
+                    let target =
+                      match int_of_string_opt (String.trim query) with
+                      | Some n when n >= 1 && n <= List.length sessions ->
+                          Some (List.nth sessions (n - 1))
+                      | _ ->
+                          List.find_opt
+                            (fun s ->
+                              s.Session.id = query
+                              || Ocmini_error.contains
+                                   (Option.value s.Session.title
+                                      ~default:"")
+                                   query)
+                            sessions
+                    in
+                    match target with
+                    | None ->
+                        Error
+                          ("Session not found: " ^ query
+                         ^ ". Call list_sessions first.")
+                    | Some s ->
+                        let full =
+                          Option.value
+                            (Session_store.get ctx.store s.Session.id)
+                            ~default:s
+                        in
+                        ocmini_pending_switch := Some full;
+                        Ok
+                          (Printf.sprintf
+                             "Will switch to session %s after this \
+                              turn."
+                             (Option.value full.Session.title
+                                ~default:full.Session.id)))
+            | other -> Error ("Unknown settings tool: " ^ other)
+          in
+          if ocmini then
+            ocmini_settings_host :=
+              Some
+                (fun session_id ->
+                  if
+                    session_id
+                    = (ocmini_mini ()).Mini.session.Session.id
+                  then Some ocmini_tool_handler
+                  else None);
           let handle_action = function
             | Mini_live.Exit -> exit_now := true
             | Mini_live.Clear_screen -> clear_and_repaint ()
@@ -15277,6 +15741,7 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
           in
           let previous_presenter = !Form_present.presenter in
           let restore () =
+            if ocmini then ocmini_settings_host := None;
             Form_present.presenter := previous_presenter;
             print_string "\027[?2004l";
             flush stdout;
@@ -15325,22 +15790,73 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
              while not !exit_now do
                List.iter handle_action
                  (Mini_live.engine_drain_events engine);
+               (match !ocmini_pending_switch with
+                | Some target
+                  when not
+                         (Mini_live.is_running
+                            (Mini_live.engine_state engine)) ->
+                    ocmini_pending_switch := None;
+                    ocmini_switch_session target
+                | _ -> ());
                if not !exit_now then
                  match Mini.read_key_timeout input_fd (Some 0.1) with
                  | None -> Mini_live.engine_tick engine
                  | Some key ->
-                     let consumed =
-                       ocmini && key = Mini.Enter
+                     let ocmini_esc =
+                       ocmini && key = Mini.Escape
                        && not
                             (Mini_live.awaiting_blocker
                                (Mini_live.engine_state engine))
-                       && ocmini_submit
-                            (Mini_live.engine_state engine)
-                              .Mini_live.mini.Mini.input
                      in
-                     if not consumed then
-                       handle_action
-                         (Mini_live.engine_step_key engine key)
+                     if ocmini_esc then begin
+                       (* ocmini esc: busy -> interrupt the current
+                          turn with a single press (the mini double-
+                          esc arm has no visible hint in the ocmini
+                          footer); idle -> clear the input. Dialog/
+                          question esc is handled by the engine
+                          blocker path above. *)
+                       let state = Mini_live.engine_state engine in
+                       if Mini_live.is_running state then begin
+                         ignore (Mini_live.engine_interrupt engine);
+                         Mini_live.engine_update engine (fun state ->
+                             {
+                               state with
+                               Mini_live.mini =
+                                 {
+                                   state.Mini_live.mini with
+                                   Mini.notice = "interrupting";
+                                   interrupt_armed = false;
+                                 };
+                             })
+                       end
+                       else
+                         Mini_live.engine_update engine (fun state ->
+                             {
+                               state with
+                               Mini_live.mini =
+                                 {
+                                   state.Mini_live.mini with
+                                   Mini.input = "";
+                                   cursor = 0;
+                                   mode = Mini.Normal;
+                                   interrupt_armed = false;
+                                   exit_armed = false;
+                                 };
+                             })
+                     end
+                     else
+                       let consumed =
+                         ocmini && key = Mini.Enter
+                         && not
+                              (Mini_live.awaiting_blocker
+                                 (Mini_live.engine_state engine))
+                         && ocmini_submit
+                              (Mini_live.engine_state engine)
+                                .Mini_live.mini.Mini.input
+                       in
+                       if not consumed then
+                         handle_action
+                           (Mini_live.engine_step_key engine key)
              done
            with e ->
              Mini_live.engine_close engine;

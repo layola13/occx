@@ -8,24 +8,24 @@ open Ocaml_opencode_lib
 
 let () =
   let p = Ocmini_cmd.parse in
-  check "model-zh"
-    (p "切换到 muse ember 模型" = Ocmini_cmd.Switch_model "muse ember");
-  check "model-zh2" (p "用 iceman 模型" = Ocmini_cmd.Switch_model "iceman");
-  check "model-en"
-    (p "switch to ember model" = Ocmini_cmd.Switch_model "ember");
+  check "model-zh-prompt"
+    (p "切换到 muse ember 模型" = Ocmini_cmd.Prompt "切换到 muse ember 模型");
+  check "model-zh2-prompt" (p "用 iceman 模型" = Ocmini_cmd.Prompt "用 iceman 模型");
+  check "model-en-prompt"
+    (p "switch to ember model" = Ocmini_cmd.Prompt "switch to ember model");
   check "model-slash" (p "/model ember" = Ocmini_cmd.Switch_model "ember");
-  check "dir-zh"
-    (p "工作目录切换到 /tmp/proj" = Ocmini_cmd.Switch_dir "/tmp/proj");
-  check "dir-cd" (p "cd ~/work" = Ocmini_cmd.Switch_dir "~/work");
-  check "dir-not-model"
-    (p "切换到目录 /tmp" = Ocmini_cmd.Switch_dir "/tmp");
-  check "agent"
-    (p "切换到 plan agent" = Ocmini_cmd.Switch_agent "plan");
-  check "new" (p "新会话" = Ocmini_cmd.New_session);
-  check "compact" (p "压缩上下文" = Ocmini_cmd.Compact);
-  check "exit" (p "退出" = Ocmini_cmd.Exit);
-  check "help" (p "帮助" = Ocmini_cmd.Help);
-  check "status" (p "当前状态" = Ocmini_cmd.Status);
+  check "dir-zh-prompt"
+    (p "工作目录切换到 /tmp/proj" = Ocmini_cmd.Prompt "工作目录切换到 /tmp/proj");
+  check "dir-cd-prompt" (p "cd ~/work" = Ocmini_cmd.Prompt "cd ~/work");
+  check "dir-not-model-prompt"
+    (p "切换到目录 /tmp" = Ocmini_cmd.Prompt "切换到目录 /tmp");
+  check "agent-prompt"
+    (p "切换到 plan agent" = Ocmini_cmd.Prompt "切换到 plan agent");
+  check "new-prompt" (p "新会话" = Ocmini_cmd.Prompt "新会话");
+  check "compact-prompt" (p "压缩上下文" = Ocmini_cmd.Prompt "压缩上下文");
+  check "exit-prompt" (p "退出" = Ocmini_cmd.Prompt "退出");
+  check "help-prompt" (p "帮助" = Ocmini_cmd.Prompt "帮助");
+  check "status-prompt" (p "当前状态" = Ocmini_cmd.Prompt "当前状态");
   check "prompt"
     (p "帮我写一个排序函数" = Ocmini_cmd.Prompt "帮我写一个排序函数");
   check "prompt-en"
@@ -80,23 +80,23 @@ let () =
   check "err-enoent" (has (e "ENOENT: no such file") "不存在");
   check "err-unknown" (has (e "weird boom") "原始错误：weird boom");
   check "model-polite"
-    (p "请帮我切换到 ember 模型" = Ocmini_cmd.Switch_model "ember");
+    (p "请帮我切换到 ember 模型" = Ocmini_cmd.Prompt "请帮我切换到 ember 模型");
   check "model-ba"
-    (p "把模型换成 iceman" = Ocmini_cmd.Switch_model "iceman");
+    (p "把模型换成 iceman" = Ocmini_cmd.Prompt "把模型换成 iceman");
   check "model-gaiyong"
-    (p "改用 ember" = Ocmini_cmd.Switch_model "ember");
+    (p "改用 ember" = Ocmini_cmd.Prompt "改用 ember");
   check "model-en2"
-    (p "switch model to ember" = Ocmini_cmd.Switch_model "ember");
+    (p "switch model to ember" = Ocmini_cmd.Prompt "switch model to ember");
   check "model-use-model"
-    (p "use model ember" = Ocmini_cmd.Switch_model "ember");
+    (p "use model ember" = Ocmini_cmd.Prompt "use model ember");
   check "variant"
-    (p "思考强度 high" = Ocmini_cmd.Switch_variant "high");
+    (p "思考强度 high" = Ocmini_cmd.Prompt "思考强度 high");
   check "variant2"
-    (p "思考强度调到 low" = Ocmini_cmd.Switch_variant "low");
-  check "list-models" (p "有哪些模型" = Ocmini_cmd.List_models);
-  check "list-agents" (p "有哪些agent" = Ocmini_cmd.List_agents);
-  check "thinking-off" (p "隐藏思考" = Ocmini_cmd.Set_thinking false);
-  check "tools-on" (p "显示工具" = Ocmini_cmd.Set_tools true);
+    (p "思考强度调到 low" = Ocmini_cmd.Prompt "思考强度调到 low");
+  check "list-models-prompt" (p "有哪些模型" = Ocmini_cmd.Prompt "有哪些模型");
+  check "list-agents-prompt" (p "有哪些agent" = Ocmini_cmd.Prompt "有哪些agent");
+  check "thinking-off-prompt" (p "隐藏思考" = Ocmini_cmd.Prompt "隐藏思考");
+  check "tools-on-prompt" (p "显示工具" = Ocmini_cmd.Prompt "显示工具");
   (* current provider wins over the free bonus on ties *)
   let cands2 =
     {
@@ -142,34 +142,50 @@ let () =
   check "placeholder-hidden" (not (has line "Ask anything"));
   check "placeholder-typed" (has line "> hi");
   (* simplified mappings of TUI dialogs/panels *)
-  check "goal-set" (p "设置目标 修完所有测试" = Ocmini_cmd.Goal_set "修完所有测试");
+  check "goal-set-prompt" (p "设置目标 修完所有测试" = Ocmini_cmd.Prompt "设置目标 修完所有测试");
   check "goal-slash" (p "/goal ship it" = Ocmini_cmd.Goal_set "ship it");
-  check "goal-view" (p "查看目标" = Ocmini_cmd.Goal_view);
+  check "goal-view-prompt" (p "查看目标" = Ocmini_cmd.Prompt "查看目标");
   check "goal-bare" (p "/goal" = Ocmini_cmd.Goal_view);
-  check "goal-pause" (p "暂停目标" = Ocmini_cmd.Goal_pause);
+  check "goal-pause-prompt" (p "暂停目标" = Ocmini_cmd.Prompt "暂停目标");
   check "goal-resume" (p "/goal resume" = Ocmini_cmd.Goal_resume);
-  check "goal-clear" (p "清除目标" = Ocmini_cmd.Goal_clear);
-  check "sessions" (p "会话列表" = Ocmini_cmd.List_sessions);
+  check "goal-clear-prompt" (p "清除目标" = Ocmini_cmd.Prompt "清除目标");
+  check "sessions-prompt" (p "会话列表" = Ocmini_cmd.Prompt "会话列表");
   check "sessions-slash" (p "/sessions" = Ocmini_cmd.List_sessions);
-  check "switch-session" (p "切换到会话 2" = Ocmini_cmd.Switch_session "2");
+  check "switch-session-prompt" (p "切换到会话 2" = Ocmini_cmd.Prompt "切换到会话 2");
   check "rename" (p "/rename 新标题" = Ocmini_cmd.Rename_session "新标题");
   check "fork" (p "/fork" = Ocmini_cmd.Fork_session);
-  check "undo" (p "撤销" = Ocmini_cmd.Undo);
+  check "undo-prompt" (p "撤销" = Ocmini_cmd.Prompt "撤销");
   check "redo" (p "/redo" = Ocmini_cmd.Redo);
   check "copy" (p "/copy" = Ocmini_cmd.Copy_last);
-  check "export" (p "导出会话" = Ocmini_cmd.Export_session);
+  check "export-prompt" (p "导出会话" = Ocmini_cmd.Prompt "导出会话");
   check "timeline" (p "/timeline" = Ocmini_cmd.Timeline);
   check "find" (p "/find needle" = Ocmini_cmd.Find_in_session "needle");
-  check "usage" (p "用量" = Ocmini_cmd.Usage);
+  check "usage-prompt" (p "用量" = Ocmini_cmd.Prompt "用量");
   check "mcps" (p "/mcps" = Ocmini_cmd.List_mcps);
-  check "plugins" (p "插件列表" = Ocmini_cmd.List_plugins);
+  check "plugins-prompt" (p "插件列表" = Ocmini_cmd.Prompt "插件列表");
   check "skills" (p "/skills" = Ocmini_cmd.List_skills);
   check "themes" (p "/themes" = Ocmini_cmd.List_themes);
   check "connect" (p "/connect" = Ocmini_cmd.Connect None);
   check "diff" (p "/diff" = Ocmini_cmd.Diff);
-  check "todo" (p "待办" = Ocmini_cmd.Todo);
-  check "jobs" (p "后台任务" = Ocmini_cmd.Jobs);
-  check "subagents" (p "子会话" = Ocmini_cmd.Subagents);
+  check "todo-prompt" (p "待办" = Ocmini_cmd.Prompt "待办");
+  check "jobs-prompt" (p "后台任务" = Ocmini_cmd.Prompt "后台任务");
+  check "subagents-prompt" (p "子会话" = Ocmini_cmd.Prompt "子会话");
   check "settings" (p "/settings" = Ocmini_cmd.Settings);
   check "btw" (p "/btw why" = Ocmini_cmd.Btw "why");
+  (* dialogue settings go to the model: branch talk is a prompt,
+   never a model switch *)
+  check "branch-not-model"
+    (p "目前的分支是什么分支，换到主"
+     = Ocmini_cmd.Prompt "目前的分支是什么分支，换到主");
+  check "unknown-slash-prompt"
+    (p "/frobnicate x" = Ocmini_cmd.Prompt "/frobnicate x");
+  (* settings tools injected for ocmini only *)
+  check "tools-switch-model"
+    (List.mem "switch_model" Ocmini_tools.names);
+  check "tools-list-models" (List.mem "list_models" Ocmini_tools.names);
+  check "tools-status" (List.mem "status" Ocmini_tools.names);
+  check "tools-count" (List.length Ocmini_tools.definitions >= 10);
+  check "tools-instruction"
+    (has Ocmini_tools.instruction "switch_model"
+     && has Ocmini_tools.instruction "git branch");
   print_endline "test_ocmini ok"

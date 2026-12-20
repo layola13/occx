@@ -436,6 +436,13 @@ type context = {
      string)
     result)
     option;
+  (* Frontend-injected extra direct tools (ocmini settings tools):
+     names plus a host handler returning receipt text. Only the
+     ocmini surface registers these; occ tool surface is unchanged.
+     No permission assert: these are the user's own dialogue
+     settings, executed by the frontend that injected them. *)
+  extra_tools : string list;
+  extra_handler : (string -> Message.json -> (string, string) result) option;
 }
 
 let make_context ~cwd ?location ?project_directory ~session_id ?message_id ?(policy = Permission.empty)
@@ -453,6 +460,7 @@ let make_context ~cwd ?location ?project_directory ~session_id ?message_id ?(pol
     ?(subagent_join = false) ?(codemode_shell_timeout = false)
     ?(wait_offered = false)
     ?agent_id ?home ?(simulated_tools = []) ?simulated_handler
+    ?(extra_tools = []) ?extra_handler
     ?permission_scope ?(on_save = fun _ _ -> ()) () =
   {
     cwd;
@@ -505,6 +513,8 @@ let make_context ~cwd ?location ?project_directory ~session_id ?message_id ?(pol
     home;
     simulated_tools;
     simulated_handler;
+    extra_tools;
+    extra_handler;
   }
 
 let format_file context path =
@@ -2170,6 +2180,25 @@ let execute_call_inner context call =
           | None ->
               failed call "tool.execution"
                 "No tool named \"execute\" is currently available. Please use a tool from the available tool list.")
+      | name when List.mem name context.extra_tools -> (
+          match context.extra_handler with
+          | None ->
+              failed call "tool.execution"
+                (Printf.sprintf
+                   "No tool named \"%s\" is currently available. Please use a \
+                    tool from the available tool list."
+                   name)
+          | Some handler -> (
+              match handler name call.input with
+              | Error message -> failed call "tool.execution" message
+              | Ok text ->
+                  settle call
+                    (Completed
+                       {
+                         content = [ Message.ToolText { text } ];
+                         metadata = None;
+                         output = None;
+                       })))
       | name when List.mem_assoc name context.simulated_tools -> (
           let action = List.assoc name context.simulated_tools in
           ignore
