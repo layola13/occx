@@ -4435,7 +4435,7 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
     ?copy_icon ~width (message : Message.t) =
   match message with
   | Message.Assistant
-      { base = msg_base; agent; model; error; retry; _ } ->
+      { base = msg_base; agent; model; error; retry; time_completed; _ } ->
       let interrupted =
         match error with
         | Some e -> e.message = "Step interrupted"
@@ -4465,12 +4465,58 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
               ^ base "/models";
               "";
             ]
-        | Some e when not interrupted && retry = None ->
-            [ "   "
-              ^ styled ~color theme.Tui_theme.text_feedback_error.base
-                  ("Error: "
-                  ^ if e.message = "" then "Unknown error" else e.message);
-              "" ]
+        | Some e when not interrupted && retry = None -> (
+            (* component/usage.tsx UsageLimitNotice: marginLeft 2,
+               left SplitBorder, paddingLeft 1, paddingTop/Bottom
+               1; title base, body muted word-wrapped with the
+               model.list key in base, then each offered step's
+               label and link. Console serves the opencode and
+               opencode-go providers here (fromConsole); served
+               excludes Go itself. *)
+            match
+              Tui_screens.limit_notice
+                ~from_console:
+                  (model.providerID = "opencode"
+                  || model.providerID = "opencode-go")
+                ~served:(model.providerID = "opencode")
+                ~model_name:(Option.value model_name ~default:model.id)
+                ~base_ms:
+                  (Int64.to_float
+                     (Option.value time_completed
+                        ~default:msg_base.Message.time_created))
+                e
+            with
+            | Some notice ->
+                let muted = styled ~color theme.Tui_theme.text_muted in
+                let base = styled ~color theme.Tui_theme.text_base in
+                let border =
+                  "  " ^ styled ~color theme.Tui_theme.border_base "┃"
+                in
+                let inner = max 1 (width - 4) in
+                let rows text =
+                  wrap_styled inner text
+                  |> List.map (fun line -> border ^ " " ^ line)
+                in
+                let body =
+                  muted notice.Tui_screens.notice_body
+                  ^
+                  match notice.notice_key with
+                  | Some key -> " " ^ base key ^ muted " to continue."
+                  | None -> ""
+                in
+                (border :: rows (base notice.notice_title))
+                @ rows body
+                @ List.concat_map
+                    (fun (label, href) ->
+                      (border :: rows (muted label)) @ rows (base href))
+                    notice.notice_links
+                @ [ border; "" ]
+            | None ->
+                [ "   "
+                  ^ styled ~color theme.Tui_theme.text_feedback_error.base
+                      ("Error: "
+                      ^ if e.message = "" then "Unknown error" else e.message);
+                  "" ])
         | _ -> []
       in
       let retry_lines =

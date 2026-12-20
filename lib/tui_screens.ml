@@ -1430,6 +1430,277 @@ let go_upsell_has_code instructions =
   in
   search 0
 
+(* ---------- UsageLimitNotice (component/usage.tsx useLimitNotice
+   + goNotice, util/usage-limits.ts) ----------
+
+   Why a turn stopped at a usage limit or for lack of credits, and
+   how to keep going; nothing for other errors. A Go refusal, usage
+   limit or empty balance says what happened, when Go comes back,
+   and links the steps OpenCode Console offers in its metadata.
+   Without an offered step it is left to the error line shown
+   before, except that a limit or empty balance names who can take
+   the step. *)
+
+type limit_notice = {
+  notice_title : string;
+  notice_body : string;
+  notice_key : string option;
+  notice_links : (string * string) list;
+}
+
+(* util/usage-limits.ts goActionLabel: naming [plan] where it
+   renews or resumes *)
+let go_action_label ~plan = function
+  | "renew" -> "Renew " ^ plan
+  | "pay" -> "Pay for next month"
+  | "update_payment" -> "Update payment method"
+  | "resume" -> "Resume " ^ plan
+  | "extra_usage" -> "Turn on Use balance"
+  | "upgrade" -> "Upgrade to Go Plus"
+  | "add_balance" -> "Add balance"
+  | kind -> kind
+
+(* util/usage-limits.ts goWindowName *)
+let go_window_name = function Some "5 hour" -> Some "5-hour" | name -> name
+
+let month_abbrev =
+  [|
+    "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep"; "Oct";
+    "Nov"; "Dec";
+  |]
+
+(* util/usage-limits.ts formatDay: "Dec 20" *)
+let format_day ms =
+  let tm = Unix.localtime (ms /. 1000.) in
+  Printf.sprintf "%s %d" month_abbrev.(tm.Unix.tm_mon) tm.Unix.tm_mday
+
+(* util/usage-limits.ts formatReset: the day, with the time unless
+   it is midnight here, or just the time when that is today *)
+let format_reset ?(now_ms = Unix.gettimeofday () *. 1000.) ms =
+  let tm = Unix.localtime (ms /. 1000.) in
+  let today = Unix.localtime (now_ms /. 1000.) in
+  if tm.Unix.tm_year = today.Unix.tm_year && tm.Unix.tm_yday = today.Unix.tm_yday
+  then format_reset_time ms ^ " today"
+  else if tm.Unix.tm_hour = 0 && tm.Unix.tm_min = 0 then format_day ms
+  else format_day ms ^ ", " ^ format_reset_time ms
+
+(* util/usage-limits.ts field scans over the raw response body:
+   a quoted field name, colon, quoted value; first match wins *)
+let body_string_field body name =
+  match body with
+  | None -> None
+  | Some body ->
+      let needle = "\"" ^ name ^ "\"" in
+      let n = String.length body and m = String.length needle in
+      let is_space c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+      let rec scan i =
+        if i + m > n then None
+        else if String.sub body i m <> needle then scan (i + 1)
+        else
+          let j = ref (i + m) in
+          while !j < n && is_space body.[!j] do
+            incr j
+          done;
+          if !j >= n || body.[!j] <> ':' then scan (i + 1)
+          else begin
+            incr j;
+            while !j < n && is_space body.[!j] do
+              incr j
+            done;
+            if !j >= n || body.[!j] <> '"' then scan (i + 1)
+            else
+              let start = !j + 1 in
+              match String.index_from_opt body start '"' with
+              | Some stop when stop > start ->
+                  Some (String.sub body start (stop - start))
+              | _ -> scan (i + 1)
+          end
+      in
+      scan 0
+
+(* util/usage-limits.ts refusalReset: Console names it resetsAt in
+   every protocol's error envelope *)
+let refusal_reset_ms body =
+  Option.bind (body_string_field body "resetsAt") Schema_contracts.parse_iso_ms
+
+(* util/usage-limits.ts goLimitName / goLimitLink *)
+let go_limit_name body = body_string_field body "limitName"
+
+let go_limit_link body =
+  match body_string_field body "workspace" with
+  | Some workspace when Schema_contracts.go_workspace_valid workspace ->
+      "https://opencode.ai/console/" ^ workspace ^ "/go"
+  | _ -> "https://opencode.ai/console"
+
+let limit_notice ?now_ms ?workspace_name ?(from_console = false)
+    ?(served = false) ?(key = "/models") ~model_name ~base_ms
+    (error : Message.error) =
+  (* util/usage-limits.ts retryReset: nothing past 45 days, as a
+     bad header *)
+  let reset =
+    match refusal_reset_ms error.response_body with
+    | Some _ as reset -> reset
+    | None -> (
+        match error.retryAfterMs with
+        | Some delay when delay >= 0 && delay <= 45 * 86_400_000 ->
+            Some (base_ms +. float_of_int delay)
+        | _ -> None)
+  in
+  let resets =
+    match reset with
+    | None -> ""
+    | Some at -> "Resets " ^ format_reset ?now_ms at ^ ". "
+  in
+  let notice title body links =
+    Some
+      {
+        notice_title = title;
+        notice_body = body;
+        notice_key = Some key;
+        notice_links = links;
+      }
+  in
+  (* component/usage.tsx goNotice *)
+  let go_notice () =
+    (* Console's free limit says the workspace has Go while this
+       client is still on a free model: the fix is to pick a Go
+       model, not a step in Console's metadata. *)
+    if error.type_ = "provider.go-active" then
+      notice "OpenCode Go is active" "Switch to an OpenCode Go model with" []
+    else
+      (* Any provider can answer 402 with a body, so only OpenCode
+         Console's own gets Go's wording. *)
+      let funding = error.status = Some 402 && from_console in
+      if
+        (not funding) && error.type_ <> "provider.go-limit"
+        && error.type_ <> "provider.go-access"
+      then None
+      else
+        match Schema_contracts.go_refusal_decode error.response_body with
+        | None -> None
+        | Some refusal ->
+            let plan = Schema_contracts.go_plan_name refusal.product in
+            let links =
+              List.filter_map
+                (fun action ->
+                  Option.map
+                    (fun (action : Schema_contracts.go_action) ->
+                      (go_action_label ~plan action.kind ^ ":", action.url))
+                    action)
+                [ refusal.action; refusal.secondary ]
+            in
+            (* Console offers no step to a plain member or a service
+               key, only who can take it, so the notice says the
+               same. *)
+            let admin text = if links <> [] then "" else text ^ " " in
+            if funding then
+              if
+                refusal.source = None
+                || (links = [] && refusal.workspace = None)
+              then None
+              else
+                let title =
+                  if refusal.source = Some "go_balance" then
+                    "OpenCode Go limit used up"
+                  else "Your balance is empty"
+                in
+                let empty =
+                  if refusal.source = Some "go_balance" then
+                    "Your balance has run out. "
+                  else ""
+                in
+                notice title
+                  (empty
+                  ^ admin "An owner or admin can add balance."
+                  ^ "Switch to a free model with")
+                  links
+            else if error.type_ = "provider.go-limit" then
+              if links = [] && refusal.workspace = None then None
+              else
+                let window =
+                  match go_window_name refusal.limit_name with
+                  | Some window -> window ^ " "
+                  | None -> ""
+                in
+                notice
+                  ("OpenCode " ^ plan ^ " " ^ window ^ "limit reached")
+                  (resets
+                  ^ admin "An owner or admin can turn on Use balance."
+                  ^ "Switch to a free model with")
+                  links
+            else if links = [] then None
+            else
+              let body text = text ^ " Switch to a free model with" in
+              match refusal.reason with
+              | Some "ended" ->
+                  notice
+                    ("OpenCode " ^ plan ^ " has ended")
+                    (body "Your sessions and settings are unchanged.")
+                    links
+              | Some "paused" -> (
+                  match refusal.resumes_at_ms with
+                  | None ->
+                      notice
+                        ("OpenCode " ^ plan ^ " is paused")
+                        (body "It resumes on its own at the end of the pause.")
+                        links
+                  | Some resumes_at ->
+                      notice
+                        ("OpenCode " ^ plan ^ " is paused until "
+                        ^ format_day resumes_at)
+                        (body "It resumes on its own then.")
+                        links)
+              | Some "lapsed" ->
+                  notice
+                    ("OpenCode " ^ plan ^ " is waiting for its renewal")
+                    (body
+                       (match refusal.action with
+                       | Some { kind = "pay"; _ } ->
+                           plan ^ " comes back as soon as next month is paid."
+                       | _ ->
+                           plan
+                           ^ " comes back once the payment method is updated."))
+                    links
+              | _ -> None
+  in
+  match go_notice () with
+  | Some _ as found -> found
+  | None ->
+      if error.type_ = "provider.go-limit" then
+        let window =
+          match go_limit_name error.response_body with
+          | Some name -> name ^ " "
+          | None -> ""
+        in
+        notice
+          ("OpenCode Go " ^ window ^ "usage limit reached")
+          (resets ^ "Switch to a free model with")
+          [
+            ( "Or turn on Extra Usage on your Go page to keep going now:",
+              go_limit_link error.response_body );
+          ]
+      else if error.type_ = "provider.model-budget-limit" then
+        notice
+          (model_name ^ " usage limit reached")
+          (resets ^ "Switch model with") []
+      else if error.type_ = "provider.budget-limit" then
+        notice "Usage limit reached"
+          (resets ^ "Paid models are paused. Switch to a free model with")
+          []
+      else if error.status = Some 402 && served then
+        Some
+          {
+            notice_title =
+              Option.value workspace_name ~default:"Your workspace"
+              ^ " is out of credits";
+            notice_body =
+              "Paid models are paused until an admin adds credits in \
+               OpenCode Console.";
+            notice_key = None;
+            notice_links = [];
+          }
+      else None
+
 (* ---------- DialogWorkspaceFileChanges ---------- *)
 
 type workspace_file_change = {

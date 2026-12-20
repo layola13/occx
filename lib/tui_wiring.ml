@@ -286,9 +286,29 @@ let session_entry_of ?directory (session : Session.t) =
     ~created_ms:session.time_created ~updated_ms:session.time_updated
     ?footer ?gutter ~cost:(cost_of_session session) ()
 
-let sessions_of_store ?directory ?(limit = 500) store =
-  Session_store.list store ~limit ()
-  |> List.map (session_entry_of ?directory)
+(* context/local.tsx syncs every pinned id on its own (tabs
+   disabled only) and dialog-session-list.tsx adds pins back from
+   that global set: "Pins are global, even when the current
+   directory or page excludes them." The snapshot page alone
+   (newest [limit]) would drop an old pin, so pinned sessions the
+   page misses are fetched by id (metadata only, no history) and
+   appended; the dialog still excludes child/archived pins and
+   applies search. Unknown ids stay absent, as a failed sync
+   leaves them missing in the original. *)
+let sessions_of_store ?directory ?(limit = 500) ?(pinned = []) store =
+  let listed = Session_store.list store ~limit () in
+  let listed_ids = List.map (fun (s : Session.t) -> s.id) listed in
+  let seen = ref listed_ids in
+  let pinned_sessions =
+    pinned
+    |> List.filter_map (fun id ->
+           if List.mem id !seen then None
+           else begin
+             seen := id :: !seen;
+             Session_store.get_metadata store id
+           end)
+  in
+  List.map (session_entry_of ?directory) (listed @ pinned_sessions)
 
 (* context/storage.tsx session-list prefs + context/local.tsx
    pinned sessions: state/latest/tui/session-list.json
@@ -928,7 +948,15 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
   let models = models_of_catalog ?workspace_name catalog in
   timing_log "data_of.models" t_models;
   let t_sessions = Unix.gettimeofday () in
-  let sessions = sessions_of_store ~directory store in
+  let session_pinned = load_pinned () in
+  let session_tabs_enabled = tabs_enabled_of settings_stored in
+  (* context/local.tsx: pinned ids sync individually only while
+     session tabs are disabled *)
+  let sessions =
+    sessions_of_store ~directory
+      ~pinned:(if session_tabs_enabled then [] else session_pinned)
+      store
+  in
   timing_log "data_of.sessions" t_sessions;
   let agent_list = agents_of_registry agents in
   let commands =
@@ -941,8 +969,8 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
     sessions;
     session_all_projects =
       load_session_all_projects ~tabs_scope:(tabs_scope_of settings_stored);
-    session_pinned = load_pinned ();
-    session_tabs_enabled = tabs_enabled_of settings_stored;
+    session_pinned;
+    session_tabs_enabled;
     candidates =
       (let t = Unix.gettimeofday () in
        let result =
