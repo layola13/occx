@@ -11814,7 +11814,25 @@ let () =
                 ])
       in
       record_event_loc state ~location:directory "project.updated" info
-      end
+      end;
+      (* Every activated git checkout joins the worktree
+         inventory (dual-serve par194): a linked worktree as a
+         git-strategy row, another main checkout of the same
+         project (clone) as an unowned row. Without this,
+         worktree.list misses it and create from it fails
+         source-not-found, where the original lists it and
+         creates from it. Plain directories register nothing. *)
+      (match (state.db, Project_id.git_dir_of directory) with
+       | Some db, Some (checkout, git_dir) ->
+           let linked =
+             Project_id.common_git_dir git_dir <> git_dir
+           in
+           ignore
+             (Sqlite_store.worktree_create db ~project_id
+                ~directory:checkout
+                ?strategy:(if linked then Some "git" else None)
+                ())
+       | _ -> ())
 
 let project_list_rows state archived =
   match state.db with
