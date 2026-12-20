@@ -27,20 +27,39 @@ let () =
     in
     go (Sys.getcwd ()) 8
   in
+  let shared =
+    [
+      "ocmini_cmd.ml";
+      "ocmini_tools.ml";
+      "ocmini_error.ml";
+      "muse_common.ml";
+      "waterfall_actions.ml";
+    ]
+  in
+  let shared_path file =
+    let ocmini = Filename.concat repo ("plugins/ocmini/" ^ file) in
+    if Sys.file_exists ocmini then ocmini
+    else Filename.concat repo ("plugins/muse-mode/" ^ file)
+  in
   let plugin_src = Filename.concat repo "plugins/codex-skin" in
   let plugin_dir = Filename.concat root "codex-skin" in
   Unix.mkdir plugin_dir 0o755;
   let compile part =
     let command =
       Printf.sprintf
-        "cp %s %s %s %s %s && cd %s && ocamlopt -thread -o %s unix.cmxa threads.cmxa json.ml plugin_sdk.ml codex_skin_common.ml %s"
+        "cp %s %s %s %s %s %s && cd %s && ocamlopt -thread -o %s unix.cmxa threads.cmxa json.ml plugin_sdk.ml codex_skin_common.ml %s %s"
         (Filename.quote (Filename.concat repo "lib/json.ml"))
         (Filename.quote (Filename.concat repo "lib/plugin_sdk.ml"))
+        (String.concat " "
+           (List.map
+              (fun file -> Filename.quote (shared_path file))
+              shared))
         (Filename.quote (Filename.concat plugin_src "codex_skin_common.ml"))
         (Filename.quote (Filename.concat plugin_src (part ^ ".ml")))
         (Filename.quote plugin_dir)
         (Filename.quote plugin_dir)
         (Filename.quote (Filename.concat plugin_dir part))
+        (String.concat " " shared)
         (Filename.quote (part ^ ".ml"))
     in
     check ("compile " ^ part) (Sys.command command = 0)

@@ -1,44 +1,60 @@
-(* ocmini built-in settings tools: injected only into the ocmini
-   frontend's model turns (never into occ TUI/mini/serve/run, whose
-   tool surface stays 1:1 with the original). Dialogue settings are
-   decided by the model, not by regex matching in the frontend:
-   the model calls one of these tools, the frontend executes it
-   against the same core API as the slash commands, and the tool
-   result is the receipt the model relays to the user.
+(* ocmini plugin: dialogue settings tool definitions, injected
+   only into the ocmini/muse/codex waterfall frontends' model
+   turns via the generic frontend context hook (never into occ
+   TUI/mini/serve/run, whose tool surface stays 1:1 with the
+   original). Dialogue settings are decided by the model, not
+   by regex matching in the frontend: the model calls one of
+   these tools, the plugin validates/decides (waterfall_actions)
+   and the host executes the generic core action, whose receipt
+   the model relays to the user.
 
    Model/agent lists are never hardcoded here: list_models /
    list_agents and switch validation resolve against the live
-   catalog/config at call time, so upstream or customer-added
-   models work without a code change. *)
+   catalog/config snapshot the host sends with each tool call,
+   so upstream or customer-added models work without a code
+   change. *)
 
-let tool ~name ~description properties required : Provider_openai.tool =
-  {
-    Provider_openai.name;
-    description;
-    input_schema =
-      Message.Object
-        [
-          ("type", Message.String "object");
-          ( "properties",
-            Message.Object
-              (List.map
-                 (fun (key, kind, desc) ->
-                   ( key,
-                     Message.Object
-                       [
-                         ("type", Message.String kind);
-                         ("description", Message.String desc);
-                       ] ))
-                 properties) );
-          ( "required",
-            Message.Array (List.map (fun key -> Message.String key) required)
-          );
-          ("additionalProperties", Message.Bool false);
-        ];
-    async_ = None;
-    native = None;
-    freeform = None;
-  }
+type definition = {
+  name : string;
+  description : string;
+  properties : (string * string * string) list;
+  required : string list;
+}
+
+let tool ~name ~description properties required =
+  { name; description; properties; required }
+
+let schema_json definition =
+  Json.Object
+    [
+      ("type", Json.String "object");
+      ( "properties",
+        Json.Object
+          (List.map
+             (fun (key, kind, desc) ->
+               ( key,
+                 Json.Object
+                   [
+                     ("type", Json.String kind);
+                     ("description", Json.String desc);
+                   ] ))
+             definition.properties) );
+      ( "required",
+        Json.Array
+          (List.map (fun key -> Json.String key) definition.required) );
+      ("additionalProperties", Json.Bool false);
+    ]
+
+let definition_json definition =
+  Json.Object
+    [
+      ("name", Json.String definition.name);
+      ("description", Json.String definition.description);
+      ("inputSchema", schema_json definition);
+    ]
+
+let definitions_json definitions =
+  Json.Array (List.map definition_json definitions)
 
 let definitions =
   [
@@ -123,7 +139,7 @@ let definitions =
       [ "action" ];
   ]
 
-let names = List.map (fun (t : Provider_openai.tool) -> t.name) definitions
+let names = List.map (fun definition -> definition.name) definitions
 
 (* Appended to the system prompt for ocmini turns only. *)
 let instruction =

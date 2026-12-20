@@ -31,14 +31,14 @@ let () =
             ~run_mode:(fun _ -> Some "muse")
             ~run_layout:(fun _ -> Some (frontend_layout_json ()))
             (fun _ ->
-              Muse_common.write_on true;
+              Waterfall_actions.enter_mode "muse";
               Ok [ Muse_common.status_text () ]);
           command ~key:"muse-mode.leave" ~title:"Back to opencode"
             ~description:"Return to the original opencode frontend"
             ~slash:"opencode"
             ~run_mode:(fun _ -> Some "opencode")
             (fun _ ->
-              Muse_common.write_on false;
+              Waterfall_actions.leave_mode ();
               Ok [ "opencode mode" ]);
           command ~key:"muse-mode.status" ~title:"Muse status"
             ~description:"Global conversation and memory state"

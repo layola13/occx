@@ -19,7 +19,7 @@ let memory_summary () =
   Muse_common.memory_text memory
 
 let entry_lines ~width (kind, text) =
-  let text = String.trim text in
+  let text = String.trim (Waterfall_actions.explain_entry kind text) in
   if text = "" then []
   else
     match kind with
@@ -166,11 +166,20 @@ let render json =
   }
 
 let () =
+  Waterfall_actions.enter_mode "muse";
   serve_frontend ~name:"muse" ~exit_slashes:[ "opencode" ]
     ~keys:[ "ctrl+p"; "ctrl+t" ] ~render
+    ~session_id:Muse_common.global_session_id ~global_session:true
+    ~title:"Muse"
+    ~on_context:(Waterfall_actions.handle_context ~mode:"muse")
+    ~on_command:(Waterfall_actions.handle_command ~mode:"muse")
+    ~on_tool:(Waterfall_actions.handle_tool ~mode:"muse")
+    ~on_header:(Waterfall_actions.handle_header ~mode:"muse")
+    ~on_cleanup:Waterfall_actions.leave_mode
     ~on_key:(fun key _ ->
       (match key with
        | "ctrl+p" -> show_memory := not !show_memory
        | "ctrl+t" -> show_thinking := not !show_thinking
        | _ -> ());
       "repaint")
+    ()

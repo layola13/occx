@@ -2641,40 +2641,40 @@ let simulated_permission_list tools =
       else [ (name, permission); (catalog_path, permission) ])
     tools
 
-(* ocmini settings tools host: registered by the ocmini frontend
-   (mini_live_terminal ~ocmini:true) for its current session only.
-   Given a session id it returns the tool handler when that session
-   is the ocmini frontend's live session, [None] otherwise -- so
-   occ TUI/mini/serve/run turns and subagent children never see the
-   settings tools, keeping the occ tool surface 1:1. *)
-(* Frontend mode switch (plugin dispatch_result mode, or
-   /mini-mode /muse-mode /opencode in the waterfall frontend):
-   (mode, session_id, layout descriptor). The dispatch loop
-   re-enters the requested frontend on the SAME session -- one
-   global conversation, context preserved across
-   mini/muse/opencode and plugin layout modes. *)
-let pending_frontend : (string * string * Json.t option) option ref =
+(* Generic plugin-frontend context hook: while a plugin
+   frontend renderer is live, it may inject dialogue tools
+   (and an optional instruction layer) into its own session's
+   turns through the frontend context protocol
+   (Plugin_sdk.serve_frontend on_context/on_tool). Registered
+   by mini_live_terminal for the renderer's current session
+   only; [None] on every occ surface and for subagent
+   children, keeping the occ tool surface 1:1. All tool
+   definitions, validation and receipts are plugin-side; the
+   host only executes generic core actions the plugin
+   delegates. *)
+type frontend_context = {
+  definitions : Provider_openai.tool list;
+  instruction : string option;
+  handler : string -> Message.json -> (string, string) result;
+}
+
+let frontend_context_host :
+    (string -> frontend_context option) option ref =
   ref None
 
-let ocmini_settings_host :
-    (string -> (string -> Message.json -> (string, string) result) option)
-    option
-    ref =
-  ref None
-
-let ocmini_settings_handler session_id =
-  match !ocmini_settings_host with
+let frontend_context_of session_id =
+  match !frontend_context_host with
   | Some host -> host session_id
   | None -> None
 
-(* muse-mode frontend's live session id (the single global
-   conversation), [None] outside muse mode. Muse turns get the
-   personal-assistant instruction layer + MEMORY/USER summaries
-   and the muse_* dialogue tools on top of the settings tools;
-   every other surface is unchanged. *)
-let muse_frontend_session : string option ref = ref None
-
-let is_muse_session session_id = !muse_frontend_session = Some session_id
+(* Frontend mode switch (plugin dispatch_result mode, or a
+   mode-switch action from a plugin frontend): (mode,
+   session_id, layout descriptor). The dispatch loop re-enters
+   the requested frontend on the SAME session -- one global
+   conversation, context preserved across frontends and
+   plugin layout modes. *)
+let pending_frontend : (string * string * Json.t option) option ref =
+  ref None
 
 (* Process-wide catalog fetch singleton (memory red line): every
    load_context / config reload used to build a fresh
@@ -11198,17 +11198,13 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
       ~local_id:(session.Session.location.workspaceID = None)
       ()
   in
-  (* ocmini only: dialogue settings tools, decided by the model.
-     [None] on every occ surface and for subagent children. *)
-  let ocmini_handler = ocmini_settings_handler session.Session.id in
-  let muse_turn =
-    ocmini_handler <> None && is_muse_session session.Session.id
-  in
+  (* Plugin frontend only: dialogue tools the live frontend
+     renderer injects for its session. [None] on every occ
+     surface and for subagent children. *)
+  let frontend_context = frontend_context_of session.Session.id in
   let tools =
-    match ocmini_handler with
-    | Some _ ->
-        tools @ Ocmini_tools.definitions
-        @ if muse_turn then Muse_mode.definitions else []
+    match frontend_context with
+    | Some context -> tools @ context.definitions
     | None -> tools
   in
   (* History is loaded fresh at every step (advanceToStep), not
@@ -11284,13 +11280,10 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
     system_parts_for ~directory:(session_directory session) ~session ctx agent
   in
   let system =
-    match ocmini_handler with
-    | Some _ when muse_turn ->
-        (* fresh MEMORY/USER summaries every turn, so a note saved
-           by muse_remember is live from the next turn *)
-        system @ [ Muse_mode.instruction (Muse_mode.load_memory ()) ]
-    | Some _ -> system @ [ Ocmini_tools.instruction ]
-    | None -> system
+    match frontend_context with
+    | Some { instruction = Some instruction; _ } ->
+        system @ [ instruction ]
+    | _ -> system
   in
   (* Whether the attempt that just failed had produced output;
      overflow recovery is barred once it has (step.ts). *)
@@ -11335,10 +11328,11 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
       | Some max -> step >= max
       | None -> false
     in
-    (* ocmini switch_model lands on the session during a step; the
-       next step of the same turn already uses the new model. *)
+    (* A frontend switch_model action lands on the session
+       during a step; the next step of the same turn already
+       uses the new model. *)
     let model =
-      match ocmini_handler with
+      match frontend_context with
       | Some _ -> Option.value session.Session.model ~default:model
       | None -> model
     in
@@ -11649,12 +11643,16 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                          (Turn.Tool_progress
                             { id = "simulated"; metadata })))
                 ~extra_tools:
-                  (match ocmini_handler with
-                   | Some _ ->
-                       Ocmini_tools.names
-                       @ if muse_turn then Muse_mode.names else []
+                  (match frontend_context with
+                   | Some context ->
+                       List.map
+                         (fun (tool : Provider_openai.tool) -> tool.name)
+                         context.definitions
                    | None -> [])
-                ?extra_handler:ocmini_handler
+                ?extra_handler:
+                  (Option.map
+                     (fun context -> context.handler)
+                     frontend_context)
                 ?ends_turn_tool:
                   (Option.map (fun _ -> "structured_output") structured)
                 ?structured_output:
@@ -13999,7 +13997,7 @@ let run_command args =
    mutex-serialized and seq-guarded against out-of-order frames
    from the turn thread; the cursor parks at the input insertion
    point after every paint. *)
-let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path ctx
+let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
     ~options session =
   match Mini.validate_options options with
   | Error message -> Mini.fail message
@@ -14029,7 +14027,7 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
             else options
           in
           let options =
-            if ocmini then
+            if plugin_frontend then
               {
                 options with
                 Mini.thinking_show = true;
@@ -14160,21 +14158,12 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
           let paint_width = ref 0 in
           let last_seq = ref (-1) in
           let paint_suppressed = ref false in
-          (* muse header/status memory state: loaded once, refreshed
-             by /muse-memory and muse_remember (paint never does IO) *)
-          let muse_memory =
-            ref
-              (if muse then Muse_mode.load_memory ()
-               else Muse_mode.empty_memory)
-          in
           (* plugin frontend renderer: the plugin's own TUI
-             process owns layout/cells/composer/footer; host
-             forwards snapshots and paints returned lines *)
-          let renderer =
-            match renderer_path with
-            | Some path -> Frontend_plugin.spawn path
-            | None -> None
-          in
+             process owns layout/cells/composer/footer and all
+             frontend logic (slash parsing, dialogue tools,
+             notices); host forwards snapshots, executes generic
+             core actions and paints returned lines *)
+          let renderer = renderer in
           let renderer_cursor = ref (0, 0) in
           let paint_state seq state =
             Mutex.lock paint_mutex;
@@ -14183,7 +14172,7 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
               let width, height = Mini.terminal_size () in
               let renderer_frame =
                 match renderer with
-                | Some renderer when ocmini && renderer.Frontend_plugin.alive ->
+                | Some renderer when plugin_frontend && renderer.Frontend_plugin.alive ->
                     let mini = state.Mini_live.mini in
                     let kind_name = function
                       | Mini.User -> "user"
@@ -14196,9 +14185,7 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                     in
                     let entry_pair (entry : Mini.entry) =
                       ( kind_name entry.Mini.kind,
-                        (if entry.Mini.kind = Mini.Error_entry then
-                           Ocmini_error.explain entry.Mini.text
-                         else entry.Mini.text),
+                        entry.Mini.text,
                         entry.Mini.detail )
                     in
                     let totals =
@@ -14312,15 +14299,9 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                         ]
                 | _ -> None
               in
-              let ocmini_entry_lines entries =
+              let fallback_entry_lines entries =
                 List.concat_map
                   (fun (entry : Mini.entry) ->
-                    let entry =
-                      if entry.Mini.kind = Mini.Error_entry then
-                        { entry with
-                          Mini.text = Ocmini_error.explain entry.Mini.text }
-                      else entry
-                    in
                     match layout with
                     | Some layout ->
                         Mini.layout_entry_lines ~width
@@ -14333,9 +14314,7 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
               let settled =
                 match renderer_frame with
                 | Some frame -> frame.Frontend_plugin.settled
-                | None ->
-                if ocmini then
-                  let header =
+                | None -> (
                     match layout with
                     | Some layout ->
                         let mini = state.Mini_live.mini in
@@ -14345,11 +14324,10 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                           ~agent:mini.Mini.agent
                           ~directory:(Sys.getcwd ())
                           ~version:options.Mini.version
-                    | None -> []
-                  in
-                  header
-                  @ ocmini_entry_lines state.Mini_live.mini.Mini.entries
-                else Mini.scrollback_lines ~width state.Mini_live.mini
+                        @ fallback_entry_lines
+                            state.Mini_live.mini.Mini.entries
+                    | None ->
+                        Mini.scrollback_lines ~width state.Mini_live.mini)
               in
               (* resize rewraps settled scrollback, so its line
                  count no longer matches what was printed: skip
@@ -14378,12 +14356,7 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                 match renderer_frame with
                 | Some frame -> frame.Frontend_plugin.live
                 | None ->
-                if ocmini then
-                  ocmini_entry_lines (Mini_live.live_entries state)
-                else
-                  List.concat_map
-                    (Mini.entry_lines ~width ~mono:options.Mini.mono)
-                    (Mini_live.live_entries state)
+                    fallback_entry_lines (Mini_live.live_entries state)
               in
               let footer =
                 match renderer_frame with
@@ -14393,88 +14366,59 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                       (frame.Frontend_plugin.cursor_row,
                        frame.Frontend_plugin.cursor_col);
                     frame.Frontend_plugin.footer
-                | _ ->
-                if ocmini && not (Mini_live.awaiting_blocker state)
-                then
-                  let mini = state.Mini_live.mini in
-                  let totals =
-                    Session.history mini.Mini.session
-                    |> List.fold_left
-                         (fun (acc : Message.tokens) message ->
-                           match message with
-                           | Message.Assistant { tokens = Some t; _ } ->
+                | _ -> (
+                    match layout with
+                    | Some layout
+                      when not (Mini_live.awaiting_blocker state) ->
+                        let mini = state.Mini_live.mini in
+                        let totals =
+                          Session.history mini.Mini.session
+                          |> List.fold_left
+                               (fun (acc : Message.tokens) message ->
+                                 match message with
+                                 | Message.Assistant
+                                     { tokens = Some t; _ } ->
+                                     {
+                                       Message.input =
+                                         acc.input +. t.input;
+                                       output = acc.output +. t.output;
+                                       reasoning =
+                                         acc.reasoning +. t.reasoning;
+                                       cache_read =
+                                         acc.cache_read +. t.cache_read;
+                                       cache_write =
+                                         acc.cache_write +. t.cache_write;
+                                     }
+                                 | _ -> acc)
                                {
-                                 Message.input = acc.input +. t.input;
-                                 output = acc.output +. t.output;
-                                 reasoning =
-                                   acc.reasoning +. t.reasoning;
-                                 cache_read =
-                                   acc.cache_read +. t.cache_read;
-                                 cache_write =
-                                   acc.cache_write +. t.cache_write;
+                                 Message.input = 0.;
+                                 output = 0.;
+                                 reasoning = 0.;
+                                 cache_read = 0.;
+                                 cache_write = 0.;
                                }
-                           | _ -> acc)
-                         {
-                           Message.input = 0.;
-                           output = 0.;
-                           reasoning = 0.;
-                           cache_read = 0.;
-                           cache_write = 0.;
-                         }
-                  in
-                  (if Mini_live.is_running state then
-                     [
-                       (match layout with
-                        | Some layout ->
-                            Mini.pad width layout.Mini.working_label
-                        | None ->
-                            Mini.ocmini_working_line ~width
-                              ~now:(Unix.gettimeofday ())
-                              ~label:
-                                (if muse then "Muse 工作中"
-                                 else "Working"));
-                     ]
-                   else [])
-                  @ (if muse && layout = None then
-                       [
-                         Mini.pad width
-                           (Printf.sprintf
-                              "Muse · 个人助理 · 单一全局对话 · %s · /muse-status /muse-memory /opencode"
-                              (if Muse_mode.memory_loaded !muse_memory
-                               then "记忆已载入"
-                               else "记忆未载入"));
-                       ]
-                     else [])
-                  @
-                  (match layout with
-                   | Some layout ->
-                       [
-                         Mini.layout_composer_line ~width layout mini;
-                         Mini.layout_footer_line ~width layout
-                           ~model:mini.Mini.model
-                           ~provider:mini.Mini.provider
-                           ~agent:mini.Mini.agent
-                           ~directory:(Sys.getcwd ())
-                           ~version:options.Mini.version
-                           ~tokens:(Mini_live.format_tokens totals);
-                       ]
-                   | None ->
-                       [
-                         Mini.ocmini_input_line ~width mini;
-                         Mini.ocmini_footer_line ~width
-                           ~prefix:(if muse then "muse · " else "")
-                           ~directory:(Sys.getcwd ())
-                           ~tokens:(Mini_live.format_tokens totals)
-                           ~pending:(Mini_live.pending_count state) mini;
-                       ])
-                else Mini_live.footer_lines ~width ~height state
+                        in
+                        (if Mini_live.is_running state then
+                           [ Mini.pad width layout.Mini.working_label ]
+                         else [])
+                        @ [
+                            Mini.layout_composer_line ~width layout mini;
+                            Mini.layout_footer_line ~width layout
+                              ~model:mini.Mini.model
+                              ~provider:mini.Mini.provider
+                              ~agent:mini.Mini.agent
+                              ~directory:(Sys.getcwd ())
+                              ~version:options.Mini.version
+                              ~tokens:(Mini_live.format_tokens totals);
+                          ]
+                    | _ -> Mini_live.footer_lines ~width ~height state)
               in
               let frame = live @ footer in
               (* No trailing newline after the last frame line:
                  printing it at the bottom row scrolls the screen,
                  the parked-row math then lands one row off and
                  every repaint leaves a copy of the footer info
-                 line in the scrollback (ocmini info-bar repeats).
+                 line in the scrollback.
                  Lines are joined, stale lines below are erased
                  with ED instead of newline-clearing. *)
               if !frame_height > 0 && !parked_row > 0 then
@@ -14497,20 +14441,16 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                  if renderer_frame <> None
                     && not (Mini_live.awaiting_blocker state)
                  then Some !renderer_cursor
-                 else if ocmini && not (Mini_live.awaiting_blocker state)
-                 then
-                   Some
-                     ( (if Mini_live.is_running state then 1 else 0)
-                       + (if muse && layout = None then 1 else 0),
-                       match layout with
-                       | Some layout ->
+                 else
+                   match layout with
+                   | Some layout
+                     when not (Mini_live.awaiting_blocker state) ->
+                       Some
+                         ( (if Mini_live.is_running state then 1 else 0),
                            Mini.text_width layout.Mini.composer_prompt
                            + Mini.text_width
-                               state.Mini_live.mini.Mini.input
-                       | None ->
-                           Mini.ocmini_input_cursor_col ~width
-                             state.Mini_live.mini )
-                 else Mini_live.footer_cursor ~width ~height state
+                               state.Mini_live.mini.Mini.input )
+                   | _ -> Mini_live.footer_cursor ~width ~height state
                with
                | Some (row, col) ->
                    let row = List.length live + row in
@@ -14759,11 +14699,13 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
               clear_and_repaint ()
             end
           in
-          (* ocmini frontend: natural-language system commands
-             (voice-rehearsal) intercepted before submit; anything
-             else is a normal prompt through the full core flow.
-             Returns true when the input was consumed locally. *)
-          let ocmini_notice text =
+          (* Plugin frontend logic lives in the renderer process
+             (slash parsing, dialogue-tool validation, notices,
+             memory/status/help text). The host forwards the
+             submitted line / tool call with a live state
+             snapshot and executes the generic core action the
+             plugin returns. *)
+          let frontend_notice text =
             Mini_live.engine_update engine (fun state ->
                 let mini = state.Mini_live.mini in
                 {
@@ -14779,20 +14721,40 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                     };
                 })
           in
-          (* --- ocmini simplified mappings of the TUI dialogs:
-             text presentation in the waterfall, dialogue/slash
-             input, same core API as the full TUI --- *)
-          let ocmini_mini () =
+          let frontend_error_notice text =
+            Mini_live.engine_update engine (fun state ->
+                let mini = state.Mini_live.mini in
+                {
+                  state with
+                  Mini_live.mini =
+                    {
+                      mini with
+                      Mini.input = "";
+                      cursor = 0;
+                      entries =
+                        mini.Mini.entries
+                        @ [
+                            {
+                              Mini.kind = Mini.Error_entry;
+                              text;
+                              detail = "";
+                            };
+                          ];
+                    };
+                })
+          in
+          let frontend_mini () =
             (Mini_live.engine_state engine).Mini_live.mini
           in
-          (* ocmini has exactly one conversation (fixed session,
-             resumed on every start): clearing archives the old
-             transcript and resets the same session in place.
-             Reset requested mid-turn (dialogue tool) is applied
-             once the turn settles, via [ocmini_pending_reset]. *)
-          let ocmini_pending_reset = ref false in
-          let ocmini_reset () =
-            let mini = ocmini_mini () in
+          (* One conversation, resumed on every start: clearing
+             archives the old transcript and resets the same
+             session in place. Reset requested mid-turn is
+             applied once the turn settles. The notice text is
+             the plugin's. *)
+          let frontend_pending_reset = ref false in
+          let frontend_pending_reset_notice = ref "" in
+          let frontend_reset notice =
+            let mini = frontend_mini () in
             let session = mini.Mini.session in
             let archived = Session.archive_and_reset session in
             ignore (Session_store.put ctx.store archived);
@@ -14826,11 +14788,8 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                         [
                           {
                             Mini.kind = Mini.System;
-                            text =
-                              if muse then
-                                "Muse 已清空重开：旧对话已归档，仍是同一个全局对话（模型/agent/目录/记忆不变）。"
-                              else
-                                "已清空重开：旧对话已归档，仍是同一个对话（模型/agent/目录不变）。"; detail = "";
+                            text = notice;
+                            detail = "";
                           };
                         ];
                       history = [];
@@ -14841,7 +14800,7 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                 });
             clear_and_repaint ()
           in
-          let ocmini_shell_text command =
+          let shell_text command =
             let ic =
               Unix.open_process_in
                 (command ^ " 2>&1 | head -c 4000")
@@ -14855,468 +14814,410 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
             ignore (Unix.close_process_in ic);
             String.trim (Buffer.contents buf)
           in
-          let muse_goal_text () =
-            match goal_of ctx with
-            | None -> None
-            | Some goal -> (
-                match
-                  Goal_wire.rpc_get goal
-                    (ocmini_mini ()).Mini.session.Session.id
-                with
-                | Some state ->
-                    Some
-                      (Goal.describe state
-                      ^ Printf.sprintf "（轮次 %d/%d）" state.Goal.rounds
-                          state.Goal.max_rounds)
-                | None -> None)
+          let live_models () =
+            Models_catalog.available_catalog ~getenv:Sys.getenv_opt
+              ~connected_ids:ctx.connected_ids ctx.catalog
+            |> Models_catalog.available_models
           in
-          let muse_status_now () =
-            let mini = ocmini_mini () in
-            Muse_mode.status_text ~provider:mini.Mini.provider
-              ~model:mini.Mini.model ~variant:mini.Mini.variant
-              ~agent:mini.Mini.agent ~directory:(Sys.getcwd ())
-              ~session_id:mini.Mini.session.Session.id
-              ~messages:(Session.count mini.Mini.session)
-              ~goal:(muse_goal_text ()) !muse_memory
+          let live_agents () =
+            Agent.list ctx.agents
+            |> List.filter (fun (agent : Agent.info) ->
+                   agent.mode <> Agent.Subagent && not agent.hidden)
           in
-          let ocmini_submit text =
-            (* Plugin layout frontend: its exit slashes (e.g.
-               /codex-skin again, /codex-off) leave back to the
-               original opencode frontend, same session. *)
-            let layout_exit =
-              let trimmed = String.trim text in
-              (match layout with
-               | Some layout ->
-                   List.exists
-                     (fun slash -> trimmed = "/" ^ slash)
-                     layout.Mini.exit_slashes
-               | None -> false)
-              ||
-              match renderer with
-              | Some renderer ->
-                  List.exists
-                    (fun slash -> trimmed = "/" ^ slash)
-                    renderer.Frontend_plugin.exit_slashes
-              | None -> false
+          (* Live state snapshot for plugin command/tool/header
+             decisions: core data only, no frontend logic. *)
+          let frontend_state_json () =
+            let mini = frontend_mini () in
+            let goal_fields =
+              match goal_of ctx with
+              | None -> [ ("goalEnabled", Json.Bool false) ]
+              | Some goal -> (
+                  match
+                    Goal_wire.rpc_get goal mini.Mini.session.Session.id
+                  with
+                  | Some state ->
+                      [
+                        ("goalEnabled", Json.Bool true);
+                        ("goalText", Json.String (Goal.describe state));
+                        ( "goalRounds",
+                          Json.Number (string_of_int state.Goal.rounds) );
+                        ( "goalMaxRounds",
+                          Json.Number
+                            (string_of_int state.Goal.max_rounds) );
+                      ]
+                  | None -> [ ("goalEnabled", Json.Bool true) ])
             in
-            if layout_exit then begin
-              pending_frontend :=
-                Some
-                  ( "opencode",
-                    (Mini_live.engine_state engine).Mini_live.mini
-                      .Mini.session.Session.id,
-                    None );
-              exit_now := true;
-              true
-            end
-            else
-            match Ocmini_cmd.parse text with
-            | Ocmini_cmd.Prompt _ -> false
-            | Ocmini_cmd.Exit ->
-                exit_now := true;
-                true
-            | Ocmini_cmd.Mode_switch mode ->
-                pending_frontend :=
-                  Some
-                    ( mode,
-                      (Mini_live.engine_state engine).Mini_live.mini
-                        .Mini.session.Session.id,
-                      None );
-                exit_now := true;
-                true
-            | Ocmini_cmd.Help ->
-                ocmini_notice
-                  (if muse then Muse_mode.help_text
-                   else Ocmini_cmd.help_text);
-                true
-            | Ocmini_cmd.Muse_help ->
-                ocmini_notice Muse_mode.help_text;
-                true
-            | Ocmini_cmd.Muse_status ->
-                muse_memory := Muse_mode.load_memory ();
-                ocmini_notice (muse_status_now ());
-                true
-            | Ocmini_cmd.Muse_memory ->
-                muse_memory := Muse_mode.load_memory ();
-                ocmini_notice (Muse_mode.memory_text !muse_memory);
-                true
-            | Ocmini_cmd.Muse_remember text -> (
-                match Muse_mode.remember text with
-                | Ok path ->
-                    muse_memory := Muse_mode.load_memory ();
-                    ocmini_notice ("已记入记忆：" ^ path);
-                    true
-                | Error message ->
-                    ocmini_notice (Ocmini_error.explain message);
-                    true)
-            | Ocmini_cmd.Muse_goals ->
-                ocmini_notice
-                  (match muse_goal_text () with
-                   | Some text -> "当前目标：" ^ text
-                   | None ->
-                       "当前没有目标。直接说「设置目标 <目标>」或                         /goal <目标> 设定，muse 会跟踪到完成。");
-                true
-            | Ocmini_cmd.Muse_settings ->
-                let mini = ocmini_mini () in
-                ocmini_notice
-                  (Printf.sprintf
-                     "Muse 设置（直接对话即可改）\n模型 %s/%s%s · agent %s\n目录 %s\n思考 %s · 工具行 %s · 记忆 %s"
-                     mini.Mini.provider mini.Mini.model
-                     (match mini.Mini.variant with
-                      | Some v -> "#" ^ v
-                      | None -> "")
-                     mini.Mini.agent (Sys.getcwd ())
-                     (if mini.Mini.options.Mini.thinking_show then "显示"
-                      else "隐藏")
-                     (if mini.Mini.options.Mini.tools_show then "显示"
-                      else "隐藏")
-                     (if Muse_mode.memory_loaded !muse_memory then
-                        "已载入"
-                      else "未载入"));
-                true
-            | Ocmini_cmd.Muse_clear ->
+            Json.Object
+              ([
+                 ("provider", Json.String mini.Mini.provider);
+                 ("model", Json.String mini.Mini.model);
+                 ( "variant",
+                   match mini.Mini.variant with
+                   | Some variant -> Json.String variant
+                   | None -> Json.Null );
+                 ("agent", Json.String mini.Mini.agent);
+                 ("directory", Json.String (Sys.getcwd ()));
+                 ("sessionID", Json.String mini.Mini.session.Session.id);
+                 ( "messages",
+                   Json.Number
+                     (string_of_int (Session.count mini.Mini.session)) );
+                 ( "running",
+                   Json.Bool
+                     (Mini_live.is_running
+                        (Mini_live.engine_state engine)) );
+                 ( "thinking",
+                   Json.Bool mini.Mini.options.Mini.thinking_show );
+                 ( "toolsDisplay",
+                   Json.Bool mini.Mini.options.Mini.tools_show );
+                 ( "models",
+                   Json.Array
+                     (List.map
+                        (fun (m : Models_catalog.model_info) ->
+                          Json.Object
+                            [
+                              ("provider", Json.String m.provider_id);
+                              ("id", Json.String m.id);
+                              ("name", Json.String m.name);
+                              ( "variants",
+                                Json.Array
+                                  (List.map
+                                     (fun
+                                       (v : Models_catalog.variant) ->
+                                       Json.String v.id)
+                                     m.variants) );
+                            ])
+                        (live_models ())) );
+                 ( "agents",
+                   Json.Array
+                     (List.map
+                        (fun (agent : Agent.info) ->
+                          Json.String agent.id)
+                        (live_agents ())) );
+                 ( "themes",
+                   Json.Array
+                     (List.map
+                        (fun name -> Json.String name)
+                        (Tui_themes.all_names
+                           Tui_themes.empty_registry)) );
+                 ( "connected",
+                   Json.Array
+                     (List.map
+                        (fun id -> Json.String id)
+                        ctx.connected_ids) );
+               ]
+              @ goal_fields)
+          in
+          let action_str fields name =
+            match List.assoc_opt name fields with
+            | Some (Json.String value) -> value
+            | _ -> ""
+          in
+          let action_opt fields name =
+            match List.assoc_opt name fields with
+            | Some (Json.String value) -> Some value
+            | _ -> None
+          in
+          let action_bool fields name =
+            List.assoc_opt name fields = Some (Json.Bool true)
+          in
+          (* Generic core mutations shared by command and tool
+             actions. [entry] adds the system entry command
+             actions show; tool actions stay silent (receipt). *)
+          let apply_switch_model ~entry fields =
+            let provider = action_str fields "provider" in
+            let model = action_str fields "model" in
+            let name = action_str fields "name" in
+            Mini_live.engine_update engine (fun state ->
+                let mini = state.Mini_live.mini in
+                if
+                  Session.switch_model mini.Mini.session
+                    {
+                      Message.id = model;
+                      providerID = provider;
+                      variant = None;
+                    }
+                then persist_session ctx mini.Mini.session;
+                {
+                  state with
+                  Mini_live.mini =
+                    {
+                      mini with
+                      Mini.model;
+                      provider;
+                      variant = None;
+                      input = (if entry then "" else mini.Mini.input);
+                      cursor = (if entry then 0 else mini.Mini.cursor);
+                      entries =
+                        (if entry then
+                           mini.Mini.entries
+                           @ [
+                               {
+                                 Mini.kind = Mini.System;
+                                 text =
+                                   Printf.sprintf
+                                     "已切换到模型 %s/%s（%s）" provider
+                                     model name;
+                                 detail = "";
+                               };
+                             ]
+                         else mini.Mini.entries);
+                    };
+                })
+          in
+          let apply_switch_agent ~entry name =
+            Mini_live.engine_update engine (fun state ->
+                let mini = state.Mini_live.mini in
+                if Session.switch_agent mini.Mini.session name then
+                  persist_session ctx mini.Mini.session;
+                {
+                  state with
+                  Mini_live.mini =
+                    {
+                      mini with
+                      Mini.agent = name;
+                      input = (if entry then "" else mini.Mini.input);
+                      cursor = (if entry then 0 else mini.Mini.cursor);
+                      entries =
+                        (if entry then
+                           mini.Mini.entries
+                           @ [
+                               {
+                                 Mini.kind = Mini.System;
+                                 text = "已切换到 agent " ^ name;
+                                 detail = "";
+                               };
+                             ]
+                         else mini.Mini.entries);
+                    };
+                })
+          in
+          let apply_switch_variant ~entry variant =
+            Mini_live.engine_update engine (fun state ->
+                let mini = state.Mini_live.mini in
+                if
+                  Session.switch_model mini.Mini.session
+                    {
+                      Message.id = mini.Mini.model;
+                      providerID = mini.Mini.provider;
+                      variant;
+                    }
+                then persist_session ctx mini.Mini.session;
+                {
+                  state with
+                  Mini_live.mini =
+                    {
+                      mini with
+                      Mini.variant;
+                      input = (if entry then "" else mini.Mini.input);
+                      cursor = (if entry then 0 else mini.Mini.cursor);
+                      entries =
+                        (if entry then
+                           mini.Mini.entries
+                           @ [
+                               {
+                                 Mini.kind = Mini.System;
+                                 text =
+                                   "思考强度已切换到 "
+                                   ^ Option.value variant
+                                       ~default:"default";
+                                 detail = "";
+                               };
+                             ]
+                         else mini.Mini.entries);
+                    };
+                })
+          in
+          let apply_switch_dir ~entry dir =
+            try
+              Unix.chdir dir;
+              let cwd = Sys.getcwd () in
+              Mini_live.engine_update engine (fun state ->
+                  let mini = state.Mini_live.mini in
+                  mini.Mini.session.Session.location <-
+                    {
+                      mini.Mini.session.Session.location with
+                      Session.directory = cwd;
+                    };
+                  {
+                    state with
+                    Mini_live.mini =
+                      {
+                        mini with
+                        Mini.input =
+                          (if entry then "" else mini.Mini.input);
+                        cursor =
+                          (if entry then 0 else mini.Mini.cursor);
+                        options =
+                          { mini.Mini.options with
+                            Mini.directory = cwd };
+                        entries =
+                          (if entry then
+                             mini.Mini.entries
+                             @ [
+                                 {
+                                   Mini.kind = Mini.System;
+                                   text = "工作目录已切换到 " ^ cwd;
+                                   detail = "";
+                                 };
+                               ]
+                           else mini.Mini.entries);
+                      };
+                  });
+              persist_session ctx (frontend_mini ()).Mini.session;
+              Ok cwd
+            with Unix.Unix_error (err, _, _) ->
+              Error
+                (Printf.sprintf "chdir %s: %s" dir
+                   (Unix.error_message err))
+          in
+          let apply_display ~entry ~thinking on =
+            Mini_live.engine_update engine (fun state ->
+                let mini = state.Mini_live.mini in
+                {
+                  state with
+                  Mini_live.mini =
+                    {
+                      mini with
+                      Mini.options =
+                        (if thinking then
+                           {
+                             mini.Mini.options with
+                             Mini.thinking_show = on;
+                           }
+                         else
+                           {
+                             mini.Mini.options with
+                             Mini.tools_show = on;
+                           });
+                      input = (if entry then "" else mini.Mini.input);
+                      cursor = (if entry then 0 else mini.Mini.cursor);
+                      entries =
+                        (if entry then
+                           mini.Mini.entries
+                           @ [
+                               {
+                                 Mini.kind = Mini.System;
+                                 text =
+                                   (if thinking then
+                                      if on then "思考内容已显示"
+                                      else "思考内容已隐藏"
+                                    else if on then "工具行已显示"
+                                    else "工具行已隐藏");
+                                 detail = "";
+                               };
+                             ]
+                         else mini.Mini.entries);
+                    };
+                })
+          in
+          let contains_text hay needle =
+            let n = String.length needle and h = String.length hay in
+            let rec go i =
+              i + n <= h
+              && (String.sub hay i n = needle || go (i + 1))
+            in
+            n = 0 || go 0
+          in
+          (* Execute one generic host action from a plugin
+             command decision. Returns true when consumed. *)
+          let execute_command_action fields =
+            match action_str fields "op" with
+            | "reset" ->
                 if Mini_live.is_running (Mini_live.engine_state engine)
                 then begin
-                  ocmini_pending_reset := true;
-                  ocmini_notice "本轮结束后清空重开（旧对话归档，仍是同一全局对话）。"
+                  frontend_pending_reset := true;
+                  frontend_pending_reset_notice :=
+                    action_str fields "notice";
+                  frontend_notice (action_str fields "runningNotice")
                 end
-                else ocmini_reset ();
+                else frontend_reset (action_str fields "notice");
                 true
-            | Ocmini_cmd.Status ->
-                let mini =
-                  (Mini_live.engine_state engine).Mini_live.mini
-                in
-                ocmini_notice
-                  (Printf.sprintf "模型 %s/%s · agent %s · 目录 %s"
-                     mini.Mini.provider mini.Mini.model mini.Mini.agent
-                     (Sys.getcwd ()));
-                true
-            | Ocmini_cmd.New_session ->
-                if Mini_live.is_running (Mini_live.engine_state engine)
-                then begin
-                  ocmini_pending_reset := true;
-                  ocmini_notice "本轮结束后清空重开（旧对话归档）。"
-                end
-                else ocmini_reset ();
-                true
-            | Ocmini_cmd.Compact ->
+            | "compact" ->
                 compact_session_now ctx
-                  (Mini_live.engine_state engine).Mini_live.mini.Mini
-                    .session.Session.id;
-                ocmini_notice "已压缩上下文";
+                  (frontend_mini ()).Mini.session.Session.id;
+                frontend_notice "已压缩上下文";
                 paint_current ();
                 true
-            | Ocmini_cmd.Switch_model query -> (
-                (* live available chat models only: never a
-                   hardcoded list, never video/image models *)
-                let candidates =
-                  Models_catalog.available_catalog
-                    ~getenv:Sys.getenv_opt
-                    ~connected_ids:ctx.connected_ids ctx.catalog
-                  |> Models_catalog.available_models
-                  |> List.map (fun (m : Models_catalog.model_info) ->
-                         {
-                           Ocmini_cmd.provider_id = m.provider_id;
-                           model_id = m.id;
-                           name = m.name;
-                         })
-                in
-                let current_provider =
-                  (Mini_live.engine_state engine).Mini_live.mini
-                    .Mini.provider
-                in
+            | "switch_model" ->
+                apply_switch_model ~entry:true fields;
+                true
+            | "switch_agent" ->
+                apply_switch_agent ~entry:true (action_str fields "name");
+                true
+            | "switch_variant" ->
+                apply_switch_variant ~entry:true
+                  (action_opt fields "variant");
+                true
+            | "switch_dir" -> (
                 match
-                  Ocmini_cmd.match_model
-                    ~current_provider query candidates
+                  apply_switch_dir ~entry:true (action_str fields "path")
                 with
-                | None ->
-                    ocmini_notice
-                      (Ocmini_error.explain
-                         ("model not found: " ^ query));
-                    true
-                | Some c ->
-                    Mini_live.engine_update engine (fun state ->
-                        let mini = state.Mini_live.mini in
-                        (* core API, same as serve switchModel and
-                           TUI commitModel: lands on the session
-                           (model-switched line) and persists, so
-                           the next drive really uses it *)
-                        if
-                          Session.switch_model mini.Mini.session
-                            {
-                              Message.id = c.Ocmini_cmd.model_id;
-                              providerID = c.Ocmini_cmd.provider_id;
-                              variant = None;
-                            }
-                        then persist_session ctx mini.Mini.session;
-                        {
-                          state with
-                          Mini_live.mini =
-                            {
-                              mini with
-                              Mini.model = c.Ocmini_cmd.model_id;
-                              provider = c.Ocmini_cmd.provider_id;
-                              variant = None;
-                              input = "";
-                              cursor = 0;
-                              entries =
-                                mini.Mini.entries
-                                @ [
-                                    {
-                                      Mini.kind = Mini.System;
-                                      text =
-                                        Printf.sprintf
-                                          "已切换到模型 %s/%s（%s）"
-                                          c.Ocmini_cmd.provider_id
-                                          c.Ocmini_cmd.model_id
-                                          c.Ocmini_cmd.name; detail = "";
-                                    };
-                                  ];
-                            };
-                        });
+                | Ok _ -> true
+                | Error message ->
+                    frontend_error_notice message;
                     true)
-            | Ocmini_cmd.Switch_agent name ->
-                let ids =
-                  Agent.list ctx.agents
-                  |> List.filter (fun (agent : Agent.info) ->
-                         agent.mode <> Agent.Subagent
-                         && not agent.hidden)
-                  |> List.map (fun (agent : Agent.info) -> agent.id)
-                in
-                if List.mem name ids then begin
-                  Mini_live.engine_update engine (fun state ->
-                      let mini = state.Mini_live.mini in
-                      if Session.switch_agent mini.Mini.session name
-                      then persist_session ctx mini.Mini.session;
-                      {
-                        state with
-                        Mini_live.mini =
-                          {
-                            mini with
-                            Mini.agent = name;
-                            input = "";
-                            cursor = 0;
-                            entries =
-                              mini.Mini.entries
-                              @ [
-                                  {
-                                    Mini.kind = Mini.System;
-                                    text = "已切换到 agent " ^ name; detail = "";
-                                  };
-                                ];
-                          };
-                      });
-                  true
-                end
-                else begin
-                  ocmini_notice
-                    (Ocmini_error.explain
-                       ("agent not found: " ^ name ^ "（可用："
-                       ^ String.concat ", " ids ^ "）"));
-                  true
-                end
-            | Ocmini_cmd.Switch_variant name ->
-                Mini_live.engine_update engine (fun state ->
-                    let mini = state.Mini_live.mini in
-                    let variant =
-                      if
-                        List.mem (String.lowercase_ascii name)
-                          [ "default"; "默认"; "none"; "无" ]
-                      then None
-                      else Some name
-                    in
-                    if
-                      Session.switch_model mini.Mini.session
-                        {
-                          Message.id = mini.Mini.model;
-                          providerID = mini.Mini.provider;
-                          variant;
-                        }
-                    then persist_session ctx mini.Mini.session;
-                    {
-                      state with
-                      Mini_live.mini =
-                        {
-                          mini with
-                          Mini.variant;
-                          input = "";
-                          cursor = 0;
-                          entries =
-                            mini.Mini.entries
-                            @ [
-                                {
-                                  Mini.kind = Mini.System;
-                                  text =
-                                    "思考强度已切换到 "
-                                    ^ Option.value variant
-                                        ~default:"default"; detail = "";
-                                };
-                              ];
-                        };
-                    });
+            | "set_thinking" ->
+                apply_display ~entry:true ~thinking:true
+                  (action_bool fields "enabled");
                 true
-            | Ocmini_cmd.List_models ->
-                let lines =
-                  Models_catalog.available_catalog
-                    ~getenv:Sys.getenv_opt
-                    ~connected_ids:ctx.connected_ids ctx.catalog
-                  |> Models_catalog.available_models
-                  |> List.map (fun (m : Models_catalog.model_info) ->
-                         Printf.sprintf "%s/%s（%s）" m.provider_id m.id
-                           m.name)
-                in
-                ocmini_notice
-                  ("可用模型（实时 catalog，切换到 <名字>模型 即可）：\n"
-                  ^ String.concat "\n" lines);
+            | "set_tools" ->
+                apply_display ~entry:true ~thinking:false
+                  (action_bool fields "enabled");
                 true
-            | Ocmini_cmd.List_agents ->
-                let ids =
-                  Agent.list ctx.agents
-                  |> List.filter (fun (agent : Agent.info) ->
-                         agent.mode <> Agent.Subagent
-                         && not agent.hidden)
-                  |> List.map (fun (agent : Agent.info) -> agent.id)
-                in
-                ocmini_notice
-                  ("可用 agent（切换到 <名字> agent 即可）："
-                  ^ String.concat ", " ids);
-                true
-            | Ocmini_cmd.Set_thinking on ->
-                Mini_live.engine_update engine (fun state ->
-                    let mini = state.Mini_live.mini in
-                    {
-                      state with
-                      Mini_live.mini =
-                        {
-                          mini with
-                          Mini.options =
-                            {
-                              mini.Mini.options with
-                              Mini.thinking_show = on;
-                            };
-                          input = "";
-                          cursor = 0;
-                          entries =
-                            mini.Mini.entries
-                            @ [
-                                {
-                                  Mini.kind = Mini.System;
-                                  text =
-                                    if on then "思考内容已显示"
-                                    else "思考内容已隐藏"; detail = "";
-                                };
-                              ];
-                        };
-                    });
-                true
-            | Ocmini_cmd.Set_tools on ->
-                Mini_live.engine_update engine (fun state ->
-                    let mini = state.Mini_live.mini in
-                    {
-                      state with
-                      Mini_live.mini =
-                        {
-                          mini with
-                          Mini.options =
-                            {
-                              mini.Mini.options with
-                              Mini.tools_show = on;
-                            };
-                          input = "";
-                          cursor = 0;
-                          entries =
-                            mini.Mini.entries
-                            @ [
-                                {
-                                  Mini.kind = Mini.System;
-                                  text =
-                                    if on then "工具行已显示"
-                                    else "工具行已隐藏"; detail = "";
-                                };
-                              ];
-                        };
-                    });
-                true
-            | Ocmini_cmd.Goal_set objective ->
+            | "goal_submit" ->
                 ignore
-                  (Mini_live.engine_submit engine ("/goal " ^ objective));
+                  (Mini_live.engine_submit engine
+                     (action_str fields "text"));
                 true
-            | Ocmini_cmd.Goal_view ->
-                let mini = ocmini_mini () in
-                let text =
-                  match goal_of ctx with
-                  | None -> "goal 插件未启用（config 中被移除）"
-                  | Some goal -> (
-                      match
-                        Goal_wire.rpc_get goal mini.Mini.session.Session.id
-                      with
-                      | Some state ->
-                          Goal.describe state
-                          ^ Printf.sprintf "\n轮次 %d/%d" state.Goal.rounds
-                              state.Goal.max_rounds
-                      | None ->
-                          "当前没有目标。说「设置目标 <目标>」或 /goal <目标> 设定。")
-                in
-                ocmini_notice text;
-                true
-            | Ocmini_cmd.Goal_pause ->
-                ignore (Mini_live.engine_submit engine "/goal pause");
-                true
-            | Ocmini_cmd.Goal_resume ->
-                ignore (Mini_live.engine_submit engine "/goal resume");
-                true
-            | Ocmini_cmd.Goal_clear ->
-                ignore (Mini_live.engine_submit engine "/goal clear");
-                true
-            | Ocmini_cmd.Rename_session title ->
-                let mini = ocmini_mini () in
+            | "rename" ->
+                let title = action_str fields "title" in
+                let mini = frontend_mini () in
                 mini.Mini.session.Session.title <- Some title;
                 persist_session ctx mini.Mini.session;
-                ocmini_notice ("会话已重命名为 " ^ title);
+                frontend_notice ("会话已重命名为 " ^ title);
                 true
-            | Ocmini_cmd.Undo | Ocmini_cmd.Redo ->
-                (* revert stage/clear over the last user message,
-                   same Session_deep API the serve revert routes use *)
-                let mini = ocmini_mini () in
+            | "undo" ->
+                let mini = frontend_mini () in
                 let session_id = mini.Mini.session.Session.id in
-                (match Ocmini_cmd.parse text with
-                 | Ocmini_cmd.Redo -> (
+                let last_user =
+                  Session.history mini.Mini.session
+                  |> List.rev
+                  |> List.find_opt (function
+                       | Message.User _ -> true
+                       | _ -> false)
+                in
+                (match last_user with
+                 | None ->
+                     frontend_error_notice
+                       "undo failed: 没有可撤销的消息"
+                 | Some message -> (
                      match
-                       Session_deep.clear_revert ctx.deep ctx.store
+                       Session_deep.stage_revert ctx.deep ctx.store
                          ~session_id
+                         ~message_id:(Message.id message) ()
                      with
-                     | Ok () -> ocmini_notice "已重做（revert 已清除）"
+                     | Ok _ ->
+                         frontend_notice
+                           "已撤销上一条（revert 已暂存，说「重做」可恢复）"
                      | Error _ ->
-                         ocmini_notice
-                           (Ocmini_error.explain "redo failed: 没有可重做的撤销"))
-                 | _ -> (
-                     let last_user =
-                       Session.history mini.Mini.session
-                       |> List.rev
-                       |> List.find_opt (function
-                            | Message.User _ -> true
-                            | _ -> false)
-                     in
-                     match last_user with
-                     | None ->
-                         ocmini_notice
-                           (Ocmini_error.explain "undo failed: 没有可撤销的消息")
-                     | Some message -> (
-                         match
-                           Session_deep.stage_revert ctx.deep ctx.store
-                             ~session_id
-                             ~message_id:(Message.id message) ()
-                         with
-                         | Ok _ ->
-                             ocmini_notice
-                               "已撤销上一条（revert 已暂存，说「重做」可恢复）"
-                         | Error _ ->
-                             ocmini_notice
-                               (Ocmini_error.explain
-                                  "undo failed: revert 暂存失败"))));
+                         frontend_error_notice
+                           "undo failed: revert 暂存失败"));
                 true
-            | Ocmini_cmd.Copy_last ->
-                let mini = ocmini_mini () in
+            | "redo" -> (
+                let session_id =
+                  (frontend_mini ()).Mini.session.Session.id
+                in
+                match
+                  Session_deep.clear_revert ctx.deep ctx.store
+                    ~session_id
+                with
+                | Ok () -> frontend_notice "已重做（revert 已清除）"
+                | Error _ ->
+                    frontend_error_notice
+                      "redo failed: 没有可重做的撤销");
+                true
+            | "copy_last" ->
+                let mini = frontend_mini () in
                 let last =
                   Session.history mini.Mini.session
                   |> List.rev
@@ -15333,13 +15234,13 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                            else Some text
                        | _ -> None)
                 in
-                ocmini_notice
+                frontend_notice
                   (match last with
                    | Some text -> "上一条回答：\n" ^ text
                    | None -> "还没有回答可复制");
                 true
-            | Ocmini_cmd.Export_session ->
-                let mini = ocmini_mini () in
+            | "export" ->
+                let mini = frontend_mini () in
                 let path =
                   Filename.concat (Sys.getcwd ())
                     ("opencode-session-" ^ mini.Mini.session.Session.id
@@ -15358,16 +15259,14 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                         let oc = open_out path in
                         output_string oc text;
                         close_out oc;
-                        ocmini_notice ("会话已导出到 " ^ path)
-                    | Error message ->
-                        ocmini_notice (Ocmini_error.explain message))
+                        frontend_notice ("会话已导出到 " ^ path)
+                    | Error message -> frontend_error_notice message)
                  with e ->
-                   ocmini_notice
-                     (Ocmini_error.explain
-                        ("export failed: " ^ Printexc.to_string e)));
+                   frontend_error_notice
+                     ("export failed: " ^ Printexc.to_string e));
                 true
-            | Ocmini_cmd.Timeline ->
-                let mini = ocmini_mini () in
+            | "timeline" ->
+                let mini = frontend_mini () in
                 let lines =
                   Session.history mini.Mini.session
                   |> List.filter_map (function
@@ -15379,13 +15278,14 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                        | Message.Compaction _ -> Some "  (compaction)"
                        | _ -> None)
                 in
-                ocmini_notice
+                frontend_notice
                   ("时间线：\n"
                   ^ if lines = [] then "(空会话)"
                     else String.concat "\n" lines);
                 true
-            | Ocmini_cmd.Find_in_session query ->
-                let mini = ocmini_mini () in
+            | "find" ->
+                let query = action_str fields "query" in
+                let mini = frontend_mini () in
                 let hits =
                   Session.history mini.Mini.session
                   |> List.filter_map (fun message ->
@@ -15400,20 +15300,18 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                                |> String.concat "\n"
                            | _ -> ""
                          in
-                         if
-                           text <> ""
-                           && Ocmini_error.contains text query
-                         then Some (Mini.truncate 100 text)
+                         if text <> "" && contains_text text query then
+                           Some (Mini.truncate 100 text)
                          else None)
                 in
-                ocmini_notice
+                frontend_notice
                   (Printf.sprintf "找到 %d 条含「%s」的消息%s"
                      (List.length hits) query
                      (if hits = [] then ""
                       else "：\n" ^ String.concat "\n" hits));
                 true
-            | Ocmini_cmd.Usage ->
-                let mini = ocmini_mini () in
+            | "usage" ->
+                let mini = frontend_mini () in
                 let totals, cost =
                   Session.history mini.Mini.session
                   |> List.fold_left
@@ -15442,11 +15340,11 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                          },
                          0. )
                 in
-                ocmini_notice
+                frontend_notice
                   (Printf.sprintf "用量 %s · 费用 $%.4f"
                      (Mini_live.format_tokens totals) cost);
                 true
-            | Ocmini_cmd.List_mcps ->
+            | "list_mcps" ->
                 let names =
                   match List.assoc_opt "mcp" ctx.config.Config.extra with
                   | Some (Json.Object fields) -> (
@@ -15456,14 +15354,14 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                       | _ -> List.map fst fields)
                   | _ -> []
                 in
-                ocmini_notice
+                frontend_notice
                   (if names = [] then
                      "没有配置 MCP server（config 的 mcp.servers 为空）"
                    else
                      "MCP server（懒连接，工具调用时拉起）："
                      ^ String.concat ", " names);
                 true
-            | Ocmini_cmd.List_plugins ->
+            | "list_plugins" ->
                 let names =
                   Option.value ctx.config.Config.plugins ~default:[]
                   |> List.map (function
@@ -15471,14 +15369,14 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                        | Json.Array (Json.String s :: _) -> s
                        | other -> Json.to_string other)
                 in
-                ocmini_notice
+                frontend_notice
                   ((if names = [] then "没有配置插件"
                     else "插件：" ^ String.concat ", " names)
                   ^ "\n内置：goal（/goal）、question/permission 表单");
                 true
-            | Ocmini_cmd.List_skills ->
+            | "list_skills" ->
                 let skills = skills_of ctx in
-                ocmini_notice
+                frontend_notice
                   (if skills = [] then "没有可用技能"
                    else
                      "技能：\n"
@@ -15492,45 +15390,16 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                               | None -> "")
                             skills));
                 true
-            | Ocmini_cmd.List_themes ->
-                ocmini_notice
-                  ("主题（occ TUI 用；ocmini 瀑布流固定 default）：\n"
-                  ^ String.concat ", "
-                      (Tui_themes.all_names Tui_themes.empty_registry));
-                true
-            | Ocmini_cmd.Switch_theme name ->
-                if
-                  Tui_themes.has_theme Tui_themes.empty_registry name
-                then
-                  ocmini_notice
-                    ("主题 " ^ name
-                   ^ " 已记录；ocmini 瀑布流固定 default 配色，occ TUI 中生效")
-                else
-                  ocmini_notice
-                    (Ocmini_error.explain ("theme not found: " ^ name));
-                true
-            | Ocmini_cmd.Connect target ->
-                ocmini_notice
-                  (Printf.sprintf
-                     "已连接：%s%s\n连接新 provider 用 occ 的 /connect 或 \
-                      opencode auth login（需要交互式登录流程，ocmini \
-                      不代填凭据）"
-                     (if ctx.connected_ids = [] then "(无)"
-                      else String.concat ", " ctx.connected_ids)
-                     (match target with
-                      | Some t -> "\n目标：" ^ t
-                      | None -> ""));
-                true
-            | Ocmini_cmd.Diff ->
-                let stat = ocmini_shell_text "git diff --stat" in
-                let status = ocmini_shell_text "git status --short" in
-                ocmini_notice
+            | "diff" ->
+                let stat = shell_text "git diff --stat" in
+                let status = shell_text "git status --short" in
+                frontend_notice
                   ("工作区改动：\n"
                   ^ (if status = "" then "(干净)" else status)
                   ^ if stat = "" then "" else "\n" ^ stat);
                 true
-            | Ocmini_cmd.Todo ->
-                let mini = ocmini_mini () in
+            | "todo" ->
+                let mini = frontend_mini () in
                 let latest =
                   Session.history mini.Mini.session
                   |> List.rev
@@ -15558,17 +15427,18 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                                 | _ -> None)
                        | _ -> None)
                 in
-                ocmini_notice
+                frontend_notice
                   (match latest with
                    | Some text -> "待办：\n" ^ text
-                   | None -> "当前会话还没有 todo（模型用 todowrite 后显示）");
+                   | None ->
+                       "当前会话还没有 todo（模型用 todowrite 后显示）");
                 true
-            | Ocmini_cmd.Jobs ->
-                let mini = ocmini_mini () in
+            | "jobs" ->
+                let mini = frontend_mini () in
                 let jobs =
                   Background_jobs.list mini.Mini.session.Session.id
                 in
-                ocmini_notice
+                frontend_notice
                   (if jobs = [] then "没有后台任务"
                    else
                      "后台任务：\n"
@@ -15581,13 +15451,13 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                                     (Option.value j.path ~default:""))
                             jobs));
                 true
-            | Ocmini_cmd.Subagents ->
-                let mini = ocmini_mini () in
+            | "subagents" ->
+                let mini = frontend_mini () in
                 let children =
                   Session_store.children ctx.store
                     mini.Mini.session.Session.id
                 in
-                ocmini_notice
+                frontend_notice
                   (if children = [] then "没有子会话/subagent"
                    else
                      "子会话：\n"
@@ -15600,557 +15470,281 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                               ^ "（" ^ s.Session.id ^ "）")
                             children));
                 true
-            | Ocmini_cmd.Worktrees ->
-                let out = ocmini_shell_text "git worktree list" in
-                ocmini_notice
+            | "worktrees" ->
+                let out = shell_text "git worktree list" in
+                frontend_notice
                   ("worktree：\n" ^ if out = "" then "(无)" else out);
                 true
-            | Ocmini_cmd.Settings ->
+            | "settings" ->
                 show_settings ();
                 true
-            | Ocmini_cmd.Editor ->
+            | "editor" ->
                 open_editor ();
                 true
-            | Ocmini_cmd.Clear_screen ->
+            | "clear_screen" ->
                 clear_and_repaint ();
                 true
-            | Ocmini_cmd.Reload_config ->
-                ocmini_notice
-                  "配置在每轮请求时按目录重新解析（config entries \
-                   热更新）；改完 config 直接发下一条即可";
+            | "btw" ->
+                ignore
+                  (Mini_live.engine_submit engine
+                     (action_str fields "question"));
                 true
-            | Ocmini_cmd.Debug_info ->
-                let mini = ocmini_mini () in
-                ocmini_notice
-                  (Printf.sprintf
-                     "session %s\nmodel %s/%s\nagent %s\ndirectory %s\nmessages %d"
-                     mini.Mini.session.Session.id mini.Mini.provider
-                     mini.Mini.model mini.Mini.agent (Sys.getcwd ())
-                     (Session.count mini.Mini.session));
-                true
-            | Ocmini_cmd.Btw question ->
-                ignore (Mini_live.engine_submit engine question);
-                true
-            | Ocmini_cmd.Switch_dir raw ->
-                let dir =
-                  let raw = String.trim raw in
-                  if raw = "~" then
-                    Option.value (Sys.getenv_opt "HOME") ~default:raw
-                  else if
-                    String.length raw > 2
-                    && String.sub raw 0 2 = "~/"
-                  then
-                    Filename.concat
-                      (Option.value (Sys.getenv_opt "HOME")
-                         ~default:"~")
-                      (String.sub raw 2 (String.length raw - 2))
-                  else raw
-                in
-                (try
-                   Unix.chdir dir;
-                   let cwd = Sys.getcwd () in
-                   Mini_live.engine_update engine (fun state ->
-                       let mini = state.Mini_live.mini in
-                       mini.Mini.session.Session.location <-
-                         {
-                           mini.Mini.session.Session.location with
-                           Session.directory = cwd;
-                         };
-                       {
-                         state with
-                         Mini_live.mini =
-                           {
-                             mini with
-                             Mini.input = "";
-                             cursor = 0;
-                             options =
-                               { mini.Mini.options with
-                                 Mini.directory = cwd };
-                             entries =
-                               mini.Mini.entries
-                               @ [
-                                   {
-                                     Mini.kind = Mini.System;
-                                     text =
-                                       "工作目录已切换到 " ^ cwd; detail = "";
-                                   };
-                                 ];
-                           };
-                       })
-                 with Unix.Unix_error (err, _, _) ->
-                   ocmini_notice
-                     (Ocmini_error.explain
-                        (Printf.sprintf "chdir %s: %s" dir
-                           (Unix.error_message err))));
-                true
+            | _ -> false
           in
-          (* --- ocmini settings tools host: dialogue settings are
-             decided by the model (no regex matching); it calls a
-             settings tool, this executes it against the same core
-             API as the slash commands and returns the receipt.
-             Model/agent lists and switch validation resolve live
-             against catalog/config at call time -- never a
-             hardcoded list, so upstream/customer models work. --- *)
-          let ocmini_live_models () =
-            Models_catalog.available_catalog ~getenv:Sys.getenv_opt
-              ~connected_ids:ctx.connected_ids ctx.catalog
-            |> Models_catalog.available_models
-          in
-          let ocmini_live_agents () =
-            Agent.list ctx.agents
-            |> List.filter (fun (agent : Agent.info) ->
-                   agent.mode <> Agent.Subagent && not agent.hidden)
-          in
-          let ocmini_tool_handler name input =
-            let field key =
-              match input with
-              | Message.Object fields -> List.assoc_opt key fields
-              | _ -> None
-            in
-            let string_field key =
-              match field key with
-              | Some (Message.String value) -> Some value
-              | _ -> None
-            in
-            let bool_field key =
-              match field key with
-              | Some (Message.Bool value) -> Some value
-              | _ -> None
-            in
-            let mini = ocmini_mini () in
-            match name with
-            | "list_models" ->
-                let models = ocmini_live_models () in
-                if models = [] then
-                  Ok "No chat models are currently available."
-                else
-                  Ok
-                    (Printf.sprintf
-                       "Available chat models (%d, live catalog):\n%s"
-                       (List.length models)
-                       (String.concat "\n"
-                          (List.map
-                             (fun (m : Models_catalog.model_info) ->
-                               Printf.sprintf "%s/%s (%s)%s"
-                                 m.provider_id m.id m.name
-                                 (match m.variants with
-                                  | [] -> ""
-                                  | variants ->
-                                      " variants: "
-                                      ^ String.concat ","
-                                          (List.map
-                                             (fun
-                                               (v :
-                                                 Models_catalog.variant)
-                                               -> v.id)
-                                             variants)))
-                             models)))
-            | "switch_model" -> (
-                match string_field "model" with
-                | None -> Error "switch_model requires a model argument"
-                | Some query ->
-                    let models = ocmini_live_models () in
-                    let exact =
-                      List.find_opt
-                        (fun (m : Models_catalog.model_info) ->
-                          m.provider_id ^ "/" ^ m.id = query
-                          || m.id = query)
-                        models
-                    in
-                    let chosen =
-                      match exact with
-                      | Some _ as found -> found
-                      | None ->
-                          let candidates =
-                            List.map
-                              (fun (m : Models_catalog.model_info) ->
-                                {
-                                  Ocmini_cmd.provider_id = m.provider_id;
-                                  model_id = m.id;
-                                  name = m.name;
-                                })
-                              models
-                          in
-                          Ocmini_cmd.match_model
-                            ~current_provider:mini.Mini.provider query
-                            candidates
-                          |> Option.map (fun c ->
-                                 List.find
-                                   (fun (m : Models_catalog.model_info) ->
-                                     m.provider_id
-                                     = c.Ocmini_cmd.provider_id
-                                     && m.id = c.Ocmini_cmd.model_id)
-                                   models)
-                    in
-                    match chosen with
-                    | None ->
-                        Error
-                          (Printf.sprintf
-                             "Model not available: %s. It is not in \
-                              the live catalog of available chat \
-                              models; call list_models to see what \
-                              can be switched to."
-                             query)
-                    | Some m ->
-                        if
-                          Session.switch_model mini.Mini.session
-                            {
-                              Message.id = m.id;
-                              providerID = m.provider_id;
-                              variant = None;
-                            }
-                        then persist_session ctx mini.Mini.session;
-                        Mini_live.engine_update engine (fun state ->
-                            {
-                              state with
-                              Mini_live.mini =
-                                {
-                                  state.Mini_live.mini with
-                                  Mini.model = m.id;
-                                  provider = m.provider_id;
-                                  variant = None;
-                                };
-                            });
-                        Ok
-                          (Printf.sprintf
-                             "Switched model to %s/%s (%s). It takes \
-                              effect from the next step/turn."
-                             m.provider_id m.id m.name))
-            | "list_agents" ->
-                Ok
-                  ("Available agents (live registry): "
-                  ^ String.concat ", "
-                      (List.map
-                         (fun (a : Agent.info) -> a.id)
-                         (ocmini_live_agents ())))
-            | "switch_agent" -> (
-                match string_field "agent" with
-                | None -> Error "switch_agent requires an agent argument"
-                | Some agent_id ->
-                    let agents = ocmini_live_agents () in
-                    if
-                      List.exists
-                        (fun (a : Agent.info) -> a.id = agent_id)
-                        agents
-                    then begin
-                      if Session.switch_agent mini.Mini.session agent_id
-                      then persist_session ctx mini.Mini.session;
-                      Mini_live.engine_update engine (fun state ->
-                          {
-                            state with
-                            Mini_live.mini =
-                              {
-                                state.Mini_live.mini with
-                                Mini.agent = agent_id;
-                              };
-                          });
-                      Ok ("Switched agent to " ^ agent_id ^ ".")
-                    end
-                    else
-                      Error
-                        (Printf.sprintf
-                           "Agent not available: %s. Available: %s"
-                           agent_id
-                           (String.concat ", "
-                              (List.map
-                                 (fun (a : Agent.info) -> a.id)
-                                 agents))))
-            | "set_variant" -> (
-                match string_field "variant" with
-                | None -> Error "set_variant requires a variant argument"
-                | Some raw ->
-                    let variant =
-                      if
-                        List.mem (String.lowercase_ascii (String.trim raw))
-                          [ "default"; "none"; "" ]
-                      then None
-                      else Some (String.trim raw)
-                    in
-                    let known =
-                      match
-                        List.find_opt
-                          (fun (m : Models_catalog.model_info) ->
-                            m.provider_id = mini.Mini.provider
-                            && m.id = mini.Mini.model)
-                          (ocmini_live_models ())
-                      with
-                      | Some m ->
-                          List.map
-                            (fun (v : Models_catalog.variant) -> v.id)
-                            m.variants
-                      | None -> []
-                    in
-                    match variant with
-                    | Some v when known <> [] && not (List.mem v known) ->
-                        Error
-                          (Printf.sprintf
-                             "Variant %s is not available for %s/%s. \
-                              Available variants: %s"
-                             v mini.Mini.provider mini.Mini.model
-                             (String.concat ", " known))
-                    | _ ->
-                        if
-                          Session.switch_model mini.Mini.session
-                            {
-                              Message.id = mini.Mini.model;
-                              providerID = mini.Mini.provider;
-                              variant;
-                            }
-                        then persist_session ctx mini.Mini.session;
-                        Mini_live.engine_update engine (fun state ->
-                            {
-                              state with
-                              Mini_live.mini =
-                                {
-                                  state.Mini_live.mini with
-                                  Mini.variant;
-                                };
-                            });
-                        Ok
-                          ("Variant set to "
-                          ^ Option.value variant ~default:"default"
-                          ^ "."))
+          (* Execute one generic host action delegated by a
+             plugin dialogue tool; the plugin's receipt becomes
+             the tool result. *)
+          let execute_tool_action fields =
+            let receipt = action_str fields "receipt" in
+            match action_str fields "op" with
+            | "switch_model" ->
+                apply_switch_model ~entry:false fields;
+                Ok receipt
+            | "switch_agent" ->
+                apply_switch_agent ~entry:false
+                  (action_str fields "name");
+                Ok receipt
+            | "set_variant" ->
+                apply_switch_variant ~entry:false
+                  (action_opt fields "variant");
+                Ok receipt
             | "change_directory" -> (
-                match string_field "path" with
-                | None ->
-                    Error "change_directory requires a path argument"
-                | Some raw ->
-                    let dir =
-                      let raw = String.trim raw in
-                      if raw = "~" then
-                        Option.value (Sys.getenv_opt "HOME") ~default:raw
-                      else if
-                        String.length raw > 2
-                        && String.sub raw 0 2 = "~/"
-                      then
-                        Filename.concat
-                          (Option.value (Sys.getenv_opt "HOME")
-                             ~default:"~")
-                          (String.sub raw 2 (String.length raw - 2))
-                      else raw
-                    in
-                    try
-                      Unix.chdir dir;
-                      let cwd = Sys.getcwd () in
-                      Mini_live.engine_update engine (fun state ->
-                          let m = state.Mini_live.mini in
-                          m.Mini.session.Session.location <-
-                            {
-                              m.Mini.session.Session.location with
-                              Session.directory = cwd;
-                            };
-                          {
-                            state with
-                            Mini_live.mini =
-                              {
-                                m with
-                                Mini.options =
-                                  { m.Mini.options with
-                                    Mini.directory = cwd };
-                              };
-                          });
-                      persist_session ctx mini.Mini.session;
-                      Ok ("Working directory changed to " ^ cwd ^ ".")
-                    with Unix.Unix_error (err, _, _) ->
-                      Error
-                        (Printf.sprintf "Cannot change directory to %s: %s"
-                           dir (Unix.error_message err)))
+                match
+                  apply_switch_dir ~entry:false
+                    (action_str fields "path")
+                with
+                | Ok _ -> Ok receipt
+                | Error message ->
+                    Error
+                      (Printf.sprintf "Cannot change directory to %s"
+                         message))
             | "new_session" ->
-                ocmini_pending_reset := true;
-                Ok
-                  "The conversation will be cleared after this turn: \
-                   the old transcript is archived and the same single \
-                   conversation restarts empty, keeping the current \
-                   model/agent/directory."
+                frontend_pending_reset := true;
+                frontend_pending_reset_notice :=
+                  action_str fields "notice";
+                Ok receipt
             | "compact" ->
                 ignore (Mini_live.engine_submit engine "/compact");
-                Ok "Context compaction queued after this turn."
-            | "status" ->
-                Ok
-                  (Printf.sprintf
-                     "model %s/%s%s · agent %s · directory %s · \
-                      session %s"
-                     mini.Mini.provider mini.Mini.model
-                     (match mini.Mini.variant with
-                      | Some v -> "#" ^ v
-                      | None -> "")
-                     mini.Mini.agent (Sys.getcwd ())
-                     mini.Mini.session.Session.id)
-            | "set_thinking" -> (
-                match bool_field "enabled" with
-                | None -> Error "set_thinking requires enabled"
-                | Some on ->
-                    Mini_live.engine_update engine (fun state ->
-                        let m = state.Mini_live.mini in
-                        {
-                          state with
-                          Mini_live.mini =
-                            {
-                              m with
-                              Mini.options =
-                                { m.Mini.options with
-                                  Mini.thinking_show = on };
-                            };
-                        });
-                    Ok
-                      (if on then "Thinking display on."
-                       else "Thinking display off."))
-            | "set_tools" -> (
-                match bool_field "enabled" with
-                | None -> Error "set_tools requires enabled"
-                | Some on ->
-                    Mini_live.engine_update engine (fun state ->
-                        let m = state.Mini_live.mini in
-                        {
-                          state with
-                          Mini_live.mini =
-                            {
-                              m with
-                              Mini.options =
-                                { m.Mini.options with
-                                  Mini.tools_show = on };
-                            };
-                        });
-                    Ok
-                      (if on then "Tool lines display on."
-                       else "Tool lines display off."))
+                Ok receipt
+            | "set_thinking" ->
+                apply_display ~entry:false ~thinking:true
+                  (action_bool fields "enabled");
+                Ok receipt
+            | "set_tools" ->
+                apply_display ~entry:false ~thinking:false
+                  (action_bool fields "enabled");
+                Ok receipt
             | "goal" -> (
-                match (string_field "action", goal_of ctx) with
-                | _, None -> Error "Goal is not enabled in this config."
-                | None, Some _ -> Error "goal requires an action"
-                | Some "view", Some goal -> (
+                match goal_of ctx with
+                | None -> Error "Goal is not enabled in this config."
+                | Some goal -> (
                     match
-                      Goal_wire.rpc_get goal mini.Mini.session.Session.id
+                      Goal_wire.execute_outcome goal
+                        ~session_id:
+                          (frontend_mini ()).Mini.session.Session.id
+                        {
+                          Goal_wire.text = action_str fields "text";
+                          files = [];
+                          agents = [];
+                          skills = [];
+                          delivery = Session_runner.Steer;
+                        }
                     with
-                    | Some state ->
-                        Ok
-                          (Goal.describe state
-                          ^ Printf.sprintf "\nrounds %d/%d"
-                              state.Goal.rounds state.Goal.max_rounds)
-                    | None -> Ok "No goal is set for this session.")
-                | Some action, Some goal ->
-                    let text =
-                      match action with
-                      | "set" ->
-                          Option.value (string_field "objective")
-                            ~default:""
-                      | "pause" -> "pause"
-                      | "resume" -> "resume"
-                      | "clear" -> "clear"
-                      | other -> other
-                    in
-                    if action = "set" && String.trim text = "" then
-                      Error "goal set requires an objective"
-                    else
-                      match
-                        Goal_wire.execute_outcome goal
-                          ~session_id:mini.Mini.session.Session.id
-                          {
-                            Goal_wire.text;
-                            files = [];
-                            agents = [];
-                            skills = [];
-                            delivery = Session_runner.Steer;
-                          }
-                      with
-                      | Error message -> Error message
-                      | Ok _ -> Ok ("Goal " ^ action ^ " applied."))
-            | "muse_status" ->
-                if not muse then Error "muse_status is muse-mode only"
-                else begin
-                  muse_memory := Muse_mode.load_memory ();
-                  Ok (muse_status_now ())
-                end
-            | "muse_settings" ->
-                if not muse then Error "muse_settings is muse-mode only"
-                else
-                  Ok
-                    (Printf.sprintf
-                       "model %s/%s%s · agent %s · directory %s · thinking %s · tools %s · memory %s. Change settings with switch_model/switch_agent/set_variant/change_directory/set_thinking/set_tools."
-                       mini.Mini.provider mini.Mini.model
-                       (match mini.Mini.variant with
-                        | Some v -> "#" ^ v
-                        | None -> "")
-                       mini.Mini.agent (Sys.getcwd ())
-                       (if mini.Mini.options.Mini.thinking_show then "show"
-                        else "hide")
-                       (if mini.Mini.options.Mini.tools_show then "show"
-                        else "hide")
-                       (if Muse_mode.memory_loaded !muse_memory then
-                          "loaded"
-                        else "not loaded"))
-            | "muse_memory" ->
-                if not muse then Error "muse_memory is muse-mode only"
-                else begin
-                  muse_memory := Muse_mode.load_memory ();
-                  Ok (Muse_mode.memory_text !muse_memory)
-                end
-            | "muse_remember" -> (
-                if not muse then Error "muse_remember is muse-mode only"
-                else
-                  match string_field "text" with
-                  | None -> Error "muse_remember requires a text argument"
-                  | Some text -> (
-                      match Muse_mode.remember text with
-                      | Ok path ->
-                          muse_memory := Muse_mode.load_memory ();
-                          Ok ("Remembered in " ^ path ^ ": " ^ String.trim text)
-                      | Error message -> Error message))
-            | "muse_goals" -> (
-                if not muse then Error "muse_goals is muse-mode only"
-                else
-                  match string_field "action" with
-                  | Some "view" | None ->
-                      Ok
-                        (match muse_goal_text () with
-                         | Some text -> "Current goal: " ^ text
-                         | None -> "No goal is set for this global conversation.")
-                  | Some action ->
-                      (* set/pause/resume/clear share the goal tool path *)
-                      let objective =
-                        Option.value (string_field "objective") ~default:""
-                      in
-                      if action = "set" && String.trim objective = "" then
-                        Error "muse_goals set requires an objective"
-                      else
-                        match goal_of ctx with
-                        | None -> Error "Goal is not enabled in this config."
-                        | Some goal -> (
-                            let text =
-                              match action with
-                              | "set" -> objective
-                              | "pause" -> "pause"
-                              | "resume" -> "resume"
-                              | "clear" -> "clear"
-                              | other -> other
-                            in
-                            match
-                              Goal_wire.execute_outcome goal
-                                ~session_id:mini.Mini.session.Session.id
-                                {
-                                  Goal_wire.text;
-                                  files = [];
-                                  agents = [];
-                                  skills = [];
-                                  delivery = Session_runner.Steer;
-                                }
-                            with
-                            | Error message -> Error message
-                            | Ok _ -> Ok ("Goal " ^ action ^ " applied.")))
-            | other -> Error ("Unknown settings tool: " ^ other)
+                    | Error message -> Error message
+                    | Ok _ -> Ok receipt))
+            | other -> Error ("Unknown frontend action: " ^ other)
           in
-          if ocmini then
-            ocmini_settings_host :=
-              Some
-                (fun session_id ->
-                  if
-                    session_id
-                    = (ocmini_mini ()).Mini.session.Session.id
-                  then Some ocmini_tool_handler
-                  else None);
-          if muse then
-            muse_frontend_session :=
-              Some (ocmini_mini ()).Mini.session.Session.id;
+          let message_json_of_json json =
+            let rec go = function
+              | Json.Null -> Message.Null
+              | Json.Bool value -> Message.Bool value
+              | Json.Number n -> (
+                  match int_of_string_opt n with
+                  | Some value -> Message.Int value
+                  | None ->
+                      Message.Float
+                        (Option.value (float_of_string_opt n)
+                           ~default:0.))
+              | Json.String value -> Message.String value
+              | Json.Array items -> Message.Array (List.map go items)
+              | Json.Object fields ->
+                  Message.Object
+                    (List.map (fun (key, value) -> (key, go value)) fields)
+            in
+            go json
+          in
+          let json_of_message_json json =
+            let rec go = function
+              | Message.Null -> Json.Null
+              | Message.Bool value -> Json.Bool value
+              | Message.Int value -> Json.Number (string_of_int value)
+              | Message.Float value ->
+                  Json.Number (Printf.sprintf "%g" value)
+              | Message.String value -> Json.String value
+              | Message.Array items -> Json.Array (List.map go items)
+              | Message.Object fields ->
+                  Json.Object
+                    (List.map (fun (key, value) -> (key, go value)) fields)
+            in
+            go json
+          in
+          (* Dialogue tool call: the plugin decides (validate /
+             answer / delegate a generic core action). *)
+          let frontend_tool_handler renderer name input =
+            match
+              Frontend_plugin.capability renderer "tool"
+                [
+                  ("name", Json.String name);
+                  ("input", json_of_message_json input);
+                  ("state", frontend_state_json ());
+                ]
+            with
+            | Some fields -> (
+                match List.assoc_opt "action" fields with
+                | Some (Json.Object action_fields) ->
+                    execute_tool_action action_fields
+                | _ -> (
+                    match List.assoc_opt "result" fields with
+                    | Some (Json.String text) -> Ok text
+                    | _ -> (
+                        match List.assoc_opt "error" fields with
+                        | Some (Json.String text) -> Error text
+                        | _ -> Error ("Unknown settings tool: " ^ name))))
+            | None -> Error ("Unknown settings tool: " ^ name)
+          in
+          let frontend_submit text =
+            (* Plugin frontend exit slashes leave back to the
+               original opencode frontend, same session. *)
+            let layout_exit =
+              let trimmed = String.trim text in
+              (match layout with
+               | Some layout ->
+                   List.exists
+                     (fun slash -> trimmed = "/" ^ slash)
+                     layout.Mini.exit_slashes
+               | None -> false)
+              ||
+              match renderer with
+              | Some renderer ->
+                  List.exists
+                    (fun slash -> trimmed = "/" ^ slash)
+                    renderer.Frontend_plugin.exit_slashes
+              | None -> false
+            in
+            if layout_exit then begin
+              pending_frontend :=
+                Some
+                  ( "opencode",
+                    (frontend_mini ()).Mini.session.Session.id,
+                    None );
+              exit_now := true;
+              true
+            end
+            else
+              match renderer with
+              | None -> false
+              | Some renderer -> (
+                  match
+                    Frontend_plugin.capability renderer "command"
+                      [
+                        ("text", Json.String text);
+                        ("state", frontend_state_json ());
+                      ]
+                  with
+                  | Some fields -> (
+                      match List.assoc_opt "action" fields with
+                      | Some (Json.Object action_fields) -> (
+                          match action_str action_fields "kind" with
+                          | "prompt" -> false
+                          | "exit" ->
+                              exit_now := true;
+                              true
+                          | "mode" ->
+                              pending_frontend :=
+                                Some
+                                  ( action_str action_fields "mode",
+                                    (frontend_mini ()).Mini.session
+                                      .Session.id,
+                                    None );
+                              exit_now := true;
+                              true
+                          | "notice" ->
+                              frontend_notice
+                                (action_str action_fields "text");
+                              true
+                          | "host" ->
+                              execute_command_action action_fields
+                          | _ -> false)
+                      | _ -> false)
+                  | None -> false)
+          in
+          (* Register the generic frontend context hook: per
+             turn, the renderer injects its dialogue tools for
+             this session only. *)
+          (match renderer with
+           | Some renderer when plugin_frontend ->
+               frontend_context_host :=
+                 Some
+                   (fun session_id ->
+                     if
+                       session_id
+                       <> (frontend_mini ()).Mini.session.Session.id
+                     then None
+                     else
+                       match
+                         Frontend_plugin.capability renderer "context"
+                           [ ("sessionID", Json.String session_id) ]
+                       with
+                       | Some fields ->
+                           let definitions =
+                             match List.assoc_opt "tools" fields with
+                             | Some (Json.Array items) ->
+                                 List.filter_map
+                                   (function
+                                     | Json.Object tool_fields ->
+                                         let name =
+                                           action_str tool_fields "name"
+                                         in
+                                         if name = "" then None
+                                         else
+                                           Some
+                                             {
+                                               Provider_openai.name;
+                                               description =
+                                                 action_str tool_fields
+                                                   "description";
+                                               input_schema =
+                                                 message_json_of_json
+                                                   (Option.value
+                                                      (List.assoc_opt
+                                                         "inputSchema"
+                                                         tool_fields)
+                                                      ~default:
+                                                        (Json.Object []));
+                                               async_ = None;
+                                               native = None;
+                                               freeform = None;
+                                             }
+                                     | _ -> None)
+                                   items
+                             | _ -> []
+                           in
+                           Some
+                             {
+                               definitions;
+                               instruction =
+                                 (match
+                                    List.assoc_opt "instruction" fields
+                                  with
+                                  | Some (Json.String text)
+                                    when text <> "" ->
+                                      Some text
+                                  | _ -> None);
+                               handler =
+                                 frontend_tool_handler renderer;
+                             }
+                       | None -> None)
+           | _ -> ());
           let handle_action = function
             | Mini_live.Exit -> exit_now := true
             | Mini_live.Clear_screen -> clear_and_repaint ()
@@ -16167,8 +15761,7 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
           in
           let previous_presenter = !Form_present.presenter in
           let restore () =
-            if ocmini then ocmini_settings_host := None;
-            if muse then muse_frontend_session := None;
+            if plugin_frontend then frontend_context_host := None;
             Form_present.presenter := previous_presenter;
             print_string "\027[?2004l";
             flush stdout;
@@ -16208,49 +15801,54 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                              ];
                        };
                    });
-             (if muse then
-                Mini_live.engine_update engine (fun state ->
-                    let mini = state.Mini_live.mini in
-                    {
-                      state with
-                      Mini_live.mini =
-                        {
-                          mini with
-                          Mini.entries =
-                            mini.Mini.entries
-                            @ [
-                                {
-                                  Mini.kind = Mini.System;
-                                  text =
-                                    Muse_mode.header_text
-                                      ~provider:mini.Mini.provider
-                                      ~model:mini.Mini.model
-                                      ~agent:mini.Mini.agent
-                                      ~directory:(Sys.getcwd ())
-                                      ~messages:
-                                        (Session.count mini.Mini.session)
-                                      !muse_memory; detail = "";
-                                };
-                              ];
-                        };
-                    }));
+             (* plugin frontend header entry (plugin text) *)
+             (match renderer with
+              | Some renderer when plugin_frontend -> (
+                  match
+                    Frontend_plugin.capability renderer "header"
+                      [ ("state", frontend_state_json ()) ]
+                  with
+                  | Some fields -> (
+                      match List.assoc_opt "text" fields with
+                      | Some (Json.String text) when text <> "" ->
+                          Mini_live.engine_update engine (fun state ->
+                              let mini = state.Mini_live.mini in
+                              {
+                                state with
+                                Mini_live.mini =
+                                  {
+                                    mini with
+                                    Mini.entries =
+                                      mini.Mini.entries
+                                      @ [
+                                          {
+                                            Mini.kind = Mini.System;
+                                            text;
+                                            detail = "";
+                                          };
+                                        ];
+                                  };
+                              })
+                      | _ -> ())
+                  | None -> ())
+              | _ -> ());
              paint_current ();
              (match initial with
               | Some text when String.trim text <> "" ->
-                  if not (ocmini && ocmini_submit text) then
+                  if not (plugin_frontend && frontend_submit text) then
                     handle_action (Mini_live.engine_submit engine text)
               | _ -> ());
              while not !exit_now do
                List.iter handle_action
                  (Mini_live.engine_drain_events engine);
                (if
-                  !ocmini_pending_reset
+                  !frontend_pending_reset
                   && not
                        (Mini_live.is_running
                           (Mini_live.engine_state engine))
                 then begin
-                  ocmini_pending_reset := false;
-                  ocmini_reset ()
+                  frontend_pending_reset := false;
+                  frontend_reset !frontend_pending_reset_notice
                 end);
                if not !exit_now then
                  match Mini.read_key_timeout input_fd (Some 0.1) with
@@ -16258,7 +15856,7 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                  | Some key ->
                      let renderer_key =
                        match renderer with
-                       | Some renderer when ocmini ->
+                       | Some renderer when plugin_frontend ->
                            let name =
                              match key with
                              | Mini.Ctrl_t -> Some "ctrl+t"
@@ -16310,19 +15908,18 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                      in
                      if renderer_key then ()
                      else
-                     let ocmini_esc =
-                       ocmini && key = Mini.Escape
+                     let frontend_esc =
+                       plugin_frontend && key = Mini.Escape
                        && not
                             (Mini_live.awaiting_blocker
                                (Mini_live.engine_state engine))
                      in
-                     if ocmini_esc then begin
-                       (* ocmini esc: busy -> interrupt the current
-                          turn with a single press (the mini double-
-                          esc arm has no visible hint in the ocmini
-                          footer); idle -> clear the input. Dialog/
-                          question esc is handled by the engine
-                          blocker path above. *)
+                     if frontend_esc then begin
+                       (* plugin frontend esc: busy -> interrupt
+                          the current turn with a single press;
+                          idle -> clear the input. Dialog/question
+                          esc is handled by the engine blocker
+                          path above. *)
                        let state = Mini_live.engine_state engine in
                        if Mini_live.is_running state then begin
                          ignore (Mini_live.engine_interrupt engine);
@@ -16354,11 +15951,11 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
                      end
                      else
                        let consumed =
-                         ocmini && key = Mini.Enter
+                         plugin_frontend && key = Mini.Enter
                          && not
                               (Mini_live.awaiting_blocker
                                  (Mini_live.engine_state engine))
-                         && ocmini_submit
+                         && frontend_submit
                               (Mini_live.engine_state engine)
                                 .Mini_live.mini.Mini.input
                        in
@@ -16377,7 +15974,7 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
           restore ();
           let final_state = Mini_live.engine_state engine in
           if
-            (not ocmini)
+            (not plugin_frontend)
             && (not final_state.Mini_live.mini.Mini.first)
             && options.Mini.splash_show
           then begin
@@ -16388,9 +15985,9 @@ let mini_live_terminal ?(ocmini = false) ?(muse = false) ?layout ?renderer_path 
           0
         end
 
-let ocmini_mode = ref false
+let plugin_frontend_entry = ref false
 
-let mini_command ?(ocmini = false) ?(muse = false) ?layout ?renderer_path args =
+let mini_command ?(plugin_frontend = false) ?layout ?renderer_path args =
   if has_help args then begin
     print_string mini_help;
     0
@@ -16437,6 +16034,14 @@ let mini_command ?(ocmini = false) ?(muse = false) ?layout ?renderer_path args =
                else begin
                flush_deps_gate ();
                let ctx = load_context () in
+               (* Spawn the plugin frontend renderer up front: its
+                  hello declares the single global conversation
+                  (sessionId/title, globalSession) it resumes. *)
+               let renderer =
+                 match renderer_path with
+                 | Some path -> Frontend_plugin.spawn path
+                 | None -> None
+               in
                (* Session target (mini.ts/session-target.ts):
                   --session resumes or creates that id, --continue
                   resumes the newest root non-archived session in
@@ -16445,49 +16050,58 @@ let mini_command ?(ocmini = false) ?(muse = false) ?layout ?renderer_path args =
                   fork target is an error, not a fresh session). *)
                let fork = has_bool parsed "--fork" in
                let session_result =
-                 if ocmini then
-                   (* ocmini: exactly one conversation. A fixed
-                      dedicated session is resumed on every start
-                      (history replayed by Mini.create); --session/
-                      --continue/--fork do not switch conversations.
-                      The launch directory becomes the working
-                      directory; model/agent selection stored on the
-                      session carries over (flags still override,
-                      applied to options below). *)
-                   (* muse: exactly one global conversation
-                      (ses_muse), whatever session the previous
-                      frontend was on; mini keeps its --session
-                      hand-off so /mini-mode from muse stays in
-                      the same conversation. *)
-                   let global_id =
-                     if muse then Muse_mode.global_session_id
-                     else
-                       Option.value (value_of parsed "--session")
-                         ~default:"ses_ocmini"
-                   in
-                   let session =
-                     match Session_store.get ctx.store global_id with
-                     | Some session -> session
-                     | None ->
-                         Session_store.put ctx.store
-                           (Session.create
-                              ~location:
-                                {
-                                  Session.directory = Sys.getcwd ();
-                                  workspaceID = None;
-                                }
-                              ~title:(if muse then "Muse" else "ocmini")
-                              global_id)
-                   in
-                   session.Session.location <-
-                     {
-                       session.Session.location with
-                       Session.directory = Sys.getcwd ();
-                     };
-                   session.Session.time_archived <- None;
-                   if muse then session.Session.title <- Some "Muse";
-                   Ok session
-                 else
+                 match renderer with
+                 | Some renderer
+                   when plugin_frontend
+                        && renderer.Frontend_plugin.session_id <> None ->
+                     (* Plugin frontend: exactly one conversation.
+                        A global-session frontend always resumes
+                        its declared session, whatever the
+                        previous frontend was on; others keep the
+                        --session hand-off so switching frontends
+                        stays in the same conversation, defaulting
+                        to their declared session. The launch
+                        directory becomes the working directory;
+                        model/agent selection stored on the
+                        session carries over (flags still
+                        override, applied to options below). *)
+                     let declared =
+                       Option.value
+                         renderer.Frontend_plugin.session_id
+                         ~default:""
+                     in
+                     let global_id =
+                       if renderer.Frontend_plugin.global_session then
+                         declared
+                       else
+                         Option.value (value_of parsed "--session")
+                           ~default:declared
+                     in
+                     let session =
+                       match Session_store.get ctx.store global_id with
+                       | Some session -> session
+                       | None ->
+                           Session_store.put ctx.store
+                             (Session.create
+                                ~location:
+                                  {
+                                    Session.directory = Sys.getcwd ();
+                                    workspaceID = None;
+                                  }
+                                ?title:renderer.Frontend_plugin.title
+                                global_id)
+                     in
+                     session.Session.location <-
+                       {
+                         session.Session.location with
+                         Session.directory = Sys.getcwd ();
+                       };
+                     session.Session.time_archived <- None;
+                     (if renderer.Frontend_plugin.global_session then
+                        session.Session.title <-
+                          renderer.Frontend_plugin.title);
+                     Ok session
+                 | _ ->
                  match value_of parsed "--session" with
                  | Some id -> (
                      match Session_store.get ctx.store id with
@@ -16556,6 +16170,7 @@ let mini_command ?(ocmini = false) ?(muse = false) ?layout ?renderer_path args =
                in
                match session_result with
                | Error message ->
+                   Option.iter Frontend_plugin.close renderer;
                    close_context ctx;
                    Mini.fail message
                | Ok session ->
@@ -16613,7 +16228,7 @@ let mini_command ?(ocmini = false) ?(muse = false) ?layout ?renderer_path args =
                        (match value_of parsed "--model" with
                         | Some _ as flag -> flag
                         | None ->
-                            if ocmini then
+                            if plugin_frontend then
                               Option.map
                                 (fun (m : Message.model_ref) ->
                                   m.Message.providerID ^ "/" ^ m.Message.id
@@ -16627,7 +16242,7 @@ let mini_command ?(ocmini = false) ?(muse = false) ?layout ?renderer_path args =
                        (match value_of parsed "--agent" with
                         | Some _ as flag -> flag
                         | None ->
-                            if ocmini then session.Session.agent
+                            if plugin_frontend then session.Session.agent
                             else None);
                      prompt = value_of parsed "--prompt";
                      directory = Sys.getcwd ();
@@ -16637,7 +16252,7 @@ let mini_command ?(ocmini = false) ?(muse = false) ?layout ?renderer_path args =
                    mini_config ~flag_replay ~flag_replay_limit:replay_limit
                in
                let code =
-                 mini_live_terminal ~ocmini ~muse ?layout ?renderer_path ctx ~options
+                 mini_live_terminal ~plugin_frontend ?layout ?renderer ctx ~options
                    session
                in
                persist_session ctx session;
@@ -29878,10 +29493,11 @@ let rec run argv =
 and ocmini_run argv =
   (* ocmini binary entry: same full core flow as mini (system
      prompt, tools, network assembly, mcp, plugin, catalog),
-     waterfall + input frontend. Args are mini's flags. The
-     mode ref is only ever set here; occ never sets it, so occ
-     mini behavior is unchanged. *)
-  ocmini_mode := true;
+     entered through the installed ocmini plugin frontend.
+     Args are mini's flags. The entry ref is only ever set
+     here; occ never sets it, so occ mini behavior is
+     unchanged. *)
+  plugin_frontend_entry := true;
   match Array.to_list argv with
   | [] -> 1
   | a0 :: args -> run (Array.of_list (a0 :: "mini" :: args))
@@ -29901,56 +29517,58 @@ and frontend_loop code =
           | _ -> None
         in
         match (mode, descriptor) with
-        | "mini", _ ->
-            let renderer_path =
-              match renderer_of_descriptor with
-              | Some _ as path -> path
-              | None ->
-                  (* switching from another plugin frontend:
-                     discover the installed mini renderer *)
-                  (match Frontend_plugin.discover ~name:"mini" with
-                   | Some (path, renderer) ->
-                       Frontend_plugin.close renderer;
-                       Some path
-                   | None -> None)
-            in
-            mini_command ~ocmini:true ?renderer_path
-              [ "--session"; session_id ]
-        | "muse", _ ->
-            ignore session_id;
+        | "opencode", _ -> root_command [ "--session"; session_id ]
+        | _, Some descriptor -> (
+            (* Plugin layout mode: waterfall frontend rendered
+               through the plugin's renderer or layout
+               descriptor, same session and slash set. *)
+            match renderer_of_descriptor with
+            | Some renderer_path ->
+                mini_command ~plugin_frontend:true ~renderer_path
+                  [ "--session"; session_id ]
+            | None -> (
+                match Mini.layout_of_json descriptor with
+                | Some layout ->
+                    mini_command ~plugin_frontend:true ~layout
+                      [ "--session"; session_id ]
+                | None -> root_command [ "--session"; session_id ]))
+        | mode, None ->
+            (* Named plugin frontend (mode is the renderer's
+               hello name): discover the installed renderer.
+               A global-session frontend ignores the --session
+               hand-off and resumes its declared conversation. *)
             let renderer_path =
               match renderer_of_descriptor with
               | Some _ as path -> path
               | None -> (
-                  match Frontend_plugin.discover ~name:"muse" with
+                  match Frontend_plugin.discover ~name:mode with
                   | Some (path, renderer) ->
                       Frontend_plugin.close renderer;
                       Some path
                   | None -> None)
             in
-            mini_command ~ocmini:true ~muse:true ?renderer_path []
-        | _, Some descriptor -> (
-            (* Plugin layout mode: waterfall frontend rendered
-               through the plugin's layout descriptor, same
-               session and slash set. *)
-            match renderer_of_descriptor with
-            | Some renderer_path ->
-                mini_command ~ocmini:true ~renderer_path
-                  [ "--session"; session_id ]
-            | None -> (
-                match Mini.layout_of_json descriptor with
-                | Some layout ->
-                    mini_command ~ocmini:true ~layout
-                      [ "--session"; session_id ]
-                | None -> root_command [ "--session"; session_id ]))
-        | _ -> root_command [ "--session"; session_id ]
+            (match renderer_path with
+             | Some renderer_path ->
+                 mini_command ~plugin_frontend:true ~renderer_path
+                   [ "--session"; session_id ]
+             | None -> root_command [ "--session"; session_id ])
       in
       frontend_loop code
 
 and dispatch = function
   | "run" :: rest -> run_command rest
   | "mini" :: rest ->
-      frontend_loop (mini_command ~ocmini:!ocmini_mode rest)
+      frontend_loop
+        (if !plugin_frontend_entry then
+           let renderer_path =
+             match Frontend_plugin.discover ~name:"mini" with
+             | Some (path, renderer) ->
+                 Frontend_plugin.close renderer;
+                 Some path
+             | None -> None
+           in
+           mini_command ~plugin_frontend:true ?renderer_path rest
+         else mini_command rest)
   | "auth" :: rest -> auth_command rest
   | "login" :: rest ->
       auth_login_command ~help:login_help ~command:"opencode login" rest

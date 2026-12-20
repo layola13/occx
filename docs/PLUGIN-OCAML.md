@@ -186,3 +186,30 @@ renderer by hello name. Split view additionally supports
 `{"split": "resize-grow"|"resize-shrink"|"scroll-up"|
 "scroll-down"|"scroll-bottom"}`, F6 focus swap, alt+arrows
 resize and alt+PgUp/PgDn other-pane scroll.
+
+Frontend protocol v2 (plugin independence): the hello line may
+declare `sessionId`, `globalSession` and `title`; the host then
+resumes/creates that session for the frontend (a global session
+is always resumed, preserving one global conversation). Beyond
+frames/keys the host sends generic capability requests and the
+plugin decides: `{"type":"context"}` -> tool definitions +
+optional instruction layer injected into the turn;
+`{"type":"command","text":...,"state":{...}}` -> an action
+(`prompt`, `exit`, `mode`, `notice`, or `host` with a generic
+core `op` such as switch_model/compact/goal_submit that the
+host executes); `{"type":"tool","name":...,"input":...}` ->
+`result`/`error`, or a host `op` whose receipt becomes the tool
+result; `{"type":"header"}` -> initial system entry text;
+`{"type":"cleanup"}` before close. Slash parsing, dialogue
+settings tools, fuzzy matching, notices and error wording are
+therefore plugin logic; the host keeps only generic hooks.
+A pane layout request may also carry its renderer:
+`{"split": "right", "frontendRenderer": "<path>"}`; that
+process answers `{"type":"layout",...}` frame requests
+(size/direction/ratio/scroll, live-pane lines, other session's
+raw tail/title/status) with full-frame `lines` plus pane
+geometry -- split rendering is the plugin's, the host is a
+generic frame client. SDK: `serve_frontend` capability hooks
+and `serve_layout` in `plugin_sdk.ml`. See
+`plugins/ocmini/waterfall_actions.ml` and
+`plugins/split-view/frontend.ml`.

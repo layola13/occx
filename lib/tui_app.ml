@@ -125,8 +125,11 @@ type pending_prompt = {
    refreshed on stream events and on the tick -- see
    [split_refresh]), and focusing it swaps the two (the other
    session activates, the outgoing one becomes the other
-   pane, still refreshing while it runs). No plugin-specific
-   logic lives here. *)
+   pane, still refreshing while it runs). Rendering --
+   geometry, separator, pane header, tail wrapping, frame
+   composition -- belongs to the plugin's layout renderer
+   process (layout.frontendRenderer); the host is a generic
+   frame client and keeps only session state/activation. *)
 type split_direction = Split_left | Split_right | Split_up | Split_down
 
 type split_pane = {
@@ -146,6 +149,9 @@ type split_pane = {
   other_reloaded_at : float; (* last store reload of the other *)
   ratio : int; (* main pane percent, 20..80, resize keys *)
   scroll : int; (* other pane lines scrolled up from bottom *)
+  renderer_path : string option;
+  (* plugin layout renderer executable, from the layout
+     request that opened the split *)
 }
 
 type state = {
@@ -1474,6 +1480,10 @@ let split_pane_of state ~split_dir ~session ~live ~now =
     ratio =
       (match state.split with Some pane -> pane.ratio | None -> 50);
     scroll = 0;
+    renderer_path =
+      (match state.split with
+       | Some pane -> pane.renderer_path
+       | None -> None);
   }
 
 let split_refresh ?now ?(force = false) state =
@@ -2562,14 +2572,16 @@ let activation_failed state target_id =
    pane). {"split":"close"} closes, {"split":"focus"} swaps
    panes. *)
 let rec apply_layout_request state (request : Json.t) =
-  let split_value =
+  let field name =
     match request with
     | Json.Object fields -> (
-        match List.assoc_opt "split" fields with
+        match List.assoc_opt name fields with
         | Some (Json.String value) -> Some value
         | _ -> None)
     | _ -> None
   in
+  let split_value = field "split" in
+  let renderer_path = field "frontendRenderer" in
   match split_value with
   | Some "close" -> ({ state with split = None }, Continue)
   | Some "toggle" -> (
@@ -2577,7 +2589,12 @@ let rec apply_layout_request state (request : Json.t) =
       | Some _ -> ({ state with split = None }, Continue)
       | None ->
           apply_layout_request state
-            (Json.Object [ ("split", Json.String "right") ]))
+            (Json.Object
+               ([ ("split", Json.String "right") ]
+               @
+               match renderer_path with
+               | Some path -> [ ("frontendRenderer", Json.String path) ]
+               | None -> [])))
   | Some "focus" -> split_focus_other state
   | Some ("resize-grow" | "resize-shrink" as action) -> (
       match state.split with
@@ -2622,7 +2639,19 @@ let rec apply_layout_request state (request : Json.t) =
           match state.split with
           | Some pane ->
               ( split_refresh ~force:true
-                  { state with split = Some { pane with split_dir } },
+                  {
+                    state with
+                    split =
+                      Some
+                        {
+                          pane with
+                          split_dir;
+                          renderer_path =
+                            (match renderer_path with
+                             | Some _ as path -> path
+                             | None -> pane.renderer_path);
+                        };
+                  },
                 Continue )
           | None ->
               let current = (tui state).Tui.session in
@@ -2635,39 +2664,52 @@ let rec apply_layout_request state (request : Json.t) =
                   ~location:current.Session.location ()
               in
               let state = switch_session state fresh in
-              ({ state with split = Some pane }, Continue)))
+              ( {
+                  state with
+                  split = Some { pane with renderer_path };
+                },
+                Continue )))
   | None -> (state, Continue)
 
-(* Pane rectangles: (main x,y,w,h), (other x,y,w,h). The
-   separator column/row sits between them. *)
-let split_geometry ~width ~height pane =
-  let ratio = max 20 (min 80 pane.ratio) in
-  match pane.split_dir with
-  | Split_right ->
-      let main_w = max 10 ((width - 1) * ratio / 100) in
-      ((0, 0, main_w, height), (main_w + 1, 0, width - main_w - 1, height))
-  | Split_left ->
-      let main_w = max 10 ((width - 1) * ratio / 100) in
-      let other_w = max 10 (width - 1 - main_w) in
-      ( (other_w + 1, 0, width - other_w - 1, height),
-        (0, 0, other_w, height) )
-  | Split_down ->
-      let main_h = max 5 ((height - 1) * ratio / 100) in
-      ((0, 0, width, main_h), (0, main_h + 1, width, height - main_h - 1))
-  | Split_up ->
-      let main_h = max 5 ((height - 1) * ratio / 100) in
-      let other_h = max 5 (height - 1 - main_h) in
-      ( (0, other_h + 1, width, height - other_h - 1),
-        (0, 0, width, other_h) )
+(* Generic layout-renderer frame client: one cached renderer
+   process per path, and the last geometry it requested (so a
+   steady frame costs one request; a size/direction/ratio
+   change probes once with no main lines). *)
+let layout_renderer_cache : (string * Frontend_plugin.t) option ref =
+  ref None
+
+let layout_geometry_cache :
+    ((int * int * string * int) * (int * int * (int * int * int * int)))
+    option
+    ref =
+  ref None
+
+let layout_renderer path =
+  match !layout_renderer_cache with
+  | Some (cached_path, renderer)
+    when cached_path = path && renderer.Frontend_plugin.alive ->
+      Some renderer
+  | _ -> (
+      match Frontend_plugin.spawn path with
+      | Some renderer ->
+          layout_renderer_cache := Some (path, renderer);
+          Some renderer
+      | None -> None)
+
+let split_direction_name = function
+  | Split_left -> "left"
+  | Split_right -> "right"
+  | Split_up -> "up"
+  | Split_down -> "down"
 
 let split_other_hit state ~x ~y =
-  match state.split with
-  | None -> false
-  | Some pane ->
-      let _, (ox, oy, ow, oh) =
-        split_geometry ~width:(width state) ~height:(height state) pane
-      in
+  match (state.split, !layout_geometry_cache) with
+  | Some pane, Some ((cached_w, cached_h, direction, ratio), (_, _, (ox, oy, ow, oh)))
+    when cached_w = width state && cached_h = height state
+         && direction = split_direction_name pane.split_dir
+         && ratio = pane.ratio ->
       x >= ox && x < ox + ow && y >= oy && y < oy + oh
+  | _ -> false
 
 (* --- dialogs --- *)
 
@@ -11805,112 +11847,138 @@ let overlay_tab_menu ?color ~width ~height:_ state lines =
                           (max 0 (width - left - menu_width))
                           ' '))
 
-let split_other_lines ?color state pane ~width ~height =
-  let theme = (tui state).Tui.theme in
-  let spinner =
-    if Gc_policy.minimal_ui () then "\u{22ef}"
-    else Tui_message.spinner_frame pane.other_frame
-  in
-  let header =
-    styled ?color state ~fg:theme.Tui_theme.text_muted
-      ~bg:theme.Tui_theme.background_raised_base
-      (pad_line width
-         (" " ^ pane.other_title
-         ^ (if pane.other_running then "  " ^ spinner else "")
-         ^ (if pane.scroll > 0 then
-              Printf.sprintf "  ↑%d (alt+pgdn bottom)" pane.scroll
-            else "  (click/F6 focus · alt+←→ resize)")))
-  in
-  (* status row pinned under the tail while the other session
-     works (Working animation + elapsed / waiting / queued),
-     so the latest output and its liveness read together *)
-  let status_line =
-    match pane.other_status with
-    | Some status when height >= 3 ->
-        [
-          styled ?color state ~fg:theme.Tui_theme.text_base
-            (pad_line width (" " ^ spinner ^ " " ^ status));
-        ]
-    | _ -> []
-  in
-  let body_height = max 0 (height - 1 - List.length status_line) in
-  (* wrap to the pane width, newest first until the body
-     fills: truncating long lines hid the latest output of a
-     streaming turn behind the pane edge *)
-  let body =
-    let rec collect acc count = function
-      | [] -> acc
-      | line :: rest ->
-          if count >= body_height then acc
-          else
-            let rows =
-              Tui_util.wrap_rows (max 1 (width - 1)) line
-              |> List.map (fun (start, stop) ->
-                     pad_line width
-                       (" " ^ String.sub line start (stop - start)))
-            in
-            collect (rows :: acc) (count + List.length rows) rest
-    in
-    collect [] 0
-      (List.filteri
-         (fun i _ -> i >= pane.scroll)
-         (List.rev pane.other_lines))
-    |> List.concat |> split_take_last body_height
-  in
-  let lines = header :: body @ status_line in
-  lines
-  @ List.init
-      (max 0 (height - List.length lines))
-      (fun _ -> pad_line width "")
-
+(* Split frame composition is the plugin layout renderer's:
+   send size/direction/ratio/scroll, the live pane's lines
+   rendered at the size the renderer requested, and the
+   other session's raw tail/title/status; paint the returned
+   full-frame lines. Without a renderer (old plugin package)
+   the live pane renders full-screen. *)
 let render_split ?color ~width ~height state pane =
-  let (mx, my, mw, mh), (_ox, oy, ow, oh) =
-    split_geometry ~width ~height pane
-  in
-  let main_state =
-    {
-      state with
-      split = None;
-      sidebar = { state.sidebar with visible = false };
-      live =
-        {
-          state.live with
-          app = { state.live.app with width = mw; height = mh };
-        };
-    }
-  in
-  let main_lines =
-    render_lines_base ?color ~width:mw ~height:mh main_state
-  in
-  let other_lines =
-    split_other_lines ?color state pane ~width:ow ~height:oh
-  in
-  let theme = (tui state).Tui.theme in
-  let separator_v =
-    styled ?color state ~fg:theme.Tui_theme.border_base "\u{2502}"
-  in
-  let nth lines i =
-    Option.value (List.nth_opt lines i) ~default:""
-  in
-  List.init height (fun y ->
-      if ow = width then
-        (* horizontal split *)
-        if y >= my && y < my + mh then pad_line width (nth main_lines (y - my))
-        else if y >= oy && y < oy + oh then
-          pad_line width (nth other_lines (y - oy))
-        else
-          styled ?color state ~fg:theme.Tui_theme.border_base
-            (String.make width '-')
-      else
-        let left, right =
-          if mx = 0 then (main_lines, other_lines)
-          else (other_lines, main_lines)
-        in
-        let left_w = if mx = 0 then mw else ow in
-        let right_w = if mx = 0 then ow else mw in
-        pad_line left_w (nth left y)
-        ^ separator_v
-        ^ pad_line right_w (nth right y))
+  let fallback () = render_lines_base ?color ~width ~height state in
+  match pane.renderer_path with
+  | None -> fallback ()
+  | Some path -> (
+      match layout_renderer path with
+      | None -> fallback ()
+      | Some renderer ->
+          let direction = split_direction_name pane.split_dir in
+          let theme = (tui state).Tui.theme in
+          let rgb (color : Tui_theme.color) =
+            Printf.sprintf "%d;%d;%d" color.r color.g color.b
+          in
+          let request main_lines =
+            Frontend_plugin.capability renderer "layout"
+              [
+                ("width", Json.Number (string_of_int width));
+                ("height", Json.Number (string_of_int height));
+                ("direction", Json.String direction);
+                ("ratio", Json.Number (string_of_int pane.ratio));
+                ("scroll", Json.Number (string_of_int pane.scroll));
+                ( "mainLines",
+                  Json.Array
+                    (List.map (fun line -> Json.String line) main_lines) );
+                ( "otherLines",
+                  Json.Array
+                    (List.map
+                       (fun line -> Json.String line)
+                       pane.other_lines) );
+                ("otherTitle", Json.String pane.other_title);
+                ("otherRunning", Json.Bool pane.other_running);
+                ( "otherStatus",
+                  match pane.other_status with
+                  | Some status -> Json.String status
+                  | None -> Json.Null );
+                ( "otherFrame",
+                  Json.Number (string_of_int pane.other_frame) );
+                ("minimalUi", Json.Bool (Gc_policy.minimal_ui ()));
+                ( "colorEnabled",
+                  Json.Bool
+                    (Option.value color
+                       ~default:(tui state).Tui.color_enabled) );
+                ( "colors",
+                  Json.Object
+                    [
+                      ("border", Json.String (rgb theme.border_base));
+                      ("muted", Json.String (rgb theme.text_muted));
+                      ( "raised",
+                        Json.String (rgb theme.background_raised_base) );
+                      ("base", Json.String (rgb theme.text_base));
+                    ] );
+              ]
+          in
+          let geometry_of fields =
+            let int_field name =
+              match List.assoc_opt name fields with
+              | Some (Json.Number n) ->
+                  int_of_string_opt n |> Option.value ~default:0
+              | _ -> 0
+            in
+            let other_rect =
+              match List.assoc_opt "otherRect" fields with
+              | Some (Json.Array [ Json.Number a; Json.Number b;
+                                    Json.Number c; Json.Number d ]) ->
+                  ( Option.value (int_of_string_opt a) ~default:0,
+                    Option.value (int_of_string_opt b) ~default:0,
+                    Option.value (int_of_string_opt c) ~default:0,
+                    Option.value (int_of_string_opt d) ~default:0 )
+              | _ -> (0, 0, 0, 0)
+            in
+            (int_field "mainWidth", int_field "mainHeight", other_rect)
+          in
+          let key = (width, height, direction, pane.ratio) in
+          let geometry =
+            match !layout_geometry_cache with
+            | Some (cached_key, geometry) when cached_key = key ->
+                Some geometry
+            | _ -> (
+                match request [] with
+                | Some fields ->
+                    let geometry = geometry_of fields in
+                    layout_geometry_cache := Some (key, geometry);
+                    Some geometry
+                | None -> None)
+          in
+          match geometry with
+          | None -> fallback ()
+          | Some (main_w, main_h, _) ->
+              let main_state =
+                {
+                  state with
+                  split = None;
+                  sidebar = { state.sidebar with visible = false };
+                  live =
+                    {
+                      state.live with
+                      app =
+                        {
+                          state.live.app with
+                          width = main_w;
+                          height = main_h;
+                        };
+                    };
+                }
+              in
+              let main_lines =
+                render_lines_base ?color ~width:main_w ~height:main_h
+                  main_state
+              in
+              (match request main_lines with
+               | Some fields ->
+                   layout_geometry_cache :=
+                     Some (key, geometry_of fields);
+                   (match List.assoc_opt "lines" fields with
+                    | Some (Json.Array items) ->
+                        let lines =
+                          List.filter_map
+                            (function
+                              | Json.String line -> Some line
+                              | _ -> None)
+                            items
+                        in
+                        if List.length lines = height then lines
+                        else fallback ()
+                    | _ -> fallback ())
+               | None -> fallback ()))
 
 let render_lines ?color ~width ~height state =
   let base =

@@ -1,3 +1,9 @@
+(* ocmini plugin independence: slash parsing, dialogue
+   settings tools and error explanation live in
+   plugins/ocmini, driven here through the generic frontend
+   protocol; the host keeps only the session engine, input
+   editing and generic core actions. *)
+
 let check name cond =
   if not cond then begin
     Printf.eprintf "FAIL %s\n" name;
@@ -6,198 +12,273 @@ let check name cond =
 
 open Ocaml_opencode_lib
 
+let has haystack needle =
+  let n = String.length needle and h = String.length haystack in
+  let rec go i =
+    i + n <= h && (String.sub haystack i n = needle || go (i + 1))
+  in
+  n = 0 || go 0
+
+let repo =
+  let rec go dir depth =
+    if
+      Sys.file_exists (Filename.concat dir "lib/plugin_sdk.ml")
+      && Sys.file_exists (Filename.concat dir "dune-project")
+    then dir
+    else if depth = 0 then failwith "repo root not found"
+    else go (Filename.dirname dir) (depth - 1)
+  in
+  go (Sys.getcwd ()) 8
+
 let () =
-  let p = Ocmini_cmd.parse in
-  check "model-zh-prompt"
-    (p "切换到 muse ember 模型" = Ocmini_cmd.Prompt "切换到 muse ember 模型");
-  check "model-zh2-prompt" (p "用 iceman 模型" = Ocmini_cmd.Prompt "用 iceman 模型");
-  check "model-en-prompt"
-    (p "switch to ember model" = Ocmini_cmd.Prompt "switch to ember model");
-  check "model-slash" (p "/model ember" = Ocmini_cmd.Switch_model "ember");
-  check "dir-zh-prompt"
-    (p "工作目录切换到 /tmp/proj" = Ocmini_cmd.Prompt "工作目录切换到 /tmp/proj");
-  check "dir-cd-prompt" (p "cd ~/work" = Ocmini_cmd.Prompt "cd ~/work");
-  check "dir-not-model-prompt"
-    (p "切换到目录 /tmp" = Ocmini_cmd.Prompt "切换到目录 /tmp");
-  check "agent-prompt"
-    (p "切换到 plan agent" = Ocmini_cmd.Prompt "切换到 plan agent");
-  check "new-prompt" (p "新会话" = Ocmini_cmd.Prompt "新会话");
-  check "compact-prompt" (p "压缩上下文" = Ocmini_cmd.Prompt "压缩上下文");
-  check "exit-prompt" (p "退出" = Ocmini_cmd.Prompt "退出");
-  check "help-prompt" (p "帮助" = Ocmini_cmd.Prompt "帮助");
-  check "status-prompt" (p "当前状态" = Ocmini_cmd.Prompt "当前状态");
-  check "prompt"
-    (p "帮我写一个排序函数" = Ocmini_cmd.Prompt "帮我写一个排序函数");
-  check "prompt-en"
-    (p "explain this code" = Ocmini_cmd.Prompt "explain this code");
-  (* fuzzy model match *)
-  let cands =
+  let root = Filename.temp_file "ocminitest" "" in
+  Sys.remove root;
+  Unix.mkdir root 0o755;
+  let home = Filename.concat root "home" in
+  Unix.mkdir home 0o755;
+  Unix.putenv "HOME" home;
+  let dir = Filename.concat root "ocmini" in
+  Unix.mkdir dir 0o755;
+  let shared =
     [
-      {
-        Ocmini_cmd.provider_id = "opencode";
-        model_id = "muse-ember-1.1-free";
-        name = "Muse Ember 1.1 Free";
-      };
-      {
-        Ocmini_cmd.provider_id = "opencode";
-        model_id = "iceman-free";
-        name = "Iceman Free";
-      };
-      {
-        Ocmini_cmd.provider_id = "edenai";
-        model_id = "ember-1";
-        name = "Ember-1";
-      };
-      {
-        Ocmini_cmd.provider_id = "openai";
-        model_id = "gpt-5";
-        name = "GPT-5";
-      };
+      "ocmini_cmd.ml";
+      "ocmini_tools.ml";
+      "ocmini_error.ml";
+      "muse_common.ml";
+      "waterfall_actions.ml";
     ]
   in
-  (match Ocmini_cmd.match_model "ember" cands with
-   | Some c -> check "match-ember" (c.model_id = "muse-ember-1.1-free")
-   | None -> check "match-ember" false);
-  (match Ocmini_cmd.match_model "muse ember" cands with
-   | Some c -> check "match-muse-ember" (c.model_id = "muse-ember-1.1-free")
-   | None -> check "match-muse-ember" false);
-  (match Ocmini_cmd.match_model "iceman" cands with
-   | Some c -> check "match-iceman" (c.model_id = "iceman-free")
-   | None -> check "match-iceman" false);
-  check "match-none" (Ocmini_cmd.match_model "zzzz" cands = None);
-  (* error explanations: never a bare code, always what/why/fix+raw *)
-  let e = Ocmini_error.explain in
-  let has s sub = Ocmini_error.contains s sub in
-  let free = e "FreeUsageLimitError status 429 retryAfterMs 3600000" in
-  check "err-free-what" (has free "免费模型额度用完了");
-  check "err-free-reset" (has free "60 分钟");
-  check "err-free-raw" (has free "原始错误");
-  check "err-401" (has (e "401 Unauthorized") "身份验证没通过");
-  check "err-proxy" (has (e "ERR_PROXY_TUNNEL connect failed") "代理");
-  check "err-timeout" (has (e "ETIMEDOUT: connect") "超时");
-  check "err-dns" (has (e "ENOTFOUND opencode.ai") "域名解析失败");
-  check "err-5xx" (has (e "503 Service Unavailable") "服务端自己出故障");
-  check "err-enoent" (has (e "ENOENT: no such file") "不存在");
-  check "err-unknown" (has (e "weird boom") "原始错误：weird boom");
-  check "model-polite"
-    (p "请帮我切换到 ember 模型" = Ocmini_cmd.Prompt "请帮我切换到 ember 模型");
-  check "model-ba"
-    (p "把模型换成 iceman" = Ocmini_cmd.Prompt "把模型换成 iceman");
-  check "model-gaiyong"
-    (p "改用 ember" = Ocmini_cmd.Prompt "改用 ember");
-  check "model-en2"
-    (p "switch model to ember" = Ocmini_cmd.Prompt "switch model to ember");
-  check "model-use-model"
-    (p "use model ember" = Ocmini_cmd.Prompt "use model ember");
-  check "variant"
-    (p "思考强度 high" = Ocmini_cmd.Prompt "思考强度 high");
-  check "variant2"
-    (p "思考强度调到 low" = Ocmini_cmd.Prompt "思考强度调到 low");
-  check "list-models-prompt" (p "有哪些模型" = Ocmini_cmd.Prompt "有哪些模型");
-  check "list-agents-prompt" (p "有哪些agent" = Ocmini_cmd.Prompt "有哪些agent");
-  check "thinking-off-prompt" (p "隐藏思考" = Ocmini_cmd.Prompt "隐藏思考");
-  check "tools-on-prompt" (p "显示工具" = Ocmini_cmd.Prompt "显示工具");
-  (* current provider wins over the free bonus on ties *)
-  let cands2 =
-    {
-      Ocmini_cmd.provider_id = "mock";
-      model_id = "alpha-model";
-      name = "Alpha Model";
-    }
-    :: {
-         Ocmini_cmd.provider_id = "opencode";
-         model_id = "seaglass-alpha-free";
-         name = "Seaglass Alpha Free";
-       }
-    :: cands
+  let shared_path file =
+    let ocmini = Filename.concat repo ("plugins/ocmini/" ^ file) in
+    if Sys.file_exists ocmini then ocmini
+    else Filename.concat repo ("plugins/muse-mode/" ^ file)
   in
+  let command =
+    Printf.sprintf
+      "cp %s %s %s %s %s && cd %s && ocamlopt -thread -o %s        unix.cmxa threads.cmxa json.ml plugin_sdk.ml %s frontend.ml"
+      (Filename.quote (Filename.concat repo "lib/json.ml"))
+      (Filename.quote (Filename.concat repo "lib/plugin_sdk.ml"))
+      (String.concat " "
+         (List.map
+            (fun file -> Filename.quote (shared_path file))
+            shared))
+      (Filename.quote
+         (Filename.concat repo "plugins/ocmini/frontend.ml"))
+      (Filename.quote dir) (Filename.quote dir)
+      (Filename.quote (Filename.concat dir "frontend"))
+      (String.concat " " shared)
+  in
+  check "compile frontend" (Sys.command command = 0);
+  let renderer =
+    match Frontend_plugin.spawn (Filename.concat dir "frontend") with
+    | Some renderer -> renderer
+    | None -> failwith "frontend spawn"
+  in
+  let state_json =
+    Json.Object
+      [
+        ("provider", Json.String "opencode");
+        ("model", Json.String "muse-ember-1.1-free");
+        ("variant", Json.Null);
+        ("agent", Json.String "build");
+        ("directory", Json.String "/tmp");
+        ("sessionID", Json.String "ses_ocmini");
+        ("messages", Json.Number "1");
+        ("running", Json.Bool false);
+        ("thinking", Json.Bool true);
+        ("toolsDisplay", Json.Bool true);
+        ("goalEnabled", Json.Bool true);
+        ( "models",
+          Json.Array
+            [
+              Json.Object
+                [
+                  ("provider", Json.String "opencode");
+                  ("id", Json.String "muse-ember-1.1-free");
+                  ("name", Json.String "Ember");
+                  ("variants", Json.Array [ Json.String "high" ]);
+                ];
+              Json.Object
+                [
+                  ("provider", Json.String "opencode");
+                  ("id", Json.String "iceman-free");
+                  ("name", Json.String "Iceman");
+                  ("variants", Json.Array []);
+                ];
+            ] );
+        ( "agents",
+          Json.Array [ Json.String "build"; Json.String "plan" ] );
+        ("themes", Json.Array [ Json.String "default" ]);
+        ("connected", Json.Array [ Json.String "opencode" ]);
+      ]
+  in
+  let command_action text =
+    match
+      Frontend_plugin.capability renderer "command"
+        [ ("text", Json.String text); ("state", state_json) ]
+    with
+    | Some fields -> (
+        match List.assoc_opt "action" fields with
+        | Some (Json.Object action) -> action
+        | _ -> failwith "action missing")
+    | None -> failwith "command capability failed"
+  in
+  let kind text =
+    match List.assoc_opt "kind" (command_action text) with
+    | Some (Json.String value) -> value
+    | _ -> ""
+  in
+  let op text =
+    match List.assoc_opt "op" (command_action text) with
+    | Some (Json.String value) -> value
+    | _ -> ""
+  in
+  (* natural language is never pattern-matched: it is a prompt,
+     the model decides via settings tools *)
+  List.iter
+    (fun text -> check ("prompt:" ^ text) (kind text = "prompt"))
+    [
+      "切换到 muse ember 模型";
+      "用 iceman 模型";
+      "switch to ember model";
+      "工作目录切换到 /tmp/proj";
+      "cd ~/work";
+      "切换到目录 /tmp";
+      "切换到 plan agent";
+      "新会话";
+      "压缩上下文";
+      "退出";
+      "帮助";
+      "当前状态";
+      "帮我写一个排序函数";
+      "explain this code";
+      "请帮我切换到 ember 模型";
+      "把模型换成 iceman";
+      "思考强度 high";
+      "有哪些模型";
+      "隐藏思考";
+      "设置目标 修完所有测试";
+      "查看目标";
+      "会话列表";
+      "/sessions";
+      "/session 2";
+      "/resume";
+      "/fork";
+      "撤销";
+      "目前的分支是什么分支，换到主";
+      "/frobnicate x";
+    ];
+  (* exact slash commands map to generic host actions *)
+  check "slash-model" (op "/model ember" = "switch_model");
+  check "slash-model-fuzzy"
+    (match List.assoc_opt "model" (command_action "/model iceman") with
+     | Some (Json.String id) -> id = "iceman-free"
+     | _ -> false);
+  check "slash-model-bare" (kind "/model" = "notice");
+  check "slash-agent" (op "/agent plan" = "switch_agent");
+  check "slash-agent-bare" (kind "/agent" = "notice");
+  check "slash-variant" (op "/variant high" = "switch_variant");
+  check "slash-cd" (op "/cd /tmp" = "switch_dir");
+  check "slash-new" (op "/new" = "reset");
+  check "slash-compact" (op "/compact" = "compact");
+  check "slash-help" (kind "/help" = "notice");
+  check "slash-status" (kind "/status" = "notice");
+  check "slash-q" (kind "/q" = "exit");
+  check "slash-thinking" (op "/thinking off" = "set_thinking");
+  check "slash-tools" (op "/tools on" = "set_tools");
+  check "goal-slash" (op "/goal ship it" = "goal_submit");
+  check "goal-bare" (kind "/goal" = "notice");
+  check "goal-pause" (op "/goal pause" = "goal_submit");
+  check "rename" (op "/rename 新标题" = "rename");
+  check "redo" (op "/redo" = "redo");
+  check "copy" (op "/copy" = "copy_last");
+  check "timeline" (op "/timeline" = "timeline");
+  check "find" (op "/find needle" = "find");
+  check "usage" (op "/usage" = "usage");
+  check "mcps" (op "/mcps" = "list_mcps");
+  check "skills" (op "/skills" = "list_skills");
+  check "themes" (kind "/themes" = "notice");
+  check "connect" (kind "/connect" = "notice");
+  check "diff" (op "/diff" = "diff");
+  check "todo" (op "/todo" = "todo");
+  check "jobs" (op "/jobs" = "jobs");
+  check "subagents" (op "/subagents" = "subagents");
+  check "settings" (op "/settings" = "settings");
+  check "btw" (op "/btw why" = "btw");
+  check "mini-mode-slash"
+    (kind "/mini-mode" = "mode");
+  check "opencode-slash" (kind "/opencode" = "mode");
+  check "model-not-found-explained"
+    (match List.assoc_opt "text" (command_action "/model zzzz") with
+     | Some (Json.String text) -> has text "zzzz" && String.length text > 30
+     | _ -> false);
+  (* dialogue settings tools injected via context hook *)
+  let context =
+    match Frontend_plugin.capability renderer "context" [] with
+    | Some fields -> fields
+    | None -> failwith "context failed"
+  in
+  let tool_names =
+    match List.assoc_opt "tools" context with
+    | Some (Json.Array items) ->
+        List.filter_map
+          (function
+            | Json.Object fields -> (
+                match List.assoc_opt "name" fields with
+                | Some (Json.String name) -> Some name
+                | _ -> None)
+            | _ -> None)
+          items
+    | _ -> []
+  in
+  List.iter
+    (fun name -> check ("tool:" ^ name) (List.mem name tool_names))
+    [
+      "switch_model";
+      "list_models";
+      "switch_agent";
+      "list_agents";
+      "set_variant";
+      "change_directory";
+      "new_session";
+      "compact";
+      "status";
+      "set_thinking";
+      "set_tools";
+      "goal";
+    ];
+  check "tools-no-session-switch"
+    (not (List.mem "switch_session" tool_names)
+    && not (List.mem "list_sessions" tool_names));
+  (* frame: placeholder + Working + footer are the plugin's *)
   (match
-     Ocmini_cmd.match_model ~current_provider:"mock" "alpha" cands2
+     Frontend_plugin.frame renderer ~width:80 ~height:24 ~settled:[]
+       ~live:[]
+       ~state_fields:
+         [
+           ("input", Json.String "");
+           ("cursor", Json.Number "0");
+           ("provider", Json.String "opencode");
+           ("model", Json.String "muse-ember-1.1-free");
+           ("agent", Json.String "build");
+           ("directory", Json.String "/tmp");
+           ("variant", Json.String "");
+           ("tokens", Json.String "in 9");
+           ("running", Json.Bool true);
+           ("notice", Json.String "");
+           ("pending", Json.Number "0");
+           ("shell", Json.Bool false);
+           ("exitArmed", Json.Bool false);
+           ("now", Json.Number "0.4");
+         ]
    with
-   | Some c -> check "match-current-provider" (c.provider_id = "mock")
-   | None -> check "match-current-provider" false);
-  (* slash commands share the same core API as dialogue commands *)
-  check "slash-model" (p "/model ember" = Ocmini_cmd.Switch_model "ember");
-  check "slash-model-bare" (p "/model" = Ocmini_cmd.List_models);
-  check "slash-agent" (p "/agent plan" = Ocmini_cmd.Switch_agent "plan");
-  check "slash-agent-bare" (p "/agent" = Ocmini_cmd.List_agents);
-  check "slash-variant"
-    (p "/variant high" = Ocmini_cmd.Switch_variant "high");
-  check "slash-cd" (p "/cd /tmp" = Ocmini_cmd.Switch_dir "/tmp");
-  check "slash-new" (p "/new" = Ocmini_cmd.New_session);
-  check "slash-compact" (p "/compact" = Ocmini_cmd.Compact);
-  check "slash-help" (p "/help" = Ocmini_cmd.Help);
-  check "slash-status" (p "/status" = Ocmini_cmd.Status);
-  check "slash-q" (p "/q" = Ocmini_cmd.Exit);
-  check "slash-thinking" (p "/thinking off" = Ocmini_cmd.Set_thinking false);
-  check "slash-tools" (p "/tools on" = Ocmini_cmd.Set_tools true);
-  (* placeholder: empty input shows muted hint, typing hides it *)
-  let state = Mini.create (Session.create "ses_placeholder") in
-  let empty = Mini.ocmini_input_line ~width:80 state in
-  check "placeholder-shown" (has empty "Ask anything, / for commands");
-  check "placeholder-hint" (has empty "切换到 ember 模型");
-  check "placeholder-muted" (has empty "\027[");
-  let typed = { state with Mini.input = "hi" } in
-  let line = Mini.ocmini_input_line ~width:80 typed in
-  check "placeholder-hidden" (not (has line "Ask anything"));
-  check "placeholder-typed" (has line "> hi");
-  (* simplified mappings of TUI dialogs/panels *)
-  check "goal-set-prompt" (p "设置目标 修完所有测试" = Ocmini_cmd.Prompt "设置目标 修完所有测试");
-  check "goal-slash" (p "/goal ship it" = Ocmini_cmd.Goal_set "ship it");
-  check "goal-view-prompt" (p "查看目标" = Ocmini_cmd.Prompt "查看目标");
-  check "goal-bare" (p "/goal" = Ocmini_cmd.Goal_view);
-  check "goal-pause-prompt" (p "暂停目标" = Ocmini_cmd.Prompt "暂停目标");
-  check "goal-resume" (p "/goal resume" = Ocmini_cmd.Goal_resume);
-  check "goal-clear-prompt" (p "清除目标" = Ocmini_cmd.Prompt "清除目标");
-  check "sessions-prompt" (p "会话列表" = Ocmini_cmd.Prompt "会话列表");
-  check "sessions-slash-gone" (p "/sessions" = Ocmini_cmd.Prompt "/sessions");
-  check "session-slash-gone"
-    (p "/session 2" = Ocmini_cmd.Prompt "/session 2");
-  check "resume-slash-gone" (p "/resume" = Ocmini_cmd.Prompt "/resume");
-  check "switch-session-prompt" (p "切换到会话 2" = Ocmini_cmd.Prompt "切换到会话 2");
-  check "rename" (p "/rename 新标题" = Ocmini_cmd.Rename_session "新标题");
-  check "fork-gone" (p "/fork" = Ocmini_cmd.Prompt "/fork");
-  check "undo-prompt" (p "撤销" = Ocmini_cmd.Prompt "撤销");
-  check "redo" (p "/redo" = Ocmini_cmd.Redo);
-  check "copy" (p "/copy" = Ocmini_cmd.Copy_last);
-  check "export-prompt" (p "导出会话" = Ocmini_cmd.Prompt "导出会话");
-  check "timeline" (p "/timeline" = Ocmini_cmd.Timeline);
-  check "find" (p "/find needle" = Ocmini_cmd.Find_in_session "needle");
-  check "usage-prompt" (p "用量" = Ocmini_cmd.Prompt "用量");
-  check "mcps" (p "/mcps" = Ocmini_cmd.List_mcps);
-  check "plugins-prompt" (p "插件列表" = Ocmini_cmd.Prompt "插件列表");
-  check "skills" (p "/skills" = Ocmini_cmd.List_skills);
-  check "themes" (p "/themes" = Ocmini_cmd.List_themes);
-  check "connect" (p "/connect" = Ocmini_cmd.Connect None);
-  check "diff" (p "/diff" = Ocmini_cmd.Diff);
-  check "todo-prompt" (p "待办" = Ocmini_cmd.Prompt "待办");
-  check "jobs-prompt" (p "后台任务" = Ocmini_cmd.Prompt "后台任务");
-  check "subagents-prompt" (p "子会话" = Ocmini_cmd.Prompt "子会话");
-  check "settings" (p "/settings" = Ocmini_cmd.Settings);
-  check "btw" (p "/btw why" = Ocmini_cmd.Btw "why");
-  (* dialogue settings go to the model: branch talk is a prompt,
-   never a model switch *)
-  check "branch-not-model"
-    (p "目前的分支是什么分支，换到主"
-     = Ocmini_cmd.Prompt "目前的分支是什么分支，换到主");
-  check "unknown-slash-prompt"
-    (p "/frobnicate x" = Ocmini_cmd.Prompt "/frobnicate x");
-  (* settings tools injected for ocmini only *)
-  check "tools-switch-model"
-    (List.mem "switch_model" Ocmini_tools.names);
-  check "tools-list-models" (List.mem "list_models" Ocmini_tools.names);
-  check "tools-status" (List.mem "status" Ocmini_tools.names);
-  check "tools-count" (List.length Ocmini_tools.definitions >= 10);
-  check "tools-no-list-sessions"
-    (not (List.mem "list_sessions" Ocmini_tools.names));
-  check "tools-no-switch-session"
-    (not (List.mem "switch_session" Ocmini_tools.names));
-  check "tools-new-session" (List.mem "new_session" Ocmini_tools.names);
-  check "tools-one-conversation"
-    (has Ocmini_tools.instruction "exactly one conversation");
-  check "tools-instruction"
-    (has Ocmini_tools.instruction "switch_model"
-     && has Ocmini_tools.instruction "git branch");
+   | Some frame ->
+       let footer = String.concat "\n" frame.Frontend_plugin.footer in
+       check "frame-placeholder" (has footer "Ask anything");
+       check "frame-working" (has footer "Working..");
+       check "frame-footer-model" (has footer "muse-ember-1.1-free")
+   | None -> failwith "frame failed");
+  Frontend_plugin.close renderer;
   (* single conversation: archive_and_reset keeps the same id and
      selection, empties history, archived copy keeps the transcript *)
   let sess =
@@ -295,54 +376,6 @@ let () =
    with
    | [ entry ] -> check "token-summary" (has entry.text "in 9")
    | _ -> check "token-summary" false);
-  (* Working yoyo: . .. ... .. cycle *)
-  let working now =
-    String.trim
-      (Mini.ocmini_working_line ~width:20 ~now ~label:"Working")
-  in
-  check "working-yoyo"
-    (working 0. = "Working." && working 0.4 = "Working.."
-     && working 0.7 = "Working..." && working 1.1 = "Working.."
-     && working 1.4 = "Working.");
-  (* input row: one physical line, newline flattened, long input
-     scrolls to cursor (footer dedup) *)
-  let multiline = { base with Mini.input = "line1\nline2"; cursor = 11 } in
-  let line = Mini.ocmini_input_line ~width:40 multiline in
-  check "input-multiline-one-line"
-    (not (String.contains line '\n') && has line "line1" && has line "line2");
-  let long =
-    {
-      base with
-      Mini.input = String.make 60 'a' ^ "TAIL";
-      cursor = 64;
-    }
-  in
-  let line = Mini.ocmini_input_line ~width:30 long in
-  check "input-long-tail-visible" (has line "TAIL");
-  check "input-long-cursor-in-row"
-    (Mini.ocmini_input_cursor_col ~width:30 long < 30);
-  check "input-cursor-empty" (Mini.ocmini_input_cursor_col ~width:30 base = 2);
-  (* footer: tokens survive narrow width + deep cwd; notice,
-     pending and exit hint surface; shell mode labelled *)
-  let footer ?(pending = 0) ?(width = 60) state =
-    Mini.ocmini_footer_line ~width ~prefix:""
-      ~directory:"/home/user/workspace/deep/project/dir"
-      ~tokens:(Mini_live.format_tokens tokens) ~pending state
-  in
-  let narrow = footer base in
-  check "footer-token-not-truncated" (has narrow "cache 2/0");
-  check "footer-model-agent"
-    (has narrow "mock/mock-1" && has narrow "build");
-  check "footer-notice"
-    (has (footer { base with Mini.notice = "interrupting" }) "interrupting");
-  check "footer-pending" (has (footer ~pending:2 base) "2 pending");
-  check "footer-exit-hint"
-    (has (footer { base with Mini.exit_armed = true }) "ctrl+c again");
-  check "footer-shell"
-    (has (footer ~width:100 { base with Mini.mode = Mini.Shell }) "Shell");
-  check "footer-variant"
-    (has (footer ~width:100 { base with Mini.variant = Some "high" })
-       "mock/mock-1#high");
   (* esc semantics at the pure step: running arms then
      interrupts; idle clears armed hints *)
   let running = { base with Mini.phase = Mini.Running } in
@@ -436,13 +469,4 @@ let () =
   let _state, action = Mini_live.step_key question_state Mini.Escape in
   check "question-esc-cancel"
     (action = Mini_live.Form_outcome Form_present.Cancelled);
-  (* goal / agent / model dialogue settings surface *)
-  check "goal-tool" (List.mem "goal" Ocmini_tools.names);
-  check "agent-tool" (List.mem "switch_agent" Ocmini_tools.names);
-  check "thinking-tool" (List.mem "set_thinking" Ocmini_tools.names);
-  check "goal-pause-slash" (p "/goal pause" = Ocmini_cmd.Goal_pause);
-  check "goal-clear-slash" (p "/goal clear" = Ocmini_cmd.Goal_clear);
-  check "variant-slash2" (p "/variant high" = Ocmini_cmd.Switch_variant "high");
-  check "mini-mode-slash" (p "/mini-mode" = Ocmini_cmd.Mode_switch "mini");
-  check "opencode-slash" (p "/opencode" = Ocmini_cmd.Mode_switch "opencode");
   print_endline "test_ocmini ok"

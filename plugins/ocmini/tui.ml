@@ -14,7 +14,10 @@ let () =
             title = Some "Mini mode";
             description = Some "Waterfall frontend, one global conversation";
             slash_name = Some "mini-mode";
-            run = (fun _ -> Ok [ "Mini mode" ]);
+            run =
+              (fun _ ->
+                Waterfall_actions.enter_mode "mini";
+                Ok [ "Mini mode" ]);
             run_mode = (fun _ -> Some "mini");
             run_layout = (fun _ -> Some (frontend_layout_json ()));
           };
@@ -24,7 +27,10 @@ let () =
             title = Some "Back to opencode";
             description = Some "Return to the original opencode frontend";
             slash_name = Some "opencode";
-            run = (fun _ -> Ok [ "opencode mode" ]);
+            run =
+              (fun _ ->
+                Waterfall_actions.leave_mode ();
+                Ok [ "opencode mode" ]);
             run_mode = (fun _ -> Some "opencode");
           };
         ];

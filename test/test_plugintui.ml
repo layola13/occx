@@ -26,6 +26,27 @@ let repo =
   in
   go (Sys.getcwd ()) 8
 
+
+let shared_sources =
+  [
+    "ocmini_cmd.ml";
+    "ocmini_tools.ml";
+    "ocmini_error.ml";
+    "muse_common.ml";
+    "waterfall_actions.ml";
+  ]
+
+let shared_path file =
+  let ocmini = Filename.concat repo ("plugins/ocmini/" ^ file) in
+  if Sys.file_exists ocmini then ocmini
+  else Filename.concat repo ("plugins/muse-mode/" ^ file)
+
+let shared_cp =
+  String.concat " "
+    (List.map (fun file -> Filename.quote (shared_path file)) shared_sources)
+
+let shared_ml = String.concat " " shared_sources
+
 let compile_frontend plugin common =
   let root = Filename.temp_file "plugintui" "" in
   Sys.remove root;
@@ -33,18 +54,22 @@ let compile_frontend plugin common =
   let src = Filename.concat repo ("plugins/" ^ plugin) in
   let common_file =
     match common with
-    | Some file -> Filename.quote (Filename.concat src file)
-    | None -> ""
+    | Some file when not (List.mem file shared_sources) ->
+        Filename.quote (Filename.concat src file)
+    | _ -> ""
   in
   let command =
     Printf.sprintf
-      "cp %s %s %s %s %s && cd %s && ocamlopt -thread -o frontend unix.cmxa threads.cmxa json.ml plugin_sdk.ml %s frontend.ml"
+      "cp %s %s %s %s %s %s && cd %s && ocamlopt -thread -o frontend unix.cmxa threads.cmxa json.ml plugin_sdk.ml %s %s frontend.ml"
       (Filename.quote (Filename.concat repo "lib/json.ml"))
       (Filename.quote (Filename.concat repo "lib/plugin_sdk.ml"))
+      shared_cp
       common_file
       (Filename.quote (Filename.concat src "frontend.ml"))
-      (Filename.quote root) (Filename.quote root)
-      (match common with Some file -> file | None -> "")
+      (Filename.quote root) (Filename.quote root) shared_ml
+      (match common with
+       | Some file when not (List.mem file shared_sources) -> file
+       | _ -> "")
   in
   check ("compile " ^ plugin) (Sys.command command = 0);
   Filename.concat root "frontend"
@@ -133,7 +158,27 @@ let () =
   check "mini working yoyo" (contains mini "Working");
   check "mini info last" (contains mini "opencode/iceman-free");
   check "mini no box" (not (contains mini "╭"));
-  (* split: resize/scroll/F6 *)
+  (* split: resize/scroll/F6, frame composed by the plugin
+     layout renderer *)
+  let split_frontend =
+    let root = Filename.temp_file "plugintui-split" "" in
+    Sys.remove root;
+    Unix.mkdir root 0o755;
+    let src = Filename.concat repo "plugins/split-view" in
+    let command =
+      Printf.sprintf
+        "cp %s %s %s %s %s && cd %s && ocamlopt -thread -o frontend \
+         unix.cmxa threads.cmxa json.ml plugin_sdk.ml split_common.ml \
+         frontend.ml"
+        (Filename.quote (Filename.concat repo "lib/json.ml"))
+        (Filename.quote (Filename.concat repo "lib/plugin_sdk.ml"))
+        (Filename.quote (Filename.concat src "split_common.ml"))
+        (Filename.quote (Filename.concat src "frontend.ml"))
+        (Filename.quote root) (Filename.quote root)
+    in
+    check "compile split frontend" (Sys.command command = 0);
+    Filename.concat root "frontend"
+  in
   let session = Session.create_new ~title:"First" () in
   for i = 1 to 20 do
     ignore
@@ -147,7 +192,11 @@ let () =
   let state = Tui_app.create ~width:120 ~height:30 tui in
   let state, _ =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "right") ])
+      (Json.Object
+         [
+           ("split", Json.String "right");
+           ("frontendRenderer", Json.String split_frontend);
+         ])
   in
   let ratio state =
     match state.Tui_app.split with

@@ -3358,14 +3358,18 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                  | Some (Json.Object fields) -> (
                      match
                        ( List.assoc_opt "frontend" fields,
-                         List.assoc_opt "frontendRenderer" fields )
+                         List.assoc_opt "frontendRenderer" fields,
+                         List.assoc_opt "split" fields )
                      with
-                     | Some descriptor, _ -> Some descriptor
-                     | None, Some _ ->
+                     | Some descriptor, _, _ -> Some descriptor
+                     | None, Some _, None ->
                          (* plugin frontend renderer: whole layout
                             object carries the renderer path *)
                          Some (Json.Object fields)
-                     | None, None ->
+                     | _ ->
+                         (* pane layout request ({"split": ...},
+                            optionally with its layout renderer
+                            path): apply generically *)
                          let next, action =
                            Tui_app.apply_layout_request !state
                              (Json.Object fields)

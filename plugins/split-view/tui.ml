@@ -1,12 +1,24 @@
 (* split-view tui part: /splitview slash command plus tab
    right-click context-menu entries. Each command answers with
-   a generic layout request (dispatch_result layout); the host
-   owns the pane rendering and session activation. *)
+   a generic layout request (dispatch_result layout) carrying
+   this plugin's layout renderer path; the frontend part owns
+   all split rendering, the host is a generic frame client
+   and owns session activation. *)
 
 open Plugin_sdk
 
 let layout value =
-  Some (Json.Object [ ("split", Json.String value) ])
+  Split_common.record_action value;
+  Some
+    (Json.Object
+       [
+         ("split", Json.String value);
+         ( "frontendRenderer",
+           Json.String
+             (Filename.concat
+                (Filename.dirname Sys.executable_name)
+                "frontend") );
+       ])
 
 let direction_of_input = function
   | None -> "toggle"

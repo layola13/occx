@@ -2,7 +2,7 @@
 
 An independent plugin (not part of the main program): it ships
 as its own tarball, `split-view-plugin-<version>-linux-x64.tgz`,
-containing the `server` and `tui` executables plus sources.
+containing the `server`, `tui` and `frontend` executables plus sources.
 
 It adds a split view: two sessions side by side in one
 terminal. The live pane owns the composer; the other pane is a
@@ -48,9 +48,10 @@ from the main program assets), then:
 ```bash
 mkdir -p ~/.config/opencode/plugin
 tar xzf split-view-plugin-<version>-linux-x64.tgz -C ~/.config/opencode/plugin
-ls ~/.config/opencode/plugin/split-view   # server  tui  README.md  ...
+ls ~/.config/opencode/plugin/split-view   # server  tui  frontend  README.md  ...
 chmod +x ~/.config/opencode/plugin/split-view/server \
-         ~/.config/opencode/plugin/split-view/tui
+         ~/.config/opencode/plugin/split-view/tui \
+         ~/.config/opencode/plugin/split-view/frontend
 ```
 
 Project-local install works the same way into
@@ -113,13 +114,25 @@ generic plugin context-menu and layout hooks).
   context-menu entries (`contextMenu` in the plugin ready
   line). Each command answers with a generic layout request
   in `dispatch_result`: `{"layout": {"split":
-  "left|right|up|down|focus|close"}}`.
-- The host applies layout requests generically: it renders
-  the second session pane and keeps it live (refresh on the
+  "left|right|up|down|focus|close", "frontendRenderer":
+  "<plugin>/frontend"}}`, and records the split state in
+  `~/.config/opencode/split-view.json`.
+- Frontend part (`frontend`): the layout renderer process.
+  It owns all split rendering -- pane geometry, separator,
+  other-pane header/status, transcript-tail wrapping and
+  frame composition. The host is a generic frame client: it
+  sends the terminal size, direction/ratio/scroll, its live
+  pane's rendered lines and the other session's raw
+  tail/title/status, and paints the returned full-frame
+  lines. The host keeps the other pane live (refresh on the
   other session's stream events and on the tick; store
   reload for turns driven by another terminal), routes pane
   clicks to focus swaps through ordinary session activation,
   and appends plugin context-menu entries to the tab
   right-click menu. See `docs/PLUGIN-OCAML.md`.
-- Server part (`server`): no hooks; present so plugin
-  discovery sees a complete plugin directory.
+- Server part (`server`): a `session/context` hook that
+  tracks the live session while the split is on (shared
+  state file) and returns the event unchanged -- split view
+  never alters the prompt or tool surface -- plus
+  `splitview`/`split-close` commands mirroring the tui
+  actions for serve/API callers.

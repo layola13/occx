@@ -1,7 +1,8 @@
 (* split-view plugin: independent package loads through the TUI
    plugin host, registers /splitview + /opencode + context-menu entries, answers
-   with generic layout requests; the host split layout renders
-   two sessions and swaps focus. *)
+   with generic layout requests carrying its layout renderer;
+   the plugin frontend composes the split frame, the host is a
+   generic frame client that keeps session state/activation. *)
 
 open Ocaml_opencode_lib
 
@@ -24,13 +25,62 @@ let make_state () =
   in
   Tui_app.create ~width:120 ~height:30 tui
 
+(* Compile the plugin package first: host split rendering is
+   the plugin frontend's, so layout requests carry its path. *)
+let plugin_dir =
+  let root = Filename.temp_file "splitplugin" "" in
+  Sys.remove root;
+  Unix.mkdir root 0o755;
+  Unix.putenv "HOME" root;
+  let repo =
+    let rec go dir depth =
+      if
+        Sys.file_exists (Filename.concat dir "lib/plugin_sdk.ml")
+        && Sys.file_exists (Filename.concat dir "dune-project")
+      then dir
+      else if depth = 0 then failwith "repo root not found"
+      else go (Filename.dirname dir) (depth - 1)
+    in
+    go (Sys.getcwd ()) 8
+  in
+  let plugin_src = Filename.concat repo "plugins/split-view" in
+  let plugin_dir = Filename.concat root "split-view" in
+  Unix.mkdir plugin_dir 0o755;
+  List.iter
+    (fun part ->
+      let command =
+        Printf.sprintf
+          "cp %s %s %s %s %s && cd %s && ocamlopt -thread -o %s \
+           unix.cmxa threads.cmxa json.ml plugin_sdk.ml \
+           split_common.ml %s"
+          (Filename.quote (Filename.concat repo "lib/json.ml"))
+          (Filename.quote (Filename.concat repo "lib/plugin_sdk.ml"))
+          (Filename.quote
+             (Filename.concat plugin_src "split_common.ml"))
+          (Filename.quote (Filename.concat plugin_src (part ^ ".ml")))
+          (Filename.quote plugin_dir) (Filename.quote plugin_dir)
+          (Filename.quote (Filename.concat plugin_dir part))
+          (Filename.quote (part ^ ".ml"))
+      in
+      check ("compile " ^ part) (Sys.command command = 0))
+    [ "server"; "tui"; "frontend" ];
+  plugin_dir
+
+let layout_request value =
+  Json.Object
+    [
+      ("split", Json.String value);
+      ( "frontendRenderer",
+        Json.String (Filename.concat plugin_dir "frontend") );
+    ]
+
 let () =
-  (* --- host split layout --- *)
+  (* --- host split state + plugin frame rendering --- *)
   let state = make_state () in
   let first_id = Session.id (Tui_app.tui state).Tui.session in
   let state, action =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "right") ])
+      (layout_request "right")
   in
   check "split continue" (action = Tui_app.Continue);
   check "split open" (state.Tui_app.split <> None);
@@ -54,7 +104,7 @@ let () =
   (* focus swap activates the snapshot session *)
   let state, action =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "focus") ])
+      (layout_request "focus")
   in
   check "focus activates first"
     (action = Tui_app.Activate_session first_id);
@@ -65,7 +115,7 @@ let () =
   (* direction change keeps the snapshot *)
   let state, _ =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "down") ])
+      (layout_request "down")
   in
   (match state.Tui_app.split with
    | Some pane ->
@@ -79,18 +129,18 @@ let () =
   (* close *)
   let state, _ =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "close") ])
+      (layout_request "close")
   in
   check "split closed" (state.Tui_app.split = None);
   (* toggle opens then closes *)
   let state, _ =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "toggle") ])
+      (layout_request "toggle")
   in
   check "toggle opens" (state.Tui_app.split <> None);
   let state, _ =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "toggle") ])
+      (layout_request "toggle")
   in
   check "toggle closes" (state.Tui_app.split = None);
   (* --- live other pane: tail + running status refresh --- *)
@@ -116,7 +166,7 @@ let () =
   let state = Tui_app.create ~width:120 ~height:30 tui in
   let state, _ =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "right") ])
+      (layout_request "right")
   in
   let session_b = (Tui_app.tui state).Tui.session in
   let beta_id = Session.id session_b in
@@ -212,7 +262,7 @@ let () =
      running, beta becomes the other pane, draft survives *)
   let state, action =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "focus") ])
+      (layout_request "focus")
   in
   check "focus activates alpha" (action = Tui_app.Activate_session alpha_id);
   check "other pane now beta" ((pane_of state).other_id = beta_id);
@@ -224,7 +274,7 @@ let () =
      its in-flight output; beta draft restored *)
   let state, action =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "focus") ])
+      (layout_request "focus")
   in
   check "focus back to beta" (action = Tui_app.Activate_session beta_id);
   let pane = pane_of state in
@@ -314,7 +364,7 @@ let () =
   (* failed activation restores the pane (focus swap not lost) *)
   let state, action =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "focus") ])
+      (layout_request "focus")
   in
   check "focus toward alpha" (action = Tui_app.Activate_session alpha_id);
   let state = Tui_app.activation_failed state alpha_id in
@@ -344,7 +394,7 @@ let () =
   let state = Tui_app.create ~width:120 ~height:30 tui in
   let state, _ =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "right") ])
+      (layout_request "right")
   in
   check "wrapped tail visible in frame"
     (contains (frame_of state) "ENDMARKER");
@@ -362,7 +412,7 @@ let () =
   let state = Tui_app.create ~width:120 ~height:30 tui in
   let state, _ =
     Tui_app.apply_layout_request state
-      (Json.Object [ ("split", Json.String "right") ])
+      (layout_request "right")
   in
   let pane = pane_of state in
   check "tail bounded"
@@ -395,40 +445,6 @@ let () =
     (action
      = Tui_app.Command ("plugin.command:split-view.right\n" ^ session_id));
   (* --- independent plugin package --- *)
-  let root = Filename.temp_file "splitplugin" "" in
-  Sys.remove root;
-  Unix.mkdir root 0o755;
-  let repo =
-    let rec go dir depth =
-      if
-        Sys.file_exists (Filename.concat dir "lib/plugin_sdk.ml")
-        && Sys.file_exists (Filename.concat dir "dune-project")
-      then dir
-      else if depth = 0 then failwith "repo root not found"
-      else go (Filename.dirname dir) (depth - 1)
-    in
-    go (Sys.getcwd ()) 8
-  in
-  let plugin_src = Filename.concat repo "plugins/split-view" in
-  let plugin_dir = Filename.concat root "split-view" in
-  Unix.mkdir plugin_dir 0o755;
-  let compile part =
-    let command =
-      Printf.sprintf
-        "cp %s %s %s %s && cd %s && ocamlopt -thread -o %s unix.cmxa \
-         threads.cmxa json.ml plugin_sdk.ml %s"
-        (Filename.quote (Filename.concat repo "lib/json.ml"))
-        (Filename.quote (Filename.concat repo "lib/plugin_sdk.ml"))
-        (Filename.quote (Filename.concat plugin_src (part ^ ".ml")))
-        (Filename.quote plugin_dir)
-        (Filename.quote plugin_dir)
-        (Filename.quote (Filename.concat plugin_dir part))
-        (Filename.quote (part ^ ".ml"))
-    in
-    check ("compile " ^ part) (Sys.command command = 0)
-  in
-  compile "server";
-  compile "tui";
   (match Tui_plugin_js.load plugin_dir with
    | Error message -> failwith ("tui load: " ^ message)
    | Ok loaded ->
@@ -465,7 +481,8 @@ let () =
             | Some (Json.Object fields) ->
                 check "layout split right"
                   (List.assoc_opt "split" fields
-                   = Some (Json.String "right"))
+                   = Some (Json.String "right")
+                  && List.mem_assoc "frontendRenderer" fields)
             | _ -> failwith "pending_layout missing")
         | Error message -> failwith ("dispatch right: " ^ message));
        (match

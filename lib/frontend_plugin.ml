@@ -12,6 +12,10 @@ type t = {
   name : string;
   exit_slashes : string list;
   keys : string list;
+  session_id : string option;
+  global_session : bool;
+  title : string option;
+  mutex : Mutex.t;
   oc : out_channel;
   ic : in_channel;
   pid : int;
@@ -84,6 +88,12 @@ let spawn path =
                       ~default:"frontend";
                   exit_slashes = strings_field fields "exitSlashes";
                   keys = strings_field fields "keys";
+                  session_id = string_field fields "sessionId";
+                  global_session =
+                    List.assoc_opt "globalSession" fields
+                    = Some (Json.Bool true);
+                  title = string_field fields "title";
+                  mutex = Mutex.create ();
                   oc;
                   ic;
                   pid;
@@ -109,23 +119,40 @@ let close renderer =
      with Unix.Unix_error _ -> ())
   end
 
+(* Serialized: paints (frame), turn context/tool calls and
+   command dispatch may come from different threads; NDJSON
+   request/reply pairs must never interleave. *)
 let request renderer payload =
-  if not renderer.alive then None
-  else
-    try
-      output_string renderer.oc (Json.to_string payload ^ "\n");
-      flush renderer.oc;
-      match input_line renderer.ic with
-      | exception End_of_file ->
-          renderer.alive <- false;
-          None
-      | line -> (
-          match Json.parse line with
-          | Ok (Json.Object fields) -> Some fields
-          | _ -> None)
-    with Sys_error _ ->
-      renderer.alive <- false;
-      None
+  Mutex.lock renderer.mutex;
+  let result =
+    if not renderer.alive then None
+    else
+      try
+        output_string renderer.oc (Json.to_string payload ^ "\n");
+        flush renderer.oc;
+        match input_line renderer.ic with
+        | exception End_of_file ->
+            renderer.alive <- false;
+            None
+        | line -> (
+            match Json.parse line with
+            | Ok (Json.Object fields) -> Some fields
+            | _ -> None)
+      with Sys_error _ ->
+        renderer.alive <- false;
+        None
+  in
+  Mutex.unlock renderer.mutex;
+  result
+
+(* Generic capability requests (see Plugin_sdk.serve_frontend):
+   context (per-turn tool injection), command (submitted line
+   -> action), tool (model tool call -> result/error/action),
+   header (initial entry text), layout (frame composition for
+   a layout renderer). All plugin logic lives plugin-side. *)
+let capability renderer kind fields =
+  request renderer
+    (Json.Object (("type", Json.String kind) :: fields))
 
 (* One paint. [settled] is the full settled entry list; only the
    tail the renderer has not seen is sent (reset on shrink or

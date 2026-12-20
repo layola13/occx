@@ -12,7 +12,7 @@ let base = "230;230;230"
 let err = "240;100;100"
 
 let entry_lines ~width (kind, text) =
-  let text = String.trim text in
+  let text = String.trim (Waterfall_actions.explain_entry kind text) in
   if text = "" then []
   else
     match kind with
@@ -149,8 +149,16 @@ let render json =
   }
 
 let () =
+  Waterfall_actions.enter_mode "mini";
   serve_frontend ~name:"mini" ~exit_slashes:[ "opencode" ]
     ~keys:[ "ctrl+t" ] ~render
+    ~session_id:"ses_ocmini" ~title:"ocmini"
+    ~on_context:(Waterfall_actions.handle_context ~mode:"mini")
+    ~on_command:(Waterfall_actions.handle_command ~mode:"mini")
+    ~on_tool:(Waterfall_actions.handle_tool ~mode:"mini")
+    ~on_header:(Waterfall_actions.handle_header ~mode:"mini")
+    ~on_cleanup:Waterfall_actions.leave_mode
     ~on_key:(fun key _ ->
       if key = "ctrl+t" then show_thinking := not !show_thinking;
       "repaint")
+    ()

@@ -46,3 +46,15 @@ rm -rf ~/.config/opencode/plugin/ocmini
 ```
 
 Restart opencode-fast. Your conversation history is untouched.
+
+How it works: the plugin owns the waterfall logic -- slash
+parsing, dialogue settings tools, fuzzy model matching,
+notices and plain-language errors live in this package
+(`ocmini_cmd.ml`, `ocmini_tools.ml`, `ocmini_error.ml`,
+`waterfall_actions.ml`). The frontend process decides each
+submitted line / tool call through the generic frontend
+protocol; the host only executes generic core actions
+(switch model/agent/directory, reset, compact, ...) and
+paints returned lines. The server part's `session/context`
+hook appends the dialogue-settings instruction layer while
+the frontend is on.

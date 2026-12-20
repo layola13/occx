@@ -580,7 +580,7 @@ let entries_lines ~width ~running entries =
     | (kind, text, detail) :: rest ->
         go (entry_lines ~width ~running (kind, text, detail) :: acc) rest
   and entry_lines ~width ~running (kind, text, detail) =
-    let text = String.trim text in
+    let text = String.trim (Waterfall_actions.explain_entry kind text) in
     if text = "" && kind <> "tool" then []
     else
       match kind with
@@ -1078,7 +1078,13 @@ let render json =
   end
 
 let () =
+  Waterfall_actions.enter_mode "codex";
   serve_frontend ~name:"codex"
+    ~on_context:(Waterfall_actions.handle_context ~mode:"codex")
+    ~on_command:(Waterfall_actions.handle_command ~mode:"codex")
+    ~on_tool:(Waterfall_actions.handle_tool ~mode:"codex")
+    ~on_header:(Waterfall_actions.handle_header ~mode:"codex")
+    ~on_cleanup:Waterfall_actions.leave_mode
     ~exit_slashes:[ "opencode"; "codex-skin"; "codex-off" ]
     ~keys:[ "ctrl+t"; "ctrl+p" ] ~render
     ~on_key:(fun key _ ->
@@ -1125,3 +1131,4 @@ let () =
           pager_open := false;
           "unmodal"
       | _ -> "repaint")
+    ()

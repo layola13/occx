@@ -79,3 +79,14 @@ rm -rf ~/.config/opencode/plugin/muse-mode
 ```
 
 Restart opencode-fast. Your conversation history is untouched.
+
+How it works: the plugin owns the muse logic -- global
+conversation, MEMORY/USER loading, instruction layer,
+dialogue tools, header/status/help text live in this package
+(`muse_common.ml`, plus the shared waterfall sources copied
+in at package time). The frontend process decides each
+submitted line / tool call through the generic frontend
+protocol; the host only executes generic core actions and
+paints returned lines. The server part's `session/context`
+hook injects the personal-assistant instruction layer with
+fresh MEMORY/USER summaries while muse mode is on.

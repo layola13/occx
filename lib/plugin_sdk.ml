@@ -967,7 +967,41 @@ type frontend_frame = {
   cursor_col : int;
 }
 
-let serve_frontend ~name ~exit_slashes ~keys ~render ~on_key =
+(* Frontend capability hooks (generic host protocol): a plugin
+   frontend may own more than rendering --
+   - [session_id]/[title]: the single global conversation this
+     frontend resumes on entry (host creates/resumes it);
+   - [on_context]: per-turn tool injection. Host sends
+     {"type":"context","sessionID":...}; plugin answers fields
+     {"tools":[{name,description,inputSchema}]} (an optional
+     "instruction" string is appended to the system prompt).
+     The tools join that session's turns only; calls come back
+     as {"type":"tool","name":...,"input":{...},"state":{...}}
+     and the plugin answers {"result":text} / {"error":text} /
+     {"action":{...}} (a generic host core action to execute,
+     whose receipt becomes the tool result);
+   - [on_command]: submitted input line. Host sends
+     {"type":"command","text":...,"state":{...live snapshot:
+     provider/model/variant/agent/directory/sessionID/messages/
+     goal/running/thinking/toolsDisplay/models/agents/themes/
+     connected...}}; plugin answers {"action":{...}} where
+     action.kind is "prompt" (send to model), "exit", "mode"
+     (switch frontend, action.mode), "notice" (action.text),
+     or "host" (action.op + args: a generic core action the
+     host executes -- switch_model/switch_agent/switch_variant/
+     switch_dir/reset/compact/goal_submit/rename/undo/redo/
+     copy_last/export/timeline/find/usage/list_mcps/
+     list_plugins/list_skills/diff/todo/jobs/subagents/
+     worktrees/settings/editor/clear_screen/btw). Slash
+     parsing, validation, fuzzy matching and all notice text
+     are the plugin's; the host only executes core actions.
+   - [on_header]: initial system entry text for the frontend
+     ({"text":...}, empty for none), given the state snapshot.
+   - [on_cleanup]: run when the host closes the renderer
+     (mode switch away / exit), e.g. to clear shared state. *)
+let serve_frontend ~name ~exit_slashes ~keys ~render ~on_key
+    ?session_id ?(global_session = false) ?title ?on_context ?on_command ?on_tool ?on_header
+    ?on_cleanup () =
   emit
     (Json.Object
        [
@@ -976,6 +1010,15 @@ let serve_frontend ~name ~exit_slashes ~keys ~render ~on_key =
          ( "exitSlashes",
            Json.Array (List.map (fun s -> Json.String s) exit_slashes) );
          ("keys", Json.Array (List.map (fun s -> Json.String s) keys));
+         ( "sessionId",
+           match session_id with
+           | Some id -> Json.String id
+           | None -> Json.Null );
+         ("globalSession", Json.Bool global_session);
+         ( "title",
+           match title with
+           | Some title -> Json.String title
+           | None -> Json.Null );
        ]);
   let strings lines =
     Json.Array (List.map (fun s -> Json.String s) lines)
@@ -1015,7 +1058,36 @@ let serve_frontend ~name ~exit_slashes ~keys ~render ~on_key =
                        ("action", Json.String action);
                      ]);
                 loop ()
+            | Some ("context" | "command" | "tool" | "header" as kind) ->
+                let handler =
+                  match kind with
+                  | "context" -> on_context
+                  | "command" -> on_command
+                  | "tool" -> on_tool
+                  | _ -> on_header
+                in
+                let fields =
+                  match handler with
+                  | Some handler -> (
+                      match handler json with
+                      | Json.Object fields -> fields
+                      | _ -> [])
+                  | None -> (
+                      match kind with
+                      | "command" ->
+                          [ ( "action",
+                              Json.Object
+                                [ ("kind", Json.String "prompt") ] ) ]
+                      | "tool" ->
+                          [ ("error", Json.String "unknown tool") ]
+                      | _ -> [])
+                in
+                emit
+                  (Json.Object
+                     (("type", Json.String (kind ^ "_result")) :: fields));
+                loop ()
             | Some "cleanup" ->
+                Option.iter (fun cleanup -> cleanup ()) on_cleanup;
                 emit (Json.Object [ ("type", Json.String "cleanup_result") ])
             | _ -> loop ()))
   in
@@ -1063,3 +1135,53 @@ let fe_strings name json =
   | Some (Json.Array items) ->
       List.filter_map (function Json.String s -> Some s | _ -> None) items
   | _ -> []
+
+(* ---------- plugin layout frame renderer ----------
+   A plugin may own a layout surface inside the host TUI (e.g. a
+   split view): the host spawns its [frontend] executable and
+   speaks NDJSON -- hello {"name":...,"kind":"layout"}, then
+   host -> {"type":"layout", ...snapshot...} (terminal size,
+   direction/ratio/scroll, the live pane's already-rendered
+   lines at the size the plugin last requested, the other
+   pane's raw tail lines/title/status) and renderer ->
+   {"type":"layout_result","lines":[...full frame...],
+   "mainWidth":n,"mainHeight":n,"otherRect":[x,y,w,h]}.
+   Geometry, separators, pane headers, wrapping and tail
+   slicing are the plugin's; the host is a generic frame
+   client: it renders its own live pane at the requested size,
+   paints the returned lines, and routes clicks/keys through
+   the generic layout-request hook. A first request carries
+   no main lines; the plugin answers the geometry it wants. *)
+let serve_layout ~name ~render =
+  emit
+    (Json.Object
+       [
+         ("type", Json.String "hello");
+         ("name", Json.String name);
+         ("kind", Json.String "layout");
+         ("exitSlashes", Json.Array []);
+         ("keys", Json.Array []);
+       ]);
+  let rec loop () =
+    match input_line stdin with
+    | exception End_of_file -> ()
+    | line -> (
+        match Json.parse line with
+        | Error _ -> loop ()
+        | Ok json -> (
+            match string_field "type" json with
+            | Some "layout" ->
+                let fields =
+                  match render json with
+                  | Json.Object fields -> fields
+                  | _ -> []
+                in
+                emit
+                  (Json.Object
+                     (("type", Json.String "layout_result") :: fields));
+                loop ()
+            | Some "cleanup" ->
+                emit (Json.Object [ ("type", Json.String "cleanup_result") ])
+            | _ -> loop ()))
+  in
+  loop ()
