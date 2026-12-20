@@ -277,8 +277,7 @@ let types_of_request (request : Http_server.request) =
 
 let invalid_types types =
   List.filter
-    (fun type_ ->
-      type_ = "server.connected" || not (Protocol.is_event_type type_))
+    (fun type_ -> not (Protocol.is_subscribe_event_type type_))
     types
 
 (* Effect Schema query decode error for the types enum: the
@@ -303,14 +302,22 @@ let invalid_types_response request =
   (* The compression middleware covers this error too; the direct
      stream paths bypass Http_server.handle, so apply it here
      (dual-serve v2.5.1, par149). *)
-  Http_server.compress_response request
+  let response =
+    Http_server.compress_response request
+      {
+        response with
+        headers =
+          response.headers
+          @ [ ("vary", "Origin, Accept-Encoding") ]
+          @ Http_server.cors_headers request;
+      }
+  in
+  if Http_server.header request "x-expect-unread" <> None then
     {
       response with
-      headers =
-        response.headers
-        @ [ ("vary", "Origin, Accept-Encoding") ]
-        @ Http_server.cors_headers request;
+      headers = response.headers @ [ ("x-connection-close-first", "") ];
     }
+  else response
 
 (* --- stream serving --- *)
 
@@ -328,22 +335,27 @@ let chunked_of_request request =
 
 let response_head_for request =
   let chunked = chunked_of_request request in
+  let keep_alive = Http_server.keep_alive_of_request request in
+  let unread = Http_server.header request "x-expect-unread" <> None in
   "HTTP/1.1 200 OK\r\n"
   ^ String.concat ""
       (List.map
          (fun (name, value) -> name ^ ": " ^ value ^ "\r\n")
          (Http_server.sse_headers
-         @ [ ("vary", "Origin") ]
-         @ Http_server.cors_headers request))
-  ^ "date: " ^ Http_server.http_date_now () ^ "\r\n"
-  (* A Connection: close request (or an unread Expect body) keeps
-     chunked framing but echoes connection: close (par179). *)
-  ^ (if chunked then
-       (if Http_server.keep_alive_of_request request then
-          "connection: keep-alive\r\n"
-        else "connection: close\r\n")
-       ^ "transfer-encoding: chunked\r\n\r\n"
-     else "connection: close\r\n\r\n")
+         @ Http_server.cors_headers request
+         @ [ ("vary", "Origin") ]))
+  (* Node's own headers are canonical-case, after the framework
+     headers (dual-serve v2.5.1, par201): Date, Connection,
+     Keep-Alive: timeout=5 when kept alive, Transfer-Encoding.
+     An unread Expect body instead puts a lowercase
+     connection: close before Date (par179/par201). *)
+  ^ (if unread then "connection: close\r\n" else "")
+  ^ "Date: " ^ Http_server.http_date_now () ^ "\r\n"
+  ^ (if unread then ""
+     else if chunked && keep_alive then
+       "Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n"
+     else "Connection: close\r\n")
+  ^ (if chunked then "Transfer-Encoding: chunked\r\n\r\n" else "\r\n")
 
 (* Node streams chunked: each SSE frame is one chunk. *)
 let chunk_frame text =
@@ -425,7 +437,10 @@ let serve_connection ?(heartbeat = heartbeat_interval) ?should_stop bus fd
   match types with
   | Some types when invalid_types types <> [] ->
       let response = invalid_types_response request in
-      Http_server.write_all fd (Http_server.render_response response)
+      Http_server.write_all fd
+        (Http_server.render_response
+           ~keep_alive:(Http_server.keep_alive_of_request request)
+           response)
   | _ ->
       let sub = subscribe bus ?types () in
       Unix.set_nonblock fd;
@@ -492,7 +507,10 @@ let dispatch ?password ?heartbeat ?should_stop ~bus ~ctx fd request =
           ~handler:(Server_handlers.handler ctx)
           request
       in
-      Http_server.write_all fd (Http_server.render_response response);
+      Http_server.write_all fd
+        (Http_server.render_response
+           ~keep_alive:(Http_server.keep_alive_of_request request)
+           response);
       false
 
 (* Accept loop mounting the core handlers plus the event stream.
@@ -542,6 +560,8 @@ let serve_fd ?password ?(heartbeat = heartbeat_interval) ?should_stop ~bus
               | Some types when invalid_types types <> [] ->
                   Http_server.write_all client
                     (Http_server.render_response
+                       ~keep_alive:
+                         (Http_server.keep_alive_of_request request)
                        (invalid_types_response request));
                   Unix.close client
               | types ->

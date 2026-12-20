@@ -832,8 +832,7 @@ let event_response request =
   in
   if
     List.exists
-      (fun type_ ->
-        type_ = "server.connected" || not (Protocol.is_event_type type_))
+      (fun type_ -> not (Protocol.is_subscribe_event_type type_))
       types
   then
     let response =
@@ -1445,16 +1444,21 @@ let preflight_response request =
   {
     status = 204;
     headers =
-      [ ( "vary",
-          match header request "access-control-request-headers" with
-          | Some _ -> "Origin, Access-Control-Request-Headers"
-          | None -> "Origin" );
-        ("access-control-allow-methods", "GET, HEAD, PUT, PATCH, POST, DELETE");
-        ("access-control-max-age", "86400") ]
+      (* CORS middleware order (dual-serve v2.5.1, par201):
+         allow-origin first, then vary, methods, max-age,
+         allow-headers; x-preflight keeps render_response from
+         reordering this middleware-owned block. *)
+      cors_headers request
+      @ [ ( "vary",
+            match header request "access-control-request-headers" with
+            | Some _ -> "Origin, Access-Control-Request-Headers"
+            | None -> "Origin" );
+          ("access-control-allow-methods", "GET, HEAD, PUT, PATCH, POST, DELETE");
+          ("access-control-max-age", "86400") ]
       @ (match header request "access-control-request-headers" with
          | Some headers -> [ ("access-control-allow-headers", headers) ]
          | None -> [ ("access-control-allow-headers", "") ])
-      @ cors_headers request;
+      @ [ ("x-preflight", "") ];
     body = "";
   }
 
@@ -2131,6 +2135,13 @@ let handle ?password ~(handler : handler) request =
             @ [ ("vary", "Origin"); ("x-no-content-length", "") ];
           body = "";
         }
+      else if head && response.body = "" then
+        (* HEAD on an empty response (bare 404, 204): the original
+           sends neither content-length nor chunked framing. *)
+        {
+          response with
+          headers = response.headers @ [ ("x-no-content-length", "") ];
+        }
       else if head && response.body <> "" then
         {
           response with
@@ -2139,6 +2150,7 @@ let handle ?password ~(handler : handler) request =
                List.filter
                  (fun (name, _) -> name <> "content-length")
                  response.headers
+               @ [ ("x-no-content-length", "") ]
              else
                ("content-length", string_of_int (String.length response.body))
                :: List.filter
@@ -2174,7 +2186,14 @@ let handle ?password ~(handler : handler) request =
             response.headers
           @ cors
     in
-    { response with headers = headers @ vary }
+    {
+      response with
+      headers =
+        headers @ vary
+        @ (if header request "x-expect-unread" <> None then
+             [ ("x-connection-close-first", "") ]
+           else []);
+    }
 
 let reason = function
   | 100 -> "Continue"
@@ -2217,8 +2236,11 @@ let http_date_now () =
     tm.tm_mday months.(tm.tm_mon) (tm.tm_year + 1900) tm.tm_hour
     tm.tm_min tm.tm_sec
 
-(* Node keep-alive: HTTP/1.1 stays open unless Connection: close,
-   HTTP/1.0 closes unless Connection: keep-alive. *)
+(* Keep-alive disposition (dual-serve v2.5.1, par201): HTTP/1.1
+   stays open unless Connection: close; HTTP/1.0 always closes,
+   even with Connection: keep-alive (the original answers
+   Connection: close there, for the event stream and ordinary
+   responses alike). *)
 let keep_alive_of_request request =
   let tokens =
     match header request "connection" with
@@ -2229,48 +2251,111 @@ let keep_alive_of_request request =
   in
   if header request "x-expect-unread" <> None then false
   else if List.mem "close" tokens then false
-  else if header request "x-http-version" = Some "HTTP/1.0" then
-    List.mem "keep-alive" tokens
+  else if header request "x-http-version" = Some "HTTP/1.0" then false
   else true
 
+(* Wire framing (dual-serve v2.5.1, par201): handler headers in
+   set order, then content-length, access-control-allow-origin,
+   vary, content-encoding, and Node's own canonical-case Date /
+   Connection / Keep-Alive: timeout=5 / Transfer-Encoding. An
+   empty body with no length is a chunked stream (bare 404/405),
+   except 204/304 and x-no-content-length (HEAD) which carry
+   neither. A response with no headers at all is Node's bare
+   parse-error answer: status line and Connection: close only.
+   An unread Expect body puts a lowercase connection: close
+   before Date (x-connection-close-first). *)
 let render_response ?(keep_alive = false) response =
-  let buf = Buffer.create 256 in
-  Printf.bprintf buf "HTTP/1.1 %d %s\r\n" response.status
-    (reason response.status);
-  List.iter
-    (fun (name, value) ->
-      if
-        name <> "x-http-version" && name <> "x-original-method"
-        && name <> "x-no-content-length" && name <> "x-no-compress"
-        && name <> "x-chunked"
-      then
-        Printf.bprintf buf "%s: %s\r\n" name value)
-    response.headers;
-  if not (List.mem_assoc "date" response.headers) then
-    Printf.bprintf buf "date: %s\r\n" (http_date_now ());
-  let chunked = List.mem_assoc "x-chunked" response.headers in
-  if
-    (not chunked)
-    && (not (List.mem_assoc "content-length" response.headers))
-    && not (List.mem_assoc "x-no-content-length" response.headers)
-  then
-    Printf.bprintf buf "content-length: %d\r\n"
-      (String.length response.body);
-  Buffer.add_string buf
-    (if keep_alive then "connection: keep-alive\r\n"
-     else "connection: close\r\n");
-  if chunked then begin
-    Buffer.add_string buf "transfer-encoding: chunked\r\n\r\n";
-    if response.body <> "" then
-      Printf.bprintf buf "%x\r\n%s\r\n" (String.length response.body)
-        response.body;
-    Buffer.add_string buf "0\r\n\r\n"
-  end
-  else begin
-    Buffer.add_string buf "\r\n";
-    Buffer.add_string buf response.body
-  end;
-  Buffer.contents buf
+  if response.headers = [] && response.body = "" then
+    Printf.sprintf "HTTP/1.1 %d %s\r\nConnection: close\r\n\r\n"
+      response.status (reason response.status)
+  else
+    let pseudo name =
+      List.mem name
+        [
+          "x-http-version";
+          "x-original-method";
+          "x-no-content-length";
+          "x-no-compress";
+          "x-chunked";
+          "x-preflight";
+          "x-connection-close-first";
+        ]
+    in
+    let headers =
+      List.filter (fun (name, _) -> not (pseudo name)) response.headers
+    in
+    let take name =
+      List.filter (fun (other, _) -> other = name) headers
+    in
+    let no_length =
+      List.mem_assoc "x-no-content-length" response.headers
+      || response.status = 204 || response.status = 304
+    in
+    let chunked =
+      List.mem_assoc "x-chunked" response.headers
+      || (response.body = ""
+          && (not no_length)
+          && not (List.mem_assoc "content-length" headers))
+    in
+    let length_headers =
+      match take "content-length" with
+      | [] when (not chunked) && not no_length ->
+          [ ("content-length", string_of_int (String.length response.body)) ]
+      | explicit -> explicit
+    in
+    let ordered =
+      if List.mem_assoc "x-preflight" response.headers then headers
+      else
+        let rest =
+          List.filter
+            (fun (name, _) ->
+              not
+                (List.mem name
+                   [
+                     "content-length";
+                     "access-control-allow-origin";
+                     "vary";
+                     "content-encoding";
+                     "date";
+                   ]))
+            headers
+        in
+        rest @ length_headers
+        @ take "access-control-allow-origin" @ take "vary"
+        @ take "content-encoding"
+    in
+    let buf = Buffer.create 256 in
+    Printf.bprintf buf "HTTP/1.1 %d %s\r\n" response.status
+      (reason response.status);
+    List.iter
+      (fun (name, value) -> Printf.bprintf buf "%s: %s\r\n" name value)
+      ordered;
+    let close_first =
+      List.mem_assoc "x-connection-close-first" response.headers
+    in
+    if close_first then Buffer.add_string buf "connection: close\r\n";
+    (match take "date" with
+     | (_, value) :: _ -> Printf.bprintf buf "Date: %s\r\n" value
+     | [] ->
+         Printf.bprintf buf "Date: %s\r\n" (http_date_now ()));
+    if not close_first then begin
+      Buffer.add_string buf
+        (if keep_alive then
+           "Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n"
+         else "Connection: close\r\n")
+    end;
+    if chunked then begin
+      Buffer.add_string buf "Transfer-Encoding: chunked\r\n\r\n";
+      if response.body <> "" then
+        Printf.bprintf buf "%x\r\n%s\r\n" (String.length response.body)
+          response.body;
+      Buffer.add_string buf "0\r\n\r\n"
+    end
+    else begin
+      Buffer.add_string buf "\r\n";
+      Buffer.add_string buf response.body
+    end;
+    Buffer.contents buf
 
 (* Node defaults: maxHeaderSize 16KiB (431 beyond), headersTimeout
    60s, requestTimeout 300s. Leftover pipelined bytes stash per fd
@@ -2287,12 +2372,13 @@ exception Header_too_large
 exception Expectation_failed of bool * bool
 
 let expectation_failed_response keep_alive head =
-  "HTTP/1.1 417 Expectation Failed\r\n" ^ "date: " ^ http_date_now ()
+  "HTTP/1.1 417 Expectation Failed\r\n" ^ "Date: " ^ http_date_now ()
   ^ "\r\n"
-  ^ (if keep_alive then "connection: keep-alive\r\n"
-     else "connection: close\r\n")
+  ^ (if keep_alive then
+       "Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n"
+     else "Connection: close\r\n")
   ^ (if head then "\r\n"
-     else "transfer-encoding: chunked\r\n\r\n0\r\n\r\n")
+     else "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
 
 let leftover : (Unix.file_descr, string) Hashtbl.t = Hashtbl.create 16
 let leftover_mutex = Mutex.create ()

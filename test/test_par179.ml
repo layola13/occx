@@ -52,20 +52,20 @@ let () =
     Server_sse.response_head_for
       (request_of "GET" "/api/event" "connection: close\r\n")
   in
-  check "close echoes close" (contains head_close "connection: close");
+  check "close echoes close" (contains head_close "Connection: close");
   check "close still chunked"
-    (contains head_close "transfer-encoding: chunked");
+    (contains head_close "Transfer-Encoding: chunked");
   let head_mixed =
     Server_sse.response_head_for
       (request_of "GET" "/api/event" "connection: keep-alive, close\r\n")
   in
-  check "mixed close wins" (contains head_mixed "connection: close");
+  check "mixed close wins" (contains head_mixed "Connection: close");
   let head_alive =
     Server_sse.response_head_for
       (request_of "GET" "/api/event" "connection: keep-alive\r\n")
   in
   check "keep-alive echoes"
-    (contains head_alive "connection: keep-alive");
+    (contains head_alive "Connection: keep-alive");
   (* unread Expect body forces close *)
   let unread =
     request_of "GET" "/api/event" "x-expect-unread: 1\r\n"
@@ -75,7 +75,7 @@ let () =
   let unread_head = Server_sse.response_head_for unread in
   check "unread stream close" (contains unread_head "connection: close");
   check "unread stream chunked"
-    (contains unread_head "transfer-encoding: chunked");
+    (contains unread_head "Transfer-Encoding: chunked");
   (* head-only parse skips body-length check *)
   (match
      Http_server.parse_request
@@ -87,11 +87,11 @@ let () =
   (* 417 rendering *)
   let r417 = Http_server.expectation_failed_response true false in
   check "417 status" (contains r417 "417 Expectation Failed");
-  check "417 keep-alive" (contains r417 "connection: keep-alive");
+  check "417 keep-alive" (contains r417 "Connection: keep-alive");
   check "417 chunked empty"
-    (contains r417 "transfer-encoding: chunked\r\n\r\n0\r\n\r\n");
+    (contains r417 "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
   let r417_close = Http_server.expectation_failed_response false false in
-  check "417 close" (contains r417_close "connection: close");
+  check "417 close" (contains r417_close "Connection: close");
   let r417_head = Http_server.expectation_failed_response true true in
   check "417 head no chunked" (not (contains r417_head "chunked"));
   (* payload classification *)

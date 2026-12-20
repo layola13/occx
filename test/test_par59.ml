@@ -126,8 +126,8 @@ let () =
       { Http_server.status = 206; headers = []; body = "x" }
   in
   check "206 reason" (contains rendered "206 Partial Content");
-  check "date header" (contains rendered "date: ");
-  check "keep-alive" (contains rendered "connection: keep-alive");
+  check "date header" (contains rendered "Date: ");
+  check "keep-alive" (contains rendered "Connection: keep-alive");
   check "416 reason" (Http_server.reason 416 = "Range Not Satisfiable");
   check "413 reason" (Http_server.reason 413 = "Payload Too Large");
   check "431 reason"
@@ -197,8 +197,8 @@ let () =
 
   (* SSE chunked head *)
   let head = Server_sse.response_head in
-  check "sse chunked" (contains head "transfer-encoding: chunked");
-  check "sse keep-alive" (contains head "connection: keep-alive");
+  check "sse chunked" (contains head "Transfer-Encoding: chunked");
+  check "sse keep-alive" (contains head "Connection: keep-alive");
   check "chunk frame" (Server_sse.chunk_frame "abc" = "3\r\nabc\r\n");
 
   (* mime corrections *)

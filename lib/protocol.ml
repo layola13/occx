@@ -503,6 +503,34 @@ let is_event_type type_ =
   List.mem type_ event_types
   || (String.length type_ >= 4 && String.sub type_ 0 4 = "rpc.")
 
+(* The event.subscribe types query enum (protocol/groups/event.ts)
+   is narrower than the publish manifest above: these nine types
+   reach an unfiltered stream but cannot be named in ?types=
+   (dual-serve v2.5.1, par201: each answers 400 there while the
+   other 102 event types answer 200; the original /openapi.json
+   enum for event.subscribe lists exactly the remaining 102). *)
+let subscribe_excluded_event_types =
+  [
+    "server.connected";
+    "session.message.content.updated";
+    "session.usage.recorded";
+    "session.asset.added";
+    "session.asset.updated";
+    "session.asset.removed";
+    "experimental.space.updated";
+    "experimental.space.deleted";
+    "experimental.space.resync";
+  ]
+
+let subscribe_event_types =
+  List.filter
+    (fun type_ -> not (List.mem type_ subscribe_excluded_event_types))
+    event_types
+
+let is_subscribe_event_type type_ =
+  List.mem type_ subscribe_event_types
+  || (String.length type_ >= 4 && String.sub type_ 0 4 = "rpc.")
+
 (* Tagged errors from packages/protocol/src/errors.ts with their
    httpApiStatus. WorktreeError is defined in groups/worktree.ts. *)
 let errors =

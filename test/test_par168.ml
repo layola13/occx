@@ -129,16 +129,16 @@ let () =
       (request_of ~version:"HTTP/1.0" "GET" "/api/event" "")
   in
   check "http10 no chunked" (not (contains head10 "chunked"));
-  check "http10 connection close" (contains head10 "connection: close");
+  check "http10 connection close" (contains head10 "Connection: close");
   check "http10 not chunked_of"
     (not
        (Server_sse.chunked_of_request
           (request_of ~version:"HTTP/1.0" "GET" "/api/event"
-             "connection: keep-alive\r\n")));
+             "Connection: keep-alive\r\n")));
   let head11 =
     Server_sse.response_head_for (request_of "GET" "/api/event" "")
   in
-  check "http11 chunked" (contains head11 "transfer-encoding: chunked");
+  check "http11 chunked" (contains head11 "Transfer-Encoding: chunked");
   check "frame_for raw"
     (Server_sse.frame_for false "data: x\n\n" = "data: x\n\n");
   check "frame_for chunked"

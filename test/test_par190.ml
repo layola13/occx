@@ -129,7 +129,7 @@ let () =
     (not (List.mem_assoc "cache-control" response.headers));
   let rendered = Http_server.render_response ~keep_alive:true response in
   check "log chunked framing"
-    (contains rendered "transfer-encoding: chunked\r\n"
+    (contains rendered "Transfer-Encoding: chunked\r\n"
     && not (contains rendered "content-length:")
     && contains rendered "0\r\n\r\n");
   print_endline "test_par190 ok"

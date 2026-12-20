@@ -2307,16 +2307,18 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                            ("HTTP/1.1 200 OK\r\n"
                             ^ "content-type: text/event-stream\r\n"
                             ^ "vary: Origin, Accept-Encoding\r\n"
-                            ^ "date: " ^ Http_server.http_date_now ()
+                            ^ "Date: " ^ Http_server.http_date_now ()
                             ^ "\r\n"
                             ^ (if conn.chunked then
                                  (if
                                     Http_server.keep_alive_of_request
                                       request
-                                  then "connection: keep-alive\r\n"
-                                  else "connection: close\r\n")
-                                 ^ "transfer-encoding: chunked\r\n\r\n"
-                               else "connection: close\r\n\r\n"));
+                                  then
+                                    "Connection: keep-alive\r\n\
+                                     Keep-Alive: timeout=5\r\n"
+                                  else "Connection: close\r\n")
+                                 ^ "Transfer-Encoding: chunked\r\n\r\n"
+                               else "Connection: close\r\n\r\n"));
                          log_queue conn
                            (Server_sse.frame_for conn.chunked
                               (Server_handlers.session_log_synced_frame
