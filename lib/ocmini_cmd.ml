@@ -26,10 +26,7 @@ type command =
   | Goal_pause
   | Goal_resume
   | Goal_clear
-  | List_sessions
-  | Switch_session of string (* index, id, or title query *)
   | Rename_session of string
-  | Fork_session
   | Undo
   | Redo
   | Copy_last
@@ -124,9 +121,6 @@ let parse input =
     else if low = "/goal pause" then Goal_pause
     else if low = "/goal resume" then Goal_resume
     else if low = "/goal clear" then Goal_clear
-    else if mem low [ "/sessions"; "/session"; "/resume"; "/continue" ]
-    then List_sessions
-    else if low = "/fork" then Fork_session
     else if low = "/undo" then Undo
     else if low = "/redo" then Redo
     else if low = "/copy" then Copy_last
@@ -152,12 +146,6 @@ let parse input =
       match arg "/goal " with
       | Some objective -> Goal_set objective
       | None -> (
-          match arg "/sessions " with
-          | Some query -> Switch_session query
-          | None -> (
-              match arg "/session " with
-              | Some query -> Switch_session query
-              | None -> (
                   match arg "/rename " with
                   | Some title -> Rename_session title
                   | None -> (
@@ -197,7 +185,7 @@ let parse input =
                                                           Switch_model
                                                             name
                                                       | None ->
-                                                          Prompt raw))))))))))))
+                                                          Prompt raw))))))))))
 
 (* --- fuzzy model matching over the catalog --- *)
 
@@ -285,14 +273,14 @@ let help_text =
    · 切换到 <模型>模型 / 有哪些模型 — 换模型/列模型（实时 catalog）\n\
    · 切换到 <agent> agent / 有哪些agent — 换 agent\n\
    · 思考强度 high — variant；工作目录切换到 <路径> — 换目录\n\
-   · 新会话 / 压缩上下文 / 当前状态 / 设置目标 <目标>\n\
-   · 显示思考 / 隐藏工具 / 会话列表 / 切换到会话 <序号>\n\
+   · 清空重开（旧对话归档，仍是同一个对话）/ 压缩上下文 / 当前状态 / 设置目标 <目标>\n\
+   · 显示思考 / 隐藏工具；ocmini 永远只有一个对话，启动自动续上\n\
    esc：忙时中断当前轮；question/permission 出现时取消；闲时清空输入。\n\
    question/permission 出现时直接打字选择：↑↓ 选、Enter 确认、Esc 取消，\n\
    也可以输入选项序号。\n\
    slash 命令同样可用（精确、本地执行，与对话共用同一核心 API）：\n\
    /model <模型> /agent <agent> /variant <等级> /cd <路径> /new /compact\n\
    /status /models /agents /thinking on|off /tools on|off /goal <目标>\n\
-   /sessions /rename <标题> /fork /undo /redo /copy /export /timeline\n\
+   /rename <标题> /undo /redo /copy /export /timeline\n\
    /find <文本> /usage /mcps /plugins /skills /themes /connect /diff\n\
    /todo /settings /editor /clear /reload /debug /btw <问题> /help /q"

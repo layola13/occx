@@ -14456,57 +14456,55 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
           let ocmini_mini () =
             (Mini_live.engine_state engine).Mini_live.mini
           in
-          let ocmini_sessions () =
-            Session_store.list ctx.store ~parent:Session_store.Root
-              ~archived:false ~limit:50 ()
-          in
-          let ocmini_switch_session target =
+          (* ocmini has exactly one conversation (fixed session,
+             resumed on every start): clearing archives the old
+             transcript and resets the same session in place.
+             Reset requested mid-turn (dialogue tool) is applied
+             once the turn settles, via [ocmini_pending_reset]. *)
+          let ocmini_pending_reset = ref false in
+          let ocmini_reset () =
             let mini = ocmini_mini () in
-            ignore (Session_store.put ctx.store target);
-            (match target.Session.location.Session.directory with
-             | dir when dir <> "" ->
-                 (try Unix.chdir dir with _ -> ())
-             | _ -> ());
-            let options =
-              {
-                mini.Mini.options with
-                Mini.agent =
-                  (match target.Session.agent with
-                   | Some _ as a -> a
-                   | None -> Some mini.Mini.agent);
-                model =
-                  (match target.Session.model with
-                   | Some m ->
-                       Some
-                         (m.Message.providerID ^ "/" ^ m.Message.id
-                         ^
-                         match m.Message.variant with
-                         | Some v -> "#" ^ v
-                         | None -> "")
-                   | None ->
-                       Some
-                         (mini.Mini.provider ^ "/" ^ mini.Mini.model));
-                directory = Sys.getcwd ();
-              }
-            in
-            let fresh = Mini.create ~options target in
+            let session = mini.Mini.session in
+            let archived = Session.archive_and_reset session in
+            ignore (Session_store.put ctx.store archived);
+            persist_session ctx archived;
+            ignore (Session_store.put ctx.store session);
+            persist_session ctx session;
+            (match goal_of ctx with
+             | Some goal ->
+                 ignore
+                   (Goal_wire.execute_outcome goal
+                      ~session_id:session.Session.id
+                      {
+                        Goal_wire.text = "clear";
+                        files = [];
+                        agents = [];
+                        skills = [];
+                        delivery = Session_runner.Steer;
+                      })
+             | None -> ());
             Mini_live.engine_update engine (fun state ->
+                let m = state.Mini_live.mini in
                 {
                   state with
                   Mini_live.mini =
                     {
-                      fresh with
-                      Mini.entries =
-                        fresh.Mini.entries
-                        @ [
-                            {
-                              Mini.kind = Mini.System;
-                              text =
-                                "已切换到会话 "
-                                ^ Option.value target.Session.title
-                                    ~default:target.Session.id;
-                            };
-                          ];
+                      m with
+                      Mini.input = "";
+                      cursor = 0;
+                      first = true;
+                      entries =
+                        [
+                          {
+                            Mini.kind = Mini.System;
+                            text =
+                              "已清空重开：旧对话已归档，仍是同一个对话（模型/agent/目录不变）。";
+                          };
+                        ];
+                      history = [];
+                      history_index = None;
+                      history_draft = "";
+                      attachments = [];
                     };
                 });
             clear_and_repaint ()
@@ -14544,7 +14542,12 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                      (Sys.getcwd ()));
                 true
             | Ocmini_cmd.New_session ->
-                ignore (Mini_live.engine_submit engine "/new");
+                if Mini_live.is_running (Mini_live.engine_state engine)
+                then begin
+                  ocmini_pending_reset := true;
+                  ocmini_notice "本轮结束后清空重开（旧对话归档）。"
+                end
+                else ocmini_reset ();
                 true
             | Ocmini_cmd.Compact ->
                 compact_session_now ctx
@@ -14815,72 +14818,12 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
             | Ocmini_cmd.Goal_clear ->
                 ignore (Mini_live.engine_submit engine "/goal clear");
                 true
-            | Ocmini_cmd.List_sessions ->
-                let current = (ocmini_mini ()).Mini.session.Session.id in
-                let lines =
-                  ocmini_sessions ()
-                  |> List.mapi (fun i s ->
-                         Printf.sprintf "%s%d. %s（%s）"
-                           (if s.Session.id = current then "› " else "  ")
-                           (i + 1)
-                           (Option.value s.Session.title
-                              ~default:"(无标题)")
-                           s.Session.id)
-                in
-                ocmini_notice
-                  ("会话（切换到会话 <序号> 即可）：\n"
-                  ^ String.concat "\n" lines);
-                true
-            | Ocmini_cmd.Switch_session query -> (
-                let sessions = ocmini_sessions () in
-                let target =
-                  match int_of_string_opt (String.trim query) with
-                  | Some n when n >= 1 && n <= List.length sessions ->
-                      Some (List.nth sessions (n - 1))
-                  | _ ->
-                      List.find_opt
-                        (fun s ->
-                          s.Session.id = query
-                          || Ocmini_error.contains
-                               (Option.value s.Session.title ~default:"")
-                               query)
-                        sessions
-                in
-                match target with
-                | Some s ->
-                    (match Session_store.get ctx.store s.Session.id with
-                     | Some full -> ocmini_switch_session full
-                     | None -> ocmini_switch_session s);
-                    true
-                | None ->
-                    ocmini_notice
-                      (Ocmini_error.explain
-                         ("session not found: " ^ query
-                        ^ "（先说「会话列表」看序号）"));
-                    true)
             | Ocmini_cmd.Rename_session title ->
                 let mini = ocmini_mini () in
                 mini.Mini.session.Session.title <- Some title;
                 persist_session ctx mini.Mini.session;
                 ocmini_notice ("会话已重命名为 " ^ title);
                 true
-            | Ocmini_cmd.Fork_session -> (
-                let mini = ocmini_mini () in
-                ignore (Session_store.put ctx.store mini.Mini.session);
-                match
-                  Session_deep.fork ctx.deep ctx.store
-                    ~session_id:mini.Mini.session.Session.id ~before:None
-                    ~default_location:mini.Mini.session.Session.location
-                with
-                | Ok forked ->
-                    persist_session ctx forked;
-                    ocmini_switch_session forked;
-                    true
-                | Error _ ->
-                    ocmini_notice
-                      (Ocmini_error.explain
-                         "fork failed: 当前会话还没有可分叉的消息");
-                    true)
             | Ocmini_cmd.Undo | Ocmini_cmd.Redo ->
                 (* revert stage/clear over the last user message,
                    same Session_deep API the serve revert routes use *)
@@ -15308,7 +15251,6 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
             |> List.filter (fun (agent : Agent.info) ->
                    agent.mode <> Agent.Subagent && not agent.hidden)
           in
-          let ocmini_pending_switch : Session.t option ref = ref None in
           let ocmini_tool_handler name input =
             let field key =
               match input with
@@ -15564,10 +15506,12 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                         (Printf.sprintf "Cannot change directory to %s: %s"
                            dir (Unix.error_message err)))
             | "new_session" ->
-                ignore (Mini_live.engine_submit engine "/new");
+                ocmini_pending_reset := true;
                 Ok
-                  "A new session will start after this turn, keeping \
-                   the current model/agent/directory."
+                  "The conversation will be cleared after this turn: \
+                   the old transcript is archived and the same single \
+                   conversation restarts empty, keeping the current \
+                   model/agent/directory."
             | "compact" ->
                 ignore (Mini_live.engine_submit engine "/compact");
                 Ok "Context compaction queued after this turn."
@@ -15661,59 +15605,6 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                       with
                       | Error message -> Error message
                       | Ok _ -> Ok ("Goal " ^ action ^ " applied."))
-            | "list_sessions" ->
-                let current = mini.Mini.session.Session.id in
-                Ok
-                  ("Sessions:\n"
-                  ^ String.concat "\n"
-                      (List.mapi
-                         (fun i s ->
-                           Printf.sprintf "%s%d. %s (%s)"
-                             (if s.Session.id = current then "› "
-                              else "  ")
-                             (i + 1)
-                             (Option.value s.Session.title
-                                ~default:"(untitled)")
-                             s.Session.id)
-                         (ocmini_sessions ())))
-            | "switch_session" -> (
-                match string_field "session" with
-                | None ->
-                    Error "switch_session requires a session argument"
-                | Some query ->
-                    let sessions = ocmini_sessions () in
-                    let target =
-                      match int_of_string_opt (String.trim query) with
-                      | Some n when n >= 1 && n <= List.length sessions ->
-                          Some (List.nth sessions (n - 1))
-                      | _ ->
-                          List.find_opt
-                            (fun s ->
-                              s.Session.id = query
-                              || Ocmini_error.contains
-                                   (Option.value s.Session.title
-                                      ~default:"")
-                                   query)
-                            sessions
-                    in
-                    match target with
-                    | None ->
-                        Error
-                          ("Session not found: " ^ query
-                         ^ ". Call list_sessions first.")
-                    | Some s ->
-                        let full =
-                          Option.value
-                            (Session_store.get ctx.store s.Session.id)
-                            ~default:s
-                        in
-                        ocmini_pending_switch := Some full;
-                        Ok
-                          (Printf.sprintf
-                             "Will switch to session %s after this \
-                              turn."
-                             (Option.value full.Session.title
-                                ~default:full.Session.id)))
             | other -> Error ("Unknown settings tool: " ^ other)
           in
           if ocmini then
@@ -15790,14 +15681,15 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
              while not !exit_now do
                List.iter handle_action
                  (Mini_live.engine_drain_events engine);
-               (match !ocmini_pending_switch with
-                | Some target
-                  when not
-                         (Mini_live.is_running
-                            (Mini_live.engine_state engine)) ->
-                    ocmini_pending_switch := None;
-                    ocmini_switch_session target
-                | _ -> ());
+               (if
+                  !ocmini_pending_reset
+                  && not
+                       (Mini_live.is_running
+                          (Mini_live.engine_state engine))
+                then begin
+                  ocmini_pending_reset := false;
+                  ocmini_reset ()
+                end);
                if not !exit_now then
                  match Mini.read_key_timeout input_fd (Some 0.1) with
                  | None -> Mini_live.engine_tick engine
@@ -15934,6 +15826,36 @@ let mini_command ?(ocmini = false) args =
                   fork target is an error, not a fresh session). *)
                let fork = has_bool parsed "--fork" in
                let session_result =
+                 if ocmini then
+                   (* ocmini: exactly one conversation. A fixed
+                      dedicated session is resumed on every start
+                      (history replayed by Mini.create); --session/
+                      --continue/--fork do not switch conversations.
+                      The launch directory becomes the working
+                      directory; model/agent selection stored on the
+                      session carries over (flags still override,
+                      applied to options below). *)
+                   let session =
+                     match Session_store.get ctx.store "ses_ocmini" with
+                     | Some session -> session
+                     | None ->
+                         Session_store.put ctx.store
+                           (Session.create
+                              ~location:
+                                {
+                                  Session.directory = Sys.getcwd ();
+                                  workspaceID = None;
+                                }
+                              ~title:"ocmini" "ses_ocmini")
+                   in
+                   session.Session.location <-
+                     {
+                       session.Session.location with
+                       Session.directory = Sys.getcwd ();
+                     };
+                   session.Session.time_archived <- None;
+                   Ok session
+                 else
                  match value_of parsed "--session" with
                  | Some id -> (
                      match Session_store.get ctx.store id with
@@ -16055,8 +15977,26 @@ let mini_command ?(ocmini = false) args =
                        has_bool parsed "--continue" || has_bool parsed "-c";
                      session_id = value_of parsed "--session";
                      fork = has_bool parsed "--fork";
-                     model = value_of parsed "--model";
-                     agent = value_of parsed "--agent";
+                     model =
+                       (match value_of parsed "--model" with
+                        | Some _ as flag -> flag
+                        | None ->
+                            if ocmini then
+                              Option.map
+                                (fun (m : Message.model_ref) ->
+                                  m.Message.providerID ^ "/" ^ m.Message.id
+                                  ^
+                                  match m.Message.variant with
+                                  | Some variant -> "#" ^ variant
+                                  | None -> "")
+                                session.Session.model
+                            else None);
+                     agent =
+                       (match value_of parsed "--agent" with
+                        | Some _ as flag -> flag
+                        | None ->
+                            if ocmini then session.Session.agent
+                            else None);
                      prompt = value_of parsed "--prompt";
                      directory = Sys.getcwd ();
                      version;

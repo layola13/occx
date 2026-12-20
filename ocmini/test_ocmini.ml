@@ -150,10 +150,13 @@ let () =
   check "goal-resume" (p "/goal resume" = Ocmini_cmd.Goal_resume);
   check "goal-clear-prompt" (p "清除目标" = Ocmini_cmd.Prompt "清除目标");
   check "sessions-prompt" (p "会话列表" = Ocmini_cmd.Prompt "会话列表");
-  check "sessions-slash" (p "/sessions" = Ocmini_cmd.List_sessions);
+  check "sessions-slash-gone" (p "/sessions" = Ocmini_cmd.Prompt "/sessions");
+  check "session-slash-gone"
+    (p "/session 2" = Ocmini_cmd.Prompt "/session 2");
+  check "resume-slash-gone" (p "/resume" = Ocmini_cmd.Prompt "/resume");
   check "switch-session-prompt" (p "切换到会话 2" = Ocmini_cmd.Prompt "切换到会话 2");
   check "rename" (p "/rename 新标题" = Ocmini_cmd.Rename_session "新标题");
-  check "fork" (p "/fork" = Ocmini_cmd.Fork_session);
+  check "fork-gone" (p "/fork" = Ocmini_cmd.Prompt "/fork");
   check "undo-prompt" (p "撤销" = Ocmini_cmd.Prompt "撤销");
   check "redo" (p "/redo" = Ocmini_cmd.Redo);
   check "copy" (p "/copy" = Ocmini_cmd.Copy_last);
@@ -185,7 +188,36 @@ let () =
   check "tools-list-models" (List.mem "list_models" Ocmini_tools.names);
   check "tools-status" (List.mem "status" Ocmini_tools.names);
   check "tools-count" (List.length Ocmini_tools.definitions >= 10);
+  check "tools-no-list-sessions"
+    (not (List.mem "list_sessions" Ocmini_tools.names));
+  check "tools-no-switch-session"
+    (not (List.mem "switch_session" Ocmini_tools.names));
+  check "tools-new-session" (List.mem "new_session" Ocmini_tools.names);
+  check "tools-one-conversation"
+    (has Ocmini_tools.instruction "exactly one conversation");
   check "tools-instruction"
     (has Ocmini_tools.instruction "switch_model"
      && has Ocmini_tools.instruction "git branch");
+  (* single conversation: archive_and_reset keeps the same id and
+     selection, empties history, archived copy keeps the transcript *)
+  let sess =
+    Session.create ~title:"t" ~agent:"plan"
+      ~model:{ Message.id = "m1"; providerID = "p1"; variant = None }
+      "ses_ocmini"
+  in
+  ignore
+    (Session.add_message sess
+       (Message.user "hello one"));
+  let archived = Session.archive_and_reset sess in
+  check "reset-same-id" (sess.Session.id = "ses_ocmini");
+  check "reset-empty" (Session.count sess = 0);
+  check "reset-keeps-model"
+    (match sess.Session.model with
+     | Some m -> m.Message.id = "m1" && m.Message.providerID = "p1"
+     | None -> false);
+  check "reset-keeps-agent" (sess.Session.agent = Some "plan");
+  check "reset-title-cleared" (sess.Session.title = None);
+  check "archive-new-id" (archived.Session.id <> "ses_ocmini");
+  check "archive-has-history" (Session.count archived = 1);
+  check "archive-archived" (archived.Session.time_archived <> None);
   print_endline "test_ocmini ok"

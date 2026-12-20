@@ -321,6 +321,35 @@ let clear session =
   session.messages_rev <- [];
   touch session
 
+(* ocmini single conversation: archive the current transcript as a
+   separate archived session, then reset this session in place --
+   same id, same model/agent/location selection, empty history.
+   Returns the archived copy for the caller to persist. *)
+let archive_and_reset session =
+  let now = Message.now_ms () in
+  let archived =
+    create_new ~projectID:session.projectID ~location:session.location
+      ?agent:session.agent ?model:session.model ~cost:session.cost
+      ~tokens:session.tokens
+      ~title:
+        (match session.title with
+         | Some title -> "ocmini 归档：" ^ title
+         | None -> "ocmini 归档")
+      ()
+  in
+  archived.time_archived <- Some now;
+  archived.messages_rev <- session.messages_rev;
+  session.messages_rev <- [];
+  session.history_cache <- None;
+  session.cost <- 0.;
+  session.tokens <- zero_tokens;
+  session.title <- None;
+  session.revert <- None;
+  session.outcome <- None;
+  session.time_archived <- None;
+  touch session;
+  archived
+
 (* --- Session.Info JSON (schema field order) --- *)
 
 let opt name value fields =
