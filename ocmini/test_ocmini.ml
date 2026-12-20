@@ -141,4 +141,35 @@ let () =
   let line = Mini.ocmini_input_line ~width:80 typed in
   check "placeholder-hidden" (not (has line "Ask anything"));
   check "placeholder-typed" (has line "> hi");
+  (* simplified mappings of TUI dialogs/panels *)
+  check "goal-set" (p "设置目标 修完所有测试" = Ocmini_cmd.Goal_set "修完所有测试");
+  check "goal-slash" (p "/goal ship it" = Ocmini_cmd.Goal_set "ship it");
+  check "goal-view" (p "查看目标" = Ocmini_cmd.Goal_view);
+  check "goal-bare" (p "/goal" = Ocmini_cmd.Goal_view);
+  check "goal-pause" (p "暂停目标" = Ocmini_cmd.Goal_pause);
+  check "goal-resume" (p "/goal resume" = Ocmini_cmd.Goal_resume);
+  check "goal-clear" (p "清除目标" = Ocmini_cmd.Goal_clear);
+  check "sessions" (p "会话列表" = Ocmini_cmd.List_sessions);
+  check "sessions-slash" (p "/sessions" = Ocmini_cmd.List_sessions);
+  check "switch-session" (p "切换到会话 2" = Ocmini_cmd.Switch_session "2");
+  check "rename" (p "/rename 新标题" = Ocmini_cmd.Rename_session "新标题");
+  check "fork" (p "/fork" = Ocmini_cmd.Fork_session);
+  check "undo" (p "撤销" = Ocmini_cmd.Undo);
+  check "redo" (p "/redo" = Ocmini_cmd.Redo);
+  check "copy" (p "/copy" = Ocmini_cmd.Copy_last);
+  check "export" (p "导出会话" = Ocmini_cmd.Export_session);
+  check "timeline" (p "/timeline" = Ocmini_cmd.Timeline);
+  check "find" (p "/find needle" = Ocmini_cmd.Find_in_session "needle");
+  check "usage" (p "用量" = Ocmini_cmd.Usage);
+  check "mcps" (p "/mcps" = Ocmini_cmd.List_mcps);
+  check "plugins" (p "插件列表" = Ocmini_cmd.List_plugins);
+  check "skills" (p "/skills" = Ocmini_cmd.List_skills);
+  check "themes" (p "/themes" = Ocmini_cmd.List_themes);
+  check "connect" (p "/connect" = Ocmini_cmd.Connect None);
+  check "diff" (p "/diff" = Ocmini_cmd.Diff);
+  check "todo" (p "待办" = Ocmini_cmd.Todo);
+  check "jobs" (p "后台任务" = Ocmini_cmd.Jobs);
+  check "subagents" (p "子会话" = Ocmini_cmd.Subagents);
+  check "settings" (p "/settings" = Ocmini_cmd.Settings);
+  check "btw" (p "/btw why" = Ocmini_cmd.Btw "why");
   print_endline "test_ocmini ok"

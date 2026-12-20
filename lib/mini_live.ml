@@ -650,9 +650,12 @@ let permission_lines ~width state =
             pad_line
               ("  "
               ^ String.concat "  "
-                  (List.map
-                     (fun option ->
-                       let label = Mini_service.permission_label option in
+                  (List.mapi
+                     (fun index option ->
+                       let label =
+                         string_of_int (index + 1) ^ ". "
+                         ^ Mini_service.permission_label option
+                       in
                        if option = footer.selected then "› " ^ label
                        else "  " ^ label)
                      options));
@@ -754,7 +757,8 @@ let form_view_lines ~width (view : Form_present.view) =
                   else ""
                 in
                 pad_line
-                  (marker ^ box ^ row_label
+                  (marker ^ string_of_int (index + 1) ^ ". " ^ box
+                 ^ row_label
                   ^
                   match description with
                   | Some description when description <> "" ->
@@ -884,6 +888,22 @@ let step_permission state key =
            | _ -> (
                let footer, decided =
                  Mini_service.permission_run footer footer.selected
+               in
+               match decided with
+               | Some r -> reply r
+               | None -> (with_footer footer, Continue)))
+       | Mini.Char digit
+         when footer.stage <> Mini_service.Reject_stage
+              && String.length digit = 1
+              && digit.[0] >= '1' && digit.[0] <= '9' -> (
+           let options = Mini_service.permission_options_of_state footer in
+           match
+             List.nth_opt options (Char.code digit.[0] - Char.code '1')
+           with
+           | None -> (state, Continue)
+           | Some option -> (
+               let footer, decided =
+                 Mini_service.permission_run footer option
                in
                match decided with
                | Some r -> reply r

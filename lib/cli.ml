@@ -14111,21 +14111,24 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                 else Mini_live.footer_lines ~width ~height state
               in
               let frame = live @ footer in
-              if !frame_height > 0 then
-                Printf.printf "\r\027[%dA" !parked_row;
-              List.iter
-                (fun line ->
-                  print_string ("\r\027[2K" ^ line ^ "\r\n"))
-                (fresh @ frame);
-              let extra =
-                !frame_height - (List.length fresh + List.length frame)
-              in
-              if extra > 0 then begin
-                for _ = 1 to extra do
-                  print_string "\r\027[2K\r\n"
-                done;
-                Printf.printf "\027[%dA" extra
-              end;
+              (* No trailing newline after the last frame line:
+                 printing it at the bottom row scrolls the screen,
+                 the parked-row math then lands one row off and
+                 every repaint leaves a copy of the footer info
+                 line in the scrollback (ocmini info-bar repeats).
+                 Lines are joined, stale lines below are erased
+                 with ED instead of newline-clearing. *)
+              if !frame_height > 0 && !parked_row > 0 then
+                Printf.printf "\r\027[%dA" !parked_row
+              else print_string "\r";
+              let lines = fresh @ frame in
+              List.iteri
+                (fun i line ->
+                  if i > 0 then print_string "\r\n";
+                  print_string ("\r\027[2K" ^ line))
+                lines;
+              if lines = [] then print_string "\r\027[2K";
+              print_string "\027[J";
               printed := List.length settled;
               frame_height := List.length frame;
               (match
@@ -14141,9 +14144,12 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                | Some (row, col) ->
                    let row = List.length live + row in
                    parked_row := row;
-                   Printf.printf "\027[%dA\r" (List.length frame - row);
+                   let up = List.length frame - 1 - row in
+                   if up > 0 then Printf.printf "\027[%dA" up;
+                   print_string "\r";
                    if col > 0 then Printf.printf "\027[%dC" col
-               | None -> parked_row := List.length frame);
+               | None ->
+                   parked_row := max 0 (List.length frame - 1));
               flush stdout
             end;
             Mutex.unlock paint_mutex
@@ -14401,6 +14407,81 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                         @ [ { Mini.kind = Mini.System; text } ];
                     };
                 })
+          in
+          (* --- ocmini simplified mappings of the TUI dialogs:
+             text presentation in the waterfall, dialogue/slash
+             input, same core API as the full TUI --- *)
+          let ocmini_mini () =
+            (Mini_live.engine_state engine).Mini_live.mini
+          in
+          let ocmini_sessions () =
+            Session_store.list ctx.store ~parent:Session_store.Root
+              ~archived:false ~limit:50 ()
+          in
+          let ocmini_switch_session target =
+            let mini = ocmini_mini () in
+            ignore (Session_store.put ctx.store target);
+            (match target.Session.location.Session.directory with
+             | dir when dir <> "" ->
+                 (try Unix.chdir dir with _ -> ())
+             | _ -> ());
+            let options =
+              {
+                mini.Mini.options with
+                Mini.agent =
+                  (match target.Session.agent with
+                   | Some _ as a -> a
+                   | None -> Some mini.Mini.agent);
+                model =
+                  (match target.Session.model with
+                   | Some m ->
+                       Some
+                         (m.Message.providerID ^ "/" ^ m.Message.id
+                         ^
+                         match m.Message.variant with
+                         | Some v -> "#" ^ v
+                         | None -> "")
+                   | None ->
+                       Some
+                         (mini.Mini.provider ^ "/" ^ mini.Mini.model));
+                directory = Sys.getcwd ();
+              }
+            in
+            let fresh = Mini.create ~options target in
+            Mini_live.engine_update engine (fun state ->
+                {
+                  state with
+                  Mini_live.mini =
+                    {
+                      fresh with
+                      Mini.entries =
+                        fresh.Mini.entries
+                        @ [
+                            {
+                              Mini.kind = Mini.System;
+                              text =
+                                "已切换到会话 "
+                                ^ Option.value target.Session.title
+                                    ~default:target.Session.id;
+                            };
+                          ];
+                    };
+                });
+            clear_and_repaint ()
+          in
+          let ocmini_shell_text command =
+            let ic =
+              Unix.open_process_in
+                (command ^ " 2>&1 | head -c 4000")
+            in
+            let buf = Buffer.create 1024 in
+            (try
+               while true do
+                 Buffer.add_string buf (input_line ic ^ "\n")
+               done
+             with End_of_file -> ());
+            ignore (Unix.close_process_in ic);
+            String.trim (Buffer.contents buf)
           in
           let ocmini_submit text =
             match Ocmini_cmd.parse text with
@@ -14672,6 +14753,460 @@ let mini_live_terminal ?(ocmini = false) ctx ~options session =
                               ];
                         };
                     });
+                true
+            | Ocmini_cmd.Goal_set objective ->
+                ignore
+                  (Mini_live.engine_submit engine ("/goal " ^ objective));
+                true
+            | Ocmini_cmd.Goal_view ->
+                let mini = ocmini_mini () in
+                let text =
+                  match goal_of ctx with
+                  | None -> "goal 插件未启用（config 中被移除）"
+                  | Some goal -> (
+                      match
+                        Goal_wire.rpc_get goal mini.Mini.session.Session.id
+                      with
+                      | Some state ->
+                          Goal.describe state
+                          ^ Printf.sprintf "\n轮次 %d/%d" state.Goal.rounds
+                              state.Goal.max_rounds
+                      | None ->
+                          "当前没有目标。说「设置目标 <目标>」或 /goal <目标> 设定。")
+                in
+                ocmini_notice text;
+                true
+            | Ocmini_cmd.Goal_pause ->
+                ignore (Mini_live.engine_submit engine "/goal pause");
+                true
+            | Ocmini_cmd.Goal_resume ->
+                ignore (Mini_live.engine_submit engine "/goal resume");
+                true
+            | Ocmini_cmd.Goal_clear ->
+                ignore (Mini_live.engine_submit engine "/goal clear");
+                true
+            | Ocmini_cmd.List_sessions ->
+                let current = (ocmini_mini ()).Mini.session.Session.id in
+                let lines =
+                  ocmini_sessions ()
+                  |> List.mapi (fun i s ->
+                         Printf.sprintf "%s%d. %s（%s）"
+                           (if s.Session.id = current then "› " else "  ")
+                           (i + 1)
+                           (Option.value s.Session.title
+                              ~default:"(无标题)")
+                           s.Session.id)
+                in
+                ocmini_notice
+                  ("会话（切换到会话 <序号> 即可）：\n"
+                  ^ String.concat "\n" lines);
+                true
+            | Ocmini_cmd.Switch_session query -> (
+                let sessions = ocmini_sessions () in
+                let target =
+                  match int_of_string_opt (String.trim query) with
+                  | Some n when n >= 1 && n <= List.length sessions ->
+                      Some (List.nth sessions (n - 1))
+                  | _ ->
+                      List.find_opt
+                        (fun s ->
+                          s.Session.id = query
+                          || Ocmini_error.contains
+                               (Option.value s.Session.title ~default:"")
+                               query)
+                        sessions
+                in
+                match target with
+                | Some s ->
+                    (match Session_store.get ctx.store s.Session.id with
+                     | Some full -> ocmini_switch_session full
+                     | None -> ocmini_switch_session s);
+                    true
+                | None ->
+                    ocmini_notice
+                      (Ocmini_error.explain
+                         ("session not found: " ^ query
+                        ^ "（先说「会话列表」看序号）"));
+                    true)
+            | Ocmini_cmd.Rename_session title ->
+                let mini = ocmini_mini () in
+                mini.Mini.session.Session.title <- Some title;
+                persist_session ctx mini.Mini.session;
+                ocmini_notice ("会话已重命名为 " ^ title);
+                true
+            | Ocmini_cmd.Fork_session -> (
+                let mini = ocmini_mini () in
+                ignore (Session_store.put ctx.store mini.Mini.session);
+                match
+                  Session_deep.fork ctx.deep ctx.store
+                    ~session_id:mini.Mini.session.Session.id ~before:None
+                    ~default_location:mini.Mini.session.Session.location
+                with
+                | Ok forked ->
+                    persist_session ctx forked;
+                    ocmini_switch_session forked;
+                    true
+                | Error _ ->
+                    ocmini_notice
+                      (Ocmini_error.explain
+                         "fork failed: 当前会话还没有可分叉的消息");
+                    true)
+            | Ocmini_cmd.Undo | Ocmini_cmd.Redo ->
+                (* revert stage/clear over the last user message,
+                   same Session_deep API the serve revert routes use *)
+                let mini = ocmini_mini () in
+                let session_id = mini.Mini.session.Session.id in
+                (match Ocmini_cmd.parse text with
+                 | Ocmini_cmd.Redo -> (
+                     match
+                       Session_deep.clear_revert ctx.deep ctx.store
+                         ~session_id
+                     with
+                     | Ok () -> ocmini_notice "已重做（revert 已清除）"
+                     | Error _ ->
+                         ocmini_notice
+                           (Ocmini_error.explain "redo failed: 没有可重做的撤销"))
+                 | _ -> (
+                     let last_user =
+                       Session.history mini.Mini.session
+                       |> List.rev
+                       |> List.find_opt (function
+                            | Message.User _ -> true
+                            | _ -> false)
+                     in
+                     match last_user with
+                     | None ->
+                         ocmini_notice
+                           (Ocmini_error.explain "undo failed: 没有可撤销的消息")
+                     | Some message -> (
+                         match
+                           Session_deep.stage_revert ctx.deep ctx.store
+                             ~session_id
+                             ~message_id:(Message.id message) ()
+                         with
+                         | Ok _ ->
+                             ocmini_notice
+                               "已撤销上一条（revert 已暂存，说「重做」可恢复）"
+                         | Error _ ->
+                             ocmini_notice
+                               (Ocmini_error.explain
+                                  "undo failed: revert 暂存失败"))));
+                true
+            | Ocmini_cmd.Copy_last ->
+                let mini = ocmini_mini () in
+                let last =
+                  Session.history mini.Mini.session
+                  |> List.rev
+                  |> List.find_map (function
+                       | Message.Assistant { content; _ } ->
+                           let text =
+                             content
+                             |> List.filter_map (function
+                                  | Message.Text { text; _ } -> Some text
+                                  | _ -> None)
+                             |> String.concat "\n"
+                           in
+                           if String.trim text = "" then None
+                           else Some text
+                       | _ -> None)
+                in
+                ocmini_notice
+                  (match last with
+                   | Some text -> "上一条回答：\n" ^ text
+                   | None -> "还没有回答可复制");
+                true
+            | Ocmini_cmd.Export_session ->
+                let mini = ocmini_mini () in
+                let path =
+                  Filename.concat (Sys.getcwd ())
+                    ("opencode-session-" ^ mini.Mini.session.Session.id
+                   ^ ".md")
+                in
+                (try
+                   ignore
+                     (Session_store.put ctx.store mini.Mini.session);
+                   (match
+                      Session_cmd.export_by_id ctx.store
+                        ~project_id:mini.Mini.session.Session.projectID
+                        ~directory:(Sys.getcwd ())
+                        mini.Mini.session.Session.id
+                    with
+                    | Ok text ->
+                        let oc = open_out path in
+                        output_string oc text;
+                        close_out oc;
+                        ocmini_notice ("会话已导出到 " ^ path)
+                    | Error message ->
+                        ocmini_notice (Ocmini_error.explain message))
+                 with e ->
+                   ocmini_notice
+                     (Ocmini_error.explain
+                        ("export failed: " ^ Printexc.to_string e)));
+                true
+            | Ocmini_cmd.Timeline ->
+                let mini = ocmini_mini () in
+                let lines =
+                  Session.history mini.Mini.session
+                  |> List.filter_map (function
+                       | Message.User { text; _ } ->
+                           Some ("› " ^ Mini.truncate 70 text)
+                       | Message.Assistant _ -> Some "  (assistant)"
+                       | Message.Shell { command; _ } ->
+                           Some ("$ " ^ Mini.truncate 70 command)
+                       | Message.Compaction _ -> Some "  (compaction)"
+                       | _ -> None)
+                in
+                ocmini_notice
+                  ("时间线：\n"
+                  ^ if lines = [] then "(空会话)"
+                    else String.concat "\n" lines);
+                true
+            | Ocmini_cmd.Find_in_session query ->
+                let mini = ocmini_mini () in
+                let hits =
+                  Session.history mini.Mini.session
+                  |> List.filter_map (fun message ->
+                         let text =
+                           match message with
+                           | Message.User { text; _ } -> text
+                           | Message.Assistant { content; _ } ->
+                               content
+                               |> List.filter_map (function
+                                    | Message.Text { text; _ } -> Some text
+                                    | _ -> None)
+                               |> String.concat "\n"
+                           | _ -> ""
+                         in
+                         if
+                           text <> ""
+                           && Ocmini_error.contains text query
+                         then Some (Mini.truncate 100 text)
+                         else None)
+                in
+                ocmini_notice
+                  (Printf.sprintf "找到 %d 条含「%s」的消息%s"
+                     (List.length hits) query
+                     (if hits = [] then ""
+                      else "：\n" ^ String.concat "\n" hits));
+                true
+            | Ocmini_cmd.Usage ->
+                let mini = ocmini_mini () in
+                let totals, cost =
+                  Session.history mini.Mini.session
+                  |> List.fold_left
+                       (fun ((acc : Message.tokens), cost) message ->
+                         match message with
+                         | Message.Assistant
+                             { tokens = Some t; cost = c; _ } ->
+                             ( {
+                                 Message.input = acc.input +. t.input;
+                                 output = acc.output +. t.output;
+                                 reasoning =
+                                   acc.reasoning +. t.reasoning;
+                                 cache_read =
+                                   acc.cache_read +. t.cache_read;
+                                 cache_write =
+                                   acc.cache_write +. t.cache_write;
+                               },
+                               cost +. Option.value c ~default:0. )
+                         | _ -> (acc, cost))
+                       ( {
+                           Message.input = 0.;
+                           output = 0.;
+                           reasoning = 0.;
+                           cache_read = 0.;
+                           cache_write = 0.;
+                         },
+                         0. )
+                in
+                ocmini_notice
+                  (Printf.sprintf "用量 %s · 费用 $%.4f"
+                     (Mini_live.format_tokens totals) cost);
+                true
+            | Ocmini_cmd.List_mcps ->
+                let names =
+                  match List.assoc_opt "mcp" ctx.config.Config.extra with
+                  | Some (Json.Object fields) -> (
+                      match List.assoc_opt "servers" fields with
+                      | Some (Json.Object servers) ->
+                          List.map fst servers
+                      | _ -> List.map fst fields)
+                  | _ -> []
+                in
+                ocmini_notice
+                  (if names = [] then
+                     "没有配置 MCP server（config 的 mcp.servers 为空）"
+                   else
+                     "MCP server（懒连接，工具调用时拉起）："
+                     ^ String.concat ", " names);
+                true
+            | Ocmini_cmd.List_plugins ->
+                let names =
+                  Option.value ctx.config.Config.plugins ~default:[]
+                  |> List.map (function
+                       | Json.String s -> s
+                       | Json.Array (Json.String s :: _) -> s
+                       | other -> Json.to_string other)
+                in
+                ocmini_notice
+                  ((if names = [] then "没有配置插件"
+                    else "插件：" ^ String.concat ", " names)
+                  ^ "\n内置：goal（/goal）、question/permission 表单");
+                true
+            | Ocmini_cmd.List_skills ->
+                let skills = skills_of ctx in
+                ocmini_notice
+                  (if skills = [] then "没有可用技能"
+                   else
+                     "技能：\n"
+                     ^ String.concat "\n"
+                         (List.map
+                            (fun (s : Instructions.skill) ->
+                              "· " ^ s.name
+                              ^
+                              match s.description with
+                              | Some d -> " — " ^ Mini.truncate 60 d
+                              | None -> "")
+                            skills));
+                true
+            | Ocmini_cmd.List_themes ->
+                ocmini_notice
+                  ("主题（occ TUI 用；ocmini 瀑布流固定 default）：\n"
+                  ^ String.concat ", "
+                      (Tui_themes.all_names Tui_themes.empty_registry));
+                true
+            | Ocmini_cmd.Switch_theme name ->
+                if
+                  Tui_themes.has_theme Tui_themes.empty_registry name
+                then
+                  ocmini_notice
+                    ("主题 " ^ name
+                   ^ " 已记录；ocmini 瀑布流固定 default 配色，occ TUI 中生效")
+                else
+                  ocmini_notice
+                    (Ocmini_error.explain ("theme not found: " ^ name));
+                true
+            | Ocmini_cmd.Connect target ->
+                ocmini_notice
+                  (Printf.sprintf
+                     "已连接：%s%s\n连接新 provider 用 occ 的 /connect 或 \
+                      opencode auth login（需要交互式登录流程，ocmini \
+                      不代填凭据）"
+                     (if ctx.connected_ids = [] then "(无)"
+                      else String.concat ", " ctx.connected_ids)
+                     (match target with
+                      | Some t -> "\n目标：" ^ t
+                      | None -> ""));
+                true
+            | Ocmini_cmd.Diff ->
+                let stat = ocmini_shell_text "git diff --stat" in
+                let status = ocmini_shell_text "git status --short" in
+                ocmini_notice
+                  ("工作区改动：\n"
+                  ^ (if status = "" then "(干净)" else status)
+                  ^ if stat = "" then "" else "\n" ^ stat);
+                true
+            | Ocmini_cmd.Todo ->
+                let mini = ocmini_mini () in
+                let latest =
+                  Session.history mini.Mini.session
+                  |> List.rev
+                  |> List.find_map (function
+                       | Message.Assistant { content; _ } ->
+                           content
+                           |> List.rev
+                           |> List.find_map (function
+                                | Message.Tool
+                                    {
+                                      name = "todowrite";
+                                      state =
+                                        Message.Completed { content; _ };
+                                      _;
+                                    } ->
+                                    let text =
+                                      content
+                                      |> List.filter_map (function
+                                           | Message.ToolText { text } ->
+                                               Some text
+                                           | _ -> None)
+                                      |> String.concat "\n"
+                                    in
+                                    if text = "" then None else Some text
+                                | _ -> None)
+                       | _ -> None)
+                in
+                ocmini_notice
+                  (match latest with
+                   | Some text -> "待办：\n" ^ text
+                   | None -> "当前会话还没有 todo（模型用 todowrite 后显示）");
+                true
+            | Ocmini_cmd.Jobs ->
+                let mini = ocmini_mini () in
+                let jobs =
+                  Background_jobs.list mini.Mini.session.Session.id
+                in
+                ocmini_notice
+                  (if jobs = [] then "没有后台任务"
+                   else
+                     "后台任务：\n"
+                     ^ String.concat "\n"
+                         (List.map
+                            (fun (j : Background_jobs.job) ->
+                              "· " ^ j.id ^ " "
+                              ^ Option.value j.command
+                                  ~default:
+                                    (Option.value j.path ~default:""))
+                            jobs));
+                true
+            | Ocmini_cmd.Subagents ->
+                let mini = ocmini_mini () in
+                let children =
+                  Session_store.children ctx.store
+                    mini.Mini.session.Session.id
+                in
+                ocmini_notice
+                  (if children = [] then "没有子会话/subagent"
+                   else
+                     "子会话：\n"
+                     ^ String.concat "\n"
+                         (List.map
+                            (fun s ->
+                              "· "
+                              ^ Option.value s.Session.title
+                                  ~default:s.Session.id
+                              ^ "（" ^ s.Session.id ^ "）")
+                            children));
+                true
+            | Ocmini_cmd.Worktrees ->
+                let out = ocmini_shell_text "git worktree list" in
+                ocmini_notice
+                  ("worktree：\n" ^ if out = "" then "(无)" else out);
+                true
+            | Ocmini_cmd.Settings ->
+                show_settings ();
+                true
+            | Ocmini_cmd.Editor ->
+                open_editor ();
+                true
+            | Ocmini_cmd.Clear_screen ->
+                clear_and_repaint ();
+                true
+            | Ocmini_cmd.Reload_config ->
+                ocmini_notice
+                  "配置在每轮请求时按目录重新解析（config entries \
+                   热更新）；改完 config 直接发下一条即可";
+                true
+            | Ocmini_cmd.Debug_info ->
+                let mini = ocmini_mini () in
+                ocmini_notice
+                  (Printf.sprintf
+                     "session %s\nmodel %s/%s\nagent %s\ndirectory %s\nmessages %d"
+                     mini.Mini.session.Session.id mini.Mini.provider
+                     mini.Mini.model mini.Mini.agent (Sys.getcwd ())
+                     (Session.count mini.Mini.session));
+                true
+            | Ocmini_cmd.Btw question ->
+                ignore (Mini_live.engine_submit engine question);
                 true
             | Ocmini_cmd.Switch_dir raw ->
                 let dir =
