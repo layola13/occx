@@ -6676,7 +6676,28 @@ let with_registry_lock f =
   Mutex.lock drive_registry_mutex;
   Fun.protect ~finally:(fun () -> Mutex.unlock drive_registry_mutex) f
 
+(* A reopened terminal interrupts a foreign-owned turn with
+   SIGUSR1 (Session_claim.request_interrupt); the owner sets
+   every drive interrupt flag, exactly as its own esc would.
+   Installed once, on first claim. *)
+let interrupt_signal_installed = ref false
+
+let install_interrupt_signal () =
+  if not !interrupt_signal_installed then begin
+    interrupt_signal_installed := true;
+    try
+      Sys.set_signal Sys.sigusr1
+        (Sys.Signal_handle
+           (fun _ ->
+             with_registry_lock (fun () ->
+                 Hashtbl.iter
+                   (fun _ (_, flag, _) -> flag := true)
+                   drive_registry)))
+    with _ -> ()
+  end
+
 let drive_claim session_id =
+  install_interrupt_signal ();
   (* Cross-process ownership first: another terminal driving
      this session means this process must not drive it too.
      Two drivers persist divergent histories under colliding
@@ -6711,10 +6732,18 @@ let drive_release session_id =
   Session_claim.release session_id
 
 let drive_interrupt session_id =
-  with_registry_lock (fun () ->
-      match Hashtbl.find_opt drive_registry session_id with
-      | Some (_, flag, _) -> flag := true
-      | None -> ())
+  let local =
+    with_registry_lock (fun () ->
+        match Hashtbl.find_opt drive_registry session_id with
+        | Some (_, flag, _) ->
+            flag := true;
+            true
+        | None -> false)
+  in
+  (* No local drive: the turn belongs to another terminal
+     (reopened session). Signal its owner instead of silently
+     doing nothing while prompts queue behind it. *)
+  if not local then ignore (Session_claim.request_interrupt session_id)
 
 let drive_running session_id =
   with_registry_lock (fun () -> Hashtbl.mem drive_registry session_id)
@@ -6823,15 +6852,21 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
         with_state_lock (fun () ->
             if Session.id (tui !state).Tui.session = session_id then
               state :=
-                {
-                  (queue_submitted !state prompt) with
-                  live =
-                    {
-                      !state.live with
-                      Tui_live.phase = Tui_live.Idle;
-                      turn = None;
-                    };
-                });
+                show_toast
+                  {
+                    (queue_submitted !state prompt) with
+                    live =
+                      {
+                        !state.live with
+                        Tui_live.phase = Tui_live.Idle;
+                        turn = None;
+                      };
+                  }
+                  (Tui_screens.toast_make
+                     ~variant:Tui_screens.Toast_info ~duration_ms:8000
+                     "Session is running in another terminal — \
+                      prompt queued. Press esc twice to interrupt \
+                      it."));
         ignore
           (Thread.create
              (fun () ->
@@ -15474,15 +15509,53 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     bound state "session.interrupt" event
                     && state.input.autocomplete = None
                     && state.input.mode = Tui_input.Normal
-                    && is_running state
+                    && (is_running state
+                       || Session_claim.foreign_active
+                            (Session.id (tui state).Tui.session))
                   then
-                    let live, action =
-                      Tui_live.step_term_event ~now state.live event
-                    in
-                    let state = { state with live } in
-                    (match action with
-                     | Tui_live.Interrupt -> (state, Interrupt)
-                     | _ -> (state, Continue))
+                    if is_running state then
+                      let live, action =
+                        Tui_live.step_term_event ~now state.live event
+                      in
+                      let state = { state with live } in
+                      (match action with
+                       | Tui_live.Interrupt -> (state, Interrupt)
+                       | _ -> (state, Continue))
+                    else
+                      (* Foreign-owned turn (reopened session):
+                         local live is Idle, so the live step
+                         above never arms. Same double-esc
+                         window, then Interrupt signals the
+                         owner (drive_interrupt). *)
+                      match state.live.Tui_live.interrupt_armed_at with
+                      | Some armed when now -. armed <= 5. ->
+                          ( {
+                              state with
+                              live =
+                                {
+                                  state.live with
+                                  Tui_live.interrupt_armed_at = None;
+                                };
+                            },
+                            Interrupt )
+                      | _ ->
+                          ( show_toast
+                              {
+                                state with
+                                live =
+                                  {
+                                    state.live with
+                                    Tui_live.interrupt_armed_at =
+                                      Some now;
+                                  };
+                              }
+                              (Tui_screens.toast_make
+                                 ~variant:Tui_screens.Toast_info
+                                 ~duration_ms:5000
+                                 "Session is running in another \
+                                  terminal. Press esc again to \
+                                  interrupt it."),
+                            Continue )
                   else if
                     event = `Key (`Escape, [])
                     && state.input.autocomplete = None

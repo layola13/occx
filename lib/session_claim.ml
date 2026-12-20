@@ -151,3 +151,36 @@ and foreign_active_uncached id =
         true
       end
     with _ -> false
+
+(* The pid the owner wrote into the lock file at acquire time. *)
+let owner_pid id =
+  try
+    let ic = open_in (lock_path id) in
+    let text =
+      try really_input_string ic (in_channel_length ic)
+      with _ -> ""
+    in
+    close_in ic;
+    match int_of_string_opt (String.trim text) with
+    | Some pid when pid > 1 -> Some pid
+    | _ -> None
+  with _ -> None
+
+(* Ask the foreign owner to interrupt its turn, the replica
+   equivalent of the original's shared-server session.interrupt
+   from any terminal: without it a reopened terminal queues
+   prompts behind a stuck/long foreign turn forever and esc does
+   nothing (the local live phase is Idle), which reads as
+   "session cannot continue". The owner installs a SIGUSR1
+   handler that sets its drive interrupt flags. Only signal a
+   pid that still holds the lock (foreign_active) and is not us. *)
+let request_interrupt id =
+  if owned_by_self id || not (foreign_active id) then false
+  else
+    match owner_pid id with
+    | Some pid when pid <> Unix.getpid () -> (
+        try
+          Unix.kill pid Sys.sigusr1;
+          true
+        with _ -> false)
+    | _ -> false

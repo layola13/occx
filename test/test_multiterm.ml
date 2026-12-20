@@ -245,4 +245,28 @@ let () =
   check "closed tab stays closed"
     (List.map (fun t -> t.Tui_sidebar.session_id) after_close = [ "ses_a" ]);
 
+  (* ---- foreign interrupt: reopened terminal esc signals owner ---- *)
+  let foreign_id = "ses_multiterm_foreign" in
+  check "request_interrupt without owner is false"
+    (not (Session_claim.request_interrupt foreign_id));
+  (match Unix.fork () with
+   | 0 ->
+       Sys.set_signal Sys.sigusr1
+         (Sys.Signal_handle (fun _ -> Unix._exit 42));
+       ignore (Session_claim.acquire foreign_id);
+       Unix.sleep 30;
+       exit 0
+   | pid ->
+       Unix.sleepf 0.5;
+       check "foreign owner pid recorded"
+         (Session_claim.owner_pid foreign_id = Some pid);
+       check "request_interrupt signals owner"
+         (Session_claim.request_interrupt foreign_id);
+       let _, status = Unix.waitpid [] pid in
+       check "owner received interrupt signal"
+         (status = Unix.WEXITED 42);
+       Unix.sleepf 0.6;
+       check "lock free after owner interrupt exit"
+         (not (Session_claim.foreign_active foreign_id)));
+
   print_endline "test_multiterm ok"
