@@ -1014,6 +1014,110 @@ let yaml_plain_invalid raw =
      || (String.length raw >= 2
          && (String.sub raw 0 2 = "- " || String.sub raw 0 2 = "? ")))
 
+(* js-yaml rejects non-printable characters in plain and block
+   scalars (and plain keys): the YAML printable set is tab, LF, CR,
+   0x20-0x7E, NEL, 0xA0-0xD7FF, 0xE000-0xFFFD and
+   0x10000-0x10FFFF. Quoted scalars and comments may carry them, and
+   invalid UTF-8 bytes decode lossily to U+FFFD before parsing, so
+   they never reject (par193 dual-serve). *)
+let yaml_nonprintable text =
+  let length = String.length text in
+  let byte index = Char.code text.[index] in
+  let continuation index =
+    index < length && byte index >= 0x80 && byte index < 0xc0
+  in
+  let rec go index =
+    if index >= length then false
+    else
+      let first = byte index in
+      if first < 0x80 then
+        let printable =
+          first = 0x09 || first = 0x0a || first = 0x0d
+          || (first >= 0x20 && first <= 0x7e)
+        in
+        if printable then go (index + 1) else true
+      else
+        let decoded =
+          if first >= 0xc2 && first <= 0xdf && continuation (index + 1)
+          then
+            Some
+              ( ((first land 0x1f) lsl 6)
+                lor (byte (index + 1) land 0x3f),
+                2 )
+          else if
+            first >= 0xe0 && first <= 0xef
+            && continuation (index + 1)
+            && continuation (index + 2)
+          then
+            let code =
+              ((first land 0x0f) lsl 12)
+              lor ((byte (index + 1) land 0x3f) lsl 6)
+              lor (byte (index + 2) land 0x3f)
+            in
+            if code >= 0x800 && not (code >= 0xd800 && code <= 0xdfff)
+            then Some (code, 3)
+            else None
+          else if
+            first >= 0xf0 && first <= 0xf4
+            && continuation (index + 1)
+            && continuation (index + 2)
+            && continuation (index + 3)
+          then
+            let code =
+              ((first land 0x07) lsl 18)
+              lor ((byte (index + 1) land 0x3f) lsl 12)
+              lor ((byte (index + 2) land 0x3f) lsl 6)
+              lor (byte (index + 3) land 0x3f)
+            in
+            if code >= 0x10000 && code <= 0x10ffff then Some (code, 4)
+            else None
+          else None
+        in
+        match decoded with
+        | None -> go (index + 1)
+        | Some (code, width) ->
+            let printable =
+              code = 0x85
+              || (code >= 0xa0 && code <= 0xd7ff)
+              || (code >= 0xe000 && code <= 0xfffd)
+              || code >= 0x10000
+            in
+            if printable then go (index + width) else true
+  in
+  go 0
+
+(* Scan a quoted scalar at the start of [value]: returns the
+   unquoted text and the rest of the line. An unclosed quote is a
+   js-yaml parse error, as is trailing junk after the closing
+   quote; a trailing comment is fine, with or without a space
+   before the # (par193 dual-serve). *)
+let yaml_quoted_scan value =
+  let length = String.length value in
+  if length = 0 || (value.[0] <> '"' && value.[0] <> '\'') then None
+  else
+    let quote = value.[0] in
+    let rec close index =
+      if index >= length then None
+      else if quote = '"' && value.[index] = '\\' then close (index + 2)
+      else if value.[index] = quote then
+        if
+          quote = '\''
+          && index + 1 < length
+          && value.[index + 1] = '\''
+        then close (index + 2)
+        else Some index
+      else close (index + 1)
+    in
+    match close 1 with
+    | None -> None
+    | Some index -> (
+        match yaml_unquote (String.sub value 0 (index + 1)) with
+        | None -> None
+        | Some text ->
+            Some
+              ( text,
+                String.sub value (index + 1) (length - index - 1) ))
+
 (* Merge-key (<<) expansion and duplicate-key rejection, js-yaml
    semantics: merged entries fill only keys not set explicitly, later
    merge sources lose to earlier ones, and a duplicated explicit key
@@ -1927,28 +2031,30 @@ let yaml_scalar raw =
             match parse_flow value with
             | Some (parsed, "") -> parsed
             | _ -> YInvalid
+    else if value.[0] = '"' || value.[0] = '\'' then
+      (* A quoted scalar must close, and only a comment may follow
+         it; unclosed quotes and trailing junk are js-yaml parse
+         errors (par193 dual-serve). *)
+      match yaml_quoted_scan value with
+      | Some (text, rest) ->
+          let rest = trim rest in
+          if rest = "" || rest.[0] = '#' then YString text else YInvalid
+      | None -> YInvalid
     else
-      match yaml_unquote value with
-      | Some text -> YString text
-      | None
-        when String.length value >= 2
-             && value.[0] = '"'
-             && value.[String.length value - 1] = '"' ->
-          YInvalid
-      | None ->
-          let value =
-            (* A trailing comment ends a plain scalar. *)
-            let rec find index =
-              if index + 1 >= String.length value then None
-              else if value.[index] = ' ' && value.[index + 1] = '#' then
-                Some index
-              else find (index + 1)
-            in
-            match find 0 with
-            | Some index -> trim (String.sub value 0 index)
-            | None -> value
-          in
-          yaml_resolve_plain value
+      let value =
+        (* A trailing comment ends a plain scalar. *)
+        let rec find index =
+          if index + 1 >= String.length value then None
+          else if value.[index] = ' ' && value.[index + 1] = '#' then
+            Some index
+          else find (index + 1)
+        in
+        match find 0 with
+        | Some index -> trim (String.sub value 0 index)
+        | None -> value
+      in
+      if yaml_nonprintable value then YInvalid
+      else yaml_resolve_plain value
   in
   let parsed =
     match tag with
@@ -2276,7 +2382,8 @@ let parse_markdown content =
               | Some colon ->
                   let key = trim (String.sub text 0 colon) in
                   if
-                    key = "" || key.[0] = '[' || key.[0] = '{'
+                    key = "" || yaml_nonprintable key || key.[0] = '['
+                    || key.[0] = '{'
                     || List.mem key.[0] [ '@'; '`'; '%'; ','; ']'; '}' ]
                     || key.[0] = '-' && String.length key > 1 && key.[1] = ' '
                   then None
@@ -2604,8 +2711,11 @@ let parse_markdown content =
                 in
                 indicators 1 false false
               in
-              if header_ok then finish (YString (block_scalar bare indent))
-              else None
+              if not header_ok then None
+              else
+                let text = block_scalar bare indent in
+                if yaml_nonprintable text then None
+                else finish (YString text)
             else if flow_open bare then begin
               let joined = ref bare in
               let rec join () =
