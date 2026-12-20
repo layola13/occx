@@ -4088,12 +4088,14 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                   | Tui_sidebar.Subagents ->
                       ignore (Session_execution.interrupt id)
                   | Tui_sidebar.Shell ->
-                      ignore (Background_jobs.cancel_any id)
+                      ignore (Background_jobs.cancel_any ~quiet:false id)
                   | Tui_sidebar.Jobs ->
                       (* jobs-tab.tsx cancel: experimental.job.cancel
-                         covers codemode and media jobs alike *)
-                      if not (Codemode_exec.cancel_job id) then
-                        ignore (Background_jobs.cancel_any id)
+                         covers codemode and media jobs alike; a
+                         user cancel is not quiet, the cancelled
+                         notice still arrives *)
+                      if not (Codemode_exec.cancel_job ~quiet:false id) then
+                        ignore (Background_jobs.cancel_any ~quiet:false id)
                   | Tui_sidebar.Terminals -> ())
               | None -> ());
              true

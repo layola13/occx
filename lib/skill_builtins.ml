@@ -967,6 +967,8 @@ Body:
 - `audio: Generate.File`
 - `language?: string`
 - `prompt?: string`
+- `timestamps?: "segment" | "word"` Return segment or word timings (startSeconds/endSeconds) when the model supports them
+- `images?: Generate.File[]` Image context for audio chat models
 
 Returns: `GenerateTranscriptionResponse`
 

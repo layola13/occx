@@ -271,9 +271,10 @@ let () =
       ~body:
         {|{"model":{"providerID":"p","id":"m"},"text":"hello"}|} ()
   in
-  (* v2.5.1 binary answers generate.speech 404 empty (cli9 probes) *)
-  assert_eq "speech 404" "404" (string_of_int speech.status);
-  assert_eq "speech empty" "" speech.body;
+  (* generate.speech is a live route in v2.6.6 (protocol +
+     handlers/generate.ts), no longer the v2.5.1 404 *)
+  assert_eq "speech 200" "200" (string_of_int speech.status);
+  assert_eq "speech body" "AUDIO" speech.body;
   let video =
     call gen "GET" "/api/experimental/generate/video/video_abc" ()
   in

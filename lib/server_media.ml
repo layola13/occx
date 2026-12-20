@@ -1418,6 +1418,11 @@ let pv_array ?(expected = "array") ?elem ?(elem_string = false)
                                "multiselect"; "external" ] ->
                         None
                     | _ -> pv_expected elem at)
+                | "Generate.File" ->
+                    pv_first
+                      [ pv_req_string ~prefix:at item "data";
+                        pv_req_string ~prefix:at item "mime";
+                        pv_opt_string ~prefix:at item "name" ]
                 | "Permission.Rule" ->
                     pv_first
                       [ pv_req_string ~prefix:at item "action";
@@ -1490,18 +1495,42 @@ let pv_payload (request : Http_server.request) =
   | Error response -> (None, Some response)
 
 (* Payload decode table for generate / voice / space operations, in
-   schema field order. Speech/transcription are not checked: the
-   v2.5.1 binary answers those routes 404. *)
+   schema field order. Speech and transcription are live routes
+   in v2.6.6 (protocol groups/generate.ts + handlers/generate.ts
+   handle both), so they decode against their schemas like the
+   rest (46051850). *)
 let pv_validate operation (request : Http_server.request) =
   let with_payload checks =
     match pv_payload request with
     | None, error -> error
     | Some payload, _ -> pv_first (checks payload)
   in
+  (* Generate.File: {data, mime, name?} *)
+  let pv_file payload name =
+    match Json.find name payload with
+    | None -> pv_missing [ pv_k name ]
+    | Some (Json.Object _ as file) ->
+        pv_first
+          [ pv_req_string ~prefix:[ pv_k name ] file "data";
+            pv_req_string ~prefix:[ pv_k name ] file "mime";
+            pv_opt_string ~prefix:[ pv_k name ] file "name" ]
+    | Some _ -> pv_expected "Generate.File" [ pv_k name ]
+  in
   match operation with
-  | "generate.speech" | "generate.transcription" ->
-      (* The v2.5.1 binary answers these routes 404 empty. *)
-      Some { Http_server.status = 404; headers = []; body = "" }
+  | "generate.transcription" ->
+      with_payload (fun p ->
+          [ pv_model ~required:true p "model"; pv_file p "audio";
+            pv_opt_string p "language"; pv_opt_string p "prompt";
+            pv_opt_enum ~expected:"\"segment\" | \"word\""
+              [ "segment"; "word" ] p "timestamps";
+            pv_array ~elem:"Generate.File" p "images" ])
+  | "generate.speech" ->
+      with_payload (fun p ->
+          [ pv_model ~required:true p "model";
+            pv_req_string p "text"; pv_opt_string p "voice";
+            pv_opt_string p "format"; pv_opt_number p "speed";
+            pv_opt_string p "language";
+            pv_opt_string p "instructions" ])
   | "generate.text" | "generate.textLegacy" ->
       with_payload (fun p ->
           [ pv_req_string p "prompt"; pv_model ~null_ok:true p "model" ])

@@ -1075,7 +1075,19 @@ let decode_route ~provider_id ~model_id ~type_ ~recommended model =
         let chosen =
           match preferred with
           | Some _ as value -> value
-          | None -> List.find_opt eligible entries
+          | None -> (
+              match List.find_opt eligible entries with
+              | Some _ as value -> value
+              | None when type_ = "transcription" ->
+                  (* Audio chat models (76c51c8a): a transcription
+                     model with no dedicated /transcriptions API
+                     falls back to its chat-completions API. *)
+                  List.find_opt
+                    (fun (protocol, entry) ->
+                      protocol = "chat-completions"
+                      && package_of protocol entry <> None)
+                    entries
+              | None -> None)
         in
         Option.map
           (fun (protocol, entry) ->

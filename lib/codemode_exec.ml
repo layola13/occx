@@ -5472,8 +5472,13 @@ type job = {
      call collected it), so no notice is delivered for it. *)
   mutable claimed : bool;
   mutable completed_at : float option;
-  (* cancel tool: quiet cancellation, no notice is delivered. *)
+  (* Cancelled while running: the worker outcome no longer
+     settles the job. [quiet_cancelled] (Job.cancel quiet,
+     243b76b9) additionally suppresses the cancelled notice and
+     drops the job from job.list; a non-quiet cancel delivers the
+     cancelled notice at cancel time. *)
   mutable cancelled : bool;
+  mutable quiet_cancelled : bool;
   (* job/list.ts: only backgrounded jobs are listed; a foreground
      execute that settles inline is consumed, never listed. *)
   mutable backgrounded : bool;
@@ -5605,6 +5610,7 @@ let start_job (host : host) ~session_id ?(mode = Codemode.plain_mode) ?diffs
       claimed = false;
       completed_at = None;
       cancelled = false;
+      quiet_cancelled = false;
       backgrounded = background;
       diffs = Option.value diffs ~default:(make_diff_collector ());
     }
@@ -5860,7 +5866,7 @@ let job_snapshots session_id =
   let snapshots =
     Hashtbl.fold
       (fun _ (job : job) acc ->
-        if job.session_id = session_id then
+        if job.session_id = session_id && not job.quiet_cancelled then
           {
             id = job.id;
             session_id;
@@ -5885,7 +5891,9 @@ let all_job_snapshots () =
   let snapshots =
     Hashtbl.fold
       (fun _ (job : job) acc ->
-        if job.backgrounded && not job.claimed && job.status <> "suspended"
+        if
+          job.backgrounded && not job.claimed && not job.quiet_cancelled
+          && job.status <> "suspended"
         then
           {
             id = job.id;
@@ -5903,22 +5911,38 @@ let all_job_snapshots () =
   Mutex.unlock jobs_mutex;
   List.sort (fun (a : job_snapshot) b -> compare a.started_at b.started_at) snapshots
 
-(* Quiet cancel (Job.cancel quiet): a running job settles as
-   cancelled and sends no notice; false when already settled or
-   claimed (its result still follows). *)
-let cancel_job id =
+(* Job.cancel (243b76b9): a running job settles as cancelled;
+   quiet sends no notice and drops it from job.list, non-quiet
+   delivers the cancelled notice now (claimed once delivered, so
+   the worker outcome cannot deliver a second one). False when
+   already settled or claimed (its result still follows).
+   [quiet] defaults to true, the historical cancel-tool
+   behaviour. *)
+let cancel_job ?(quiet = true) id =
   Mutex.lock jobs_mutex;
   let cancelled_job =
     match Hashtbl.find_opt jobs id with
     | Some job when job.status = "running" && not job.claimed ->
         job.cancelled <- true;
+        job.quiet_cancelled <- quiet;
         job.status <- "cancelled";
         job.completed_at <- Some (Unix.gettimeofday ());
+        if (not quiet) && !notice_handler <> None then job.claimed <- true;
         Some job
     | _ -> None
   in
   Mutex.unlock jobs_mutex;
   Option.iter notify_updated cancelled_job;
+  (match cancelled_job with
+   | Some job when not quiet -> (
+       match !notice_handler with
+       | Some handler ->
+           (try
+              handler ~session_id:job.session_id ~job_id:job.id
+                ~status:"cancelled" ~output:None ~error:None
+            with _ -> ())
+       | None -> ())
+   | _ -> ());
   Option.is_some cancelled_job
 
 (* revert.ts stage / session delete: quiet-cancel every running
@@ -5932,6 +5956,7 @@ let cancel_session_jobs session_id =
     (fun _ (job : job) ->
       if job.session_id = session_id && job.status = "running" then begin
         job.cancelled <- true;
+        job.quiet_cancelled <- true;
         job.status <- "cancelled";
         job.completed_at <- Some (Unix.gettimeofday ());
         cancelled := job :: !cancelled
@@ -7008,6 +7033,7 @@ let resume_job (host : host) ~session_id ~job_id =
           claimed = false;
           completed_at = None;
           cancelled = false;
+          quiet_cancelled = false;
           backgrounded = true;
           diffs = restore_diff_collector state.diffs;
         }

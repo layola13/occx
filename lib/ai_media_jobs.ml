@@ -67,12 +67,30 @@ let validate_transcription (o : transcription_options) :
       match o.route with
       | "openai-transcription" ->
           let diarize_model = contains o.model "diarize" in
+          (* Timestamp capabilities (46051850): whisper* and
+             jeff-asr return segment+word times, diarize models
+             segment only; anything else returns neither. *)
+          let timestamp_granularities =
+            if
+              (String.length o.model >= 7
+              && String.sub o.model 0 7 = "whisper")
+              || o.model = "jeff-asr"
+            then [ "segment"; "word" ]
+            else if diarize_model then [ "segment" ]
+            else []
+          in
           if o.diarize && not diarize_model then
             unsupported "media.diarize"
               "this model does not support diarization"
-          else if o.timestamps = Some "word" && o.model <> "whisper-1" then
+          else if
+            match o.timestamps with
+            | Some granularity ->
+                not (List.mem granularity timestamp_granularities)
+            | None -> false
+          then
             unsupported "media.timestamps"
-              "word timestamps need whisper-1"
+              (Printf.sprintf "%s does not return %s timestamps" o.model
+                 (Option.value o.timestamps ~default:""))
           else if o.prompt <> None && diarize_model then
             unsupported "media.prompt"
               "the diarization model takes no prompt"

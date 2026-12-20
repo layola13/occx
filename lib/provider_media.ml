@@ -2856,13 +2856,14 @@ type transcription_request = {
   language : string option;
   prompt : string option;
   format : string option;
-  timestamps : bool;
+  (* Timestamp granularity (46051850): "segment" | "word". *)
+  timestamps : string option;
   diarize : bool;
   native : Json.t option;
 }
 
 let transcription_request ~model ?audio_url ?language ?prompt ?format
-    ?(timestamps = false) ?(diarize = false) ?native () =
+    ?timestamps ?(diarize = false) ?native () =
   { model; audio_url; language; prompt; format; timestamps; diarize; native }
 
 (* multipart field shapes for form routes *)
@@ -2873,9 +2874,11 @@ let openai_transcription_fields r =
       ("model", Some r.model);
       ("language", r.language);
       ("prompt", r.prompt);
-      ("response_format", r.format);
-      ( "timestamp_granularities[]",
-        if r.timestamps then Some "word" else None );
+      ( "response_format",
+        match r.timestamps with
+        | Some _ -> Some "verbose_json"
+        | None -> r.format );
+      ("timestamp_granularities[]", r.timestamps);
     ]
 
 let elevenlabs_transcription_fields r =
@@ -2885,7 +2888,7 @@ let elevenlabs_transcription_fields r =
       ("model_id", Some r.model);
       ("language_code", r.language);
       ("diarize", if r.diarize then Some "true" else None);
-      ("timestamps_granularity", if r.timestamps then Some "word" else None);
+      ("timestamps_granularity", r.timestamps);
     ]
 
 let assemblyai_transcription_body r =
@@ -2942,11 +2945,56 @@ let google_transcription_body r =
        ])
     r.native
 
+(* One timed piece of a transcript (46051850): a segment or a
+   word, provider start/end seconds. *)
+type transcription_timing = {
+  text : string;
+  start_seconds : float;
+  end_seconds : float;
+}
+
 type transcription_result = {
   text : string;
   language : string option;
   duration : float option;
+  segments : transcription_timing list option;
+  words : transcription_timing list option;
 }
+
+(* verbose_json segments/words: segment text is trimmed, word
+   text is not; an empty (or all-malformed) array is None. *)
+let transcription_timings body name ~trim =
+  match Json.find name body with
+  | Some (Json.Array items) -> (
+      let timings =
+        List.filter_map
+          (fun item ->
+            let text =
+              match
+                ( Json.find "text" item,
+                  Json.find "word" item )
+              with
+              | Some (Json.String text), _ -> Some text
+              | _, Some (Json.String text) -> Some text
+              | _ -> None
+            in
+            match
+              ( text,
+                Option.bind (Json.find "start" item) Json.as_float,
+                Option.bind (Json.find "end" item) Json.as_float )
+            with
+            | Some text, Some start_seconds, Some end_seconds ->
+                Some
+                  {
+                    text = (if trim then String.trim text else text);
+                    start_seconds;
+                    end_seconds;
+                  }
+            | _ -> None)
+          items
+      in
+      match timings with [] -> None | _ -> Some timings)
+  | _ -> None
 
 let decode_transcription route body =
   let text =
@@ -2974,6 +3022,8 @@ let decode_transcription route body =
             (match Json.find "duration" body with
              | Some v -> Json.as_float v
              | None -> None);
+          segments = transcription_timings body "segments" ~trim:true;
+          words = transcription_timings body "words" ~trim:false;
         }
 
 (* AssemblyAI job status mapping (job-outcomes identity.status:

@@ -140,11 +140,16 @@ let list session_id =
 let find session_id id =
   list session_id |> List.find_opt (fun j -> j.id = id)
 
-(* cancel.ts: running -> quiet cancel (no notice); finished keeps
-   its notice; unknown id is missing. *)
+(* Job.cancel quiet (243b76b9): a quiet cancel settles the job
+   with no background-result notice and drops it from job.list /
+   pending claims; a non-quiet cancel leaves quiet_cancelled
+   clear so the watch thread (or a wait claim) delivers the
+   cancelled notice. Finished keeps its notice; unknown id is
+   missing. [quiet] defaults to true, the historical cancel.ts
+   behaviour every in-process caller relied on. *)
 type cancel_outcome = Cancelled_now | Already_finished | Missing
 
-let cancel session_id id =
+let cancel ?(quiet = true) session_id id =
   match find session_id id with
   | None -> Missing
   | Some job ->
@@ -154,7 +159,7 @@ let cancel session_id id =
         with_lock (fun () ->
             job.status <- Cancelled;
             job.completed_at <- Some (Unix.gettimeofday ());
-            job.quiet_cancelled <- true);
+            job.quiet_cancelled <- quiet);
         notify_updated job;
         Cancelled_now
       end
@@ -221,10 +226,13 @@ let all_running () =
   List.iter refresh all;
   List.filter (fun j -> j.status = Running) all
 
-(* jobs.cancelSession: cancel every running job the session owns. *)
+(* jobs.cancelSession: quiet-cancel every running job the session
+   owns (session delete / run cleanup send no notice). *)
 let cancel_session session_id =
   List.iter
-    (fun job -> if job.status = Running then ignore (cancel session_id job.id))
+    (fun job ->
+      if job.status = Running then
+        ignore (cancel ~quiet:true session_id job.id))
     (list session_id)
 
 (* jobs.block/backgroundAll: foreground shell and codemode execute
@@ -283,15 +291,19 @@ let background_synthetic_text backgrounded =
         "The backgrounded work is still unfinished. Move on to other work if you can. If there is nothing else useful to do, finish your response. Do not wait, sleep, poll, or report the backgrounded work as complete until a later completion notification is added to the conversation.";
       ])
 
+(* job.list surface: quiet-cancelled jobs are gone from the list
+   (their notice is suppressed, so nothing may claim them). *)
 let all_jobs () =
   let all = with_lock (fun () -> List.rev !jobs) in
   List.iter refresh all;
-  all
+  List.filter (fun j -> not j.quiet_cancelled) all
 
-let cancel_any id =
-  match List.find_opt (fun j -> j.id = id) (all_jobs ()) with
+let cancel_any ?(quiet = true) id =
+  let all = with_lock (fun () -> List.rev !jobs) in
+  List.iter refresh all;
+  match List.find_opt (fun j -> j.id = id) all with
   | None -> Missing
-  | Some job -> cancel job.session_id id
+  | Some job -> cancel ~quiet job.session_id id
 
 let blocking_hint session_id =
   with_lock (fun () ->

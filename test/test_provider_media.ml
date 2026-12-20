@@ -244,10 +244,11 @@ let () =
   let fields =
     M.openai_transcription_fields
       (M.transcription_request ~model:"whisper-1" ~language:"en"
-         ~timestamps:true ())
+         ~timestamps:"word" ())
   in
   check "transcription fields"
     (List.assoc_opt "model" fields = Some "whisper-1"
+    && List.assoc_opt "response_format" fields = Some "verbose_json"
     && List.assoc_opt "timestamp_granularities[]" fields = Some "word");
   check "deepgram query"
     (M.deepgram_transcription_query

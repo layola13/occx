@@ -6605,10 +6605,14 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
      any named location (dual-serve par169: a missing/file/NUL
      location[directory] neither errors nor activates; the ask/form
      is still listed, got and replied). permission.saved.update/
-     remove activate nothing. form.list activates nothing. *)
+     remove activate nothing. form.list activates nothing.
+     session.permission.list activates nothing either (157f7bbe):
+     listing asks must not boot an idle location, so a session
+     whose directory was deleted still lists (empty) without
+     recording the location as opened. *)
   let session_location_operation =
     List.mem route.operation
-      [ "session.permission.create"; "session.permission.list";
+      [ "session.permission.create";
         "session.permission.get"; "session.permission.reply";
         "session.form.create"; "session.form.get";
         "session.form.reply"; "session.form.cancel" ]
@@ -6616,7 +6620,8 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
   let no_location_operation =
     session_location_operation
     || List.mem route.operation
-         [ "permission.saved.update"; "permission.saved.remove" ]
+         [ "session.permission.list"; "permission.saved.update";
+           "permission.saved.remove" ]
   in
   if session_location_operation then
     (match param params "sessionID" with

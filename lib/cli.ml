@@ -2939,6 +2939,27 @@ let config_entries_json_for directory =
          (insert_remote_entries loaded.Config_load.entries))
   with _ -> None
 
+(* persistent-shell configured shell (46334e0f): discover and load
+   the directory's config fresh (as config_entries_json_for does)
+   and resolve its shell with Config priority; a load failure
+   falls back to the pty default (None), never swallowing
+   Sys.Break. *)
+let configured_shell_for directory =
+  try
+    let paths = Global_paths.current () in
+    let sources = discover_sources paths directory in
+    let loaded =
+      Config_load.load
+        ?content:(Sys.getenv_opt "OPENCODE_CONFIG_CONTENT")
+        ~paths ~sources ~start:directory ()
+    in
+    Some
+      (Shell_select.resolve Shell_select.Config
+         loaded.Config_load.config.Config.shell)
+  with
+  | Sys.Break -> raise Sys.Break
+  | _ -> None
+
 (* Managed-policy lockdown statements (config.ts supplies): only
    managed policies can withhold an integration document. *)
 let lockdown_statements entries =
@@ -7620,10 +7641,11 @@ let cancel_handler_of ctx ~session =
       in
       match codemode with
       | Some _ ->
-          if Codemode_exec.cancel_job id then Tool_hooks.Cancel.Cancelled
+          if Codemode_exec.cancel_job ~quiet:true id then
+            Tool_hooks.Cancel.Cancelled
           else Tool_hooks.Cancel.Finished
       | None -> (
-          match Background_jobs.cancel session.Session.id id with
+          match Background_jobs.cancel ~quiet:true session.Session.id id with
           | Background_jobs.Cancelled_now -> Tool_hooks.Cancel.Cancelled
           | Background_jobs.Already_finished -> Tool_hooks.Cancel.Finished
           | Background_jobs.Missing -> (
@@ -7657,6 +7679,9 @@ let cancel_handler_of ctx ~session =
                       match Hashtbl.find_opt subagent_jobs id with
                       | Some job when job.status = "running" ->
                           job.status <- "cancelled";
+                          (* cancel tool is a quiet cancel: no
+                             notice, dropped from job.list *)
+                          job.claimed <- true;
                           job.completed_ms <-
                             Some
                               (int_of_float (Unix.gettimeofday () *. 1000.));
@@ -8229,7 +8254,7 @@ let namespace_handler_of ctx ~session ~run_child =
           List.iter
             (fun (job : Codemode_exec.job_snapshot) ->
               if job.status = "running" then
-                ignore (Codemode_exec.cancel_job job.id))
+                ignore (Codemode_exec.cancel_job ~quiet:true job.id))
             (Codemode_exec.job_snapshots session_id);
           let cancelled_job =
             with_subagent_jobs (fun () ->
@@ -12483,6 +12508,17 @@ let () =
            ~started_at:event.started_at
            ~completed_at:event.completed_at));
   subagent_updated_hook := Some publish_job_updated;
+  Server_gap.configured_shell_hook :=
+    (fun ~session_id ~request_directory ->
+      let directory =
+        match !shell_notice_ctx with
+        | Some ctx -> (
+            match Session_store.get ctx.store session_id with
+            | Some session -> session.Session.location.directory
+            | None -> request_directory)
+        | None -> request_directory
+      in
+      configured_shell_for directory);
   Server_gap.extra_job_items :=
     (fun () ->
       with_subagent_jobs (fun () ->
@@ -12492,12 +12528,16 @@ let () =
               else subagent_job_json child_id job :: acc)
             subagent_jobs []));
   Server_gap.extra_job_cancel :=
-    (fun id ->
+    (fun id ~quiet ->
       let cancelled_job =
         with_subagent_jobs (fun () ->
             match Hashtbl.find_opt subagent_jobs id with
             | Some job when job.status = "running" ->
                 job.status <- "cancelled";
+                (* quiet: claimed, so no notice and no job.list
+                   entry; non-quiet delivers the cancelled notice
+                   below and stays listed until claimed. *)
+                if quiet then job.claimed <- true;
                 job.completed_ms <-
                   Some (int_of_float (Unix.gettimeofday () *. 1000.));
                 Some job
@@ -12509,6 +12549,10 @@ let () =
           notify_subagent_updated id job;
           Background_jobs.cancel_session id;
           ignore (Session_execution.interrupt id);
+          if not quiet then
+            Option.iter
+              (fun ctx -> deliver_subagent_notice ctx job id)
+              !shell_notice_ctx;
           true);
   Background_jobs.notify_hook :=
     Some

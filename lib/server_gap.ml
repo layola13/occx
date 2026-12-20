@@ -527,6 +527,16 @@ let requested_directory state request =
           normalize_directory (Http_server.percent_decode directory)
       | _ -> state.directory)
 
+(* persistent-shell configured shell (46334e0f): when a persistent
+   pty create names no command, the host resolves the configured
+   shell for the session's location directory (falling back to the
+   requested directory when the session is unknown); None keeps
+   the pty layer's default command. Ordinary pty.create is not
+   affected. *)
+let configured_shell_hook :
+    (session_id:string -> request_directory:string -> string option) ref =
+  ref (fun ~session_id:_ ~request_directory:_ -> None)
+
 let location_data_for state request value =
   json
     (Json.Object
@@ -2582,10 +2592,17 @@ let persistent_handler state request operation params =
       | Error response -> Some response
       | Ok payload -> (
           let size = size_field payload in
+          let command =
+            match string_field payload "command" with
+            | Some command when command <> "" -> Some command
+            | _ ->
+                !configured_shell_hook ~session_id
+                  ~request_directory:(requested_directory state request)
+          in
           match
             Pty.Persistent.create registry ~session_id
               {
-                Pty.Persistent.command = string_field payload "command";
+                Pty.Persistent.command;
                 args = strings_field payload "args";
                 cwd = string_field payload "cwd";
                 title =
@@ -4914,16 +4931,33 @@ let codemode_job_json ~id ~session_id ~status ~started_at ~completed_at =
 (* Subagent jobs live in the cli registry; the host installs these
    so job.list/job.cancel cover all five Job.Kind values. *)
 let extra_job_items : (unit -> Json.t list) ref = ref (fun () -> [])
-let extra_job_cancel : (string -> bool) ref = ref (fun _ -> false)
+let extra_job_cancel : (string -> quiet:bool -> bool) ref =
+  ref (fun _ ~quiet:_ -> false)
 
-let job_cancel _state params =
+(* job.cancel quiet query (243b76b9): BooleanFromString, absent
+   means false (the cancelled notice is delivered); anything but
+   "true"/"false" is a Query decode error. *)
+let job_cancel _state request params =
   let id = Option.value (List.assoc_opt "id" params) ~default:"" in
-  (match Background_jobs.cancel_any id with
-  | Background_jobs.Cancelled_now -> ()
-  | _ ->
-      if not (Codemode_exec.cancel_job id) then
-        ignore (!extra_job_cancel id));
-  no_content
+  match Http_server.query_param request "quiet" with
+  | None | Some ("true" | "false") ->
+      let quiet = Http_server.query_param request "quiet" = Some "true" in
+      (match Background_jobs.cancel_any ~quiet id with
+       | Background_jobs.Cancelled_now -> ()
+       | _ ->
+           if not (Codemode_exec.cancel_job ~quiet id) then
+             ignore (!extra_job_cancel id ~quiet));
+      no_content
+  | Some _ ->
+      json ~status:400
+        (Json.Object
+           [
+             ("_tag", Json.String "InvalidRequestError");
+             ( "message",
+               Json.String "Expected \"true\" | \"false\"\n  at [\"quiet\"]"
+             );
+             ("kind", Json.String "Query");
+           ])
 
 (* --- skill.file (handlers/skill.ts) --- *)
 
@@ -13119,6 +13153,7 @@ let pv_validate operation (request : Http_server.request) params =
       | Some _ ->
           Some
             (pv_kind_error "Query" "Expected Vcs.Mode\n  at [\"mode\"]"))
+  | "experimental.job.cancel" -> q_bool "quiet"
   | "experimental.job.list" ->
       pv_first
         [
@@ -13462,7 +13497,7 @@ let handler state (request : Http_server.request)
   | "vcs.diff" -> Some (vcs_diff state request)
   | "websearch.query" -> Some (websearch_query state request)
   | "rpc.call" -> Some (rpc_call state request params)
-  | "experimental.job.cancel" -> Some (job_cancel state params)
+  | "experimental.job.cancel" -> Some (job_cancel state request params)
   | "experimental.job.list" ->
       let session_filter = Http_server.query_param request "sessionID" in
       let kind_filter = Http_server.query_param request "kind" in

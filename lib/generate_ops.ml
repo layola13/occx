@@ -2335,9 +2335,132 @@ let generate_embedding env payload =
 
 (* ---------- generate.transcription ---------- *)
 
+(* Audio chat models (76c51c8a) input validation, in order:
+   empty audio data, non-audio mime, empty image data. *)
+let transcription_input_error payload =
+  let audio = Json.find "audio" payload in
+  let audio_data =
+    Option.bind audio (fun a -> string_field a "data")
+    |> Option.value ~default:""
+  in
+  let audio_mime =
+    Option.bind audio (fun a -> string_field a "mime")
+    |> Option.value ~default:""
+  in
+  let mime = String.lowercase_ascii (String.trim audio_mime) in
+  let images =
+    match Json.find "images" payload with
+    | Some (Json.Array items) -> items
+    | _ -> []
+  in
+  if audio_data = "" then
+    Some
+      (SM.Invalid_request
+         { message = "Audio data must not be empty"; field = Some "audio" })
+  else if
+    not
+      (String.length mime >= 6 && String.sub mime 0 6 = "audio/")
+  then
+    Some
+      (SM.Invalid_request
+         {
+           message = "Audio mime must be an audio media type";
+           field = Some "audio.mime";
+         })
+  else if
+    List.exists
+      (fun image ->
+        Option.value (string_field image "data") ~default:"" = "")
+      images
+  then
+    Some
+      (SM.Invalid_request
+         { message = "Image data must not be empty"; field = Some "images" })
+  else None
+
+let transcription_images payload =
+  match Json.find "images" payload with
+  | Some (Json.Array items) -> items
+  | _ -> []
+
+(* A dedicated transcription API (76c51c8a): no package (the
+   provider's own protocol), an @opencode/ai/protocols/ package,
+   or a package ending in /transcriptions. Anything else is a
+   language (chat) model reached through its chat API. *)
+let dedicated_transcription_package package =
+  match package with
+  | None | Some "" -> true
+  | Some package ->
+      (String.length package >= 24
+      && String.sub package 0 24 = "@opencode/ai/protocols/")
+      || (String.length package >= 15
+         && String.sub package (String.length package - 15) 15
+            = "/transcriptions")
+
+(* Transcription resolution also accepts chat models (audio chat
+   models transcribe through the language-model path); other
+   types keep the transcription missing/unsupported wording. *)
+let resolve_transcription env (ref : SM.model_ref) =
+  let model_type =
+    match snapshot_of env ref.provider with
+    | None -> None
+    | Some snapshot ->
+        List.find_opt
+          (fun (model : MC.model_info) -> model.id = ref.id)
+          snapshot.models
+        |> Option.map (fun (model : MC.model_info) -> model.type_)
+  in
+  match model_type with
+  | Some ("chat" | "") -> resolve env ref "chat"
+  | _ -> resolve env ref "transcription"
+
 let generate_transcription_attempt env payload attempt =
   let ref = Option.get (SM.model_ref payload) in
-  let* resolved = resolve env ref "transcription" in
+  match transcription_input_error payload with
+  | Some error -> Error error
+  | None -> (
+  let* resolved = resolve_transcription env ref in
+  let chat_model =
+    resolved.model.type_ = "chat" || resolved.model.type_ = ""
+  in
+  (* A chat model is a language model whatever its package; the
+     dedicated package test applies to transcription models. *)
+  let dedicated =
+    (not chat_model)
+    && dedicated_transcription_package resolved.model.package
+  in
+  let has_audio_input =
+    List.mem "audio" resolved.model.capabilities.input
+  in
+  if dedicated && transcription_images payload <> [] then
+    Error
+      (SM.Invalid_request
+         {
+           message =
+             Printf.sprintf "%s/%s does not support image context"
+               ref.provider ref.id;
+           field = Some "images";
+         })
+  else if (chat_model || not dedicated) && not has_audio_input then
+    Error
+      (SM.Unsupported_model
+         {
+           provider = ref.provider;
+           model = ref.id;
+           capability = "transcription";
+           message =
+             Printf.sprintf
+               "%s/%s is a chat model without audio input, not a \
+                transcription model"
+               ref.provider ref.id;
+         })
+  else if chat_model || not dedicated then
+    (* Language-model transcription path (system prompt,
+       context block, audio markers) is not wired through
+       env.text_generate, which carries text only; report the
+       route as unsupported rather than dropping the audio. *)
+    Error (unsupported_route resolved PM.Transcription)
+  else
   let* secret = require_secret resolved in
   match route_for resolved PM.Transcription with
   | None -> Error (unsupported_route resolved PM.Transcription)
@@ -2373,6 +2496,7 @@ let generate_transcription_attempt env payload attempt =
         PM.transcription_request ~model:resolved.model.model_id
           ?language:(string_field payload "language")
           ?prompt:(string_field payload "prompt")
+          ?timestamps:(string_field payload "timestamps")
           ?native:(Json.find "native" payload) ()
       in
       let path =
@@ -2428,6 +2552,33 @@ let generate_transcription_attempt env payload attempt =
             match PM.decode_transcription route json with
         | Error error -> Error (media_error ~status ref.provider error)
         | Ok result ->
+            (* Timings only when the request asked for them
+               (46051850), in text/language/duration/segments/
+               words/usage/native order. *)
+            let timing_fields name timings =
+              match (string_field payload "timestamps", timings) with
+              | Some _, Some timings ->
+                  [
+                    ( name,
+                      Json.Array
+                        (List.map
+                           (fun (timing : PM.transcription_timing) ->
+                             Json.Object
+                               [
+                                 ("text", Json.String timing.text);
+                                 ( "startSeconds",
+                                   Json.Number
+                                     (Printf.sprintf "%g"
+                                        timing.start_seconds) );
+                                 ( "endSeconds",
+                                   Json.Number
+                                     (Printf.sprintf "%g"
+                                        timing.end_seconds) );
+                               ])
+                           timings) );
+                  ]
+              | _ -> []
+            in
             Ok
               (Json.Object
                  ([ ("text", Json.String result.text) ]
@@ -2438,6 +2589,8 @@ let generate_transcription_attempt env payload attempt =
                     | Some duration ->
                         [ ("duration", Json.Number (Printf.sprintf "%g" duration)) ]
                     | None -> [])
+                 @ timing_fields "segments" result.segments
+                 @ timing_fields "words" result.words
                  @ usage_fields json
                  @
                  match Json.find "native" json with
@@ -2550,7 +2703,7 @@ let generate_transcription_attempt env payload attempt =
            in
            poll 600
        | _ ->
-           Error (unsupported_route resolved PM.Transcription)))
+           Error (unsupported_route resolved PM.Transcription))))
 
 (* retryBeforeSecondRequest: AssemblyAI's submit is the second
    request after the upload; past it, never resubmit. *)
@@ -5244,4 +5397,9 @@ let voice_ops env : SM.voice_ops =
   }
 
 let configure env =
-  SM.configure ~generate_ops:(generate_ops env) ~voice_ops:(voice_ops env) ()
+  SM.configure ~generate_ops:(generate_ops env) ~voice_ops:(voice_ops env) ();
+  (* Video job resume (0b2bfa57): start polling persisted running
+     jobs at configure time so a restart resumes them without
+     waiting for a new create. Idempotent (the service polls
+     once); no database attached skips silently. *)
+  video_start_polling env
