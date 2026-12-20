@@ -15,7 +15,7 @@
      The subscribe enum is 102 types (original /openapi.json);
      the publish manifest keeps all of them.
    - Wire framing: Node's canonical Date/Connection/
-     Keep-Alive: timeout=5/Transfer-Encoding after the
+     Keep-Alive: timeout=60/Transfer-Encoding after the
      framework headers, content-length before allow-origin/
      vary/content-encoding, allow-origin before vary (SSE
      head and errors), empty-body 404/405 chunked instead of
@@ -93,7 +93,7 @@ let () =
   check "sse Date before Connection"
     (before head "Date: " "Connection: keep-alive");
   check "sse keep-alive timeout"
-    (contains head "Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n");
+    (contains head "Connection: keep-alive\r\nKeep-Alive: timeout=60\r\n");
   check "sse chunked last"
     (contains head "Transfer-Encoding: chunked\r\n\r\n");
   let head10 =
@@ -130,7 +130,7 @@ let () =
   check "acao before vary" (before rendered "access-control-allow-origin:" "vary:");
   check "vary before Date" (before rendered "vary:" "Date: ");
   check "render keep-alive timeout"
-    (contains rendered "Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n");
+    (contains rendered "Connection: keep-alive\r\nKeep-Alive: timeout=60\r\n");
   (* empty-body chunked, 204 neither, bare parse error *)
   let empty404 =
     Http_server.render_response ~keep_alive:true
@@ -191,6 +191,6 @@ let () =
   (* 417 canonical framing *)
   let r417 = Http_server.expectation_failed_response true false in
   check "417 Date first" (before r417 "Date: " "Connection: keep-alive");
-  check "417 keep-alive timeout" (contains r417 "Keep-Alive: timeout=5");
+  check "417 keep-alive timeout" (contains r417 "Keep-Alive: timeout=60");
   check "417 chunked" (contains r417 "Transfer-Encoding: chunked");
   print_endline "test_par201 ok"

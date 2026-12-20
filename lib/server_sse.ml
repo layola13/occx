@@ -333,6 +333,11 @@ let connected_frame sub =
 let chunked_of_request request =
   Http_server.header request "x-http-version" <> Some "HTTP/1.0"
 
+(* compressEventStream (2.6.6 process.ts): explicit gzip only,
+   content-encoding gzip, Vary gains Accept-Encoding either way;
+   cache-control no-transform is preserved. *)
+let event_gzip request = Http_server.accepts_explicit_gzip request
+
 let response_head_for request =
   let chunked = chunked_of_request request in
   let keep_alive = Http_server.keep_alive_of_request request in
@@ -343,17 +348,19 @@ let response_head_for request =
          (fun (name, value) -> name ^ ": " ^ value ^ "\r\n")
          (Http_server.sse_headers
          @ Http_server.cors_headers request
-         @ [ ("vary", "Origin") ]))
+         @ [ ("vary", "Origin, Accept-Encoding") ]
+         @ (if event_gzip request then [ ("content-encoding", "gzip") ]
+            else [])))
   (* Node's own headers are canonical-case, after the framework
      headers (dual-serve v2.5.1, par201): Date, Connection,
-     Keep-Alive: timeout=5 when kept alive, Transfer-Encoding.
+     Keep-Alive: timeout=60 when kept alive, Transfer-Encoding.
      An unread Expect body instead puts a lowercase
      connection: close before Date (par179/par201). *)
   ^ (if unread then "connection: close\r\n" else "")
   ^ "Date: " ^ Http_server.http_date_now () ^ "\r\n"
   ^ (if unread then ""
      else if chunked && keep_alive then
-       "Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n"
+       "Connection: keep-alive\r\nKeep-Alive: timeout=60\r\n"
      else "Connection: close\r\n")
   ^ (if chunked then "Transfer-Encoding: chunked\r\n\r\n" else "\r\n")
 
@@ -376,6 +383,7 @@ let response_head =
 type connection = {
   fd : Unix.file_descr;
   chunked : bool;
+  gzip : Http_server.gzip_stream option;
   sub : subscription;
   mutable out : string;
   mutable out_offset : int;
@@ -408,11 +416,17 @@ let out_drained conn = conn.out_offset >= String.length conn.out
 
 (* Move queued frames into the socket buffer. A failed subscription
    ends the stream once what was already queued has been written. *)
+let encode_frame conn text =
+  match conn.gzip with
+  | Some stream ->
+      frame_for conn.chunked (Http_server.gzip_stream_frame stream text)
+  | None -> frame_for conn.chunked text
+
 let pump conn =
   let rec go () =
     match poll conn.sub with
     | Some (Ok text) ->
-        queue_out conn (frame_for conn.chunked text);
+        queue_out conn (encode_frame conn text);
         go ()
     | Some (Error _) -> conn.done_ <- true
     | None -> ()
@@ -448,6 +462,10 @@ let serve_connection ?(heartbeat = heartbeat_interval) ?should_stop bus fd
         {
           fd;
           chunked = chunked_of_request request;
+          gzip =
+            (if event_gzip request then
+               Some (Http_server.gzip_stream_create ())
+             else None);
           sub;
           out = "";
           out_offset = 0;
@@ -456,8 +474,8 @@ let serve_connection ?(heartbeat = heartbeat_interval) ?should_stop bus fd
         }
       in
       queue_out conn (response_head_for request);
-      queue_out conn (frame_for conn.chunked (connected_frame sub));
-      queue_out conn (frame_for conn.chunked heartbeat_frame);
+      queue_out conn (encode_frame conn (connected_frame sub));
+      queue_out conn (encode_frame conn heartbeat_frame);
       let stopped () =
         match should_stop with Some f -> f () | None -> false
       in
@@ -469,7 +487,7 @@ let serve_connection ?(heartbeat = heartbeat_interval) ?should_stop bus fd
         else begin
           let now = Unix.gettimeofday () in
           if now >= conn.next_heartbeat then begin
-            queue_out conn (frame_for conn.chunked heartbeat_frame);
+            queue_out conn (encode_frame conn heartbeat_frame);
             conn.next_heartbeat <- now +. heartbeat;
             flush conn
           end;
@@ -571,6 +589,10 @@ let serve_fd ?password ?(heartbeat = heartbeat_interval) ?should_stop ~bus
                     {
                       fd = client;
                       chunked = chunked_of_request request;
+                      gzip =
+                        (if event_gzip request then
+                           Some (Http_server.gzip_stream_create ())
+                         else None);
                       sub;
                       out = "";
                       out_offset = 0;
@@ -579,8 +601,8 @@ let serve_fd ?password ?(heartbeat = heartbeat_interval) ?should_stop ~bus
                     }
                   in
                   queue_out conn (response_head_for request);
-                  queue_out conn (frame_for conn.chunked (connected_frame sub));
-                  queue_out conn (frame_for conn.chunked heartbeat_frame);
+                  queue_out conn (encode_frame conn (connected_frame sub));
+                  queue_out conn (encode_frame conn heartbeat_frame);
                   connections := conn :: !connections
             else begin
               ignore
@@ -599,7 +621,7 @@ let serve_fd ?password ?(heartbeat = heartbeat_interval) ?should_stop ~bus
     List.iter
       (fun conn ->
         if now >= conn.next_heartbeat && not conn.done_ then begin
-          queue_out conn (frame_for conn.chunked heartbeat_frame);
+          queue_out conn (encode_frame conn heartbeat_frame);
           conn.next_heartbeat <- now +. heartbeat
         end;
         pump conn;

@@ -140,3 +140,42 @@ shared resize ordering.
   session.compaction.toggle (lowest shown, gated) flip in
   place; running/failed never fold. Find-match force-open and
   fold scroll anchoring still open.
+
+## Batch 5 (par208): core/server HTTP + shell env
+
+Scanned 2.5.1->2.6.6 core (414) + server (48) + protocol/schema/
+client commits; absorbed the wire-visible server batch:
+
+- Catalog ETag middleware (server/middleware/etag.ts): weak
+  `W/"<sha256-base64url>"` + RFC 9110 strict If-None-Match 304
+  for buffered JSON GET/HEAD on /api/config[/shell], /api/model,
+  /api/provider, /api/agent, /api/skill, /api/project,
+  /api/location (<=2 MiB, skips existing etag/content-encoding/
+  no-store/non-JSON); cache-control no-cache default, Vary merge
+  (Accept-Encoding, Authorization, X-OpenCode-Directory + cors
+  Origin), CORS exposedHeaders etag/vary. Runs before compression
+  so 304 skips gzip.
+- SSE gzip (process.ts compressEventStream): /api/event only on
+  explicit gzip acceptance (never */br alone, malformed member
+  rejects, last gzip wins), content-encoding gzip, Vary gains
+  Accept-Encoding either way, no-transform preserved. Frames
+  ride stored deflate blocks + empty sync-flush block (no zlib
+  binding; identity size, incrementally decodable) instead of
+  level-6 compression.
+- Keep-alive: timeout=60 advertised (was 5), headersTimeout 65s.
+- Shell non-interactive env (core shell.ts NON_INTERACTIVE_ENV):
+  TERM=dumb, NO_COLOR=1, COLORTERM=, PAGER/GIT_PAGER/GH_PAGER=cat,
+  GIT_TERMINAL_PROMPT=0, GIT_EDITOR/GIT_SEQUENCE_EDITOR=false,
+  DEBIAN_FRONTEND=noninteractive, CARGO_TERM_PROGRESS_WHEN=never,
+  PIP_NO_INPUT=1, PIP_PROGRESS_BAR=off, OPENCODE_TERMINAL=1 for
+  pipe-backed commands; PTY keeps xterm-256color.
+
+Still open in core/server: tool-output head+tail truncation,
+empty-stop continue, read media path/mime on wire, bare tool
+names in Claude Agent, MCP OAuth header/issuer fixes, Claude
+usage window on quota errors, gateway model discovery refresh
+cadence, transcription word/segment times + audio chat models,
+video job resume after restart, persistent-shell configured
+shell/quiet-cancel, don't-boot-idle-locations permission list,
+durable doorbell wake refactor (internal), Tear models
+(test-only). Next: ai+codemode+plugin, then cli, then Web UI.

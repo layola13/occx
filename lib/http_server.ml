@@ -1437,7 +1437,11 @@ let cors_headers request =
   (* An empty Origin header echoes back empty (dual-serve
      v2.5.1, par168); a missing one gets no header. *)
   | Some origin when origin = "" || cors_origin_allowed origin ->
-      [ ("access-control-allow-origin", origin) ]
+      (* exposedHeaders etag/vary (2.6.6, server fetch/process) *)
+      [
+        ("access-control-allow-origin", origin);
+        ("access-control-expose-headers", "etag, vary");
+      ]
   | _ -> []
 
 let preflight_response request =
@@ -2034,6 +2038,375 @@ let deflate_body body =
               Char.chr ((adler lsr (24 - (8 * i))) land 0xff)))
   | _ -> None
 
+
+(* --- 2.6.6 server HTTP batch (par208) --- *)
+
+(* middleware/etag.ts: weak ETag + If-None-Match 304 for buffered
+   JSON catalog GET/HEAD (<= 2 MiB), before compression so the
+   validator hashes uncompressed bytes and 304 skips gzip. *)
+let etag_cacheable_paths =
+  [
+    "/api/config";
+    "/api/config/shell";
+    "/api/model";
+    "/api/provider";
+    "/api/agent";
+    "/api/skill";
+    "/api/project";
+    "/api/location";
+  ]
+
+let etag_vary_headers = [ "Accept-Encoding"; "Authorization"; "X-OpenCode-Directory" ]
+
+let base64url_nopad raw =
+  let alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+  in
+  let buf = Buffer.create 44 in
+  let n = String.length raw in
+  let rec go i =
+    if i + 3 <= n then begin
+      let a = Char.code raw.[i]
+      and b = Char.code raw.[i + 1]
+      and c = Char.code raw.[i + 2] in
+      Buffer.add_char buf alphabet.[a lsr 2];
+      Buffer.add_char buf alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
+      Buffer.add_char buf alphabet.[((b land 15) lsl 2) lor (c lsr 6)];
+      Buffer.add_char buf alphabet.[c land 63];
+      go (i + 3)
+    end
+    else if i + 2 = n then begin
+      let a = Char.code raw.[i] and b = Char.code raw.[i + 1] in
+      Buffer.add_char buf alphabet.[a lsr 2];
+      Buffer.add_char buf alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
+      Buffer.add_char buf alphabet.[(b land 15) lsl 2]
+    end
+    else if i + 1 = n then begin
+      let a = Char.code raw.[i] in
+      Buffer.add_char buf alphabet.[a lsr 2];
+      Buffer.add_char buf alphabet.[(a land 3) lsl 4]
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+(* Strict RFC 9110 weak comparison (etag.ts matchesIfNoneMatch):
+   malformed lists never match, even with a matching member. *)
+let etag_matches_if_none_match header etag =
+  match header with
+  | None -> false
+  | Some header ->
+      let trimmed = trim header in
+      if trimmed = "*" then true
+      else
+        let strip_weak tag =
+          if
+            String.length tag >= 2
+            && (String.sub tag 0 2 = "W/" || String.sub tag 0 2 = "w/")
+          then String.sub tag 2 (String.length tag - 2)
+          else tag
+        in
+        let target = strip_weak etag in
+        let n = String.length trimmed in
+        let rec loop i matched =
+          let rec skip_ws_comma i =
+            if i < n && (trimmed.[i] = ' ' || trimmed.[i] = '\t' || trimmed.[i] = ',')
+            then skip_ws_comma (i + 1)
+            else i
+          in
+          let i = skip_ws_comma i in
+          if i >= n then matched
+          else
+            let i =
+              if
+                i + 1 < n
+                && (trimmed.[i] = 'W' || trimmed.[i] = 'w')
+                && trimmed.[i + 1] = '/'
+              then i + 2
+              else i
+            in
+            if i >= n || trimmed.[i] <> '"' then false
+            else
+              match String.index_from_opt trimmed (i + 1) '"' with
+              | None -> false
+              | Some close ->
+                  let matched =
+                    matched || String.sub trimmed i (close - i + 1) = target
+                  in
+                  let rec skip_ws i =
+                    if i < n && (trimmed.[i] = ' ' || trimmed.[i] = '\t')
+                    then skip_ws (i + 1)
+                    else i
+                  in
+                  let i = skip_ws (close + 1) in
+                  if i < n && trimmed.[i] <> ',' then false
+                  else loop i matched
+        in
+        loop 0 false
+
+let etag_merge_vary existing =
+  match existing with
+  | None -> String.concat ", " etag_vary_headers
+  | Some value when trim value = "" -> String.concat ", " etag_vary_headers
+  | Some value ->
+      let tokens =
+        String.split_on_char ',' value
+        |> List.map trim
+        |> List.filter (fun t -> t <> "")
+      in
+      if List.mem "*" tokens then "*"
+      else
+        let seen = List.map String.lowercase_ascii tokens in
+        let extra =
+          List.filter
+            (fun h -> not (List.mem (String.lowercase_ascii h) seen))
+            etag_vary_headers
+        in
+        String.concat ", " (tokens @ extra)
+
+let etag_no_store cache_control =
+  (* /(?:^|[\s,])no-store(?:$|[\s,=;])/i *)
+  let lower = String.lowercase_ascii cache_control in
+  let n = String.length lower in
+  let rec find i =
+    if i + 8 > n then false
+    else if String.sub lower i 8 = "no-store" then
+      let before_ok =
+        i = 0
+        || (match lower.[i - 1] with ' ' | '\t' | '\n' | '\r' | ',' -> true | _ -> false)
+      in
+      let after_ok =
+        i + 8 = n
+        || (match lower.[i + 8] with
+            | ' ' | '\t' | '\n' | '\r' | ',' | '=' | ';' -> true
+            | _ -> false)
+      in
+      (before_ok && after_ok) || find (i + 1)
+    else find (i + 1)
+  in
+  find 0
+
+let etag_is_json content_type =
+  match content_type with
+  | None -> false
+  | Some value ->
+      let media =
+        match String.index_opt value ';' with
+        | Some i -> String.sub value 0 i
+        | None -> value
+      in
+      let media = String.lowercase_ascii (trim media) in
+      media = "application/json"
+      || (String.length media > 5
+          && String.sub media (String.length media - 5) 5 = "+json")
+
+(* Returns (response, applied). HEAD arrives here already routed
+   as GET with x-original-method, like the original middleware
+   seeing HEAD. *)
+let etag_middleware request response =
+  let max_bytes = 2 * 1024 * 1024 in
+  if
+    request.method_ <> "GET"
+    || not (List.mem request.path etag_cacheable_paths)
+    || response.status <> 200
+    || List.mem_assoc "etag" response.headers
+    || List.mem_assoc "content-encoding" response.headers
+    || String.length response.body > max_bytes
+    || not (etag_is_json (List.assoc_opt "content-type" response.headers))
+  then (response, false)
+  else
+    let cache_control = List.assoc_opt "cache-control" response.headers in
+    if
+      match cache_control with
+      | Some value -> etag_no_store value
+      | None -> false
+    then (response, false)
+    else
+      let etag =
+        "W/\""
+        ^ base64url_nopad (Provider_bedrock.sha256_raw response.body)
+        ^ "\""
+      in
+      let headers =
+        [
+          ("etag", etag);
+          ( "cache-control",
+            Option.value cache_control ~default:"no-cache" );
+          ("vary", etag_merge_vary (List.assoc_opt "vary" response.headers));
+        ]
+      in
+      if etag_matches_if_none_match (header request "if-none-match") etag
+      then ({ status = 304; headers; body = "" }, true)
+      else
+        ( {
+            response with
+            headers =
+              List.filter
+                (fun (name, _) ->
+                  not
+                    (List.mem name [ "etag"; "cache-control"; "vary" ]))
+                response.headers
+              @ headers;
+          },
+          true )
+
+(* process.ts acceptsExplicitGzip: only an explicit gzip member
+   with q > 0 counts (never * or br alone); any malformed member
+   rejects the whole header; the last gzip member wins. *)
+let accepts_explicit_gzip request =
+  match header request "accept-encoding" with
+  | None -> false
+  | Some value ->
+      let token_char c =
+        (c >= 'a' && c <= 'z')
+        || (c >= '0' && c <= '9')
+        || String.contains "!#$%&'*+.^_`|~-" c
+      in
+      let valid_q q =
+        (* 0(\.[0-9]{0,3})? | 1(\.0{0,3})? *)
+        let digits s =
+          String.length s <= 3
+          && String.for_all (fun c -> c >= '0' && c <= '9') s
+        in
+        match String.split_on_char '.' q with
+        | [ "0" ] -> Some 0.0
+        | [ "1" ] -> Some 1.0
+        | [ "0"; frac ] when digits frac ->
+            Some (float_of_string ("0." ^ if frac = "" then "0" else frac))
+        | [ "1"; frac ]
+          when digits frac && String.for_all (fun c -> c = '0') frac ->
+            Some 1.0
+        | _ -> None
+      in
+      let quality = ref None in
+      let malformed = ref false in
+      List.iter
+        (fun part ->
+          let member =
+            part |> trim |> String.lowercase_ascii
+            |> String.split_on_char ';'
+            |> List.map trim |> String.concat ";"
+          in
+          if member <> "" then
+            match String.split_on_char ';' member with
+            | [ token ]
+              when token <> "" && String.for_all token_char token ->
+                if token = "gzip" then quality := Some 1.0
+            | [ token; param ]
+              when token <> "" && String.for_all token_char token
+                   && String.length param > 2
+                   && String.sub param 0 2 = "q=" -> (
+                match
+                  valid_q (String.sub param 2 (String.length param - 2))
+                with
+                | Some q -> if token = "gzip" then quality := Some q
+                | None -> malformed := true)
+            | _ -> malformed := true)
+        (String.split_on_char ',' value);
+      (not !malformed)
+      && (match !quality with Some q -> q > 0.0 | None -> false)
+
+(* Incremental gzip stream for /api/event (process.ts
+   compressEventStream, gzip level 6 + Z_SYNC_FLUSH per frame).
+   No zlib binding here, so frames ride stored deflate blocks
+   with an empty stored sync-flush block after each: a valid
+   gzip stream any decoder emits incrementally, at identity
+   size. *)
+type gzip_stream = {
+  mutable crc : int32;
+  mutable size : int;
+  mutable started : bool;
+  mutable finished : bool;
+}
+
+let gzip_stream_create () =
+  { crc = 0l; size = 0; started = false; finished = false }
+
+let crc32_table =
+  Array.init 256 (fun i ->
+      let c = ref (Int32.of_int i) in
+      for _ = 1 to 8 do
+        c :=
+          if Int32.logand !c 1l <> 0l then
+            Int32.logxor 0xedb88320l (Int32.shift_right_logical !c 1)
+          else Int32.shift_right_logical !c 1
+      done;
+      !c)
+
+let crc32_update crc text =
+  let crc = ref (Int32.lognot crc) in
+  String.iter
+    (fun ch ->
+      let idx =
+        Int32.to_int
+          (Int32.logand (Int32.logxor !crc (Int32.of_int (Char.code ch))) 0xffl)
+      in
+      crc :=
+        Int32.logxor crc32_table.(idx) (Int32.shift_right_logical !crc 8))
+    text;
+  Int32.lognot !crc
+
+let gzip_stored_block buf ~final text =
+  let n = String.length text in
+  Buffer.add_char buf (if final then '\x01' else '\x00');
+  Buffer.add_char buf (Char.chr (n land 0xff));
+  Buffer.add_char buf (Char.chr ((n lsr 8) land 0xff));
+  let nlen = lnot n land 0xffff in
+  Buffer.add_char buf (Char.chr (nlen land 0xff));
+  Buffer.add_char buf (Char.chr ((nlen lsr 8) land 0xff));
+  Buffer.add_string buf text
+
+let gzip_stream_frame stream text =
+  if stream.finished then ""
+  else begin
+    let buf = Buffer.create (String.length text + 32) in
+    if not stream.started then begin
+      stream.started <- true;
+      Buffer.add_string buf "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03"
+    end;
+    stream.crc <- crc32_update stream.crc text;
+    stream.size <- stream.size + String.length text;
+    let rec blocks offset =
+      let remaining = String.length text - offset in
+      if remaining > 65535 then begin
+        gzip_stored_block buf ~final:false (String.sub text offset 65535);
+        blocks (offset + 65535)
+      end
+      else
+        gzip_stored_block buf ~final:false
+          (String.sub text offset remaining)
+    in
+    blocks 0;
+    (* Z_SYNC_FLUSH: empty stored block *)
+    Buffer.add_string buf "\x00\x00\x00\xff\xff";
+    Buffer.contents buf
+  end
+
+let gzip_stream_finish stream =
+  if stream.finished then ""
+  else begin
+    stream.finished <- true;
+    let buf = Buffer.create 32 in
+    if not stream.started then begin
+      stream.started <- true;
+      Buffer.add_string buf "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03"
+    end;
+    gzip_stored_block buf ~final:true "";
+    let le32 value =
+      for i = 0 to 3 do
+        Buffer.add_char buf
+          (Char.chr
+             (Int32.to_int
+                (Int32.logand
+                   (Int32.shift_right_logical value (8 * i))
+                   0xffl)))
+      done
+    in
+    le32 stream.crc;
+    le32 (Int32.of_int (stream.size land 0xffffffff));
+    Buffer.contents buf
+  end
+
 let compress_response request response =
   let cache_control =
     Option.value (List.assoc_opt "cache-control" response.headers)
@@ -2103,6 +2476,47 @@ let handle ?password ~(handler : handler) request =
       else request
     in
     let response = handle_inner ?password ~handler request in
+    (* ETag middleware before compression (2.6.6): validators hash
+       uncompressed bytes, 304 skips gzip; cors then merges Origin
+       into its Vary. *)
+    let response, etag_applied = etag_middleware request response in
+    let response =
+      if etag_applied then
+        {
+          response with
+          headers =
+            List.map
+              (fun (name, value) ->
+                if name = "vary" && value <> "*" then
+                  (name, value ^ ", Origin")
+                else (name, value))
+              response.headers;
+        }
+      else response
+    in
+    (* Buffered /api/event fallback: same compressEventStream
+       rule as the streaming path (explicit gzip only, GET only). *)
+    let response =
+      if
+        request.path = "/api/event" && request.method_ = "GET"
+        && header request "x-original-method" = None
+        && response.status = 200
+        && List.assoc_opt "content-type" response.headers
+           = Some "text/event-stream"
+        && not (List.mem_assoc "content-encoding" response.headers)
+        && accepts_explicit_gzip request
+      then
+        let stream = gzip_stream_create () in
+        {
+          response with
+          headers =
+            response.headers @ [ ("content-encoding", "gzip") ];
+          body =
+            gzip_stream_frame stream response.body
+            ^ gzip_stream_finish stream;
+        }
+      else response
+    in
     (* Compression runs before the HEAD body strip: the original
        answers HEAD with content-encoding and the compressed
        content-length (dual-serve v2.5.1, par149). *)
@@ -2257,7 +2671,7 @@ let keep_alive_of_request request =
 (* Wire framing (dual-serve v2.5.1, par201): handler headers in
    set order, then content-length, access-control-allow-origin,
    vary, content-encoding, and Node's own canonical-case Date /
-   Connection / Keep-Alive: timeout=5 / Transfer-Encoding. An
+   Connection / Keep-Alive: timeout=60 / Transfer-Encoding. An
    empty body with no length is a chunked stream (bare 404/405),
    except 204/304 and x-no-content-length (HEAD) which carry
    neither. A response with no headers at all is Node's bare
@@ -2341,7 +2755,7 @@ let render_response ?(keep_alive = false) response =
     if not close_first then begin
       Buffer.add_string buf
         (if keep_alive then
-           "Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n"
+           "Connection: keep-alive\r\nKeep-Alive: timeout=60\r\n"
          else "Connection: close\r\n")
     end;
     if chunked then begin
@@ -2358,10 +2772,10 @@ let render_response ?(keep_alive = false) response =
     Buffer.contents buf
 
 (* Node defaults: maxHeaderSize 16KiB (431 beyond), headersTimeout
-   60s, requestTimeout 300s. Leftover pipelined bytes stash per fd
+   65s (2.6.6; keepAliveTimeout 60s), requestTimeout 300s. Leftover pipelined bytes stash per fd
    for the next keep-alive request. *)
 let max_header_bytes = 16 * 1024
-let headers_timeout_seconds = 60.0
+let headers_timeout_seconds = 65.0
 let request_timeout_seconds = 300.0
 
 exception Header_too_large
@@ -2375,7 +2789,7 @@ let expectation_failed_response keep_alive head =
   "HTTP/1.1 417 Expectation Failed\r\n" ^ "Date: " ^ http_date_now ()
   ^ "\r\n"
   ^ (if keep_alive then
-       "Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n"
+       "Connection: keep-alive\r\nKeep-Alive: timeout=60\r\n"
      else "Connection: close\r\n")
   ^ (if head then "\r\n"
      else "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n")

@@ -51,7 +51,10 @@ let () =
   in
   check "empty origin echo"
     (Http_server.cors_headers empty_origin
-    = [ ("access-control-allow-origin", "") ]);
+    = [
+        ("access-control-allow-origin", "");
+        ("access-control-expose-headers", "etag, vary");
+      ]);
   let no_origin = request_of "GET" "/api/event" "" in
   check "no origin no header" (Http_server.cors_headers no_origin = []);
   let evil_origin =

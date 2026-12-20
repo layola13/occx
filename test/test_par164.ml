@@ -135,8 +135,11 @@ let () =
   let response = call "HEAD" "/config" in
   check "head shell vary origin" (vary response = Some "Origin");
   let response = call "HEAD" "/api/config" in
+  (* 2.6.6 etag middleware: catalog HEAD vary gains
+     Authorization/X-OpenCode-Directory, cors merges Origin *)
   check "head api vary accept-encoding"
-    (vary response = Some "Origin, Accept-Encoding");
+    (vary response
+    = Some "Accept-Encoding, Authorization, X-OpenCode-Directory, Origin");
   let response = call "GET" "/api/nope" in
   check "bare 404 vary origin"
     (response.status = 404 && vary response = Some "Origin")

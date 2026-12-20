@@ -313,8 +313,30 @@ let installed_rg () =
       | Some path when path <> "" && Sys.file_exists path -> Some path
       | _ -> Deps.downloaded_rg bin)
 
+(* shell.ts NON_INTERACTIVE_ENV (2.6.6): pipe-backed commands get
+   dumb/no-color/pager-cat defaults so prompts and progress bars
+   do not hang or pollute captured output; interactive PTYs keep
+   xterm-256color in pty.ml. *)
+let non_interactive_env =
+  [
+    ("TERM", "dumb");
+    ("NO_COLOR", "1");
+    ("COLORTERM", "");
+    ("PAGER", "cat");
+    ("GIT_PAGER", "cat");
+    ("GH_PAGER", "cat");
+    ("GIT_TERMINAL_PROMPT", "0");
+    ("GIT_EDITOR", "false");
+    ("GIT_SEQUENCE_EDITOR", "false");
+    ("DEBIAN_FRONTEND", "noninteractive");
+    ("CARGO_TERM_PROGRESS_WHEN", "never");
+    ("PIP_NO_INPUT", "1");
+    ("PIP_PROGRESS_BAR", "off");
+    ("OPENCODE_TERMINAL", "1");
+  ]
+
 (* One environment for direct and Code Mode commands alike:
-   TERM/OPENCODE_TERMINAL from Shell.create, AGENT/OPENCODE/
+   NON_INTERACTIVE_ENV from Shell.create, AGENT/OPENCODE/
    AI_AGENT/OPENCODE_SESSION_ID and the rg PATH append from the
    shell tool's before hook. [extra_env] (env-secret injection)
    applies last, as plugin hooks run before the tool's own. *)
@@ -335,8 +357,9 @@ let shell_environment ?session_id ?(extra_env = []) () =
   let env =
     base
     |> List.fold_left (fun env (k, v) -> set k v env) []
-    |> set "TERM" "xterm-256color"
-    |> set "OPENCODE_TERMINAL" "1"
+    |> (fun env ->
+         List.fold_left (fun env (k, v) -> set k v env) env
+           non_interactive_env)
     |> set "AGENT" "1" |> set "OPENCODE" "1"
     |> (fun env ->
          if List.mem_assoc "AI_AGENT" env then env

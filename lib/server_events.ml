@@ -2032,6 +2032,7 @@ let handler ctx producer (request : Http_server.request)
 type connection = {
   fd : Unix.file_descr;
   chunked : bool;
+  gzip : Http_server.gzip_stream option;
   sub : Server_sse.subscription;
   mutable out : string;
   mutable out_offset : int;
@@ -2064,7 +2065,11 @@ let pump conn =
   let rec go () =
     match Server_sse.poll conn.sub with
     | Some (Ok text) ->
-        queue_out conn (Server_sse.frame_for conn.chunked text);
+        queue_out conn
+          (Server_sse.frame_for conn.chunked
+             (match conn.gzip with
+              | Some stream -> Http_server.gzip_stream_frame stream text
+              | None -> text));
         go ()
     | Some (Error _) -> conn.done_ <- true
     | None -> ()
@@ -2315,7 +2320,7 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                                       request
                                   then
                                     "Connection: keep-alive\r\n\
-                                     Keep-Alive: timeout=5\r\n"
+                                     Keep-Alive: timeout=60\r\n"
                                   else "Connection: close\r\n")
                                  ^ "Transfer-Encoding: chunked\r\n\r\n"
                                else "Connection: close\r\n\r\n"));
@@ -2355,6 +2360,10 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                          {
                            fd = client;
                            chunked = Server_sse.chunked_of_request request;
+                           gzip =
+                             (if Server_sse.event_gzip request then
+                                Some (Http_server.gzip_stream_create ())
+                              else None);
                            sub;
                            out = "";
                            out_offset = 0;
@@ -2367,10 +2376,18 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                          (Server_sse.response_head_for request);
                        queue_out conn
                          (Server_sse.frame_for conn.chunked
-                            (Server_sse.connected_frame sub));
+                            (match conn.gzip with
+                             | Some stream ->
+                                 Http_server.gzip_stream_frame stream
+                                   (Server_sse.connected_frame sub)
+                             | None -> Server_sse.connected_frame sub));
                        queue_out conn
                          (Server_sse.frame_for conn.chunked
-                            Server_sse.heartbeat_frame);
+                            (match conn.gzip with
+                             | Some stream ->
+                                 Http_server.gzip_stream_frame stream
+                                   Server_sse.heartbeat_frame
+                             | None -> Server_sse.heartbeat_frame));
                        with_list (fun () ->
                            connections := conn :: !connections)
                  else begin
@@ -2457,7 +2474,13 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
     List.iter
       (fun conn ->
         if now >= conn.next_heartbeat && not conn.done_ then begin
-          queue_out conn (Server_sse.frame_for conn.chunked Server_sse.heartbeat_frame);
+          queue_out conn
+            (Server_sse.frame_for conn.chunked
+               (match conn.gzip with
+                | Some stream ->
+                    Http_server.gzip_stream_frame stream
+                      Server_sse.heartbeat_frame
+                | None -> Server_sse.heartbeat_frame));
           conn.next_heartbeat <- now +. heartbeat
         end;
         pump conn;

@@ -120,7 +120,11 @@ let () =
     |> Array.to_list
   in
   let has entry = List.mem entry env in
-  assert (has "TERM=xterm-256color");
+  assert (has "TERM=dumb");
+  assert (has "NO_COLOR=1");
+  assert (has "PAGER=cat");
+  assert (has "GIT_TERMINAL_PROMPT=0");
+  assert (has "DEBIAN_FRONTEND=noninteractive");
   assert (has "OPENCODE_TERMINAL=1");
   assert (has "AGENT=1");
   assert (has "OPENCODE=1");
@@ -147,7 +151,7 @@ let () =
           "printf '%s %s %s %s' \"$TERM\" \"$OPENCODE_TERMINAL\" \"$AGENT\" \"$OPENCODE_SESSION_ID\"")
    with
    | Ok output ->
-       assert (output.output = "xterm-256color 1 1 ses_x")
+       assert (output.output = "dumb 1 1 ses_x")
    | Error message -> failwith message);
   (match
      Tool_bash.execute ~authorize:allow ~cwd
