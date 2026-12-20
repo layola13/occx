@@ -196,13 +196,43 @@ let lower_media (media : media) =
              "Cohere Chat requires inline media (bytes or base64); ref \
               sources must be materialized first")
 
+(* media.ts parseDataUrl: data:<mime>[;params];base64,<payload>
+   (case-insensitive); returns the payload. *)
+let parse_data_url uri =
+  let lower = String.lowercase_ascii uri in
+  if not (starts_with "data:" lower) then None
+  else
+    match String.index_opt uri ',' with
+    | None -> None
+    | Some comma ->
+        let meta = String.sub lower 5 (comma - 5) in
+        let segments = String.split_on_char ';' meta in
+        (match segments with
+         | first :: rest
+           when first <> "" && not (String.contains first ',')
+                && List.exists (fun seg -> seg = "base64") rest
+                && List.hd (List.rev segments) = "base64" ->
+             Some
+               (String.sub uri (comma + 1)
+                  (String.length uri - comma - 1))
+         | _ -> None)
+
 (* Media.fromToolFile: a data URL keeps its payload under the
    declared mime, a URI with a scheme is a remote URL, anything else
    is raw base64. *)
 let media_of_tool_file ~mime ~uri =
-  if starts_with "data:" uri then
-    { media_type = mime; url = None; data_url = Some uri }
-  else if Provider_openai.contains_ci uri "://" then
+  (* media.ts DATA_URL: only a base64 data URL parses, and the
+     declared mime wins over the data URL's own type; anything
+     else with no scheme is raw base64 under the declared mime. *)
+  match parse_data_url uri with
+  | Some payload ->
+      {
+        media_type = mime;
+        url = None;
+        data_url = Some ("data:" ^ mime ^ ";base64," ^ payload);
+      }
+  | None ->
+  if Provider_openai.contains_ci uri "://" then
     { media_type = mime; url = Some uri; data_url = None }
   else
     {

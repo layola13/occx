@@ -127,6 +127,17 @@ type request = {
      as a standalone role:"system" message, deferred across
      pending tool calls, instead of the wrapped user turn. *)
   system_updates : bool;
+  (* openai-chat.ts lowering: metadataKey (api.metadataKey ??
+     provider), compatibility.reasoningField / requireReasoning,
+     and the OpenRouter assistant transform (providers/
+     openrouter.ts). [reasoning_replay = false] keeps the plain
+     reasoning_content scalar for routes that inject their own
+     replay (Cloudflare chat hack in runner_routing). *)
+  metadata_key : string;
+  reasoning_field : string option;
+  require_reasoning : bool option;
+  openrouter : bool;
+  reasoning_replay : bool;
 }
 
 let default_request ~provider ~model messages =
@@ -163,6 +174,11 @@ let default_request ~provider ~model messages =
     include_reasoning = None;
     user = None;
     system_updates = false;
+    metadata_key = provider;
+    reasoning_field = None;
+    require_reasoning = None;
+    openrouter = false;
+    reasoning_replay = true;
   }
 
 (* --- JSON helpers over Message.json --- *)
@@ -390,6 +406,374 @@ let lower_user_content marker parts =
                lower_media_part asset filename)
          parts)
 
+(* --- reasoning_details (openai-chat.ts) ---
+   Two dialects: OpenRouter reasoning.* entries replay unmodified
+   (index included, every field kept); Kimi bare summary/encrypted
+   entries merge by stream index and replay without it. Anything
+   else is dropped at the boundary (knownReasoningDetails). *)
+let known_reasoning_detail detail =
+  let opt_string name =
+    match field name detail with
+    | None -> true
+    | Some (Message.String _) -> true
+    | Some _ -> false
+  in
+  let opt_null_string name =
+    match field name detail with
+    | None | Some Message.Null | Some (Message.String _) -> true
+    | Some _ -> false
+  in
+  let opt_number name =
+    match field name detail with
+    | None | Some (Message.Int _) | Some (Message.Float _) -> true
+    | Some _ -> false
+  in
+  let openrouter_fields =
+    opt_null_string "id" && opt_string "format" && opt_number "index"
+    && opt_null_string "signature"
+  in
+  match string_field "type" detail with
+  | Some "reasoning.text" ->
+      if openrouter_fields && opt_string "text" then Some detail else None
+  | Some "reasoning.summary" ->
+      if openrouter_fields && opt_string "summary" then Some detail else None
+  | Some "reasoning.encrypted" ->
+      if openrouter_fields && string_field "data" detail <> None then
+        Some detail
+      else None
+  | Some "summary" -> (
+      match string_field "summary" detail with
+      | Some summary when opt_number "index" ->
+          Some
+            (obj
+               ([ ("type", str "summary"); ("summary", str summary) ]
+               @
+               match field "index" detail with
+               | Some index -> [ ("index", index) ]
+               | None -> []))
+      | _ -> None)
+  | Some "encrypted" -> (
+      match string_field "encrypted" detail with
+      | Some encrypted when opt_number "index" ->
+          Some
+            (obj
+               ([ ("type", str "encrypted"); ("encrypted", str encrypted) ]
+               @
+               match field "index" detail with
+               | Some index -> [ ("index", index) ]
+               | None -> []))
+      | _ -> None)
+  | _ -> None
+
+let known_reasoning_details details =
+  List.filter_map known_reasoning_detail details
+
+(* Kimi rejects its stream-only index on requests. *)
+let lower_reasoning_detail detail =
+  match string_field "type" detail with
+  | Some "summary" ->
+      obj
+        [
+          ("type", str "summary");
+          ("summary", str (Option.value (string_field "summary" detail) ~default:""));
+        ]
+  | Some "encrypted" ->
+      obj
+        [
+          ("type", str "encrypted");
+          ( "encrypted",
+            str (Option.value (string_field "encrypted" detail) ~default:"") );
+        ]
+  | _ -> detail
+
+let detail_identity detail name = field name detail
+
+let conflicting_detail_value previous current =
+  match (previous, current) with
+  | Some Message.Null, _ | _, Some Message.Null | None, _ | _, None -> false
+  | Some a, Some b -> a <> b
+
+let conflicting_reasoning_details previous detail =
+  conflicting_detail_value
+    (detail_identity previous "id")
+    (detail_identity detail "id")
+  || conflicting_detail_value
+       (detail_identity previous "index")
+       (detail_identity detail "index")
+  || conflicting_detail_value
+       (detail_identity previous "format")
+       (detail_identity detail "format")
+  ||
+  match
+    ( string_field "signature" previous,
+      string_field "signature" detail )
+  with
+  | Some a, Some b -> a <> "" && b <> "" && a <> b
+  | _ -> false
+
+let merge_detail_value previous current =
+  match (previous, current) with
+  | Some (Message.String ""), (Some _ as value) -> value
+  | (Some _ as value), _ -> value
+  | None, value -> value
+
+let set_detail_field name value detail =
+  match detail with
+  | Message.Object fields ->
+      if List.mem_assoc name fields then
+        obj
+          (List.map
+             (fun (key, old) -> if key = name then (key, value) else (key, old))
+             fields)
+      else obj (fields @ [ (name, value) ])
+  | other -> other
+
+let merge_detail_identity previous detail merged =
+  let merged =
+    match
+      merge_detail_value
+        (detail_identity previous "signature")
+        (detail_identity detail "signature")
+    with
+    | Some signature -> set_detail_field "signature" signature merged
+    | None -> merged
+  in
+  match
+    merge_detail_value
+      (detail_identity previous "format")
+      (detail_identity detail "format")
+  with
+  | Some format -> set_detail_field "format" format merged
+  | None -> merged
+
+(* Consecutive text/summary deltas of the same kind accumulate
+   into one entry; encrypted entries never merge. The merged
+   entry spreads previous then detail (detail fields win), with
+   the first non-empty signature/format kept. *)
+let merge_reasoning_details previous detail =
+  if conflicting_reasoning_details previous detail then None
+  else
+    match (string_field "type" previous, string_field "type" detail) with
+    | Some "reasoning.text", Some "reasoning.text" ->
+        let text =
+          Option.value (string_field "text" previous) ~default:""
+          ^ Option.value (string_field "text" detail) ~default:""
+        in
+        let merged =
+          match (previous, detail) with
+          | Message.Object a, Message.Object b ->
+              obj
+                (List.filter (fun (key, _) -> not (List.mem_assoc key b)) a
+                @ b)
+          | _ -> detail
+        in
+        Some
+          (merge_detail_identity previous detail
+             (set_detail_field "text" (str text) merged))
+    | Some "reasoning.summary", Some "reasoning.summary" ->
+        let summary =
+          Option.value (string_field "summary" previous) ~default:""
+          ^ Option.value (string_field "summary" detail) ~default:""
+        in
+        let merged =
+          match (previous, detail) with
+          | Message.Object a, Message.Object b ->
+              obj
+                (List.filter (fun (key, _) -> not (List.mem_assoc key b)) a
+                @ b)
+          | _ -> detail
+        in
+        Some
+          (merge_detail_identity previous detail
+             (set_detail_field "summary" (str summary) merged))
+    | Some "summary", Some "summary" ->
+        let summary =
+          Option.value (string_field "summary" previous) ~default:""
+          ^ Option.value (string_field "summary" detail) ~default:""
+        in
+        let merged =
+          match (previous, detail) with
+          | Message.Object a, Message.Object b ->
+              obj
+                (List.filter (fun (key, _) -> not (List.mem_assoc key b)) a
+                @ b)
+          | _ -> detail
+        in
+        Some (set_detail_field "summary" (str summary) merged)
+    | _ -> None
+
+let append_reasoning_details result details =
+  List.fold_left
+    (fun result detail ->
+      match List.rev result with
+      | [] -> [ detail ]
+      | previous :: rest -> (
+          match merge_reasoning_details previous detail with
+          | Some merged -> List.rev (merged :: rest)
+          | None -> result @ [ detail ]))
+    result details
+
+type reasoning_replay = {
+  metadata_key : string;
+  configured_field : string option;
+  require_reasoning : bool;
+  openrouter : bool;
+}
+
+let default_reasoning_replay =
+  {
+    metadata_key = "openai";
+    configured_field = None;
+    require_reasoning = false;
+    openrouter = false;
+  }
+
+(* lowerAssistantMessage reasoning fields, in wire order:
+   reasoning_details, reasoning_opaque, then the scalar field.
+   The OpenRouter transform (providers/openrouter.ts) then drops
+   reasoning_content/reasoning_text and carries the scalar as
+   [reasoning] only beside non-empty details. *)
+let reasoning_fields replay ~reasoning ~reasoning_parts =
+  let parts =
+    match reasoning_parts with
+    | [] -> (
+        match reasoning with
+        | Some text -> [ (text, None) ]
+        | None -> [])
+    | parts -> parts
+  in
+  let native_field name (_text, native) =
+    match native with
+    | Some entries -> (
+        match List.assoc_opt replay.metadata_key entries with
+        | Some metadata -> field name metadata
+        | None -> None)
+    | None -> None
+  in
+  let details =
+    if
+      List.exists
+        (fun part ->
+          match native_field "reasoningDetails" part with
+          | Some (Message.Array _) -> true
+          | _ -> false)
+        parts
+    then
+      Some
+        (List.concat_map
+           (fun part ->
+             match native_field "reasoningDetails" part with
+             | Some (Message.Array items) ->
+                 List.map lower_reasoning_detail
+                   (known_reasoning_details items)
+             | _ -> [])
+           parts)
+    else None
+  in
+  let observed_field =
+    List.find_map
+      (fun part ->
+        match native_field "reasoningField" part with
+        | Some (Message.String value) -> Some value
+        | _ -> None)
+      parts
+  in
+  let fully_structured =
+    List.for_all
+      (fun part ->
+        match native_field "reasoningDetails" part with
+        | Some (Message.Array _) -> true
+        | _ -> false)
+      parts
+  in
+  let is_kimi detail =
+    match string_field "type" detail with
+    | Some ("summary" | "encrypted") -> true
+    | _ -> false
+  in
+  let scalar_field =
+    match replay.configured_field with
+    | Some configured
+      when replay.require_reasoning || parts <> [] ->
+        Some configured
+    | _ ->
+        if parts = [] then
+          if replay.require_reasoning then Some "reasoning_content"
+          else None
+        else if observed_field <> None then observed_field
+        else if (not fully_structured) || replay.require_reasoning then
+          Some "reasoning_content"
+        else if
+          match details with
+          | Some details -> List.exists is_kimi details
+          | None -> false
+        then Some "reasoning_content"
+        else None
+  in
+  let opaque =
+    List.fold_left
+      (fun acc part ->
+        match native_field "reasoningOpaque" part with
+        | Some (Message.String value) -> Some value
+        | _ -> acc)
+      None parts
+  in
+  let text = String.concat "" (List.map fst parts) in
+  let reasoning_text =
+    if parts = [] || (opaque <> None && text = "") then
+      if replay.require_reasoning then Some "" else None
+    else Some text
+  in
+  (* A model switch can keep the same metadata key. Only replay
+     details alongside a configured scalar field when the
+     provider explicitly accepts them (OpenRouter does, even
+     when the upstream reads reasoning_content). *)
+  let replays_structured =
+    replay.configured_field = None
+    || replay.configured_field = Some "reasoning_details"
+  in
+  let replay_details =
+    match details with
+    | Some details
+      when replays_structured
+           || (replay.openrouter
+               && replay.configured_field = Some "reasoning_content") ->
+        Some details
+    | _ -> None
+  in
+  let fields =
+    (match replay_details with
+     | Some details -> [ ("reasoning_details", Message.Array details) ]
+     | None -> [])
+    @ (match opaque with
+       | Some opaque when replays_structured ->
+           [ ("reasoning_opaque", str opaque) ]
+       | _ -> [])
+    @
+    match (scalar_field, reasoning_text) with
+    | Some field_name, Some value when field_name <> "reasoning_details" ->
+        [ (field_name, str value) ]
+    | _ -> []
+  in
+  if not replay.openrouter then fields
+  else
+    let details =
+      match List.assoc_opt "reasoning_details" fields with
+      | Some (Message.Array items) -> Some items
+      | _ -> None
+    in
+    let fields =
+      List.filter
+        (fun (name, _) ->
+          name <> "reasoning_content" && name <> "reasoning_text"
+          && name <> "reasoning")
+        fields
+    in
+    (match details with
+     | Some (_ :: _) when text <> "" ->
+         fields @ [ ("reasoning", str text) ]
+     | _ -> fields)
+
 (* shared.ts wrapSystemUpdate: XML-escaped wrapper. *)
 let wrap_system_update text =
   let escape =
@@ -404,73 +788,72 @@ let wrap_system_update text =
   in
   "<system-update>\n" ^ escape ^ "\n</system-update>"
 
-let lower_message ?(custom = []) ?(groq = false) = function
+let lower_tool_call custom call =
+  (* lowerToolCall: a call replays as the type its tool is
+     declared with now; custom calls carry raw text (the saved
+     @options header is not in this layer, so toRaw writes a
+     fresh line when needed). *)
+  match List.assoc_opt call.name custom with
+  | Some custom ->
+      obj
+        [
+          ("id", str call.id);
+          ("type", str "custom");
+          ( "custom",
+            obj
+              [
+                ("name", str call.name);
+                ( "input",
+                  str
+                    (Ai_freeform.to_raw custom
+                       (json_of_message call.input)
+                       (native_header call.native)) );
+              ] );
+        ]
+  | None ->
+      obj
+        [
+          ("id", str call.id);
+          ("type", str "function");
+          ( "function",
+            obj
+              [
+                ("name", str call.name);
+                ("arguments", str (json_to_string call.input));
+              ] );
+        ]
+
+let lower_assistant ~custom ~replay ~content ~text:_ ~reasoning
+    ~reasoning_parts ~tool_calls =
+  obj
+    ([ ("role", str "assistant"); ("content", content) ]
+    @ (if tool_calls = [] then []
+       else
+         [
+           ( "tool_calls",
+             Message.Array (List.map (lower_tool_call custom) tool_calls) );
+         ])
+    @ reasoning_fields replay ~reasoning ~reasoning_parts)
+
+let replay_of_groq groq =
+  if groq then
+    {
+      default_reasoning_replay with
+      configured_field = Some "reasoning";
+    }
+  else default_reasoning_replay
+
+let lower_message ?(custom = []) ?(groq = false)
+    ?(replay = replay_of_groq groq) = function
   | System text -> obj [ ("role", str "system"); ("content", str text) ]
   | System_update text ->
       obj [ ("role", str "user"); ("content", str (wrap_system_update text)) ]
   | User text -> obj [ ("role", str "user"); ("content", str text) ]
-  | Assistant { text; reasoning; tool_calls; _ } ->
-      let fields =
-        [
-          ("role", str "assistant");
-          ( "content",
-            if text = "" && tool_calls <> [] then Message.Null else str text );
-        ]
-      in
-      let fields =
-        opt_field
-          (if groq then "reasoning" else "reasoning_content")
-          (Option.map str reasoning)
-          fields
-      in
-      let fields =
-        if tool_calls = [] then fields
-        else
-          fields
-          @ [
-              ( "tool_calls",
-                Message.Array
-                  (List.map
-                     (fun call ->
-                       (* lowerToolCall: a call replays as the type
-                          its tool is declared with now; custom
-                          calls carry raw text (the saved @options
-                          header is not in this layer, so toRaw
-                          writes a fresh line when needed). *)
-                       match List.assoc_opt call.name custom with
-                       | Some custom ->
-                           obj
-                             [
-                               ("id", str call.id);
-                               ("type", str "custom");
-                               ( "custom",
-                                 obj
-                                   [
-                                     ("name", str call.name);
-                                     ( "input",
-                                       str
-                                         (Ai_freeform.to_raw custom
-                                            (json_of_message call.input)
-                                            (native_header call.native)) );
-                                   ] );
-                             ]
-                       | None ->
-                           obj
-                             [
-                               ("id", str call.id);
-                               ("type", str "function");
-                               ( "function",
-                                 obj
-                                   [
-                                     ("name", str call.name);
-                                     ( "arguments",
-                                       str (json_to_string call.input) );
-                                   ] );
-                             ])
-                     tool_calls) );
-            ]
-      in
-      obj fields
+  | Assistant { text; reasoning; reasoning_parts; tool_calls } ->
+      lower_assistant ~custom ~replay
+        ~content:
+          (if text = "" && tool_calls <> [] then Message.Null else str text)
+        ~text ~reasoning ~reasoning_parts ~tool_calls
   | User_content parts ->
       obj [ ("role", str "user"); ("content", lower_user_content None parts) ]
   | Assistant_content parts ->
@@ -541,7 +924,8 @@ let text_content text marker =
             ];
         ]
 
-let lower_message_cached ?(custom = []) ?(groq = false) marker = function
+let lower_message_cached ?(custom = []) ?(groq = false)
+    ?(replay = replay_of_groq groq) marker = function
   | System text -> obj [ ("role", str "system"); ("content", text_content text marker) ]
   | System_update text ->
       obj
@@ -550,73 +934,19 @@ let lower_message_cached ?(custom = []) ?(groq = false) marker = function
           ("content", text_content (wrap_system_update text) marker);
         ]
   | User text -> obj [ ("role", str "user"); ("content", text_content text marker) ]
-  | Assistant { text; reasoning; tool_calls; _ } ->
-      let fields =
-        [
-          ("role", str "assistant");
-          ( "content",
-            if text = "" && tool_calls <> [] && marker = None then Message.Null
-            else text_content text marker );
-        ]
-      in
-      let fields =
-        opt_field (if groq then "reasoning" else "reasoning_content")
-          (Option.map str reasoning) fields
-      in
-      let fields =
-        if tool_calls = [] then fields
-        else
-          fields
-          @ [
-              ( "tool_calls",
-                Message.Array
-                  (List.map
-                     (fun call ->
-                       (* lowerToolCall: a call replays as the type
-                          its tool is declared with now; custom
-                          calls carry raw text (the saved @options
-                          header is not in this layer, so toRaw
-                          writes a fresh line when needed). *)
-                       match List.assoc_opt call.name custom with
-                       | Some custom ->
-                           obj
-                             [
-                               ("id", str call.id);
-                               ("type", str "custom");
-                               ( "custom",
-                                 obj
-                                   [
-                                     ("name", str call.name);
-                                     ( "input",
-                                       str
-                                         (Ai_freeform.to_raw custom
-                                            (json_of_message call.input)
-                                            (native_header call.native)) );
-                                   ] );
-                             ]
-                       | None ->
-                           obj
-                             [
-                               ("id", str call.id);
-                               ("type", str "function");
-                               ( "function",
-                                 obj
-                                   [
-                                     ("name", str call.name);
-                                     ( "arguments",
-                                       str (json_to_string call.input) );
-                                   ] );
-                             ])
-                     tool_calls) );
-            ]
-      in
-      obj fields
+  | Assistant { text; reasoning; reasoning_parts; tool_calls } ->
+      lower_assistant ~custom ~replay
+        ~content:
+          (if text = "" && tool_calls <> [] && marker = None then
+             Message.Null
+           else text_content text marker)
+        ~text ~reasoning ~reasoning_parts ~tool_calls
   | User_content parts ->
       obj
         [ ("role", str "user"); ("content", lower_user_content marker parts) ]
-  | Assistant_content _ as message -> lower_message ~custom message
-  | Assistant_compaction _ as message -> lower_message ~custom message
-  | Effort_update _ as message -> lower_message ~custom message
+  | Assistant_content _ as message -> lower_message ~custom ~replay message
+  | Assistant_compaction _ as message -> lower_message ~custom ~replay message
+  | Effort_update _ as message -> lower_message ~custom ~replay message
   | Tool_result { id; content } ->
       obj
         [
@@ -647,7 +977,8 @@ let lower_message_cached ?(custom = []) ?(groq = false) marker = function
    image/video/audio attachments carry a preceding text part with
    the file name (parallel tool results stay distinguishable);
    PDF file parts carry file.filename directly, no label. *)
-let lower_messages_cached ?(custom = []) ?(groq = false) marker = function
+let lower_messages_cached ?(custom = []) ?(groq = false)
+    ?(replay = replay_of_groq groq) marker = function
   | Tool_result_content { content; _ } as message ->
       let media =
         List.filter
@@ -666,7 +997,7 @@ let lower_messages_cached ?(custom = []) ?(groq = false) marker = function
             | part -> [ part ])
           media
       in
-      lower_message_cached ~custom ~groq marker message
+      lower_message_cached ~custom ~groq ~replay marker message
       :: (if media = [] then []
           else
             [
@@ -676,7 +1007,7 @@ let lower_messages_cached ?(custom = []) ?(groq = false) marker = function
                   ("content", lower_user_content None labelled);
                 ];
             ])
-  | message -> [ lower_message_cached ~custom ~groq marker message ]
+  | message -> [ lower_message_cached ~custom ~groq ~replay marker message ]
 
 let has_tool_history messages =
   List.exists
@@ -1026,6 +1357,41 @@ let assemble_messages request lowered =
 
 let body request =
   let custom = custom_tools request.tools request.freeform_formats in
+  let replay =
+    if not request.reasoning_replay then
+      (* Route injects its own replay; keep the plain scalar. *)
+      {
+        metadata_key = request.metadata_key;
+        configured_field = Some "reasoning_content";
+        require_reasoning = false;
+        openrouter = false;
+      }
+    else
+      let configured_field =
+        match request.reasoning_field with
+        | Some _ as field -> field
+        | None -> if request.groq then Some "reasoning" else None
+      in
+      let require_reasoning =
+        match request.require_reasoning with
+        | Some value -> value
+        | None ->
+            (* lowerMessages: compatibility.requireReasoning, else
+               a configured field or a DeepSeek model/endpoint. *)
+            configured_field <> None
+            || request.provider = "deepseek"
+            || contains_sub (String.lowercase_ascii request.base_url) "deepseek.com"
+            || contains_sub (String.lowercase_ascii request.model) "deepseek"
+      in
+      {
+        metadata_key = request.metadata_key;
+        configured_field;
+        require_reasoning =
+          (if request.groq && request.require_reasoning = None then false
+           else require_reasoning);
+        openrouter = request.openrouter;
+      }
+  in
   let message_markers, tool_markers = cache_markers request in
   let fields =
     [
@@ -1052,7 +1418,7 @@ let body request =
                          ]
                      | _ ->
                          lower_messages_cached ~custom ~groq:request.groq
-                           marker message ))
+                           ~replay marker message ))
                request.messages
            in
            assemble_messages request lowered) );
@@ -1388,6 +1754,13 @@ type parser = {
   mutable text_open : bool;
   mutable reasoning_open : bool;
   mutable reasoning_text_observed : bool;
+  (* openai-chat.ts ParserState reasoning continuation: the
+     configured/observed scalar field, merged reasoning_details,
+     and the latest reasoning_opaque. *)
+  mutable reasoning_field : string option;
+  mutable reasoning_details : Message.json list;
+  mutable reasoning_details_observed : bool;
+  mutable reasoning_opaque : string option;
   mutable refused : bool;
   tools : (int, tool_state) Hashtbl.t;
   mutable latest_tool_index : int option;
@@ -1398,7 +1771,7 @@ type parser = {
 }
 
 let create_parser ?(metadata_key = "openai") ?(require_finish_reason = true)
-    ?(include_raw = false) ?(custom_tools = []) () =
+    ?(include_raw = false) ?(custom_tools = []) ?reasoning_field () =
   {
     metadata_key;
     custom_tools;
@@ -1407,6 +1780,10 @@ let create_parser ?(metadata_key = "openai") ?(require_finish_reason = true)
     text_open = false;
     reasoning_open = false;
     reasoning_text_observed = false;
+    reasoning_field;
+    reasoning_details = [];
+    reasoning_details_observed = false;
+    reasoning_opaque = None;
     refused = false;
     tools = Hashtbl.create 4;
     latest_tool_index = None;
@@ -1526,39 +1903,60 @@ let map_usage usage_json =
           cost_source;
         }
 
-let reasoning_delta delta =
+let reasoning_delta ?configured delta =
   let pick name =
     match string_field name delta with
     | Some text when text <> "" -> Some (name, text)
     | _ -> None
   in
-  match pick "reasoning_content" with
+  match Option.bind configured pick with
   | Some _ as v -> v
   | None -> (
-      match pick "reasoning" with
+      match pick "reasoning_content" with
       | Some _ as v -> v
-      | None -> pick "reasoning_text")
+      | None -> (
+          match pick "reasoning" with
+          | Some _ as v -> v
+          | None -> pick "reasoning_text"))
 
-(* openai-chat.ts detailText: reasoning_details text/summary win
-   over the scalar field; Kimi bare summary is hidden when scalar
-   reasoning text was observed (it duplicates reasoning_content). *)
-let reasoning_detail_text delta ~hide_summary =
-  match field "reasoning_details" delta with
-  | Some (Message.Array items) ->
-      let texts =
-        List.filter_map
-          (fun item ->
-            match string_field "type" item with
-            | Some "reasoning.text" -> string_field "text" item
-            | Some "reasoning.summary" -> string_field "summary" item
-            | Some "summary" when not hide_summary ->
-                string_field "summary" item
-            | _ -> None)
-          items
-        |> List.filter (fun text -> text <> "")
-      in
-      if texts = [] then None else Some (String.concat "" texts)
-  | _ -> None
+(* openai-chat.ts detailText over known details: text/summary
+   win over the scalar field; Kimi bare summary is hidden when
+   scalar reasoning text was observed (it duplicates
+   reasoning_content). *)
+let reasoning_detail_text details ~hide_summary =
+  let texts =
+    List.filter_map
+      (fun item ->
+        match string_field "type" item with
+        | Some "reasoning.text" -> string_field "text" item
+        | Some "reasoning.summary" -> string_field "summary" item
+        | Some "summary" when not hide_summary ->
+            string_field "summary" item
+        | _ -> None)
+      details
+    |> List.filter (fun text -> text <> "")
+  in
+  if texts = [] then None else Some (String.concat "" texts)
+
+(* reasoningMetadata: native continuation under the route
+   metadata key; [full] carries details/opaque at reasoning end. *)
+let reasoning_native parser ~full =
+  let fields =
+    (match parser.reasoning_field with
+     | Some field -> [ ("reasoningField", str field) ]
+     | None -> [])
+    @ (if full && parser.reasoning_details_observed then
+         [ ("reasoningDetails", Message.Array parser.reasoning_details) ]
+       else [])
+    @
+    if full then
+      match parser.reasoning_opaque with
+      | Some opaque -> [ ("reasoningOpaque", str opaque) ]
+      | None -> []
+    else []
+  in
+  if fields = [] then None
+  else Some [ (parser.metadata_key, obj fields) ]
 
 let finish_tool_events parser tool =
   let id = Option.value tool.id ~default:"" in
@@ -1711,10 +2109,30 @@ let finish_events parser =
     in
     let tools = if incomplete_tools then [] else sorted_tools parser in
     let has_tool_calls = tools <> [] in
+    (* finishEvents: details/opaque observed without reasoning
+       text still open and close a reasoning block carrying the
+       continuation metadata. *)
+    if
+      (not parser.reasoning_open)
+      && (parser.reasoning_details_observed
+          || parser.reasoning_opaque <> None)
+    then begin
+      push
+        (Turn.Reasoning_start
+           {
+             id = "reasoning-0";
+             native = reasoning_native parser ~full:false;
+           });
+      parser.reasoning_open <- true
+    end;
     if parser.reasoning_open then begin
       push
         (Turn.Reasoning_end
-           { id = "reasoning-0"; text = None; native = None });
+           {
+             id = "reasoning-0";
+             text = None;
+             native = reasoning_native parser ~full:true;
+           });
       parser.reasoning_open <- false
     end;
     List.iter (fun tool -> List.iter push (finish_tool_events parser tool)) tools;
@@ -1826,29 +2244,90 @@ let step_inner parser payload =
                   Option.bind choice (fun c -> field "delta" c)
                   |> Option.value ~default:(Message.Object [])
                 in
-                (match
-                   let scalar = reasoning_delta delta in
-                   let observed =
-                     parser.reasoning_text_observed || scalar <> None
-                   in
-                   parser.reasoning_text_observed <- observed;
-                   match
-                     reasoning_detail_text delta ~hide_summary:observed
-                   with
-                   | Some _ as detail -> detail
-                   | None -> Option.map snd scalar
-                 with
+                let tool_deltas_early =
+                  match field "tool_calls" delta with
+                  | Some (Message.Array items) -> items
+                  | _ -> []
+                in
+                (let scalar =
+                   reasoning_delta ?configured:parser.reasoning_field delta
+                 in
+                 if parser.reasoning_field = None then
+                   parser.reasoning_field <- Option.map fst scalar;
+                 let observed =
+                   parser.reasoning_text_observed || scalar <> None
+                 in
+                 parser.reasoning_text_observed <- observed;
+                 let detail_delta =
+                   match field "reasoning_details" delta with
+                   | Some (Message.Array items) ->
+                       Some (known_reasoning_details items)
+                   | _ -> None
+                 in
+                 (match detail_delta with
+                  | Some details ->
+                      parser.reasoning_details <-
+                        append_reasoning_details parser.reasoning_details
+                          details;
+                      parser.reasoning_details_observed <- true
+                  | None -> ());
+                 (match string_field "reasoning_opaque" delta with
+                  | Some opaque when opaque <> "" ->
+                      parser.reasoning_opaque <- Some opaque
+                  | _ -> ());
+                 let text =
+                   match detail_delta with
+                   | Some (_ :: _ as details) -> (
+                       match
+                         reasoning_detail_text details
+                           ~hide_summary:observed
+                       with
+                       | Some _ as detail -> detail
+                       | None -> Option.map snd scalar)
+                   | _ -> Option.map snd scalar
+                 in
+                 match text with
                  | Some text ->
                      if not parser.reasoning_open then begin
                        push
                          (Turn.Reasoning_start
-                            { id = "reasoning-0"; native = None });
+                            {
+                              id = "reasoning-0";
+                              native =
+                                reasoning_native parser ~full:false;
+                            });
                        parser.reasoning_open <- true
                      end;
                      push
                        (Turn.Reasoning_delta
-                          { id = "reasoning-0"; text; native = None })
-                 | None -> ());
+                          {
+                            id = "reasoning-0";
+                            text;
+                            native = reasoning_native parser ~full:false;
+                          })
+                 | None ->
+                     (* Details/opaque with no text: open the block
+                        before content/tool output so the
+                        continuation metadata has a home. *)
+                     if
+                       (parser.reasoning_details_observed
+                        || parser.reasoning_opaque <> None)
+                       && (not parser.reasoning_open)
+                       && (string_field "content" delta <> None
+                           && string_field "content" delta <> Some ""
+                           || string_field "refusal" delta <> None
+                              && string_field "refusal" delta <> Some ""
+                           || tool_deltas_early <> [])
+                     then begin
+                       push
+                         (Turn.Reasoning_start
+                            {
+                              id = "reasoning-0";
+                              native =
+                                reasoning_native parser ~full:false;
+                            });
+                       parser.reasoning_open <- true
+                     end);
                 (match string_field "content" delta with
                  | Some text when text <> "" ->
                      if not parser.text_open then begin

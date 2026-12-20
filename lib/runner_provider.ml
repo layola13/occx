@@ -5334,6 +5334,15 @@ let prepare_inner config (request : Session_runner.request) =
                     [ json_bool_field "includeReasoning" overlay;
                       json_bool_field "includeReasoning" settings ];
                 user = generation_string [ "user" ] settings overlay;
+                metadata_key = resolved.model.provider_id;
+                reasoning_field =
+                  json_string_field "reasoningField" settings;
+                require_reasoning =
+                  json_bool_field "requireReasoning" settings;
+                openrouter =
+                  normalize_package resolved.package
+                  = "@opencode/ai/providers/openrouter"
+                  || resolved.model.provider_id = "openrouter";
               }
             in
             Provider_openai.body provider_request
@@ -5760,8 +5769,12 @@ let stream ?on_event ?(include_raw = false) ?prepared config request =
         let result =
           match resolved.route with
           | Openai_chat ->
-              Provider_transport.stream_openai ~include_raw ~custom_tools
-                transport_request ~on_event:emit
+              Provider_transport.stream_openai
+                ~metadata_key:resolved.model.provider_id
+                ?reasoning_field:
+                  (json_string_field "reasoningField" resolved.settings)
+                ~include_raw ~custom_tools transport_request
+                ~on_event:emit
           | Anthropic_messages ->
               Provider_transport.stream_anthropic ~include_raw
                 transport_request ~on_event:emit

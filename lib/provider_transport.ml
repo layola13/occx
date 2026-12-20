@@ -71,11 +71,16 @@ type request = {
   content_type : string;
   (* http.encoding: JSON body compression (request-encoding). *)
   encoding : Ai_core.Request_encoding.t option;
+  (* route/executor.ts withoutRedirects: a credentialed media
+     download hop must surface the 3xx so the caller can strip
+     headers cross-origin (media-io.ts); fetch otherwise follows. *)
+  follow_redirects : bool;
 }
 
 let make_request ~url ~body ?(headers = []) ?(auth = No_auth)
     ?(timeouts = default_timeouts) ?(curl_path = "curl")
-    ?(method_ = "POST") ?(content_type = "application/json") ?encoding () =
+    ?(method_ = "POST") ?(content_type = "application/json") ?encoding
+    ?(follow_redirects = true) () =
   (* Request preparation sanitizes lone surrogates everywhere but
      the model (sanitize.test.ts); the JSON body is where message
      text, tool input/output and native land. Clean bodies pass
@@ -96,6 +101,7 @@ let make_request ~url ~body ?(headers = []) ?(auth = No_auth)
     method_;
     content_type;
     encoding;
+    follow_redirects;
   }
 
 type error = {
@@ -701,9 +707,11 @@ let fetch_headers_fields headers =
   |> String.concat ","
 
 let fetch_meta (request : request) headers =
-  Printf.sprintf "{\"url\":\"%s\",\"method\":\"%s\",\"headers\":{%s}}\n"
+  Printf.sprintf
+    "{\"url\":\"%s\",\"method\":\"%s\",\"headers\":{%s}%s}\n"
     (json_escape request.url) (json_escape request.method_)
     (fetch_headers_fields headers)
+    (if request.follow_redirects then "" else ",\"redirects\":0")
 
 let write_all fd text =
   let rec go pos =
@@ -1092,8 +1100,9 @@ let pool_submit host (request : request) headers =
         headers
     in
     let frame =
-      Sqrequest.request_frame ~id ~url:request.url
+      Sqrequest.request_frame_gen ~id ~url:request.url
         ~method_:request.method_ ~headers ~body:request.body
+        ~redirects:(if request.follow_redirects then 20 else 0)
     in
     Mutex.lock host.write_mutex;
     let written =
@@ -1406,7 +1415,8 @@ let run_source ?on_info (request : request) ~on_chunk ~poll ~abort ~finish =
                 || (!status = 200
                     && Provider_openai.contains_ci reason
                          "connection established")
-                || (List.mem !status [ 301; 302; 303; 307; 308 ]
+                || (request.follow_redirects
+                    && List.mem !status [ 301; 302; 303; 307; 308 ]
                     && header_value "location" !resp_headers <> None)
               in
               if interim then begin
@@ -1632,27 +1642,25 @@ let send_stream_spawn ?on_info ~engine (request : request) headers ~on_chunk =
     | Sqrequest.Sqrequest path -> (path, [| path; "--curl-compat" |])
     | Sqrequest.Curl ->
         ( request.curl_path,
-          [|
-            request.curl_path;
-            "-q";
-            "-sS";
-            "-N";
-            "--no-buffer";
-            "-i";
+          Array.of_list
+            ([ request.curl_path; "-q"; "-sS"; "-N"; "--no-buffer"; "-i" ]
             (* No --http1.1: fetch negotiates HTTP/2 over TLS. *)
             (* fetch follows redirects; 301/302/303 convert to
-               GET and drop the body (no --post30x). *)
-            "--location";
-            "--max-redirs";
-            "20";
-            "-K";
-            Printf.sprintf "/dev/fd/%d" (Obj.magic config_r : int);
-            "-X";
-            request.method_;
-            "--data-binary";
-            "@-";
-            request.url;
-          |] )
+               GET and drop the body (no --post30x). A
+               withoutRedirects hop omits --location so the 3xx
+               surfaces to the caller. *)
+            @ (if request.follow_redirects then
+                 [ "--location"; "--max-redirs"; "20" ]
+               else [])
+            @ [
+                "-K";
+                Printf.sprintf "/dev/fd/%d" (Obj.magic config_r : int);
+                "-X";
+                request.method_;
+                "--data-binary";
+                "@-";
+                request.url;
+              ]) )
   in
   let pid =
     try Unix.create_process program args body_r out_w err_fd
@@ -2008,10 +2016,10 @@ let of_provider_error ?http (e : Provider_openai.error) =
     ~headers ?body:e.body ?http:e.http ?cause:e.cause ()
 
 let stream_openai ?metadata_key ?require_finish_reason ?include_raw
-    ?custom_tools request ~on_event =
+    ?custom_tools ?reasoning_field request ~on_event =
   let parser =
     Provider_openai.create_parser ?metadata_key ?require_finish_reason
-      ?include_raw ?custom_tools ()
+      ?include_raw ?custom_tools ?reasoning_field ()
   in
   let step payload =
     match Provider_openai.step parser payload with

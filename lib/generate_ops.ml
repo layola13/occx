@@ -3277,50 +3277,60 @@ let download_asset ?provider_origin env resolved secret url =
         | Some base -> origin_of base
         | None -> origin_of url)
   in
-  let rec go current redirects credentialed =
-    let credentialed =
-      credentialed && origin_of current = provider_origin
-    in
-    let request =
-      Provider_transport.make_request ~url:current ~body:"" ~method_:"GET"
-        ~headers:
-          (if credentialed then headers_for resolved secret else [])
-        ~auth:(if credentialed then auth_of resolved secret else No_auth)
-        ()
-    in
-    match env.http request with
-    | Error error -> Error (provider_error resolved.model.provider_id error)
-    | Ok (info, bytes) -> (
-        match
-          ( info.status,
-            Provider_transport.header_value "location" info.headers )
-        with
-        | (301 | 302 | 303 | 307 | 308), Some location ->
-            if redirects >= 10 then
-              Error
-                (SM.Invalid_request
-                   {
-                     message =
-                       Printf.sprintf
-                         "Media download from %s exceeded 10 redirects" url;
-                     field = None;
-                   })
-            else
-              (match resolve_location current location with
-               | None ->
-                   Error
-                     (SM.Invalid_request
-                        {
-                          message =
-                            Printf.sprintf
-                              "Media download from %s redirected to invalid                                location %s"
-                              url location;
-                          field = None;
-                        })
-               | Some next -> go next (redirects + 1) credentialed)
-        | _ -> Ok (info, bytes))
+  (* route/media.ts headers only issues credentials for a URL on
+     the provider origin; media-io.ts then follows redirects by
+     hand (withoutRedirects) while hops stay on that origin. A
+     hop to any other origin goes out bare through the plain
+     executor, which follows redirects as usual and never
+     regains the credentials, even back on the provider origin. *)
+  let rec go current redirects =
+    if origin_of current <> provider_origin then
+      let request =
+        Provider_transport.make_request ~url:current ~body:""
+          ~method_:"GET" ~headers:[] ~auth:No_auth ()
+      in
+      match env.http request with
+      | Error error -> Error (provider_error resolved.model.provider_id error)
+      | Ok result -> Ok result
+    else
+      let request =
+        Provider_transport.make_request ~url:current ~body:""
+          ~method_:"GET" ~headers:(headers_for resolved secret)
+          ~auth:(auth_of resolved secret) ~follow_redirects:false ()
+      in
+      match env.http request with
+      | Error error -> Error (provider_error resolved.model.provider_id error)
+      | Ok (info, bytes) -> (
+          match
+            ( info.status,
+              Provider_transport.header_value "location" info.headers )
+          with
+          | (301 | 302 | 303 | 307 | 308), Some location ->
+              if redirects >= 10 then
+                Error
+                  (SM.Invalid_request
+                     {
+                       message =
+                         Printf.sprintf
+                           "Media download from %s exceeded 10 redirects" url;
+                       field = None;
+                     })
+              else
+                (match resolve_location current location with
+                 | None ->
+                     Error
+                       (SM.Invalid_request
+                          {
+                            message =
+                              Printf.sprintf
+                                "Media download from %s redirected to invalid location %s"
+                                url location;
+                            field = None;
+                          })
+                 | Some next -> go next (redirects + 1))
+          | _ -> Ok (info, bytes))
   in
-  go url 0 true
+  go url 0
 
 (* ---------- VideoGeneration service (kv + blobs + leader) ---------- *)
 

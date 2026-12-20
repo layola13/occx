@@ -528,12 +528,17 @@ let headers_json headers =
            (json_escape value))
   |> String.concat ","
 
-let request_frame ~id ~url ~method_ ~headers ~body =
+let request_frame_gen ~redirects ~id ~url ~method_ ~headers ~body =
   Printf.sprintf
-    "{\"id\":%d,\"url\":\"%s\",\"method\":\"%s\",\"headers\":{%s},\
+    "{\"id\":%d,\"url\":\"%s\",\"method\":\"%s\",\"headers\":{%s}%s,\
      \"body_len\":%d}\n%s"
     id (json_escape url) (json_escape method_) (headers_json headers)
+    (if redirects = 20 then ""
+     else Printf.sprintf ",\"redirects\":%d" redirects)
     (String.length body) body
+
+let request_frame ~id ~url ~method_ ~headers ~body =
+  request_frame_gen ~redirects:20 ~id ~url ~method_ ~headers ~body
 
 let cancel_frame ~id = Printf.sprintf "{\"id\":%d,\"cancel\":true}\n" id
 

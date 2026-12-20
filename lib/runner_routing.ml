@@ -3050,6 +3050,8 @@ let body_of config (request : Session_runner.request) resolved =
                   ~default:[];
               system_updates =
                 resolved.model.capabilities.system_updates = Some true;
+              (* cloudflare_chat_body injects the replay itself. *)
+              reasoning_replay = false;
             }
         in
         cloudflare_chat_body ~provider_id:resolved.model.provider_id
