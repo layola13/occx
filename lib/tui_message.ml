@@ -3438,12 +3438,11 @@ let no_find =
   { fv_query = ""; fv_current = None; fv_found = None; fv_counts = [] }
 
 (* find-view.tsx paintMatch/paintCurrent over already-rendered
-   lines: occurrences inside each styled text segment get the
+   lines: occurrences in the line's joined plain text get the
    find background (the current one also its foreground), then
-   the segment's active SGR codes are restored. A match split by
-   markdown styling across segments paints per segment piece;
-   occurrence counting follows the rendered text, which can
-   differ from the source count Tui_find reports. *)
+   the segment's active SGR codes are restored. Occurrence
+   counting follows the rendered text -- the same shown count
+   find_shown_count reports to Tui_find. *)
 let paint_find_lines ~color ~theme ~find ~message_id ~part_id lines =
   match Tui_find.pattern find.fv_query with
   | None -> lines
@@ -3458,40 +3457,19 @@ let paint_find_lines ~color ~theme ~find ~message_id ~part_id lines =
           | _ -> None
         in
         let occurrence = ref 0 in
-        let paint_segment active text =
-          match Tui_find.ranges text needle with
-          | [] -> text
-          | ranges ->
-              let buf = Buffer.create (String.length text + 64) in
-              let pos = ref 0 in
-              List.iter
-                (fun (start, stop) ->
-                  Buffer.add_substring buf text !pos (start - !pos);
-                  let piece = String.sub text start (stop - start) in
-                  let styled_piece =
-                    if current_occurrence = Some !occurrence then
-                      Tui_theme.style ~enabled:true
-                        ~fg:theme.Tui_theme.find_text_current
-                        ~bg:theme.Tui_theme.find_background_current piece
-                    else
-                      Tui_theme.style ~enabled:true
-                        ~bg:theme.Tui_theme.find_background_match piece
-                  in
-                  incr occurrence;
-                  Buffer.add_string buf styled_piece;
-                  (* restore the segment style the reset cleared *)
-                  Buffer.add_string buf (String.concat "" active);
-                  pos := stop)
-                ranges;
-              Buffer.add_substring buf text !pos
-                (String.length text - !pos);
-              Buffer.contents buf
-        in
+        (* find-view.tsx paintChunks: ranges are found in the
+           line's joined plain text, so a match markdown styling
+           split across segments (the **nee**dle case) paints as
+           one occurrence -- the same occurrence the shown count
+           reports. Pieces keep their segment style around the
+           find background. *)
         let paint_line line =
           let n = String.length line in
-          let buf = Buffer.create (n + 64) in
+          (* tokens: SGR/other escape codes and plain text runs,
+             in order; [active] is the SGR stack at each run *)
+          let tokens = ref [] in
           let active = ref [] in
-          let rec go i =
+          let rec lex i =
             if i < n then
               if line.[i] = '\027' && i + 1 < n && line.[i + 1] = '[' then
                 let rec scan j =
@@ -3501,22 +3479,98 @@ let paint_find_lines ~color ~theme ~find ~message_id ~part_id lines =
                 in
                 let stop = scan (i + 2) in
                 let code = String.sub line i (stop - i) in
-                Buffer.add_string buf code;
+                tokens := `Code code :: !tokens;
                 if code = "\027[0m" || code = "\027[m" then active := []
                 else if stop > i + 2 && line.[stop - 1] = 'm' then
                   active := !active @ [ code ];
-                go stop
+                lex stop
               else
                 let rec scan j =
                   if j >= n || line.[j] = '\027' then j else scan (j + 1)
                 in
                 let stop = scan i in
-                Buffer.add_string buf
-                  (paint_segment !active (String.sub line i (stop - i)));
-                go stop
+                tokens :=
+                  `Text (!active, String.sub line i (stop - i)) :: !tokens;
+                lex stop
           in
-          go 0;
-          Buffer.contents buf
+          lex 0;
+          let tokens = List.rev !tokens in
+          let plain =
+            String.concat ""
+              (List.filter_map
+                 (function `Text (_, text) -> Some text | `Code _ -> None)
+                 tokens)
+          in
+          match Tui_find.ranges plain needle with
+          | [] -> line
+          | ranges ->
+              let buf = Buffer.create (n + 64) in
+              let offset = ref 0 in
+              let range_index = ref 0 in
+              List.iter
+                (function
+                  | `Code code -> Buffer.add_string buf code
+                  | `Text (active, text) ->
+                      let start = !offset in
+                      let stop = start + String.length text in
+                      offset := stop;
+                      (* split this run at every range boundary
+                         inside it; pieces inside a range paint *)
+                      let cuts =
+                        ranges
+                        |> List.concat_map (fun (a, b) -> [ a; b ])
+                        |> List.filter (fun cut -> cut > start && cut < stop)
+                        |> List.sort_uniq compare
+                      in
+                      let points = start :: cuts @ [ stop ] in
+                      let rec pieces = function
+                        | a :: (b :: _ as rest) ->
+                            if b > a then begin
+                              let piece =
+                                String.sub text (a - start) (b - a)
+                              in
+                              let inside =
+                                List.find_opt
+                                  (fun (x, y) -> a >= x && b <= y)
+                                  ranges
+                              in
+                              match inside with
+                              | None -> Buffer.add_string buf piece
+                              | Some (x, _) ->
+                                  (* occurrence advances once per
+                                     range, at its first piece *)
+                                  if a = x then begin
+                                    incr occurrence;
+                                    range_index := !occurrence - 1
+                                  end;
+                                  Buffer.add_string buf
+                                    (if
+                                       current_occurrence
+                                       = Some !range_index
+                                     then
+                                       Tui_theme.style ~enabled:true
+                                         ~fg:
+                                           theme.Tui_theme
+                                             .find_text_current
+                                         ~bg:
+                                           theme.Tui_theme
+                                             .find_background_current piece
+                                     else
+                                       Tui_theme.style ~enabled:true
+                                         ~bg:
+                                           theme.Tui_theme
+                                             .find_background_match piece);
+                                  (* restore the segment style the
+                                     reset cleared *)
+                                  Buffer.add_string buf
+                                    (String.concat "" active)
+                            end;
+                            pieces rest
+                        | _ -> ()
+                      in
+                      pieces points)
+                tokens;
+              Buffer.contents buf
         in
         map_tail paint_line lines
 
@@ -3535,6 +3589,27 @@ let text_part_lines ?(color = true) ?(theme = Tui_theme.default)
       | _ -> lines
     in
     indent3 lines
+
+(* find-view.tsx shown count: how many matches the rendered
+   markdown shows. Rendered at a width past the text length so
+   wrapping never splits a match the chunk text holds whole;
+   concealed markup (fence info, link targets, markers) is
+   absent from the render and does not count, joined text
+   does. Source mode shows the source verbatim: no shown
+   count, Tui_find counts the source. *)
+let find_shown_count ?(theme = Tui_theme.default) ?(mode = Rendered) text
+    needle =
+  match mode with
+  | Source -> None
+  | Rendered ->
+      let text = trim text in
+      if text = "" then Some 0
+      else
+        let lines =
+          markdown_lines ~color:false ~theme ~mode
+            ~width:(String.length text + 16) text
+        in
+        Some (Tui_find.count_in (String.concat "\n" lines) needle)
 
 (* message-parts.tsx reasoningContent *)
 let reasoning_content text =

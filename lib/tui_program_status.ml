@@ -392,3 +392,22 @@ let pending_of ~terminal_results ~focused ~viewed statuses =
             | Some "failed" -> make Error
             | _ -> None)
     statuses
+
+(* ---- mini footer selection (mini/footer.ts) ---- *)
+
+(* The mini sessions() callback: one session, blocked on the
+   permission/form footer first, then working while a turn runs,
+   a prompt is sending/queued, or a subagent tab runs. No
+   done/error reporting in mini. *)
+let mini_pending ~session_id ~title ~view ~running ~queued
+    ~subagent_running =
+  let make state =
+    [ { session_id; pending_title = title; pending_state = state } ]
+  in
+  match view with
+  | `Permission ->
+      make (Blocked (Permission, Some "Permission needs input"))
+  | `Form -> make (Blocked (Question, Some "Input needs response"))
+  | `Prompt ->
+      if running || queued > 0 || subagent_running then make Working
+      else []

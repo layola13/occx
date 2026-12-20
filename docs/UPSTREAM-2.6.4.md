@@ -558,3 +558,46 @@ generate.transcription route + GUI entrypoint classification
 tool-result images, OpenRouter reasoning_details replay,
 Foundry cache breakpoints (landed, unrecorded; redirect
 stripping needs the new sqrequest binary shipped).
+
+## Batch 12 (par216): TUI session.view ack/unread, tab anchor,
+## mini program-status, compaction re-anchor, Find shown count
+
+Absorbed (session-tabs.tsx / routes/session/{index,anchors,
+find}.tsx / mini/footer.ts at v2.6.6):
+
+- session.view ack + tab unread: the TUI now acknowledges the
+  focused root session's idle watermark (250ms retry doubling
+  to 5s on failure, watermark recorded before posting, stale
+  failures ignored), persists time_viewed monotonically
+  (row-only UPDATE, time_updated untouched) from both the
+  HTTP handler and the TUI hook, and fills tab unread
+  (error/activity) from idle/viewed/outcome. Gaps: other-tab
+  unread reads the sessions snapshot (stale for foreign
+  completions until data refresh; upstream is reactive), and
+  terminal focus defaults true where upstream requires
+  focus === true.
+- Tab scroll restore is a message+screenY anchor (upstream:
+  part/group anchor + navigation slack; message granularity
+  and no slack here), saved on switch away, restored on
+  switch back (vanished anchor follows the bottom, folded
+  compaction anchor lands on the divider), deleted on tab
+  close.
+- Compaction completing in place re-anchors like the fold
+  toggle (reader inside lands on the divider, reader below
+  keeps their place, following the bottom untouched); the
+  running-compaction baseline is tracked per tick only while
+  a turn runs or a completion is pending.
+- Mini footer program-status: OSC 7501 root+session reports
+  with the mini precedence (permission blocked > form blocked
+  > working incl. queued/subagent), cleared on exit; skipped
+  under plugin frontends (root TUI already reports).
+- Find counts shown text for markdown parts (rendered lines,
+  unwrapped): concealed fence info no longer counts, a match
+  split by inline markup (**nee**dle) counts and paints as
+  one occurrence. Gaps: rendered decorations (list bullets,
+  our visible link targets) count as shown; Unicode case
+  folding still ASCII-only.
+
+Still open after this batch: the subdivided list above minus
+the TUI line (core/cli, Claude Agent, Web bundle, not
+absorbing).

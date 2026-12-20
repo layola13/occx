@@ -1,14 +1,21 @@
 (* routes/session/find.ts (2.6.6): plain case-insensitive text
    over the loaded prompts, assistant text parts and compaction
-   summaries -- not reasoning or tool output. The original counts
-   what markdown shows (find-view.tsx useFindHighlight reports the
-   shown count back); this port counts the source text, so a query
-   that only matches concealed markup (fence info strings, link
-   targets) still counts here where the original drops it. Case
-   folding is ASCII; non-ASCII bytes compare exactly (the
-   original's giu regex folds Unicode case). *)
+   summaries -- not reasoning or tool output. Counts are what
+   markdown shows (find-view.tsx useFindHighlight reports the
+   shown count back): a query that only matches concealed
+   markup (fence info strings, link targets, markers) does not
+   count, and text the source splits but the render joins does.
+   The app layer supplies the shown count per markdown part;
+   a part with no shown count (user prompt, source mode) counts
+   its source. Case folding is ASCII; non-ASCII bytes compare
+   exactly (the original's giu regex folds Unicode case). *)
 
-type part = { message_id : string; part_id : string; text : string }
+type part = {
+  message_id : string;
+  part_id : string;
+  text : string;
+  markdown : bool; (* rendered through markdown (assistant/compaction) *)
+}
 
 type match_ = { message_id : string; part_id : string; occurrence : int }
 
@@ -25,7 +32,15 @@ let parts_of_messages messages =
       match message with
       | Message.User { base; text; _ } ->
           if text = "" then []
-          else [ { message_id = base.id; part_id = "message"; text } ]
+          else
+            [
+              {
+                message_id = base.id;
+                part_id = "message";
+                text;
+                markdown = false;
+              };
+            ]
       | Message.Compaction { base; status; _ } ->
           let text =
             trim
@@ -36,7 +51,15 @@ let parts_of_messages messages =
                    if error.type_ = "aborted" then "" else error.message)
           in
           if text = "" then []
-          else [ { message_id = base.id; part_id = "message"; text } ]
+          else
+            [
+              {
+                message_id = base.id;
+                part_id = "message";
+                text;
+                markdown = true;
+              };
+            ]
       | Message.Assistant { base; content; _ } ->
           let _, parts =
             List.fold_left
@@ -48,6 +71,7 @@ let parts_of_messages messages =
                         message_id = base.id;
                         part_id = "text:" ^ string_of_int ordinal;
                         text = trim text;
+                        markdown = true;
                       }
                       :: acc )
                 | _ -> (ordinal, acc))
@@ -84,25 +108,30 @@ let ranges text needle =
 
 let count_in text needle = List.length (ranges text needle)
 
-(* findMatches: every part's occurrences in transcript order. *)
-let matches_of_parts parts needle =
+(* findMatches: every part's occurrences in transcript order, as
+   many as [shown] says it displays; a part that has not
+   reported a shown count counts its source. *)
+let matches_of_parts ?(shown = fun _ -> None) parts needle =
   match needle with
   | None -> []
   | Some _ ->
       List.concat_map
         (fun (part : part) ->
-          List.mapi
-            (fun occurrence _ ->
+          let count =
+            match shown part with
+            | Some count -> max 0 count
+            | None -> List.length (ranges part.text needle)
+          in
+          List.init count (fun occurrence ->
               {
                 message_id = part.message_id;
                 part_id = part.part_id;
                 occurrence;
-              })
-            (ranges part.text needle))
+              }))
         parts
 
-let matches messages query =
-  matches_of_parts (parts_of_messages messages) (pattern query)
+let matches ?shown messages query =
+  matches_of_parts ?shown (parts_of_messages messages) (pattern query)
 
 let same_match a b =
   match (a, b) with

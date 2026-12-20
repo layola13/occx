@@ -444,11 +444,16 @@ type session_entry = {
   footer : string option;
   gutter : string option;
   cost : float; (* session info cost (family-cost data layer) *)
+  (* session-tabs.tsx status.unread inputs (time.idle/viewed +
+     outcome): the tab badge reads the root session only *)
+  idle_ms : int64 option;
+  viewed_ms : int64 option;
+  outcome : string option;
 }
 
 let make_session_entry ?(directory = "") ?(project_id = "") ?subpath
     ?parent_id ?(archived = false) ?(created_ms = 0L) ?(updated_ms = 0L)
-    ?footer ?gutter ?(cost = 0.) ~id ~title () =
+    ?footer ?gutter ?(cost = 0.) ?idle_ms ?viewed_ms ?outcome ~id ~title () =
   {
     id;
     title;
@@ -462,6 +467,9 @@ let make_session_entry ?(directory = "") ?(project_id = "") ?subpath
     footer;
     gutter;
     cost;
+    idle_ms;
+    viewed_ms;
+    outcome;
   }
 
 (* util/session-mention.ts parseSessionID: a complete

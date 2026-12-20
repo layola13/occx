@@ -14829,8 +14829,67 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
           (* terminal default fg/bg probed once after raw mode
              (generic snapshot extra for plugin frontends) *)
           let terminal_colors = ref (None, None) in
+          (* OSC 7501 program status (mini/footer.ts): blocked on
+             the permission/form footer, working while a turn
+             runs, prompts queue, or a subagent runs. Synced on
+             paint (deduped by the sent list, subagent scan
+             throttled), queried before the first report, root
+             cleared on exit. *)
+          let program_sent = ref [] in
+          let program_queried = ref false in
+          let program_last_sync = ref 0. in
+          let sync_mini_program_status state =
+            (* plugin frontends run inside the root TUI, which
+               already reports program status for the session *)
+            let now = Unix.gettimeofday () in
+            if (not plugin_frontend) && now -. !program_last_sync >= 0.2
+            then begin
+              program_last_sync := now;
+              if not !program_queried then begin
+                program_queried := true;
+                print_string Tui_program_status.query
+              end;
+              let mini = state.Mini_live.mini in
+              let session = mini.Mini.session in
+              let subagent_running =
+                Session_store.children ctx.store session.Session.id
+                |> List.exists (fun child ->
+                       Tui_app.drive_running child.Session.id
+                       || Session_claim.foreign_active child.Session.id)
+              in
+              let pending =
+                Tui_program_status.mini_pending
+                  ~session_id:session.Session.id ~title:session.title
+                  ~view:
+                    (match Mini_live.footer_view state with
+                     | Mini_live.Permission_blocker -> `Permission
+                     | Mini_live.Form_blocker -> `Form
+                     | Mini_live.Prompt_blocker -> `Prompt)
+                  ~running:(Mini_live.is_running state)
+                  ~queued:(Mini_live.pending_count state)
+                  ~subagent_running
+              in
+              program_sent :=
+                Tui_program_status.sync ~sent:!program_sent pending
+                  (fun record ->
+                    print_string (Tui_program_status.encode record);
+                    true);
+              flush stdout
+            end
+          in
+          let clear_mini_program_status () =
+            if !program_queried then begin
+              program_sent :=
+                Tui_program_status.clear_root ~sent:!program_sent
+                  (fun record ->
+                    print_string (Tui_program_status.encode record);
+                    true);
+              flush stdout
+            end
+          in
           let paint_state seq state =
             Mutex.lock paint_mutex;
+            (try sync_mini_program_status state with _ -> ());
             if (not !paint_suppressed) && seq >= !last_seq then begin
               last_seq := seq;
               let width, height = Mini.terminal_size () in
@@ -16765,6 +16824,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
           let restore () =
             if plugin_frontend then frontend_context_host := None;
             Form_present.presenter := previous_presenter;
+            (try clear_mini_program_status () with _ -> ());
             print_string "\027[?1000l\027[?1006l\027[?2004l";
             flush stdout;
             Unix.tcsetattr input_fd Unix.TCSANOW original;

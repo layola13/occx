@@ -895,6 +895,20 @@ let release_session_claim store session_id =
   in
   Ok ()
 
+(* session.view acknowledgement: advance time_viewed to the
+   observed idle watermark, never regressing it and never
+   touching time_updated (viewing is not activity). Row-only
+   update: the caller may hold a metadata copy without history,
+   so this must not go through save_session. *)
+let mark_session_viewed store session_id ~viewed =
+  let* _ =
+    exec store
+      (Printf.sprintf
+         "UPDATE session_v2 SET time_viewed = CASE WHEN time_viewed IS NULL OR time_viewed < %Ld THEN %Ld ELSE time_viewed END, time_updated = time_updated WHERE id = %s;"
+         viewed viewed (sql_text session_id))
+  in
+  Ok ()
+
 let session_claimed store session_id =
   let* row =
     query_one store [ "1" ]

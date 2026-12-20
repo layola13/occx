@@ -286,7 +286,9 @@ let session_entry_of ?directory (session : Session.t) =
     ?subpath:session.subpath ?parent_id:session.parentID
     ~archived:(session.time_archived <> None)
     ~created_ms:session.time_created ~updated_ms:session.time_updated
-    ?footer ?gutter ~cost:(cost_of_session session) ()
+    ?footer ?gutter ~cost:(cost_of_session session)
+    ?idle_ms:session.time_idle ?viewed_ms:session.time_viewed
+    ?outcome:session.outcome ()
 
 (* context/local.tsx syncs every pinned id on its own (tabs
    disabled only) and dialog-session-list.tsx adds pins back from
@@ -1500,6 +1502,10 @@ type hooks = {
     Tui_screens.stash_entry list -> Tui_screens.stash_entry list option;
   on_stash_loaded : unit -> Tui_screens.stash_entry list;
   on_session_metadata : string -> Session.t option;
+  (* session.view acknowledgement (session-tabs.tsx): post the
+     viewed watermark for the root session being read; Error
+     drives the retry backoff *)
+  on_session_view : Session.t -> int64 -> (unit, string) result;
   on_update_action : Tui_screens.update_action -> unit;
   on_workspace_delete : string -> unit;
   on_workspace_refresh : unit -> unit;
@@ -1606,6 +1612,10 @@ let default_hooks =
     on_stash_reload = (fun _ -> None);
     on_stash_loaded = (fun () -> []);
     on_session_metadata = (fun _ -> None);
+    on_session_view =
+      (fun session idle ->
+        Session_view.apply_view session ~idle;
+        Ok ());
     on_update_action = (fun _ -> ());
     on_workspace_delete = (fun _ -> ());
     on_workspace_refresh = (fun () -> ());
@@ -1909,6 +1919,20 @@ let hooks_of_env (env : Tui_data.env) =
     on_stash_loaded = (fun () -> Tui_data.stash_loaded ~path:stash_file);
     on_session_metadata =
       (fun id -> Session_store.get_metadata env.store id);
+    on_session_view =
+      (fun session idle ->
+        Session_view.apply_view session ~idle;
+        match
+          (Option.bind env.deep Session_deep.db_of, session.time_viewed)
+        with
+        | Some db, Some viewed -> (
+            match
+              Sqlite_store.mark_session_viewed db (Session.id session)
+                ~viewed
+            with
+            | Ok () -> Ok ()
+            | Error _ -> Error "session.view persist failed")
+        | _ -> Ok ());
     on_rename_submit =
       (fun session_id title ->
         match Session_store.get env.store session_id with
@@ -2728,6 +2752,46 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
           write_program (List.rev !records)
         end)
     in
+    (* session.view acknowledgement (session-tabs.tsx): the
+       viewed watermark is server-global, so ack even with tabs
+       disabled. Rides the same idle/drive cadence as program
+       status; the state machine records the watermark before
+       posting and retries failures with backoff. *)
+    let view_ack = ref Session_view.ack_empty in
+    let sync_session_view () =
+      let st = !state in
+      if not (Tui_app.is_home st) then begin
+        let current = (Tui_app.tui st).Tui.session in
+        (* ack the root: background subagent completions wake the
+           parent, whose idle transition carries the signal *)
+        let rec root depth (session : Session.t) =
+          match session.parentID with
+          | Some parent when depth < 16 -> (
+              match hooks.on_session_metadata parent with
+              | Some parent_session -> root (depth + 1) parent_session
+              | None -> session)
+          | _ -> session
+        in
+        let session = root 0 current in
+        let now = Unix.gettimeofday () in
+        let next, post =
+          Session_view.ack_due !view_ack ~now
+            ~focused:(Tui_notty.terminal_focused_value ())
+            ~session_id:(Session.id session) ~idle:session.time_idle
+            ~viewed:session.time_viewed
+        in
+        view_ack := next;
+        match post with
+        | None -> ()
+        | Some idle -> (
+            match hooks.on_session_view session idle with
+            | Ok () -> view_ack := Session_view.ack_succeeded !view_ack
+            | Error _ ->
+                view_ack :=
+                  Session_view.ack_failed !view_ack ~now
+                    ~session_id:(Session.id session) ~idle)
+      end
+    in
     let clear_program_status () =
       if !program_queried then begin
         let records = ref [] in
@@ -2913,7 +2977,8 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                           state := Tui_app.tick !state
                         end;
                         draw_locked ~force:true ()));
-                (try sync_program_status () with _ -> ())
+                (try sync_program_status () with _ -> ());
+                (try sync_session_view () with _ -> ())
               end
             done)
           ()
@@ -4518,6 +4583,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
          (* OSC 7501 sync + stash watch poll: both ride the idle
             loop cadence (<=1s idle, faster while animating) *)
          (try sync_program_status () with _ -> ());
+         (try sync_session_view () with _ -> ());
          let watch_now = Unix.gettimeofday () in
          if watch_now -. !stash_watch_last >= 0.5 then begin
            stash_watch_last := watch_now;

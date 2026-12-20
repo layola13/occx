@@ -43,6 +43,70 @@ let unread attention =
   | Some _, None -> true
   | _ -> false
 
+(* session-tabs.tsx status.unread: root only, failed outcome is
+   the error badge, anything else activity. *)
+let unread_kind ~idle ~viewed ~outcome =
+  if not (unread { idle; viewed; outcome; updated = 0L }) then None
+  else if outcome = Some "failed" then Some `Error
+  else Some `Activity
+
+(* The session.view acknowledgement effect (session-tabs.tsx):
+   viewed state is server-global, so it runs even with tabs
+   disabled. Only while the terminal is focused and a session
+   route is shown; the watermark is recorded before the request
+   so event-driven re-runs don't re-post it. A failure forgets
+   the watermark and retries with backoff (250ms doubling,
+   capped at 5s); a success resets the attempt count. *)
+type ack_state = {
+  acknowledged : (string * int64) list;
+  attempt : int;
+  retry_at : float; (* epoch seconds; 0 = no retry pending *)
+}
+
+let ack_empty = { acknowledged = []; attempt = 0; retry_at = 0. }
+
+let view_retry_delay attempt =
+  min (0.25 *. (2. ** float_of_int attempt)) 5.
+
+(* Decide whether to post session.view now. Returns the next
+   state (watermark recorded when posting) and the idle
+   watermark to post, if any. *)
+let ack_due state ~now ~focused ~session_id ~idle ~viewed =
+  match idle with
+  | None -> (state, None)
+  | Some idle ->
+      if not focused then (state, None)
+      else if now < state.retry_at then (state, None)
+      else if List.assoc_opt session_id state.acknowledged = Some idle
+      then (state, None)
+      else if
+        not
+          (unread
+             { idle = Some idle; viewed; outcome = None; updated = 0L })
+      then (state, None)
+      else
+        ( {
+            state with
+            acknowledged =
+              (session_id, idle)
+              :: List.filter
+                   (fun (id, _) -> id <> session_id)
+                   state.acknowledged;
+          },
+          Some idle )
+
+let ack_succeeded state = { state with attempt = 0; retry_at = 0. }
+
+let ack_failed state ~now ~session_id ~idle =
+  if List.assoc_opt session_id state.acknowledged <> Some idle then state
+  else
+    {
+      acknowledged =
+        List.filter (fun (id, _) -> id <> session_id) state.acknowledged;
+      attempt = state.attempt + 1;
+      retry_at = now +. view_retry_delay state.attempt;
+    }
+
 (* Apply to a live Session.t (server session.view + execution
    terminal transitions share this path). *)
 let apply_view (session : Session.t) ~idle =

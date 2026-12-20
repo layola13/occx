@@ -154,6 +154,14 @@ type split_pane = {
      request that opened the split *)
 }
 
+(* context/session-tabs.tsx ScrollAnchor: the message at the
+   viewport top edge and its screen row (negative above the
+   viewport). Restoring by message+screenY survives history
+   growth, folds and width changes that an absolute offset
+   does not. The original anchors parts/groups; message is the
+   granularity this renderer registers. *)
+type scroll_anchor = { anchor_message : string; anchor_screen_y : int }
+
 type state = {
   live : Tui_live.state;
   input : Tui_input.state;
@@ -371,8 +379,13 @@ type state = {
   tab_drafts : (string * Tui_input.state) list;
   (* per-tab transcript scroll (context/session-tabs.tsx
      scrollAnchors): leaving a tab scrolled up and returning
-     must land back at the same place, not sticky-bottom *)
-  tab_scroll : (string * int option) list;
+     must land back at the same place, not sticky-bottom.
+     None = following the bottom (no anchor saved). *)
+  tab_scroll : (string * scroll_anchor option) list;
+  (* compaction ids seen running on the last tick: one that
+     completes and folds in place re-anchors like the fold
+     effect (routes/session), without a reload *)
+  running_compactions : string list;
   (* per-session live turn state: sessions run concurrently
      (the original's server executions are per session), so
      switching away stashes the running turn's live fold and
@@ -2022,6 +2035,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       tab_did_drag = false;
       tab_drafts = [];
       tab_scroll = [];
+      running_compactions = [];
       live_by_session = [];
       plugin_panel_focused = false;
       copy_icon_copied = None;
@@ -2275,20 +2289,40 @@ let subagent_running_of state =
    history list + query (Session.history is physically stable
    until a message lands, so a frame never rescans). *)
 let find_matches_cache :
-    (Message.t list * string * Tui_find.match_ list) option ref =
+    (Message.t list * string * bool * Tui_find.match_ list) option ref =
   ref None
 
 let find_matches_of state =
   if not state.find_open then []
   else
-    let history = Session.history (tui state).Tui.session in
+    let tui = tui state in
+    let history = Session.history tui.Tui.session in
     match !find_matches_cache with
-    | Some (cached_history, query, matches)
-      when cached_history == history && query = state.find_query ->
+    | Some (cached_history, query, source, matches)
+      when cached_history == history && query = state.find_query
+           && source = tui.Tui.session_markdown_source ->
         matches
     | _ ->
-        let matches = Tui_find.matches history state.find_query in
-        find_matches_cache := Some (history, state.find_query, matches);
+        (* shown counting: markdown parts count what the render
+           shows, not their source (find-view.tsx) *)
+        let needle = Tui_find.pattern state.find_query in
+        let shown (part : Tui_find.part) =
+          if not part.markdown then None
+          else
+            Tui_message.find_shown_count ~theme:tui.Tui.theme
+              ~mode:
+                (if tui.Tui.session_markdown_source then
+                   Tui_message.Source
+                 else Tui_message.Rendered)
+              part.text needle
+        in
+        let matches = Tui_find.matches ~shown history state.find_query in
+        find_matches_cache :=
+          Some
+            ( history,
+              state.find_query,
+              tui.Tui.session_markdown_source,
+              matches );
         matches
 
 (* findIndex/findCurrent: the selected match, else the first; a
@@ -2612,6 +2646,92 @@ let anchor_after_auto_fold ~before ~after =
                  | None -> after)
              | None -> after)
       end
+
+(* --- tab scroll anchors (session-tabs.tsx + routes/session
+   saveScrollAnchor/restoreScrollPosition) --- *)
+
+let running_compaction_ids_of session =
+  Session.history session
+  |> List.filter_map (function
+       | Message.Compaction
+           { base; status = Message.Compaction_running _; _ } ->
+           Some base.id
+       | _ -> None)
+
+(* saveScrollAnchor: following the bottom saves nothing. Else
+   the anchor is the last message whose top sits at or above
+   the viewport top, keeping its screen row; no candidate
+   (everything below) anchors the first message. The original
+   insets assistant/group part anchors by 1 because the part
+   node sits below its header/gap row; a message anchor's top
+   is that header row, so the inset is 0 here. *)
+let save_scroll_anchor state =
+  if not (away_from_bottom_of state) then None
+  else
+    let _, _, _, offset = transcript_geometry state in
+    let candidates =
+      message_row_starts_of state
+      |> List.filter (fun (_, _, height) -> height > 0)
+      |> List.map (fun (id, start, _) -> (id, start + 1 - offset))
+    in
+    let anchor =
+      List.fold_left
+        (fun best (id, screen_y) ->
+          if screen_y > 0 then best
+          else
+            match best with
+            | Some (_, best_y) when best_y >= screen_y -> best
+            | _ -> Some (id, screen_y))
+        None candidates
+    in
+    match anchor with
+    | Some (id, screen_y) ->
+        Some { anchor_message = id; anchor_screen_y = screen_y }
+    | None -> (
+        match candidates with
+        | (id, screen_y) :: _ ->
+            Some { anchor_message = id; anchor_screen_y = screen_y }
+        | [] -> None)
+
+(* restoreScrollPosition: land the anchored message back on
+   its screen row. A place deeper than the gap below a summary
+   that has since folded was inside the summary and goes back
+   to its divider line. A vanished anchor (or none saved)
+   follows the bottom. *)
+let restore_scroll_anchor state anchor =
+  match anchor with
+  | None -> { state with transcript_offset = None }
+  | Some anchor -> (
+      match
+        List.find_opt
+          (fun (id, _, _) -> id = anchor.anchor_message)
+          (message_row_starts_of state)
+      with
+      | None -> { state with transcript_offset = None }
+      | Some (_, start, _) ->
+          let folded_compaction =
+            (tui state).Tui.compaction_fold
+            && List.exists
+                 (fun message ->
+                   Message.id message = anchor.anchor_message
+                   && Tui_message.compaction_can_fold message
+                   && not (compaction_expanded_of state anchor.anchor_message))
+                 (Session.history (tui state).Tui.session)
+          in
+          let screen_y =
+            if anchor.anchor_screen_y < -1 && folded_compaction then 0
+            else anchor.anchor_screen_y
+          in
+          set_offset state (start + 1 - screen_y))
+
+(* Closing a tab drops its anchor (scrollAnchors.delete): a
+   reopened tab starts at the bottom, not the old place. *)
+let forget_tab_scroll state session_id =
+  {
+    state with
+    tab_scroll =
+      List.filter (fun (id, _) -> id <> session_id) state.tab_scroll;
+  }
 
 (* --- Find actions (routes/session find state machine) --- *)
 
@@ -3072,14 +3192,18 @@ let switch_session state (session : Session.t) =
     :: List.filter (fun (id, _) -> id <> outgoing) state.tab_drafts
   in
   let tab_scroll =
-    (outgoing, state.transcript_offset)
+    (outgoing, save_scroll_anchor state)
     :: List.filter (fun (id, _) -> id <> outgoing) state.tab_scroll
   in
   let transcript_offset =
     if Session.id session = outgoing then state.transcript_offset
+    else None
+  in
+  let scroll_anchor =
+    if Session.id session = outgoing then None
     else
       match List.assoc_opt (Session.id session) tab_scroll with
-      | Some offset -> offset
+      | Some anchor -> anchor
       | None -> None
   in
   let input =
@@ -3225,21 +3349,30 @@ let switch_session state (session : Session.t) =
     { tabs with Tui_sidebar.tabs = Tui_sidebar.dedupe_tabs tabs.Tui_sidebar.tabs }
   in
   let result = sync_agent_color { state with tabs } in
+  let result =
+    {
+      result with
+      running_compactions = running_compaction_ids_of session;
+    }
+  in
   if Session.id session = Session.id before_state.live.app.tui.Tui.session then
     (* same-session reload: a compaction that completed and
        folded under the reader anchors like the fold effect *)
     anchor_after_auto_fold ~before:before_state ~after:result
   else
     (* the session route remounts on navigation: Find state
-       does not carry across sessions *)
-    {
-      result with
-      find_open = false;
-      find_query = "";
-      find_cursor = 0;
-      find_selected = None;
-      find_found = None;
-    }
+       does not carry across sessions; the tab's scroll anchor
+       restores by message+screenY *)
+    restore_scroll_anchor
+      {
+        result with
+        find_open = false;
+        find_query = "";
+        find_cursor = 0;
+        find_selected = None;
+        find_found = None;
+      }
+      scroll_anchor
 
 (* --- generic plugin split layout --- *)
 
@@ -6304,7 +6437,8 @@ let rec dispatch_command state command =
        | Tui_sidebar.Reopened session_id ->
            (state, Activate_session session_id)
        | Tui_sidebar.Closed session_id ->
-           (state, Command ("session.tab.closed:" ^ session_id))
+           ( forget_tab_scroll state session_id,
+             Command ("session.tab.closed:" ^ session_id) )
        | Tui_sidebar.No_tab_action -> (state, Continue))
   | "variant.cycle" -> cycle_variant state
   | "variant.list" ->
@@ -7727,6 +7861,50 @@ let request_permission state request =
 let tick ?now state =
   let now = Option.value now ~default:(Unix.gettimeofday ()) in
   let state = close_find_if_prompt_replaced state in
+  let state =
+    (* routes/session fold effect, in place: a compaction that
+       was streaming open completes and folds under the reader
+       without a reload. Its divider is what is left of a place
+       inside the summary; a reader below keeps theirs
+       (pinAbove). Following the bottom stays there. The
+       before geometry is reconstructed by holding the summary
+       open, since history already carries the completion. *)
+    let session = (tui state).Tui.session in
+    (* idle with nothing tracked: no scan, state identity kept
+       (the idle loop skips the frame on physical equality) *)
+    let running =
+      if state.running_compactions = [] && not (is_running state) then []
+      else running_compaction_ids_of session
+    in
+    let completed_folded =
+      if not (tui state).Tui.compaction_fold then []
+      else
+        List.filter
+          (fun id ->
+            (not (List.mem id running))
+            && List.exists
+                 (fun message ->
+                   Message.id message = id
+                   && Tui_message.compaction_can_fold message
+                   && not (compaction_expanded_of state id))
+                 (Session.history session))
+          state.running_compactions
+    in
+    let state =
+      if running = state.running_compactions then state
+      else { state with running_compactions = running }
+    in
+    if completed_folded = [] || not (away_from_bottom_of state) then state
+    else
+      let before =
+        List.fold_left
+          (fun st id ->
+            set_group_expanded_value st
+              (Tui_message.compaction_key id) true)
+          state completed_folded
+      in
+      anchor_after_auto_fold ~before ~after:state
+  in
   (* split pane periodic refresh (stream events force it from
      merge_live; the tick covers tool-running silence, settle,
      another terminal's turns, and the Working animation) *)
@@ -9078,7 +9256,8 @@ let step_tabs_key state key =
   | Tui_sidebar.Activate session_id -> (state, Activate_session session_id)
   | Tui_sidebar.Reopened session_id -> (state, Activate_session session_id)
   | Tui_sidebar.Closed session_id ->
-      (state, Command ("session.tab.closed:" ^ session_id))
+      ( forget_tab_scroll state session_id,
+        Command ("session.tab.closed:" ^ session_id) )
   | Tui_sidebar.No_tab_action -> (state, Continue)
 
 (* session-tabs.tsx TabContextMenu onSelect *)
@@ -9110,7 +9289,7 @@ let run_tab_menu_action state index =
                  Copy_selection id )
            | 3 ->
                let tabs, _ = Tui_sidebar.close_tab_by_id state.tabs id in
-               ( { state with tabs; tab_hovered = None },
+               ( forget_tab_scroll { state with tabs; tab_hovered = None } id,
                  Command ("session.tab.closed:" ^ id) )
            | index -> (
                match List.nth_opt state.plugin_menu_items (index - 4) with
@@ -12576,7 +12755,8 @@ let fork_pending_lines ~width ~height _state =
    its form is pending. Tabs carry no live status of their own,
    so overlay it at render time. *)
 let tabs_with_status state (tabs_state : Tui_sidebar.tabs_state) =
-  let current = (tui state).Tui.session.Session.id in
+  let session = (tui state).Tui.session in
+  let current = session.Session.id in
   {
     tabs_state with
     Tui_sidebar.tabs =
@@ -12598,7 +12778,34 @@ let tabs_with_status state (tabs_state : Tui_sidebar.tabs_state) =
             then Some Tui_sidebar.Attention_question
             else None
           in
-          { tab with Tui_sidebar.busy; attention })
+          (* session-tabs.tsx status.unread: root session only,
+             idle past the viewed watermark; failed outcome is
+             the error badge. The viewed session reads its live
+             object (the ack clears it in place); other tabs read
+             the sessions snapshot. *)
+          let unread =
+            let kind =
+              if tab.session_id = current then
+                Session_view.unread_kind ~idle:session.time_idle
+                  ~viewed:session.time_viewed ~outcome:session.outcome
+              else
+                match
+                  List.find_opt
+                    (fun (entry : Tui_dialog.session_entry) ->
+                      entry.id = tab.session_id)
+                    state.sessions
+                with
+                | Some entry ->
+                    Session_view.unread_kind ~idle:entry.idle_ms
+                      ~viewed:entry.viewed_ms ~outcome:entry.outcome
+                | None -> None
+            in
+            match kind with
+            | Some `Error -> Some Tui_sidebar.Error_unread
+            | Some `Activity -> Some Tui_sidebar.Activity
+            | None -> None
+          in
+          { tab with Tui_sidebar.busy; attention; unread })
         tabs_state.Tui_sidebar.tabs;
   }
 
@@ -14203,14 +14410,16 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   Tui_sidebar.close_tab_by_id state.tabs
                     tab.Tui_sidebar.session_id
                 in
-                ( {
-                    state with
-                    tabs = tabs_state;
-                    tab_hovered = None;
-                    tab_dragging = None;
-                    tab_preview = None;
-                    tab_did_drag = false;
-                  },
+                ( forget_tab_scroll
+                    {
+                      state with
+                      tabs = tabs_state;
+                      tab_hovered = None;
+                      tab_dragging = None;
+                      tab_preview = None;
+                      tab_did_drag = false;
+                    }
+                    tab.Tui_sidebar.session_id,
                   Command
                     ("session.tab.closed:" ^ tab.Tui_sidebar.session_id)
                 )
@@ -14355,13 +14564,15 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     Tui_sidebar.close_tab_by_id state.tabs
                       tab.Tui_sidebar.session_id
                   in
-                  ( {
-                      state with
-                      tabs = tabs_state;
-                      tab_hovered = None;
-                      tab_dragging = None;
-                      tab_preview = None;
-                    },
+                  ( forget_tab_scroll
+                      {
+                        state with
+                        tabs = tabs_state;
+                        tab_hovered = None;
+                        tab_dragging = None;
+                        tab_preview = None;
+                      }
+                      tab.Tui_sidebar.session_id,
                     Command
                       ("session.tab.closed:" ^ tab.Tui_sidebar.session_id)
                   )

@@ -3672,7 +3672,7 @@ let session_environment ctx request params =
             (invalid_request ~field:"variables" "variables is required"))
 
 let session_view ctx request params =
-  with_session ctx params (fun _session_id session ->
+  with_session ctx params (fun session_id session ->
       let* payload = parse_body request in
       match Json.find "idle" payload with
       | Some idle -> (
@@ -3680,6 +3680,18 @@ let session_view ctx request params =
           | Some millis ->
               Session_view.apply_view session
                 ~idle:(Int64.of_int millis);
+              (* viewed state is server-global: persist the
+                 watermark row-only so other clients/terminals
+                 see the ack without a later save *)
+              (match
+                 ( Session_deep.db_of ctx.deep,
+                   session.Session.time_viewed )
+               with
+               | Some db, Some viewed ->
+                   ignore
+                     (Sqlite_store.mark_session_viewed db session_id
+                        ~viewed)
+               | _ -> ());
               Ok no_content
           | None ->
               Error (invalid_request ~field:"idle" "idle must be a number"))
