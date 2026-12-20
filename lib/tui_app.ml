@@ -7164,9 +7164,17 @@ let next_pending ?session state session_id =
         },
         Some entry )
 
-let dequeue state =
+(* [hold_queue]: after an error settle (free limit above all)
+   a Queue-delivery prompt stays parked instead of being
+   consumed by a turn that immediately fails the same way;
+   goal resume / the next successful turn delivers it. Steer
+   still drains after an error, as before. *)
+let dequeue ?(hold_queue = false) state =
   let session_id = Session.id (tui state).Tui.session in
   match next_pending state session_id with
+  | state, Some entry
+    when hold_queue && entry.pending_delivery = Queue ->
+      ({ state with queued = entry :: state.queued }, Continue)
   | state, Some entry ->
       if is_goal_command_text entry.pending_text then
         stash_goal_submit ~session_id ~files:entry.pending_files
@@ -7710,11 +7718,23 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
             (* Drain this session's parked prompts (steer first,
                then one queue), admitting against the drive
                session even if another tab is current now. *)
-            let next_entry target_id target_session =
+            let next_entry ?(hold_queue = false) target_id target_session =
               with_state_lock (fun () ->
                   match
                     next_pending ~session:target_session !state target_id
                   with
+                  | next_state, Some entry
+                    when hold_queue
+                         && entry.pending_delivery = Queue ->
+                      (* error settle (free limit pausing the
+                         goal): keep the queued prompt parked
+                         for resume; do not admit it into
+                         history, or the next drain filters it
+                         as already promoted and it never runs *)
+                      state :=
+                        { next_state with
+                          queued = entry :: next_state.queued };
+                      None
                   | next_state, Some entry ->
                       state := next_state;
                       let admit_state =
@@ -7753,7 +7773,12 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                       state := next_state;
                       None)
             in
-            match next_entry session_id drive_session with
+            match
+              next_entry
+                ~hold_queue:
+                  (match result with Error _ -> true | Ok () -> false)
+                session_id drive_session
+            with
             | Some entry ->
                 run ~session:drive_session
                   ~live:(Tui_live.begin_turn live entry.pending_text)

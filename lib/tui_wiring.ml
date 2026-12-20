@@ -2370,7 +2370,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
           Thread.join ticker)
         (fun () ->
           let rec drive_loop prompt =
-            let next, _ =
+            let next, result =
               Tui_app.drive ~shared_state:state
                 ~on_render:(fun _ -> draw ())
                 ~ask ~poll_event ~on_pending_action
@@ -2385,7 +2385,12 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
             in
             if Tui_app.drive_running current_id then ()
             else
-              match Tui_app.dequeue !state with
+              match
+                Tui_app.dequeue
+                  ~hold_queue:
+                    (match result with Error _ -> true | Ok () -> false)
+                  !state
+              with
               | next, Tui_app.Submit text ->
                   state := next;
                   drive_loop text
