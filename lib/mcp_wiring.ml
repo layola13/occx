@@ -1861,6 +1861,8 @@ let disconnect_one registry name =
   | Some server ->
       disconnect server;
       server.status <- Mcp.Disabled;
+      (* The disabled row drops the serverInfo title (par192). *)
+      server.title <- None;
       true
 
 (* ---------- tools for the loop and the provider ---------- *)

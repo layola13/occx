@@ -2393,7 +2393,10 @@ let initialize ~timeout_ms client =
   in
   match request client ~timeout_ms "initialize" params with
   | Error _ as error -> error
-  | Ok result ->
+  | Ok result -> (
+      match Mcp.validate_initialize_result result with
+      | Error message -> Error (Rpc message)
+      | Ok () ->
       (match result with
        | Json.Object fields ->
            client.protocol_version <-
@@ -2405,11 +2408,14 @@ let initialize ~timeout_ms client =
            client.instructions <-
              Mcp.trimmed (string_field fields "instructions")
        | _ -> ());
-      (match notify client ~timeout_ms "notifications/initialized" (Json.Object []) with
-       | Ok () ->
-           start_get_stream client;
-           Ok ()
-       | Error _ as error -> error)
+          (match
+             notify client ~timeout_ms "notifications/initialized"
+               (Json.Object [])
+           with
+          | Ok () ->
+              start_get_stream client;
+              Ok ()
+          | Error _ as error -> error))
 
 let discover ~timeout_ms client =
   match request client ~timeout_ms "server/discover" (Json.Object []) with

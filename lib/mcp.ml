@@ -2853,6 +2853,151 @@ let trimmed = function
       if text = "" then None else Some text
   | None -> None
 
+(* The SDK validates the initialize result against its schema
+   before negotiating: a malformed result fails the connection
+   with "Invalid result for initialize: <zod issues>", and a
+   well-formed but unsupported protocolVersion fails with
+   "Server's protocol version is not supported: <version>"
+   (par192 dual-serve). Supported legacy revisions are the
+   SDK's list. *)
+let supported_legacy_versions =
+  [ "2025-11-25"; "2025-06-18"; "2025-03-26"; "2024-11-05"; "2024-10-07" ]
+
+let validate_initialize_result result =
+  let issues = ref [] in
+  let received = function
+    | None -> "undefined"
+    | Some Json.Null -> "null"
+    | Some (Json.Bool _) -> "boolean"
+    | Some (Json.Number _) -> "number"
+    | Some (Json.String _) -> "string"
+    | Some (Json.Array _) -> "array"
+    | Some (Json.Object _) -> "object"
+  in
+  let issue expected path value =
+    issues :=
+      Json.Object
+        [
+          ("expected", Json.String expected);
+          ("code", Json.String "invalid_type");
+          ( "path",
+            Json.Array
+              (List.map
+                 (function
+                   | `Key key -> Json.String key
+                   | `Index index -> Json.Number (string_of_int index))
+                 path) );
+          ( "message",
+            Json.String
+              (Printf.sprintf "Invalid input: expected %s, received %s"
+                 expected (received value)) );
+        ]
+      :: !issues
+  in
+  let field fields key = List.assoc_opt key fields in
+  let req_string fields path key =
+    match field fields key with
+    | Some (Json.String _) -> ()
+    | value -> issue "string" (path @ [ `Key key ]) value
+  in
+  let opt_string fields path key =
+    match field fields key with
+    | None | Some (Json.String _) -> ()
+    | value -> issue "string" (path @ [ `Key key ]) value
+  in
+  let opt_bool fields path key =
+    match field fields key with
+    | None | Some (Json.Bool _) -> ()
+    | value -> issue "boolean" (path @ [ `Key key ]) value
+  in
+  let opt_record fields path key =
+    match field fields key with
+    | None | Some (Json.Object _) -> ()
+    | value -> issue "record" (path @ [ `Key key ]) value
+  in
+  let icons fields path =
+    match field fields "icons" with
+    | None -> ()
+    | Some (Json.Array items) ->
+        List.iteri
+          (fun index item ->
+            let ipath = path @ [ `Key "icons"; `Index index ] in
+            match item with
+            | Json.Object icon ->
+                req_string icon ipath "src";
+                opt_string icon ipath "mimeType";
+                opt_string icon ipath "theme";
+                (match field icon "sizes" with
+                | None -> ()
+                | Some (Json.Array sizes) ->
+                    List.iteri
+                      (fun sindex size ->
+                        match size with
+                        | Json.String _ -> ()
+                        | value ->
+                            issue "string"
+                              (ipath @ [ `Key "sizes"; `Index sindex ])
+                              (Some value))
+                      sizes
+                | Some value ->
+                    issue "array" (ipath @ [ `Key "sizes" ]) (Some value))
+            | value -> issue "object" ipath (Some value))
+          items
+    | Some value -> issue "array" (path @ [ `Key "icons" ]) (Some value)
+  in
+  let version = ref None in
+  (match result with
+  | Json.Object fields ->
+      (match field fields "protocolVersion" with
+      | Some (Json.String text) -> version := Some text
+      | value -> issue "string" [ `Key "protocolVersion" ] value);
+      (match field fields "capabilities" with
+      | Some (Json.Object capabilities) ->
+          let cpath = [ `Key "capabilities" ] in
+          opt_record capabilities cpath "experimental";
+          opt_record capabilities cpath "logging";
+          opt_record capabilities cpath "completions";
+          opt_record capabilities cpath "extensions";
+          List.iter
+            (fun (key, leaves) ->
+              match field capabilities key with
+              | None -> ()
+              | Some (Json.Object sub) ->
+                  List.iter (opt_bool sub (cpath @ [ `Key key ])) leaves
+              | Some value ->
+                  issue "object" (cpath @ [ `Key key ]) (Some value))
+            [
+              ("prompts", [ "listChanged" ]);
+              ("resources", [ "subscribe"; "listChanged" ]);
+              ("tools", [ "listChanged" ]);
+            ]
+      | value -> issue "object" [ `Key "capabilities" ] value);
+      (match field fields "serverInfo" with
+      | Some (Json.Object info) ->
+          let spath = [ `Key "serverInfo" ] in
+          req_string info spath "name";
+          req_string info spath "version";
+          opt_string info spath "title";
+          opt_string info spath "description";
+          opt_string info spath "websiteUrl";
+          icons info spath
+      | value -> issue "object" [ `Key "serverInfo" ] value);
+      opt_string fields [] "instructions";
+      opt_record fields [] "_meta"
+  | value -> issue "object" [] (Some value));
+  match List.rev !issues with
+  | _ :: _ as all ->
+      Error
+        (Printf.sprintf "Invalid result for initialize: %s"
+           (Json.to_string_pretty (Json.Array all)))
+  | [] -> (
+      match !version with
+      | Some text when not (List.mem text supported_legacy_versions) ->
+          Error
+            (Printf.sprintf "Server's protocol version is not supported: %s"
+               text)
+      | _ -> Ok ())
+
 let initialize ~timeout_ms client =
   let params =
     Json.Object
@@ -2869,7 +3014,10 @@ let initialize ~timeout_ms client =
   in
   match request_ex client ~timeout_ms "initialize" params with
   | Error error -> Error error
-  | Ok result ->
+  | Ok result -> (
+      match validate_initialize_result result with
+      | Error message -> Error { code = None; message }
+      | Ok () ->
       (match result with
       | Json.Object fields ->
           client.protocol_version <-
@@ -2880,9 +3028,9 @@ let initialize ~timeout_ms client =
           client.capabilities <- List.assoc_opt "capabilities" fields;
           client.instructions <- trimmed (string_field fields "instructions")
       | _ -> ());
-      Result.map_error
-        (fun message -> { code = None; message })
-        (notify client "notifications/initialized" (Json.Object []))
+          Result.map_error
+            (fun message -> { code = None; message })
+            (notify client "notifications/initialized" (Json.Object [])))
 
 (* server/discover: the 2026-07-28 handshake. The result names
    the supported versions, capabilities and instructions, and
