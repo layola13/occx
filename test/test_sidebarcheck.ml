@@ -16,13 +16,21 @@ let contains haystack needle =
   n = 0 || go 0
 
 let () =
-  (* cache_percent: share of total, none when nothing cached *)
-  assert (Tui_util.cache_percent ~cache_read:25666. ~tokens:26460 = Some 97);
-  assert (Tui_util.cache_percent ~cache_read:0. ~tokens:26460 = None);
-  assert (Tui_util.cache_percent ~cache_read:10. ~tokens:0 = None);
+  (* cache_hit_percent (2.6.4): read/(input+read+write) *)
+  assert
+    (Tui_util.cache_hit_percent ~input:794. ~cache_read:25666.
+       ~cache_write:0.
+     = Some "97");
+  assert
+    (Tui_util.cache_hit_percent ~input:1000. ~cache_read:0.
+       ~cache_write:0.
+     = Some "0");
+  assert
+    (Tui_util.cache_hit_percent ~input:0. ~cache_read:0. ~cache_write:0.
+     = None);
   (* sidebar Context section: tokens / % used / % cached *)
   let sidebar =
-    Tui_sidebar.create_sidebar ~tokens:26460 ~percent:1 ~cached_percent:97
+    Tui_sidebar.create_sidebar ~tokens:26460 ~percent:1 ~cached_percent:"97"
       ~color_enabled:false ()
   in
   let lines = Tui_sidebar.context_section ~color:false ~width:42 sidebar in
@@ -51,8 +59,8 @@ let () =
        (Message.assistant ~agent:"build" ~model
           ~tokens:
             {
-              Message.input = 500.;
-              output = 294.;
+              Message.input = 794.;
+              output = 0.;
               reasoning = 0.;
               cache_read = 25666.;
               cache_write = 0.;
@@ -79,7 +87,10 @@ let () =
   assert (contains footer "97% cache");
   assert (Tui.text_width footer <= 80);
   (* usage_of_session carries cached percent *)
-  let tokens, _cost, _model, cached = Tui_wiring.usage_of_session session in
+  let tokens, _cost, _model, cached, cold =
+    Tui_wiring.usage_of_session session
+  in
   assert (tokens = Some 26460);
-  assert (cached = Some 97);
+  assert (cached = Some "97");
+  assert (not cold);
   print_endline "test_sidebarcheck ok"

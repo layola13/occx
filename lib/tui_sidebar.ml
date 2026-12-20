@@ -7,7 +7,8 @@
      Context, Limit, MCP, Todo; footer is onboarding + directory.
    - feature-plugins/sidebar/context.tsx: "Context" bold, then
      "<tokens> tokens", "<percent>% used", "<cached>% cached"
-     (cache.read share of the last step, when > 0), "$<cost> spent"
+     (2.6.4 cacheHitPercent; "cold start \u{00b7} 0% cached" on a
+     cache-capable model with no cache read yet), "$<cost> spent"
      muted;
      shown only with usage or cost > 0.
    - feature-plugins/sidebar/limit.tsx: "Limit" bold,
@@ -167,7 +168,8 @@ type sidebar = {
   title_pending : bool;
   tokens : int option;
   percent : int option;
-  cached_percent : int option;
+  cached_percent : string option;
+  cold_start : bool;
   cost : float;
   limit_left : float option;
   limit_danger : bool;
@@ -183,7 +185,8 @@ type sidebar = {
 }
 
 let create_sidebar ?(visible = true) ?(title = "Untitled session")
-    ?(title_pending = false) ?tokens ?percent ?cached_percent ?(cost = 0.)
+    ?(title_pending = false) ?tokens ?percent ?cached_percent
+    ?(cold_start = false) ?(cost = 0.)
     ?limit_left
     ?(limit_danger = false) ?(mcp = []) ?(mcp_open = true) ?(todos = [])
     ?(todo_open = true) ?(onboarding = false) ?(scroll = 0) ?directory
@@ -195,6 +198,7 @@ let create_sidebar ?(visible = true) ?(title = "Untitled session")
     tokens;
     percent;
     cached_percent;
+    cold_start;
     cost;
     limit_left;
     limit_danger;
@@ -246,7 +250,8 @@ let context_section ?color ~width s =
               | None -> []
               | Some cached ->
                   [ sidebar_line ?color ~width s muted false
-                      (string_of_int cached ^ "% cached") ]))
+                      (if s.cold_start then "cold start \u{00b7} 0% cached"
+                       else cached ^ "% cached") ]))
     @ (if s.cost > 0. then
          [ sidebar_line ?color ~width s muted false (money s.cost ^ " spent") ]
        else [])

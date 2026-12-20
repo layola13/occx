@@ -539,7 +539,8 @@ let candidates_of ?(files = true) ?(skills = []) ?(references = [])
    tokens <= 0 hides, percent from that assistant's model limit. *)
 let usage_of_session session =
   let tokens = ref None and cost = ref 0. and model = ref None in
-  let cached_percent = ref None in
+  let last_tokens = ref None in
+  let any_cache = ref false in
   List.iter
     (function
       | Message.Assistant { tokens = Some t; cost = c; model = m; _ } ->
@@ -549,15 +550,35 @@ let usage_of_session session =
              +. t.cache_read +. t.cache_write)
           in
           tokens := (if total > 0 then Some total else None);
-          cached_percent :=
-            Tui_util.cache_percent ~cache_read:t.cache_read ~tokens:total;
+          last_tokens := Some t;
+          if t.cache_read > 0. || t.cache_write > 0. then
+            any_cache := true;
           model := Some m;
           cost := !cost +. Option.value c ~default:0.
       | Message.Assistant { cost = c; _ } ->
           cost := !cost +. Option.value c ~default:0.
       | _ -> ())
     (Session.history session);
-  (!tokens, !cost, !model, !cached_percent)
+  (* util/session.ts contextUsage (2.6.4): cacheHitPercent shows
+     only with cache support (any message cached, or the model's
+     cost tiers price cache -- tier check lives in sidebar_of's
+     caller data, approximated here by message history);
+     coldStart = support + prompt tokens + no cache read yet. *)
+  let cached_percent, cold_start =
+    match !last_tokens with
+    | None -> (None, false)
+    | Some t ->
+        let prompt =
+          max 0. t.Message.input +. max 0. t.cache_read
+          +. max 0. t.cache_write
+        in
+        if not !any_cache then (None, false)
+        else
+          ( Tui_util.cache_hit_percent ~input:t.input
+              ~cache_read:t.cache_read ~cache_write:t.cache_write,
+            prompt > 0. && t.cache_read <= 0. )
+  in
+  (!tokens, !cost, !model, cached_percent, cold_start)
 
 (* util/todo.ts sessionTodos: last completed todowrite input. *)
 let todos_of_session session =
@@ -639,7 +660,9 @@ let sidebar_title = session_title_fallback
 let sidebar_of ?context_limit ?(context_limits = []) ?usage_view
     ?provider ?model ?previous ?(mcp_servers = [])
     ?(onboarding = false) ~directory ~theme ~color_enabled session =
-  let tokens, cost, last_model, cached_percent = usage_of_session session in
+  let tokens, cost, last_model, cached_percent, cold_start =
+    usage_of_session session
+  in
   let limit =
     match last_model with
     | Some m ->
@@ -692,6 +715,7 @@ let sidebar_of ?context_limit ?(context_limits = []) ?usage_view
   Tui_sidebar.create_sidebar ~visible ~mcp_open ~todo_open ~scroll
     ~title:(sidebar_title session)
     ~title_pending:(session.title = None) ?tokens ?percent ?cached_percent
+    ~cold_start
     ~cost
     ?limit_left ~limit_danger ~mcp ~todos:(todos_of_session session)
     ~onboarding
@@ -1048,7 +1072,7 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
    state so the draw skip still applies. *)
 let refresh_sidebar_usage state data =
   let tui = Tui_app.tui state in
-  let tokens, cost, last_model, cached_percent =
+  let tokens, cost, last_model, cached_percent, cold_start =
     usage_of_session tui.Tui.session
   in
   let limit =
@@ -1071,13 +1095,15 @@ let refresh_sidebar_usage state data =
   if sidebar.Tui_sidebar.tokens = tokens
      && sidebar.Tui_sidebar.percent = percent
      && sidebar.Tui_sidebar.cached_percent = cached_percent
+     && sidebar.Tui_sidebar.cold_start = cold_start
      && sidebar.Tui_sidebar.cost = cost
   then state
   else
     {
       state with
       Tui_app.sidebar =
-        { sidebar with Tui_sidebar.tokens; percent; cached_percent; cost };
+        { sidebar with
+          Tui_sidebar.tokens; percent; cached_percent; cold_start; cost };
     }
 
 (* Refresh the caller-fed snapshots in place (catalog/store may

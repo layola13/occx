@@ -1949,14 +1949,63 @@ let script_label codes job =
   | Some line -> line
   | None -> Option.value job.title ~default:"Script"
 
-(* Share of the last step's context tokens served from cache
-   (cache.read / total), rounded; None when nothing was cached. *)
-let cache_percent ~cache_read ~tokens =
-  if cache_read <= 0. || tokens <= 0 then None
+(* util/session-turn.ts cacheHitPercent (2.6.4): prompt cache hit
+   ratio cache.read / (input + cache.read + cache.write) * 100,
+   None when the step has no prompt tokens. One decimal kept
+   between 99% and 100% (floor) so near-full hits stay distinct
+   from 100%; otherwise rounded. Formatted as shown. *)
+let cache_hit_percent ~input ~cache_read ~cache_write =
+  let read = max 0. cache_read in
+  let write = max 0. cache_write in
+  let input = max 0. input in
+  let prompt = input +. read +. write in
+  if prompt <= 0. then None
   else
-    Some
-      (int_of_float
-         (Float.round (cache_read /. float_of_int tokens *. 100.)))
+    let raw = read /. prompt *. 100. in
+    if raw >= 99. && raw < 100. then
+      Some (Printf.sprintf "%.1f" (Float.floor (raw *. 10.) /. 10.))
+    else Some (string_of_int (int_of_float (Float.round raw)))
+
+(* feature-plugins/prompt/footer.tsx promptFooterLayout (2.6.4):
+   progressively shed extras (cache %, subagent breakdown) before
+   hiding core context/cost; shortcuts keep their place while
+   they fit. [width] is terminal width - 8. Returns usage items
+   and whether shortcuts show. *)
+let prompt_footer_layout ~width ~core ~extras ~shortcuts =
+  let available = max 0 (width - min 28 (width / 2)) in
+  let shortcut_text = String.concat " \u{00b7} " shortcuts in
+  let candidates =
+    List.init (List.length extras + 1) (fun i ->
+        let keep = List.length extras - i in
+        core @ List.filteri (fun j _ -> j < keep) extras)
+    |> List.filter (fun items -> items <> [])
+  in
+  let join items = String.concat " \u{00b7} " items in
+  let rec with_shortcuts = function
+    | [] -> None
+    | items :: rest ->
+        if
+          shortcut_text <> ""
+          && string_width (join items ^ " \u{00b7} " ^ shortcut_text)
+             <= available
+        then Some (items, true)
+        else with_shortcuts rest
+  in
+  let rec without = function
+    | [] -> None
+    | items :: rest ->
+        if string_width (join items) <= available then Some (items, false)
+        else without rest
+  in
+  match with_shortcuts candidates with
+  | Some result -> result
+  | None -> (
+      match without candidates with
+      | Some result -> result
+      | None ->
+          if shortcut_text <> "" && string_width shortcut_text <= available
+          then ([], true)
+          else ([], false))
 
 let format_context_usage tokens percent =
   let value = locale_number (float_of_int tokens) in

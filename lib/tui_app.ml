@@ -10500,10 +10500,29 @@ let content_lines_inner ?color ~width ~height state =
                           (Background_jobs.list e.id)))
                state.sessions)
         in
+        (* busyCounts (2.6.4 tabs.ts): scripts, images, videos,
+           subagents, shells -- listed jobs are own-session only. *)
+        let own_jobs =
+          Background_jobs.list session.Session.id
+          |> List.filter (fun (job : Background_jobs.job) ->
+                 job.status = Background_jobs.Running)
+        in
+        let count_kind kind =
+          List.length
+            (List.filter
+               (fun (job : Background_jobs.job) -> job.kind = kind)
+               own_jobs)
+        in
         let live =
           List.filter_map
             (fun (count, noun) -> live_label count noun)
-            [ (scripts, "script"); (subagents, "subagent"); (shells, "shell") ]
+            [
+              (scripts, "script");
+              (count_kind Background_jobs.Image, "image");
+              (count_kind Background_jobs.Video, "video");
+              (subagents, "subagent");
+              (shells, "shell");
+            ]
         in
         let live_item =
           match live with

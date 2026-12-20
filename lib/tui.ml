@@ -445,14 +445,42 @@ let footer_line ?color ?(prefix = []) ~width state =
                              /. float_of_int limit *. 100.)))
                  | _ -> None
                in
+               (* footer.tsx (2.6.4): core = usage + cost, extras =
+                  cache % (hidden on cold start) shed first by
+                  promptFooterLayout as width shrinks. *)
                let usage = Tui_util.format_context_usage tokens percent in
-               Some
-                 (match
-                    Tui_util.cache_percent ~cache_read:t.cache_read ~tokens
-                  with
-                  | Some cached ->
-                      usage ^ " \u{00b7} " ^ string_of_int cached ^ "% cache"
-                  | None -> usage))
+               let history = Session.history state.session in
+               let any_cache =
+                 List.exists
+                   (function
+                     | Message.Assistant { tokens = Some u; _ } ->
+                         u.cache_read > 0. || u.cache_write > 0.
+                     | _ -> false)
+                   history
+               in
+               let cold_start =
+                 any_cache
+                 && max 0. t.Message.input +. max 0. t.cache_read
+                    +. max 0. t.cache_write > 0.
+                 && t.cache_read <= 0.
+               in
+               let extras =
+                 if (not any_cache) || cold_start then []
+                 else
+                   match
+                     Tui_util.cache_hit_percent ~input:t.input
+                       ~cache_read:t.cache_read
+                       ~cache_write:t.cache_write
+                   with
+                   | Some cached -> [ cached ^ "% cache" ]
+                   | None -> []
+               in
+               let items, _shortcuts =
+                 Tui_util.prompt_footer_layout
+                   ~width:(max 0 (width - 8)) ~core:[ usage ] ~extras
+                   ~shortcuts:[ "ctrl+p commands" ]
+               in
+               Some (String.concat " \u{00b7} " items))
   in
   let prefix_visible =
     String.concat " \u{00b7} " (List.map fst prefix)
