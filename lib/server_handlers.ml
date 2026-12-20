@@ -6878,7 +6878,24 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
                       ("kind", Json.String "Params") ]))
       | _ -> None
     in
+    (* Session permission/form routes resolve the session in the
+       session-location middleware before the requestID/formID
+       params decode (par202 dual-serve: a missing session with a
+       bad-prefix requestID/formID is SessionNotFoundError 404,
+       not Params 400; a bad-prefix sessionID still 400s first). *)
+    let session_missing_error =
+      if session_location_operation then
+        match param params "sessionID" with
+        | Some session_id
+          when Session_store.get ctx.store session_id = None ->
+            Some (session_not_found session_id)
+        | _ -> None
+      else None
+    in
     match session_param_error with
+    | Some _ as error -> error
+    | None -> (
+    match session_missing_error with
     | Some _ as error -> error
     | None -> (
     match param_pattern_error with
@@ -6901,7 +6918,7 @@ let handler ctx (request : Http_server.request) (route : Protocol.route)
                  decode (handlers/session.ts middleware). *)
               Some (session_not_found session_id)
           | _ -> pv_validate route.operation request
-        else pv_validate route.operation request))))
+        else pv_validate route.operation request)))))
   in
   match pv_error with
   | Some response -> Some response
