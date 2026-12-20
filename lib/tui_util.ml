@@ -1949,6 +1949,15 @@ let script_label codes job =
   | Some line -> line
   | None -> Option.value job.title ~default:"Script"
 
+(* Share of the last step's context tokens served from cache
+   (cache.read / total), rounded; None when nothing was cached. *)
+let cache_percent ~cache_read ~tokens =
+  if cache_read <= 0. || tokens <= 0 then None
+  else
+    Some
+      (int_of_float
+         (Float.round (cache_read /. float_of_int tokens *. 100.)))
+
 let format_context_usage tokens percent =
   let value = locale_number (float_of_int tokens) in
   match percent with

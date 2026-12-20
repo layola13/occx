@@ -17434,7 +17434,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
         Error message
   in
   let paths = Global_paths.current () in
-  let tokens, cost, _ = Tui_wiring.usage_of_session session in
+  let tokens, cost, _, _ = Tui_wiring.usage_of_session session in
   let env : Tui_data.env =
     {
       paths;
@@ -17607,7 +17607,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
     ctx.refresh_connected ();
     let started = Unix.gettimeofday () in
     let result =
-    let tokens, cost, _ =
+    let tokens, cost, _, _ =
       Tui_wiring.usage_of_session !current_session
     in
     let env =

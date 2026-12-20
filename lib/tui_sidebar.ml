@@ -6,7 +6,9 @@
      sidebar.footer slot. Builtin slot order (plugin/builtins.ts):
      Context, Limit, MCP, Todo; footer is onboarding + directory.
    - feature-plugins/sidebar/context.tsx: "Context" bold, then
-     "<tokens> tokens", "<percent>% used", "$<cost> spent" muted;
+     "<tokens> tokens", "<percent>% used", "<cached>% cached"
+     (cache.read share of the last step, when > 0), "$<cost> spent"
+     muted;
      shown only with usage or cost > 0.
    - feature-plugins/sidebar/limit.tsx: "Limit" bold,
      "<dollars> remaining" muted, error color when out/reached.
@@ -165,6 +167,7 @@ type sidebar = {
   title_pending : bool;
   tokens : int option;
   percent : int option;
+  cached_percent : int option;
   cost : float;
   limit_left : float option;
   limit_danger : bool;
@@ -180,7 +183,8 @@ type sidebar = {
 }
 
 let create_sidebar ?(visible = true) ?(title = "Untitled session")
-    ?(title_pending = false) ?tokens ?percent ?(cost = 0.) ?limit_left
+    ?(title_pending = false) ?tokens ?percent ?cached_percent ?(cost = 0.)
+    ?limit_left
     ?(limit_danger = false) ?(mcp = []) ?(mcp_open = true) ?(todos = [])
     ?(todo_open = true) ?(onboarding = false) ?(scroll = 0) ?directory
     ?(theme = Tui_theme.default) ?(color_enabled = true) () =
@@ -190,6 +194,7 @@ let create_sidebar ?(visible = true) ?(title = "Untitled session")
     title_pending;
     tokens;
     percent;
+    cached_percent;
     cost;
     limit_left;
     limit_danger;
@@ -236,7 +241,12 @@ let context_section ?color ~width s =
               | None -> []
               | Some percent ->
                   [ sidebar_line ?color ~width s muted false
-                      (string_of_int percent ^ "% used") ]))
+                      (string_of_int percent ^ "% used") ])
+           @ (match s.cached_percent with
+              | None -> []
+              | Some cached ->
+                  [ sidebar_line ?color ~width s muted false
+                      (string_of_int cached ^ "% cached") ]))
     @ (if s.cost > 0. then
          [ sidebar_line ?color ~width s muted false (money s.cost ^ " spent") ]
        else [])

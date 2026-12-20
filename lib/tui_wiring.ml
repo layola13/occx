@@ -539,6 +539,7 @@ let candidates_of ?(files = true) ?(skills = []) ?(references = [])
    tokens <= 0 hides, percent from that assistant's model limit. *)
 let usage_of_session session =
   let tokens = ref None and cost = ref 0. and model = ref None in
+  let cached_percent = ref None in
   List.iter
     (function
       | Message.Assistant { tokens = Some t; cost = c; model = m; _ } ->
@@ -548,13 +549,15 @@ let usage_of_session session =
              +. t.cache_read +. t.cache_write)
           in
           tokens := (if total > 0 then Some total else None);
+          cached_percent :=
+            Tui_util.cache_percent ~cache_read:t.cache_read ~tokens:total;
           model := Some m;
           cost := !cost +. Option.value c ~default:0.
       | Message.Assistant { cost = c; _ } ->
           cost := !cost +. Option.value c ~default:0.
       | _ -> ())
     (Session.history session);
-  (!tokens, !cost, !model)
+  (!tokens, !cost, !model, !cached_percent)
 
 (* util/todo.ts sessionTodos: last completed todowrite input. *)
 let todos_of_session session =
@@ -636,7 +639,7 @@ let sidebar_title = session_title_fallback
 let sidebar_of ?context_limit ?(context_limits = []) ?usage_view
     ?provider ?model ?previous ?(mcp_servers = [])
     ?(onboarding = false) ~directory ~theme ~color_enabled session =
-  let tokens, cost, last_model = usage_of_session session in
+  let tokens, cost, last_model, cached_percent = usage_of_session session in
   let limit =
     match last_model with
     | Some m ->
@@ -688,7 +691,8 @@ let sidebar_of ?context_limit ?(context_limits = []) ?usage_view
   in
   Tui_sidebar.create_sidebar ~visible ~mcp_open ~todo_open ~scroll
     ~title:(sidebar_title session)
-    ~title_pending:(session.title = None) ?tokens ?percent ~cost
+    ~title_pending:(session.title = None) ?tokens ?percent ?cached_percent
+    ~cost
     ?limit_left ~limit_danger ~mcp ~todos:(todos_of_session session)
     ~onboarding
     ~directory:
@@ -1044,7 +1048,9 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
    state so the draw skip still applies. *)
 let refresh_sidebar_usage state data =
   let tui = Tui_app.tui state in
-  let tokens, cost, last_model = usage_of_session tui.Tui.session in
+  let tokens, cost, last_model, cached_percent =
+    usage_of_session tui.Tui.session
+  in
   let limit =
     match last_model with
     | Some m ->
@@ -1064,13 +1070,14 @@ let refresh_sidebar_usage state data =
   let sidebar = state.Tui_app.sidebar in
   if sidebar.Tui_sidebar.tokens = tokens
      && sidebar.Tui_sidebar.percent = percent
+     && sidebar.Tui_sidebar.cached_percent = cached_percent
      && sidebar.Tui_sidebar.cost = cost
   then state
   else
     {
       state with
       Tui_app.sidebar =
-        { sidebar with Tui_sidebar.tokens; percent; cost };
+        { sidebar with Tui_sidebar.tokens; percent; cached_percent; cost };
     }
 
 (* Refresh the caller-fed snapshots in place (catalog/store may

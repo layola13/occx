@@ -406,7 +406,11 @@ let git_branch directory =
   in
   up directory 0
 
-let footer_line ?color ~width state =
+(* [prefix] items are (visible, styled) footer-slot segments shown
+   left of the usage in the right cluster: live counts
+   ("\u{2193} 6 subagents") and goal status (footer.tsx order:
+   live, goal, usage/cost, ctrl+p commands); location stays left. *)
+let footer_line ?color ?(prefix = []) ~width state =
   let theme = state.theme in
   (* feature-plugins/prompt/footer.tsx: context usage + cost
      replace the agents hint; ctrl+p commands stays right *)
@@ -441,14 +445,45 @@ let footer_line ?color ~width state =
                              /. float_of_int limit *. 100.)))
                  | _ -> None
                in
-               Some (Tui_util.format_context_usage tokens percent))
+               let usage = Tui_util.format_context_usage tokens percent in
+               Some
+                 (match
+                    Tui_util.cache_percent ~cache_read:t.cache_read ~tokens
+                  with
+                  | Some cached ->
+                      usage ^ " \u{00b7} " ^ string_of_int cached ^ "% cache"
+                  | None -> usage))
+  in
+  let prefix_visible =
+    String.concat " \u{00b7} " (List.map fst prefix)
   in
   let hints_visible =
     match (state.mode, usage) with
     | Normal, Some usage ->
-        if width >= 44 then usage ^ "  ctrl+p commands" else usage
-    | Normal, None -> if width >= 44 then footer_hints else ""
+        let right =
+          if prefix_visible = "" then usage
+          else prefix_visible ^ " \u{00b7} " ^ usage
+        in
+        if width >= 44 then right ^ "  ctrl+p commands" else right
+    | Normal, None ->
+        if prefix_visible <> "" then
+          if width >= 44 then prefix_visible ^ "  ctrl+p commands"
+          else prefix_visible
+        else if width >= 44 then footer_hints
+        else ""
     | Shell, _ -> shell_footer_hints width
+  in
+  let prefix_styled =
+    String.concat
+      (styled ?color state ~fg:theme.text_muted " \u{00b7} ")
+      (List.map snd prefix)
+  in
+  let with_prefix styled_usage =
+    if prefix = [] then styled_usage
+    else
+      prefix_styled
+      ^ styled ?color state ~fg:theme.text_muted " \u{00b7} "
+      ^ styled_usage
   in
   (* footer.tsx: shortcut keys text.base, labels text.muted *)
   let hints =
@@ -456,14 +491,21 @@ let footer_line ?color ~width state =
     | Normal -> (
         match usage with
         | Some usage ->
-            styled ?color state ~fg:theme.text_muted usage
+            with_prefix (styled ?color state ~fg:theme.text_muted usage)
             ^ if width < 44 then ""
               else
                 "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
                 ^ " "
                 ^ styled ?color state ~fg:theme.text_muted "commands"
         | None ->
-            if width < 44 then ""
+            if prefix <> [] then
+              prefix_styled
+              ^ if width < 44 then ""
+                else
+                  "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
+                  ^ " "
+                  ^ styled ?color state ~fg:theme.text_muted "commands"
+            else if width < 44 then ""
             else
               styled ?color state ~fg:theme.text_base "shift+tab"
               ^ " " ^ styled ?color state ~fg:theme.text_muted "agents"
@@ -494,7 +536,13 @@ let footer_line ?color ~width state =
   else begin
     let gap = width - text_width hints_visible - text_width location in
     if gap < 2 then
-      styled ?color state ~fg:theme.text_muted (truncate width location)
+      (* location flexShrinks; the right cluster (live counts,
+         usage, cache, commands) is never dropped for it *)
+      let room = max 0 (width - text_width hints_visible - 2) in
+      if room = 0 then truncate width hints
+      else
+        styled ?color state ~fg:theme.text_muted (truncate room location)
+        ^ "  " ^ hints
     else
       styled ?color state ~fg:theme.text_muted location
       ^ String.make gap ' ' ^ hints

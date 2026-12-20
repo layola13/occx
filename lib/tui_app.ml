@@ -10461,6 +10461,95 @@ let content_lines_inner ?color ~width ~height state =
     (* component/prompt footer row sits directly under the prompt:
        location left, hints right (feature-plugins/prompt/footer) *)
     let prompt_footer =
+      (* footer.tsx right cluster prefix: live counts then goal,
+         left of usage/cache/commands. busyCounts: subagents are
+         family descendants (not only direct children) running or
+         owning running jobs. *)
+      let footer_prefix =
+        let theme = (tui state).Tui.theme in
+        let shells = List.length (running_shell_jobs state) in
+        let scripts = List.length (running_script_jobs state) in
+        let session = (tui state).Tui.session in
+        let parent_of id =
+          match
+            List.find_opt
+              (fun (e : Tui_dialog.session_entry) -> e.id = id)
+              state.sessions
+          with
+          | Some e -> e.parent_id
+          | None -> None
+        in
+        let rec in_family seen id =
+          if id = session.Session.id then true
+          else if List.mem id seen then false
+          else
+            match parent_of id with
+            | Some parent -> in_family (id :: seen) parent
+            | None -> false
+        in
+        let subagents =
+          List.length
+            (List.filter
+               (fun (e : Tui_dialog.session_entry) ->
+                 e.id <> session.Session.id
+                 && in_family [] e.id
+                 && (drive_running e.id
+                     || List.exists
+                          (fun (job : Background_jobs.job) ->
+                            job.status = Background_jobs.Running)
+                          (Background_jobs.list e.id)))
+               state.sessions)
+        in
+        let live =
+          List.filter_map
+            (fun (count, noun) -> live_label count noun)
+            [ (scripts, "script"); (subagents, "subagent"); (shells, "shell") ]
+        in
+        let live_item =
+          match live with
+          | [] -> []
+          | _ ->
+              let shortcut =
+                match
+                  Tui_keybind.keys_for state.screens.keybinds
+                    "session.child.first"
+                with
+                | key :: _ ->
+                    (match key with
+                     | "down" -> "\u{2193}"
+                     | "up" -> "\u{2191}"
+                     | "left" -> "\u{2190}"
+                     | "right" -> "\u{2192}"
+                     | other -> other)
+                    ^ " "
+                | [] -> ""
+              in
+              let visible =
+                shortcut ^ String.concat " \u{00b7} " live
+              in
+              [
+                ( visible,
+                  styled ?color state ~fg:theme.text_base shortcut
+                  ^ styled ?color state ~fg:theme.text_muted
+                      (String.concat " \u{00b7} " live) );
+              ]
+        in
+        let goal_item =
+          match state.goal_view with
+          | None -> []
+          | Some goal ->
+              let fg =
+                match goal.Tui_screens.goal_status with
+                | Tui_screens.Goal_paused ->
+                    theme.text_feedback_warning.base
+                | Goal_complete -> theme.text_feedback_success.base
+                | Goal_active -> theme.text_muted
+              in
+              let label = Tui_screens.goal_footer_label goal.goal_status in
+              [ (label, styled ?color state ~fg label) ]
+        in
+        live_item @ goal_item
+      in
       let prompt_footer =
       if is_running state then
         (* prompt/index.tsx running footer: spinner + esc
@@ -10496,7 +10585,28 @@ let content_lines_inner ?color ~width ~height state =
               ^ styled ?color state ~fg:theme.text_muted hints;
         ]
       else
-          [ Tui.footer_line ?color ~width:prompt_width (tui state) ]
+          [
+            Tui.footer_line ?color ~prefix:footer_prefix
+              ~width:prompt_width (tui state);
+          ]
+      in
+      let prompt_footer =
+        if (not (is_running state)) || footer_prefix = [] then prompt_footer
+        else
+          let theme = (tui state).Tui.theme in
+          let label =
+            String.concat
+              (styled ?color state ~fg:theme.text_muted " \u{00b7} ")
+              (List.map snd footer_prefix)
+          in
+          match prompt_footer with
+          | first :: rest ->
+              Tui.truncate prompt_width
+                (label
+                 ^ styled ?color state ~fg:theme.text_muted " \u{00b7} "
+                 ^ first)
+              :: rest
+          | [] -> [ label ]
       in
       let status_inline =
         slot_compose_inline state "prompt.footer.status" []
@@ -10523,79 +10633,6 @@ let content_lines_inner ?color ~width ~height state =
                 (Tui.truncate room first ^ "  " ^ inline)
               :: rest
           | [] -> [ Tui.truncate prompt_width inline ]
-      in
-      (* footer.tsx GoalStatus: ◎ goal[/paused|/met] left of
-         usage, colored by status; click opens GoalDialog *)
-      let prompt_footer =
-        match state.goal_view with
-        | None -> prompt_footer
-        | Some goal ->
-            let theme = (tui state).Tui.theme in
-            let fg =
-              match goal.Tui_screens.goal_status with
-              | Tui_screens.Goal_paused ->
-                  theme.text_feedback_warning.base
-              | Goal_complete -> theme.text_feedback_success.base
-              | Goal_active -> theme.text_muted
-            in
-            let label =
-              Tui_screens.goal_footer_label goal.goal_status
-            in
-            (match prompt_footer with
-             | first :: rest ->
-                 Tui.truncate prompt_width
-                   (styled ?color state ~fg label
-                    ^ styled ?color state ~fg:theme.text_muted " · "
-                    ^ first)
-                 :: rest
-             | [] -> [ styled ?color state ~fg label ])
-      in
-      (* footer.tsx live counts: "↓ 1 shell · 2 scripts" left of
-         goal/usage while background work runs; click opens the
-         composer on busyTab (session.child.first). *)
-      let prompt_footer =
-        let shells = List.length (running_shell_jobs state) in
-        let scripts = List.length (running_script_jobs state) in
-        let session = (tui state).Tui.session in
-        let subagents =
-          List.length
-            (List.filter
-               (fun (e : Tui_dialog.session_entry) ->
-                 e.parent_id = Some session.Session.id
-                 && drive_running e.id)
-               state.sessions)
-        in
-        let live =
-          List.filter_map
-            (fun (count, noun) -> live_label count noun)
-            [ (scripts, "script"); (subagents, "subagent"); (shells, "shell") ]
-        in
-        match live with
-        | [] -> prompt_footer
-        | _ ->
-            let theme = (tui state).Tui.theme in
-            let shortcut =
-              match
-                Tui_keybind.keys_for state.screens.keybinds
-                  "session.child.first"
-              with
-              | key :: _ -> key ^ " "
-              | [] -> ""
-            in
-            let label =
-              styled ?color state ~fg:theme.text_base shortcut
-              ^ styled ?color state ~fg:theme.text_muted
-                  (String.concat " \u{00b7} " live)
-            in
-            (match prompt_footer with
-             | first :: rest ->
-                 Tui.truncate prompt_width
-                   (label
-                    ^ styled ?color state ~fg:theme.text_muted
-                        " \u{00b7} "
-                    ^ first)
-                 :: rest
-             | [] -> [ label ])
       in
       center_prompt (slot_compose state "prompt.footer" prompt_footer)
     in
