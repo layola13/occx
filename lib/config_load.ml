@@ -51,6 +51,92 @@ let suppliers entries =
       | _ -> acc)
     [] entries
 
+(* par186 dual-serve: config numbers decode as JS doubles.
+   Schema.Number is finite, Schema.Int is a safe integer, and
+   verbatim body values print the way JSON.stringify prints the
+   parsed double (1e400 becomes null, 9007199254740993 prints
+   9007199254740992, 1e3 prints 1000). *)
+let max_safe_integer = 9007199254740991.
+
+let finite_number = function
+  | Json.Number text -> (
+      match float_of_string_opt text with
+      | Some value when Float.is_finite value -> Some value
+      | _ -> None)
+  | _ -> None
+
+let safe_int_number value =
+  match finite_number value with
+  | Some n -> Float.is_integer n && abs_float n <= max_safe_integer
+  | None -> false
+
+let positive_safe_int_number value =
+  match finite_number value with
+  | Some n -> n > 0. && Float.is_integer n && n <= max_safe_integer
+  | None -> false
+
+let js_number_text value =
+  if value = 0. then "0"
+  else
+    (* Shortest decimal that round-trips, as digits + exponent. *)
+    let rec shortest prec =
+      let text = Printf.sprintf "%.*e" prec value in
+      if float_of_string text = value || prec >= 17 then text
+      else shortest (prec + 1)
+    in
+    let text = shortest 0 in
+    let mantissa, exponent =
+      match String.split_on_char 'e' text with
+      | [ m; e ] -> (m, int_of_string e)
+      | _ -> (text, 0)
+    in
+    let sign, mantissa =
+      if String.length mantissa > 0 && mantissa.[0] = '-' then
+        ("-", String.sub mantissa 1 (String.length mantissa - 1))
+      else ("", mantissa)
+    in
+    let digits =
+      String.concat "" (String.split_on_char '.' mantissa)
+    in
+    let digits =
+      let rec strip d =
+        if String.length d > 1 && d.[String.length d - 1] = '0' then
+          strip (String.sub d 0 (String.length d - 1))
+        else d
+      in
+      strip digits
+    in
+    let ndigits = String.length digits in
+    (* value = digits * 10^(exponent - ndigits + 1) *)
+    if exponent >= 21 || exponent <= -7 then
+      let mantissa =
+        if ndigits = 1 then digits
+        else
+          String.sub digits 0 1 ^ "." ^ String.sub digits 1 (ndigits - 1)
+      in
+      Printf.sprintf "%s%se%s%d" sign mantissa
+        (if exponent >= 0 then "+" else "-")
+        (abs exponent)
+    else if exponent >= ndigits - 1 then
+      sign ^ digits ^ String.make (exponent - ndigits + 1) '0'
+    else if exponent >= 0 then
+      sign
+      ^ String.sub digits 0 (exponent + 1)
+      ^ "."
+      ^ String.sub digits (exponent + 1) (ndigits - exponent - 1)
+    else sign ^ "0." ^ String.make (-exponent - 1) '0' ^ digits
+
+let rec js_normalize_json = function
+  | Json.Number text -> (
+      match float_of_string_opt text with
+      | Some value when Float.is_finite value ->
+          Json.Number (js_number_text value)
+      | _ -> Json.Null)
+  | Json.Array items -> Json.Array (List.map js_normalize_json items)
+  | Json.Object fields ->
+      Json.Object (List.map (fun (k, v) -> (k, js_normalize_json v)) fields)
+  | value -> value
+
 type sourced_diagnostic = { source : string; diagnostic : Config.diagnostic }
 
 type loaded = {
@@ -557,6 +643,34 @@ let normalize_legacy value =
                         && (match List.assoc_opt "status" model_fields with
                            | Some (Json.String _) | None -> true
                            | Some _ -> false)
+                        && (let finite_fields fields keys =
+                              List.for_all
+                                (fun key ->
+                                  match List.assoc_opt key fields with
+                                  | None -> true
+                                  | Some value ->
+                                      finite_number value <> None)
+                                keys
+                            in
+                            (match List.assoc_opt "cost" model_fields with
+                             | Some (Json.Object cost) ->
+                                 finite_fields cost [ "input"; "output" ]
+                                 &&
+                                 (match
+                                    List.assoc_opt "context_over_200k" cost
+                                  with
+                                  | Some (Json.Object tier) ->
+                                      finite_fields tier
+                                        [ "input"; "output" ]
+                                  | _ -> true)
+                             | _ -> true)
+                            &&
+                            (match List.assoc_opt "limit" model_fields with
+                             | Some (Json.Object limit) ->
+                                 finite_fields limit
+                                   [ "context"; "input"; "output" ]
+                             | _ -> true)
+                            && true)
                         && (match
                               List.assoc_opt "interleaved" model_fields
                             with
@@ -596,6 +710,19 @@ let normalize_legacy value =
                           | Some (Json.Object _) | None -> false
                           | Some _ -> true
                         in
+                        let timeout_invalid =
+                          List.exists
+                            (fun key ->
+                              match List.assoc_opt key options with
+                              | None -> false
+                              | Some value ->
+                                  not (positive_safe_int_number value))
+                            [ "timeout"; "headerTimeout"; "chunkTimeout" ]
+                        in
+                        if timeout_invalid then
+                          diagnose Invalid
+                            [ "provider"; name; "options"; "timeout" ]
+                            "skipped malformed recognized value";
                         if headers_invalid then
                           diagnose Invalid
                             [ "provider"; name; "options"; "headers" ]
@@ -604,7 +731,9 @@ let normalize_legacy value =
                           diagnose Invalid
                             [ "provider"; name; "options"; "body" ]
                             "skipped malformed recognized value";
-                        not (headers_invalid || body_invalid)
+                        not
+                          (headers_invalid || body_invalid
+                          || timeout_invalid)
                     | _ ->
                         (match List.assoc_opt "env" fields with
                          | Some (Json.Array items) ->
@@ -712,9 +841,10 @@ let normalize_legacy value =
                     Json.Object
                       (List.filter_map
                          (fun (from, into) ->
-                           Option.map
-                             (fun v -> (into, v))
-                             (List.assoc_opt from fields))
+                           match List.assoc_opt from fields with
+                           | Some v when finite_number v <> None ->
+                               Some (into, js_normalize_json v)
+                           | _ -> None)
                          [ ("cache_read", "read"); ("cache_write", "write") ])
                   in
                   Json.Object
@@ -724,7 +854,7 @@ let normalize_legacy value =
                     @ List.filter_map
                         (fun key ->
                           Option.map
-                            (fun v -> (key, v))
+                            (fun v -> (key, js_normalize_json v))
                             (List.assoc_opt key fields))
                         [ "input"; "output" ]
                     @ [ ("cache", cache) ])
@@ -820,8 +950,12 @@ let normalize_legacy value =
                         | Json.Number text -> (
                             match float_of_string_opt text with
                             | Some value ->
-                                Json.Number
-                                  (string_of_int (int_of_float value))
+                                let clamped =
+                                  max (-.max_safe_integer)
+                                    (min max_safe_integer
+                                       (Float.trunc value))
+                                in
+                                Json.Number (js_number_text clamped)
                             | None -> Json.Number text)
                         | value -> value
                       in
@@ -1569,7 +1703,19 @@ let normalize_legacy value =
                        "warning"; "error"; "info" ]
             | Some _ -> false
           in
+          let finite_field key =
+            match List.assoc_opt key entries with
+            | None -> true
+            | Some value -> finite_number value <> None
+          in
+          let string_field key =
+            match List.assoc_opt key entries with
+            | None | Some (Json.String _) -> true
+            | Some _ -> false
+          in
           permission_ok && tools_ok && options_ok && color_ok
+          && finite_field "temperature" && finite_field "top_p"
+          && string_field "model" && string_field "variant"
         in
         match value with
         | Json.Object entries when legacy && not (legacy_valid entries) ->
@@ -1634,15 +1780,22 @@ let normalize_legacy value =
                     fields
                 else fields @ [ (key, value) ]
               in
-              let fields = List.fold_left put options custom in
+              let fields =
+                List.fold_left put
+                  (List.map
+                     (fun (k, v) -> (k, js_normalize_json v))
+                     options)
+                  (List.map (fun (k, v) -> (k, js_normalize_json v)) custom)
+              in
               let fields =
                 match List.assoc_opt "temperature" entries with
                 | Some (Json.Number _ as value) ->
-                    put fields ("temperature", value)
+                    put fields ("temperature", js_normalize_json value)
                 | _ -> fields
               in
               match List.assoc_opt "top_p" entries with
-              | Some (Json.Number _ as value) -> put fields ("top_p", value)
+              | Some (Json.Number _ as value) ->
+                  put fields ("top_p", js_normalize_json value)
               | _ -> fields
             in
             let entries =
@@ -2097,6 +2250,37 @@ let normalize_legacy value =
                       "skipped malformed recognized value";
                     compaction := List.remove_assoc "buffer" !compaction)
             | _ -> ());
+           let unsafe_leaf = function
+             | Some (Json.Number _ as value) ->
+                 (match finite_number value with
+                  | Some n ->
+                      Float.is_integer n && abs_float n > max_safe_integer
+                  | None -> false)
+             | _ -> false
+           in
+           let keep_tokens =
+             match List.assoc_opt "keep" !compaction with
+             | Some (Json.Object keep) -> List.assoc_opt "tokens" keep
+             | _ -> None
+           in
+           (if unsafe_leaf (List.assoc_opt "buffer" !compaction) then begin
+              diagnose Invalid [ "compaction"; "buffer" ]
+                "skipped malformed recognized value";
+              compaction := List.remove_assoc "buffer" !compaction
+            end);
+           (if unsafe_leaf keep_tokens then begin
+              diagnose Invalid [ "compaction"; "keep"; "tokens" ]
+                "skipped malformed recognized value";
+              compaction :=
+                (match List.assoc_opt "keep" !compaction with
+                 | Some (Json.Object keep) ->
+                     let keep = List.remove_assoc "tokens" keep in
+                     if keep = [] then List.remove_assoc "keep" !compaction
+                     else
+                       ("keep", Json.Object keep)
+                       :: List.remove_assoc "keep" !compaction
+                 | _ -> !compaction)
+            end);
            if !compaction = [] then remove "compaction"
            else
              let order = [ "auto"; "background"; "keep"; "buffer" ] in
@@ -2125,6 +2309,7 @@ let normalize_legacy value =
             match float_of_string_opt text with
             | Some value ->
                 value > 0. && Float.is_integer value
+                && value <= max_safe_integer
             | None -> false)
         | _ -> false
       in
@@ -2468,6 +2653,7 @@ let normalize_legacy value =
                   match float_of_string_opt text with
                   | Some value ->
                       value > 0. && value = Float.floor value
+                      && value <= max_safe_integer
                   | None -> false)
               | _ -> false
             in
@@ -2540,7 +2726,9 @@ let normalize_legacy value =
                match List.assoc_opt "mcp_timeout" experimental with
                | Some (Json.Number text as value)
                  when (match float_of_string_opt text with
-                       | Some n -> n > 0. && n = Float.floor n
+                       | Some n ->
+                           n > 0. && n = Float.floor n
+                           && n <= max_safe_integer
                        | None -> false) ->
                    let remaining =
                      List.remove_assoc "mcp_timeout" experimental
@@ -2668,19 +2856,27 @@ let normalize_legacy value =
                  disabled_only || server
              | _ -> false
            in
-           let kept =
-             List.filter
-               (fun (entry, value) ->
-                 if valid_entry value then true
-                 else begin
-                   diagnose Invalid [ "lsp"; entry ]
-                     "skipped malformed recognized value";
-                   false
-                 end)
-               entries
-           in
-           if entries <> [] && kept = [] then remove "lsp"
-           else set "lsp" (Json.Object kept)
+           (* Entry is a union: {disabled:true} matches first and
+             strips every other field, even a malformed command. *)
+          let kept =
+            List.filter_map
+              (fun (entry, value) ->
+                match value with
+                | Json.Object fields
+                  when List.assoc_opt "disabled" fields
+                       = Some (Json.Bool true) ->
+                    Some (entry, Json.Object [ ("disabled", Json.Bool true) ])
+                | _ ->
+                    if valid_entry value then Some (entry, value)
+                    else begin
+                      diagnose Invalid [ "lsp"; entry ]
+                        "skipped malformed recognized value";
+                      None
+                    end)
+              entries
+          in
+          if entries <> [] && kept = [] then remove "lsp"
+          else set "lsp" (Json.Object kept)
        | Some _ ->
            diagnose Invalid [ "lsp" ] "skipped malformed recognized value";
            remove "lsp"
@@ -3283,7 +3479,6 @@ let normalize_legacy value =
             | None -> false)
         | _ -> false
       in
-      let number_leaf = function Json.Number _ -> true | _ -> false in
       let string_array = function
         | Json.Array items ->
             List.for_all (function Json.String _ -> true | _ -> false) items
@@ -3387,6 +3582,15 @@ let normalize_legacy value =
                   (List.assoc_opt key fields))
               order
             @ List.filter (fun (key, _) -> not (List.mem key order)) fields
+        in
+        let fields =
+          List.map
+            (fun (key, value) ->
+              if
+                List.mem key [ "timeout"; "headerTimeout"; "chunkTimeout" ]
+              then (key, js_normalize_json value)
+              else (key, value))
+            fields
         in
         leaf_filter path
           ((if model then []
@@ -3861,9 +4065,9 @@ let normalize_legacy value =
                               leaf_filter
                                 [ "providers"; provider; "models"; name;
                                   "limit" ]
-                                [ ("context", nonneg_int);
-                                  ("input", nonneg_int);
-                                  ("output", nonneg_int) ]
+                                [ ("context", safe_int_number);
+                                  ("input", safe_int_number);
+                                  ("output", safe_int_number) ]
                                 limit
                             in
                             List.filter_map
@@ -3889,13 +4093,64 @@ let normalize_legacy value =
                  let cost_ok = function
                    | Json.Object cost ->
                        (match List.assoc_opt "input" cost with
-                        | Some v -> number_leaf v
+                        | Some v -> finite_number v <> None
                         | None -> false)
                        && (match List.assoc_opt "output" cost with
-                          | Some v -> number_leaf v
+                          | Some v -> finite_number v <> None
                           | None -> false)
                    | _ -> false
                  in
+                 let normalize_cost fields =
+                   match List.assoc_opt "cost" fields with
+                   | Some (Json.Array costs) ->
+                       ( "cost",
+                         Json.Array
+                           (List.map
+                              (function
+                                | Json.Object cost ->
+                                    Json.Object
+                                      (List.map
+                                         (fun (key, value) ->
+                                           if
+                                             List.mem key
+                                               [ "input"; "output" ]
+                                           then
+                                             (key, js_normalize_json value)
+                                           else if key = "cache" then
+                                             ( key,
+                                               match value with
+                                               | Json.Object cache ->
+                                                   Json.Object
+                                                     (List.map
+                                                        (fun (k, v) ->
+                                                          ( k,
+                                                            js_normalize_json
+                                                              v ))
+                                                        cache)
+                                               | _ -> value )
+                                           else (key, value))
+                                         cost)
+                                | value -> value)
+                              costs) )
+                       :: List.remove_assoc "cost" fields
+                   | Some (Json.Object _ as cost) ->
+                       if cost_ok cost then
+                         ( "cost",
+                           match cost with
+                           | Json.Object cost ->
+                               Json.Object
+                                 (List.map
+                                    (fun (key, value) ->
+                                      if List.mem key [ "input"; "output" ]
+                                      then (key, js_normalize_json value)
+                                      else (key, value))
+                                    cost)
+                           | _ -> cost )
+                         :: List.remove_assoc "cost" fields
+                       else fields
+                   | _ -> fields
+                 in
+                 let fields = normalize_cost fields in
                  let fields =
                    match List.assoc_opt "cost" fields with
                    | Some (Json.Array costs) ->

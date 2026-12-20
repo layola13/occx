@@ -12753,7 +12753,7 @@ let pv_validate operation (request : Http_server.request) params =
       Some { Http_server.status = 404; headers = []; body = "" }
   | "experimental.config.update" -> (
       let body = Http_server.trim request.body in
-      match if body = "" then None else Some (Json.parse body) with
+      match if body = "" then None else Some (Json.parse_strict body) with
       | Some (Ok (Json.Object _ as payload)) -> pv_config_patch payload
       | Some (Error _) ->
           Some (payload_error "Expected a valid JSON body")
@@ -13103,7 +13103,7 @@ let config_update state (request : Http_server.request) =
     let body = Http_server.trim request.body in
     if body = "" then Error (payload_error "Expected Config.Patch")
     else
-      match Json.parse body with
+      match Json.parse_strict body with
       | Ok (Json.Object _ as value) -> Ok value
       | Ok _ -> Error (payload_error "Expected Config.Patch")
       | Error _ -> Error (payload_error "Expected a valid JSON body")

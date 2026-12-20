@@ -295,7 +295,7 @@ let to_string_pretty value =
 
 exception Parse_error of error
 
-let parse input =
+let parse_gen strict input =
   let len = String.length input in
   let pos = ref 0 in
   let fail_at offset message =
@@ -329,13 +329,17 @@ let parse input =
       incr pos;
       skip_space_and_comments ()
     end
-    else if peek_is '/' && !pos + 1 < len && input.[!pos + 1] = '/' then begin
+    else if
+      (not strict) && peek_is '/' && !pos + 1 < len && input.[!pos + 1] = '/'
+    then begin
       while !pos < len && input.[!pos] <> '\n' do
         incr pos
       done;
       skip_space_and_comments ()
     end
-    else if peek_is '/' && !pos + 1 < len && input.[!pos + 1] = '*' then begin
+    else if
+      (not strict) && peek_is '/' && !pos + 1 < len && input.[!pos + 1] = '*'
+    then begin
       let start = !pos in
       pos := !pos + 2;
       let rec scan () =
@@ -677,7 +681,7 @@ let parse input =
           | ',' ->
               incr pos;
               skip_space_and_comments ();
-              if peek_is ']' then begin
+              if peek_is ']' && not strict then begin
                 incr pos;
                 Array (List.rev (value :: acc))
               end
@@ -712,7 +716,7 @@ let parse input =
           | ',' ->
               incr pos;
               skip_space_and_comments ();
-              if peek_is '}' then begin
+              if peek_is '}' && not strict then begin
                 incr pos;
                 Object (dedup_fields (List.rev ((key, value) :: acc)))
               end
@@ -730,6 +734,13 @@ let parse input =
     if !pos <> len then fail "Unexpected trailing content";
     Ok value
   with Parse_error error -> Error error
+
+let parse input = parse_gen false input
+
+(* Strict JSON (no comments, no trailing commas): HTTP payload
+   bodies decode with JSON.parse in the original, unlike config
+   files which are JSONC. *)
+let parse_strict input = parse_gen true input
 
 let parse_exn input =
   match parse input with
