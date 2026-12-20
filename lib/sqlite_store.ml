@@ -1338,6 +1338,16 @@ let session_of_row = function
             Some { Session.sessionID; boundary_type; boundary_messageID }
         | _ -> None
       in
+      (* Rows written before par191 carry project_id
+         "global:<directory>"; the original only ever stores the
+         resolved project id, so repair on load. *)
+      let project_id =
+        if
+          String.length project_id >= 7
+          && String.sub project_id 0 7 = "global:"
+        then Project_id.resolve directory
+        else project_id
+      in
       let session =
         Session.create ?parentID ?fork
           ~projectID:project_id ?agent ?model

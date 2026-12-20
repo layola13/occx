@@ -1581,6 +1581,22 @@ let is_date_time value =
   && is_date (String.sub value 0 10)
   && (value.[10] = 'T' || value.[10] = ' ')
 
+(* JS string length counts UTF-16 code units; form minLength/
+   maxLength compare against that, not UTF-8 bytes (par191:
+   one emoji is length 2, two CJK chars are length 2). *)
+let utf16_length text =
+  let length = String.length text in
+  let rec loop i units =
+    if i >= length then units
+    else
+      let byte = Char.code text.[i] in
+      if byte < 0x80 then loop (i + 1) (units + 1)
+      else if byte < 0xe0 then loop (i + 2) (units + 1)
+      else if byte < 0xf0 then loop (i + 3) (units + 1)
+      else loop (i + 4) (units + 2)
+  in
+  loop 0 0
+
 let validate_field field value =
   let key = Option.value (field_key field) ~default:"" in
   let required = bool_field field "required" = Some true in
@@ -1592,12 +1608,12 @@ let validate_field field value =
             Some ("Missing required form field: " ^ key)
           else if
             match number_field field "minLength" with
-            | Some min -> float_of_int (String.length text) < min
+            | Some min -> float_of_int (utf16_length text) < min
             | None -> false
           then Some ("Form field is too short: " ^ key)
           else if
             match number_field field "maxLength" with
-            | Some max -> float_of_int (String.length text) > max
+            | Some max -> float_of_int (utf16_length text) > max
             | None -> false
           then Some ("Form field is too long: " ^ key)
           else

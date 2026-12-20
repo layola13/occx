@@ -91,11 +91,15 @@ let sessions store = store.sessions
 let credentials store = store.credentials
 let location store = store.location
 
-(* Default location for new session rows, matching the CLI wiring:
-   project id "global:<directory>", slug is the directory basename. *)
+(* Default location for new session rows: the resolved project id
+   for the directory (par191: "global:<directory>" here made the
+   persisted session row disagree with the in-memory projectID,
+   so after a restart the session reported global:<dir> and
+   saved permissions scoped to the real project no longer
+   applied), slug is the directory basename. *)
 let default_location ?(version = "2.5.1") directory : Sqlite_store.session_location =
   {
-    project_id = "global:" ^ directory;
+    project_id = Project_id.resolve directory;
     directory;
     slug = Filename.basename directory;
     version;
