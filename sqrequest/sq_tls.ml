@@ -17,10 +17,15 @@
    early data): NewSessionTickets are kept in a bounded in-process
    store keyed by host:port, single-use, so resumption happens on
    the second connection to a host inside the resident sqrequest
-   host process. The first ClientHello is byte-shape unchanged
-   (Bun does not resume, docs/SQDEBUG.md); only a resumed hello
-   appends pre_shared_key as the last extension. SQREQUEST_PSK=0
-   disables offering and storing tickets. *)
+   host process. The first ClientHello is byte-shape unchanged;
+   a resumed hello appends pre_shared_key as the last extension.
+   Measured 2026-12-20 (pskparity, local TLS server capturing
+   ClientHello extensions): Bun 1.4.4 fetch does exactly the
+   same — hello 1 exts 0,23,65281,10,11,35,16,5,13,18,51,45,43,
+   hello 2/3 the same plus 41 last — so resumption is 1:1
+   fingerprint parity, not a deviation; disabling it would
+   deviate. SQREQUEST_PSK=0 disables offering and storing
+   tickets. *)
 
 exception Tls_error of string
 

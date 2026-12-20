@@ -49,12 +49,15 @@ sqrequest `build_request` 已按此模型重写。
 
 ### 排除项
 
-- PSK/session resumption：Bun fetch 同进程二次连接（server
-  关连接强制新握手）ClientHello 仍无 pre_shared_key ext 41、
-  与首次逐项一致；且 replica Bun 路径是每请求 spawn，
-  本来无 resumption。bear preset 缺口 no PSK 与 Bun 实际
-  一致，不是判别点。TLS1.2 advertise-only 同理（网关
-  TLS1.3）。
+- PSK/session resumption（2026-12-20 pskparity 更正旧结论）：
+  本地 TLS1.3 服务端（发 NewSessionTicket、关连接强制新握手）
+  抓 ClientHello 扩展序列，Bun 1.4.4 fetch 同进程三次请求：
+  首次 0,23,65281,10,11,35,16,5,13,18,51,45,43，第二/三次
+  同序列尾部追加 ext 41 pre_shared_key——Bun 会恢复。
+  sqrequest 常驻 host 同场景序列逐项一致（test_pskparity
+  锁定），PSK 恢复是对版不是偏差，禁用反而偏离。旧记录
+  「Bun 不恢复」应为当时服务端未发 ticket 或连接复用所致。
+  TLS1.2 advertise-only 同理（网关 TLS1.3）。
 - session ticket/KeyUpdate：client 侧无可见差异（忽略
   ticket、KeyUpdate 按 RFC ack）。
 - body/meta 传递：同一 meta+body，body 逐字节一致，
