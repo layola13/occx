@@ -430,11 +430,13 @@ let test_transcription () =
          = "openai/chat-text is a chat model without audio input, not a \
             transcription model")
    | _ -> failwith "par212c: chat-text");
-  (* Chat model with audio: language-model path is partial, the
-     audio is never silently dropped into a text prompt. *)
+  (* Chat model with audio: language-model path (par214d); this
+     env wires no language_generate, so it reports unavailable
+     rather than dropping the audio into a text prompt. *)
   (match ops.transcription (transcription_payload "chat-audio") with
-   | Error (Server_media.Unsupported_model { capability; _ }) ->
-       check "chat audio partial" (capability = "transcription")
+   | Error (Server_media.Unavailable { message; _ }) ->
+       check "chat audio language path"
+         (message = "Generation credentials are unavailable")
    | _ -> failwith "par212c: chat-audio");
   (* Catalog fallback: transcription with only chat-completions. *)
   let route =

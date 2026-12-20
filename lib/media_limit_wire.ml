@@ -35,6 +35,17 @@ let string_field name fields =
    mediaBytes. The declared mime is classified by essence, as
    mediaKind does. *)
 let attachment_part = function
+  | Message.Object fields
+    when (match List.assoc_opt "native" fields with
+          | Some (Message.Object native) -> (
+              match List.assoc_opt "opencode" native with
+              | Some (Message.Object inner) ->
+                  List.mem_assoc "transcriptionPart" inner
+              | _ -> false)
+          | _ -> false) ->
+      (* Transcription parts are request-local and already
+         validated; boundMedia must not drop or note them. *)
+      None
   | Message.Object fields -> (
       match string_field "mime" fields with
       | None -> None

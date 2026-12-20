@@ -659,6 +659,14 @@ let apply_retry_hook ~delay_ms hook =
 let not_sent_codes = [ "ECONNREFUSED"; "ENOTFOUND"; "EAI_AGAIN" ]
 
 let not_run (error : provider_error) =
+  (* ContentFilter never retries (model-retry.ts notRun), even
+     when x-should-retry says true: the same audio would be
+     refused again. *)
+  match error.error.type_ with
+  | "content-policy" | "content-filter" | "content_filter"
+  | "provider.content-filter" ->
+      false
+  | _ ->
   let hint =
     match error.http with
     | Some http when http.Provider_error.status >= 400 ->

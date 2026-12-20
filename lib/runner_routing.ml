@@ -2262,7 +2262,7 @@ let venice_options_of settings overlay =
     user = string "user";
   }
 
-let google_options_of resolved settings overlay =
+let google_options_of config resolved settings overlay =
   let safety =
     let from json =
       match RP.json_field "safetySettings" json with
@@ -2309,7 +2309,12 @@ let google_options_of resolved settings overlay =
     thinking_summaries =
       RP.generation_string [ "thinkingSummaries" ] settings overlay;
     service_tier = RP.generation_string [ "serviceTier" ] settings overlay;
-    safety_settings = safety;
+    (* Native safety injection (transcription) wins over any
+       configured safetySettings on interactions. *)
+    safety_settings =
+      (match config.RP.native_safety with
+       | Some _ as native -> native
+       | None -> safety);
   }
 
 let strip_overlay_keys overlay keys =
@@ -2629,6 +2634,19 @@ let body_of config (request : Session_runner.request) resolved =
             options =
               {
                 Provider_gemini.default_options with
+                safety_settings =
+                  Option.map
+                    (fun safety ->
+                      Message.Array
+                        (List.map
+                           (fun (category, threshold) ->
+                             Message.Object
+                               [
+                                 ("category", Message.String category);
+                                 ("threshold", Message.String threshold);
+                               ])
+                           safety))
+                    config.RP.native_safety;
                 cached_content =
                   RP.generation_string [ "cachedContent" ] settings overlay;
                 service_tier =
@@ -2999,7 +3017,7 @@ let body_of config (request : Session_runner.request) resolved =
               stop = RP.generation_stop settings overlay;
               system_updates =
                 resolved.model.capabilities.system_updates = Some true;
-              options = google_options_of resolved settings overlay;
+              options = google_options_of config resolved settings overlay;
             }
         with
         | Ok body -> body

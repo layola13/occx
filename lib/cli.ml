@@ -5233,7 +5233,8 @@ let session_cwd_directory (session : Session.t) =
       absolute
   | _ -> session_directory session
 
-let runner_config ?session ?tools ?kind ?output_cap ctx =
+let runner_config ?session ?tools ?kind ?output_cap ?verbatim_system
+    ?native_safety ctx =
   let recent =
     Option.map
       (fun (ref : Message.model_ref) ->
@@ -5299,7 +5300,8 @@ let runner_config ?session ?tools ?kind ?output_cap ctx =
                Sqlite_store.instruction_values_save
                  (Store_wiring.db wired) session.id values)
        | _ -> None)
-    ?request_kind:kind ?output_cap ~config_entries:ctx.config_entries ()
+    ?request_kind:kind ?output_cap ?verbatim_system ?native_safety
+    ~config_entries:ctx.config_entries ()
 
 let agent_info ctx agent_id =
   match Agent.resolve ctx.agents (Some agent_id) with
@@ -8430,6 +8432,144 @@ let media_model_of (model : Models_catalog.model_info) : Tool_media.model =
     input = model.capabilities.input;
   }
 
+(* generate.ts providerError + credentials(): a missing
+   credential (no http status) is Unavailable; a provider
+   refusal keeps its reason, status and retryAfterMs
+   (ContentFilter included). *)
+let gen_error_of_session_error (model_ref : Message.model_ref)
+    (error : Session_runner.provider_error) =
+  let session_error = error.Session_runner.error in
+  let message = session_error.message in
+  let status = session_error.status in
+  let retry_after_ms = session_error.retryAfterMs in
+  let provider_request reason =
+    Server_media.Provider_request
+      {
+        provider = model_ref.providerID;
+        reason;
+        message;
+        status;
+        retry_after_ms;
+      }
+  in
+  match session_error.type_ with
+  | "provider.auth" | "auth" when status = None ->
+      Server_media.Unavailable
+        {
+          message = "Generation credentials are unavailable";
+          service = None;
+        }
+  | "provider.auth" | "auth" -> provider_request "authentication"
+  | "rate-limit" | "provider.rate-limit" | "quota" | "provider.quota"
+  | "provider.free-limit" | "provider.go-limit" | "provider.budget-limit"
+  | "provider.model-budget-limit" ->
+      provider_request "rate_limit"
+  | "content-policy" | "content-filter" | "provider.content-filter" ->
+      provider_request "content_filter"
+  | "invalid-request" | "context-overflow" | "payload-too-large"
+  | "media-limit" | "invalid-reasoning" | "provider.invalid-request" ->
+      if status = None then
+        Server_media.Invalid_request { message; field = None }
+      else provider_request "invalid_request"
+  | "unsupported" | "provider.unsupported-operation" | "provider.no-route"
+  | "configuration" ->
+      Server_media.Invalid_request { message; field = None }
+  | "internal" | "provider.internal" | "unknown" | "provider.unknown" ->
+      provider_request
+        (match status with Some (503 | 529) -> "overloaded" | _ -> "provider")
+  | _ -> provider_request "provider"
+
+(* Language-model transcription turn: stateless fresh ses_
+   session (x-opencode-session attribution, nothing stored),
+   verbatim system, ordered text/media parts, no tools,
+   variant passthrough; retryOneShot retries not-run failures
+   at most three times and never ContentFilter. *)
+let language_generate_of ctx ~model:(model : Server_media.model_ref) ~system
+    ~parts ~native_safety =
+  let model_ref : Message.model_ref =
+    { id = model.id; providerID = model.provider; variant = model.variant }
+  in
+  (* Ordered parts ride Message.User.files with a native marker
+     media_lowering lowers verbatim in sequence (text markers
+     decode back to text, media markers to MediaPart); the
+     marker never reaches the wire. *)
+  let marker kind =
+    ( "native",
+      Message.Object
+        [
+          ( "opencode",
+            Message.Object
+              [ ("transcriptionPart", Message.String kind) ] );
+        ] )
+  in
+  let parts_json =
+    List.map
+      (function
+        | Generate_ops.Language_text text ->
+            Message.Object
+              [
+                ("data", Message.String (Ai_core.Media.base64_encode text));
+                ("mime", Message.String "text/plain");
+                marker "text";
+              ]
+        | Generate_ops.Language_media { data; mime } ->
+            Message.Object
+              [
+                ("data", Message.String data);
+                ("mime", Message.String mime);
+                marker "media";
+              ])
+      parts
+  in
+  let request : Session_runner.request =
+    {
+      session_id = Message.create_session_id ();
+      agent = agent_info ctx (default_agent_id ctx);
+      model = model_ref;
+      step = 1;
+      attempt = 1;
+      last_step = false;
+      system = [ system ];
+      history = [ Message.user ~files:parts_json "" ];
+    }
+  in
+  let text = Buffer.create 256 in
+  let usage = ref None in
+  let finish = ref None in
+  let saw_delta = ref false in
+  match
+    Session_runner.retry_one_shot (fun () ->
+        Buffer.clear text;
+        usage := None;
+        finish := None;
+        saw_delta := false;
+        Runner_routing.stream
+          ~on_event:(function
+            | Turn.Text_delta { text = delta; _ } ->
+                saw_delta := true;
+                Buffer.add_string text delta
+            | Turn.Text_end { text = Some whole; _ } when not !saw_delta ->
+                Buffer.add_string text whole
+            | Turn.Step_finish { finish = details; usage = reported; _ }
+            | Turn.Finish { finish = details; usage = reported; _ } ->
+                finish := Some details;
+                (match reported with
+                 | Some _ as reported -> usage := reported
+                 | None -> ())
+            | _ -> ())
+          (runner_config ~tools:[] ~kind:"generate" ~verbatim_system:true
+             ?native_safety ctx)
+          request)
+  with
+  | Ok _ ->
+      Ok
+        {
+          Generate_ops.text = Buffer.contents text;
+          usage = !usage;
+          finish = !finish;
+        }
+  | Error error -> Error (gen_error_of_session_error model_ref error)
+
 let media_env ctx =
   Generate_ops.make_env ~catalog:ctx.catalog ~credentials:ctx.credentials
     ~connected_ids:ctx.connected_ids
@@ -8442,6 +8582,7 @@ let media_env ctx =
              message = "Generation credentials are unavailable";
              service = None;
            }))
+    ~language_generate:(language_generate_of ctx)
     ~user_agent:(user_agent ()) ()
 
 let media_gen_error_message = function
@@ -22949,70 +23090,15 @@ let configure_generate_ops ctx =
          with
          | Ok _ -> Ok (Buffer.contents text)
          | Error error ->
-             (* generate.ts providerError + credentials(): a
-                missing credential (no http status) is
-                Unavailable; a provider refusal keeps its reason,
-                status and retryAfterMs. *)
-             let session_error = error.Session_runner.error in
-             let message = session_error.message in
-             let status = session_error.status in
-             let retry_after_ms = session_error.retryAfterMs in
-             let provider_request reason =
-               Error
-                 (Server_media.Provider_request
-                    {
-                      provider = model_ref.providerID;
-                      reason;
-                      message;
-                      status;
-                      retry_after_ms;
-                    })
-             in
-             (match session_error.type_ with
-              | "provider.auth" | "auth" when status = None ->
-                  Error
-                    (Server_media.Unavailable
-                       {
-                         message =
-                           "Generation credentials are unavailable";
-                         service = None;
-                       })
-              | "provider.auth" | "auth" ->
-                  provider_request "authentication"
-              | "rate-limit" | "provider.rate-limit" | "quota"
-              | "provider.quota" | "provider.free-limit"
-              | "provider.go-limit" | "provider.budget-limit"
-              | "provider.model-budget-limit" ->
-                  provider_request "rate_limit"
-              | "content-policy" | "content-filter"
-              | "provider.content-filter" ->
-                  provider_request "content_filter"
-              | "invalid-request" | "context-overflow"
-              | "payload-too-large" | "media-limit"
-              | "invalid-reasoning" | "provider.invalid-request" ->
-                  if status = None then
-                    Error
-                      (Server_media.Invalid_request
-                         { message; field = None })
-                  else provider_request "invalid_request"
-              | "unsupported" | "provider.unsupported-operation"
-              | "provider.no-route" | "configuration" ->
-                  Error
-                    (Server_media.Invalid_request { message; field = None })
-              | "internal" | "provider.internal" | "unknown"
-              | "provider.unknown" ->
-                  provider_request
-                    (match status with
-                     | Some (503 | 529) -> "overloaded"
-                     | _ -> "provider")
-              | _ -> provider_request "provider"))
+             Error (gen_error_of_session_error model_ref error))
   in
   Generate_ops.configure
     (Generate_ops.make_env ~catalog:ctx.catalog
        ~credentials:ctx.credentials ~connected_ids:ctx.connected_ids
        ?db:(Option.map Store_wiring.db ctx.wired)
        ~directory:(Sys.getcwd ())
-       ~text_generate ~user_agent:(user_agent ()) ());
+       ~text_generate ~language_generate:(language_generate_of ctx)
+       ~user_agent:(user_agent ()) ());
   (* Video recovery sweep after the polling layer starts
      (restart.ts recoverVideoJob). *)
   sweep_video_recovery ctx

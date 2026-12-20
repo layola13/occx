@@ -144,6 +144,12 @@ type config = {
      bool ->
      unit)
     option;
+  (* Stateless language-model transcription: the system prompt
+     is verbatim (no optimize/identity/worktree additions) and
+     Gemini safetySettings ride native on generate-content /
+     interactions routes only. *)
+  verbatim_system : bool;
+  native_safety : (string * string) list option;
 }
 
 (* ---------- tool definitions ---------- *)
@@ -2192,7 +2198,7 @@ let create ~catalog ~credentials ?(getenv = Provider_env.getenv)
     ?(catalog_mode = Codemode.plain_mode) ?(catalog_image = true)
     ?(catalog_video = true) ?catalog_artifact_description ?catalog_state ?on_catalog_state
     ?catalog_state_on_change ?(request_kind = "primary") ?output_cap
-    () =
+    ?(verbatim_system = false) ?native_safety () =
   {
     catalog;
     credentials;
@@ -2248,6 +2254,8 @@ let create ~catalog ~credentials ?(getenv = Provider_env.getenv)
     on_catalog_state;
     catalog_state_on_change;
     request_kind;
+    verbatim_system;
+    native_safety;
   }
 
 (* ---------- errors ---------- *)
@@ -3967,8 +3975,7 @@ let user_parts ?paths (message : Message.t) =
       else
         let text = user_text message in
         Some
-          ((if text = "" then []
-            else [ Ai_core.Content_part.Text text ])
+          ((if text = "" then [] else [ Ai_core.Content_part.Text text ])
            @ attachments)
   | _ -> None
 
@@ -4903,7 +4910,7 @@ let session_headers config (request : Session_runner.request) =
    own system prompt. Tool names are the advertised definitions. *)
 let optimize_system config (request : Session_runner.request)
     (model : Models_catalog.model_info) =
-  if request.agent.Agent.system <> None then request
+  if config.verbatim_system || request.agent.Agent.system <> None then request
   else
     match request.system with
     | [] -> request

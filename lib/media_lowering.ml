@@ -397,7 +397,25 @@ let saved_path paths file =
   | Some paths, Some hash -> List.assoc_opt hash paths
   | _ -> None
 
+(* Stateless language-model transcription parts ride user files
+   with a native marker (cli language_generate_of): text markers
+   lower verbatim, media markers lower as MediaPart whatever
+   the mime, in exact sequence and without attachment labels.
+   The caller already validated modality, so unsupportedParts
+   and boundMedia exempt them (below / media_limit_wire). *)
+let transcription_part file =
+  match file.native with
+  | Some (Message.Object fields) -> (
+      match List.assoc_opt "opencode" fields with
+      | Some (Message.Object inner) -> string_field "transcriptionPart" inner
+      | _ -> None)
+  | _ -> None
+
 let attachment_content ?(label_all_inline = false) ?paths file =
+  match transcription_part file with
+  | Some "text" -> [ Text (decode_text file.data) ]
+  | Some "media" -> [ media_of_attachment { file with native = None } ]
+  | _ ->
   if file.mime = "text/plain" then [ text_attachment file ]
   else if file.mime = "application/x-directory" then
     [ directory_attachment file ]
@@ -1335,7 +1353,9 @@ let unsupported_history ~capabilities_input ~provider ~api history =
             Option.value user.files ~default:[]
             |> List.concat_map (fun json ->
                    match attachment_of_json json with
-                   | Some file when is_media_attachment file -> (
+                   | Some file
+                     when is_media_attachment file
+                          && transcription_part file = None -> (
                        match
                          unsupported_media ~mime:file.mime ~name:file.name
                            ~inline:(Some file.data) ~capabilities_input
@@ -1362,7 +1382,9 @@ let unsupported_history ~capabilities_input ~provider ~api history =
             Option.value user.files ~default:[]
             |> List.filter_map (fun json ->
                    match attachment_of_json json with
-                   | Some file when is_media_attachment file -> (
+                   | Some file
+                     when is_media_attachment file
+                          && transcription_part file = None -> (
                        match
                          unsupported_media ~mime:file.mime ~name:file.name
                            ~inline:(Some file.data) ~capabilities_input
