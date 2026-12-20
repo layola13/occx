@@ -13,7 +13,7 @@
   target 为 `<os>-<arch>`（linux/darwin/windows × x64/arm64），
   x64 无 AVX2 加 `-baseline`，Linux musl 加 `-musl`。
 - 原版 `packages/cli/package.json`：name `@opencode/cli`、
-  version 与对齐目标一致（2.5.1）、license MIT、bin opencode/opencode2、
+  version 与对齐目标一致（2.6.6，par206 起；此前 2.5.1）、license MIT、bin opencode/opencode2、
   files 只含 bin。
 - 原版 `script/release.ts` / `script/pack.ts`：版本号语义
   major/minor/patch 或显式 semver，产物进 dist。

@@ -92,7 +92,7 @@ let () =
   assert (find_col footer "/tmp/audit5/proj" = 23);
   assert (contains footer "shift+tab agents");
   assert (find_col footer "shift+tab" > find_col footer "/tmp/audit5/proj");
-  assert (contains (List.nth lines 38) "2.5.1");
+  assert (contains (List.nth lines 38) "2.6.6");
   assert (String.trim (List.nth lines 39) = "");
   assert (not (contains (String.concat "\n" lines) "Untitled session"));
   (* session: horizontal strip row1, prompt rows34-38, footer 39,

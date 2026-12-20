@@ -14,7 +14,7 @@
 let protocol_version = 1
 let auth_method_id = "opencode-login"
 let child_session_updates_meta = "opencode/child-session-updates"
-let default_version = "2.5.1"
+let default_version = "2.6.6"
 
 (* --- JSON helpers --- *)
 

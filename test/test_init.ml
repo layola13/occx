@@ -35,7 +35,7 @@ let () =
   in
   assert (contains screen "⊙ 1 MCP /mcps");
   assert (contains screen "⊙ 1 plugin failed /plugins");
-  assert (contains screen "2.5.1");
+  assert (contains screen "2.6.6");
   (* plural + failed MCP wins over connected count *)
   let state =
     home_state ~width:160

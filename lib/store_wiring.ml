@@ -97,7 +97,7 @@ let location store = store.location
    so after a restart the session reported global:<dir> and
    saved permissions scoped to the real project no longer
    applied), slug is the directory basename. *)
-let default_location ?(version = "2.5.1") directory : Sqlite_store.session_location =
+let default_location ?(version = "2.6.6") directory : Sqlite_store.session_location =
   {
     project_id = Project_id.resolve directory;
     directory;

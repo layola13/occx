@@ -87,3 +87,32 @@ session-list pinned-global inclusion, dialog inset/layout
 refactors, Go refusal notice wording (usage.tsx), startup
 --continue/--session resolving flow, terminal-dimensions
 shared resize ordering.
+
+## Batch 3 (par206): nested subagents, compaction timing, version
+
+- Nested subagents (2.6.6): `plugin/agent.ts` general no longer
+  denies `subagent` (explore still does), and
+  `session/subagent-depth.ts` default `experimental.subagent_depth`
+  is 2 (was 1 in 2.5.1), so a subagent can spawn its own subagent;
+  a grandchild cannot spawn further. Depth default was already 2
+  here; the general deny was the blocker. Explore description and
+  prompt line updated to the 2.6.6 wording.
+- Compaction time: verified against TS TUI
+  (`routes/session/index.tsx` CompactionMessage) and cli-rs
+  (`routes/session/messages/compaction.rs`) -- the header shows
+  label, cancelled, and usage (`<in> in · <out> out`) only; no
+  duration is displayed, and the compaction message schema carries
+  `time.created` only (no completed). The timing mechanism that is
+  new in 2.6.6 is idle compaction (`idle_compaction` flag, opt-in):
+  root session, measured prompt >= 200k, cache ttl >= 30m, summary
+  armed at start + 0.9*ttl, expires start + ttl, background lead
+  60k tokens, cache lifetime 5m, margin 30s. Already implemented
+  here; constants locked by test_par206.
+- Version identity tracks the aligned release: `--version` now
+  `opencode v2.6.6` (central identity in cli_wire; release/build.sh
+  derives the package version from it, so tags become
+  v2.6.6-0.1.x). Functional version defaults (User-Agent, ACP,
+  MCP attach, store location, plugin host, highlights) updated;
+  historical dual-serve comments keep their probed version. The
+  catalog marshal cache digest includes app_version, so the bump
+  forces one re-decode, no stale-shape read.

@@ -87,7 +87,7 @@ let () =
      = None);
   (* release identity defaults + preview *)
   check "identity default"
-    (Cli_wire.release_identity () = ("latest", "2.5.1"));
+    (Cli_wire.release_identity () = ("latest", "2.6.6"));
   check "identity env version"
     (Cli_wire.release_identity ~env_version:"3.0.0" ()
      = ("latest", "3.0.0"));

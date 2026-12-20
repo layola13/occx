@@ -47,7 +47,7 @@ type env = {
 
 let make_env ~catalog ~credentials ?(getenv = Sys.getenv_opt)
     ?(connected_ids = []) ?(http = Provider_transport.send_collect)
-    ~text_generate ?(user_agent = "opencode/latest/2.5.1/cli")
+    ~text_generate ?(user_agent = "opencode/latest/2.6.6/cli")
     ?(now_ms = fun () -> int_of_float (Unix.gettimeofday () *. 1000.))
     ?db ?blob_dir ?(directory = "") ?(video_retry_delay_s = 1.0) () =
   {

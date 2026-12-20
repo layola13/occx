@@ -76,17 +76,18 @@ let () =
   let agents = Agent.builtins ~home:dir () in
   let get id = List.find (fun (a : Agent.info) -> a.id = id) agents in
   let explore = get "explore" in
-  check "explore prompt thoroughness line"
+  check "explore prompt targeted ranges line (2.6.6)"
     (contains (Option.value explore.system ~default:"")
-       "- Adapt your search approach based on the thoroughness level \
-        specified by the caller");
+       "- Read the relevant parts of files (search matches and targeted \
+        line ranges) rather than whole files");
   let general = get "general" in
-  check "general subagent deny"
-    (List.exists
+  check "general subagent not denied (2.6.6 nested)"
+    (not
+       (List.exists
        (fun (rule : Permission.rule) ->
          rule.action = "subagent" && rule.resource = "*"
          && rule.effect = Permission.Deny)
-       general.permissions);
+          general.permissions));
   let plan = get "plan" in
   (match plan.instructions with
    | Some (Agent.Selected_unselected { selected; _ }) ->

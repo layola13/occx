@@ -1158,7 +1158,7 @@ let pty_handoff_warning =
    the build environment are what script/index.ts embeds, so the
    same values here select the same identity (preview channel from
    the branch name, preview version 0.0.0-<channel>-<build>).
-   Defaults are the aligned release: latest / 2.5.1. *)
+   Defaults are the aligned release: latest / 2.6.6. *)
 let release_identity ?env_channel ?env_version ?(branch = "latest")
     ?run_number ?run_attempt ?(now_iso = "") () =
   let channel =
@@ -1170,7 +1170,7 @@ let release_identity ?env_channel ?env_version ?(branch = "latest")
   let version =
     match Release.version_of ~env_version ~channel ~build_number with
     | Ok version -> version
-    | Error _ -> "2.5.1"
+    | Error _ -> "2.6.6"
   in
   (channel, version)
 

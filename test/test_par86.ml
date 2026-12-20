@@ -30,20 +30,21 @@ let () =
       "opencode.prompt.kimi";
       "opencode.provider.claude-context-caps";
     ];
-  (* agent.list: general denies subagent; explore/plan wording. *)
+  (* agent.list: general may subagent (2.6.6 nested); explore/plan wording. *)
   let agents = Agent.builtins ~home:"/home/test" () in
   let find id = List.find (fun (a : Agent.info) -> a.id = id) agents in
   let general = find "general" in
-  check "general subagent deny"
-    (List.exists
+  check "general subagent not denied (2.6.6 nested)"
+    (not
+       (List.exists
        (fun (r : Permission.rule) ->
          r.action = "subagent" && r.resource = "*"
          && r.effect = Permission.Deny)
-       general.permissions);
+          general.permissions));
   check "explore prompt"
     (contains Agent.prompt_explore
-       "Adapt your search approach based on the thoroughness level \
-        specified by the caller");
+       "Read the relevant parts of files (search matches and targeted \
+        line ranges) rather than whole files");
   check "plan prompt"
     (contains
        (Agent.plan_selected ~home:"/home/test")

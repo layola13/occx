@@ -99,7 +99,7 @@ let prompt_explore =
 Guidelines:
 - Your role is EXCLUSIVELY to search and analyze
 - Parallelize independent tool calls for searches and reads whenever possible
-- Adapt your search approach based on the thoroughness level specified by the caller
+- Read the relevant parts of files (search matches and targeted line ranges) rather than whole files
 - Return file paths as absolute paths in your final response
 - You MUST NOT create, modify, delete, move, or copy files, including temporary files and reports
 - Shell commands MUST be read-only. NEVER run commands that write files or change system state
@@ -189,11 +189,9 @@ let builtins ~home ?(full_codemode = false) () =
            multiple units of work in parallel.";
       mode = Subagent;
       permissions =
-        default_permissions
-        @ [
-            rule "question" "*" Permission.Deny;
-            rule "subagent" "*" Permission.Deny;
-          ];
+        (* 2.6.6: general no longer denies subagent, so a general
+           subagent can spawn its own (depth limit still applies). *)
+        default_permissions @ [ rule "question" "*" Permission.Deny ];
     }
   in
   let explore =
@@ -202,15 +200,11 @@ let builtins ~home ?(full_codemode = false) () =
       name = "Explore";
       description =
         Some
-          "Fast agent specialized for exploring codebases. Use this when \
-           you need to quickly find files by patterns (eg. \
-           \"src/components/**/*.tsx\"), search code for keywords (eg. \
-           \"API endpoints\"), or answer questions about the codebase \
-           (eg. \"how do API endpoints work?\"). When calling this agent, \
-           specify the desired thoroughness level: \"quick\" for basic \
-           searches, \"medium\" for moderate exploration, or \"very \
-           thorough\" for comprehensive analysis across multiple \
-           locations and naming conventions.";
+          "Read-only search agent for broad searches, when an answer \
+           means looking across many files, directories, or naming \
+           conventions and you only need the conclusion, not the file \
+           contents. It works from excerpts rather than whole files, so \
+           it finds code but doesn't review or audit it.";
       system = Some prompt_explore;
       mode = Subagent;
       permissions =

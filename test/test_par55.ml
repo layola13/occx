@@ -110,6 +110,6 @@ let () =
   in
   check "explore description"
     (match explore.description with
-     | Some text -> contains text "Fast agent specialized"
+     | Some text -> contains text "Read-only search agent"
      | None -> false);
   print_endline "test_par55 ok"

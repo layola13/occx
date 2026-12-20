@@ -495,7 +495,7 @@ let host_poll_dialog loaded =
   in
   try drain () with Unix.Unix_error _ -> `None
 
-let load ?(version = "2.5.1") entry =
+let load ?(version = "2.6.6") entry =
   match resolve_entry entry with
   | None -> Error ("TUI plugin entry not found: " ^ entry)
   | Some resolved -> (

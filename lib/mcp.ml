@@ -3428,7 +3428,7 @@ type socket_attach = {
   ended : unit -> unit;
 }
 
-let attach_socket ?(version = "2.5.1") ?elicitation ?on_tools_changed
+let attach_socket ?(version = "2.6.6") ?elicitation ?on_tools_changed
     ?on_close ?on_transport ~directory ~name ~timeout_ms ~send () =
   let ours, theirs = Unix.socketpair Unix.PF_UNIX Unix.SOCK_STREAM 0 in
   (* Both ends are internal: a spawned child inheriting [theirs]

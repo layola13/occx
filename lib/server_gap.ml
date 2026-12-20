@@ -5252,7 +5252,7 @@ let oauth_env state : Oauth_exec.env =
   let storage = oauth_storage in
   {
           Oauth_exec.transport = Oauth_exec.curl_transport;
-          user_agent = "opencode/latest/2.5.1/cli";
+          user_agent = "opencode/latest/2.6.6/cli";
           now_ms;
           sleep_ms = (fun ms -> Unix.sleepf (float_of_int ms /. 1000.));
           getenv = Sys.getenv_opt;

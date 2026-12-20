@@ -63,7 +63,7 @@ let () =
        check "stats -1 positional"
          (message = "\n  Unexpected positional argument: \"-1\""));
   (* Embedded identity ignores runtime env. *)
-  check "version embedded" (Cli.version = "2.5.1");
+  check "version embedded" (Cli.version = "2.6.6");
   check "channel embedded" (Cli.app_channel = "latest");
   (* OPENCODE_PRINT_LOGS=1 starting/failed line shapes. *)
   Unix.putenv "OPENCODE_PRINT_LOGS" "1";

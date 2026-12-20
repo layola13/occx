@@ -949,7 +949,7 @@ let current_opt () =
     ~finally:(fun () -> Mutex.unlock current_mutex)
     (fun () -> !current)
 
-let ensure_started ?(version = "2.5.1") () =
+let ensure_started ?(version = "2.6.6") () =
   Mutex.lock current_mutex;
   Fun.protect
     ~finally:(fun () -> Mutex.unlock current_mutex)

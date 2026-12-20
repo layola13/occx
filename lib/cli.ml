@@ -1,4 +1,4 @@
-(* Command surface mirrors opencode v2.5.1 (see docs/ALIGNMENT.md).
+(* Command surface mirrors opencode v2.6.6 (see docs/ALIGNMENT.md).
    Help text and flag names follow the original CLI; do not invent
    commands, flags, or output formats here. *)
 
@@ -6,7 +6,7 @@
    (script/index.ts); unset, this is the aligned release build. *)
 (* Build-embedded identity: runtime OPENCODE_CHANNEL /
    OPENCODE_VERSION env vars do not change it (verified against
-   the original binary: --version stays opencode v2.5.1). *)
+   the original binary: --version stays opencode v2.6.6). *)
 let app_channel, version = Cli_wire.release_identity ()
 
 let global_flags =

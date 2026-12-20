@@ -181,7 +181,8 @@ fidelity. The replica is not yet complete. Success criterion met
 2026-12-17: official free model muse-ember-1.1-free runs real
 inference through the replica (Bun fetch transport fingerprint;
 see report.md). Internal version 0.1.x is shown in --help
-(opencode-fast 0.1.6) and release tags; --version stays 2.5.1.
+(opencode-fast 0.1.6) and release tags; --version tracks the aligned
+upstream release (2.6.6 since par206, tags v2.6.6-0.1.x).
 No bundled dependencies; first run lists system dependencies and
 prompts to install missing ones. 0.1 scope excludes
 cross-compilation and the no-bun fingerprint host (0.2).

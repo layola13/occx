@@ -66,8 +66,8 @@ v2.5.1，可复现 `python3 bench/perf.py`，方法与限制见
 - 插件为 OCaml 编译可执行文件，走原版同款 NDJSON RPC；
   JS/TS 插件入口报迁移错误。示例见 `examples/ocaml-plugin/`，
   文档 `docs/PLUGIN-OCAML.md`。
-- `--version` 保持 2.5.1，内部版本 0.1.x 显示在 `--help` 与
-  release tag（v2.5.1-0.1.x）。不追上游 2.6.x，只吸收 bug 类修复。
+- `--version` 跟随对齐的原版版本（par206 起 2.6.6），内部版本
+  0.1.x 显示在 `--help` 与 release tag（v2.6.6-0.1.x）。
 - 不捆绑任何依赖；首次启动列出缺失的系统依赖并英文提示是否安装。
 
 ## 构建与测试

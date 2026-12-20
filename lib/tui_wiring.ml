@@ -2211,7 +2211,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
           in
           let server =
             Drive_ui.start ~endpoint:manifest.Drive_manifest.ui
-              ~version:"2.5.1" drive_harness
+              ~version:"2.6.6" drive_harness
           in
           drive_active := true;
           Printf.eprintf "opencode drive ui websocket: %s\n%!"

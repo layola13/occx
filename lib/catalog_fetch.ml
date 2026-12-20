@@ -369,8 +369,10 @@ let ensure_dir dir =
    app version + UTC day (date-cost rollover) + payload digest;
    any mismatch/corruption falls back to the JSON decode.
 
-   Marshal is NOT type-safe across builds: app_version stays
-   "2.5.1" across internal 0.1.x releases, so a cache written by
+   Marshal is NOT type-safe across builds: app_version stayed
+   "2.5.1" across internal 0.1.x releases (2.6.6 from par206;
+   the digest includes app_version, so the bump only forces one
+   re-decode), so a cache written by
    an older build whose Models_catalog record shapes differ
    (par66 added capabilities.tools_updates/system_updates in
    0.1.26) unmarshals into shifted fields and segfaults on first

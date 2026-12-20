@@ -10847,7 +10847,7 @@ let content_lines_inner ?color ~width ~height state =
       (* feature-plugins/home/footer: paddingTop/Bottom 1 around
          the version row at the bottom right *)
       let version =
-        if state.screens.highlights_version = "" then "2.5.1"
+        if state.screens.highlights_version = "" then "2.6.6"
         else state.screens.highlights_version
       in
       let home_footer =
