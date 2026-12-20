@@ -2223,21 +2223,34 @@ let render_response ?(keep_alive = false) response =
       if
         name <> "x-http-version" && name <> "x-original-method"
         && name <> "x-no-content-length" && name <> "x-no-compress"
+        && name <> "x-chunked"
       then
         Printf.bprintf buf "%s: %s\r\n" name value)
     response.headers;
   if not (List.mem_assoc "date" response.headers) then
     Printf.bprintf buf "date: %s\r\n" (http_date_now ());
+  let chunked = List.mem_assoc "x-chunked" response.headers in
   if
-    (not (List.mem_assoc "content-length" response.headers))
+    (not chunked)
+    && (not (List.mem_assoc "content-length" response.headers))
     && not (List.mem_assoc "x-no-content-length" response.headers)
   then
     Printf.bprintf buf "content-length: %d\r\n"
       (String.length response.body);
   Buffer.add_string buf
-    (if keep_alive then "connection: keep-alive\r\n\r\n"
-     else "connection: close\r\n\r\n");
-  Buffer.add_string buf response.body;
+    (if keep_alive then "connection: keep-alive\r\n"
+     else "connection: close\r\n");
+  if chunked then begin
+    Buffer.add_string buf "transfer-encoding: chunked\r\n\r\n";
+    if response.body <> "" then
+      Printf.bprintf buf "%x\r\n%s\r\n" (String.length response.body)
+        response.body;
+    Buffer.add_string buf "0\r\n\r\n"
+  end
+  else begin
+    Buffer.add_string buf "\r\n";
+    Buffer.add_string buf response.body
+  end;
   Buffer.contents buf
 
 (* Node defaults: maxHeaderSize 16KiB (431 beyond), headersTimeout

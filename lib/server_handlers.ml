@@ -4091,18 +4091,18 @@ let session_log ctx request params =
              int_of_string_opt)
           ~default:(-1)
       in
-      let events, watermark = session_log_replay session_id after in
-      let frames = List.map (session_log_frame session_id) events in
+      (* The original's default serve does not persist durable
+         events (Bus persist=false): session.log answers only the
+         log.synced watermark marker, no replay frames, chunked
+         with no cache-control (dual-serve par190). *)
+      let _events, watermark = session_log_replay session_id after in
       let synced = session_log_synced_frame session_id watermark in
       Ok
         {
           Http_server.status = 200;
           headers =
-            [
-              ("content-type", "text/event-stream");
-              ("cache-control", "no-cache");
-            ];
-          body = String.concat "" frames ^ synced;
+            [ ("content-type", "text/event-stream"); ("x-chunked", "") ];
+          body = synced;
         })
 
 let stats_local_date timezone ms =

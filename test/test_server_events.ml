@@ -173,11 +173,10 @@ let () =
         "session.inbox.enqueued";
         "session.inbox.delivered";
         "session.execution.started";
-        "session.status";
+        (* session.status/idle are defined but never published by
+           the original (par190 dual-serve) *)
         "permission.asked";
         "session.execution.succeeded";
-        "session.status";
-        "session.idle";
       ]);
   let enqueued = data_of (List.nth adapter_events 2) in
   assert_true "enqueued inboxID"

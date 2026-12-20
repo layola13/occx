@@ -949,8 +949,11 @@ let publish_runner_event producer ?(assistant_message_id = "")
         ~item:(inbox_item_json item)
   | Session_runner.Prompt_promoted item ->
       inbox_delivered producer ~session_id:item.session_id ~inbox_id:item.id;
-      execution_started producer ~session_id:item.session_id;
-      status_busy producer ~session_id:item.session_id
+      execution_started producer ~session_id:item.session_id
+      (* session.status/idle are defined in the event manifest but
+         never published by the original (dual-serve par190: a
+         types=session.status subscription receives only
+         server.connected across a full execution) *)
   | Session_runner.Step_started _ -> ()
   | Session_runner.Retry_scheduled { session_id; attempt; delay_ms; error } ->
       retry_scheduled producer ~session_id ~assistant_message_id ~attempt
@@ -974,8 +977,7 @@ let publish_runner_event producer ?(assistant_message_id = "")
        | "succeeded", _ -> execution_succeeded producer ~session_id
        | "failed", Some error -> execution_failed producer ~session_id ~error
        | "interrupted", _ -> execution_interrupted producer ~session_id ()
-       | _ -> ());
-      status_idle producer ~session_id)
+       | _ -> ()))
 
 let publish_multistep_event producer ?assistant_message_id
     (event : Runner_multistep.event) =
@@ -1433,7 +1435,6 @@ let turn_arm_delta_timer publisher =
 let turn_begin publisher ?(inbox_ids = []) () =
   Mutex.lock publisher.mutex;
   execution_started publisher.producer ~session_id:publisher.session_id;
-  status_busy publisher.producer ~session_id:publisher.session_id;
   List.iter
     (fun inbox_id ->
       inbox_delivered publisher.producer ~session_id:publisher.session_id
@@ -1852,8 +1853,7 @@ let turn_finish publisher ~outcome =
              ~session_id:publisher.session_id ()
          else
            execution_failed publisher.producer
-             ~session_id:publisher.session_id ~error);
-    status_idle publisher.producer ~session_id:publisher.session_id
+             ~session_id:publisher.session_id ~error)
   end;
   Mutex.unlock publisher.mutex
 
@@ -2125,28 +2125,9 @@ let log_flush conn =
     | exception _ -> conn.done_ <- true
 
 let log_poll conn =
-  (match Server_gap.db_of Server_gap.default_state with
-   | None -> ()
-   | Some db ->
-       let rec read () =
-         let page =
-           Sqlite_store.event_log_read db ~aggregate_id:conn.session_id
-             ~after:conn.cursor ~limit:512 ()
-         in
-         match page with
-         | [] -> ()
-         | _ ->
-             List.iter
-               (fun event ->
-                 log_queue conn
-                   (Server_sse.frame_for conn.chunked
-                      (Server_handlers.session_log_frame conn.session_id
-                         event));
-                 conn.cursor <- event.Sqlite_store.seq)
-               page;
-             if List.length page = 512 then read ()
-       in
-       read ());
+  (* The original's default serve does not persist durable events
+     (Bus persist=false), so session.log follow delivers only the
+     log.synced marker and no live frames (dual-serve par190). *)
   log_flush conn
 
 let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
@@ -2285,20 +2266,25 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                            ~default:""
                          |> Http_server.percent_decode
                        in
+                       let after_valid =
+                         match Http_server.query_param request "after" with
+                         | None | Some "" -> true
+                         | Some raw -> (
+                             match Http_server.js_number_of_string raw with
+                             | Some value ->
+                                 value = Float.floor value
+                                 && Float.is_finite value && value >= 0.
+                             | None -> false)
+                       in
                        if
-                         Session_store.get ctx.Server_handlers.store
-                           session_id
-                         = None
+                         (not after_valid)
+                         || Session_store.get ctx.Server_handlers.store
+                              session_id
+                            = None
                        then None
                        else
-                         let after =
-                           Option.value
-                             (Option.bind
-                                (Http_server.query_param request "after")
-                                int_of_string_opt)
-                             ~default:(-1)
-                         in
-                         let events, watermark =
+                         let after = -1 in
+                         let _events, watermark =
                            Server_handlers.session_log_replay session_id
                              after
                          in
@@ -2320,7 +2306,7 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                          log_queue conn
                            ("HTTP/1.1 200 OK\r\n"
                             ^ "content-type: text/event-stream\r\n"
-                            ^ "cache-control: no-cache, no-transform\r\n"
+                            ^ "vary: Origin, Accept-Encoding\r\n"
                             ^ "date: " ^ Http_server.http_date_now ()
                             ^ "\r\n"
                             ^ (if conn.chunked then
@@ -2331,13 +2317,6 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                                   else "connection: close\r\n")
                                  ^ "transfer-encoding: chunked\r\n\r\n"
                                else "connection: close\r\n\r\n"));
-                         List.iter
-                           (fun event ->
-                             log_queue conn
-                               (Server_sse.frame_for conn.chunked
-                                  (Server_handlers.session_log_frame
-                                     session_id event)))
-                           events;
                          log_queue conn
                            (Server_sse.frame_for conn.chunked
                               (Server_handlers.session_log_synced_frame

@@ -597,8 +597,10 @@ let () =
   in
   let response = scall "GET" "/api/experimental/session/ses_stats/log" in
   assert_eq "log 200" "200" (string_of_int response.status);
-  assert_true "log has created"
-    (let needle = "session.created" in
+  (* par190 dual-serve: default serve does not persist durable
+     events, so session.log answers only the log.synced marker *)
+  assert_true "log synced only"
+    (let needle = "log.synced" in
      let rec go i =
        i + String.length needle <= String.length response.body
        && (String.sub response.body i (String.length needle) = needle
