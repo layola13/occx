@@ -5581,9 +5581,28 @@ let skills_of ?directory ctx =
        | Some (dir, true) -> [ dir ]
        | _ -> [])
   in
+  (* Configured skill sources come from the requested location's
+     own config documents (config/plugin/skill.ts resolve over
+     that location's entries). ctx.config is the cwd location's
+     merged config; using it for every directory leaked the serve
+     project's skills entries (url, ~/, glob) into plain, /tmp,
+     and sibling-project locations (par182 dual-serve). *)
+  let configured =
+    let absolute = Global_paths.resolve_path (Sys.getcwd ()) directory in
+    if absolute = Global_paths.resolve_path (Sys.getcwd ()) (Sys.getcwd ())
+    then Option.value ctx.config.Config.skills ~default:[]
+    else
+      try
+        let loaded =
+          Config_load.load
+            ?content:(Sys.getenv_opt "OPENCODE_CONFIG_CONTENT")
+            ~paths ~sources:discovered ~start:directory ()
+        in
+        Option.value loaded.Config_load.config.Config.skills ~default:[]
+      with _ -> Option.value ctx.config.Config.skills ~default:[]
+  in
   let sources =
-    Instructions.resolve_sources ~config_directories
-      ~configured:(Option.value ctx.config.Config.skills ~default:[])
+    Instructions.resolve_sources ~config_directories ~configured
       ~home:paths.home ~location:directory
   in
   (* Activation order: builtin, compatibility (.claude/.agents

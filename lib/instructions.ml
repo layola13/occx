@@ -554,21 +554,35 @@ let resolve_sources ~config_directories ~configured ~home ~location =
     (fun item ->
       if is_url item then add (Url_source item)
       else
+        (* config/plugin/skill.ts resolve: ~/ expands against
+           home, an absolute item is kept verbatim, anything else
+           is path.join(location.directory, item) -- lexical, so
+           a relative location (".") yields relative skill paths
+           ("myskills/..."), not absolutized ones (par182
+           dual-serve). *)
         let expanded =
-          if String.length item >= 2 && String.sub item 0 2 = "~/" then
-            join home (String.sub item 2 (String.length item - 2))
-          else item
+          if String.length item >= 2 && String.sub item 0 2 = "~/"
+          then
+            Config_discovery.node_join home
+              (String.sub item 2 (String.length item - 2))
+          else if String.length item > 0 && item.[0] = '/' then item
+          else Config_discovery.node_join location item
         in
-        (* path.resolve: "." / ".." / duplicate separators in a
-           configured skills path collapse before scanning, so
-           skill paths never carry them (par152 dual-serve). *)
-        add (Directory_source (Global_paths.resolve_path location expanded)))
+        add (Directory_source expanded))
     configured;
   !result
 
-(* The .claude/.agents compatibility roots load [<root>/skills] each. *)
+(* The .claude/.agents compatibility roots load [<root>/skills]
+   each. The compatibility plugin scans the realpath of that
+   directory and parses against it, so skill paths are absolute
+   and symlink-resolved even for a relative location, unlike
+   configured sources (par182 dual-serve). *)
 let compatibility_directories ~claude ~agents =
-  List.map (fun root -> join root "skills") (claude @ agents)
+  List.map
+    (fun root ->
+      let directory = join root "skills" in
+      try Unix.realpath directory with Unix.Unix_error _ -> directory)
+    (claude @ agents)
 
 let ignored_directories = [ "node_modules"; ".git"; ".venv"; "venv"; "__pycache__" ]
 
@@ -615,7 +629,12 @@ let scan_skills root =
               if kind = `Directory then Queue.add (path, depth + 1) queue)
             children
   done;
-  List.sort String.compare !files
+  (* The scan glob yields normalized paths: a source spelled
+     "/abs/./y" lists skills under "/abs/y/...", while the
+     source itself stays verbatim for scanning ("/abs/./x/../y"
+     with no x finds nothing) (par182 dual-serve). *)
+  List.sort String.compare
+    (List.map Config_discovery.node_normalize !files)
 
 (* --- frontmatter (gray-matter YAML subset, config/markdown.ts) ---
    Valid YAML flow collections parse as collections; a leading bracketed

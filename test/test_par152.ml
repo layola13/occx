@@ -42,7 +42,9 @@ let () =
     = [
         "directory:/proj/custom-skills";
         "directory:/home/u/home-skills";
-        "directory:/abs/y";
+        (* An absolute item is kept verbatim as a source; the
+           scan normalizes the paths it yields (par182). *)
+        "directory:/abs/./x/../y";
       ]);
   (* skill.file success bypasses compression *)
   let dir = Filename.temp_file "par152" "" in

@@ -140,29 +140,86 @@ let has_lone_surrogate s =
   in
   go 0
 
+(* A string holding raw file bytes (a SKILL.md body, say) reaches
+   the printer with invalid UTF-8 sequences. The original holds
+   JS strings, decoded lossily on read, so JSON.stringify emits
+   U+FFFD per WHATWG maximal subpart; copying the raw bytes made
+   the whole response invalid JSON (par182 dual-serve). Valid
+   sequences copy verbatim; a WTF-8 lone surrogate still escapes
+   as \udXXX above. *)
 let escape_into buf s =
   Buffer.add_char buf '"';
   let n = String.length s in
+  let byte i = Char.code s.[i] in
+  let cont i lo hi = i < n && byte i >= lo && byte i <= hi in
   let rec go i =
     if i < n then
       match wtf8_surrogate_at s i with
       | Some code ->
           Buffer.add_string buf (Printf.sprintf "\\u%04x" code);
           go (i + 3)
-      | None ->
-          (match s.[i] with
-           | '"' -> Buffer.add_string buf "\\\""
-           | '\\' -> Buffer.add_string buf "\\\\"
-           | '\n' -> Buffer.add_string buf "\\n"
-           | '\r' -> Buffer.add_string buf "\\r"
-           | '\t' -> Buffer.add_string buf "\\t"
-           | '\b' -> Buffer.add_string buf "\\b"
-           | '\012' -> Buffer.add_string buf "\\f"
-           | c when Char.code c < 0x20 ->
-               Buffer.add_string buf
-                 (Printf.sprintf "\\u%04x" (Char.code c))
-           | c -> Buffer.add_char buf c);
-          go (i + 1)
+      | None -> (
+          match s.[i] with
+          | '"' ->
+              Buffer.add_string buf "\\\"";
+              go (i + 1)
+          | '\\' ->
+              Buffer.add_string buf "\\\\";
+              go (i + 1)
+          | '\n' ->
+              Buffer.add_string buf "\\n";
+              go (i + 1)
+          | '\r' ->
+              Buffer.add_string buf "\\r";
+              go (i + 1)
+          | '\t' ->
+              Buffer.add_string buf "\\t";
+              go (i + 1)
+          | '\b' ->
+              Buffer.add_string buf "\\b";
+              go (i + 1)
+          | '\012' ->
+              Buffer.add_string buf "\\f";
+              go (i + 1)
+          | c when Char.code c < 0x20 ->
+              Buffer.add_string buf
+                (Printf.sprintf "\\u%04x" (Char.code c));
+              go (i + 1)
+          | c when Char.code c < 0x80 ->
+              Buffer.add_char buf c;
+              go (i + 1)
+          | c ->
+              let b = Char.code c in
+              let width, lo, hi =
+                if b >= 0xC2 && b <= 0xDF then (2, 0x80, 0xBF)
+                else if b = 0xE0 then (3, 0xA0, 0xBF)
+                else if b = 0xED then (3, 0x80, 0x9F)
+                else if b >= 0xE1 && b <= 0xEF then (3, 0x80, 0xBF)
+                else if b = 0xF0 then (4, 0x90, 0xBF)
+                else if b = 0xF4 then (4, 0x80, 0x8F)
+                else if b >= 0xF1 && b <= 0xF3 then (4, 0x80, 0xBF)
+                else (0, 0, 0)
+              in
+              if width = 0 then begin
+                Buffer.add_string buf "\xef\xbf\xbd";
+                go (i + 1)
+              end
+              else begin
+                let rec take k =
+                  if k >= width then k
+                  else if
+                    cont (i + k)
+                      (if k = 1 then lo else 0x80)
+                      (if k = 1 then hi else 0xBF)
+                  then take (k + 1)
+                  else k
+                in
+                let taken = take 1 in
+                if taken = width then
+                  Buffer.add_substring buf s i width
+                else Buffer.add_string buf "\xef\xbf\xbd";
+                go (i + taken)
+              end)
   in
   go 0;
   Buffer.add_char buf '"'

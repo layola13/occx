@@ -65,13 +65,10 @@ let fetch_ok fetch ~url ~headers =
   in
   attempt 2 0.2
 
-let sha1_hex text =
-  let digest = Digest.string text in
-  let buffer = Buffer.create 40 in
-  String.iter
-    (fun c -> Buffer.add_string buffer (Printf.sprintf "%02x" (Char.code c)))
-    digest;
-  Buffer.contents buffer
+(* Hash.fast is SHA-1 hex; Digest.string is MD5, which put the
+   download cache under a different directory than the original
+   (par182 dual-serve). *)
+let sha1_hex text = Project_id.sha1_hex text
 
 let exists path = try Sys.file_exists path with Sys_error _ -> false
 

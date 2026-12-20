@@ -1743,13 +1743,20 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
                  ]
         | None -> false)
         &&
+        (* The named location is normalized lexically before
+           activation (Node path.normalize): "proj/.." is ".",
+           "a/../missing" reports as "missing" (par182
+           dual-serve). *)
         let directory =
           match query_param request "location[directory]" with
-          | Some directory when directory <> "" -> Some directory
+          | Some directory when directory <> "" ->
+              Some (Config_discovery.node_normalize directory)
           | _ -> (
               match header request "x-opencode-directory" with
               | Some directory when directory <> "" ->
-                  Some (percent_decode directory)
+                  Some
+                    (Config_discovery.node_normalize
+                       (percent_decode directory))
               | _ -> None)
         in
         match directory with
@@ -1759,12 +1766,13 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
         | None -> false
       then
         let directory =
-          match query_param request "location[directory]" with
-          | Some directory when directory <> "" -> directory
-          | _ ->
-              percent_decode
-                (Option.value (header request "x-opencode-directory")
-                   ~default:"")
+          Config_discovery.node_normalize
+            (match query_param request "location[directory]" with
+             | Some directory when directory <> "" -> directory
+             | _ ->
+                 percent_decode
+                   (Option.value (header request "x-opencode-directory")
+                      ~default:""))
         in
         (* Location activation: a missing directory is
            LocationNotFoundError, but an existing non-directory

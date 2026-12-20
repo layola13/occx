@@ -1168,13 +1168,16 @@ let collection state name =
 
 let seed state name items = (collection state name) := items
 
-(* Skill.Info rows for a location: the fed per-location registry
-   when the requested directory is not the seeded serve directory,
-   the static seed otherwise. *)
+(* Skill.Info rows for a location: the fed per-location registry,
+   rescanned on every read. The original watches skill sources
+   and rescans on change (config/plugin/skill.ts), so a skill
+   added, edited, or deleted after serve start shows up in the
+   next list; a static seed for the serve directory never did
+   (par182 dual-serve). *)
 let skill_rows state request =
   let directory = requested_directory state request in
   match state.skill_provider with
-  | Some provider when directory <> state.directory -> provider directory
+  | Some provider -> provider directory
   | _ -> !(collection state "skill")
 
 let set_policies state policies = state.policies <- policies
