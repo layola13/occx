@@ -54,6 +54,7 @@ cli.ml 里 `/$bunfs/` 等是原版错误文案复刻字符串，不是运行时�
   跨 origin 重定向剥 Authorization（同源保留）、GET/HEAD
   非空 body 拒绝（fetch TypeError 语义）、HRR cookie 回送
   + session_id 复用。WebSocket 不读 proxy 环境（同 Bun）。
+  用户侧配置说明见 `docs/PROXY.md`。
 
 ## 0.1.13 去 Bun 验收标准
 
