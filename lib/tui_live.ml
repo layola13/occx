@@ -1290,7 +1290,8 @@ let grouping_of_tui (tui : Tui.state) =
 let markdown_of_tui (tui : Tui.state) =
   if tui.session_markdown_source then Tui_message.Source else Tui_message.Rendered
 
-let transcript_lines ?color ?diff_view ?diff_wrap ~width ~height state =
+let transcript_lines ?color ?diff_view ?diff_wrap ?find ?subagent_costs
+    ?model_names ?subagent_running ~width ~height state =
   let width = max 1 width and height = max 1 height in
   let tui = state.app.tui in
   let color = Option.value color ~default:tui.color_enabled in
@@ -1308,7 +1309,8 @@ let transcript_lines ?color ?diff_view ?diff_wrap ~width ~height state =
       ~markdown:(markdown_of_tui tui)
       ~tps:tui.tps_show
       ~expanded_groups:state.expanded_reasoning_groups
-      ~compaction_fold:tui.compaction_fold
+      ~compaction_fold:tui.compaction_fold ?find ?subagent_costs
+      ?model_names ?subagent_running
       ~frame:(state.frame / 2) ?diff_view ?diff_wrap ~width history
     |> fun history_lines ->
     List.rev_append (List.rev history_lines)
@@ -1324,7 +1326,8 @@ let transcript_lines ?color ?diff_view ?diff_wrap ~width ~height state =
                ~verbosity:(verbosity_of_tui tui)
                ~grouping:(grouping_of_tui tui)
                ~markdown:(markdown_of_tui tui)
-               ~frame:(state.frame / 2) ?diff_view ?diff_wrap ~width message
+               ~frame:(state.frame / 2) ?diff_view ?diff_wrap ?find
+               ?subagent_costs ?model_names ?subagent_running ~width message
            in
            (* no footer on a live (non-terminal) message and no
               trailing spinner row: the only running animation
@@ -1336,7 +1339,8 @@ let transcript_lines ?color ?diff_view ?diff_wrap ~width ~height state =
    line: metrics/scrollbar ask per frame, and building the full
    line list just to count it churned tens of MB on long
    sessions. Same total as [transcript_lines] length. *)
-let transcript_total ?color ?diff_view ?diff_wrap ~width ~height state =
+let transcript_total ?color ?diff_view ?diff_wrap ?find ?subagent_costs
+    ?model_names ?subagent_running ~width ~height state =
   let width = max 1 width and height = max 1 height in
   let tui = state.app.tui in
   let color = Option.value color ~default:tui.color_enabled in
@@ -1355,7 +1359,8 @@ let transcript_total ?color ?diff_view ?diff_wrap ~width ~height state =
       ~markdown:(markdown_of_tui tui)
         ~tps:tui.tps_show
         ~expanded_groups:state.expanded_reasoning_groups
-        ~compaction_fold:tui.compaction_fold
+        ~compaction_fold:tui.compaction_fold ?find ?subagent_costs
+        ?model_names ?subagent_running
         (* same copy-icons variant as the body window, or the
            two calls evict each other's per-message cache
            entries and re-render the whole history per frame *)
@@ -1374,7 +1379,8 @@ let transcript_total ?color ?diff_view ?diff_wrap ~width ~height state =
               ~verbosity:(verbosity_of_tui tui)
               ~grouping:(grouping_of_tui tui)
               ~markdown:(markdown_of_tui tui)
-              ~frame:(state.frame / 2) ?diff_view ?diff_wrap ~width message
+              ~frame:(state.frame / 2) ?diff_view ?diff_wrap ?find
+               ?subagent_costs ?model_names ?subagent_running ~width message
           in
           List.length lines
     in
@@ -1384,7 +1390,7 @@ let transcript_total ?color ?diff_view ?diff_wrap ~width ~height state =
    sliced to [height] by [offset] (None = sticky bottom) and
    padded when short. Only visible history lines are
    concatenated, so frame cost stays flat as history grows. *)
-let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lines = []) ~width ~height ~offset state =
+let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lines = []) ?find ?subagent_costs ?model_names ?subagent_running ~width ~height ~offset state =
   let width = max 1 width and height = max 0 height in
   let tui = state.app.tui in
   let color = Option.value color ~default:tui.color_enabled in
@@ -1398,7 +1404,8 @@ let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lin
             ~thinking:(if tui.thinking_show then Tui_message.Show else Hide)
       ~verbosity:(verbosity_of_tui tui) ~grouping:(grouping_of_tui tui)
       ~markdown:(markdown_of_tui tui)
-            ~frame:state.frame ?diff_view ?diff_wrap ~width message
+            ~frame:state.frame ?diff_view ?diff_wrap ?find ?subagent_costs
+            ?model_names ?subagent_running ~width message
         in
         lines
   in
@@ -1414,7 +1421,8 @@ let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lin
       ~markdown:(markdown_of_tui tui)
       ~tps:tui.tps_show
       ~expanded_groups:state.expanded_reasoning_groups
-      ~compaction_fold:tui.compaction_fold ~frame:state.frame
+      ~compaction_fold:tui.compaction_fold ?find ?subagent_costs
+      ?model_names ?subagent_running ~frame:state.frame
       ~copy_icons:true ?copied_id ?diff_view ?diff_wrap
       ~width ~height:(height + List.length live)
       ~offset:

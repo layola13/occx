@@ -129,7 +129,7 @@ see Batch 8.)
   "$ subagents" when descendants spent; prompt footer core is
   usage + family total, extras cache% + "$ sub" (sheds first);
   subagents composer rows append subtree cost / Running.
-  Inline subagent tool-row cost+model label still open.
+  Inline subagent tool-row cost+model label done in par211d.
 - Reference-completion @alias: bare alias and nested entries
   were already matched (par41); submitted mentions now carry
   the reference root server path, so the file uri resolves
@@ -142,7 +142,7 @@ see Batch 8.)
   opens by default), header click and palette
   session.compaction.toggle (lowest shown, gated) flip in
   place; running/failed never fold. Find-match force-open and
-  fold scroll anchoring still open.
+  fold scroll anchoring done in par211d.
 
 ## Batch 5 (par208): core/server HTTP + shell env
 
@@ -296,3 +296,37 @@ empty-archive API-only mode. Next: Web UI.
   a job can wake the session. Sync rides the idle loop and the
   drive ticker. Mini footer program status and the session.view
   acknowledgement remain open.
+## Batch 8 (par211d): subagent row label, Find, fold anchoring
+
+- Inline subagent tool row (routes/session Subagent): requested
+  model label via subagentModelLabel (catalog name, `#variant`
+  in parens, unknown reference as typed), child session from
+  metadata else continuation input (never on error), running
+  while the child session runs, and the child session's own
+  cost (data.ts session.cost) appended once it spent anything.
+  The original row carries the model label only; cost rides
+  last in the same suffix position family cost uses elsewhere.
+- Find (session-find experiment, find.ts/find-view.tsx): the
+  stub toast is a real FindBar in the prompt's place (draft
+  preserved), case-insensitive search over user prompts,
+  assistant text and compaction summaries (not reasoning/tool
+  output), `Find · N of M` counter, enter/shift+enter wrap,
+  esc close, match highlight (current stronger), palette
+  session.find gated on the experiment. The current match
+  force-opens its folded compaction (foundMessage); a reader
+  toggle folds it back with a `· N matches` divider badge and
+  wins until Find moves; closing Find leaves a summary only it
+  held open expanded. Gaps: counts are over source text, not
+  markdown-shown text (a query matching only concealed markup
+  still counts), ASCII case folding only, match centering
+  locates the occurrence in rendered plain lines.
+- Fold scroll anchoring (setGroupExpanded + the fold effect):
+  header/palette toggles keep the header on its viewport row,
+  closing from inside the body lands on the divider, a
+  compaction opening at the transcript end while following
+  reads from its start; verbosity drops and same-session
+  reloads that fold a summary under the reader land on its
+  divider, otherwise the first visible message is pinned.
+  Tab scroll restore is still an absolute offset, not the
+  original message+screenY anchor; in-place compaction
+  completion without a reload does not re-anchor.

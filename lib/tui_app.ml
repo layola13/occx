@@ -390,6 +390,16 @@ type state = {
   compaction_queued : (string * int) option;
   location_unavailable : string option;
   workspace_recovery : bool;
+  (* routes/session Find (session-find experiment): the bar
+     takes the prompt's place; [find_selected] is the match
+     enter/shift+enter landed on (None = first), [find_found] is
+     the message whose compaction summary Find holds open
+     (foundMessage; a reader toggle clears it). *)
+  find_open : bool;
+  find_query : string;
+  find_cursor : int; (* byte offset in find_query *)
+  find_selected : Tui_find.match_ option;
+  find_found : string option;
 }
 
 type action =
@@ -2022,6 +2032,11 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       compaction_queued = None;
       location_unavailable = None;
       workspace_recovery = false;
+      find_open = false;
+      find_query = "";
+      find_cursor = 0;
+      find_selected = None;
+      find_found = None;
     }
   in
   let state, _ = set_theme state theme_name in
@@ -2222,6 +2237,622 @@ let location_unavailable state =
       Some directory
   | _ -> compute_location_unavailable (tui state).Tui.session
 
+(* --- transcript render params: subagent row labels + Find ---
+   The inline subagent row (routes/session Subagent) reads the
+   child session's cost and running state plus the model catalog
+   names; Find (find.ts/find-view.tsx) reads the query, current
+   match, held-open message and per-message totals. Both ride
+   into Tui_message as plain data so rendering stays pure. *)
+let subagent_costs_of state =
+  List.map
+    (fun (entry : Tui_dialog.session_entry) -> (entry.id, entry.cost))
+    state.sessions
+
+let model_names_cache :
+    (Tui_dialog.model_entry list * (string * string * string) list) option
+    ref =
+  ref None
+
+let model_names_of state =
+  match !model_names_cache with
+  | Some (models, names) when models == state.models -> names
+  | _ ->
+      let names =
+        List.map
+          (fun (entry : Tui_dialog.model_entry) ->
+            (entry.provider_id, entry.model_id, entry.name))
+          state.models
+      in
+      model_names_cache := Some (state.models, names);
+      names
+
+let subagent_running_of state =
+  state.sessions
+  |> List.filter_map (fun (entry : Tui_dialog.session_entry) ->
+         if drive_running entry.id then Some entry.id else None)
+
+(* Find matches over the loaded history, cached on the physical
+   history list + query (Session.history is physically stable
+   until a message lands, so a frame never rescans). *)
+let find_matches_cache :
+    (Message.t list * string * Tui_find.match_ list) option ref =
+  ref None
+
+let find_matches_of state =
+  if not state.find_open then []
+  else
+    let history = Session.history (tui state).Tui.session in
+    match !find_matches_cache with
+    | Some (cached_history, query, matches)
+      when cached_history == history && query = state.find_query ->
+        matches
+    | _ ->
+        let matches = Tui_find.matches history state.find_query in
+        find_matches_cache := Some (history, state.find_query, matches);
+        matches
+
+(* findIndex/findCurrent: the selected match, else the first; a
+   selected match that went away falls back to the first. *)
+let find_current_of state =
+  let matches = find_matches_of state in
+  match state.find_selected with
+  | Some selected
+    when List.exists (fun m -> Tui_find.same_match (Some m) (Some selected)) matches ->
+      Some selected
+  | _ -> (match matches with [] -> None | first :: _ -> Some first)
+
+let find_index_of state =
+  let matches = find_matches_of state in
+  let rec go i = function
+    | [] -> 0
+    | m :: rest ->
+        if Tui_find.same_match (Some m) state.find_selected then i
+        else go (i + 1) rest
+  in
+  go 0 matches
+
+let find_view_of state =
+  if not state.find_open then None
+  else
+    Some
+      {
+        Tui_message.fv_query = state.find_query;
+        fv_current =
+          Option.map
+            (fun (m : Tui_find.match_) ->
+              (m.message_id, m.part_id, m.occurrence))
+            (find_current_of state);
+        fv_found = state.find_found;
+        fv_counts = Tui_find.counts (find_matches_of state);
+      }
+
+(* Session column inner width (content_lines pads 2 each side,
+   1 under width 44); transcript wraps at the inner width. The
+   later transcript_inner_width is the same formula. *)
+let transcript_width_of state =
+  let content = (layout state).content_width in
+  let pad = if content < 44 then 1 else 2 in
+  max 1 (content - (2 * pad))
+
+(* Bottom block height: composer + prompt box (text rows + 4) +
+   footer + trailing pad + jump-to-latest row. FindBar takes the
+   prompt's place at one text row. *)
+let transcript_bottom_of state =
+  let width = transcript_width_of state in
+  let composer =
+    List.length (Tui_sidebar.render_composer ~width state.composer)
+  in
+  let prompt_text =
+    if state.find_open then 1
+    else
+      (prompt_visual ~prompt_width:width ~height:(height state) state)
+        .pv_shown
+  in
+  composer + prompt_text + 4 + 1 + 1 + 1
+
+(* (total, view, max_offset, offset) in body coordinates (the
+   leading pad row included), mirroring transcript_metrics. *)
+let transcript_geometry state =
+  let width = transcript_width_of state in
+  let total =
+    1
+    + Tui_live.transcript_total ~diff_view:(diff_view_of_setting state)
+        ~diff_wrap:(diff_wrap_of_setting state)
+        ?find:(find_view_of state)
+        ~subagent_costs:(subagent_costs_of state)
+        ~model_names:(model_names_of state)
+        ~subagent_running:(subagent_running_of state)
+        ~width ~height:(height state) state.live
+  in
+  let strip = if (layout state).tabs_horizontal then 1 else 0 in
+  let view =
+    max 1 (height state - strip - transcript_bottom_of state)
+  in
+  let max_offset = max 0 (total - view) in
+  let offset =
+    match state.transcript_offset with
+    | None -> max_offset
+    | Some offset -> max 0 (min offset max_offset)
+  in
+  (total, view, max_offset, offset)
+
+let set_offset state offset =
+  let _, _, max_offset, _ = transcript_geometry state in
+  let offset = max 0 (min offset max_offset) in
+  {
+    state with
+    transcript_offset =
+      (if offset >= max_offset then None else Some offset);
+    latest_hovered =
+      (if offset >= max_offset then false else state.latest_hovered);
+  }
+
+let away_from_bottom_of state =
+  match state.transcript_offset with
+  | None -> false
+  | Some _ ->
+      let _, _, max_offset, offset = transcript_geometry state in
+      offset < max_offset
+
+(* Shared Tui_message arguments for row geometry queries. *)
+let message_row_starts_of state =
+  let tui = tui state in
+  Tui_message.message_row_starts ~color:tui.Tui.color_enabled
+    ~theme:tui.Tui.theme
+    ?model_name:
+      (if tui.Tui.model_label <> "" then Some tui.Tui.model_label
+       else None)
+    ~thinking:(if tui.Tui.thinking_show then Tui_message.Show else Hide)
+    ~tps:tui.Tui.tps_show
+    ~verbosity:(Tui_message.verbosity_of_string tui.Tui.session_verbosity)
+    ~grouping:
+      (if tui.Tui.session_grouping_auto then Tui_message.Grouping_auto
+       else Tui_message.Grouping_none)
+    ~markdown:
+      (if tui.Tui.session_markdown_source then Tui_message.Source
+       else Tui_message.Rendered)
+    ~expanded_groups:state.live.expanded_reasoning_groups
+    ~compaction_fold:tui.Tui.compaction_fold
+    ?find:(find_view_of state)
+    ~subagent_costs:(subagent_costs_of state)
+    ~model_names:(model_names_of state)
+    ~subagent_running:(subagent_running_of state)
+    ~frame:state.live.frame
+    ~diff_view:(diff_view_of_setting state)
+    ~diff_wrap:(diff_wrap_of_setting state)
+    ~width:(transcript_width_of state)
+    (Session.history tui.Tui.session)
+
+let group_summary_rows_of state =
+  let tui = tui state in
+  Tui_message.group_summary_rows ~color:false ~theme:tui.Tui.theme
+    ?model_name:
+      (if tui.Tui.model_label <> "" then Some tui.Tui.model_label
+       else None)
+    ~thinking:(if tui.Tui.thinking_show then Tui_message.Show else Hide)
+    ~tps:tui.Tui.tps_show
+    ~verbosity:(Tui_message.verbosity_of_string tui.Tui.session_verbosity)
+    ~grouping:
+      (if tui.Tui.session_grouping_auto then Tui_message.Grouping_auto
+       else Tui_message.Grouping_none)
+    ~markdown:
+      (if tui.Tui.session_markdown_source then Tui_message.Source
+       else Tui_message.Rendered)
+    ~expanded_groups:state.live.expanded_reasoning_groups
+    ~compaction_fold:tui.Tui.compaction_fold
+    ?find:(find_view_of state)
+    ~subagent_costs:(subagent_costs_of state)
+    ~model_names:(model_names_of state)
+    ~subagent_running:(subagent_running_of state)
+    ~frame:state.live.frame
+    ~diff_view:(diff_view_of_setting state)
+    ~diff_wrap:(diff_wrap_of_setting state)
+    ~width:(transcript_width_of state)
+    (Session.history tui.Tui.session)
+
+let compaction_expanded_of state message_id =
+  let tui = tui state in
+  state.find_found = Some message_id
+  || (Tui_message.verbosity_of_string tui.Tui.session_verbosity
+      = Tui_message.High)
+     <> List.mem
+          (Tui_message.compaction_key message_id)
+          state.live.expanded_reasoning_groups
+
+(* Store a disclosure choice: expanded = (verbosity high) XOR
+   (key in expanded_groups), so the stored membership is
+   [expanded <> high]. *)
+let set_group_expanded_value state key expanded =
+  let high =
+    Tui_message.verbosity_of_string (tui state).Tui.session_verbosity
+    = Tui_message.High
+  in
+  let groups = state.live.expanded_reasoning_groups in
+  let groups =
+    if expanded <> high then
+      if List.mem key groups then groups else key :: groups
+    else List.filter (fun k -> k <> key) groups
+  in
+  { state with live = { state.live with expanded_reasoning_groups = groups } }
+
+(* routes/session setGroupExpanded scroll anchoring: the toggled
+   header keeps its viewport row through the layout change. A
+   header above the viewport (closing from inside the body) goes
+   to the top instead; a group ending the transcript while the
+   reader follows the bottom stays at the bottom, except a
+   compaction opening there reads from its start (header to
+   top). [before]/[after] are the states around the toggle;
+   [header_key] is the disclosure key whose summary row anchors. *)
+let anchor_after_toggle ~before ~after ~header_key ~compaction ~expanded =
+  let following = not (away_from_bottom_of before) in
+  let header_row state =
+    List.assoc_opt header_key (group_summary_rows_of state)
+  in
+  match (header_row before, header_row after) with
+  | Some before_row, Some after_row ->
+      let _, _, _, offset = transcript_geometry before in
+      let last_start =
+        match List.rev (message_row_starts_of before) with
+        | (_, start, _) :: _ -> start
+        | [] -> 0
+      in
+      let ends_transcript = before_row >= last_start in
+      if following && ends_transcript then
+        if compaction && expanded then set_offset after (after_row + 1)
+        else { after with transcript_offset = None }
+      else if before_row + 1 < offset then
+        (* anchor above the viewport: scroll it into view at top *)
+        set_offset after (after_row + 1)
+      else if following then { after with transcript_offset = None }
+      else
+        (* keep the header on its viewport row; view height is
+           unchanged by a toggle *)
+        set_offset after (offset + (after_row - before_row))
+  | _ -> after
+
+(* Reader toggles a compaction (header click or palette):
+   their choice wins over Find's held-open until Find moves to
+   another match (setGroupExpanded clears foundMessage). *)
+let toggle_compaction state message_id =
+  let expanded = not (compaction_expanded_of state message_id) in
+  let before = state in
+  let state =
+    if state.find_found = Some message_id then
+      { state with find_found = None }
+    else state
+  in
+  let state =
+    set_group_expanded_value state
+      (Tui_message.compaction_key message_id) expanded
+  in
+  anchor_after_toggle ~before ~after:state
+    ~header_key:(Tui_message.compaction_key message_id) ~compaction:true
+    ~expanded
+
+(* Generic group disclosure flip (activity/exploration/thought
+   summary click) with the same header anchoring. *)
+let toggle_group state key =
+  let groups = state.live.expanded_reasoning_groups in
+  let expanded = not (List.mem key groups) in
+  let groups =
+    if List.mem key groups then List.filter (fun k -> k <> key) groups
+    else key :: groups
+  in
+  let after =
+    { state with live = { state.live with expanded_reasoning_groups = groups } }
+  in
+  anchor_after_toggle ~before:state ~after ~header_key:key
+    ~compaction:false ~expanded
+
+(* The fold effect: a summary that folds on its own (verbosity
+   drop, completion landing on reload) leaves the reader inside
+   it on its divider line; a reader below it keeps their place
+   (pinAbove). Following the bottom stays there. [before] and
+   [after] bracket the change; newly folded compactions are the
+   foldable ones expanded before and folded after. *)
+let anchor_after_auto_fold ~before ~after =
+  if not (away_from_bottom_of before) then after
+  else
+    if not (tui before).Tui.compaction_fold then after
+    else
+      (* foldable is judged on the after history: a compaction
+         that just completed was running (unfoldable) before *)
+      let history = Session.history (tui after).Tui.session in
+      let newly_folded =
+        history
+        |> List.filter (fun message ->
+               Tui_message.compaction_can_fold message
+               && compaction_expanded_of before (Message.id message)
+               && not (compaction_expanded_of after (Message.id message)))
+        |> List.map Message.id
+      in
+      begin
+        let _, _, _, offset = transcript_geometry before in
+        let before_starts = message_row_starts_of before in
+        let after_starts = message_row_starts_of after in
+        let start_of starts id =
+          List.find_map
+            (fun (mid, start, height) ->
+              if mid = id then Some (start, height) else None)
+            starts
+        in
+        (* reader inside a newly folded summary: its divider is
+           what is left of their place *)
+        let inside =
+          List.find_map
+            (fun id ->
+              match start_of before_starts id with
+              | Some (start, height)
+                when start + 1 < offset && offset < start + 1 + height ->
+                  Some id
+              | _ -> None)
+            newly_folded
+        in
+        match inside with
+        | Some id -> (
+            match start_of after_starts id with
+            | Some (start, _) -> set_offset after (start + 1)
+            | None -> after)
+        | None ->
+            (* pinAbove: keep the first visible message on its
+               viewport row across the shrink above it *)
+            let anchor =
+              before_starts
+              |> List.filter (fun (_, start, height) ->
+                     height > 0 && start + 1 + height > offset)
+              |> (function
+                   | (id, start, _) :: _ -> Some (id, start)
+                   | [] -> None)
+            in
+            (match anchor with
+             | Some (id, before_start) -> (
+                 match start_of after_starts id with
+                 | Some (after_start, _) ->
+                     set_offset after (offset + (after_start - before_start))
+                 | None -> after)
+             | None -> after)
+      end
+
+(* --- Find actions (routes/session find state machine) --- *)
+
+(* centerFind: the match row centered in the viewport. The row
+   is located in the message's rendered lines (the occurrence-th
+   case-insensitive hit in plain text); a match the markdown
+   concealed falls back to the message start. *)
+let center_find_match state (m : Tui_find.match_) =
+  let starts = message_row_starts_of state in
+  match
+    List.find_map
+      (fun (id, start, _) -> if id = m.message_id then Some start else None)
+      starts
+  with
+  | None -> state
+  | Some start ->
+      let tui = tui state in
+      let message =
+        List.find_opt
+          (fun message -> Message.id message = m.message_id)
+          (Session.history tui.Tui.session)
+      in
+      let row_in_message =
+        match message with
+        | None -> 0
+        | Some message ->
+            let lines =
+              Tui_message.message_lines ~color:false ~theme:tui.Tui.theme
+                ~thinking:
+                  (if tui.Tui.thinking_show then Tui_message.Show
+                   else Hide)
+                ~verbosity:
+                  (Tui_message.verbosity_of_string
+                     tui.Tui.session_verbosity)
+                ~grouping:
+                  (if tui.Tui.session_grouping_auto then
+                     Tui_message.Grouping_auto
+                   else Tui_message.Grouping_none)
+                ~markdown:
+                  (if tui.Tui.session_markdown_source then
+                     Tui_message.Source
+                   else Tui_message.Rendered)
+                ~expanded_groups:state.live.expanded_reasoning_groups
+                ~compaction_fold:tui.Tui.compaction_fold
+                ?find:(find_view_of state)
+                ~subagent_costs:(subagent_costs_of state)
+                ~model_names:(model_names_of state)
+                ~subagent_running:(subagent_running_of state)
+                ~frame:state.live.frame
+                ~diff_view:(diff_view_of_setting state)
+                ~diff_wrap:(diff_wrap_of_setting state)
+                ~width:(transcript_width_of state) message
+            in
+            let needle = Tui_find.pattern state.find_query in
+            let seen = ref 0 in
+            let found = ref None in
+            List.iteri
+              (fun i line ->
+                if !found = None then
+                  let count = Tui_find.count_in line needle in
+                  if !seen + count > m.occurrence then found := Some i
+                  else seen := !seen + count)
+              lines;
+            Option.value !found ~default:0
+      in
+      let _, view, _, _ = transcript_geometry state in
+      set_offset state (start + 1 + row_in_message - (view / 2))
+
+(* revealFind: Find's current match holds its compaction open
+   and scrolls to center. *)
+let reveal_find state =
+  match find_current_of state with
+  | None -> { state with find_found = None }
+  | Some m ->
+      let state = { state with find_found = Some m.message_id } in
+      center_find_match state m
+
+let open_find state =
+  if state.find_open then state
+  else
+    reveal_find
+      {
+        state with
+        find_open = true;
+        find_query = "";
+        find_cursor = 0;
+        find_selected = None;
+        find_found = None;
+      }
+
+(* closeFind: a summary only Find held open stays open, so its
+   match stays on screen. *)
+let close_find state =
+  if not state.find_open then state
+  else
+    let found = state.find_found in
+    let state =
+      {
+        state with
+        find_open = false;
+        find_query = "";
+        find_cursor = 0;
+        find_selected = None;
+        find_found = None;
+      }
+    in
+    match found with
+    | Some message_id
+      when (tui state).Tui.compaction_fold
+           && List.exists
+                (fun message ->
+                  Message.id message = message_id
+                  && Tui_message.compaction_can_fold message)
+                (Session.history (tui state).Tui.session)
+           && not (compaction_expanded_of state message_id) ->
+        set_group_expanded_value state
+          (Tui_message.compaction_key message_id) true
+    | _ -> state
+
+(* searchFind: a new query selects the first match; whitespace
+   or case-only changes keep the current match. *)
+let search_find state query cursor =
+  let previous = Tui_find.pattern state.find_query in
+  let state = { state with find_query = query; find_cursor = cursor } in
+  if Tui_find.pattern query = previous then state
+  else reveal_find { state with find_selected = None }
+
+(* moveFind: enter/down next, shift+enter/up previous, wrapping. *)
+let move_find state delta =
+  let matches = find_matches_of state in
+  match matches with
+  | [] -> state
+  | _ ->
+      let index = find_index_of state in
+      let next =
+        List.nth matches
+          ((index + delta + List.length matches) mod List.length matches)
+      in
+      reveal_find { state with find_selected = Some next }
+
+(* Find lives in the prompt's place: a permission, form or
+   location notice replacing the prompt closes it. *)
+let close_find_if_prompt_replaced state =
+  if
+    state.find_open
+    && (awaiting_visible_permission state
+       || visible_form state <> None
+       || location_unavailable state <> None)
+  then close_find state
+  else state
+
+
+(* FindBar keys (find-view.tsx layer + the input field's own
+   editing): return/down next, shift+return/up previous, escape
+   close; plain text and cursor keys edit the query. Anything
+   else (palette, scroll, leader, tab bindings) falls through
+   to the ordinary layers. *)
+let step_find_key state (event : Notty.Unescape.event) =
+  if
+    not
+      (state.find_open && state.dialog = None && state.panel = None
+      && state.connect_view = None && not state.terminal_active
+      && not (awaiting_visible_permission state)
+      && visible_form state = None
+      && location_unavailable state = None)
+  then None
+  else
+    let query = state.find_query in
+    let cursor = max 0 (min state.find_cursor (String.length query)) in
+    let edit text cursor = Some (search_find state text cursor, Continue) in
+    match event with
+    | `Key (`Escape, _) -> Some (close_find state, Continue)
+    | `Key (`Enter, mods) ->
+        Some
+          ( move_find state
+              (if Tui_notty.has_mod mods `Shift then -1 else 1),
+            Continue )
+    | _ when Tui_notty.is_return event ->
+        Some (move_find state 1, Continue)
+    | `Key (`Arrow `Down, []) -> Some (move_find state 1, Continue)
+    | `Key (`Arrow `Up, []) -> Some (move_find state (-1), Continue)
+    | `Key (`Backspace, _) ->
+        if cursor = 0 then Some (state, Continue)
+        else
+          let before =
+            Tui_dialog.drop_last_char (String.sub query 0 cursor)
+          in
+          edit
+            (before
+            ^ String.sub query cursor (String.length query - cursor))
+            (String.length before)
+    | `Key (`Delete, _) ->
+        if cursor >= String.length query then Some (state, Continue)
+        else
+          let rest =
+            String.sub query cursor (String.length query - cursor)
+          in
+          let head = Tui.truncate 1 rest in
+          let step = if head = "" then 1 else String.length head in
+          edit
+            (String.sub query 0 cursor
+            ^ String.sub rest step (String.length rest - step))
+            cursor
+    | `Key (`Arrow `Left, []) ->
+        let before =
+          Tui_dialog.drop_last_char (String.sub query 0 cursor)
+        in
+        Some ({ state with find_cursor = String.length before }, Continue)
+    | `Key (`Arrow `Right, []) ->
+        let rest =
+          String.sub query cursor (String.length query - cursor)
+        in
+        let step =
+          if rest = "" then 0
+          else
+            let head = Tui.truncate 1 rest in
+            if head = "" then 1 else String.length head
+        in
+        Some ({ state with find_cursor = cursor + step }, Continue)
+    | `Key (`Home, []) -> Some ({ state with find_cursor = 0 }, Continue)
+    | `Key (`End, []) ->
+        Some
+          ({ state with find_cursor = String.length query }, Continue)
+    | _ when Tui_notty.is_ctrl 'a' event ->
+        Some ({ state with find_cursor = 0 }, Continue)
+    | _ when Tui_notty.is_ctrl 'e' event ->
+        Some
+          ({ state with find_cursor = String.length query }, Continue)
+    | _ when Tui_notty.is_ctrl 'u' event -> edit "" 0
+    | _ when Tui_notty.is_ctrl 'c' event && query <> "" ->
+        (* prompt.clear semantics on the find field *)
+        edit "" 0
+    | _ -> (
+        match Tui_notty.text_of_event event with
+        | Some text ->
+            edit
+              (String.sub query 0 cursor ^ text
+              ^ String.sub query cursor (String.length query - cursor))
+              (cursor + String.length text)
+        | None -> None)
+
 (* CompactionQueued divider visibility: optimistic admission
    until a compaction message lands in history. *)
 let compaction_queued_visible state =
@@ -2370,6 +3001,7 @@ let set_usage state ?tokens ?percent ?cost () =
 (* Caller performed the session switch effect: point the shell at
    the new session, retitle the sidebar, activate its tab. *)
 let switch_session state (session : Session.t) =
+  let before_state = state in
   let app = state.live.app in
   let directory =
     if session.location.directory = "" then app.tui.directory
@@ -2592,7 +3224,22 @@ let switch_session state (session : Session.t) =
   let tabs =
     { tabs with Tui_sidebar.tabs = Tui_sidebar.dedupe_tabs tabs.Tui_sidebar.tabs }
   in
-  sync_agent_color { state with tabs }
+  let result = sync_agent_color { state with tabs } in
+  if Session.id session = Session.id before_state.live.app.tui.Tui.session then
+    (* same-session reload: a compaction that completed and
+       folded under the reader anchors like the fold effect *)
+    anchor_after_auto_fold ~before:before_state ~after:result
+  else
+    (* the session route remounts on navigation: Find state
+       does not carry across sessions *)
+    {
+      result with
+      find_open = false;
+      find_query = "";
+      find_cursor = 0;
+      find_selected = None;
+      find_found = None;
+    }
 
 (* --- generic plugin split layout --- *)
 
@@ -2946,6 +3593,8 @@ let open_dialog state kind =
             (tui.Tui.compaction_fold
              && List.exists Tui_message.compaction_can_fold
                   (Session.history tui.Tui.session))
+          ~has_session_find:
+            (state.screens.experiments_flag_enabled "session-find")
           ~has_sessions:(state.sessions <> [])
           ~has_variants:
             (match
@@ -3401,6 +4050,8 @@ let rebuild_palette_dialog state =
             (tui.Tui.compaction_fold
              && List.exists Tui_message.compaction_can_fold
                   (Session.history tui.Tui.session))
+          ~has_session_find:
+            (state.screens.experiments_flag_enabled "session-find")
           ~has_sessions:(state.sessions <> [])
                  ~has_variants:
                    (match
@@ -3987,7 +4638,9 @@ let transcript_bottom_height ~width ~height state =
     List.length (Tui_sidebar.render_composer ~width state.composer)
   in
   let prompt_text =
-    (prompt_visual ~prompt_width:width ~height state).pv_shown
+    (* FindBar takes the prompt's place at one text row *)
+    if state.find_open then 1
+    else (prompt_visual ~prompt_width:width ~height state).pv_shown
   in
   (* prompt box (text + padding/metadata/border 4) + footer row
      + trailing pad row, matching content_lines_inner bottom *)
@@ -4008,7 +4661,12 @@ let transcript_metrics state =
   let total =
     1
     + Tui_live.transcript_total ~diff_view:(diff_view_of_setting state)
-        ~diff_wrap:(diff_wrap_of_setting state) ~width ~height state.live
+        ~diff_wrap:(diff_wrap_of_setting state)
+        ?find:(find_view_of state)
+        ~subagent_costs:(subagent_costs_of state)
+        ~model_names:(model_names_of state)
+        ~subagent_running:(subagent_running_of state)
+        ~width ~height state.live
   in
   let strip = if (layout state).tabs_horizontal then 1 else 0 in
   let view =
@@ -4059,33 +4717,9 @@ let away_from_bottom state =
    message's first row is at the viewport top. Timeline/Fork
    onMove preview and Message Actions Jump to share this. *)
 let message_line_offset state message_id =
-  let width = transcript_inner_width state in
-  let tui = tui state in
-  let rec go offset = function
-    | [] -> None
-    | message :: rest ->
-        if Message.id message = message_id then Some offset
-        else
-          let lines =
-            Tui_message.message_lines ~color:tui.Tui.color_enabled
-              ~theme:tui.Tui.theme ~frame:(state.live.frame / 2)
-              ~thinking:
-                (if tui.Tui.thinking_show then Tui_message.Show else Hide)
-              ~verbosity:(Tui_message.verbosity_of_string tui.Tui.session_verbosity)
-              ~grouping:
-                (if tui.Tui.session_grouping_auto then Tui_message.Grouping_auto
-                 else Tui_message.Grouping_none)
-              ~markdown:
-                (if tui.Tui.session_markdown_source then Tui_message.Source
-                 else Tui_message.Rendered)
-              ~expanded_groups:state.live.expanded_reasoning_groups
-              ~compaction_fold:tui.Tui.compaction_fold
-              ~diff_view:(diff_view_of_setting state)
-              ~diff_wrap:(diff_wrap_of_setting state) ~width message
-          in
-          go (offset + List.length lines + 1) rest
-  in
-  go 0 (Session.history tui.Tui.session)
+  List.find_map
+    (fun (id, start, _) -> if id = message_id then Some start else None)
+    (message_row_starts_of state)
 
 let jump_to_message state message_id =
   match message_line_offset state message_id with
@@ -5551,10 +6185,16 @@ let rec dispatch_command state command =
        | None -> (state, Continue))
   | "session.find" ->
       (* routes/session: enabled only with the session-find
-         experiment; disabled command is swallowed silently *)
-      if state.screens.experiments_flag_enabled "session-find" then
-        (set_toast state (Some "Find in session"), Continue)
-      else (state, Continue)
+         experiment and a mounted prompt (not home, no
+         permission/form replacing it); disabled is swallowed *)
+      if
+        state.screens.experiments_flag_enabled "session-find"
+        && not (is_home state)
+        && not (awaiting_visible_permission state)
+        && visible_form state = None
+        && location_unavailable state = None
+      then (open_find (close_dialog state), Continue)
+      else (close_dialog state, Continue)
   | "command.palette.show" -> (open_dialog state Palette, Continue)
   | "model.list" ->
       (open_dialog { state with model_integration = None; model_discover_until = None } Models, Continue)
@@ -5905,50 +6545,31 @@ let rec dispatch_command state command =
       in
       let app = state.live.app in
       let tui = { app.tui with Tui.session_verbosity = next } in
-      ( close_dialog
+      let after =
+        close_dialog
           {
             state with
             screens = { state.screens with session_verbosity = next };
             live = { state.live with app = { app with tui } };
-          },
+          }
+      in
+      (* a verbosity drop folds summaries on its own: anchor
+         like the fold effect *)
+      ( anchor_after_auto_fold ~before:state ~after,
         Setting_changed
           ("session.verbosity", Tui_dialogs.SString next) )
   | "session.compaction.toggle" ->
       (* session.compaction.toggle (routes/session, palette only):
-         flip the lowest foldable compaction on screen; disabled
-         (no-op) when none is shown or the fold experiment is
-         off. *)
+         flip the lowest foldable compaction on screen
+         (shownCompaction); disabled (no-op) when none is shown
+         or the fold experiment is off. The reader's choice wins
+         over Find's held-open, with header scroll anchoring. *)
       let tui = tui state in
       if not tui.Tui.compaction_fold then (close_dialog state, Continue)
       else
         let _, view, _, offset = transcript_metrics state in
-        let rows =
-          Tui_message.group_summary_rows ~color:false
-            ~theme:tui.Tui.theme
-            ?model_name:
-              (if tui.Tui.model_label <> "" then Some tui.Tui.model_label
-               else None)
-            ~thinking:
-              (if tui.Tui.thinking_show then Tui_message.Show else Hide)
-            ~tps:tui.Tui.tps_show
-            ~verbosity:
-              (Tui_message.verbosity_of_string tui.Tui.session_verbosity)
-            ~grouping:
-              (if tui.Tui.session_grouping_auto then
-                 Tui_message.Grouping_auto
-               else Tui_message.Grouping_none)
-            ~markdown:
-              (if tui.Tui.session_markdown_source then Tui_message.Source
-               else Tui_message.Rendered)
-            ~expanded_groups:state.live.expanded_reasoning_groups
-            ~compaction_fold:true ~frame:state.live.frame
-            ~diff_view:(diff_view_of_setting state)
-            ~diff_wrap:(diff_wrap_of_setting state)
-            ~width:(transcript_inner_width state)
-            (Session.history tui.Tui.session)
-        in
         let shown =
-          rows
+          group_summary_rows_of state
           |> List.filter (fun (key, row) ->
                  String.length key > 11
                  && String.sub key 0 11 = "compaction:"
@@ -5963,22 +6584,10 @@ let rec dispatch_command state command =
         (match shown with
          | None -> (close_dialog state, Continue)
          | Some (key, _) ->
-             let groups = state.live.expanded_reasoning_groups in
-             let groups =
-               if List.mem key groups then
-                 List.filter (fun k -> k <> key) groups
-               else key :: groups
+             let message_id =
+               String.sub key 11 (String.length key - 11)
              in
-             ( close_dialog
-                 {
-                   state with
-                   live =
-                     {
-                       state.live with
-                       expanded_reasoning_groups = groups;
-                     };
-                 },
-               Continue ))
+             (close_dialog (toggle_compaction state message_id), Continue))
   | "session.page.up" ->
       let _, view, _, _ = transcript_metrics state in
       (move_transcript state (-(max 1 (view / 2))), Continue)
@@ -7117,6 +7726,7 @@ let request_permission state request =
 
 let tick ?now state =
   let now = Option.value now ~default:(Unix.gettimeofday ()) in
+  let state = close_find_if_prompt_replaced state in
   (* split pane periodic refresh (stream events force it from
      merge_live; the tick covers tool-running silence, settle,
      another terminal's turns, and the Working animation) *)
@@ -10154,6 +10764,112 @@ let prompt_lines ?color ~width ~height state =
         ^ String.concat "" (List.init (max 0 (width - 1)) (fun _ -> "▀")));
     ]
 
+
+(* routes/session/find-view.tsx FindBar: takes the prompt's
+   place in the prompt's shape -- query on the input row
+   (placeholder "Find in session..."), "Find · N of M" / "Find ·
+   No matches" where the agent and model go, keys in the footer.
+   Border is border.base, background one step below raised. *)
+let find_bar_lines ?color ~width state =
+  let tui = tui state in
+  let theme = tui.Tui.theme in
+  let padding = if width < 44 then 1 else 2 in
+  let inner = max 0 (width - 1 - padding) in
+  let bg = Tui_theme.decrease theme theme.background_raised_base 1 in
+  let line visible rendered =
+    styled ?color state ~fg:theme.border_base ~bg "┃"
+    ^ styled ?color state ~bg
+        (String.make padding ' ' ^ rendered
+        ^ String.make (max 0 (inner - Tui.text_width visible)) ' ')
+  in
+  let query = state.find_query in
+  let query_visible, query_rendered =
+    if query = "" then
+      let placeholder = Tui.truncate inner "Find in session..." in
+      ( placeholder,
+        styled ?color state ~fg:theme.text_muted ~bg placeholder )
+    else
+      (* the input scrolls horizontally to keep the cursor in
+         view; show the tail window ending at the cursor *)
+      let cursor = max 0 (min state.find_cursor (String.length query)) in
+      let before = String.sub query 0 cursor in
+      let after =
+        String.sub query cursor (String.length query - cursor)
+      in
+      let shown_before =
+        if Tui.text_width before <= inner then before
+        else
+          let rec drop text =
+            if Tui.text_width text <= inner then text
+            else
+              let head = Tui.truncate 1 text in
+              let step = if head = "" then 1 else String.length head in
+              drop
+                (String.sub text step (String.length text - step))
+          in
+          drop before
+      in
+      let room = max 0 (inner - Tui.text_width shown_before) in
+      let shown = shown_before ^ Tui.truncate room after in
+      (shown, styled ?color state ~fg:theme.text_base ~bg shown)
+  in
+  let counter =
+    if query = "" then "Find"
+    else
+      let count = List.length (find_matches_of state) in
+      if count = 0 then "Find \u{00b7} No matches"
+      else
+        Printf.sprintf "Find \u{00b7} %d of %d"
+          (find_index_of state + 1) count
+  in
+  let counter_visible = Tui.truncate inner counter in
+  let counter_rendered =
+    if query = "" then
+      styled ?color state ~fg:theme.text_base ~bg counter_visible
+    else
+      let head = "Find" in
+      let rest =
+        if String.length counter_visible > String.length head then
+          String.sub counter_visible (String.length head)
+            (String.length counter_visible - String.length head)
+        else ""
+      in
+      styled ?color state ~fg:theme.text_base ~bg head
+      ^ styled ?color state ~fg:theme.text_muted ~bg rest
+  in
+  [
+    line "" "";
+    line query_visible query_rendered;
+    line "" "";
+    line counter_visible counter_rendered;
+    styled ?color state ~fg:bg
+      ("╹" ^ String.concat "" (List.init (max 0 (width - 1)) (fun _ -> "▀")));
+  ]
+
+(* FindBar footer: enter next / shift+enter previous (width >=
+   50) / esc close, right-aligned where the prompt footer shows
+   its shortcuts. *)
+let find_footer_lines ?color ~width state =
+  let theme = (tui state).Tui.theme in
+  let hint key label =
+    styled ?color state ~fg:theme.text_base key
+    ^ styled ?color state ~fg:theme.text_muted (" " ^ label)
+  in
+  let parts =
+    (if width >= 50 then
+       [ hint "enter" "next"; hint "shift+enter" "previous" ]
+     else [])
+    @ [ hint "esc" "close" ]
+  in
+  let visible =
+    (if width >= 50 then "enter next  shift+enter previous  " else "")
+    ^ "esc close"
+  in
+  [
+    String.make (max 0 (width - Tui.text_width visible)) ' '
+    ^ String.concat "  " parts;
+  ]
+
 (* External plugin slots: claims resolve through the original
    slot-tree policy (plugin/structure.ts via Tui_slot) against the
    mounted paths for this route, then compose around the host
@@ -10794,7 +11510,7 @@ let content_lines_inner ?color ~width ~height state =
         || awaiting_visible_permission state
         || location_unavailable state <> None
         || state.dialog <> None || state.panel <> None
-        || state.connect_view <> None
+        || state.connect_view <> None || state.find_open
       then []
       else
         center_prompt (autocomplete_lines ?color ~width:prompt_width state)
@@ -10807,7 +11523,12 @@ let content_lines_inner ?color ~width ~height state =
           (composer_with_live_jobs state)
     in
     let prompt =
-      center_prompt (prompt_lines ?color ~width:prompt_width ~height state)
+      (* Find takes the prompt's place; the draft underneath is
+         untouched and returns on close *)
+      if state.find_open && not home then
+        center_prompt (find_bar_lines ?color ~width:prompt_width state)
+      else
+        center_prompt (prompt_lines ?color ~width:prompt_width ~height state)
     in
     (* component/prompt footer row sits directly under the prompt:
        location left, hints right (feature-plugins/prompt/footer) *)
@@ -11008,6 +11729,11 @@ let content_lines_inner ?color ~width ~height state =
           | [] -> [ Tui.truncate prompt_width inline ]
       in
       center_prompt (slot_compose state "prompt.footer" prompt_footer)
+    in
+    let prompt_footer =
+      if state.find_open && not home then
+        center_prompt (find_footer_lines ?color ~width:prompt_width state)
+      else prompt_footer
     in
     if home then
       (* routes/home.tsx: flexGrow spacer, height-3 spacer, logo,
@@ -11292,6 +12018,10 @@ let content_lines_inner ?color ~width ~height state =
           ~pending_lines:
             (compaction_queued_lines ?color ~width state
              @ steer_pending_lines ?color ~width state)
+          ?find:(find_view_of state)
+          ~subagent_costs:(subagent_costs_of state)
+          ~model_names:(model_names_of state)
+          ~subagent_running:(subagent_running_of state)
           ~width ~height:body_height ~offset:state.transcript_offset
           state.live
       in
@@ -12517,6 +13247,10 @@ let copy_icon_hit state ~x ~y =
                  else Tui_message.Rendered)
               ~expanded_groups:state.live.expanded_reasoning_groups
               ~compaction_fold:tui.Tui.compaction_fold
+              ?find:(find_view_of state)
+              ~subagent_costs:(subagent_costs_of state)
+              ~model_names:(model_names_of state)
+              ~subagent_running:(subagent_running_of state)
               ~frame:state.live.frame
               ~diff_view:(diff_view_of_setting state)
               ~diff_wrap:(diff_wrap_of_setting state)
@@ -14136,36 +14870,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    let strip = if layout.tabs_horizontal then 1 else 0 in
                    let _, _, _, offset = transcript_metrics state in
                    let history_row = offset + (y - strip) - 1 in
-                   let tui = tui state in
-                   let rows =
-                     Tui_message.group_summary_rows ~color:false
-                       ~theme:tui.Tui.theme
-                       ?model_name:
-                         (if tui.Tui.model_label <> "" then
-                            Some tui.Tui.model_label
-                          else None)
-                       ~thinking:
-                         (if tui.Tui.thinking_show then Tui_message.Show
-                          else Hide)
-                       ~tps:tui.Tui.tps_show
-                       ~verbosity:
-                         (Tui_message.verbosity_of_string tui.Tui.session_verbosity)
-                       ~grouping:
-                         (if tui.Tui.session_grouping_auto then
-                            Tui_message.Grouping_auto
-                          else Tui_message.Grouping_none)
-                       ~markdown:
-                         (if tui.Tui.session_markdown_source then Tui_message.Source
-                          else Tui_message.Rendered)
-                       ~expanded_groups:state.live.expanded_reasoning_groups
-                       ~compaction_fold:tui.Tui.compaction_fold
-                       ~frame:state.live.frame
-                       ~diff_view:(diff_view_of_setting state)
-                       ~diff_wrap:(diff_wrap_of_setting state)
-                       ~width:(transcript_inner_width state)
-                       (Session.history tui.Tui.session)
-                   in
-                   List.find_opt (fun (_, row) -> row = history_row) rows
+                   List.find_opt
+                     (fun (_, row) -> row = history_row)
+                     (group_summary_rows_of state)
                    |> Option.map fst
                in
                match copy_click with
@@ -14197,21 +14904,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                | None -> (
                match thought_click with
                | Some key ->
-                   let groups = state.live.expanded_reasoning_groups in
-                   let groups =
-                     if List.mem key groups then
-                       List.filter (fun k -> k <> key) groups
-                     else key :: groups
+                   (* header click: setGroupExpanded with the
+                      header as anchor; a compaction toggle also
+                      clears Find's held-open *)
+                   let state =
+                     if
+                       String.length key > 11
+                       && String.sub key 0 11 = "compaction:"
+                     then
+                       toggle_compaction state
+                         (String.sub key 11 (String.length key - 11))
+                     else toggle_group state key
                    in
-                   ( {
-                       state with
-                       live =
-                         {
-                           state.live with
-                           expanded_reasoning_groups = groups;
-                         };
-                     },
-                     Continue )
+                   (state, Continue)
                | None -> (
                match update_click with
                | Some notification ->
@@ -14343,6 +15048,22 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                Tui_dialog.step dialog (Tui_dialog.Char text)
              in
              ({ state with dialog = Some (kind, dialog); panel = None; footer_hover = None }, Continue)
+         | None, None, None when state.find_open ->
+             let text =
+               String.map
+                 (fun c -> if c = '\n' || c = '\r' then ' ' else c)
+                 text
+             in
+             let cursor =
+               max 0
+                 (min state.find_cursor (String.length state.find_query))
+             in
+             ( search_find state
+                 (String.sub state.find_query 0 cursor ^ text
+                 ^ String.sub state.find_query cursor
+                     (String.length state.find_query - cursor))
+                 (cursor + String.length text),
+               Continue )
          | None, None, None -> step_input state (Tui_input.Paste text))
   | `Key _ as event ->
       if
@@ -14434,6 +15155,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
            they switch tabs under a dialog, permission footer,
            form or terminal pane alike *)
         step_tabs_key state (Option.get (tab_key_of_event event))
+      else if step_find_key state event <> None then
+        Option.get (step_find_key state event)
       else if
         state.terminal_active && state.panel = None && state.dialog = None
         && state.connect_view = None
@@ -16780,6 +17503,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     dispatch_command state "prompt.stash.list"
                   else if bound state "prompt.paste" event then
                     (state, Paste_clipboard)
+                  else if bound state "session.find" event then
+                    dispatch_command state "session.find"
                   else step_input state (input_key_of_event event))
 
 (* --- rendering --- *)
@@ -17353,15 +18078,28 @@ let cursor_of_state state =
     let prompt_left = (inner_width - prompt_width + 1) / 2 in
     let padding = if prompt_width < 44 then 1 else 2 in
     let visual = prompt_visual ~prompt_width ~height:body_height state in
-    let col = visual.pv_cursor_col in
-    let shown = visual.pv_shown in
-    let visible_index = visual.pv_cursor_row - visual.pv_start in
+    (* FindBar input row: one shown row, cursor after the query
+       prefix (tail-windowed like the bar) *)
+    let col, shown, visible_index =
+      if state.find_open && not home then
+        let inner = max 0 (prompt_width - 1 - padding) in
+        let cursor =
+          max 0 (min state.find_cursor (String.length state.find_query))
+        in
+        ( min inner
+            (Tui.text_width (String.sub state.find_query 0 cursor)),
+          1, 0 )
+      else
+        ( visual.pv_cursor_col, visual.pv_shown,
+          visual.pv_cursor_row - visual.pv_start )
+    in
     let composer =
       List.length
         (Tui_sidebar.render_composer ~width:inner_width state.composer)
     in
     let footer_rows =
-      List.length (slot_compose state "prompt.footer" [ "" ])
+      if state.find_open && not home then 1
+      else List.length (slot_compose state "prompt.footer" [ "" ])
     in
     let app_shift =
       let slot = Tui_slot.slotted_for (slot_resolved state) "app" in

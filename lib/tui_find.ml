@@ -1,0 +1,126 @@
+(* routes/session/find.ts (2.6.6): plain case-insensitive text
+   over the loaded prompts, assistant text parts and compaction
+   summaries -- not reasoning or tool output. The original counts
+   what markdown shows (find-view.tsx useFindHighlight reports the
+   shown count back); this port counts the source text, so a query
+   that only matches concealed markup (fence info strings, link
+   targets) still counts here where the original drops it. Case
+   folding is ASCII; non-ASCII bytes compare exactly (the
+   original's giu regex folds Unicode case). *)
+
+type part = { message_id : string; part_id : string; text : string }
+
+type match_ = { message_id : string; part_id : string; occurrence : int }
+
+let trim = String.trim
+
+(* findParts: user prompt and compaction summary are the
+   "message" part; assistant text parts are "text:<ordinal>"
+   (rows.ts partID scheme). Compaction text is the trimmed
+   summary, or the error of a failed compaction that was not
+   cancelled (CompactionMessage renders exactly that). *)
+let parts_of_messages messages =
+  List.concat_map
+    (fun message ->
+      match message with
+      | Message.User { base; text; _ } ->
+          if text = "" then []
+          else [ { message_id = base.id; part_id = "message"; text } ]
+      | Message.Compaction { base; status; _ } ->
+          let text =
+            trim
+              (match status with
+               | Message.Compaction_running { summary } -> summary
+               | Message.Compaction_completed { summary; _ } -> summary
+               | Message.Compaction_failed { error; _ } ->
+                   if error.type_ = "aborted" then "" else error.message)
+          in
+          if text = "" then []
+          else [ { message_id = base.id; part_id = "message"; text } ]
+      | Message.Assistant { base; content; _ } ->
+          let _, parts =
+            List.fold_left
+              (fun (ordinal, acc) part ->
+                match part with
+                | Message.Text { text; _ } ->
+                    ( ordinal + 1,
+                      {
+                        message_id = base.id;
+                        part_id = "text:" ^ string_of_int ordinal;
+                        text = trim text;
+                      }
+                      :: acc )
+                | _ -> (ordinal, acc))
+              (0, []) content
+          in
+          List.rev parts
+      | _ -> [])
+    messages
+
+(* findPattern: surrounding whitespace ignored, empty query is no
+   pattern. Returns the normalized (trimmed, ASCII-lowercased)
+   needle so queries differing only in case/whitespace compare
+   equal and keep the current match (searchFind). *)
+let pattern query =
+  let text = trim query in
+  if text = "" then None else Some (String.lowercase_ascii text)
+
+(* findRanges: non-overlapping occurrences, byte offsets. *)
+let ranges text needle =
+  match needle with
+  | None -> []
+  | Some needle ->
+      let haystack = String.lowercase_ascii text in
+      let n = String.length haystack and m = String.length needle in
+      if m = 0 || m > n then []
+      else
+        let rec go i acc =
+          if i + m > n then List.rev acc
+          else if String.sub haystack i m = needle then
+            go (i + m) ((i, i + m) :: acc)
+          else go (i + 1) acc
+        in
+        go 0 []
+
+let count_in text needle = List.length (ranges text needle)
+
+(* findMatches: every part's occurrences in transcript order. *)
+let matches_of_parts parts needle =
+  match needle with
+  | None -> []
+  | Some _ ->
+      List.concat_map
+        (fun (part : part) ->
+          List.mapi
+            (fun occurrence _ ->
+              {
+                message_id = part.message_id;
+                part_id = part.part_id;
+                occurrence;
+              })
+            (ranges part.text needle))
+        parts
+
+let matches messages query =
+  matches_of_parts (parts_of_messages messages) (pattern query)
+
+let same_match a b =
+  match (a, b) with
+  | Some a, Some b ->
+      a.message_id = b.message_id && a.part_id = b.part_id
+      && a.occurrence = b.occurrence
+  | _ -> false
+
+(* Per-message match totals (CompactionMessage's "N matches"
+   badge reads ctx.find.matches(messageID)). *)
+let counts matches =
+  List.fold_left
+    (fun acc (m : match_) ->
+      match List.assoc_opt m.message_id acc with
+      | Some n ->
+          List.map
+            (fun (id, count) ->
+              if id = m.message_id then (id, n + 1) else (id, count))
+            acc
+      | None -> acc @ [ (m.message_id, 1) ])
+    [] matches

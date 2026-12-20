@@ -512,6 +512,7 @@ let truncate_chars limit text =
 let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(home = false) ?(has_sessions = false) ?(connected = false)
     ?(has_variants = false) ?(has_compaction_fold = false)
+    ?(has_session_find = false)
     ?(settings = []) ?(sessions = [])
     ?(projects = []) ?(filter = "") ?remote_session ?(searching = false)
     () =
@@ -526,6 +527,9 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
               compaction shown (fold experiment on) *)
            && (item.id <> "session.compaction.toggle"
                || has_compaction_fold)
+           (* routes/session: session.find enabled only with the
+              session-find experiment *)
+           && (item.id <> "session.find" || has_session_find)
            && not (home && List.mem item.id session_only_commands))
     |> List.map (fun item ->
            make_item ~value:item.id ~title:item.title

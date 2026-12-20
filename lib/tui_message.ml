@@ -3419,13 +3419,122 @@ let diff_lines ?(color = true) ?(theme = Tui_theme.default) ?(view = Auto)
 
 let indent3 lines = map_tail (fun l -> "   " ^ l) lines
 
+(* routes/session find (find.ts + find-view.tsx + render-context
+   find): the app layer owns the query/selection; rendering only
+   needs the query to paint, the current match (message, part,
+   occurrence) to paint stronger, the message Find currently
+   holds open ([fv_found]: groupExpanded returns true for a
+   compaction with the current match, until the reader toggles
+   it), and per-message match totals for the folded-compaction
+   badge. *)
+type find_view = {
+  fv_query : string;
+  fv_current : (string * string * int) option;
+  fv_found : string option;
+  fv_counts : (string * int) list;
+}
+
+let no_find =
+  { fv_query = ""; fv_current = None; fv_found = None; fv_counts = [] }
+
+(* find-view.tsx paintMatch/paintCurrent over already-rendered
+   lines: occurrences inside each styled text segment get the
+   find background (the current one also its foreground), then
+   the segment's active SGR codes are restored. A match split by
+   markdown styling across segments paints per segment piece;
+   occurrence counting follows the rendered text, which can
+   differ from the source count Tui_find reports. *)
+let paint_find_lines ~color ~theme ~find ~message_id ~part_id lines =
+  match Tui_find.pattern find.fv_query with
+  | None -> lines
+  | Some _ as needle ->
+      if not color then lines
+      else
+        let current_occurrence =
+          match find.fv_current with
+          | Some (mid, pid, occurrence)
+            when mid = message_id && pid = part_id ->
+              Some occurrence
+          | _ -> None
+        in
+        let occurrence = ref 0 in
+        let paint_segment active text =
+          match Tui_find.ranges text needle with
+          | [] -> text
+          | ranges ->
+              let buf = Buffer.create (String.length text + 64) in
+              let pos = ref 0 in
+              List.iter
+                (fun (start, stop) ->
+                  Buffer.add_substring buf text !pos (start - !pos);
+                  let piece = String.sub text start (stop - start) in
+                  let styled_piece =
+                    if current_occurrence = Some !occurrence then
+                      Tui_theme.style ~enabled:true
+                        ~fg:theme.Tui_theme.find_text_current
+                        ~bg:theme.Tui_theme.find_background_current piece
+                    else
+                      Tui_theme.style ~enabled:true
+                        ~bg:theme.Tui_theme.find_background_match piece
+                  in
+                  incr occurrence;
+                  Buffer.add_string buf styled_piece;
+                  (* restore the segment style the reset cleared *)
+                  Buffer.add_string buf (String.concat "" active);
+                  pos := stop)
+                ranges;
+              Buffer.add_substring buf text !pos
+                (String.length text - !pos);
+              Buffer.contents buf
+        in
+        let paint_line line =
+          let n = String.length line in
+          let buf = Buffer.create (n + 64) in
+          let active = ref [] in
+          let rec go i =
+            if i < n then
+              if line.[i] = '\027' && i + 1 < n && line.[i + 1] = '[' then
+                let rec scan j =
+                  if j >= n then n
+                  else if line.[j] >= '@' && line.[j] <= '~' then j + 1
+                  else scan (j + 1)
+                in
+                let stop = scan (i + 2) in
+                let code = String.sub line i (stop - i) in
+                Buffer.add_string buf code;
+                if code = "\027[0m" || code = "\027[m" then active := []
+                else if stop > i + 2 && line.[stop - 1] = 'm' then
+                  active := !active @ [ code ];
+                go stop
+              else
+                let rec scan j =
+                  if j >= n || line.[j] = '\027' then j else scan (j + 1)
+                in
+                let stop = scan i in
+                Buffer.add_string buf
+                  (paint_segment !active (String.sub line i (stop - i)));
+                go stop
+          in
+          go 0;
+          Buffer.contents buf
+        in
+        map_tail paint_line lines
+
 let text_part_lines ?(color = true) ?(theme = Tui_theme.default)
-    ?(mode = Rendered) ~width text =
+    ?(mode = Rendered) ?find ?message_id ?part_id ~width text =
   let text = trim text in
   if text = "" then []
   else
-    indent3
-      (markdown_lines ~color ~theme ~mode ~width:(max 1 (width - 3)) text)
+    let lines =
+      markdown_lines ~color ~theme ~mode ~width:(max 1 (width - 3)) text
+    in
+    let lines =
+      match (find, message_id, part_id) with
+      | Some find, Some message_id, Some part_id ->
+          paint_find_lines ~color ~theme ~find ~message_id ~part_id lines
+      | _ -> lines
+    in
+    indent3 lines
 
 (* message-parts.tsx reasoningContent *)
 let reasoning_content text =
@@ -3792,9 +3901,54 @@ let metadata_files metadata =
            | _ -> None)
   | _ -> []
 
+(* routes/session subagentModelLabel: "provider/model#variant"
+   resolves to the catalog name when the model is known, else
+   the reference as typed; the variant rides in parentheses. *)
+let subagent_model_label value model_names =
+  match value with
+  | None -> None
+  | Some value ->
+      let reference, variant =
+        match String.index_opt value '#' with
+        | None -> (value, None)
+        | Some i ->
+            let rest =
+              String.sub value (i + 1) (String.length value - i - 1)
+            in
+            let variant =
+              match String.index_opt rest '#' with
+              | None -> rest
+              | Some j -> String.sub rest 0 j
+            in
+            ( String.sub value 0 i,
+              if variant = "" then None else Some variant )
+      in
+      let provider_id, model_id =
+        match String.index_opt reference '/' with
+        | None -> ("", reference)
+        | Some i ->
+            ( String.sub reference 0 i,
+              String.sub reference (i + 1)
+                (String.length reference - i - 1) )
+      in
+      let name =
+        List.find_map
+          (fun (provider, model, name) ->
+            if provider = provider_id && model = model_id then Some name
+            else None)
+          model_names
+      in
+      Some
+        (Option.value name ~default:reference
+        ^ match variant with
+          | Some variant -> " (" ^ variant ^ ")"
+          | None -> "")
+
 let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
     ?(animations = not (Gc_policy.minimal_ui ())) ?(frame = 0) ?(error_expanded = false)
-    ?(diff_view = Auto) ?(diff_wrap = Wrap_word) ~width
+    ?(diff_view = Auto) ?(diff_wrap = Wrap_word)
+    ?(subagent_costs = []) ?(model_names = []) ?(subagent_running = [])
+    ~width
     (part : Message.assistant_content) =
   (* Edit view: config diffs.view, auto = split when the full
      session width > 120 (routes/session/index.tsx), not the
@@ -4017,9 +4171,33 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                         ~header:("← Patched " ^ opt path)
                         diff))
        | "subagent" ->
+           (* routes/session Subagent: child session from metadata
+              (sessionID/sessionId), else the continuation input
+              unless the call failed (a failed continuation may
+              name an unrelated session, such as the parent);
+              running while the call runs or the child session
+              does; the row appends the requested model label and
+              the child session's cost (client data.ts
+              session.cost: a child reports its own cost) once it
+              has spent anything. *)
            let description = str "description" in
            let continuation = str "sessionID" <> None in
-           let running = status = "running" in
+           let child_id =
+             match json_string metadata "sessionID" with
+             | Some _ as v -> v
+             | None -> (
+                 match json_string metadata "sessionId" with
+                 | Some _ as v -> v
+                 | None ->
+                     if status = "error" then None else str "sessionID")
+           in
+           let running =
+             status = "running"
+             ||
+             match child_id with
+             | Some id -> List.mem id subagent_running
+             | None -> false
+           in
            let icon =
              if running then "│"
              else if continuation then "↳"
@@ -4031,13 +4209,28 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
              | Some _ as v -> v
              | None -> str "subagent_type"
            in
+           let model = subagent_model_label (str "model") model_names in
+           let cost =
+             match child_id with
+             | Some id -> (
+                 match List.assoc_opt id subagent_costs with
+                 | Some cost when cost > 0. -> Some (Tui_util.money cost)
+                 | _ -> None)
+             | None -> None
+           in
            row ~icon ~pending:"Delegating…" ~complete:(description <> None)
              ~spinner:running
-             (Printf.sprintf "%s — %s"
+             (Printf.sprintf "%s — %s%s%s"
                 (if continuation then "Continue subagent"
                  else titlecase (Option.value agent ~default:"General")
                       ^ " Subagent")
-                (Option.value description ~default:"Subagent"))
+                (Option.value description ~default:"Subagent")
+                (match model with
+                 | Some model -> " \u{00b7} " ^ model
+                 | None -> "")
+                (match cost with
+                 | Some cost -> " \u{00b7} " ^ cost
+                 | None -> ""))
        | "execute" ->
            (* Execute: the row, one summary row per inner call from
               metadata.toolCalls, then one block per change in
@@ -4359,9 +4552,9 @@ let chip ~color ~theme ~label ~value =
       (" " ^ value ^ " ")
 
 let user_lines ?(color = true) ?(theme = Tui_theme.default)
-    ?(agent_index = 0) ?(pending = false) ~width (message : Message.t) =
+    ?(agent_index = 0) ?(pending = false) ?find ~width (message : Message.t) =
   match message with
-  | Message.User { text; files; skills; _ } ->
+  | Message.User { base; text; files; skills; _ } ->
       let files = Option.value files ~default:[] in
       let skills = Option.value skills ~default:[] in
       if trim text = "" && files = [] && skills = [] then []
@@ -4387,6 +4580,14 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
                    line l
                      (Tui_theme.style ~enabled:color
                         ~fg:theme.Tui_theme.text_base ~bg l))
+            |> fun lines ->
+            (* find-view.tsx FindText: prompt matches paint in
+               place (part "message") *)
+            match find with
+            | Some find ->
+                paint_find_lines ~color ~theme ~find
+                  ~message_id:base.id ~part_id:"message" lines
+            | None -> lines
         in
         let skill_chips =
           skills
@@ -4584,12 +4785,14 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
     ?(compaction_fold = false) ?(compaction_expanded = true)
     ?(animations = not (Gc_policy.minimal_ui ())) ?(frame = 0) ?(agent_index = 0) ?model_name
     ?duration ?tokens_per_second ?copy_icon ?diff_view ?diff_wrap
-    ?(pending = false) ~width (message : Message.t) =
+    ?(pending = false) ?find ?(subagent_costs = []) ?(model_names = [])
+    ?(subagent_running = []) ~width (message : Message.t) =
   match message with
   | Message.User _ ->
-      user_lines ~color ~theme ~agent_index ~pending ~width message
+      user_lines ~color ~theme ~agent_index ~pending ?find ~width message
   | Message.Assistant
       { content; base; time_completed; finish; error; retry; _ } ->
+      let text_ordinal = ref 0 in
       let rec render index acc = function
         | [] -> concat_tail (List.rev acc)
         | Message.Reasoning _ :: _ as rest
@@ -4619,8 +4822,11 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
             in
             render (index + List.length group) (lines :: acc) tail
         | Message.Text { text; _ } :: tail ->
+            let part_id = "text:" ^ string_of_int !text_ordinal in
+            incr text_ordinal;
             render (index + 1)
-              (text_part_lines ~color ~theme ~mode:markdown ~width text
+              (text_part_lines ~color ~theme ~mode:markdown ?find
+                 ~message_id:base.id ~part_id ~width text
               :: acc)
               tail
         | (Message.Reasoning _ as part) :: tail ->
@@ -4633,7 +4839,9 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
               tail
         | (Message.Tool _ as part) :: tail ->
             render (index + 1)
-              (tool_part_lines ~color ~theme ~animations ~frame ?diff_view ?diff_wrap ~width part
+              (tool_part_lines ~color ~theme ~animations ~frame ?diff_view
+                 ?diff_wrap ~subagent_costs ~model_names ~subagent_running
+                 ~width part
               :: acc)
               tail
         | Message.Compaction_part _ :: tail -> render (index + 1) acc tail
@@ -4831,7 +5039,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
       in
       block_tool_lines ~color ~theme ~width
         (append_tail (append_tail command_lines output_lines) error_lines)
-  | Message.Compaction { status; _ } ->
+  | Message.Compaction { base; status; _ } ->
       (* CompactionMessage: centered divider with label, usage,
          then the summary markdown (paddingLeft 3) *)
       let cancelled, failed, label, summary, tokens =
@@ -4888,25 +5096,54 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
           | Message.Compaction_failed _ when failed -> "✗ "
           | _ -> ""
       in
+      (* CompactionMessage matches(): a folded summary holding
+         Find matches badges them on the divider ("· N match"
+         on the find-match background); expanded shows none. *)
+      let find_matches =
+        if foldable && not compaction_expanded then
+          match find with
+          | Some find ->
+              Option.value (List.assoc_opt base.id find.fv_counts)
+                ~default:0
+          | None -> 0
+        else 0
+      in
+      let badge =
+        if find_matches = 0 then ""
+        else
+          Printf.sprintf "%d %s" find_matches
+            (if find_matches = 1 then "match" else "matches")
+      in
       let center =
         " " ^ icon ^ label
         ^ (if cancelled then " \u{00b7} cancelled" else "")
-        ^ usage ^ " "
+        ^ usage
+        ^ (if badge = "" then "" else " \u{00b7} " ^ badge)
+        ^ " "
       in
       let fg =
         if failed then theme.Tui_theme.text_feedback_error.base
         else theme.Tui_theme.text_muted
       in
       let side = max 0 ((width - Tui.text_width center) / 2) in
+      let rule n = String.concat "" (List.init n (fun _ -> "─")) in
       let divider =
-        styled ~color fg
-          (String.concat ""
-             (List.init side (fun _ -> "─"))
-          ^ center
-          ^ String.concat ""
-              (List.init
-                 (max 0 (width - side - Tui.text_width center))
-                 (fun _ -> "─")))
+        if badge = "" then
+          styled ~color fg
+            (rule side ^ center
+            ^ rule (max 0 (width - side - Tui.text_width center)))
+        else
+          let prefix =
+            " " ^ icon ^ label
+            ^ (if cancelled then " \u{00b7} cancelled" else "")
+            ^ usage ^ " \u{00b7} "
+          in
+          styled ~color fg (rule side ^ prefix)
+          ^ Tui_theme.style ~enabled:color ~fg
+              ~bg:theme.Tui_theme.find_background_match badge
+          ^ styled ~color fg
+              (" "
+              ^ rule (max 0 (width - side - Tui.text_width center)))
       in
       let summary = trim summary in
       if summary = "" || (foldable && not compaction_expanded) then
@@ -4915,7 +5152,13 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
         divider :: ""
         :: indent3
              (markdown_lines ~color ~theme
-                ~width:(max 1 (width - 3)) summary)
+                ~width:(max 1 (width - 3)) summary
+             |> fun lines ->
+             match find with
+             | Some find ->
+                 paint_find_lines ~color ~theme ~find
+                   ~message_id:base.id ~part_id:"message" lines
+             | None -> lines)
 
 (* Reasoning group keys in transcript order (group-view.tsx
    disclosure ids): one per consecutive reasoning run, merging
@@ -5157,6 +5400,10 @@ type render_ctx = {
   rc_verbosity : verbosity;
   rc_grouping : grouping_mode;
   rc_compaction_fold : bool;
+  rc_find : find_view option;
+  rc_subagent_costs : (string * float) list;
+  rc_model_names : (string * string * string) list;
+  rc_subagent_running : string list;
   rc_metrics : (string, int option * float option) Hashtbl.t;
 }
 
@@ -5175,10 +5422,18 @@ let compaction_can_fold = function
 let compaction_foldable ctx message =
   ctx.rc_compaction_fold && compaction_can_fold message
 
+(* groupExpanded(session, id, "compaction"): the message with
+   Find's current match shows its summary (foundMessage), over
+   the stored toggle and the high-verbosity default; the reader
+   toggling it clears foundMessage app-side, so their choice
+   wins until Find moves to another match. *)
 let compaction_expanded ctx message =
-  (ctx.rc_verbosity = High)
-  <> List.mem (compaction_key (Message.id message))
-       ctx.rc_expanded_groups
+  (match ctx.rc_find with
+   | Some find -> find.fv_found = Some (Message.id message)
+   | None -> false)
+  || (ctx.rc_verbosity = High)
+     <> List.mem (compaction_key (Message.id message))
+          ctx.rc_expanded_groups
 
 let group_expanded ctx kind key =
   let default =
@@ -5228,7 +5483,23 @@ let render_entry ctx entry =
   else
     match entry.te_part with
     | Some (Message.Text { text; _ }) ->
-        text_part_lines ~color ~theme ~mode:ctx.rc_markdown ~width text
+        (* rows.ts partID "text:<ordinal among text parts>" *)
+        let ordinal =
+          match entry.te_message with
+          | Message.Assistant { content; _ } ->
+              content
+              |> List.filteri (fun i _ -> i < entry.te_part_index)
+              |> List.fold_left
+                   (fun acc part ->
+                     match part with Message.Text _ -> acc + 1 | _ -> acc)
+                   0
+          | _ -> 0
+        in
+        text_part_lines ~color ~theme ~mode:ctx.rc_markdown
+          ?find:ctx.rc_find
+          ~message_id:(Message.id entry.te_message)
+          ~part_id:("text:" ^ string_of_int ordinal)
+          ~width text
     | Some (Message.Reasoning _ as part) ->
         reasoning_part_lines ~color ~theme ~thinking:ctx.rc_thinking
           ~expanded:ctx.rc_expanded_reasoning ~markdown:ctx.rc_markdown
@@ -5239,7 +5510,10 @@ let render_entry ctx entry =
     | Some (Message.Tool _ as part) ->
         tool_part_lines ~color ~theme ~animations:ctx.rc_animations
           ~frame:ctx.rc_frame ?diff_view:ctx.rc_diff_view
-          ?diff_wrap:ctx.rc_diff_wrap ~width part
+          ?diff_wrap:ctx.rc_diff_wrap
+          ~subagent_costs:ctx.rc_subagent_costs
+          ~model_names:ctx.rc_model_names
+          ~subagent_running:ctx.rc_subagent_running ~width part
     | _ ->
         message_lines_flat ~color ~theme ~thinking:ctx.rc_thinking
           ~tps:ctx.rc_tps ~expanded_reasoning:ctx.rc_expanded_reasoning
@@ -5250,7 +5524,10 @@ let render_entry ctx entry =
           ~animations:ctx.rc_animations ~frame:ctx.rc_frame
           ~agent_index:ctx.rc_agent_index ?model_name:ctx.rc_model_name
           ?duration:ctx.rc_duration ?diff_view:ctx.rc_diff_view
-          ?diff_wrap:ctx.rc_diff_wrap ~pending:ctx.rc_pending ~width
+          ?diff_wrap:ctx.rc_diff_wrap ~pending:ctx.rc_pending
+          ?find:ctx.rc_find ~subagent_costs:ctx.rc_subagent_costs
+          ~model_names:ctx.rc_model_names
+          ~subagent_running:ctx.rc_subagent_running ~width
           entry.te_message
 
 (* activity-summary.ts activitySummary + busyLabel *)
@@ -5668,7 +5945,8 @@ let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
     ?(frame = 0) ?(agent_index = 0) ?model_name ?duration
     ?(copy_icons = false) ?copied_id ?diff_view ?diff_wrap ?(pending = false)
     ?(verbosity = Low) ?(grouping = Grouping_auto)
-    ?(compaction_fold = false) ~width messages =
+    ?(compaction_fold = false) ?find ?(subagent_costs = [])
+    ?(model_names = []) ?(subagent_running = []) ~width messages =
   {
     rc_color = color;
     rc_theme = theme;
@@ -5691,13 +5969,17 @@ let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
     rc_verbosity = verbosity;
     rc_grouping = grouping;
     rc_compaction_fold = compaction_fold;
+    rc_find = find;
+    rc_subagent_costs = subagent_costs;
+    rc_model_names = model_names;
+    rc_subagent_running = subagent_running;
     rc_metrics = turn_metrics_map messages;
   }
 
 let message_lines ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
     ?duration ?tokens_per_second ?copy_icon ?diff_view ?diff_wrap ?pending
-    ?verbosity ?grouping ?compaction_fold ~width (message : Message.t) =
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width (message : Message.t) =
   let ctx =
     make_render_ctx ?color ?theme ?thinking ?tps ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
@@ -5706,7 +5988,7 @@ let message_lines ?color ?theme ?thinking ?tps ?expanded_reasoning
         (match copy_icon with
          | Some `Check -> Some (Message.id message)
          | _ -> None)
-      ?diff_view ?diff_wrap ?pending ?verbosity ?grouping ?compaction_fold ~width [ message ]
+      ?diff_view ?diff_wrap ?pending ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width [ message ]
   in
   let ctx =
     match tokens_per_second with
@@ -5740,11 +6022,11 @@ let chunk_height lines =
    maps a click on a summary row back to its disclosure key. *)
 let group_summary_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
-    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ~width messages =
+    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages =
   let ctx =
     make_render_ctx ?color ?theme ?thinking ?tps ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
-      ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ~width messages
+      ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages
   in
   let chunks, summaries = render_projection ctx messages in
   let starts =
@@ -5876,14 +6158,16 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
     ?(expanded_groups = []) ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?(copy_icons = false) ?copied_id ?diff_view ?diff_wrap
     ?(verbosity = Low) ?(grouping = Grouping_auto)
-    ?(compaction_fold = false) ~width messages =
+    ?(compaction_fold = false) ?find ?(subagent_costs = [])
+    ?(model_names = []) ?(subagent_running = []) ~width messages =
   let thinking_mode = Option.value thinking ~default:Hide in
   let theme_value = Option.value theme ~default:Tui_theme.default in
   let ctx =
     make_render_ctx ?color ?theme ?thinking ~tps ?expanded_reasoning
       ~expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
       ?duration ~copy_icons ?copied_id ?diff_view ?diff_wrap ~verbosity
-      ~grouping ~compaction_fold ~width messages
+      ~grouping ~compaction_fold ?find ~subagent_costs ~model_names
+      ~subagent_running ~width messages
   in
   let params =
     Printf.sprintf "%d|%b|%s|%b|%b|%s|%s|%b|%d|%s|%s|%s|%s" width
@@ -5934,11 +6218,107 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
      65536-entry / 48MB caps, now split across widths. *)
   let params_copy = params ^ "|copy" in
   let params_check = params ^ "|check" in
+  (* Find paint/badge/force-open and the subagent row's cost,
+     model name and running state are external inputs: only the
+     chunks they touch carry them in params, so a cost tick or a
+     Find move never re-renders the whole history. The message
+     fingerprint already covers the row's own input (model
+     reference, description, child id). *)
+  let find_counts =
+    match find with
+    | None -> None
+    | Some find ->
+        let table = Hashtbl.create 64 in
+        List.iter
+          (fun (id, count) -> Hashtbl.replace table id count)
+          find.fv_counts;
+        Some (find, table)
+  in
+  let external_digest message =
+    let find_part =
+      match find_counts with
+      | None -> ""
+      | Some (find, table) ->
+          let id = Message.id message in
+          let count =
+            Option.value (Hashtbl.find_opt table id) ~default:0
+          in
+          let found = find.fv_found = Some id in
+          if count = 0 && not found then ""
+          else
+            let current =
+              match find.fv_current with
+              | Some (mid, part_id, occurrence) when mid = id ->
+                  part_id ^ ":" ^ string_of_int occurrence
+              | _ -> "-"
+            in
+            Printf.sprintf "|find:%s:%d:%s:%b" find.fv_query count
+              current found
+    in
+    let subagent_part =
+      if
+        subagent_costs = [] && model_names = []
+        && subagent_running = []
+      then ""
+      else
+        match message with
+        | Message.Assistant { content; _ } ->
+            content
+            |> List.filter_map (function
+                 | Message.Tool { name; state; _ }
+                   when canonical_tool_name name = "subagent" ->
+                     let input = tool_input state in
+                     let metadata = tool_metadata state in
+                     let child_id =
+                       match json_string metadata "sessionID" with
+                       | Some _ as v -> v
+                       | None -> (
+                           match json_string metadata "sessionId" with
+                           | Some _ as v -> v
+                           | None ->
+                               if Message.tool_state_status state = "error"
+                               then None
+                               else json_string input "sessionID")
+                     in
+                     let cost =
+                       match child_id with
+                       | Some id ->
+                           Option.value
+                             (List.assoc_opt id subagent_costs)
+                             ~default:0.
+                       | None -> 0.
+                     in
+                     let running =
+                       match child_id with
+                       | Some id -> List.mem id subagent_running
+                       | None -> false
+                     in
+                     Some
+                       (Printf.sprintf "%s:%.4f:%b:%s"
+                          (Option.value child_id ~default:"-") cost
+                          running
+                          (Option.value
+                             (subagent_model_label
+                                (json_string input "model") model_names)
+                             ~default:""))
+                 | _ -> None)
+            |> String.concat ","
+            |> fun joined ->
+            if joined = "" then "" else "|sub:" ^ joined
+        | _ -> ""
+    in
+    find_part ^ subagent_part
+  in
   let params_of message =
-    match copy_state_of message with
-    | "|copy" -> params_copy
-    | "|check" -> params_check
-    | _ -> params
+    let base =
+      match copy_state_of message with
+      | "|copy" -> params_copy
+      | "|check" -> params_check
+      | _ -> params
+    in
+    match external_digest message with
+    | "" -> base
+    | digest -> base ^ digest
   in
   (* Projection nodes assigned to the chunk of their first entry;
      a chunk's lines also depend on grouped neighbours, so the
@@ -6220,21 +6600,21 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
 let message_chunks_tagged ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ~width messages =
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages =
   message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ~width messages
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages
   |> map_tail (fun (message, _, lines) -> (message, Lazy.force lines))
 
 let message_chunks ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ~width messages =
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages =
   message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ~width messages
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages
   |> map_tail (fun (_, _, lines) -> Lazy.force lines)
 
 (* (message id, footer row) for every assistant chunk, rows
@@ -6243,13 +6623,13 @@ let message_chunks ?color ?theme ?thinking ?tps ?expanded_reasoning
    copy glyph back to its message with this. *)
 let assistant_footer_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
-    ?model_name ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ~width
+    ?model_name ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width
     messages =
   let chunks =
     message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index
       ?model_name ?duration ~copy_icons:true ?diff_view ?diff_wrap ?verbosity
-      ?grouping ?compaction_fold ~width messages
+      ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages
   in
   (* chunk_height = lines + 1 separator, so the last line of a
      non-empty chunk is at start + height - 2; no lines needed *)
@@ -6267,14 +6647,39 @@ let assistant_footer_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
   in
   List.rev rows
 
+(* (message id, start row, chunk height) in history-body
+   coordinates: the app layer anchors scroll position across
+   disclosure toggles / verbosity changes / auto-folds with
+   these (routes/session setGroupExpanded + the fold effect keep
+   the header, or the reader's place, on its viewport row). *)
+let message_row_starts ?color ?theme ?thinking ?tps ?expanded_reasoning
+    ?expanded_groups ?markdown ?animations ?frame ?agent_index
+    ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs
+    ?model_names ?subagent_running ~width messages =
+  let chunks =
+    message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
+      ?expanded_groups ?markdown ?animations ?frame ?agent_index
+      ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
+      ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs
+      ?model_names ?subagent_running ~width messages
+  in
+  let _, rows =
+    List.fold_left
+      (fun (start, acc) (message, height, _) ->
+        (start + height, (Message.id message, start, height) :: acc))
+      (0, []) chunks
+  in
+  List.rev rows
+
 let render_messages ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ~width messages =
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages =
   message_chunks ?color ?theme ?thinking ?tps ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ~width messages
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages
   |> concat_map_tail (function
        | [] -> []
        | lines -> append_tail lines [ "" ])
@@ -6289,13 +6694,13 @@ let render_messages_window ?color ?theme ?thinking ?tps
     ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-    ?verbosity ?grouping ?compaction_fold ~width ~height ~offset messages =
+    ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width ~height ~offset messages =
   (* heights for all, lines only for the chunks the window shows *)
   let chunks =
     message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index
       ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
-      ?verbosity ?grouping ?compaction_fold ~width messages
+      ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages
   in
   let total =
     List.fold_left (fun acc (_, height, _) -> acc + height) 0 chunks
