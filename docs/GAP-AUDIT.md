@@ -688,7 +688,7 @@ validation, free dialog/upsell/autocomplete). What remains:
   hover motion (notty Press/Drag/Release only), graphics
   geometry (kitty file transport, sixel cell scaling).
 - Protocol edges: proxy CONNECT in mcp_remote/catalog/web,
-  HTML entity table, Photon-identical image resize, YAML edges,
+  Photon-identical image resize, YAML edges,
   URL IDNA subset, V8 heap-dump shape, stack-trace frame
   exactness beyond probed cases.
 - Effect Schema ParseError tree wording, Schedule cron timezone/
@@ -819,8 +819,8 @@ validation, free dialog/upsell/autocomplete). What remains:
   original) and retry backoff is wired into lifecycle revive
   (par105).
 - Protocol details: proxy CONNECT handling in
-  mcp_remote/catalog_fetch/web paths not fully fixed; HTML entity
-  table subset; image resize bytes not Photon-identical; YAML
+  mcp_remote/catalog_fetch/web paths not fully fixed; image
+  resize bytes not Photon-identical; YAML
   edges (complex mapping keys, set/omap tags, full timestamp
   timezone normalization); WHATWG URL IDNA/IPv4 host
   normalization; heap-dump is OCaml

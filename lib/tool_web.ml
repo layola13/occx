@@ -86,257 +86,10 @@ let utf8_of_codepoint cp =
   end;
   Buffer.contents buf
 
-let named_entity = function
-  | "amp" -> Some "&"
-  | "lt" -> Some "<"
-  | "gt" -> Some ">"
-  | "quot" -> Some "\""
-  | "apos" -> Some "'"
-  | "nbsp" -> Some "\xc2\xa0"
-  | "copy" -> Some "\xc2\xa9"
-  | "reg" -> Some "\xc2\xae"
-  | "trade" -> Some "\xe2\x84\xa2"
-  | "hellip" -> Some "\xe2\x80\xa6"
-  | "mdash" -> Some "\xe2\x80\x94"
-  | "ndash" -> Some "\xe2\x80\x93"
-  | "lsquo" -> Some "\xe2\x80\x98"
-  | "rsquo" -> Some "\xe2\x80\x99"
-  | "ldquo" -> Some "\xe2\x80\x9c"
-  | "rdquo" -> Some "\xe2\x80\x9d"
-  | "laquo" -> Some "\xc2\xab"
-  | "raquo" -> Some "\xc2\xbb"
-  | "eacute" -> Some "\xc3\xa9"
-  | "egrave" -> Some "\xc3\xa8"
-  | "agrave" -> Some "\xc3\xa0"
-  | "ccedil" -> Some "\xc3\xa7"
-  | "uuml" -> Some "\xc3\xbc"
-  | "ouml" -> Some "\xc3\xb6"
-  | "auml" -> Some "\xc3\xa4"
-  | "szlig" -> Some "\xc3\x9f"
-  | "iexcl" -> Some (utf8_of_codepoint 161)
-  | "cent" -> Some (utf8_of_codepoint 162)
-  | "pound" -> Some (utf8_of_codepoint 163)
-  | "curren" -> Some (utf8_of_codepoint 164)
-  | "yen" -> Some (utf8_of_codepoint 165)
-  | "brvbar" -> Some (utf8_of_codepoint 166)
-  | "sect" -> Some (utf8_of_codepoint 167)
-  | "uml" -> Some (utf8_of_codepoint 168)
-  | "ordf" -> Some (utf8_of_codepoint 170)
-  | "not" -> Some (utf8_of_codepoint 172)
-  | "shy" -> Some (utf8_of_codepoint 173)
-  | "macr" -> Some (utf8_of_codepoint 175)
-  | "deg" -> Some (utf8_of_codepoint 177)
-  | "plusmn" -> Some (utf8_of_codepoint 178)
-  | "sup2" -> Some (utf8_of_codepoint 179)
-  | "sup3" -> Some (utf8_of_codepoint 180)
-  | "acute" -> Some (utf8_of_codepoint 181)
-  | "micro" -> Some (utf8_of_codepoint 182)
-  | "para" -> Some (utf8_of_codepoint 183)
-  | "middot" -> Some (utf8_of_codepoint 184)
-  | "cedil" -> Some (utf8_of_codepoint 185)
-  | "sup1" -> Some (utf8_of_codepoint 186)
-  | "ordm" -> Some (utf8_of_codepoint 187)
-  | "frac14" -> Some (utf8_of_codepoint 188)
-  | "frac12" -> Some (utf8_of_codepoint 189)
-  | "frac34" -> Some (utf8_of_codepoint 190)
-  | "iquest" -> Some (utf8_of_codepoint 191)
-  | "Agrave" -> Some (utf8_of_codepoint 192)
-  | "Aacute" -> Some (utf8_of_codepoint 193)
-  | "Acirc" -> Some (utf8_of_codepoint 194)
-  | "Atilde" -> Some (utf8_of_codepoint 195)
-  | "Auml" -> Some (utf8_of_codepoint 196)
-  | "Aring" -> Some (utf8_of_codepoint 197)
-  | "AElig" -> Some (utf8_of_codepoint 198)
-  | "Ccedil" -> Some (utf8_of_codepoint 199)
-  | "Egrave" -> Some (utf8_of_codepoint 200)
-  | "Eacute" -> Some (utf8_of_codepoint 201)
-  | "Ecirc" -> Some (utf8_of_codepoint 202)
-  | "Euml" -> Some (utf8_of_codepoint 203)
-  | "Igrave" -> Some (utf8_of_codepoint 204)
-  | "Iacute" -> Some (utf8_of_codepoint 205)
-  | "Icirc" -> Some (utf8_of_codepoint 206)
-  | "Iuml" -> Some (utf8_of_codepoint 207)
-  | "ETH" -> Some (utf8_of_codepoint 208)
-  | "Ntilde" -> Some (utf8_of_codepoint 209)
-  | "Ograve" -> Some (utf8_of_codepoint 210)
-  | "Oacute" -> Some (utf8_of_codepoint 211)
-  | "Ocirc" -> Some (utf8_of_codepoint 212)
-  | "Otilde" -> Some (utf8_of_codepoint 213)
-  | "Ouml" -> Some (utf8_of_codepoint 214)
-  | "Oslash" -> Some (utf8_of_codepoint 216)
-  | "Ugrave" -> Some (utf8_of_codepoint 217)
-  | "Uacute" -> Some (utf8_of_codepoint 218)
-  | "Ucirc" -> Some (utf8_of_codepoint 219)
-  | "Uuml" -> Some (utf8_of_codepoint 220)
-  | "Yacute" -> Some (utf8_of_codepoint 221)
-  | "THORN" -> Some (utf8_of_codepoint 222)
-  | "aacute" -> Some (utf8_of_codepoint 225)
-  | "acirc" -> Some (utf8_of_codepoint 226)
-  | "atilde" -> Some (utf8_of_codepoint 227)
-  | "aring" -> Some (utf8_of_codepoint 229)
-  | "aelig" -> Some (utf8_of_codepoint 230)
-  | "ecirc" -> Some (utf8_of_codepoint 234)
-  | "euml" -> Some (utf8_of_codepoint 235)
-  | "igrave" -> Some (utf8_of_codepoint 236)
-  | "iacute" -> Some (utf8_of_codepoint 237)
-  | "icirc" -> Some (utf8_of_codepoint 238)
-  | "iuml" -> Some (utf8_of_codepoint 239)
-  | "eth" -> Some (utf8_of_codepoint 240)
-  | "ntilde" -> Some (utf8_of_codepoint 241)
-  | "ograve" -> Some (utf8_of_codepoint 242)
-  | "oacute" -> Some (utf8_of_codepoint 243)
-  | "ocirc" -> Some (utf8_of_codepoint 244)
-  | "otilde" -> Some (utf8_of_codepoint 245)
-  | "oslash" -> Some (utf8_of_codepoint 248)
-  | "ugrave" -> Some (utf8_of_codepoint 249)
-  | "uacute" -> Some (utf8_of_codepoint 250)
-  | "ucirc" -> Some (utf8_of_codepoint 251)
-  | "yacute" -> Some (utf8_of_codepoint 253)
-  | "thorn" -> Some (utf8_of_codepoint 254)
-  | "yuml" -> Some (utf8_of_codepoint 255)
-  | "OElig" -> Some (utf8_of_codepoint 338)
-  | "oelig" -> Some (utf8_of_codepoint 339)
-  | "Scaron" -> Some (utf8_of_codepoint 352)
-  | "scaron" -> Some (utf8_of_codepoint 353)
-  | "Yuml" -> Some (utf8_of_codepoint 376)
-  | "fnof" -> Some (utf8_of_codepoint 402)
-  | "circ" -> Some (utf8_of_codepoint 710)
-  | "tilde" -> Some (utf8_of_codepoint 732)
-  | "Alpha" -> Some (utf8_of_codepoint 913)
-  | "Beta" -> Some (utf8_of_codepoint 914)
-  | "Gamma" -> Some (utf8_of_codepoint 915)
-  | "Delta" -> Some (utf8_of_codepoint 916)
-  | "Epsilon" -> Some (utf8_of_codepoint 917)
-  | "Zeta" -> Some (utf8_of_codepoint 918)
-  | "Eta" -> Some (utf8_of_codepoint 919)
-  | "Theta" -> Some (utf8_of_codepoint 920)
-  | "Iota" -> Some (utf8_of_codepoint 921)
-  | "Kappa" -> Some (utf8_of_codepoint 922)
-  | "Lambda" -> Some (utf8_of_codepoint 923)
-  | "Mu" -> Some (utf8_of_codepoint 924)
-  | "Nu" -> Some (utf8_of_codepoint 925)
-  | "Xi" -> Some (utf8_of_codepoint 926)
-  | "Omicron" -> Some (utf8_of_codepoint 927)
-  | "Pi" -> Some (utf8_of_codepoint 928)
-  | "Rho" -> Some (utf8_of_codepoint 929)
-  | "Sigma" -> Some (utf8_of_codepoint 931)
-  | "Tau" -> Some (utf8_of_codepoint 932)
-  | "Upsilon" -> Some (utf8_of_codepoint 933)
-  | "Phi" -> Some (utf8_of_codepoint 934)
-  | "Chi" -> Some (utf8_of_codepoint 935)
-  | "Psi" -> Some (utf8_of_codepoint 936)
-  | "Omega" -> Some (utf8_of_codepoint 937)
-  | "alpha" -> Some (utf8_of_codepoint 945)
-  | "beta" -> Some (utf8_of_codepoint 946)
-  | "gamma" -> Some (utf8_of_codepoint 947)
-  | "delta" -> Some (utf8_of_codepoint 948)
-  | "epsilon" -> Some (utf8_of_codepoint 949)
-  | "zeta" -> Some (utf8_of_codepoint 950)
-  | "eta" -> Some (utf8_of_codepoint 951)
-  | "theta" -> Some (utf8_of_codepoint 952)
-  | "iota" -> Some (utf8_of_codepoint 953)
-  | "kappa" -> Some (utf8_of_codepoint 954)
-  | "lambda" -> Some (utf8_of_codepoint 955)
-  | "mu" -> Some (utf8_of_codepoint 956)
-  | "nu" -> Some (utf8_of_codepoint 957)
-  | "xi" -> Some (utf8_of_codepoint 958)
-  | "omicron" -> Some (utf8_of_codepoint 959)
-  | "pi" -> Some (utf8_of_codepoint 960)
-  | "rho" -> Some (utf8_of_codepoint 961)
-  | "sigmaf" -> Some (utf8_of_codepoint 962)
-  | "sigma" -> Some (utf8_of_codepoint 963)
-  | "tau" -> Some (utf8_of_codepoint 964)
-  | "upsilon" -> Some (utf8_of_codepoint 965)
-  | "phi" -> Some (utf8_of_codepoint 966)
-  | "chi" -> Some (utf8_of_codepoint 967)
-  | "psi" -> Some (utf8_of_codepoint 968)
-  | "omega" -> Some (utf8_of_codepoint 969)
-  | "thetasym" -> Some (utf8_of_codepoint 977)
-  | "upsih" -> Some (utf8_of_codepoint 978)
-  | "piv" -> Some (utf8_of_codepoint 982)
-  | "ensp" -> Some (utf8_of_codepoint 8194)
-  | "emsp" -> Some (utf8_of_codepoint 8195)
-  | "thinsp" -> Some (utf8_of_codepoint 8201)
-  | "zwnj" -> Some (utf8_of_codepoint 8204)
-  | "zwj" -> Some (utf8_of_codepoint 8205)
-  | "lrm" -> Some (utf8_of_codepoint 8206)
-  | "rlm" -> Some (utf8_of_codepoint 8207)
-  | "sbquo" -> Some (utf8_of_codepoint 8218)
-  | "bdquo" -> Some (utf8_of_codepoint 8222)
-  | "dagger" -> Some (utf8_of_codepoint 8224)
-  | "Dagger" -> Some (utf8_of_codepoint 8225)
-  | "bull" -> Some (utf8_of_codepoint 8226)
-  | "permil" -> Some (utf8_of_codepoint 8240)
-  | "prime" -> Some (utf8_of_codepoint 8242)
-  | "Prime" -> Some (utf8_of_codepoint 8243)
-  | "oline" -> Some (utf8_of_codepoint 8254)
-  | "frasl" -> Some (utf8_of_codepoint 8260)
-  | "euro" -> Some (utf8_of_codepoint 8364)
-  | "image" -> Some (utf8_of_codepoint 8465)
-  | "weierp" -> Some (utf8_of_codepoint 8472)
-  | "real" -> Some (utf8_of_codepoint 8476)
-  | "alefsym" -> Some (utf8_of_codepoint 8501)
-  | "larr" -> Some (utf8_of_codepoint 8592)
-  | "uarr" -> Some (utf8_of_codepoint 8593)
-  | "rarr" -> Some (utf8_of_codepoint 8594)
-  | "darr" -> Some (utf8_of_codepoint 8595)
-  | "harr" -> Some (utf8_of_codepoint 8596)
-  | "crarr" -> Some (utf8_of_codepoint 8629)
-  | "lArr" -> Some (utf8_of_codepoint 8656)
-  | "uArr" -> Some (utf8_of_codepoint 8657)
-  | "rArr" -> Some (utf8_of_codepoint 8658)
-  | "dArr" -> Some (utf8_of_codepoint 8659)
-  | "hArr" -> Some (utf8_of_codepoint 8660)
-  | "forall" -> Some (utf8_of_codepoint 8704)
-  | "exist" -> Some (utf8_of_codepoint 8707)
-  | "empty" -> Some (utf8_of_codepoint 8709)
-  | "nabla" -> Some (utf8_of_codepoint 8711)
-  | "isin" -> Some (utf8_of_codepoint 8712)
-  | "notin" -> Some (utf8_of_codepoint 8713)
-  | "ni" -> Some (utf8_of_codepoint 8715)
-  | "prod" -> Some (utf8_of_codepoint 8719)
-  | "sum" -> Some (utf8_of_codepoint 8721)
-  | "minus" -> Some (utf8_of_codepoint 8722)
-  | "lowast" -> Some (utf8_of_codepoint 8727)
-  | "radic" -> Some (utf8_of_codepoint 8730)
-  | "prop" -> Some (utf8_of_codepoint 8733)
-  | "infin" -> Some (utf8_of_codepoint 8734)
-  | "ang" -> Some (utf8_of_codepoint 8736)
-  | "and" -> Some (utf8_of_codepoint 8743)
-  | "or" -> Some (utf8_of_codepoint 8744)
-  | "cap" -> Some (utf8_of_codepoint 8745)
-  | "cup" -> Some (utf8_of_codepoint 8746)
-  | "int" -> Some (utf8_of_codepoint 8747)
-  | "there4" -> Some (utf8_of_codepoint 8756)
-  | "sim" -> Some (utf8_of_codepoint 8764)
-  | "cong" -> Some (utf8_of_codepoint 8773)
-  | "asymp" -> Some (utf8_of_codepoint 8776)
-  | "ne" -> Some (utf8_of_codepoint 8800)
-  | "equiv" -> Some (utf8_of_codepoint 8801)
-  | "le" -> Some (utf8_of_codepoint 8804)
-  | "ge" -> Some (utf8_of_codepoint 8805)
-  | "sub" -> Some (utf8_of_codepoint 8834)
-  | "sup" -> Some (utf8_of_codepoint 8835)
-  | "nsub" -> Some (utf8_of_codepoint 8836)
-  | "sube" -> Some (utf8_of_codepoint 8838)
-  | "supe" -> Some (utf8_of_codepoint 8839)
-  | "oplus" -> Some (utf8_of_codepoint 8853)
-  | "otimes" -> Some (utf8_of_codepoint 8855)
-  | "perp" -> Some (utf8_of_codepoint 8869)
-  | "sdot" -> Some (utf8_of_codepoint 8901)
-  | "lceil" -> Some (utf8_of_codepoint 8968)
-  | "rceil" -> Some (utf8_of_codepoint 8969)
-  | "lfloor" -> Some (utf8_of_codepoint 8970)
-  | "rfloor" -> Some (utf8_of_codepoint 8971)
-  | "lang" -> Some (utf8_of_codepoint 9001)
-  | "rang" -> Some (utf8_of_codepoint 9002)
-  | "loz" -> Some (utf8_of_codepoint 9674)
-  | "spades" -> Some (utf8_of_codepoint 9824)
-  | "clubs" -> Some (utf8_of_codepoint 9827)
-  | "hearts" -> Some (utf8_of_codepoint 9829)
-  | "diams" -> Some (utf8_of_codepoint 9830)
-  | _ -> None
-
+(* Full HTML5 named character reference table (par203): the original
+   decodes through htmlparser2/entities, so every named reference
+   resolves, not a subset. *)
+let named_entity = Html_entities.lookup
 let decode_entities s =
   let len = String.length s in
   let buf = Buffer.create len in
@@ -344,7 +97,7 @@ let decode_entities s =
     if i >= len then ()
     else if s.[i] = '&' then
       match find_sub_from s ";" i with
-      | Some j when j - i <= 12 && j > i + 1 ->
+      | Some j when j - i <= 34 && j > i + 1 ->
           let body = String.sub s (i + 1) (j - i - 1) in
           let decoded =
             let numeric digits base =
@@ -376,7 +129,36 @@ let decode_entities s =
                      (if cp = 0 || cp > 0x10ffff
                          || (cp >= 0xd800 && cp <= 0xdfff)
                       then 0xfffd
-                      else cp))
+                      else
+                        match cp with
+                        | 0x80 -> 0x20ac
+                        | 0x82 -> 0x201a
+                        | 0x83 -> 0x0192
+                        | 0x84 -> 0x201e
+                        | 0x85 -> 0x2026
+                        | 0x86 -> 0x2020
+                        | 0x87 -> 0x2021
+                        | 0x88 -> 0x02c6
+                        | 0x89 -> 0x2030
+                        | 0x8a -> 0x0160
+                        | 0x8b -> 0x2039
+                        | 0x8c -> 0x0152
+                        | 0x8e -> 0x017d
+                        | 0x91 -> 0x2018
+                        | 0x92 -> 0x2019
+                        | 0x93 -> 0x201c
+                        | 0x94 -> 0x201d
+                        | 0x95 -> 0x2022
+                        | 0x96 -> 0x2013
+                        | 0x97 -> 0x2014
+                        | 0x98 -> 0x02dc
+                        | 0x99 -> 0x2122
+                        | 0x9a -> 0x0161
+                        | 0x9b -> 0x203a
+                        | 0x9c -> 0x0153
+                        | 0x9e -> 0x017e
+                        | 0x9f -> 0x0178
+                        | _ -> cp))
             in
             if starts_with body "#x" || starts_with body "#X" then
               numeric (String.sub body 2 (String.length body - 2)) 16
