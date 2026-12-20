@@ -10,7 +10,8 @@
  (targets link_flags.sexp)
  (deps
   link_flags.ml
-  (env_var OCC_NO_PIE))
+  (env_var OCC_NO_PIE)
+  (env_var OCC_NO_EXPORT_DYNAMIC))
  (action
   (with-stdout-to
    link_flags.sexp

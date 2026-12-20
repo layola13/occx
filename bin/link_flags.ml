@@ -1,8 +1,31 @@
-(* OCC_NO_PIE=1 links occ as a position-dependent executable: no
-   7 MB .rela.dyn to apply at exec, no ~8 MB of .data dirtied by
-   relocation (static OCaml data is full of pointers). Low-memory
-   release builds; the default stays PIE. *)
+(* Link flags for bin/main.exe, selected by environment:
+   - OCC_NO_PIE=1 links occ as a position-dependent executable: no
+     7 MB .rela.dyn to apply at exec, no ~8 MB of .data dirtied by
+     relocation (static OCaml data is full of pointers). Low-memory
+     release builds; the default stays PIE.
+   - OCC_NO_EXPORT_DYNAMIC=1 (set by release/build.sh on Linux)
+     links without exported symbols: ocamlopt's default -Wl,-E
+     exports ~46k dynamic symbols, costing ~7.7 MB of
+     dynsym/dynstr/rela.dyn. The app never uses Dynlink (plugins
+     are out-of-process), so release builds drop the exports.
+     This must live here, not in a dune workspace (env (release
+     (link_flags ...))): the executable's own (link_flags
+     (:include ...)) overrides the env stanza, which silently
+     disabled no-export-dynamic from 0.1.77 (when this file was
+     introduced) and grew the stripped release asset from
+     ~22 MB to ~30.5 MB. *)
+let enabled name =
+  match Sys.getenv_opt name with
+  | Some ("1" | "true" | "yes") -> true
+  | _ -> false
+
 let () =
-  match Sys.getenv_opt "OCC_NO_PIE" with
-  | Some ("1" | "true" | "yes") -> print_string "(-ccopt -no-pie)"
-  | _ -> print_string "()"
+  let flags = ref [] in
+  if enabled "OCC_NO_PIE" then flags := "-ccopt -no-pie" :: !flags;
+  if enabled "OCC_NO_EXPORT_DYNAMIC" then
+    flags :=
+      "-ccopt -Wl,--no-export-dynamic -ccopt -Wl,--no-as-needed \
+       -cclib -l:libdl.so.2 -cclib -l:libpthread.so.0 \
+       -cclib -l:libutil.so.1"
+      :: !flags;
+  Printf.printf "(%s)" (String.concat " " (List.rev !flags))

@@ -102,24 +102,17 @@ fi
 cd "$ROOT"
 if [ "$os" = "linux" ]; then
     # ocamlopt links -Wl,-E (export-dynamic, for Dynlink) into a PIE
-    # by default: ~39k dynamic symbols plus 193k R_X86_64_RELATIVE
-    # relocations cost ~7.7MB and startup time. The app never uses
-    # Dynlink (plugins are JS), so link without exported symbols
-    # for the release profile only, keeping PIE/ASLR (non-PIE
-    # would save ~4.7MB more; revisit when mature). GNU-ld
-    # specific, hence
-    # linux-only and via a generated workspace file.
-    workspace_file=$(mktemp "${TMPDIR:-/tmp}/opencode_dune_workspace_XXXXXX")
-    trap 'rm -f "$workspace_file"' EXIT
-    cat > "$workspace_file" <<'WORKSPACE'
-(lang dune 3.0)
-(env
- (release
-  (link_flags -ccopt -Wl,--no-export-dynamic
-  -ccopt -Wl,--no-as-needed -cclib -l:libdl.so.2 -cclib -l:libpthread.so.0
-  -cclib -l:libutil.so.1)))
-WORKSPACE
-    dune build --profile release --workspace "$workspace_file" bin/main.exe sqrequest/sqrequest.exe
+    # by default: ~46k dynamic symbols plus their relocations cost
+    # ~7.7MB and startup time. The app never uses Dynlink (plugins
+    # are out-of-process), so link without exported symbols for
+    # release builds, keeping PIE/ASLR (non-PIE would save ~4.7MB
+    # more; revisit when mature). GNU-ld specific, hence
+    # linux-only. The flag goes through bin/link_flags.ml via this
+    # env var: a dune workspace (env (release (link_flags ...)))
+    # is overridden by the executable's own (link_flags (:include
+    # ...)) and silently stopped applying in 0.1.77, growing the
+    # stripped asset from ~22MB to ~30.5MB.
+    OCC_NO_EXPORT_DYNAMIC=1 dune build --profile release bin/main.exe sqrequest/sqrequest.exe
 else
     dune build --profile release bin/main.exe sqrequest/sqrequest.exe
 fi
@@ -160,7 +153,7 @@ fi
 
 mkdir -p "$OUT_DIR"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/opencode_release_XXXXXX")
-trap 'rm -rf "$stage" ${workspace_file:+"$workspace_file"}' EXIT
+trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/package/bin"
 installed_binary="$APP"
 if [ "$os" = "windows" ]; then
@@ -194,13 +187,21 @@ if [ -n "$web_bundle" ]; then
 else
     echo "Warning: no web/ bundle found (set OPENCODE_WEB_DIR or add ./web); serve will use the embedded UI only" >&2
 fi
-# Dune's release profile still compiles with -g and ocamlopt emits a
-# full symtab: debug_info + symtab/strtab are ~12MB of the 36.8MB
-# binary and compress poorly. Ship stripped; keep the debug info as
-# a separate dist artifact for backtrace symbolication.
+# Release binaries are stripped by default (user directive
+# 2026-12-20): dune's release profile still compiles with -g and
+# ocamlopt emits a full symtab, so debug_info + symtab/strtab are
+# ~14MB of the unstripped binary and compress poorly. Keep the
+# debug info as a separate dist artifact for backtrace
+# symbolication. On Linux strip is mandatory: fail the release
+# rather than silently ship an unstripped binary.
 debug_file=""
 sq_debug_file=""
-if [ "$os" = "linux" ] && command -v strip >/dev/null 2>&1; then
+file_size() { wc -c < "$1" | tr -d ' '; }
+if [ "$os" = "linux" ]; then
+    if ! command -v strip >/dev/null 2>&1; then
+        echo "Error: strip not found; release binaries must ship stripped" >&2
+        exit 1
+    fi
     if command -v objcopy >/dev/null 2>&1; then
         debug_file="opencode-$target.debug"
         objcopy --only-keep-debug "$stage/package/bin/$installed_binary" \
@@ -209,8 +210,27 @@ if [ "$os" = "linux" ] && command -v strip >/dev/null 2>&1; then
         objcopy --only-keep-debug "$stage/package/bin/$sq_installed" \
             "$OUT_DIR/$sq_debug_file"
     fi
-    strip --strip-all "$stage/package/bin/$installed_binary"
-    strip --strip-all "$stage/package/bin/$sq_installed"
+    for strip_binary in "$stage/package/bin/$installed_binary" "$stage/package/bin/$sq_installed"; do
+        before=$(file_size "$strip_binary")
+        strip --strip-all "$strip_binary"
+        after=$(file_size "$strip_binary")
+        echo "strip $(basename "$strip_binary"): $before -> $after bytes"
+        if command -v readelf >/dev/null 2>&1 && readelf -S "$strip_binary" 2>/dev/null | grep -q '\.symtab'; then
+            echo "Error: $strip_binary still has .symtab after strip" >&2
+            exit 1
+        fi
+    done
+elif command -v strip >/dev/null 2>&1; then
+    # Non-Linux targets: strip with the host strip; flag spelling
+    # differs (darwin), so this stays best-effort with a warning.
+    for strip_binary in "$stage/package/bin/$installed_binary" "$stage/package/bin/$sq_installed"; do
+        before=$(file_size "$strip_binary")
+        strip "$strip_binary" 2>/dev/null || echo "Warning: strip failed for $strip_binary" >&2
+        after=$(file_size "$strip_binary")
+        echo "strip $(basename "$strip_binary"): $before -> $after bytes"
+    done
+else
+    echo "Warning: strip not found; shipping unstripped $target binaries" >&2
 fi
 cat > "$stage/package/package.json" <<EOF
 {
