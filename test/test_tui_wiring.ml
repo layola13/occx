@@ -143,7 +143,7 @@ let () =
               cache_write = 0.;
             }
           "hi"));
-  let tokens, cost, _ = Tui_wiring.usage_of_session session in
+  let tokens, cost, _, _, _ = Tui_wiring.usage_of_session session in
   assert (tokens = Some 150);
   assert (cost = 0.5);
   print_endline "test_tui_wiring ok"

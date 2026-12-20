@@ -51,9 +51,12 @@ Absorbed here: cacheHitPercent formula/precision, cold start
 row + footer hide, hasCacheSupport (message-history part),
 promptFooterLayout shedding, images/videos live counts.
 
-Still open in this batch: model cost-tier cache support check,
-sidebar/footer subagent cost (needs family cost in TUI data),
-footer total-cost core item.
+Still open in this batch: sidebar/footer subagent cost (needs
+family cost in TUI data), footer total-cost core item.
+(Model cost-tier cache support check absorbed in par211c:
+catalog cost tiers pricing cache read/write feed
+Context_usage.has_cache_support for sidebar + footer, with
+lastAssistantWithUsage compaction/revert-boundary cutoff.)
 
 ## Next batches (proposed order)
 
@@ -81,10 +84,12 @@ Still open in tui batch: reference-completion @alias
 autocomplete (needs location reference data in TUI), compaction
 fold experiment rendering + session.compaction.toggle,
 subagents-tab/inline subagent cost (needs family cost in TUI
-data, same as batch 1), session-list pinned-global inclusion, dialog inset/layout
-refactors, Go refusal notice wording (usage.tsx), startup
---continue/--session resolving flow, terminal-dimensions
-shared resize ordering.
+data, same as batch 1), dialog inset/layout
+refactors, terminal-dimensions shared resize ordering.
+(par211 absorbed: stash flock/watch, program-status,
+pinned-global, Go refusal, startup resolving, cost-tier
+cache, inline subagent label, compaction fold find-match;
+see Batch 8.)
 
 ## Batch 3 (par206): nested subagents, compaction timing, version
 

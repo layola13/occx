@@ -41,6 +41,11 @@ type state = {
   auto : bool;
   (* model limit.context for footer context usage percent *)
   context_limit : int option;
+  (* catalog projections keyed "provider/model": limit.context per
+     model (contextUsage percent is vs the last assistant's model)
+     and the cost-tier cache-support check *)
+  context_limits : (string * int) list;
+  cache_support_models : (string * bool) list;
 }
 
 (* routes/home.tsx placeholders *)
@@ -142,7 +147,8 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
     ?(compaction_fold = false)
     ?(tps_show = true) ?agent_color_override
     ?agent_index
-    ?(auto = false) ?context_limit session =
+    ?(auto = false) ?context_limit ?(context_limits = [])
+    ?(cache_support_models = []) session =
   {
     session;
     input = "";
@@ -172,6 +178,8 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
         ~default:(match agent with "plan" -> 1 | _ -> 0);
     auto;
     context_limit;
+    context_limits;
+    cache_support_models;
   }
 
 let styled ?color state = Tui_theme.style ~enabled:(Option.value color ~default:state.color_enabled)
@@ -429,58 +437,48 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
     | Shell -> None
     | Normal ->
         let history = Session.history state.session in
-        let last =
-          history |> List.rev
-          |> List.find_map (function
-               | Message.Assistant { tokens = Some t; _ } -> Some t
-               | _ -> None)
+        (* util/session.ts contextUsage: last assistant with usage
+           after the last completed compaction, before the revert
+           boundary; percent vs that model's limit.context; cache
+           extra only with cache support (history or cost tiers),
+           hidden on cold start *)
+        let usage =
+          Context_usage.of_messages
+            ?boundary:
+              (Option.map
+                 (fun (revert : Session.revert) -> revert.messageID)
+                 state.session.revert)
+            ~cache_support:state.cache_support_models history
         in
         let usage_item, cache_extra =
-          match last with
+          match usage with
           | None -> (None, None)
-          | Some t ->
-              let tokens =
-                int_of_float
-                  (t.Message.input +. t.output +. t.reasoning
-                 +. t.cache_read +. t.cache_write)
+          | Some usage ->
+              let limit =
+                match
+                  List.assoc_opt
+                    (Context_usage.model_key usage.model)
+                    state.context_limits
+                with
+                | Some _ as limit -> limit
+                | None -> state.context_limit
               in
-              if tokens <= 0 then (None, None)
-              else
-                let percent =
-                  match state.context_limit with
-                  | Some limit when limit > 0 ->
-                      Some
-                        (int_of_float
-                           (Float.round
-                              (float_of_int tokens
-                              /. float_of_int limit *. 100.)))
-                  | _ -> None
-                in
-                let any_cache =
-                  List.exists
-                    (function
-                      | Message.Assistant { tokens = Some u; _ } ->
-                          u.cache_read > 0. || u.cache_write > 0.
-                      | _ -> false)
-                    history
-                in
-                let cold_start =
-                  any_cache
-                  && max 0. t.Message.input +. max 0. t.cache_read
-                     +. max 0. t.cache_write > 0.
-                  && t.cache_read <= 0.
-                in
-                let cache_extra =
-                  if (not any_cache) || cold_start then None
-                  else
-                    Option.map
-                      (fun cached -> cached ^ "% cache")
-                      (Tui_util.cache_hit_percent ~input:t.input
-                         ~cache_read:t.cache_read
-                         ~cache_write:t.cache_write)
-                in
-                ( Some (Tui_util.format_context_usage tokens percent),
-                  cache_extra )
+              let percent =
+                match limit with
+                | Some limit when limit > 0 ->
+                    Some
+                      (int_of_float
+                         (Float.round
+                            (float_of_int usage.tokens
+                            /. float_of_int limit *. 100.)))
+                | _ -> None
+              in
+              ( Some (Tui_util.format_context_usage usage.tokens percent),
+                if usage.cold_start then None
+                else
+                  Option.map
+                    (fun cached -> cached ^ "% cache")
+                    usage.cached_percent )
         in
         let total_cost, subagent_cost =
           match cost with

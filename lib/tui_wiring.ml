@@ -57,6 +57,7 @@ type data = {
   debug_entries : Tui_dialogs.debug_entry list;
   model_variants : (string * string list) list;
   context_limits : (string * int) list;
+  cache_support : (string * bool) list;
   plugin_commands : Tui_plugin_js.command list;
   workspace_name : string option;
   (* default model (provider, id) once the catalog has landed;
@@ -90,6 +91,7 @@ let empty_data =
     debug_entries = [];
     model_variants = [];
     context_limits = [];
+    cache_support = [];
     plugin_commands = [];
     workspace_name = None;
     default_model = None;
@@ -605,24 +607,10 @@ let candidates_of ?(files = true) ?(skills = []) ?(references = [])
    and summed cost (routes/session/sidebar context section).
    contextUsage (util/session.ts): last assistant with usage,
    tokens <= 0 hides, percent from that assistant's model limit. *)
-let usage_of_session session =
-  let tokens = ref None and cost = ref 0. and model = ref None in
-  let last_tokens = ref None in
-  let any_cache = ref false in
+let usage_of_session ?(cache_support = []) session =
+  let cost = ref 0. in
   List.iter
     (function
-      | Message.Assistant { tokens = Some t; cost = c; model = m; _ } ->
-          let total =
-            int_of_float
-              (t.Message.input +. t.output +. t.reasoning
-             +. t.cache_read +. t.cache_write)
-          in
-          tokens := (if total > 0 then Some total else None);
-          last_tokens := Some t;
-          if t.cache_read > 0. || t.cache_write > 0. then
-            any_cache := true;
-          model := Some m;
-          cost := !cost +. Option.value c ~default:0.
       | Message.Assistant { cost = c; _ } ->
           cost := !cost +. Option.value c ~default:0.
       | Message.Compaction
@@ -635,26 +623,26 @@ let usage_of_session session =
           cost := !cost +. Option.value c ~default:0.
       | _ -> ())
     (Session.history session);
-  (* util/session.ts contextUsage (2.6.4): cacheHitPercent shows
-     only with cache support (any message cached, or the model's
-     cost tiers price cache -- tier check lives in sidebar_of's
-     caller data, approximated here by message history);
-     coldStart = support + prompt tokens + no cache read yet. *)
-  let cached_percent, cold_start =
-    match !last_tokens with
-    | None -> (None, false)
-    | Some t ->
-        let prompt =
-          max 0. t.Message.input +. max 0. t.cache_read
-          +. max 0. t.cache_write
-        in
-        if not !any_cache then (None, false)
-        else
-          ( Tui_util.cache_hit_percent ~input:t.input
-              ~cache_read:t.cache_read ~cache_write:t.cache_write,
-            prompt > 0. && t.cache_read <= 0. )
+  (* util/session.ts contextUsage: last assistant with usage after
+     the last completed compaction, before the revert boundary;
+     cache support from message history or the model's cost tiers
+     pricing cache ([cache_support] from the catalog) *)
+  let usage =
+    Context_usage.of_messages
+      ?boundary:
+        (Option.map
+           (fun (revert : Session.revert) -> revert.messageID)
+           session.revert)
+      ~cache_support (Session.history session)
   in
-  (!tokens, !cost, !model, cached_percent, cold_start)
+  match usage with
+  | None -> (None, !cost, None, None, false)
+  | Some usage ->
+      ( Some usage.Context_usage.tokens,
+        !cost,
+        Some usage.model,
+        usage.cached_percent,
+        usage.cold_start )
 
 (* client data.ts session.cost(sessionID) (2.6.6): a child
    session reports its own cost; a root reports the family sum
@@ -770,12 +758,13 @@ let limit_of_usage usage_view provider model =
 
 let sidebar_title = session_title_fallback
 
-let sidebar_of ?context_limit ?(context_limits = []) ?usage_view
+let sidebar_of ?context_limit ?(context_limits = [])
+    ?(cache_support = []) ?usage_view
     ?provider ?model ?previous ?(mcp_servers = [])
     ?(onboarding = false) ?(sessions = []) ~directory ~theme
     ~color_enabled session =
   let tokens, own_cost, last_model, cached_percent, cold_start =
-    usage_of_session session
+    usage_of_session ~cache_support session
   in
   let cost, subagent_cost =
     family_costs ~sessions session ~own_cost
@@ -1026,6 +1015,15 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
                 model.limit_context ))
             snapshot.models)
         catalog;
+    cache_support =
+      List.concat_map
+        (fun (snapshot : Models_catalog.snapshot) ->
+          List.map
+            (fun (model : Models_catalog.model_info) ->
+              ( model.provider_id ^ "/" ^ model.model_id,
+                Context_usage.cost_tiers_price_cache model.cost ))
+            snapshot.models)
+        catalog;
     model_variants =
       List.concat_map
         (fun (snapshot : Models_catalog.snapshot) ->
@@ -1067,7 +1065,7 @@ let plugin_menu_items_of data =
     data.plugin_commands
 
 let create_state ?width ?height ?agent ?model ?provider ?variant
-    ?color_enabled ?(auto = false) ~directory ~data session =
+    ?color_enabled ?(auto = false) ?initial_input ~directory ~data session =
   let variant =
     match (variant, provider, model) with
     | Some _, _, _ -> variant
@@ -1132,11 +1130,14 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
         (List.assoc_opt "compaction_fold"
            data.screens.experiments_config
          = Some true)
+      ~context_limits:data.context_limits
+      ~cache_support_models:data.cache_support
       ~tps_show:data.screens.session_tps session
   in
   let sidebar =
     sidebar_of ~sessions:data.sessions
       ?context_limit:tui.context_limit ~context_limits:data.context_limits
+      ~cache_support:data.cache_support
       ~usage_view:data.usage_view ?provider ?model
       ~mcp_servers:data.mcp_servers
       ~onboarding:(onboarding_of data) ~directory ~theme
@@ -1191,7 +1192,17 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
     ~themes:data.themes
     ~theme_name:data.theme_name ~theme_mode:data.theme_mode tui
   |> fun state ->
-  Tui_app.set_plugin_menu_items state (plugin_menu_items_of data)
+  let state = Tui_app.set_plugin_menu_items state (plugin_menu_items_of data) in
+  (* startup prompt (args.tsx takePrompt): fills the first composer,
+     cursor at the end; auto-submit is the run loop's job *)
+  match initial_input with
+  | None | Some "" -> state
+  | Some text ->
+      {
+        state with
+        Tui_app.input =
+          { state.Tui_app.input with text; cursor = String.length text };
+      }
 
 (* Sidebar Context is reactive in the original (context.tsx memo
    over the message list): each step finish lands usage on the
@@ -1202,7 +1213,7 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
 let refresh_sidebar_usage state data =
   let tui = Tui_app.tui state in
   let tokens, own_cost, last_model, cached_percent, cold_start =
-    usage_of_session tui.Tui.session
+    usage_of_session ~cache_support:data.cache_support tui.Tui.session
   in
   let cost, subagent_cost =
     family_costs ~sessions:data.sessions tui.Tui.session ~own_cost
@@ -1319,6 +1330,9 @@ let refresh_data state data =
     |> fun s -> Tui_app.set_debug_entries s data.debug_entries
     |> fun s -> Tui_app.set_goal s data.goal
     |> fun s ->
+    Tui_app.set_context_catalog s ~context_limits:data.context_limits
+      ~cache_support_models:data.cache_support
+    |> fun s ->
     Tui_app.set_plugin_menu_items s (plugin_menu_items_of data)
     |> fun s ->
     (* catalog landing after first frame must also sync the
@@ -1380,7 +1394,8 @@ let refresh_data state data =
       Tui_app.sidebar =
         sidebar_of ~sessions:data.sessions
           ?context_limit:tui.Tui.context_limit
-          ~context_limits:data.context_limits ~usage_view:data.usage_view
+          ~context_limits:data.context_limits
+          ~cache_support:data.cache_support ~usage_view:data.usage_view
           ~provider:tui.Tui.provider ~model:tui.Tui.model
           ~previous:s.Tui_app.sidebar ~mcp_servers:data.mcp_servers
           ~onboarding:(onboarding_of data) ~directory:tui.Tui.directory
@@ -1986,9 +2001,14 @@ let hooks_of_env (env : Tui_data.env) =
 (* Drop-in for Tui_live.run: same transport, same non-tty line
    mode, but the tty loop drives Tui_app (dialogs, sidebar, tabs,
    composer, input editing, themes) instead of the bare shell. *)
+(* [initial_prompt] is (text, auto_submit) from Startup_target:
+   the startup prompt fills the first composer; auto-submit fires
+   once a model is selected and the composer still holds the exact
+   text (home.tsx / session index.tsx startup effects), while a
+   --continue that resolved to home leaves it unsent. *)
 let run ?agent ?model ?provider ?variant ?directory ?color_enabled
-    ?(auto = false) ?(data = empty_data) ?(hooks = default_hooks) ~transport
-    session =
+    ?(auto = false) ?(data = empty_data) ?(hooks = default_hooks)
+    ?initial_prompt ~transport session =
   Tui_app.set_pending_hooks ~admit:hooks.on_pending_admit
     ~update:hooks.on_pending_update;
   (* terminal settlement releases the durable claim;
@@ -2003,8 +2023,22 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
     let state =
       ref
         (create_state ?agent ?model ?provider ?variant ?color_enabled
-           ~auto ~directory ~data session)
+           ~auto ?initial_input:(Option.map fst initial_prompt) ~directory
+           ~data session)
     in
+    (match initial_prompt with
+     | Some (text, true) ->
+         let next, action = Tui_app.submit_prompt !state text in
+         state := next;
+         (match action with
+          | Tui_app.Submit prompt ->
+              let next, _ =
+                Tui_app.drive ~on_settle:hooks.on_turn_settled ~transport
+                  !state prompt
+              in
+              state := next
+          | _ -> ())
+     | _ -> ());
     let rec lines () =
       match input_line stdin with
       | exception End_of_file -> 0
@@ -2052,7 +2086,9 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
     let state =
       ref
         (create_state ~width ~height ?agent ?model ?provider ?variant
-           ?color_enabled ~auto ~directory ~data session)
+           ?color_enabled ~auto
+           ?initial_input:(Option.map fst initial_prompt) ~directory ~data
+           session)
     in
     (* Full redraw on the frames where stale cells are most visible
        (placeholder replaced by typed text, submit entering the
@@ -4465,6 +4501,16 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
         | entries -> state := Tui_app.apply_stash_entries !state entries
         | exception Failure message ->
             Logging.error ("stash load failed: " ^ message));
+       (* startup prompt auto-submit, once: waits for a selected
+          model (catalogReady/model.current in the original) and
+          fires only while the composer still holds the exact
+          startup text *)
+       let startup_prompt_pending =
+         ref
+           (match initial_prompt with
+            | Some (text, true) -> Some text
+            | _ -> None)
+       in
        let stash_watch_last = ref 0. in
        let rec loop () =
          (* OSC 7501 sync + stash watch poll: both ride the idle
@@ -4483,6 +4529,21 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
            | None -> ()
            | exception _ -> ()
          end;
+         (match !startup_prompt_pending with
+          | Some text
+            when (Tui_app.tui !state).Tui.model <> ""
+                 && !state.Tui_app.input.Tui_input.text = text ->
+              startup_prompt_pending := None;
+              let next, action = Tui_app.submit_prompt !state text in
+              state := next;
+              (match action with
+               | Tui_app.Submit prompt ->
+                   draw ~force:true ();
+                   drive prompt;
+                   refresh ()
+               | _ -> ());
+              draw ~force:true ()
+          | _ -> ());
          (match !idle_action_queue with
           | [] -> ()
           | queued ->

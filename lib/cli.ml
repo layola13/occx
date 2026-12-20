@@ -17090,28 +17090,57 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                | _ -> ())
              rows
        | _ -> ()));
-  let session =
-    match session_id with
-    | Some id -> (
-        match Session_store.get ctx.store id with
-        | Some session -> session
-        | None -> Session.create id)
-    | None ->
-        if continue_ then
-          match
-            Session_store.list ctx.store ~parent:Session_store.Root ~limit:1 ()
-          with
-          | listed :: _ ->
-              (* materialize with history; listed may be metadata *)
-              Option.value
-                (Session_store.get ctx.store listed.Session.id)
-                ~default:listed
-          | [] -> Session.create_new ()
-        else Session.create_new ()
+  (* Startup resolving (handlers/default.ts + app.tsx): an explicit
+     --session wins over --continue; a missing --session id is the
+     newSessionID the first created session takes (not created up
+     front); --continue lists limit 1 desc, root, non-archived, in
+     this directory, and resolving to nothing lands on home with
+     the startup prompt prefilled unsent. Locally the list is
+     synchronous, so no resolving frame paints; the prompt mode
+     still follows Startup_target. *)
+  let existing_session =
+    Option.bind session_id (Session_store.get ctx.store)
   in
-  (match prompt with
-   | Some text when String.trim text <> "" -> Session.add_user session text
-   | _ -> ());
+  let continued_session =
+    if Startup_target.should_continue ~continue_ ~session_id then
+      match
+        Session_store.list ctx.store ~parent:Session_store.Root
+          ~directory ~archived:false ~limit:1 ()
+      with
+      | listed :: _ ->
+          (* materialize with history; listed may be metadata *)
+          Some
+            (Option.value
+               (Session_store.get ctx.store listed.Session.id)
+               ~default:listed)
+      | [] -> None
+    else None
+  in
+  let startup =
+    Startup_target.resolve ~session_id
+      ~session_exists:(existing_session <> None) ~continue_
+      ~continued_id:
+        (Option.map (fun session -> session.Session.id) continued_session)
+      ~prompt
+  in
+  let session =
+    match startup.target with
+    | Startup_target.Existing_session _ ->
+        Option.value existing_session ~default:(Session.create_new ())
+    | Startup_target.New_session_id id ->
+        Session.create
+          ~location:{ Session.directory; workspaceID = None }
+          id
+    | Startup_target.Continued_session _ ->
+        Option.value continued_session ~default:(Session.create_new ())
+    | Startup_target.Home -> Session.create_new ()
+  in
+  let initial_prompt =
+    match (prompt, startup.prompt_mode) with
+    | Some text, Startup_target.Auto_submit -> Some (text, true)
+    | Some text, Startup_target.Unsent -> Some (text, false)
+    | _ -> None
+  in
   let model, provider, variant =
     match default_model_ref ctx with
     | Some ref -> (Some ref.Message.id, Some ref.providerID, ref.variant)
@@ -17881,6 +17910,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
        ());
   let code =
     Tui_wiring.run ?model ?provider ?variant ~auto ~directory
+      ?initial_prompt
       ~data:(build_data ~light:true ())
       ~hooks:
         {

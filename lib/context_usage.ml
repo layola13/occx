@@ -1,0 +1,128 @@
+(* util/session.ts contextUsage + client solid/usage.ts
+   lastAssistantWithUsage, with the 2.6.4 cache fields the sidebar /
+   footer still render here:
+
+   - The usage source is the last assistant message carrying tokens
+     strictly after the last completed compaction and strictly before
+     the revert boundary message; a boundary id that is not in the
+     history yields no usage at all.
+   - tokens = input + output + reasoning + cache.read + cache.write;
+     tokens <= 0 hides the usage.
+   - hasCacheSupport: the last (or any) assistant message reports
+     cache read/write, OR the last assistant's model prices cache in
+     any cost tier ([cache_support] maps "provider/model" to that
+     tier check, built from the catalog).
+   - coldStart = support && promptTokens > 0 && cache.read <= 0,
+     where promptTokens = input + cache.read + cache.write (each
+     clamped at 0, as cacheHitPercent does). The cache percent is
+     shown only with support and not on a cold start. *)
+
+type t = {
+  tokens : int;
+  model : Message.model_ref;
+  cached_percent : string option;
+  cold_start : bool;
+  has_cache_support : bool;
+}
+
+let last_assistant_with_usage ?boundary messages =
+  let boundary_index =
+    match boundary with
+    | None -> None
+    | Some id ->
+        let rec go index = function
+          | [] -> None
+          | message :: rest ->
+              if Message.id message = id then Some index
+              else go (index + 1) rest
+        in
+        go 0 messages
+  in
+  match (boundary, boundary_index) with
+  | Some _, None -> None
+  | _ ->
+      let end_index =
+        match boundary_index with
+        | Some index -> index
+        | None -> List.length messages
+      in
+      let compaction_index =
+        List.fold_left
+          (fun acc (index, message) ->
+            match message with
+            | Message.Compaction
+                { status = Message.Compaction_completed _; _ }
+              when index < end_index ->
+                index
+            | _ -> acc)
+          (-1)
+          (List.mapi (fun index message -> (index, message)) messages)
+      in
+      List.fold_left
+        (fun acc (index, message) ->
+          match message with
+          | Message.Assistant { tokens = Some tokens; model; _ }
+            when index > compaction_index && index < end_index ->
+              Some (tokens, model)
+          | _ -> acc)
+        None
+        (List.mapi (fun index message -> (index, message)) messages)
+
+let model_key (model : Message.model_ref) = model.providerID ^ "/" ^ model.id
+
+(* Model cost-tier cache support: any tier prices cache read or
+   write. [costs] is Models_catalog.model_info.cost. *)
+let cost_tiers_price_cache (costs : Models_catalog.cost list) =
+  List.exists
+    (fun (cost : Models_catalog.cost) ->
+      cost.cache_read > 0. || cost.cache_write > 0.)
+    costs
+
+let of_messages ?boundary ?(cache_support = []) messages =
+  match last_assistant_with_usage ?boundary messages with
+  | None -> None
+  | Some (tokens, model) ->
+      let total =
+        int_of_float
+          (tokens.Message.input +. tokens.output +. tokens.reasoning
+         +. tokens.cache_read +. tokens.cache_write)
+      in
+      if total <= 0 then None
+      else
+        let any_cache =
+          List.exists
+            (function
+              | Message.Assistant { tokens = Some usage; _ } ->
+                  usage.cache_read > 0. || usage.cache_write > 0.
+              | _ -> false)
+            messages
+        in
+        let has_cache_support =
+          any_cache
+          || List.assoc_opt (model_key model) cache_support = Some true
+        in
+        let prompt_tokens =
+          max 0. tokens.Message.input +. max 0. tokens.cache_read
+          +. max 0. tokens.cache_write
+        in
+        let cold_start =
+          has_cache_support && prompt_tokens > 0. && tokens.cache_read <= 0.
+        in
+        (* sidebar renders the cold-start row off [cold_start] with
+           the percent present ("0"); the footer hides its cache
+           extra on cold start instead *)
+        let cached_percent =
+          if not has_cache_support then None
+          else
+            Tui_util.cache_hit_percent ~input:tokens.input
+              ~cache_read:tokens.cache_read
+              ~cache_write:tokens.cache_write
+        in
+        Some
+          {
+            tokens = total;
+            model;
+            cached_percent;
+            cold_start;
+            has_cache_support;
+          }

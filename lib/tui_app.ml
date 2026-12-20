@@ -2099,6 +2099,14 @@ let set_model_labels state ~provider ~model ~model_label ~provider_label
   { state with live = { state.live with app = { app with tui } } }
 let set_agents state agents = { state with agents }
 
+(* Catalog projections for contextUsage: per-model limit.context
+   and cost-tier cache support, synced on data refresh so the
+   footer/sidebar tier check lands with the catalog. *)
+let set_context_catalog state ~context_limits ~cache_support_models =
+  let app = state.live.app in
+  let tui = { app.tui with Tui.context_limits; cache_support_models } in
+  { state with live = { state.live with app = { app with tui } } }
+
 (* context/local.tsx agent color: override + visible index synced
    into the prompt state whenever the agent changes *)
 let sync_agent_color state =
