@@ -226,3 +226,42 @@ SessionNotFound mapping + generate.transcription (our plugin host
 is NDJSON executables, no promise surface), GUI plugin entrypoint
 psychoscript `plugin.toml`/`guiError` (desktop surface). Next:
 cli, then Web UI.
+
+## Batch 7 (par210): cli
+
+Scanned 2.5.1->2.6.6 cli (31 files; scripts/build/pack are
+release plumbing). Already present, locked by earlier tests:
+auth login OAuth `notice` line, stats empty `--project` treated
+as absent, plugin add previous-registry-spec replacement in
+place, web-ui ETag/no-cache/static-asset set + OPENCODE_WEB_DIR
+disk assets (Server9/http_server).
+
+Absorbed:
+
+- Port owner (services/port-owner.ts + server-process.ts): the
+  managed-service bind failure now names who holds the port
+  (`PID <pid> (<command>)`, lsof -Fpn + ps, command collapsed and
+  capped at 200 chars) instead of always "another process".
+  Windows netstat/tasklist parsing, netsh excluded-range lookup,
+  and the remedy wording (taskkill guidance for opencode/bun
+  holders, generic configure otherwise) are ported as pure
+  logic; this build is Unix, so describe runs lsof/ps.
+- Plugin add legacy GUI warning (handlers/plugin/add.ts): a
+  legacy CommonJS ./gui-experimental bundle (.js/.cjs, not a
+  plugin.toml manifest) warns on stderr before the config write.
+  The warning text existed but was never emitted.
+- Per-server TUI storage key (service-config.ts storageKey +
+  tui storage.tsx perServer): explicit --server connections get
+  tabs-<sha256(origin+path)>.json unless the address is the
+  registered service (which shares the managed layout);
+  OPENCODE_TUI_CHANNEL picks the registration file.
+
+Still open in cli: auth logout waitForPlugins in the global
+config location (remote revoke before removal; our remove
+already revokes via oauth_env, plugin sign-in methods in the
+global location unproven), run noninteractive persistent-shell
+quiet-cancel on exit + tracked-sessions-only wake (our run has
+no persistent job flag on the wire), cli config invalid-file
+last-good fallback (config.ts `last`), shutdown deadline
+constants sourced from client service, app-assets headless
+empty-archive API-only mode. Next: Web UI.

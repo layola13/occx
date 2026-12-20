@@ -685,10 +685,23 @@ let tab_title tab = Option.value tab.title ~default:"Untitled session"
 
 (* context/session-tabs.tsx storage: state/<channel>/tui/tabs.json
    {global:{tabs,unread}, cwd:{<directory>:{tabs,unread}}}; tabs
-   scope defaults to cwd. Draft tabs are never stored. *)
+   scope defaults to cwd. Draft tabs are never stored. Per-server
+   stores (2.6.6 storage.tsx perServer, tabs + terminals) suffix
+   the file with the explicit --server storage key, so server-owned
+   session IDs never mix across endpoints; the registered service
+   keeps the unsuffixed file. *)
+let server_storage_key : string option ref = ref None
+
+let set_server_storage_key key = server_storage_key := key
+
 let tabs_file_path () =
   let state = (Global_paths.of_env Sys.getenv_opt).Global_paths.state in
-  Filename.concat state "latest/tui/tabs.json"
+  let name =
+    match !server_storage_key with
+    | Some key -> "tabs-" ^ key ^ ".json"
+    | None -> "tabs.json"
+  in
+  Filename.concat state ("latest/tui/" ^ name)
 
 let read_tabs_file path =
   try

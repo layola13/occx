@@ -1024,6 +1024,18 @@ let legacy_gui_warning spec =
      plugin.toml manifest from ./gui-experimental instead."
     spec
 
+(* plugin/add.ts legacyGuiWarning: only a legacy-cjs gui
+   entrypoint (.js/.cjs bundle, not a plugin.toml manifest)
+   warns, on stderr, before the config write. *)
+let legacy_gui_warning_for spec (entrypoints : entrypoints) =
+  match entrypoints.gui with
+  | Some file
+    when Filename.basename file <> "plugin.toml"
+         && (String.ends_with ~suffix:".js" file
+             || String.ends_with ~suffix:".cjs" file) ->
+      Some (legacy_gui_warning spec)
+  | _ -> None
+
 let failed_state error = Failed { error; ref_ = None }
 
 (* --- list output (cli plugin list format) --- *)

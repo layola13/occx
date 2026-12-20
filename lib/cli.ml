@@ -22399,13 +22399,15 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
             match resolved.port with
             | Some port
               when resolved.Service.mode = Service.Service_mode ->
+                (* port-owner.ts describe: name who holds the port
+                   when lsof/ps can tell. *)
                 Error
-                  (Printf.sprintf
-                     "Managed service port %d on %s is already in use \
-                      by another process. Configure another port with \
-                      `opencode service set port <port>` and start the \
-                      service again."
-                     port resolved.hostname)
+                  (Port_owner.managed_message ~port
+                     ~hostname:resolved.hostname
+                     ?owner:
+                       (Port_owner.describe ~hostname:resolved.hostname
+                          port)
+                     ())
             | Some port ->
                 Error
                   (Printf.sprintf
@@ -25471,7 +25473,13 @@ let plugin_add_command args =
                     let entrypoints =
                       Plugin.resolve_entrypoints ?name directory
                     in
-                    match Plugin.configuration_target entrypoints with
+                    let target = Plugin.configuration_target entrypoints in
+                    (match target with
+                     | Some _ ->
+                         Option.iter prerr_endline
+                           (Plugin.legacy_gui_warning_for package entrypoints)
+                     | None -> ());
+                    match target with
                     | None ->
                         prerr_endline
                           (Printf.sprintf
@@ -28566,6 +28574,23 @@ let root_command args =
                           ~resolve_at:"3:6726" ~definition_at:"2:471"
                           message))
           in
+          (* default.ts storageKey: explicit --server TUI storage
+             (tabs/terminals) is per-server unless it names the
+             registered service. Channel follows
+             OPENCODE_TUI_CHANNEL. *)
+          (match value_of parsed "--server" with
+           | None -> ()
+           | Some url ->
+               let channel =
+                 Option.value (Sys.getenv_opt "OPENCODE_TUI_CHANNEL")
+                   ~default:app_channel
+               in
+               Tui_sidebar.set_server_storage_key
+                 (Service.storage_key (Global_paths.current ()) ~channel
+                    ~server:
+                      (match Service.infer_server_url url with
+                       | Ok inferred -> inferred
+                       | Error _ -> url)));
           match session_error with
           | Some message ->
               prerr_endline message;

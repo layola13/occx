@@ -270,6 +270,115 @@ let registration_file paths ?channel () =
 let config_file paths ?channel () =
   Global_paths.join paths.Global_paths.config (filename ?channel ())
 
+(* ServiceConfig.storageKey (2.6.6): explicit connections to the
+   registered service share the managed TUI's existing layout
+   (no key); any other explicit --server gets a per-server
+   storage key, sha256 of origin + pathname with trailing
+   slashes stripped. URL origin normalization lowercases scheme
+   and host and drops the default port, as new URL does. *)
+let server_address server =
+  let strip_trailing_slashes text =
+    let rec go n =
+      if n > 0 && text.[n - 1] = '/' then go (n - 1) else n
+    in
+    String.sub text 0 (go (String.length text))
+  in
+  match String.index_opt server ':' with
+  | None -> strip_trailing_slashes server
+  | Some colon ->
+      let scheme =
+        String.lowercase_ascii (String.sub server 0 colon)
+      in
+      let rest =
+        String.sub server (colon + 1) (String.length server - colon - 1)
+      in
+      if not (starts_with "//" rest) then strip_trailing_slashes server
+      else
+        let authority_and_path =
+          String.sub rest 2 (String.length rest - 2)
+        in
+        let authority, path =
+          match String.index_opt authority_and_path '/' with
+          | Some i ->
+              ( String.sub authority_and_path 0 i,
+                String.sub authority_and_path i
+                  (String.length authority_and_path - i) )
+          | None -> (authority_and_path, "")
+        in
+        let authority =
+          (* drop userinfo; origin never carries it *)
+          match String.rindex_opt authority '@' with
+          | Some i ->
+              String.sub authority (i + 1)
+                (String.length authority - i - 1)
+          | None -> authority
+        in
+        let host, port =
+          if starts_with "[" authority then
+            match String.index_opt authority ']' with
+            | Some close ->
+                let host = String.sub authority 0 (close + 1) in
+                let tail =
+                  String.sub authority (close + 1)
+                    (String.length authority - close - 1)
+                in
+                if starts_with ":" tail then
+                  ( host,
+                    Some
+                      (String.sub tail 1 (String.length tail - 1)) )
+                else (host, None)
+            | None -> (authority, None)
+          else
+            match String.rindex_opt authority ':' with
+            | Some i ->
+                ( String.sub authority 0 i,
+                  Some
+                    (String.sub authority (i + 1)
+                       (String.length authority - i - 1)) )
+            | None -> (authority, None)
+        in
+        let default_port =
+          match scheme with "http" | "ws" -> Some "80" | "https" | "wss" -> Some "443" | _ -> None
+        in
+        let authority =
+          String.lowercase_ascii host
+          ^
+          match port with
+          | Some port when Some port <> default_port -> ":" ^ port
+          | _ -> ""
+        in
+        scheme ^ "://" ^ authority ^ strip_trailing_slashes path
+
+let storage_key paths ~channel ~server =
+  let address = server_address server in
+  let registered_url =
+    let file = registration_file paths ~channel () in
+    match (try Some (open_in_bin file) with _ -> None) with
+    | None -> None
+    | Some channel_in ->
+        let text =
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel_in)
+            (fun () ->
+              really_input_string channel_in (in_channel_length channel_in))
+        in
+        match Json.parse text with
+        | Ok json -> (
+            match Json.find "url" json with
+            | Some (Json.String url) -> Some url
+            | _ -> None)
+        | Error _ -> None
+  in
+  match registered_url with
+  | Some url
+    when (let rec strip n =
+            if n > 0 && url.[n - 1] = '/' then strip (n - 1) else n
+          in
+          String.sub url 0 (strip (String.length url)))
+         = address ->
+      None
+  | _ -> Some (Provider_bedrock.sha256_hex address)
+
 (* --- service configuration (ServiceConfig.Info) --- *)
 
 type config = {
