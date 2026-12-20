@@ -1,0 +1,585 @@
+(* Video background-job recovery layer (core job.ts durable
+   background rows + tool/plugin/video-generate.ts track +
+   session/execution/restart.ts recoverVideoJob).
+
+   A background video job is durable from before its run forks:
+   the [job] row (notification_id PK) carries the recovery record
+   until the completion notice is admitted, then the row is
+   deleted. A restarted server sweeps pending rows: terminal rows
+   re-deliver their synthetic notice, running rows re-track the
+   same video (the video service keeps polling it), and running
+   rows that cannot be recovered degrade to a cancelled notice.
+
+   Difference from the original: there is no Environment.Place
+   here, so [target.base]/[target.cwd] persist only the directory
+   (encoded in the original Place shape {absolute, environment:
+   {id:"local"}} so rows stay readable both ways; decoding also
+   accepts a bare string). messageID/callID are carried but the
+   media tool handler has no tool-call context to fill them, so
+   they persist as empty strings. *)
+
+type target = {
+  base_directory : string;
+  cwd : string option;
+  agent : string option;
+  message_id : string;
+  call_id : string;
+  authorized_external : string list;
+}
+
+type recovery = {
+  session_id : string;
+  path : string;
+  video_id : string;
+  target : target option;
+}
+
+type status = Running | Completed | Error_status | Cancelled
+
+let status_to_string = function
+  | Running -> "running"
+  | Completed -> "completed"
+  | Error_status -> "error"
+  | Cancelled -> "cancelled"
+
+let status_of_string = function
+  | "running" -> Some Running
+  | "completed" -> Some Completed
+  | "error" -> Some Error_status
+  | "cancelled" -> Some Cancelled
+  | _ -> None
+
+type record = {
+  notification_id : string;
+  id : string; (* the video job id, = recovery.video_id *)
+  session_id : string;
+  title : string option;
+  status : status;
+  output : string option;
+  error : string option;
+  recovery : recovery;
+  time_created : int64;
+  time_updated : int64;
+}
+
+let make_record ~notification_id ~recovery ?title () =
+  let now = Message.now_ms () in
+  {
+    notification_id;
+    id = recovery.video_id;
+    session_id = recovery.session_id;
+    title = (match title with Some _ as t -> t | None -> Some recovery.path);
+    status = Running;
+    output = None;
+    error = None;
+    recovery;
+    time_created = now;
+    time_updated = now;
+  }
+
+(* ---------- recovery JSON codec ---------- *)
+
+let place_json directory =
+  Json.Object
+    [
+      ("absolute", Json.String directory);
+      ("environment", Json.Object [ ("id", Json.String "local") ]);
+    ]
+
+let target_to_json (target : target) =
+  Json.Object
+    ([
+       ("base", place_json target.base_directory);
+     ]
+    @ (match target.cwd with
+       | Some cwd -> [ ("cwd", place_json cwd) ]
+       | None -> [])
+    @ (match target.agent with
+       | Some agent -> [ ("agent", Json.String agent) ]
+       | None -> [])
+    @ [
+        ("messageID", Json.String target.message_id);
+        ("callID", Json.String target.call_id);
+        ( "authorizedExternal",
+          Json.Array
+            (List.map (fun value -> Json.String value)
+               target.authorized_external) );
+      ])
+
+let recovery_to_json (recovery : recovery) =
+  Json.Object
+    ([
+       ("kind", Json.String "video");
+       ("sessionID", Json.String recovery.session_id);
+       ("path", Json.String recovery.path);
+       ("videoID", Json.String recovery.video_id);
+     ]
+    @
+    match recovery.target with
+    | Some target -> [ ("target", target_to_json target) ]
+    | None -> [])
+
+let string_field json name =
+  Option.bind (Json.find name json) Json.as_string
+
+let place_of_json = function
+  | Json.String directory -> Some directory
+  | Json.Object _ as json -> string_field json "absolute"
+  | _ -> None
+
+let target_of_json json =
+  match Option.bind (Json.find "base" json) place_of_json with
+  | None -> None
+  | Some base_directory ->
+      let authorized_external =
+        match Json.find "authorizedExternal" json with
+        | Some (Json.Array items) -> List.filter_map Json.as_string items
+        | _ -> []
+      in
+      Some
+        {
+          base_directory;
+          cwd = Option.bind (Json.find "cwd" json) place_of_json;
+          agent = string_field json "agent";
+          message_id = Option.value (string_field json "messageID") ~default:"";
+          call_id = Option.value (string_field json "callID") ~default:"";
+          authorized_external;
+        }
+
+(* Decode failure drops the row from pendingBackground (the row
+   itself is left in place, as in the original). *)
+let recovery_of_json json =
+  match
+    ( string_field json "kind",
+      string_field json "sessionID",
+      string_field json "path",
+      string_field json "videoID" )
+  with
+  | Some "video", Some session_id, Some path, Some video_id ->
+      let target =
+        match Json.find "target" json with
+        | Some target_json -> target_of_json target_json
+        | None -> None
+      in
+      Some { session_id; path; video_id; target }
+  | _ -> None
+
+let recovery_of_string raw =
+  match Json.parse raw with
+  | Ok json -> recovery_of_json json
+  | Error _ -> None
+
+(* ---------- wording (video-generate.ts / restart.ts) ---------- *)
+
+let finished_output files =
+  match files with
+  | [ file ] -> "Video request finished. Saved video: " ^ file ^ "."
+  | _ ->
+      Printf.sprintf "Video request finished. Saved %d videos: %s."
+        (List.length files) (String.concat ", " files)
+
+let failed_output ~path message =
+  Printf.sprintf "Video request failed for %s: %s" path message
+
+let cancelled_output ~path =
+  Printf.sprintf "Video request for %s was cancelled." path
+
+type failure = Session_gone | Project_gone | Unexpected
+
+let failure_text = function
+  | Session_gone -> "its session no longer exists"
+  | Project_gone -> "its project folder no longer exists"
+  | Unexpected -> "an unexpected recovery error"
+
+let unrecoverable_output ~path failure =
+  Printf.sprintf
+    "Video request for %s couldn't be saved after the server restarted: %s."
+    path (failure_text failure)
+
+(* restartMessage video body: a still-running row that cannot be
+   recovered reports cancelled with the failure wording; terminal
+   rows replay their stored output/error with the defaults. *)
+let body_of_record ?failure (record : record) =
+  let path = record.recovery.path in
+  match record.status with
+  | Running ->
+      unrecoverable_output ~path
+        (Option.value failure ~default:Project_gone)
+  | Completed ->
+      Option.value record.output
+        ~default:("Video request finished. Saved video: " ^ path ^ ".")
+  | Error_status ->
+      Option.value record.error
+        ~default:("Video request failed for " ^ path ^ ".")
+  | Cancelled -> cancelled_output ~path
+
+let state_of_record (record : record) =
+  match record.status with
+  | Running -> "cancelled"
+  | status -> status_to_string status
+
+let notice_text ~id ~state body =
+  Printf.sprintf
+    "<background-result kind=\"video\" id=\"%s\" state=\"%s\">\n%s\n</background-result>"
+    id state body
+
+(* The synthetic payload: description "Video generation", metadata
+   {source:"generate_video", jobID, state, path}. *)
+let synthetic_payload ~id ~state ~path body =
+  Json.Object
+    [
+      ("text", Json.String (notice_text ~id ~state body));
+      ("description", Json.String "Video generation");
+      ( "metadata",
+        Json.Object
+          [
+            ("source", Json.String "generate_video");
+            ("jobID", Json.String id);
+            ("state", Json.String state);
+            ("path", Json.String path);
+          ] );
+    ]
+
+(* ---------- persistence (job table, memory fallback) ---------- *)
+
+(* No database attached: rows live in this process-global table so
+   track/settle/delete/pending still behave within the process
+   (they just do not survive a restart). *)
+let memory : (string, record) Hashtbl.t = Hashtbl.create 16
+let memory_mutex = Mutex.create ()
+
+let with_memory f =
+  Mutex.lock memory_mutex;
+  Fun.protect ~finally:(fun () -> Mutex.unlock memory_mutex) f
+
+let upsert_sql (record : record) =
+  let recovery = Json.to_string (recovery_to_json record.recovery) in
+  "INSERT INTO job (notification_id, id, session_id, child_session_id, \
+   kind, title, status, output, error, recovery, time_created, \
+   time_updated) VALUES ("
+  ^ String.concat ", "
+      [
+        Sqlite_store.sql_text record.notification_id;
+        Sqlite_store.sql_text record.id;
+        Sqlite_store.sql_text record.session_id;
+        "NULL";
+        Sqlite_store.sql_text "video";
+        Sqlite_store.sql_text_opt record.title;
+        Sqlite_store.sql_text (status_to_string record.status);
+        Sqlite_store.sql_text_opt record.output;
+        Sqlite_store.sql_text_opt record.error;
+        Sqlite_store.sql_text recovery;
+        Sqlite_store.sql_int64 record.time_created;
+        Sqlite_store.sql_int64 record.time_updated;
+      ]
+  ^ ") ON CONFLICT(notification_id) DO UPDATE SET status = \
+     excluded.status, output = excluded.output, error = excluded.error, \
+     recovery = excluded.recovery, time_updated = excluded.time_updated;"
+
+let persist db (record : record) =
+  match db with
+  | None ->
+      with_memory (fun () ->
+          Hashtbl.replace memory record.notification_id record);
+      true
+  | Some db -> (
+      match Sqlite_store.exec db (upsert_sql record) with
+      | Ok _ -> true
+      | Error _ -> false)
+
+(* Background start: the running row is durable before the run
+   forks. *)
+let persist_running db (record : record) =
+  persist db
+    { record with status = Running; output = None; error = None }
+
+(* Settle upserts the terminal row (completed/error only: a
+   cancelled settle never persists here — caller-cancel persists
+   its cancelled row through [persist_cancelled], quiet-cancel
+   deletes the row, and a consumed/claimed job's row is deleted
+   instead of resurrected). *)
+let persist_settled db (record : record) ~status ~output ~error =
+  match status with
+  | Completed | Error_status ->
+      persist db
+        {
+          record with
+          status;
+          output;
+          error;
+          time_updated = Message.now_ms ();
+        }
+  | Running | Cancelled -> false
+
+let persist_cancelled db (record : record) =
+  persist db
+    {
+      record with
+      status = Cancelled;
+      output = None;
+      error = None;
+      time_updated = Message.now_ms ();
+    }
+
+let delete db notification_id =
+  match db with
+  | None ->
+      with_memory (fun () -> Hashtbl.remove memory notification_id);
+      true
+  | Some db -> (
+      match
+        Sqlite_store.exec db
+          ("DELETE FROM job WHERE notification_id = "
+          ^ Sqlite_store.sql_text notification_id ^ ";")
+      with
+      | Ok _ -> true
+      | Error _ -> false)
+
+let record_of_row row =
+  match row with
+  | [
+      Some notification_id;
+      Some id;
+      Some session_id;
+      _child_session_id;
+      Some kind;
+      title;
+      Some status;
+      output;
+      error;
+      Some recovery_raw;
+      Some time_created;
+      Some time_updated;
+    ] ->
+      if kind <> "video" then None
+      else (
+        match
+          ( status_of_string status,
+            recovery_of_string recovery_raw,
+            Int64.of_string_opt time_created,
+            Int64.of_string_opt time_updated )
+        with
+        | Some status, Some recovery, Some time_created, Some time_updated ->
+            Some
+              {
+                notification_id;
+                id;
+                session_id;
+                title;
+                status;
+                output;
+                error;
+                recovery;
+                time_created;
+                time_updated;
+              }
+        | _ -> None)
+  | _ -> None
+
+(* pendingBackground: every row, oldest first
+   (time_created, notification_id); rows that do not decode as a
+   video recovery are dropped from the result, not deleted. *)
+let pending db =
+  match db with
+  | None ->
+      with_memory (fun () ->
+          Hashtbl.fold (fun _ record acc -> record :: acc) memory [])
+      |> List.sort (fun a b ->
+             match Int64.compare a.time_created b.time_created with
+             | 0 -> String.compare a.notification_id b.notification_id
+             | order -> order)
+  | Some db -> (
+      match
+        Sqlite_store.query db
+          [
+            "notification_id";
+            "id";
+            "session_id";
+            "child_session_id";
+            "kind";
+            "title";
+            "status";
+            "output";
+            "error";
+            "recovery";
+            "time_created";
+            "time_updated";
+          ]
+          "FROM job ORDER BY time_created ASC, notification_id ASC"
+      with
+      | Ok rows -> List.filter_map record_of_row rows
+      | Error _ -> [])
+
+(* ---------- track (video-generate.ts track) ---------- *)
+
+type delivery = [ `Delivered | `Session_gone | `Conflict | `Failed ]
+
+type track_ops = {
+  (* videos.wait: blob refs in save order, or the failure message
+     (unwrapped; track adds the "Video request failed for" text). *)
+  wait : unit -> (string list, string) result;
+  (* Per-file authorization re-walk (external_directory/edit) when
+     the recovery carries a target; [Ok ()] without one. *)
+  authorize : index:int -> target:string -> (unit, string) result;
+  (* Copy one blob to its saved path. *)
+  copy_blob : index:int -> target:string -> blob:string -> (unit, string) result;
+  cancel : unit -> unit;
+  (* Admit the synthetic notice under the notification id.
+     [resume:false] must not wake an idle owner. *)
+  deliver :
+    record -> state:string -> body:string -> resume:bool -> delivery;
+}
+
+(* The single registration entry for a background video job,
+   shared by the normal tool path and restart recovery: persist
+   the running row, register the in-memory job, then fork the
+   wait/copy/notice run. *)
+let track ~db ~record ~model ~resume ops =
+  ignore (persist_running db record);
+  let recovery = record.recovery in
+  let job =
+    Background_jobs.register ~session_id:recovery.session_id
+      ~kind:Background_jobs.Video ~id:recovery.video_id
+      ~path:recovery.path ?model
+      ~notification_id:record.notification_id ~cancel:ops.cancel ()
+  in
+  let finish_cancelled () =
+    if job.Background_jobs.quiet_cancelled then
+      (* Quiet cancel leaves no row and no notice. *)
+      ignore (delete db record.notification_id)
+    else if job.Background_jobs.claimed then
+      (* Wait already returned the result inline. *)
+      ignore (delete db record.notification_id)
+    else begin
+      ignore (persist_cancelled db record);
+      let body = cancelled_output ~path:recovery.path in
+      match ops.deliver record ~state:"cancelled" ~body ~resume with
+      | `Delivered | `Session_gone -> ignore (delete db record.notification_id)
+      | `Conflict | `Failed -> ()
+    end
+  in
+  let finish status body =
+    if job.Background_jobs.status = Background_jobs.Cancelled then
+      finish_cancelled ()
+    else begin
+      Background_jobs.settle job
+        (match status with
+         | Completed -> Background_jobs.Completed
+         | _ -> Background_jobs.Error_status)
+        body;
+      if job.Background_jobs.claimed || job.Background_jobs.quiet_cancelled
+      then
+        (* Consumed inline by wait: skip the notice, drop the row
+           rather than persisting a terminal row for it. *)
+        ignore (delete db record.notification_id)
+      else begin
+        ignore
+          (persist_settled db record ~status
+             ~output:(if status = Completed then Some body else None)
+             ~error:(if status = Error_status then Some body else None));
+        match
+          ops.deliver record ~state:(status_to_string status) ~body ~resume
+        with
+        | `Delivered | `Session_gone ->
+            ignore (delete db record.notification_id)
+        | `Conflict | `Failed ->
+            (* The terminal row stays for the next restart sweep. *)
+            ()
+      end
+    end
+  in
+  let run () =
+    match ops.wait () with
+    | Error message ->
+        finish Error_status (failed_output ~path:recovery.path message)
+    | Ok blobs -> (
+        let saved = ref [] in
+        let failure = ref None in
+        List.iteri
+          (fun index blob ->
+            if !failure = None then
+              let target = Video_generation.video_path recovery.path index in
+              match ops.authorize ~index ~target with
+              | Error message -> failure := Some message
+              | Ok () -> (
+                  match ops.copy_blob ~index ~target ~blob with
+                  | Ok () -> saved := !saved @ [ target ]
+                  | Error message -> failure := Some message))
+          blobs;
+        match (!saved, !failure) with
+        | [], Some message ->
+            finish Error_status (failed_output ~path:recovery.path message)
+        | [], None ->
+            finish Error_status
+              (failed_output ~path:recovery.path "returned no video.")
+        | files, _ -> finish Completed (finished_output files))
+  in
+  ignore
+    (Thread.create
+       (fun () ->
+         try run ()
+         with exn ->
+           finish Error_status
+             (failed_output ~path:recovery.path (Printexc.to_string exn)))
+       ());
+  job
+
+(* ---------- restart sweep (restart.ts recoverVideoJob) ---------- *)
+
+type sweep_ops = {
+  (* Session lookup: [Some (agent, directory)] when the session
+     still exists, [None] when it was deleted. *)
+  session : string -> (string option * string) option;
+  directory_exists : string -> bool;
+  (* Re-track a running record under the same notification id;
+     [agent] is target.agent ?? session.agent ?? default. May
+     raise on an unexpected recovery error. *)
+  track : record -> agent:string -> unit;
+  deliver :
+    record -> state:string -> body:string -> resume:bool -> delivery;
+}
+
+let default_agent = "build"
+
+let sweep ~db ops =
+  let deliver_and_ack record ~state ~body =
+    match ops.deliver record ~state ~body ~resume:false with
+    | `Delivered | `Session_gone -> ignore (delete db record.notification_id)
+    | `Conflict | `Failed ->
+        (* Retain the row; the next sweep retries. *)
+        ()
+  in
+  List.iter
+    (fun record ->
+      match record.status with
+      | Completed | Error_status | Cancelled ->
+          deliver_and_ack record ~state:(state_of_record record)
+            ~body:(body_of_record record)
+      | Running -> (
+          match
+            (try `Session (ops.session record.recovery.session_id)
+             with _ -> `Unexpected)
+          with
+          | `Session None ->
+              (* The owner is gone; the notice is owed to nobody. *)
+              ignore (delete db record.notification_id)
+          | `Session (Some (session_agent, directory)) ->
+              if not (ops.directory_exists directory) then
+                deliver_and_ack record ~state:"cancelled"
+                  ~body:
+                    (body_of_record ~failure:Project_gone record)
+              else
+                let agent =
+                  match record.recovery.target with
+                  | Some { agent = Some agent; _ } -> agent
+                  | _ ->
+                      Option.value session_agent ~default:default_agent
+                in
+                (try ops.track record ~agent
+                 with _ ->
+                   deliver_and_ack record ~state:"cancelled"
+                     ~body:(body_of_record ~failure:Unexpected record))
+          | `Unexpected ->
+              deliver_and_ack record ~state:"cancelled"
+                ~body:(body_of_record ~failure:Unexpected record)))
+    (pending db)

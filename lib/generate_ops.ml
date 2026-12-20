@@ -3898,7 +3898,9 @@ let video_create env payload =
                           });
                      video_start_polling env
                  | None -> ());
-                register_media_job payload Background_jobs.Video id;
+                (* No register here: the generate_video tool's
+                   track_video is the single registration entry
+                   (it persists the recovery row first). *)
                 Ok
                   (Json.Object
                      [

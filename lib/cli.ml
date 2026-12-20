@@ -8490,40 +8490,311 @@ let media_strip_extension path =
   | _ -> path
 
 (* background-result notice into the session inbox (synthetic,
-   steer), unless wait already claimed the job inline. *)
-let deliver_media_notice ctx ~session_id ~kind ~id ~state body =
+   steer), unless wait already claimed the job inline. With a
+   [notification_id] the synthetic is admitted under that id
+   (the durable job row key); an id already owned by another
+   session is a conflict and returns [false] so the caller keeps
+   the recovery row for the next sweep, while an id already
+   admitted/promoted for this session counts as delivered.
+   [resume:false] admits without waking an idle owner (restart
+   recovery notices). *)
+let deliver_media_notice ctx ~session_id ~kind ~id ~state ?notification_id
+    ?(resume = true) ?path body =
   match Background_jobs.find session_id id with
-  | Some job when job.claimed || job.quiet_cancelled -> ()
-  | _ ->
-      let text =
-        Tool_media.background_notice ~kind ~id ~state body
+  | Some job when job.claimed || job.quiet_cancelled -> true
+  | _ -> (
+      let notice_id =
+        match notification_id with
+        | Some notification_id -> notification_id
+        | None -> "msg_" ^ Message.Identifier.ascending ()
       in
-      ignore
-        (Session_deep.admit ctx.deep ~session_id
-           ~id:("msg_" ^ Message.Identifier.ascending ())
-           ~kind:"synthetic"
-           ~payload:
-             (Json.Object
-                [
-                  ("text", Json.String text);
-                  ( "description",
-                    Json.String
-                      (if kind = "video" then "Video generation"
-                       else "Image generation") );
-                  ( "metadata",
-                    Json.Object
+      match Session_deep.find_inbox ctx.deep notice_id with
+      | Some item when item.Session_deep.session_id <> session_id -> false
+      | Some _ -> true
+      | None ->
+          let already_promoted =
+            notification_id <> None
+            &&
+            match Session_store.get ctx.store session_id with
+            | Some session ->
+                Session.history session
+                |> List.exists (fun message -> Message.id message = notice_id)
+            | None -> false
+          in
+          if already_promoted then true
+          else begin
+            let text = Tool_media.background_notice ~kind ~id ~state body in
+            ignore
+              (Session_deep.admit ctx.deep ~session_id ~id:notice_id
+                 ~kind:"synthetic"
+                 ~payload:
+                   (Json.Object
                       [
-                        ("source", Json.String kind);
-                        ("jobID", Json.String id);
-                        ("state", Json.String state);
-                      ] );
-                ])
-           ~delivery:"steer" ~admitted_after:0);
-      wake_for_notice ctx session_id
+                        ("text", Json.String text);
+                        ( "description",
+                          Json.String
+                            (if kind = "video" then "Video generation"
+                             else "Image generation") );
+                        ( "metadata",
+                          Json.Object
+                            ([
+                               ( "source",
+                                 Json.String
+                                   (match kind with
+                                    | "video" -> "generate_video"
+                                    | "image" -> "generate_image"
+                                    | other -> other) );
+                               ("jobID", Json.String id);
+                               ("state", Json.String state);
+                             ]
+                            @
+                            match path with
+                            | Some path -> [ ("path", Json.String path) ]
+                            | None -> []) );
+                      ])
+                 ~delivery:"steer" ~admitted_after:0);
+            if resume then wake_for_notice ctx session_id;
+            true
+          end)
 
-let media_handler_of ctx ~session ~agent =
+(* VideoGenerateTool.track: wait for the video, copy each blob to
+   videoPath(path, index), admit the notice under the notification
+   id. The single registration entry shared by the generate_video
+   tool and restart recovery (Job_recovery.track persists the
+   running row before forking). *)
+let track_video ctx ~session_id ~notification_id ~video_id ~path ~model
+    ~target ~resume =
+  let env = media_env ctx in
+  let db = Option.map Store_wiring.db ctx.wired in
+  let recovery =
+    { Job_recovery.session_id; path; video_id; target }
+  in
+  let record = Job_recovery.make_record ~notification_id ~recovery () in
+  (* videos.wait over the KV polling layer: poll video_get until
+     the job settles, keeping each result video for copy_blob. *)
+  let videos_by_index = Hashtbl.create 4 in
+  let wait () =
+    let deadline = Unix.gettimeofday () +. 7200. in
+    let rec poll () =
+      match Background_jobs.find session_id video_id with
+      | Some job when job.Background_jobs.status = Background_jobs.Cancelled
+        ->
+          Error "cancelled"
+      | _ -> (
+          match Generate_ops.video_get env video_id with
+          | Error error -> Error (media_gen_error_message error)
+          | Ok result -> (
+              let status =
+                Option.bind (Json.find "status" result) Json.as_string
+              in
+              match status with
+              | Some "completed" ->
+                  let videos =
+                    match Json.find "videos" result with
+                    | Some (Json.Array items) -> items
+                    | _ -> (
+                        match Json.find "blobs" result with
+                        | Some (Json.Array items) ->
+                            List.map
+                              (fun blob ->
+                                Json.Object
+                                  [
+                                    ( "data",
+                                      Json.String
+                                        (match
+                                           Option.bind
+                                             (Json.find "id" blob)
+                                             Json.as_string
+                                         with
+                                         | Some blob_id -> (
+                                             match
+                                               Generate_ops.video_blob_bytes
+                                                 env blob_id
+                                             with
+                                             | Some bytes ->
+                                                 Generate_ops.base64_encode
+                                                   bytes
+                                             | None -> "")
+                                         | None -> "") );
+                                  ])
+                              items
+                        | _ -> [])
+                  in
+                  if videos = [] then
+                    Error
+                      (match model with
+                       | Some model -> model ^ " returned no video."
+                       | None -> "The video model returned no video.")
+                  else begin
+                    List.iteri
+                      (fun index video ->
+                        Hashtbl.replace videos_by_index index video)
+                      videos;
+                    Ok
+                      (List.mapi
+                         (fun index _ -> string_of_int index)
+                         videos)
+                  end
+              | Some "error" ->
+                  Error
+                    (Option.value
+                       (Option.bind (Json.find "error" result) Json.as_string)
+                       ~default:"generation failed")
+              | _ ->
+                  if Unix.gettimeofday () >= deadline then
+                    Error "Video generation timed out after 30 minutes."
+                  else begin
+                    Thread.delay 5.;
+                    poll ()
+                  end))
+    in
+    poll ()
+  in
+  let copy_blob ~index ~target ~blob:_ =
+    match Hashtbl.find_opt videos_by_index index with
+    | None -> Error "no video data"
+    | Some video -> (
+        let url = Option.bind (Json.find "url" video) Json.as_string in
+        let data = Option.bind (Json.find "data" video) Json.as_string in
+        let write bytes =
+          try
+            media_write_file target bytes;
+            Ok ()
+          with error -> Error (Printexc.to_string error)
+        in
+        match (data, url) with
+        | Some data, _ -> write (Provider_media.base64_decode data)
+        | None, Some url
+          when String.length url >= 5 && String.sub url 0 5 = "data:" -> (
+            match String.index_opt url ',' with
+            | Some comma ->
+                write
+                  (Provider_media.base64_decode
+                     (String.sub url (comma + 1)
+                        (String.length url - comma - 1)))
+            | None -> Error "no video data")
+        | None, Some url -> (
+            (* Provider-origin URLs download with the API key;
+               cross-origin hops strip it (media-io.ts). *)
+            match Generate_ops.video_download_url env video_id url with
+            | Ok (_info, bytes) -> write bytes
+            | Error error -> Error (media_gen_error_message error))
+        | None, None -> Error "no video data")
+  in
+  (* Per-file authorization re-walk when the recovery carries a
+     target. An already-authorized external resource skips the
+     external_directory assert (the original assertNotDenied has
+     no equivalent here: the leaf authorizer cannot distinguish a
+     deny rule from an ask), the edit assert always runs. *)
+  let authorize ~index:_ ~target:file =
+    match target with
+    | None -> Ok ()
+    | Some target ->
+        let resource =
+          if Tool_read.contains ~root:target.Job_recovery.base_directory file
+          then
+            if file = target.Job_recovery.base_directory then "."
+            else
+              String.sub file
+                (String.length target.Job_recovery.base_directory + 1)
+                (String.length file
+                - String.length target.Job_recovery.base_directory - 1)
+          else file
+        in
+        let external_resource = Filename.dirname file ^ "/*" in
+        let external_check =
+          if
+            Tool_read.contains ~root:target.Job_recovery.base_directory file
+            || List.mem external_resource
+                 target.Job_recovery.authorized_external
+          then Ok ()
+          else
+            Permission.assert_leaf
+              {
+                Permission.action = "external_directory";
+                resources = [ external_resource ];
+                save = Some [ "*" ];
+                metadata = [];
+              }
+        in
+        Result.bind external_check (fun () ->
+            Permission.assert_leaf
+              {
+                Permission.action = "edit";
+                resources = [ resource ];
+                save = Some [ "*" ];
+                metadata = [];
+              })
+  in
+  let deliver (record : Job_recovery.record) ~state ~body ~resume =
+    if
+      deliver_media_notice ctx ~session_id ~kind:"video" ~id:video_id ~state
+        ~notification_id:record.Job_recovery.notification_id ~resume ~path
+        body
+    then `Delivered
+    else `Conflict
+  in
+  Job_recovery.track ~db ~record ~model ~resume
+    {
+      Job_recovery.wait;
+      authorize;
+      copy_blob;
+      cancel =
+        (fun () -> ignore (Generate_ops.video_cancel env video_id));
+      deliver;
+    }
+
+(* Restart sweep (restart.ts recoverVideoJob): run after the
+   video polling layer starts. Terminal rows re-deliver their
+   notice without waking the owner, running rows re-track under
+   the same notification id, unrecoverable running rows degrade
+   to a cancelled notice. *)
+let sweep_video_recovery ctx =
+  let db = Option.map Store_wiring.db ctx.wired in
+  Job_recovery.sweep ~db
+    {
+      Job_recovery.session =
+        (fun session_id ->
+          Option.map
+            (fun session ->
+              (session.Session.agent, session.Session.location.directory))
+            (Session_store.get ctx.store session_id));
+      directory_exists =
+        (fun directory ->
+          directory <> ""
+          && (try Sys.is_directory directory with _ -> false));
+      track =
+        (fun record ~agent:_ ->
+          (* The recovered agent (target.agent ?? session.agent ??
+             default) has no permission-assert context to feed
+             here; the leaf authorizer carries no agent. *)
+          ignore
+            (track_video ctx
+               ~session_id:record.Job_recovery.recovery.session_id
+               ~notification_id:record.Job_recovery.notification_id
+               ~video_id:record.Job_recovery.recovery.video_id
+               ~path:record.Job_recovery.recovery.path ~model:None
+               ~target:record.Job_recovery.recovery.target ~resume:false));
+      deliver =
+        (fun record ~state ~body ~resume ->
+          match
+            Session_store.get ctx.store
+              record.Job_recovery.recovery.session_id
+          with
+          | None -> `Session_gone
+          | Some _ ->
+              if
+                deliver_media_notice ctx
+                  ~session_id:record.Job_recovery.recovery.session_id
+                  ~kind:"video" ~id:record.Job_recovery.id ~state
+                  ~notification_id:record.Job_recovery.notification_id
+                  ~resume ~path:record.Job_recovery.recovery.path body
+              then `Delivered
+              else `Conflict);
+    }
+
+let media_handler_of ctx ~session ~(agent : Agent.info) =
   let cwd = session_directory session in
-  ignore agent;
   let wait =
     flag_of ctx "full_codemode" && flag_of ctx "codemode_wait"
     && not (flag_of ctx "subagent_join")
@@ -8796,9 +9067,11 @@ let media_handler_of ctx ~session ~agent =
                                         Background_jobs.Error_status
                                       else Background_jobs.Completed)
                                      body;
-                                   deliver_media_notice ctx
-                                     ~session_id:session.Session.id
-                                     ~kind:"image" ~id ~state body
+                                   ignore
+                                     (deliver_media_notice ctx
+                                        ~session_id:session.Session.id
+                                        ~kind:"image" ~id ~state ~path:stem
+                                        body)
                                  in
                                  match
                                    Generate_ops.generate_image env payload
@@ -9156,289 +9429,34 @@ let media_handler_of ctx ~session ~agent =
                                (* One id贯穿 server/tool/job
                                   (VideoID video_<descending>). *)
                                let id = provider_id in
-                               let job =
-                                 Background_jobs.register
-                                   ~session_id:session.Session.id
-                                   ~kind:Background_jobs.Video ~id ~path:file
-                                   ~model:model_ref
-                                   ~cancel:(fun () ->
-                                     ignore
-                                       (Generate_ops.video_cancel env id))
-                                   ()
+                               let target =
+                                 {
+                                   Job_recovery.base_directory = cwd;
+                                   cwd =
+                                     Some (session_cwd_directory session);
+                                   agent = Some agent.Agent.id;
+                                   (* The media handler has no tool-call
+                                      context; messageID/callID persist
+                                      empty (see job_recovery). *)
+                                   message_id = "";
+                                   call_id = "";
+                                   authorized_external =
+                                     (if
+                                        Tool_read.contains ~root:cwd file
+                                      then []
+                                      else
+                                        [ Filename.dirname file ^ "/*" ]);
+                                 }
                                in
                                ignore
-                                 (Thread.create
-                                    (fun () ->
-                                      let settle state body =
-                                        Background_jobs.settle job
-                                          (if state = "error" then
-                                             Background_jobs.Error_status
-                                           else Background_jobs.Completed)
-                                          body;
-                                        deliver_media_notice ctx
-                                          ~session_id:session.Session.id
-                                          ~kind:"video" ~id ~state body
-                                      in
-                                      let deadline =
-                                        Unix.gettimeofday () +. 7200.
-                                      in
-                                      let rec poll () =
-                                        if
-                                          job.Background_jobs.status
-                                          <> Background_jobs.Running
-                                        then ()
-                                        else
-                                          match
-                                            Generate_ops.video_get env
-                                              provider_id
-                                          with
-                                          | Error error ->
-                                              settle "error"
-                                                (Printf.sprintf
-                                                   "Video request failed \
-                                                    for %s: %s"
-                                                   file
-                                                   (media_gen_error_message
-                                                      error))
-                                          | Ok result -> (
-                                              let status =
-                                                Option.bind
-                                                  (Json.find "status" result)
-                                                  Json.as_string
-                                              in
-                                              match status with
-                                              | Some "completed" -> (
-                                                  let videos =
-                                                    match
-                                                      Json.find "videos"
-                                                        result
-                                                    with
-                                                    | Some (Json.Array items) ->
-                                                        items
-                                                    | _ -> (
-                                                        (* Completed jobs
-                                                           carry blobs;
-                                                           write each
-                                                           blob's bytes
-                                                           to its path. *)
-                                                        match
-                                                          Json.find "blobs"
-                                                            result
-                                                        with
-                                                        | Some
-                                                            (Json.Array items) ->
-                                                            List.map
-                                                              (fun blob ->
-                                                                Json.Object
-                                                                  [
-                                                                    ( "data",
-                                                                      Json.String
-                                                                        (match
-                                                                           Option.bind
-                                                                             (Json.find
-                                                                                "id"
-                                                                                blob)
-                                                                             Json.as_string
-                                                                         with
-                                                                         | Some
-                                                                             blob_id -> (
-                                                                             match
-                                                                               Generate_ops.video_blob_bytes
-                                                                                 env
-                                                                                 blob_id
-                                                                             with
-                                                                             | Some
-                                                                                 bytes ->
-                                                                                 Generate_ops.base64_encode
-                                                                                   bytes
-                                                                             | None ->
-                                                                                 "")
-                                                                         | None ->
-                                                                             "") );
-                                                                  ])
-                                                              items
-                                                        | _ -> [])
-                                                  in
-                                                  let written = ref [] in
-                                                  let failure = ref None in
-                                                  List.iteri
-                                                    (fun index video ->
-                                                      if !failure = None then
-                                                        let target =
-                                                          if index = 0 then
-                                                            file
-                                                          else
-                                                            media_strip_extension
-                                                              file
-                                                            ^ Printf.sprintf
-                                                                "-%d" index
-                                                            ^ Filename
-                                                              .extension file
-                                                        in
-                                                        let url =
-                                                          Option.bind
-                                                            (Json.find "url"
-                                                               video)
-                                                            Json.as_string
-                                                        in
-                                                        let data =
-                                                          Option.bind
-                                                            (Json.find "data"
-                                                               video)
-                                                            Json.as_string
-                                                        in
-                                                        match (data, url) with
-                                                        | Some data, _ -> (
-                                                            try
-                                                              media_write_file
-                                                                target
-                                                                (Provider_media
-                                                                 .base64_decode
-                                                                   data);
-                                                              written :=
-                                                                !written
-                                                                @ [ target ]
-                                                            with error ->
-                                                              failure :=
-                                                                Some
-                                                                  (Printexc
-                                                                   .to_string
-                                                                     error))
-                                                        | None, Some url
-                                                          when String.length
-                                                                 url
-                                                               >= 5
-                                                               && String.sub
-                                                                    url 0 5
-                                                                  = "data:" -> (
-                                                            match
-                                                              String.index_opt
-                                                                url ','
-                                                            with
-                                                            | Some comma -> (
-                                                                try
-                                                                  media_write_file
-                                                                    target
-                                                                    (Provider_media
-                                                                     .base64_decode
-                                                                       (String
-                                                                        .sub
-                                                                          url
-                                                                          (comma
-                                                                         + 1)
-                                                                          (String
-                                                                           .length
-                                                                             url
-                                                                          - comma
-                                                                          - 1)));
-                                                                  written :=
-                                                                    !written
-                                                                    @ [ target ]
-                                                                with error ->
-                                                                  failure :=
-                                                                    Some
-                                                                      (Printexc
-                                                                       .to_string
-                                                                         error))
-                                                            | None ->
-                                                                failure :=
-                                                                  Some
-                                                                    "no video \
-                                                                     data")
-                                                        | None, Some url -> (
-                                                            (* Provider-origin
-                                                               URLs download
-                                                               with the API
-                                                               key; cross-origin
-                                                               hops strip it
-                                                               (media-io.ts). *)
-                                                            match
-                                                              Generate_ops
-                                                              .video_download_url
-                                                                env
-                                                                provider_id
-                                                                url
-                                                            with
-                                                            | Ok (_info, bytes)
-                                                              -> (
-                                                                try
-                                                                  media_write_file
-                                                                    target
-                                                                    bytes;
-                                                                  written :=
-                                                                    !written
-                                                                    @ [ target ]
-                                                                with error ->
-                                                                  failure :=
-                                                                    Some
-                                                                      (Printexc
-                                                                       .to_string
-                                                                         error))
-                                                            | Error error ->
-                                                                failure :=
-                                                                  Some
-                                                                    (media_gen_error_message
-                                                                       error))
-                                                        | None, None ->
-                                                            failure :=
-                                                              Some
-                                                                "no video \
-                                                                 data")
-                                                    videos;
-                                                  match (!written, !failure)
-                                                  with
-                                                  | [], Some reason ->
-                                                      settle "error"
-                                                        (Printf.sprintf
-                                                           "Video request \
-                                                            failed for %s: %s"
-                                                           file reason)
-                                                  | [], None ->
-                                                      settle "error"
-                                                        (Printf.sprintf
-                                                           "Video request \
-                                                            failed for %s: \
-                                                            %s returned no \
-                                                            video."
-                                                           file model_ref)
-                                                  | files, _ ->
-                                                      settle "completed"
-                                                        (Tool_media.Video
-                                                         .finished_output
-                                                           files))
-                                              | Some "error" ->
-                                                  settle "error"
-                                                    (Printf.sprintf
-                                                       "Video request failed \
-                                                        for %s: %s"
-                                                       file
-                                                       (Option.value
-                                                          (Option.bind
-                                                             (Json.find
-                                                                "error" result)
-                                                             Json.as_string)
-                                                          ~default:
-                                                            "generation \
-                                                             failed"))
-                                              | _ ->
-                                                  if
-                                                    Unix.gettimeofday ()
-                                                    >= deadline
-                                                  then
-                                                    settle "error"
-                                                      (Printf.sprintf
-                                                         "Video request \
-                                                          failed for %s: \
-                                                          Video generation \
-                                                          timed out after \
-                                                          30 minutes."
-                                                         file)
-                                                  else (
-                                                    Thread.delay 5.;
-                                                    poll ()))
-                                      in
-                                      poll ())
-                                    ());
+                                 (track_video ctx
+                                    ~session_id:session.Session.id
+                                    ~notification_id:
+                                      ("msg_"
+                                      ^ Message.Identifier.ascending ())
+                                    ~video_id:id ~path:file
+                                    ~model:(Some model_ref)
+                                    ~target:(Some target) ~resume:true);
                                Ok
                                  (let started =
                                     Tool_media.Video.started_output ~id
@@ -22994,7 +23012,10 @@ let configure_generate_ops ctx =
        ~credentials:ctx.credentials ~connected_ids:ctx.connected_ids
        ?db:(Option.map Store_wiring.db ctx.wired)
        ~directory:(Sys.getcwd ())
-       ~text_generate ~user_agent:(user_agent ()) ())
+       ~text_generate ~user_agent:(user_agent ()) ());
+  (* Video recovery sweep after the polling layer starts
+     (restart.ts recoverVideoJob). *)
+  sweep_video_recovery ctx
 
 (* Seed the location list endpoints with real data (command /
    reference / skill / form / mcp / plugin / shell / pty /

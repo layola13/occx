@@ -33,6 +33,10 @@ type job = {
      (ShellPersistent.present); run's background wait skips it
      and quiet-cancels it on exit. *)
   persistent : bool;
+  (* Durable background row key (job.notification_id) for jobs
+     with a recovery record; the completion notice is admitted
+     under this id. *)
+  notification_id : string option;
   mutable status : status;
   mutable body : string;
   mutable quiet_cancelled : bool;
@@ -64,7 +68,7 @@ let with_lock f =
   Fun.protect ~finally:(fun () -> Mutex.unlock mutex) f
 
 let register ~session_id ~kind ?command ?path ?model ?id
-    ?(persistent = false)
+    ?notification_id ?(persistent = false)
     ?(cancel = fun () -> ()) ?(poll = fun () -> None)
     ?(notice_metadata = ref []) () =
   with_lock (fun () ->
@@ -84,6 +88,7 @@ let register ~session_id ~kind ?command ?path ?model ?id
           path;
           model;
           persistent;
+          notification_id;
           status = Running;
           body = "";
           quiet_cancelled = false;
