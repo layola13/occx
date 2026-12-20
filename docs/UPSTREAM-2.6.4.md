@@ -464,3 +464,97 @@ case still loads instead of falling back to last-good.
   context-window measurement (default 1M, probe can enable).
   Not verified against a real claude account (fake-claude
   recording replay only).
+
+## Batch 11 (par215): Web UI wrap-up + diff-table subdivision
+
+Web UI is low priority (user 2026-12-20: TUI is the main
+surface); this batch closes the server-visible seams and
+records what remains, without chasing the visual bundle.
+
+Upstream shape: 2.5.1->2.6.6 deleted packages/app (1495
+files) and packages/session-ui (383) wholesale. The shipped
+Web UI is now "Rune Web" (Rust/WASM, packages/desktop/apps/
+web shell + crates), embedded as unhashed app.js/app_bg.wasm/
+boot.js; packages/ui only gained locale keys. Our bundle
+stays self-made (~48KB); the serve semantics in
+cli services/web-ui.ts + app-assets.ts are the parity surface.
+
+Absorbed:
+
+- Static-asset set completed to web-ui.ts: plugins/ prefix,
+  chunk-loader.js / split-manifest.json / terminal.wasm files,
+  split-chunk wasm pattern (<name>[.<tag>].<hash12>.wasm), and
+  favicon.ico removed from the set (original falls back to the
+  shell; headless answers the empty 404; our embedded bundle
+  still synthesizes an icon). .psbcpack content-type explicit.
+  Matters when OPENCODE_WEB_DIR mounts a real Rune bundle:
+  missing chunks now 404 no-store instead of SPA HTML.
+- Pairing/URL credentials in the bundle (boot.js
+  extractUrlAuth): #pair= redeems GET /auth/connect/<code>,
+  #token= / ?auth_token= / ?password= are direct tokens,
+  stripped from the URL before anything else, persisted in the
+  original opencode-rune.signin / session-token origin maps.
+  Before this the server-issued pairing link opened our UI
+  signed out. Known divergence kept: OPENCODE_WEB_DIR disk
+  bundle wins over embedded here; upstream embedded wins.
+- Deep links: ?session=ses_... (and legacy
+  /server/<key>/session/<id>) opens the session, switching
+  pushStates ?session=, popstate follows. Session list uses
+  the Tier-0 query (parentID=null&archived=false&order=desc&
+  limit=500) so subagent/archived rows stay out.
+- Composer while running: Send queues (delivery "queue"),
+  Steer injects (delivery "steer"); before, Send was disabled
+  for the whole turn.
+- Question forms render by field type (select radio,
+  multiselect checkbox, boolean, number/integer, custom
+  <key>_custom, hidden skipped) instead of text boxes, and
+  pending permission/form asks restore on session open via
+  the list endpoints (reload no longer drops them).
+- index.html/manifest PWA metadata subset: referrer
+  no-referrer, color-scheme, light/dark theme-color
+  (#fafafa/#080808), viewport-fit/interactive-widget,
+  apple/mobile capable + title, manifest crossorigin
+  use-credentials, manifest id/scope/display_override/
+  orientation/dark user_preferences/New-session shortcut.
+  Icons stay one SVG (no 192/512 PNG set); asset URLs stay
+  absolute (root mount; subpath mounting not claimed).
+
+Still open, subdivided (next batches, TUI first):
+
+- TUI: session.view acknowledgement + tab unread wiring
+  (server side complete, TUI never acks; unread badge never
+  filled), tab scroll restore as message+screenY anchor,
+  mini footer program-status, compaction in-place-complete
+  re-anchor, Find shown-text counting (Unicode case folding
+  separate, low value).
+- Core/cli: codemode persistent shells into job.list,
+  cli.json schema-invalid last-good fallback (confirm Effect
+  Schema excess-field rule first), video recovery sweep on
+  TUI/run start + messageID/callID threading.
+- Claude Agent: context-window measurement + per-model
+  pricing, then accounts rotation + websearch; forkSession
+  and real-account verification remain open.
+- Web bundle feature gaps with endpoints ready: attachments/
+  @mentions, diff/review panel, file browser, terminal,
+  model variant picker, session rename/fork/revert/export,
+  settings, rich part rendering, service worker (lite),
+  theme preload/light scheme. Server-blocked: slash command
+  execution registry, provider connect credential landing,
+  MCP real connect, browser tunnel WS.
+- Not absorbing: desktop + gui-plugins + psychoscript GUI
+  runtime, cli-rs/ai-rs parallel Rust, Tear test models,
+  promise-plugin SessionNotFound/generate surface and
+  external sign-in revoke registry (host-protocol gaps),
+  durable doorbell refactor (whole-mechanism or not at all;
+  wake_on_restart keeps same-DB interop meanwhile).
+
+Stale table entries closed by this audit: Batch 1 subagent
+cost / footer total (Batch 4), Batch 2 @alias / compaction
+fold / inline cost (Batches 4+8d), dialog fit/inset and
+terminal-dimensions (landed / not applicable), Batch 5 core
+list (Batches 9+10; doorbell/Tear remain), Batch 6
+generate.transcription route + GUI entrypoint classification
+(live / landed), par213a media redirect stripping, Cohere
+tool-result images, OpenRouter reasoning_details replay,
+Foundry cache breakpoints (landed, unrecorded; redirect
+stripping needs the new sqrequest binary shipped).

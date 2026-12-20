@@ -150,18 +150,58 @@ let stats_main_sql ~from_ms ~to_ms =
 let static_asset_prefixes =
   [
     "_assets/"; "assets/"; "fonts/"; "i18n/"; "icons/"; "math/";
-    "snippets/"; "sounds/"; "spell/";
+    "plugins/"; "snippets/"; "sounds/"; "spell/";
   ]
 
+(* favicon.ico is deliberately absent, as in the original set:
+   a bundle without one falls back to the shell, and headless
+   mode answers the empty 404 (our embedded bundle synthesizes
+   an icon in http_server instead). *)
 let static_asset_files =
   [
     "LICENSE"; "THIRD_PARTY_NOTICES.md"; "app.js"; "app_bg.wasm";
-    "boot.js"; "highlights.wasm"; "manifest.webmanifest";
-    "mermaid.wasm"; "spell.wasm"; "sw.js"; "themes.json"; "warm.js"; "favicon.ico";
+    "boot.js"; "chunk-loader.js"; "highlights.wasm";
+    "manifest.webmanifest"; "mermaid.wasm"; "spell.wasm";
+    "split-manifest.json"; "sw.js"; "terminal.wasm"; "themes.json";
+    "warm.js";
   ]
+
+(* SPLIT_CHUNK_WASM: content-addressed lazy split chunks
+   (<name>[.<tag>].<hash12>.wasm) are static assets too. *)
+let is_split_chunk_wasm key =
+  let n = String.length key in
+  let is_name_char c =
+    (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '_' || c = '-'
+  in
+  let is_hex c =
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+  in
+  (* <hash12>.wasm suffix: dot + 12 hex + ".wasm" = 18 chars. *)
+  n > 18
+  && String.sub key (n - 5) 5 = ".wasm"
+  && key.[n - 18] = '.'
+  && (let rec hex i = i = n - 5 || (is_hex key.[i] && hex (i + 1)) in
+      hex (n - 17))
+  &&
+  (* name part: [a-z0-9][a-z0-9_-]* with at most one ".tag". *)
+  let name = String.sub key 0 (n - 18) in
+  let valid_segment segment =
+    String.length segment > 0
+    && ((segment.[0] >= 'a' && segment.[0] <= 'z')
+       || (segment.[0] >= '0' && segment.[0] <= '9'))
+    && (let rec go i =
+          i = String.length segment || (is_name_char segment.[i] && go (i + 1))
+        in
+        go 1)
+  in
+  match String.split_on_char '.' name with
+  | [ one ] -> valid_segment one
+  | [ one; two ] -> valid_segment one && valid_segment two
+  | _ -> false
 
 let is_static_asset_path key =
   List.mem key static_asset_files
+  || is_split_chunk_wasm key
   || List.exists
        (fun prefix ->
          String.length key >= String.length prefix
@@ -186,6 +226,7 @@ let asset_content_type path =
   in
   if ends ".svg.body" then "image/svg+xml; charset=utf-8"
   else if ends ".dic" || ends ".aff" then "text/plain; charset=utf-8"
+  else if ends ".psbcpack" then "application/octet-stream"
   else if ends ".html" then "text/html"
   else if ends ".js" || ends ".mjs" then "text/javascript"
   else if ends ".css" then "text/css"

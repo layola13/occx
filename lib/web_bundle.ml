@@ -7,7 +7,7 @@
    runtime. An explicit OPENCODE_WEB_DIR bundle wins over
    these bytes. *)
 
-let total_bytes = 37717
+let total_bytes = 47835
 
 let files : (string * string) list =
   [
@@ -99,6 +99,9 @@ a{color:var(--accent2)}
 .banner .diff-del{color:var(--danger)}
 .banner .diff-hunk{color:var(--accent2)}
 .error-banner{border-color:var(--danger);background:#251114}
+.banner fieldset{border:1px solid var(--border);border-radius:9px;display:grid;gap:7px;padding:10px 12px}
+.banner legend{padding:0 4px}
+.banner .choice{display:flex;gap:8px;align-items:baseline;cursor:pointer}
 .composer{border-top:1px solid var(--border);background:var(--panel);padding:12px 16px}
 .composer-inner{max-width:860px;margin:0 auto;display:grid;gap:9px}
 .composer textarea{width:100%;min-height:56px;max-height:200px;resize:vertical;line-height:1.5}
@@ -175,8 +178,93 @@ const state = {
 };
 
 // --- auth: Basic "opencode:<password>" when the server requires it ---
+// URL credentials (boot.js extractUrlAuth): #pair=<code> redeems via
+// GET /auth/connect/<code>, #token= / ?auth_token= / ?password= are
+// direct tokens. They are stripped from the URL before anything
+// else runs, then persisted in the original storage shape
+// (opencode-rune.signin / opencode-rune.session-token, JSON maps
+// keyed by server origin) so this bundle and the original bundle
+// share a sign-in on the same origin.
+const SIGNIN_KEY = "opencode-rune.signin";
+const SESSION_TOKEN_KEY = "opencode-rune.session-token";
+function readTokenMap(storage, key) {
+  try {
+    const raw = storage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch { return {}; }
+}
+function storedPassword() {
+  const origin = location.origin;
+  return readTokenMap(localStorage, SIGNIN_KEY)[origin]
+    || readTokenMap(sessionStorage, SESSION_TOKEN_KEY)[origin]
+    || sessionStorage.getItem("opencode-web-password")
+    || null;
+}
+function storePassword(pw, persistent) {
+  const storage = persistent ? localStorage : sessionStorage;
+  const key = persistent ? SIGNIN_KEY : SESSION_TOKEN_KEY;
+  const map = readTokenMap(storage, key);
+  map[location.origin] = pw;
+  try { storage.setItem(key, JSON.stringify(map)); } catch { /* private mode */ }
+}
+function decodeAuthToken(raw) {
+  if (raw === null) return null;
+  try {
+    const norm = raw.trim().replace(/ /g, "+").replace(/-/g, "+").replace(/_/g, "/");
+    const pad = norm.padEnd(norm.length + (4 - norm.length % 4) % 4, "=");
+    const decoded = new TextDecoder("utf-8", { fatal: true })
+      .decode(Uint8Array.from(atob(pad), (c) => c.charCodeAt(0)));
+    const colon = decoded.indexOf(":");
+    return colon >= 0 ? decoded.slice(colon + 1) : raw;
+  } catch { return raw; }
+}
+function extractUrlAuth() {
+  const params = new URLSearchParams(location.search);
+  const body = location.hash.startsWith("#") ? location.hash.slice(1) : "";
+  const hashParams = new URLSearchParams(body);
+  const pairCode = hashParams.get("pair")?.trim() || null;
+  const hashToken = hashParams.get("token")?.trim() || null;
+  const queryPassword = params.get("password")?.trim() || null;
+  const queryAuthToken = decodeAuthToken(params.get("auth_token"))?.trim() || null;
+  if (hashParams.has("pair") || hashParams.has("token")
+      || params.has("password") || params.has("auth_token")) {
+    params.delete("password");
+    params.delete("auth_token");
+    const kept = body.split("&").filter((part) => {
+      if (!part) return false;
+      const rawKey = part.includes("=") ? part.slice(0, part.indexOf("=")) : part;
+      let k = rawKey;
+      try { k = decodeURIComponent(rawKey.replace(/\+/g, " ")); } catch { /* keep raw */ }
+      return k !== "pair" && k !== "token";
+    });
+    const qs = params.toString();
+    try {
+      history.replaceState(null, "",
+        `${location.pathname}${qs ? `?${qs}` : ""}${kept.length ? `#${kept.join("&")}` : ""}`);
+    } catch { /* sandboxed frame */ }
+  }
+  return { pairCode, directToken: hashToken ?? queryAuthToken ?? queryPassword };
+}
+const initialUrlAuth = extractUrlAuth();
+async function redeemUrlAuth() {
+  if (initialUrlAuth.directToken) {
+    storePassword(initialUrlAuth.directToken, true);
+    return;
+  }
+  const code = initialUrlAuth.pairCode;
+  if (!code || !/^[A-Za-z0-9_-]+$/.test(code)) return;
+  try {
+    const res = await fetch(`/auth/connect/${encodeURIComponent(code)}`,
+      { headers: { Accept: "application/json" } });
+    if (!res.ok) return;
+    const body = await res.json().catch(() => null);
+    const token = body?.token || body?.data?.token;
+    if (token) storePassword(token, true);
+  } catch { /* pairing link expired or server unreachable */ }
+}
 function authToken() {
-  const pw = sessionStorage.getItem("opencode-web-password");
+  const pw = storedPassword();
   return pw ? btoa("opencode:" + pw) : null;
 }
 async function api(path, options = {}) {
@@ -195,7 +283,7 @@ async function api(path, options = {}) {
   if (res.status === 401) {
     const pw = window.prompt("This OpenCode server requires a password:");
     if (pw) {
-      sessionStorage.setItem("opencode-web-password", pw);
+      storePassword(pw, false);
       return api(path, options);
     }
   }
@@ -311,6 +399,7 @@ function shellHtml() {
           <span class="spacer"></span>
           <span class="hint" id="run-state"></span>
           <button id="interrupt" hidden>Stop</button>
+          <button id="steer" hidden title="Inject before the next model call">Steer</button>
           <button class="primary" id="send">Send</button>
         </div>
       </div></div>
@@ -374,7 +463,11 @@ function scrollToBottom() {
 function setRunning(running) {
   state.running = running;
   $("#interrupt").hidden = !running;
-  $("#send").disabled = running;
+  $("#steer").hidden = !running;
+  // While a turn runs the composer stays live: Send queues the
+  // prompt (delivery "queue"), Steer injects it before the next
+  // model call (delivery "steer"), like the TUI inbox.
+  $("#send").textContent = running ? "Queue" : "Send";
   $("#run-state").textContent = running ? "running…" : "";
   if (!running) {
     state.liveText = "";
@@ -399,7 +492,10 @@ function errorBanner(message) {
 
 // --- data ------------------------------------------------------------
 async function loadSessions() {
-  const sessions = await api("/api/session");
+  // Tier-0 list shape (boot.js): root sessions only, unarchived,
+  // newest first — subagent/archived rows never pollute the list.
+  const sessions = await api(
+    "/api/session?parentID=null&archived=false&order=desc&limit=500");
   state.sessions = Array.isArray(sessions) ? sessions : [];
   state.sessions.sort((a, b) => (b.time?.updated || 0) - (a.time?.updated || 0));
   renderSessions();
@@ -470,13 +566,35 @@ async function loadOlderMessages() {
   }
 }
 
-async function selectSession(id) {
+// Deep link (boot.js): ?session=ses_... opens that session; the
+// legacy /server/<key>/session/<id> path rewrites to the same.
+// Switching sessions keeps the URL shareable via pushState.
+function deepLinkSessionId() {
+  const fromQuery = new URLSearchParams(location.search).get("session");
+  if (fromQuery) return fromQuery;
+  const match = location.pathname.match(
+    /(?:^|\/)session\/(ses_[A-Za-z0-9_-]+)(?:\/|$)/);
+  return match ? match[1] : null;
+}
+function syncSessionUrl(id) {
+  const params = new URLSearchParams(location.search);
+  if (id) params.set("session", id);
+  else params.delete("session");
+  const qs = params.toString();
+  try {
+    history.pushState(null, "", `${location.pathname}${qs ? `?${qs}` : ""}`);
+  } catch { /* sandboxed frame */ }
+}
+
+async function selectSession(id, { push = true } = {}) {
   state.sessionId = id;
+  if (push) syncSessionUrl(id);
   setRunning(false);
   renderSessions();
   syncSelectorsFromSession();
   $("#sidebar").classList.remove("open");
   try { await loadMessages(); } catch (e) { errorBanner(e.message); }
+  restorePending(id);
 }
 
 async function loadCatalog() {
@@ -557,10 +675,13 @@ async function ensureSession(firstPrompt) {
   return created.id;
 }
 
-async function sendPrompt() {
+async function sendPrompt(delivery) {
   const input = $("#prompt");
   const text = input.value.trim();
-  if (!text || state.running || state.sending) return;
+  if (!text || state.sending) return;
+  // Idle send starts a turn (steer is the admission default);
+  // while running, Send queues and Steer injects.
+  const mode = delivery || (state.running ? "queue" : "steer");
   input.value = "";
   state.sending = true;
   let promptStarted = false;
@@ -575,7 +696,7 @@ async function sendPrompt() {
     const inner = $("#messages-inner");
     if (inner.querySelector(".empty")) inner.innerHTML = "";
     inner.insertAdjacentHTML("beforeend",
-      `<div class="msg user"><div class="role">you</div><div class="body">${renderMarkdown(text)}</div></div>`);
+      `<div class="msg user"><div class="role">you${mode === "queue" ? " · queued" : ""}</div><div class="body">${renderMarkdown(text)}</div></div>`);
     setRunning(true);
     renderLive();
     scrollToBottom();
@@ -584,10 +705,10 @@ async function sendPrompt() {
     promptStarted = true;
     await api(`/api/session/${encodeURIComponent(sessionId)}/prompt`, {
       method: "POST",
-      body: { text },
+      body: { text, delivery: mode },
     });
   } catch (e) {
-    setRunning(false);
+    if (!state.running) setRunning(false);
     // Nothing was admitted (e.g. the model/agent switch failed):
     // give the text back instead of losing it.
     if (!promptStarted && !input.value) input.value = text;
@@ -697,6 +818,7 @@ function permissionBanner(data) {
   const requestId = data.id;
   const sessionId = data.sessionID || state.sessionId;
   if (!requestId || !sessionId) return;
+  if (document.querySelector(`[data-permission="${CSS.escape(requestId)}"]`)) return;
   const what = data.action || data.permission || "tool call";
   const resources = (data.resources || []).join(", ");
   const el = banner(`<div><strong>Permission requested:</strong> ${esc(what)}
@@ -707,6 +829,7 @@ function permissionBanner(data) {
       <button data-decision="always">Always allow</button>
       <button data-decision="reject">Reject</button>
     </div>`);
+  el.dataset.permission = requestId;
   el.querySelectorAll("[data-decision]").forEach((button) => {
     button.onclick = async () => {
       el.remove();
@@ -718,19 +841,65 @@ function permissionBanner(data) {
   });
 }
 
+// Form fields (schema/form.ts): string with options is a select,
+// multiselect is checkboxes, boolean/number/integer keep their
+// types in the answer; a custom select also takes a typed value
+// under <key>_custom. Hidden fields are not rendered.
+function formFieldHtml(f) {
+  if (f.hidden) return "";
+  const label = esc(f.title || f.label || f.key);
+  const desc = f.description ? `<div class="hint">${esc(f.description)}</div>` : "";
+  const options = Array.isArray(f.options) ? f.options : [];
+  if (f.type === "multiselect" || (f.type === "string" && options.length)) {
+    const kind = f.type === "multiselect" ? "checkbox" : "radio";
+    const picked = new Set(
+      Array.isArray(f.default) ? f.default : f.default ? [f.default] : []);
+    const choices = options.map((o) => `<label class="choice">
+      <input type="${kind}" name="form-${esc(f.key)}" data-choice="${esc(f.key)}"
+        value="${esc(o.value)}"${picked.has(o.value) ? " checked" : ""}/>
+      ${esc(o.label || o.value)}${o.description ? ` <span class="hint">${esc(o.description)}</span>` : ""}
+    </label>`).join("");
+    const custom = f.custom
+      ? `<input type="text" data-field="${esc(f.key)}_custom" placeholder="Other…" style="width:100%"/>`
+      : "";
+    return `<fieldset><legend>${label}</legend>${desc}${choices}${custom}</fieldset>`;
+  }
+  if (f.type === "boolean")
+    return `<label class="choice"><input type="checkbox" data-field="${esc(f.key)}"
+      data-type="boolean"${f.default ? " checked" : ""}/> ${label}</label>${desc}`;
+  const inputType = f.type === "number" || f.type === "integer" ? "number" : "text";
+  return `<label>${label}${desc}
+    <input type="${inputType}" data-field="${esc(f.key)}" data-type="${esc(f.type || "string")}"
+      value="${esc(f.default ?? "")}" style="width:100%"/></label>`;
+}
 function formBanner(form) {
   const formId = form.id;
   const sessionId = form.sessionID || state.sessionId;
   const fields = Array.isArray(form.fields) ? form.fields : [];
   if (!formId || !sessionId || fields.length === 0) return;
+  if (document.querySelector(`[data-form="${CSS.escape(formId)}"]`)) return;
   const el = banner(`<div><strong>${esc(form.title || "Question")}</strong></div>
-    ${fields.map((f) => `<label>${esc(f.label || f.key)}
-      <input type="text" data-field="${esc(f.key)}" style="width:100%"/></label>`).join("")}
+    ${fields.map(formFieldHtml).join("")}
     <div class="actions"><button class="primary" data-submit>Answer</button>
     <button data-cancel>Cancel</button></div>`);
+  el.dataset.form = formId;
   el.querySelector("[data-submit]").onclick = async () => {
     const answer = {};
-    el.querySelectorAll("[data-field]").forEach((input) => { answer[input.dataset.field] = input.value; });
+    for (const f of fields) {
+      if (f.hidden) continue;
+      const choices = [...el.querySelectorAll(`[data-choice="${CSS.escape(f.key)}"]:checked`)]
+        .map((input) => input.value);
+      if (f.type === "multiselect") { answer[f.key] = choices; continue; }
+      if (choices.length) { answer[f.key] = choices[0]; continue; }
+    }
+    el.querySelectorAll("[data-field]").forEach((input) => {
+      const key = input.dataset.field;
+      if (input.dataset.type === "boolean") answer[key] = input.checked;
+      else if (input.dataset.type === "number" || input.dataset.type === "integer")
+        answer[key] = input.value === "" ? null : Number(input.value);
+      else if (input.value !== "" || !(key.replace(/_custom$/, "") in answer))
+        answer[key] = input.value;
+    });
     el.remove();
     try {
       await api(`/api/session/${encodeURIComponent(sessionId)}/form/${encodeURIComponent(formId)}/reply`,
@@ -744,6 +913,21 @@ function formBanner(form) {
         { method: "DELETE" });
     } catch (e) { errorBanner(e.message); }
   };
+}
+
+// Pending permission/form asks survive a reload: the SSE banner
+// is only the live path, the list endpoints are the truth.
+async function restorePending(sessionId) {
+  if (!sessionId) return;
+  const [permissions, forms] = await Promise.allSettled([
+    api(`/api/session/${encodeURIComponent(sessionId)}/permission`),
+    api(`/api/session/${encodeURIComponent(sessionId)}/form`),
+  ]);
+  if (state.sessionId !== sessionId) return;
+  if (permissions.status === "fulfilled" && Array.isArray(permissions.value))
+    permissions.value.forEach((p) => permissionBanner({ ...p, sessionID: sessionId }));
+  if (forms.status === "fulfilled" && Array.isArray(forms.value))
+    forms.value.forEach((f) => formBanner({ ...f, sessionID: sessionId }));
 }
 
 function subscribeEvents() {
@@ -780,12 +964,17 @@ async function boot() {
   });
   $("#session-search").oninput = renderSessions;
   $("#menu").onclick = () => $("#sidebar").classList.toggle("open");
-  $("#send").onclick = sendPrompt;
+  $("#send").onclick = () => sendPrompt();
+  $("#steer").onclick = () => sendPrompt("steer");
   $("#prompt").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendPrompt();
     }
+  });
+  window.addEventListener("popstate", () => {
+    const id = deepLinkSessionId();
+    if (id !== state.sessionId) selectSession(id, { push: false });
   });
   $("#interrupt").onclick = async () => {
     if (!state.sessionId) return;
@@ -827,11 +1016,15 @@ async function boot() {
     } catch { /* clipboard unavailable */ }
   });
 
+  await redeemUrlAuth();
   subscribeEvents();
   try {
     await loadCatalog();
     await loadSessions();
-    if (state.sessions.length) await selectSession(state.sessions[0].id);
+    const linked = deepLinkSessionId();
+    if (linked) await selectSession(linked, { push: false });
+    else if (state.sessions.length)
+      await selectSession(state.sessions[0].id, { push: false });
     else renderMessages([]);
   } catch (e) {
     errorBanner("Could not reach the OpenCode API: " + e.message);
@@ -848,11 +1041,18 @@ boot();
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0b0d10" />
-    <title>OpenCode</title>
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#080808" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="OpenCode" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>OpenCode</title>
     <link rel="stylesheet" href="/assets/app.css" />
   </head>
   <body>
@@ -866,10 +1066,10 @@ boot();
         </div>
       </div>
     </div>
-    <noscript>OpenCode requires JavaScript to run.</noscript>
+    <noscript>You need to enable JavaScript to run this app.</noscript>
     <script type="module" src="/assets/app.js"></script>
   </body>
 </html>
 |webbundle});
-    ("manifest.webmanifest", {webbundle|{"background_color":"#0b0d10","display":"standalone","icons":[{"sizes":"any","src":"/icons/icon.svg","type":"image/svg+xml"}],"name":"OpenCode","short_name":"OpenCode","start_url":"/","theme_color":"#0b0d10"}|webbundle});
+    ("manifest.webmanifest", {webbundle|{"background_color":"#fafafa","display":"standalone","display_override":["standalone","minimal-ui"],"icons":[{"purpose":"any","sizes":"any","src":"icons/icon.svg","type":"image/svg+xml"}],"id":"./","name":"OpenCode","orientation":"any","scope":"./","short_name":"OpenCode","shortcuts":[{"name":"New session","short_name":"New","url":"./"}],"start_url":"./","theme_color":"#fafafa","user_preferences":{"color_scheme_dark":{"background_color":"#080808","theme_color":"#080808"}}}|webbundle});
   ]
