@@ -564,6 +564,36 @@ let rec message_of_json : Json.t -> Message.json = function
       Message.Object
         (List.map (fun (key, value) -> (key, message_of_json value)) fields)
 
+(* session.experimental.step hook output (plugin session.ts
+   SessionStep.messages): {text, description?, metadata?} items
+   become synthetic history messages; malformed items drop. *)
+let step_messages edited =
+  match Json.find "messages" edited with
+  | Some (Json.Array items) ->
+      List.filter_map
+        (fun item ->
+          match Json.find "text" item with
+          | Some (Json.String text) ->
+              let description =
+                match Json.find "description" item with
+                | Some (Json.String description) -> Some description
+                | _ -> None
+              in
+              let metadata =
+                match Json.find "metadata" item with
+                | Some (Json.Object fields) ->
+                    Some
+                      (List.map
+                         (fun (key, value) ->
+                           (key, message_of_json value))
+                         fields)
+                | _ -> None
+              in
+              Some (Message.synthetic ?metadata ?description text)
+          | _ -> None)
+        items
+  | _ -> []
+
 (* experimental.artifact providers from OCaml plugins: metadata
    registered here, callbacks invoked in the plugin process
    through Plugin_js.artifact_call (bytes base64 on the wire). *)

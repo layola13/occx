@@ -211,6 +211,19 @@ Absorbed the wire-visible Chat batch:
   tools, integration OAuth `notice`, interactions-images and xAI
   speech routes, async tools module.
 
+Absorbed later (par213b): plugin `experimental.step` hook trigger
+in the step loop ahead of inbox promotion, returned messages
+recorded as synthetic history messages (goal reminder still rides
+session/context); codemode unlisted-tool resolver (registry tools
+outside the inventory resolve only while offered direct this
+request, miss error otherwise); session `globalThis` in repl mode
+(bare names read/write its properties, persisted as the globalThis
+binding, untouched stays empty; one-shot has none); codemode
+warmup once per process in the background under full Code Mode;
+simple type-annotation erasure in the OCaml execute subset
+(let/fun-param/ascription annotations; JS/TS programs still get
+the migration error, so TS syntax itself is not erased).
+
 Still open in ai/codemode/plugin: Meta Muse Video 2
 (`meta-video` protocol), OpenAI transcription word/segment times
 (batch 5 list), Bedrock inline/s3 audio+video, Cohere tool-result
@@ -219,12 +232,7 @@ exists; session socket reuse/rotation unproven), persistent
 reasoning + hosted clock/video_read tools, OpenRouter
 reasoning_details replay after tool calls, Foundry Claude cache
 breakpoints, media-download cross-origin redirect stripping,
-codemode TypeScript type-erasure / session globalThis / warmup /
-unlisted-tool resolver (registry tools outside the inventory,
-offered-gated; our execute is the OCaml subset and resolves only
-inventory tools), plugin `experimental.step` hook trigger with
-synthetic step messages (name registered, never fired; goal
-reminder rides session/context instead), promise-adapter
+promise-adapter
 SessionNotFound mapping + generate.transcription (our plugin host
 is NDJSON executables, no promise surface), GUI plugin entrypoint
 psychoscript `plugin.toml`/`guiError` (desktop surface). Next:

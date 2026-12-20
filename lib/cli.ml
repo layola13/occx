@@ -5980,6 +5980,10 @@ let empty_model_ref : Message.model_ref =
 let codemode_hosts : (string, Codemode_exec.host) Hashtbl.t =
   Hashtbl.create 8
 
+(* codemode/warmup.ts: once per process, background, full Code
+   Mode only, failures ignored. *)
+let codemode_warmup_started = ref false
+
 (* repl.ts forget: session projector (fork/revert) drops warm
    bindings in every cached codemode host. *)
 let () =
@@ -10681,6 +10685,10 @@ and ensure_codemode ?ask ?saved ctx (session : Session.t) ~agent_id
   let wait =
     mode.full && flag "codemode_wait" && not (flag "subagent_join")
   in
+  if mode.full && not !codemode_warmup_started then begin
+    codemode_warmup_started := true;
+    ignore (Thread.create Codemode_exec.warmup ())
+  end;
   if not (Hashtbl.mem codemode_hosts session.id) then (
     let generate ~model ~system ~prompt ~output =
       let model =
@@ -11293,6 +11301,16 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
     | Some context -> tools @ context.definitions
     | None -> tools
   in
+  (* tool.ts DirectOffers: the unlisted-tool resolver may reach a
+     registry tool outside the execute inventory only while this
+     request offers it direct. *)
+  (match Hashtbl.find_opt codemode_hosts session.Session.id with
+   | Some host ->
+       Codemode_exec.set_offered host
+         (List.map
+            (fun (tool : Provider_openai.tool) -> tool.name)
+            tools)
+   | None -> ());
   (* History is loaded fresh at every step (advanceToStep), not
      snapshotted at turn start: messages admitted mid-turn (steer
      prompt, background-child notice, goal synthetic, a landed
@@ -11405,6 +11423,49 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
         stash_turn_error session.Session.id error;
         Error (Session_runner.provider_error error)
     | None ->
+    (* runner/llm.ts recordStep: the session.experimental.step hook
+       runs before each model step, ahead of the input that step
+       delivers (load_history_count promotes it below), and its
+       messages are recorded straight into history as synthetic
+       messages -- they skip the inbox, so they never wake the
+       session or count as a prompt, and are hidden from transcripts
+       unless described. [first] is the first step since new input
+       started work after idle (step 1 of this turn; a steer batch
+       resets the allowance below without making its step first, as
+       in the original). The boundary auto-compaction above already
+       ran, so this also covers the original's repeat after an
+       in-step compaction. The goal reminder keeps riding
+       session/context (Goal_wire.context in load_history_count);
+       this hook is for external plugins. A hook failure keeps the
+       step running with no messages (only tool execute.before may
+       fail a call). *)
+    (match ctx.plugin_wiring with
+     | Some wiring
+       when Plugin_wiring.has_hook_point wiring ~domain:"session"
+              ~name:"experimental.step" -> (
+         let event =
+           Json.Object
+             [
+               ("sessionID", Json.String session.Session.id);
+               ("first", Json.Bool (step = 1));
+               ("messages", Json.Array []);
+             ]
+         in
+         match
+           Plugin_wiring.trigger wiring ~domain:"session"
+             ~name:"experimental.step" event
+         with
+         | Error _ -> ()
+         | Ok edited ->
+             let recorded = Plugin_wiring.step_messages edited in
+             if recorded <> [] then begin
+               List.iter
+                 (fun message ->
+                   ignore (Session.add_message session message))
+                 recorded;
+               persist_session ctx session
+             end)
+     | _ -> ());
     let history, promoted = load_history_count () in
     (* runner/llm.ts: promoting new input resets the step
        allowance (a steer batch resets it once). *)

@@ -72,6 +72,9 @@ and expr =
   | Unop of string * expr
   | Seq of expr * expr
   | Builtin_expr of string
+  (* [name <- e] / [globalThis.name <- e]: write a session global
+     (the original's bare assignment / globalThis property write). *)
+  | Assign of string * expr
 
 and env = (string * value) list
 
@@ -236,7 +239,7 @@ let lex src =
       let two = String.sub src !pos (min 2 (n - !pos)) in
       if
         List.mem two
-          [ "->"; ";;"; "<>"; "<="; ">="; "&&"; "||"; ".("; ".["; ":=" ]
+          [ "->"; ";;"; "<>"; "<="; ">="; "&&"; "||"; ".("; ".["; ":="; "<-" ]
       then begin
         push (TSymbol two);
         pos := !pos + 2
@@ -267,6 +270,71 @@ let expect_sym p s =
 let expect_ident p =
   match next p with TIdent s -> s | _ -> error "expected identifier"
 
+(* Type-annotation erasure (codemode.ts typescript:true analogue:
+   models write annotations out of habit, so simple type syntax is
+   erased instead of failing the run): [let x : int list = ..],
+   [fun (x : string) -> ..], [(e : int -> int)]. Only the simple
+   type grammar is skipped; anything else is a parse error as
+   before. [arrow] is off where a following [->] starts a body. *)
+let rec skip_type ?(arrow = true) p =
+  skip_type_atom p;
+  (* postfix constructors: [int list], [(int, string) Hashtbl.t] *)
+  let rec postfix () =
+    match peek p with
+    | TIdent _ ->
+        ignore (next p);
+        while peek p = TSymbol "." do
+          ignore (next p);
+          ignore (expect_ident p)
+        done;
+        postfix ()
+    | _ -> ()
+  in
+  postfix ();
+  match peek p with
+  | TSymbol "*" ->
+      ignore (next p);
+      skip_type ~arrow p
+  | TSymbol "->" when arrow ->
+      ignore (next p);
+      skip_type ~arrow p
+  | _ -> ()
+
+and skip_type_atom p =
+  match next p with
+  | TIdent _ ->
+      while peek p = TSymbol "." do
+        ignore (next p);
+        ignore (expect_ident p)
+      done
+  | TSymbol "'" -> ignore (expect_ident p)
+  | TSymbol "(" ->
+      if peek p <> TSymbol ")" then begin
+        skip_type p;
+        while peek p = TSymbol "," do
+          ignore (next p);
+          skip_type p
+        done
+      end;
+      expect_sym p ")"
+  | TSymbol "[" ->
+      (* polymorphic variant / row type: skip balanced brackets *)
+      let depth = ref 1 in
+      while !depth > 0 do
+        match next p with
+        | TSymbol "[" -> incr depth
+        | TSymbol "]" -> decr depth
+        | TEOF -> error "unterminated type annotation"
+        | _ -> ()
+      done
+  | _ -> error "expected a type annotation"
+
+let skip_annotation ?arrow p =
+  if peek p = TSymbol ":" then begin
+    ignore (next p);
+    skip_type ?arrow p
+  end
+
 let rec parse_program p =
   (* sequence of let ;; / expr ;; / final expr, optional return *)
   let rec go () =
@@ -278,6 +346,7 @@ let rec parse_program p =
     | TIdent "let" ->
         ignore (next p);
         let name = expect_ident p in
+        skip_annotation p;
         expect_sym p "=";
         let bound = parse_expr p in
         (match peek p with
@@ -304,7 +373,16 @@ let rec parse_program p =
   in
   go ()
 
-and parse_expr p = parse_or p
+and parse_expr p =
+  let left = parse_or p in
+  match (peek p, left) with
+  | TSymbol "<-", Var name ->
+      ignore (next p);
+      Assign (name, parse_expr p)
+  | TSymbol "<-", Field (Var "globalThis", field) ->
+      ignore (next p);
+      Assign (field, parse_expr p)
+  | _ -> left
 
 and parse_or p =
   let rec go left =
@@ -443,6 +521,7 @@ and parse_atom p =
   | TIdent "null" -> Lit Message.Null
   | TIdent "let" ->
       let name = expect_ident p in
+      skip_annotation p;
       expect_sym p "=";
       let bound = parse_expr p in
       (match next p with
@@ -462,11 +541,21 @@ and parse_atom p =
   | TIdent "fun" ->
       let param =
         match peek p with
-        | TSymbol "(" ->
+        | TSymbol "(" -> (
             ignore (next p);
-            expect_sym p ")";
-            "()"
-        | _ -> expect_ident p
+            match peek p with
+            | TSymbol ")" ->
+                ignore (next p);
+                "()"
+            | _ ->
+                let name = expect_ident p in
+                skip_annotation p;
+                expect_sym p ")";
+                name)
+        | _ ->
+            let name = expect_ident p in
+            skip_annotation ~arrow:false p;
+            name
       in
       expect_sym p "->";
       Fun (param, parse_expr p)
@@ -492,6 +581,7 @@ and parse_atom p =
                expect_sym p ")";
                Tuple items
            | _ ->
+               skip_annotation p;
                expect_sym p ")";
                first))
   | TSymbol "[" ->
@@ -582,6 +672,14 @@ type context = {
   (* Repl bindings carried in from earlier calls (empty when the
      repl extension is off). *)
   bindings : (string * value) list;
+  (* Session globalThis properties (codemode.ts experimental.session:
+     a real globalThis saved with the session; bare names nothing
+     declares read and write its properties). [global_this] is the
+     session/repl mode; a one-shot program has none, as in the
+     original. Seeded from the persisted [globalThis] binding by
+     run_with_bindings and collected back when written. *)
+  globals : (string * Message.json) list ref;
+  global_this : bool;
   (* Session working directory for Path.resolve/relative
      (path.ts workingContext); "" = no Location. *)
   directory : string;
@@ -616,6 +714,18 @@ let rec eval ctx env = function
   | Var name -> (
       match List.assoc_opt name env with
       | Some value -> value
+      | None
+        when name = "globalThis" && ctx.global_this ->
+          Json (Message.Object !(ctx.globals))
+      | None
+        when ctx.global_this
+             && name <> "session_id" && name <> "sessionID"
+             && name <> "inputs"
+             && List.mem_assoc name !(ctx.globals) ->
+          (* A bare name nothing declares reads the session
+             globalThis property of that name, ahead of extension
+             globals (codemode.ts experimental.session). *)
+          Json (List.assoc name !(ctx.globals))
       | None -> (
           match name with
           | "search" | "all" | "log" | "json_of_string"
@@ -638,6 +748,14 @@ let rec eval ctx env = function
                       (fun (k, v) -> (k, Message.String v))
                       ctx.inputs))
           | _ -> error "unbound value %s" name))
+  | Assign (name, e) ->
+      if not ctx.global_this then error "unbound value globalThis"
+      else
+        let value = eval ctx env e in
+        let json = json_of_value value in
+        ctx.globals :=
+          (name, json) :: List.remove_assoc name !(ctx.globals);
+        value
   | Tool path -> Builtin ("tool:" ^ path)
   | Builtin_expr name -> (
       (* Path.sep / Path.delimiter are values, not functions *)
@@ -1010,6 +1128,24 @@ exception Parse_failure of string
 
 let run_with_bindings ctx code =
   let collected = ref [] in
+  (* Seed globalThis from the persisted binding of that name; an
+     untouched one is not collected back, so an empty session stays
+     empty (repl.ts isUntouchedGlobalThis / hasNoUserBindings). *)
+  let seed_globals =
+    if ctx.global_this then
+      match List.assoc_opt "globalThis" ctx.bindings with
+      | Some (Json (Message.Object fields)) -> fields
+      | _ -> []
+    else []
+  in
+  ctx.globals := seed_globals;
+  let finish result =
+    if ctx.global_this && !(ctx.globals) <> seed_globals then
+      collected :=
+        ("globalThis", Json (Message.Object !(ctx.globals)))
+        :: List.remove_assoc "globalThis" !collected;
+    (result, List.rev !collected)
+  in
   try
     let program =
       try parse code with Eval_error message -> raise (Parse_failure message)
@@ -1017,6 +1153,12 @@ let run_with_bindings ctx code =
     let rec top env = function
       | Let (name, bound, body) ->
           let value = eval ctx env bound in
+          (* [let globalThis = {..}] replaces the session globals,
+             as the seeded declaration did in older sessions. *)
+          (if name = "globalThis" && ctx.global_this then
+             match value with
+             | Json (Message.Object fields) -> ctx.globals := fields
+             | _ -> ());
           collected :=
             (name, value) :: List.remove_assoc name !collected;
           top ((name, value) :: env) body
@@ -1025,10 +1167,14 @@ let run_with_bindings ctx code =
           top env rest
       | expr -> eval ctx env expr
     in
-    let value = top ctx.bindings program in
-    (Ok (json_of_value value), List.rev !collected)
+    let bindings =
+      if ctx.global_this then List.remove_assoc "globalThis" ctx.bindings
+      else ctx.bindings
+    in
+    let value = top bindings program in
+    finish (Ok (json_of_value value))
   with
   | Parse_failure message -> (Error message, [])
-  | Eval_error message -> (Error message, List.rev !collected)
+  | Eval_error message -> finish (Error message)
 
 let run ctx code = fst (run_with_bindings ctx code)

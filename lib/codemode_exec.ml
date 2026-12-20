@@ -1515,6 +1515,11 @@ type fetch_handle = {
 type host = {
   entries : tool_entry list;
   handler : handler;
+  (* codemode/tool.ts unlisted resolver: registry tools outside the
+     inventory resolve only while this request offers them direct
+     (DirectOffers). [offered] holds the direct tool names of the
+     current request; empty = nothing offered (check/one-shot). *)
+  mutable offered : string list;
   mutable limits : limits;
   mutable calls : tool_call_record list;
   mutable call_count : int;
@@ -1969,8 +1974,14 @@ let repl_is_empty host db ~session_id =
   Mutex.lock host.repl_mutex;
   let warm =
     match Hashtbl.find_opt host.repl_bindings session_id with
-    | Some (_ :: _) -> true
-    | _ -> false
+    | Some bindings ->
+        (* hasNoUserBindings: a lone empty globalThis holds nothing *)
+        List.exists
+          (fun (name, value) ->
+            name <> "globalThis"
+            || value <> Codemode_ocaml.Json (Message.Object []))
+          bindings
+    | None -> false
   in
   Mutex.unlock host.repl_mutex;
   if warm then false
@@ -2037,6 +2048,7 @@ let spawn ?runtime:_ ~entries ~handler ?(limits = no_limits) ?api () =
   {
     entries;
     handler;
+    offered = [];
     limits;
     calls = [];
     call_count = 0;
@@ -2066,6 +2078,82 @@ let spawn ?runtime:_ ~entries ~handler ?(limits = no_limits) ?api () =
 
 (* No host process to stop; kept for call-site compatibility. *)
 let shutdown _host = ()
+
+(* codemode.ts warmup / codemode/warmup.ts: warm the interpreter up
+   once per process so later scripts stay fast; it touches no
+   runtime or session and never fails (failures ignored). The OCaml
+   subset interpreter has no JIT to prime, so this faults in the
+   lexer/parser/evaluator paths a first program would otherwise pay
+   for on the request path. Callers run it off the request path
+   (background thread) with full Code Mode on. *)
+(* ---------- unlisted-tool resolver (codemode/tool.ts) ---------- *)
+
+(* The direct tools the current request advertises (tool.ts
+   DirectOffers: direct registrations named in the request
+   definitions). Updated per turn by the cli; a tool outside the
+   inventory is callable from execute only while offered. *)
+let set_offered host names = host.offered <- names
+
+(* unlisted(inventory): the path's id (dots to underscores) must be
+   a registry tool outside the inventory, addressed by its id or
+   its qualified path, and offered direct this request; otherwise
+   the call misses exactly like an unknown tool (the gated failure
+   is the miss error, tool-runtime.ts). *)
+let resolve_unlisted host path =
+  let id = String.map (fun c -> if c = '.' then '_' else c) path in
+  match
+    List.find_opt
+      (fun (d : Tool_loop.definition) -> d.name = id)
+      Tool_loop.registry
+  with
+  | None -> None
+  | Some definition ->
+      if
+        List.exists (fun e -> e.path = path) host.entries
+        || List.exists
+             (fun e -> e.path = Tool_loop.qualified_path definition)
+             host.entries
+        || (path <> id && path <> Tool_loop.qualified_path definition)
+        || not (List.mem id host.offered)
+      then None
+      else
+        Some
+          (entry ~path:(Tool_loop.qualified_path definition)
+             ~description:definition.description
+             ~freeform:(definition.name = "patch") ())
+
+(* Inventory first, then the unlisted resolver. *)
+let resolve_tool host path =
+  match List.find_opt (fun e -> e.path = path) host.entries with
+  | Some _ as found -> found
+  | None -> resolve_unlisted host path
+
+let warmed_up = ref false
+
+let warmup () =
+  if not !warmed_up then begin
+    warmed_up := true;
+    try
+      let ctx : Codemode_ocaml.context =
+        {
+          call_tool = (fun _ _ -> Error "warmup");
+          search = (fun _ -> Message.Null);
+          inputs = [];
+          session_id = "";
+          log = (fun _ -> ());
+          extensions = [ "fetch" ];
+          host_call = (fun _ _ -> Error "warmup");
+          bindings = [];
+          globals = ref [];
+          global_this = false;
+          directory = "";
+        }
+      in
+      ignore
+        (Codemode_ocaml.run ctx
+           "let xs : int list = [1; 2; 3] in let total = List.fold_left             (fun acc x -> acc + x) 0 xs in let label = \"sum=\" ^             string_of_json { total = total } in return { label = label;             ok = total > 0 }")
+    with _ -> ()
+  end
 
 (* tools["a-b"].work display for a dotted path. *)
 let tool_display path =
@@ -2723,10 +2811,10 @@ let execute_call host run entry method_name params =
     match method_name with
     | "tool" -> (
         let path = entry.name in
-        if not (List.exists (fun e -> e.path = path) host.entries) then
-          Error (unknown_tool host.entries path)
-        else
-          let tool = List.find (fun e -> e.path = path) host.entries in
+        match resolve_tool host path with
+        | None -> Error (unknown_tool host.entries path)
+        | Some tool ->
+          let path = tool.path in
           let input =
             if tool.freeform then
               match entry.input with
@@ -3886,11 +3974,12 @@ let execute_ocaml host ~session_id ~mode parsed =
               Error
                 (Printf.sprintf "Tool call limit of %d exceeded." max)
           | _ -> (
-              match List.find_opt (fun e -> e.path = path) host.entries with
+              match resolve_tool host path with
               | None ->
                   record path "error" input;
                   Error (unknown_tool host.entries path).message
               | Some tool ->
+                  let path = tool.path in
                   let input =
                     if tool.freeform then
                       match input with
@@ -3918,6 +4007,8 @@ let execute_ocaml host ~session_id ~mode parsed =
       bindings =
         host.seed_bindings
         @ (if mode.repl then repl_get host ~session_id else []);
+      globals = ref [];
+      global_this = mode.repl;
       directory = host.directory;
     }
   in
@@ -4175,6 +4266,8 @@ let execute_ocaml_journaled host run ~session_id ~mode ~timeout_ms parsed =
       bindings =
         host.seed_bindings
         @ (if mode.repl then repl_get host ~session_id else []);
+      globals = ref [];
+      global_this = mode.repl;
       directory = host.directory;
     }
   in
