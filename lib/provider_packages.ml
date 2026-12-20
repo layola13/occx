@@ -86,6 +86,7 @@ let table : (string * spec) list =
     ("@opencode/ai/providers/meta/images", { provider = "meta"; api = "meta-images"; auth = Api_key });
     ("@opencode/ai/providers/meta/messages", { provider = "meta"; api = "messages"; auth = Api_key });
     ("@opencode/ai/providers/meta/responses", { provider = "meta"; api = "responses"; auth = Api_key });
+    ("@opencode/ai/providers/meta/videos", { provider = "meta"; api = "meta-video"; auth = Api_key });
     ("@opencode/ai/providers/minimax", { provider = "minimax"; api = "messages"; auth = Api_key });
     ("@opencode/ai/providers/minimax/chat", { provider = "minimax"; api = "chat-completions"; auth = Api_key });
     ("@opencode/ai/providers/minimax/images", { provider = "minimax"; api = "minimax-images"; auth = Api_key });

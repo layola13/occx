@@ -151,6 +151,36 @@ let minimax_video_status body =
       status ~name:"MiniMax Video" ~table:minimax_video_status_table ~raw
         ~failed_tag:(failure_of minimax_video_failure_table code)
 
+(* --- Meta video (protocols/meta-video.ts) --- *)
+
+let meta_video_status_table =
+  [
+    ("queued", "running");
+    ("in_progress", "running");
+    ("completed", "completed");
+    ("failed", "failed");
+  ]
+
+let meta_video_failure_table =
+  [
+    ("content_policy_violation", "ContentFilter");
+    ("invalid_request", "InvalidRequest");
+  ]
+
+(* Job.status is required; a missing/non-string status is a decode
+   failure, not a running job. *)
+let meta_video_status body =
+  match field_string body "status" with
+  | None -> Invalid_output "Meta Video returned an invalid response"
+  | Some raw ->
+      let code =
+        match field body "error" with
+        | Some error -> field_string error "code"
+        | None -> None
+      in
+      status ~name:"Meta Video" ~table:meta_video_status_table ~raw
+        ~failed_tag:(failure_of meta_video_failure_table code)
+
 (* --- Queued image (test/lib/queued-image.ts protocol shape) --- *)
 
 let queued_image_status body =

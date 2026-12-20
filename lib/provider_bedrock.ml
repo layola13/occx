@@ -670,7 +670,7 @@ let media_base64 (asset : Ai_core.Media.asset) =
       in
       failwith
         (Printf.sprintf
-           "Bedrock Converse requires inline media (bytes or base64); %s             sources must be materialized first"
+           "Bedrock Converse requires inline media (bytes or base64); %s sources must be materialized first"
            source)
 
 let media_source (asset : Ai_core.Media.asset) =

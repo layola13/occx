@@ -3139,7 +3139,69 @@ let video_route provider =
         ( "https://generativelanguage.googleapis.com/v1beta",
           "/interactions",
           "/interactions" )
+  | "meta" -> Some ("https://api.meta.ai/v1", "/videos", "/videos")
   | _ -> None
+
+(* The protocol a video model speaks, from its package: a gateway
+   host (provider=opencode, package=meta/videos, base
+   .../inference/meta/v1) serves the meta-video protocol, and the
+   same holds for xai/openrouter/minimax/seedance/google video
+   packages. Without a video package the host provider is the
+   protocol, as before. *)
+let video_protocol resolved (ref : SM.model_ref) =
+  (* model.package is None when it equals the provider package
+     (models-dev.ts modelInfo), so the effective package falls
+     back to the snapshot's. *)
+  let package =
+    match resolved.model.package with
+    | Some _ as package -> package
+    | None ->
+        let package = resolved.snapshot.provider.package in
+        if package = "" then None else Some package
+  in
+  let spec =
+    match package with
+    | Some package -> (
+        match
+          Option.bind (Provider_packages.package_name package)
+            Provider_packages.get
+        with
+        | Some _ as spec -> spec
+        | None -> Provider_packages.get package)
+    | None -> None
+  in
+  match spec with
+  | Some spec -> (
+      match spec.api with
+      | "meta-video" -> "meta"
+      | "xai-video" -> "xai"
+      | "openrouter-video" -> "openrouter"
+      | "minimax-video" -> "minimax"
+      | "seedance-video" -> spec.provider
+      | "google-interactions-video" -> "google"
+      | _ -> ref.provider)
+  | None -> ref.provider
+
+(* Route base: the model's configured baseURL (a gateway base for
+   hosted protocols) over the protocol default. MiniMax video
+   paths carry /v2, so its base drops the /v1 it carries
+   (providers/minimax.ts), gateway or direct. *)
+let video_base resolved protocol default_base =
+  let base =
+    Option.value (setting_of resolved "baseURL") ~default:default_base
+  in
+  if protocol = "minimax" then Ai_media_jobs.minimax_video_base base
+  else base
+
+(* Meta addresses job paths with encodeURIComponent. *)
+let video_segment protocol id =
+  if protocol = "meta" then Ai_media_jobs.encode_uri_component id
+  else url_encode id
+
+let video_base_of resolved protocol =
+  match video_route protocol with
+  | Some (default_base, _, _) -> Some (video_base resolved protocol default_base)
+  | None -> setting_of resolved "baseURL"
 
 (* URL.origin: scheme/host lowercased, default port dropped,
    userinfo/query/fragment never part of it. *)
@@ -3410,7 +3472,8 @@ let video_provider_doc env (ref : SM.model_ref) provider_id =
   in
   let* resolved = lift (resolve env ref "video") in
   let* secret = lift (require_secret resolved) in
-  match video_route ref.provider with
+  let protocol = video_protocol resolved ref in
+  match video_route protocol with
   | None ->
       Error
         (Video_read_error
@@ -3420,15 +3483,10 @@ let video_provider_doc env (ref : SM.model_ref) provider_id =
                 message = Printf.sprintf "Video not found: %s" provider_id;
               }))
   | Some (default_base, _start_path, status_path) ->
-      let base =
-        let base =
-          Option.value (setting_of resolved "baseURL") ~default:default_base
-        in
-        if ref.provider = "minimax" then
-          Ai_media_jobs.minimax_video_base base
-        else base
+      let base = video_base resolved protocol default_base in
+      let url =
+        join_url base (status_path ^ "/" ^ video_segment protocol provider_id)
       in
-      let url = join_url base (status_path ^ "/" ^ url_encode provider_id) in
       let request =
         Provider_transport.make_request ~url ~body:""
           ~headers:
@@ -3445,7 +3503,7 @@ let video_provider_doc env (ref : SM.model_ref) provider_id =
              lift (parse_json_body ~status:info.status ref.provider text)
            in
            let doc =
-             if ref.provider = "minimax" then
+             if protocol = "minimax" then
                match Json.find "task" json with
                | Some (Json.Object _ as task) -> task
                | _ -> json
@@ -3472,13 +3530,13 @@ let video_callbacks env : Video_generation.callbacks =
                 Ok (Video_generation.Status_failed message)
             | Error (Video_read_error error) ->
                 Error (snd (gen_error_reason_message error))
-            | Ok (_resolved, _secret, doc, json) -> (
+            | Ok (resolved, _secret, doc, json) -> (
+                let protocol = video_protocol resolved ref in
                 let raw_status =
                   Option.value (string_field doc "status") ~default:""
                 in
                 match
-                  Ai_media_jobs.video_status_of ~provider:ref.provider
-                    raw_status
+                  Ai_media_jobs.video_status_of ~provider:protocol raw_status
                 with
                 | Some "completed" -> Ok Video_generation.Status_completed
                 | Some "running" ->
@@ -3488,15 +3546,31 @@ let video_callbacks env : Video_generation.callbacks =
                 | Some "failed" ->
                     let message =
                       match
-                        Ai_media_jobs.video_result_of ~provider:ref.provider
-                          ~id:remote json
+                        Ai_media_jobs.video_result_of
+                          ?base_url:(video_base_of resolved protocol)
+                          ~provider:protocol ~id:remote json
                       with
                       | Error e -> e.message
                       | Ok _ -> "Video generation failed"
                     in
                     Ok (Video_generation.Status_failed message)
                 | Some other -> Ok (Video_generation.Status_other other)
-                | None -> Ok (Video_generation.Status_other raw_status)))
+                | None ->
+                    (* Unknown/missing job status is InvalidOutput
+                       (media-protocol identity.status / decodeJson),
+                       terminal for the job. *)
+                    let message =
+                      match
+                        Ai_media_jobs.video_result_of
+                          ?base_url:(video_base_of resolved protocol)
+                          ~provider:protocol ~id:remote json
+                      with
+                      | Error e -> e.message
+                      | Ok _ ->
+                          Printf.sprintf
+                            "The provider reported the job as %s" raw_status
+                    in
+                    Ok (Video_generation.Status_failed message)))
         | _ -> Error "video record has no model");
     download =
       (fun ~id:_ record ->
@@ -3507,9 +3581,11 @@ let video_callbacks env : Video_generation.callbacks =
             | Error (Video_read_error error) ->
                 Error (gen_error_reason_message error)
             | Ok (resolved, secret, _doc, json) -> (
+                let protocol = video_protocol resolved ref in
                 match
-                  Ai_media_jobs.video_result_of ~provider:ref.provider
-                    ~id:remote json
+                  Ai_media_jobs.video_result_of
+                    ?base_url:(video_base_of resolved protocol)
+                    ~provider:protocol ~id:remote json
                 with
                 | Error e -> Error ("provider", e.message)
                 | Ok result ->
@@ -3529,12 +3605,8 @@ let video_callbacks env : Video_generation.callbacks =
                           | None -> Error ("provider", "no video data"))
                       | None, Some url ->
                           let provider_origin =
-                            match video_route ref.provider with
-                            | Some (default_base, _, _) ->
-                                origin_of
-                                  (Option.value
-                                     (setting_of resolved "baseURL")
-                                     ~default:default_base)
+                            match video_base_of resolved protocol with
+                            | Some base -> origin_of base
                             | None -> origin_of url
                           in
                           (match
@@ -3566,26 +3638,21 @@ let video_callbacks env : Video_generation.callbacks =
       (fun ~id record ->
         match (video_ref_of_record record, video_remote_of_record record) with
         | Some ref, Some remote -> (
-            match
-              ( Ai_media_jobs.video_cancel_spec ~provider:ref.provider
-                  ~id:remote,
-                video_route ref.provider )
-            with
-            | Ok (method_, path), Some (default_base, _start, _status) -> (
-                match resolve env ref "video" with
-                | Error _ -> ()
-                | Ok resolved -> (
+            match resolve env ref "video" with
+            | Error _ -> ()
+            | Ok resolved -> (
+                let protocol = video_protocol resolved ref in
+                match
+                  ( Ai_media_jobs.video_cancel_spec_host ~host:ref.provider
+                      ~provider:protocol ~id:remote,
+                    video_route protocol )
+                with
+                | Ok (method_, path), Some (default_base, _start, _status) -> (
                     match require_secret resolved with
                     | Error _ -> ()
                     | Ok secret ->
                         let base =
-                          let base =
-                            Option.value (setting_of resolved "baseURL")
-                              ~default:default_base
-                          in
-                          if ref.provider = "minimax" then
-                            Ai_media_jobs.minimax_video_base base
-                          else base
+                          video_base resolved protocol default_base
                         in
                         let request =
                           Provider_transport.make_request
@@ -3599,8 +3666,8 @@ let video_callbacks env : Video_generation.callbacks =
                         in
                         ignore (env.http request);
                         Background_jobs.settle_by_id id
-                          Background_jobs.Cancelled ""))
-            | _ -> ())
+                          Background_jobs.Cancelled "")
+                | _ -> ()))
         | _ -> ());
     progress =
       (fun ~id:_ _progress ->
@@ -3646,16 +3713,11 @@ let video_create env payload =
   let ref = Option.get (SM.model_ref payload) in
   let* resolved = resolve env ref "video" in
   let* secret = require_secret resolved in
-  match video_route ref.provider with
+  let protocol = video_protocol resolved ref in
+  match video_route protocol with
   | None -> Error (unsupported_route resolved PM.Image)
   | Some (default_base, start_path, _status_path) ->
-      let base =
-        let base =
-          Option.value (setting_of resolved "baseURL") ~default:default_base
-        in
-        if ref.provider = "minimax" then Ai_media_jobs.minimax_video_base base
-        else base
-      in
+      let base = video_base resolved protocol default_base in
       let frame_of_json = function
         | Json.String url -> Some (Ai_media_jobs.frame_url url)
         | Json.Object _ as obj ->
@@ -3699,7 +3761,7 @@ let video_create env payload =
       in
       let body_result =
         Ai_media_jobs.video_body
-          (Ai_media_jobs.video_options ~provider:ref.provider
+          (Ai_media_jobs.video_options ~provider:protocol
              ~model:resolved.model.model_id
              ~prompt:
                (Option.value (string_field payload "prompt") ~default:"")
@@ -3724,7 +3786,7 @@ let video_create env payload =
         | None -> body
       in
       let start_path =
-        if ref.provider = "xai" then Ai_media_jobs.xai_video_path native
+        if protocol = "xai" then Ai_media_jobs.xai_video_path native
         else start_path
       in
       let url =
@@ -3744,21 +3806,28 @@ let video_create env payload =
              parse_json_body ~status:info.status ref.provider text
            in
            let provider_id =
-             match ref.provider with
+             match protocol with
              | "xai" -> string_field json "request_id"
              | "minimax" -> string_field json "task_id"
+             | "meta" -> (
+                 (* StartResponse {id, status?}: a non-string status
+                    is a decode failure, like a missing id. *)
+                 match Json.find "status" json with
+                 | None | Some Json.Null | Some (Json.String _) ->
+                     string_field json "id"
+                 | Some _ -> None)
              | _ -> string_field json "id"
            in
            let start_status =
              let doc =
-               if ref.provider = "minimax" then
+               if protocol = "minimax" then
                  match Json.find "task" json with
                  | Some (Json.Object _ as task) -> task
                  | _ -> json
                else json
              in
              Option.bind (string_field doc "status")
-               (Ai_media_jobs.video_status_of ~provider:ref.provider)
+               (Ai_media_jobs.video_status_of ~provider:protocol)
            in
            (match provider_id with
             | None ->
@@ -3768,8 +3837,13 @@ let video_create env payload =
                        provider = ref.provider;
                        reason = "provider";
                        message =
-                         Printf.sprintf "%s/%s returned no video job"
-                           ref.provider ref.id;
+                         (if protocol = "meta" then
+                            (* StartResponse.id is required: a missing
+                               id is a decode failure. *)
+                            "Meta Video returned an invalid response"
+                          else
+                            Printf.sprintf "%s/%s returned no video job"
+                              ref.provider ref.id);
                        status = Some info.status;
                        retry_after_ms = None;
                      })
@@ -3779,8 +3853,8 @@ let video_create env payload =
                    | _ -> false ->
                 let message =
                   match
-                    Ai_media_jobs.video_result_of ~provider:ref.provider
-                      ~id:provider_id json
+                    Ai_media_jobs.video_result_of ~base_url:base
+                      ~provider:protocol ~id:provider_id json
                   with
                   | Error e -> e.message
                   | Ok _ -> "Video generation failed"
@@ -3858,23 +3932,17 @@ let video_get env id =
   | Some (ref, provider_id) -> (
       let* resolved = resolve env ref "video" in
       let* secret = require_secret resolved in
-      match video_route ref.provider with
+      let protocol = video_protocol resolved ref in
+      match video_route protocol with
       | None ->
           Error
             (SM.Video_not_found
                { id; message = Printf.sprintf "Video not found: %s" id })
       | Some (default_base, _start_path, status_path) ->
-          let base =
-            let base =
-              Option.value (setting_of resolved "baseURL")
-                ~default:default_base
-            in
-            if ref.provider = "minimax" then
-              Ai_media_jobs.minimax_video_base base
-            else base
-          in
+          let base = video_base resolved protocol default_base in
           let url =
-            join_url base (status_path ^ "/" ^ url_encode provider_id)
+            join_url base
+              (status_path ^ "/" ^ video_segment protocol provider_id)
           in
           let request =
             Provider_transport.make_request ~url ~body:""
@@ -3905,7 +3973,7 @@ let video_get env id =
                  parse_json_body ~status:info.status ref.provider text
                in
                let doc =
-                 if ref.provider = "minimax" then
+                 if protocol = "minimax" then
                    match Json.find "task" json with
                    | Some (Json.Object _ as task) -> task
                    | _ -> json
@@ -3915,14 +3983,13 @@ let video_get env id =
                  Option.value (string_field doc "status") ~default:""
                in
                let status =
-                 Ai_media_jobs.video_status_of ~provider:ref.provider
-                   raw_status
+                 Ai_media_jobs.video_status_of ~provider:protocol raw_status
                in
                match status with
                | Some "completed" -> (
                    match
-                     Ai_media_jobs.video_result_of ~provider:ref.provider
-                       ~id:provider_id json
+                     Ai_media_jobs.video_result_of ~base_url:base
+                       ~provider:protocol ~id:provider_id json
                    with
                    | Error e ->
                        Ok
@@ -3965,14 +4032,30 @@ let video_get env id =
                                                        expires) );
                                               ]
                                           | None -> [])
+                                       @ (match result.duration_seconds with
+                                          | Some duration ->
+                                              [
+                                                ( "durationSeconds",
+                                                  Json.Number
+                                                    (Printf.sprintf "%g"
+                                                       duration) );
+                                              ]
+                                          | None -> [])
+                                       @ (match result.width with
+                                          | Some width ->
+                                              [
+                                                ( "width",
+                                                  Json.Number
+                                                    (string_of_int width) );
+                                              ]
+                                          | None -> [])
                                        @
-                                       match result.duration_seconds with
-                                       | Some duration ->
+                                       match result.height with
+                                       | Some height ->
                                            [
-                                             ( "durationSeconds",
+                                             ( "height",
                                                Json.Number
-                                                 (Printf.sprintf "%g"
-                                                    duration) );
+                                                 (string_of_int height) );
                                            ]
                                        | None -> []);
                                    ] );
@@ -3994,8 +4077,8 @@ let video_get env id =
                | _ ->
                    let message =
                      match
-                       Ai_media_jobs.video_result_of
-                         ~provider:ref.provider ~id:provider_id json
+                       Ai_media_jobs.video_result_of ~base_url:base
+                         ~provider:protocol ~id:provider_id json
                      with
                      | Error e -> e.message
                      | Ok _ -> "Video generation failed"
@@ -4217,23 +4300,16 @@ let video_cancel env id =
   | Some (ref, provider_id) -> (
       let* resolved = resolve env ref "video" in
       let* secret = require_secret resolved in
+      let protocol = video_protocol resolved ref in
       match
-        ( Ai_media_jobs.video_cancel_spec ~provider:ref.provider
-            ~id:provider_id,
-          video_route ref.provider )
+        ( Ai_media_jobs.video_cancel_spec_host ~host:ref.provider
+            ~provider:protocol ~id:provider_id,
+          video_route protocol )
       with
       | Error e, _ ->
           Error (SM.Invalid_request { message = e.message; field = None })
       | Ok (method_, path), Some (default_base, _start, _status) ->
-          let base =
-            let base =
-              Option.value (setting_of resolved "baseURL")
-                ~default:default_base
-            in
-            if ref.provider = "minimax" then
-              Ai_media_jobs.minimax_video_base base
-            else base
-          in
+          let base = video_base resolved protocol default_base in
           let request =
             Provider_transport.make_request ~url:(join_url base path)
               ~body:(if method_ = "POST" then "{}" else "")
@@ -4289,11 +4365,8 @@ let video_download_url env id url =
       let* resolved = resolve env ref "video" in
       let* secret = require_secret resolved in
       let provider_origin =
-        match video_route ref.provider with
-        | Some (default_base, _, _) ->
-            origin_of
-              (Option.value (setting_of resolved "baseURL")
-                 ~default:default_base)
+        match video_base_of resolved (video_protocol resolved ref) with
+        | Some base -> origin_of base
         | None -> origin_of url
       in
       download_asset ~provider_origin env resolved secret url
@@ -4356,11 +4429,8 @@ let video_download env id =
           let* resolved = resolve env ref "video" in
           let* secret = require_secret resolved in
           let provider_origin =
-            match video_route ref.provider with
-            | Some (default_base, _, _) ->
-                origin_of
-                  (Option.value (setting_of resolved "baseURL")
-                     ~default:default_base)
+            match video_base_of resolved (video_protocol resolved ref) with
+            | Some base -> origin_of base
             | None -> origin_of url
           in
           download_asset ~provider_origin env resolved secret url

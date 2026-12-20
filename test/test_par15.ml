@@ -1,9 +1,9 @@
 open Ocaml_opencode_lib
 
 let () =
-  (* 130 bundled entrypoints, 35 providers: exact match with
+  (* 131 bundled entrypoints, 35 providers: exact match with
      provider-packages.generated.ts (machine-diffed 2026-12-18). *)
-  assert (List.length Provider_packages.table = 130);
+  assert (List.length Provider_packages.table = 131);
   let providers =
     List.sort_uniq String.compare
       (List.map (fun (_, spec) -> spec.Provider_packages.provider)
