@@ -122,26 +122,72 @@ let cli_config_content () =
       | _ -> None)
   | _ -> None
 
-let load_config path =
-  let file =
-    match
-      match read_file path with
-      | Some _ as found -> found
-      | None when Filename.basename path = "cli.json" ->
-          (* legacy tui.json migration source, read only while
-             cli.json does not exist *)
-          read_file (Filename.concat (Filename.dirname path) "tui.json")
-      | None -> None
-    with
-    | None -> Json.Object []
-    | Some text -> (
-        match Json.parse text with
-        | Ok json -> json
-        | Error _ -> Json.Object [])
-  in
+(* cli/src/config/config.ts `last`: the service keeps the last
+   successfully loaded (or updated) config, starting from
+   merge(content) -- the env content alone. get() returns [last]
+   when the file cannot be loaded (invalid JSONC, a non-record
+   document, or a read error other than NotFound) instead of
+   resetting every setting; a missing file loads as
+   merge(content) and becomes the new [last]. *)
+let last_good : (string, Json.t) Hashtbl.t = Hashtbl.create 4
+let last_good_mutex = Mutex.create ()
+
+let with_last_good f =
+  Mutex.lock last_good_mutex;
+  Fun.protect ~finally:(fun () -> Mutex.unlock last_good_mutex) f
+
+let initial_last () =
   match cli_config_content () with
-  | Some content -> merge_records file content
-  | None -> file
+  | Some content -> content
+  | None -> Json.Object []
+
+let remember_last path config =
+  with_last_good (fun () -> Hashtbl.replace last_good path config);
+  config
+
+let recall_last path =
+  with_last_good (fun () -> Hashtbl.find_opt last_good path)
+  |> Option.value ~default:(initial_last ())
+
+(* `Missing only for NotFound; any other read failure is a load
+   failure in the original (catchReason NotFound), not an empty
+   config. *)
+let read_config_file path =
+  match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> `Missing
+  | exception Unix.Unix_error _ -> `Unreadable
+  | fd ->
+      let channel = Unix.in_channel_of_descr fd in
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr channel)
+        (fun () ->
+          try
+            `Text
+              (really_input_string channel (in_channel_length channel))
+          with Sys_error _ -> `Unreadable)
+
+let load_config path =
+  let merged file =
+    match cli_config_content () with
+    | Some content -> merge_records file content
+    | None -> file
+  in
+  let source =
+    match read_config_file path with
+    | `Missing when Filename.basename path = "cli.json" ->
+        (* legacy tui.json migration source, read only while
+           cli.json does not exist *)
+        read_config_file
+          (Filename.concat (Filename.dirname path) "tui.json")
+    | source -> source
+  in
+  match source with
+  | `Missing -> remember_last path (merged (Json.Object []))
+  | `Unreadable -> recall_last path
+  | `Text text -> (
+      match Json.parse text with
+      | Ok (Json.Object _ as json) -> remember_last path (merged json)
+      | Ok _ | Error _ -> recall_last path)
 
 let stored_of_config config (setting : Tui_dialogs.setting) =
   match get_path config setting.path with
@@ -158,21 +204,35 @@ let rec mkdir_p dir =
 
 (* Persist one setting change; returns the new config. Writing
    goes through a temp file + rename so a crash cannot truncate
-   the user's TUI config. *)
+   the user's TUI config. config.ts update() loads first and
+   fails ("Failed to update CLI config") when the file on disk
+   is invalid, leaving it untouched; the caller keeps the
+   previous config, so an invalid file is never overwritten
+   from the last-good copy. *)
 let save_setting ~path config (setting : Tui_dialogs.setting) value =
-  let config =
-    set_path config setting.path (json_of_setting_value value)
+  let disk_valid =
+    match read_config_file path with
+    | `Missing -> true
+    | `Unreadable -> false
+    | `Text text -> (
+        match Json.parse text with Ok (Json.Object _) -> true | _ -> false)
   in
-  mkdir_p (Filename.dirname path);
-  let tmp = path ^ ".tmp" in
-  let channel = open_out_bin tmp in
-  Fun.protect
-    ~finally:(fun () -> close_out_noerr channel)
-    (fun () ->
-      output_string channel (Json.to_string_pretty config);
-      output_char channel '\n');
-  Unix.rename tmp path;
-  config
+  if not disk_valid then config
+  else begin
+    let config =
+      set_path config setting.path (json_of_setting_value value)
+    in
+    mkdir_p (Filename.dirname path);
+    let tmp = path ^ ".tmp" in
+    let channel = open_out_bin tmp in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () ->
+        output_string channel (Json.to_string_pretty config);
+        output_char channel '\n');
+    Unix.rename tmp path;
+    remember_last path config
+  end
 
 let find_setting id =
   List.find_opt

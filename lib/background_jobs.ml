@@ -28,6 +28,11 @@ type job = {
   command : string option;
   path : string option;
   model : string option;
+  (* schema/shell-persistent.ts marker: a shell job started to
+     outlive the task. job.list carries it as `persistent: true`
+     (ShellPersistent.present); run's background wait skips it
+     and quiet-cancels it on exit. *)
+  persistent : bool;
   mutable status : status;
   mutable body : string;
   mutable quiet_cancelled : bool;
@@ -59,6 +64,7 @@ let with_lock f =
   Fun.protect ~finally:(fun () -> Mutex.unlock mutex) f
 
 let register ~session_id ~kind ?command ?path ?model ?id
+    ?(persistent = false)
     ?(cancel = fun () -> ()) ?(poll = fun () -> None)
     ?(notice_metadata = ref []) () =
   with_lock (fun () ->
@@ -77,6 +83,7 @@ let register ~session_id ~kind ?command ?path ?model ?id
           command;
           path;
           model;
+          persistent;
           status = Running;
           body = "";
           quiet_cancelled = false;

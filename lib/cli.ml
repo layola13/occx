@@ -13472,7 +13472,24 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                    (Some (Json.to_string payload))
                with
                | None -> fail ~session_id "Prompt was not promoted"
-               | Some _ ->
+               | Some admission ->
+                   (* noninteractive.ts: jobs this prompt started are
+                      those started at/after the admission time;
+                      older ones belong to someone else. *)
+                   let since_ms =
+                     let admitted =
+                       match
+                         Option.bind
+                           (Json.find "time" (data_of admission))
+                           (Json.find "created")
+                       with
+                       | Some (Json.Number text) ->
+                           float_of_string_opt text
+                       | _ -> None
+                     in
+                     Option.value admitted
+                       ~default:(Unix.gettimeofday () *. 1000.)
+                   in
                    let replied = Hashtbl.create 8 in
                    let rendered = Hashtbl.create 8 in
                    let emit type_ timestamp data =
@@ -13792,13 +13809,133 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                        | _ -> ()
                      end
                    in
+                   (* noninteractive.ts background(): the jobs this
+                      prompt started, excluding persistent shells
+                      (they outlive the task on purpose; waiting on
+                      one would keep the run open forever), or a
+                      queued/running wake in a tracked session.
+                      Only tracked sessions wake the wait: an older
+                      child may itself be waiting for this run to
+                      exit, and other sessions on a shared server
+                      are left alone. *)
+                   let job_sessions = Hashtbl.create 8 in
+                   Hashtbl.replace job_sessions session_id ();
+                   let waited = ref false in
+                   let shown = ref 0 in
+                   let list_jobs () =
+                     match
+                       json_request ~method_:"GET"
+                         ("/api/experimental/job?sessionID=" ^ session_id
+                        ^ "&descendants=true")
+                         None
+                     with
+                     | Some json -> (
+                         match data_of json with
+                         | Json.Array jobs -> jobs
+                         | _ -> [])
+                     | None -> []
+                   in
+                   let job_started job =
+                     match
+                       Option.bind (Json.find "time" job)
+                         (Json.find "started")
+                     with
+                     | Some (Json.Number text) ->
+                         Option.value (float_of_string_opt text)
+                           ~default:0.
+                     | _ -> 0.
+                   in
+                   let persistent_shell job =
+                     string_field "kind" job = Some "shell"
+                     && Json.find "persistent" job = Some (Json.Bool true)
+                   in
+                   (* Persistent shells outlive the turn by design;
+                      stop this run's remaining ones before the
+                      process exits, quiet so no cancellation
+                      notice wakes the session (finally in the
+                      original, every exit path). *)
+                   let stop_persistent_shells () =
+                     list_jobs ()
+                     |> List.filter (fun job ->
+                            job_started job >= since_ms
+                            && persistent_shell job)
+                     |> List.iter (fun job ->
+                            match string_field "id" job with
+                            | Some id ->
+                                ignore
+                                  (request ~method_:"POST"
+                                     ("/api/experimental/job/" ^ id
+                                    ^ "/cancel?quiet=true")
+                                     (Some "{}"))
+                            | None -> ())
+                   in
+                   let finish code =
+                     stop_persistent_shells ();
+                     code
+                   in
+                   let background_pending () =
+                     let running =
+                       list_jobs ()
+                       |> List.filter (fun job ->
+                              job_started job >= since_ms
+                              && string_field "status" job
+                                 = Some "running"
+                              && not (persistent_shell job))
+                     in
+                     List.iter
+                       (fun job ->
+                         Option.iter
+                           (fun id -> Hashtbl.replace job_sessions id ())
+                           (string_field "sessionID" job);
+                         if string_field "kind" job = Some "subagent"
+                         then
+                           Option.iter
+                             (fun id ->
+                               Hashtbl.replace job_sessions id ())
+                             (string_field "childSessionID" job))
+                       running;
+                     if running <> [] then `Jobs running
+                     else
+                       let inbox_pending =
+                         Hashtbl.fold
+                           (fun id () acc ->
+                             acc
+                             ||
+                             match
+                               json_request ~method_:"GET"
+                                 ("/api/session/" ^ id ^ "/inbox") None
+                             with
+                             | Some json -> (
+                                 match data_of json with
+                                 | Json.Array (_ :: _) -> true
+                                 | _ -> false)
+                             | None -> false)
+                           job_sessions false
+                       in
+                       if inbox_pending then `Wake
+                       else
+                         match
+                           json_request ~method_:"GET"
+                             "/api/session/active" None
+                         with
+                         | Some json -> (
+                             match data_of json with
+                             | Json.Object fields
+                               when List.exists
+                                      (fun (id, _) ->
+                                        Hashtbl.mem job_sessions id)
+                                      fields ->
+                                 `Wake
+                             | _ -> `Done)
+                         | None -> `Done
+                   in
                    let rec poll () =
                      if !run_signal_exit <> 0 then begin
                        ignore
                          (request ~method_:"POST"
                             ("/api/session/" ^ session_id ^ "/interrupt")
                             (Some "{}"));
-                       !run_signal_exit
+                       finish !run_signal_exit
                      end
                      else begin
                        (* permission asks: auto once / reject+warning *)
@@ -13926,12 +14063,17 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                                  in
                                  go false messages
                                in
-                               let idle =
-                                 List.find_opt
+                               let idles =
+                                 List.filter
                                    (fun m ->
                                      Json.find "type" m
                                      = Some (Json.String "idle"))
                                    after
+                               in
+                               let idle =
+                                 match idles with
+                                 | first :: _ -> Some first
+                                 | [] -> None
                                in
                                (* Settled steps render as they land;
                                   the idle marker reconciles the rest. *)
@@ -13948,14 +14090,91 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                                 | None ->
                                     Thread.delay 0.2;
                                     poll ()
-                                | Some idle ->
-                                    let outcome =
-                                      match Json.find "outcome" idle with
-                                      | Some (Json.String o) -> o
-                                      | _ -> "succeeded"
-                                    in
-                                    if outcome = "succeeded" then 0
-                                    else begin
+                                | Some _ -> (
+                                    match background_pending () with
+                                    | `Jobs running ->
+                                        waited := true;
+                                        if List.length running <> !shown
+                                        then begin
+                                          shown := List.length running;
+                                          let jobs =
+                                            Json.Array
+                                              (List.map
+                                                 (fun job ->
+                                                   Json.Object
+                                                     (List.filter_map
+                                                        (fun name ->
+                                                          Option.map
+                                                            (fun value ->
+                                                              ( name,
+                                                                Json.String
+                                                                  value ))
+                                                            (string_field
+                                                               name job))
+                                                        [ "id"; "kind";
+                                                          "title" ]))
+                                                 running)
+                                          in
+                                          if
+                                            not
+                                              (emit "background_wait"
+                                                 (Int64.to_string
+                                                    (Message.now_ms ()))
+                                                 [ ("jobs", jobs) ])
+                                          then
+                                            sink.Run_cmd.stdout
+                                              (Run_cmd.text_dim
+                                              ^ Printf.sprintf
+                                                  "waiting for %d \
+                                                   background job%s"
+                                                  (List.length running)
+                                                  (if
+                                                     List.length running
+                                                     = 1
+                                                   then ""
+                                                   else "s")
+                                              ^ Run_cmd.text_normal
+                                              ^ "\n")
+                                        end;
+                                        Thread.delay 0.2;
+                                        poll ()
+                                    | `Wake ->
+                                        waited := true;
+                                        Thread.delay 0.2;
+                                        poll ()
+                                    | `Done ->
+                                        (* finalError: the first idle
+                                           closes this prompt's turn;
+                                           later ones count only as
+                                           replies woken by this
+                                           prompt's background jobs. *)
+                                        let turns =
+                                          if !waited then idles
+                                          else
+                                            match idles with
+                                            | first :: _ -> [ first ]
+                                            | [] -> []
+                                        in
+                                        let outcome_of idle =
+                                          match Json.find "outcome" idle with
+                                          | Some (Json.String o) -> o
+                                          | _ -> "succeeded"
+                                        in
+                                        let idle =
+                                          match
+                                            List.find_opt
+                                              (fun idle ->
+                                                outcome_of idle
+                                                <> "succeeded")
+                                              turns
+                                          with
+                                          | Some idle -> idle
+                                          | None -> List.hd turns
+                                        in
+                                        let outcome = outcome_of idle in
+                                        if outcome = "succeeded" then
+                                          finish 0
+                                        else begin
                                       let error_json = Json.find "error" idle in
                                       let message =
                                         match error_json with
@@ -14004,8 +14223,9 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
                                               }
                                         | None -> None
                                       in
-                                      fail ~session_id ?error message
-                                    end)
+                                      finish
+                                        (fail ~session_id ?error message)
+                                        end))
                            | _ ->
                                Thread.delay 0.2;
                                poll ())
@@ -14039,28 +14259,27 @@ let run_command args =
             is_tty = Unix.isatty Unix.stdout;
           }
         in
-        (* SIGINT/SIGTERM/SIGHUP (index.ts + shutdown-deadline):
-           cancel the session, persist, exit 130/143. The remote
-           poll interrupts the server session on signal. *)
+        (* SIGINT/SIGTERM (index.ts + shutdown-deadline.ts):
+           cancel the session, persist, exit 130/143, bounded by
+           the client-service shutdown deadline; a second signal
+           exits at once. SIGHUP forwards as SIGTERM only with a
+           terminal. The remote poll interrupts the server
+           session on signal. *)
         run_signal_exit := 0;
         Run_cmd.set_cancelled false;
         noninteractive_forms := true;
-        let on_signal code _ =
-          run_signal_exit := code;
-          Run_cmd.set_cancelled true;
-          List.iter
-            (fun id -> ignore (Session_execution.interrupt id))
-            (Session_execution.active ())
+        let release_deadline =
+          Shutdown_deadline.install
+            ~on_first:(fun signum ->
+              run_signal_exit := (if signum = Sys.sigint then 130 else 143);
+              Run_cmd.set_cancelled true;
+              List.iter
+                (fun id -> ignore (Session_execution.interrupt id))
+                (Session_execution.active ()))
+            ()
         in
-        let old_int = Sys.signal Sys.sigint (Sys.Signal_handle (on_signal 130)) in
-        let old_term =
-          Sys.signal Sys.sigterm (Sys.Signal_handle (on_signal 143))
-        in
-        let old_hup = Sys.signal Sys.sighup (Sys.Signal_handle (on_signal 143)) in
         let restore_signals () =
-          ignore (Sys.signal Sys.sigint old_int);
-          ignore (Sys.signal Sys.sigterm old_term);
-          ignore (Sys.signal Sys.sighup old_hup);
+          release_deadline ();
           noninteractive_forms := false
         in
         (* run.ts validates fork/worktree before reading stdin: a
@@ -20017,7 +20236,20 @@ let auth_account_command ~kind args =
                 (match kind with
                  | `Logout ->
                      Auth_login.logout
-                       ~remove:(auth_credential_remove ctx)
+                       ~remove:(fun id ->
+                         (* handlers/auth/logout.ts: credentials are
+                            global, so removal runs in the global
+                            config Location; waitForPlugins(client,
+                            Global.Path.config) before
+                            credential.remove so a sign-in method
+                            can revoke remotely first. Here plugin
+                            load is in-process and its config
+                            directories include the global config
+                            directory (load_server_plugins); run a
+                            deferred load to completion before the
+                            revoke in auth_credential_remove. *)
+                         run_deferred_plugins ctx;
+                         auth_credential_remove ctx id)
                        (auth_client ctx) input
                  | `Switch ->
                      Auth_login.switch
@@ -22571,14 +22803,18 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
              until stdin ends/closes, then shuts down. *)
           let stdin_closed = ref false in
           let signal_stop = ref false in
-          let on_signal code _ =
-            serve_signal_exit_code := code;
-            signal_stop := true
+          (* shutdown-deadline.ts: teardown bounded by the
+             client-service deadline (Service.shutdown_deadline_ms);
+             a second signal reports and exits at once, SIGHUP
+             forwards as SIGTERM only with a terminal. *)
+          let _release_deadline =
+            Shutdown_deadline.install
+              ~on_first:(fun signum ->
+                serve_signal_exit_code :=
+                  (if signum = Sys.sigint then 130 else 143);
+                signal_stop := true)
+              ()
           in
-          Sys.set_signal Sys.sigint
-            (Sys.Signal_handle (on_signal 130));
-          Sys.set_signal Sys.sigterm
-            (Sys.Signal_handle (on_signal 143));
           if resolved.mode = Service.Stdio_mode then
             ignore
               (Thread.create
@@ -25160,10 +25396,16 @@ let mcp_command args =
    clears the file list, a missing key keeps it). Content that is
    not a record, or whose plugins value fails the Plugin schema
    (string | {package, options?}), fails the Info decode and is
-   ignored entirely, keeping the file list. An unreadable/invalid
-   cli.json likewise drops out, leaving only the env content (the
-   service's last-good value starts as merge(content)). No {env:}
-   substitution happens on this path, unlike server config. *)
+   ignored entirely, keeping the file list. An invalid cli.json
+   fails the load and get() returns the service's last-good
+   value (config.ts `last`, starting as merge(content)): within
+   one process a file edited into invalidity keeps the plugins
+   from the last successful load instead of dropping to the env
+   content alone; a missing file loads as merge(content) and
+   replaces last-good. No {env:} substitution happens on this
+   path, unlike server config. *)
+let cli_config_plugins_last : (string * Json.t list) list ref = ref []
+
 let cli_config_plugins path =
   let valid_entry = function
     | Json.String _ -> true
@@ -25192,7 +25434,7 @@ let cli_config_plugins path =
   in
   let file =
     match (try Some (read_file path) with Sys_error _ -> None) with
-    | None -> Some None
+    | None -> if Sys.file_exists path then None else Some None
     | Some text -> of_text text
   in
   let content =
@@ -25200,10 +25442,25 @@ let cli_config_plugins path =
     | Some text when text <> "" -> of_text text
     | _ -> Some None
   in
-  match content with
-  | Some (Some entries) -> entries
-  | Some None | None -> (
-      match file with Some (Some entries) -> entries | _ -> [])
+  let remember entries =
+    cli_config_plugins_last :=
+      (path, entries)
+      :: List.remove_assoc path !cli_config_plugins_last;
+    entries
+  in
+  match file with
+  | None ->
+      (* Load failed: last-good, which starts as merge(content). *)
+      (match List.assoc_opt path !cli_config_plugins_last with
+       | Some entries -> entries
+       | None -> (
+           match content with Some (Some entries) -> entries | _ -> []))
+  | Some file_plugins ->
+      remember
+        (match content with
+         | Some (Some entries) -> entries
+         | Some None | None -> (
+             match file_plugins with Some entries -> entries | None -> []))
 
 let plugin_entry_target = function
   | Json.String target -> Some target

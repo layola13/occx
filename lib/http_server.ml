@@ -1224,41 +1224,21 @@ let web_ui_response request =
       String.sub normalized 1 (String.length normalized - 1)
     in
     if not (web_bundle_available ()) then
-      (* No bundle: do not serve the shell snapshot, whose
-         /_assets references would all 404 and white-screen.
-         The API stays up; say so plainly (the original
-         headless build answers an empty 404 here). *)
-      if key <> "favicon.ico" && Server9.is_static_asset_path key then
+      (* app-assets.ts headless mode: an explicit --skip-web-ui
+         build embeds an empty archive and load() returns empty
+         files (immutable) instead of failing, so API routes keep
+         working cleanly. serveUI over empty files: a static-asset
+         path 404s no-store, every other non-API path (any method,
+         favicon included) falls through to the missing
+         index.html and answers an empty 404. *)
+      if Server9.is_static_asset_path key then
         Some
           {
             status = 404;
             headers = [ ("cache-control", "no-store") ];
             body = "";
           }
-      else if request.method_ <> "GET" && request.method_ <> "HEAD" then
-        Some { status = 405; headers = []; body = "" }
-      else
-        Some
-          {
-            status = 404;
-            headers =
-              [
-                ("content-type", "text/html");
-                ("cache-control", "no-store");
-                ("x-content-type-options", "nosniff");
-              ];
-            body =
-              (if request.method_ = "HEAD" then ""
-               else
-                 "<!doctype html>\n<html lang=\"en\"><head><meta \
-                  charset=\"utf-8\"><title>OpenCode</title></head>\
-                  <body><h1>OpenCode server</h1><p>The web UI assets \
-                  are not included in this build. The API is available \
-                  under /api. To serve the web UI, place the web bundle \
-                  in a web/ directory next to the executable or set \
-                  OPENCODE_WEB_DIR to the bundle directory.</p>\
-                  </body></html>\n");
-          }
+      else Some { status = 404; headers = []; body = "" }
     else
     let shell =
       Option.value (Openapi.web_shell_text ())

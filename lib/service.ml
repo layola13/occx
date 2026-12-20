@@ -930,6 +930,10 @@ let decide found ?version () =
 
 (* --- stop (effect/service.ts terminate) --- *)
 
+(* packages/client/src/service.ts: the single source both the
+   stop poll below (service-timing.ts stopPollAttempts) and the
+   cli shutdown deadline (shutdown-deadline.ts, here
+   Shutdown_deadline) read; do not re-declare the values. *)
 let shutdown_deadline_ms = 10_000
 let shutdown_log_flush_ms = 1_500
 

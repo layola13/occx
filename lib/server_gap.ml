@@ -4892,6 +4892,7 @@ let job_json (job : Background_jobs.job) =
     @ (match job.kind with
        | Background_jobs.Shell -> [ ("shellID", Json.String job.id) ]
        | _ -> [])
+    @ (if job.persistent then [ ("persistent", Json.Bool true) ] else [])
     @ (match job.command with
        | Some command -> [ ("command", Json.String command) ]
        | None -> [])
@@ -13502,10 +13503,36 @@ let handler state (request : Http_server.request)
       let session_filter = Http_server.query_param request "sessionID" in
       let kind_filter = Http_server.query_param request "kind" in
       let status_filter = Http_server.query_param request "status" in
+      let descendants =
+        Http_server.query_param request "descendants" = Some "true"
+      in
       let field name item =
         match Json.find name item with
         | Some (Json.String value) -> Some value
         | _ -> None
+      in
+      (* SessionBackground.list: descendants walks the parent
+         chain (cycle-safe) from the job's session to the filter
+         session. Without a database only the exact session
+         matches, as before. *)
+      let descends from ancestor =
+        let parent_of id =
+          match state.db with
+          | Some db -> (
+              match Sqlite_store.get_session_metadata db id with
+              | Ok (Some session) -> session.Session.parentID
+              | _ -> None)
+          | None -> None
+        in
+        let rec go seen current =
+          if current = ancestor then true
+          else if List.mem current seen then false
+          else
+            match parent_of current with
+            | Some parent -> go (current :: seen) parent
+            | None -> false
+        in
+        go [] from
       in
       let jobs =
         (Background_jobs.all_jobs () |> List.map job_json)
@@ -13518,7 +13545,12 @@ let handler state (request : Http_server.request)
         |> List.filter (fun item ->
                (match session_filter with
                 | None -> true
-                | Some id -> field "sessionID" item = Some id)
+                | Some id ->
+                    if descendants then
+                      match field "sessionID" item with
+                      | Some owner -> descends owner id
+                      | None -> false
+                    else field "sessionID" item = Some id)
                && (match kind_filter with
                    | None -> true
                    | Some kind -> field "kind" item = Some kind)

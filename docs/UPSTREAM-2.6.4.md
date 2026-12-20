@@ -277,6 +277,31 @@ last-good fallback (config.ts `last`), shutdown deadline
 constants sourced from client service, app-assets headless
 empty-archive API-only mode. Next: Web UI.
 
+Batch 7 leftovers (par213c): cli config get() now returns the
+last-good config on an invalid/unreadable cli.json (starting
+from merge(content); a missing file replaces it) and update()
+refuses to overwrite an invalid file; the plugins reader shares
+the rule. Shutdown deadline constants are read from the client
+service values (Service.shutdown_deadline_ms/log_flush_ms, the
+same source the stop poll derives from) and the deadline is
+installed around the serve/run signal teardown (second signal
+exits at once, SIGHUP forwards as SIGTERM only with a terminal;
+no LayerNode pending registry, so the report's empty case).
+App-assets headless empty archive: non-API paths answer the
+serveUI empty 404 (static assets no-store), API untouched. Run
+noninteractive waits for this prompt's background jobs
+(persistent shells excluded), wakes only on tracked sessions'
+inbox/active state, renders background_wait, and quiet-cancels
+its persistent shells on every exit path; the persistent
+marker now rides tool_bash -> Background_jobs -> job.list, and
+job.list descendants walks the parent chain. Auth logout runs
+the (in-process, global-config-dir-inclusive) plugin load to
+completion before the remote revoke. Still open: external
+plugin-registered sign-in methods have no revoke registry here,
+codemode persistent shells are not job.list entries, and the
+cli config schema-invalid (well-formed JSON, wrong field types)
+case still loads instead of falling back to last-good.
+
 ## Batch 8 (par211a): stash flock/watch, program-status done/error
 
 - Prompt stash (prompt/stash.tsx + util/flock.ts + util/watch.ts):

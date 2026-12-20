@@ -1019,7 +1019,7 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
                let notice_metadata = ref [] in
                Background_jobs.watch
                  (Background_jobs.register ~session_id ~notice_metadata
-                    ~kind:Background_jobs.Shell ~id:shell_id
+                    ~kind:Background_jobs.Shell ~id:shell_id ~persistent
                     ~command:input.command ~path:output_path
                     ~cancel:(fun () ->
                       (* setsid group kill; original grace is 3s
