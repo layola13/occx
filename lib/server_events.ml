@@ -2209,7 +2209,16 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
     let owned = ref false in
     (try
        let rec loop () =
-         let raw = Http_server.read_request client in
+         match
+           (try `Raw (Http_server.read_request ?password client)
+            with Http_server.Expectation_failed (keep_alive, head) ->
+              `Expect (keep_alive, head))
+         with
+         | `Expect (keep_alive, head) ->
+             Http_server.write_all client
+               (Http_server.expectation_failed_response keep_alive head);
+             if keep_alive then loop ()
+         | `Raw raw -> (
          match Http_server.parse_request raw with
          | Ok request when request.method_ = "CONNECT" ->
              (* No connect handler: Node destroys the socket. *)
@@ -2315,7 +2324,11 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                             ^ "date: " ^ Http_server.http_date_now ()
                             ^ "\r\n"
                             ^ (if conn.chunked then
-                                 "connection: keep-alive\r\n"
+                                 (if
+                                    Http_server.keep_alive_of_request
+                                      request
+                                  then "connection: keep-alive\r\n"
+                                  else "connection: close\r\n")
                                  ^ "transfer-encoding: chunked\r\n\r\n"
                                else "connection: close\r\n\r\n"));
                          List.iter
@@ -2408,7 +2421,7 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
                    Http_server.write_all client
                      (Http_server.render_response ~keep_alive response);
                    if keep_alive then loop ()
-                 end)
+                 end))
        in
        loop ()
      with

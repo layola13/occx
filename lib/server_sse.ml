@@ -336,8 +336,13 @@ let response_head_for request =
          @ [ ("vary", "Origin") ]
          @ Http_server.cors_headers request))
   ^ "date: " ^ Http_server.http_date_now () ^ "\r\n"
+  (* A Connection: close request (or an unread Expect body) keeps
+     chunked framing but echoes connection: close (par179). *)
   ^ (if chunked then
-       "connection: keep-alive\r\n" ^ "transfer-encoding: chunked\r\n\r\n"
+       (if Http_server.keep_alive_of_request request then
+          "connection: keep-alive\r\n"
+        else "connection: close\r\n")
+       ^ "transfer-encoding: chunked\r\n\r\n"
      else "connection: close\r\n\r\n")
 
 (* Node streams chunked: each SSE frame is one chunk. *)
@@ -513,7 +518,13 @@ let serve_fd ?password ?(heartbeat = heartbeat_interval) ?should_stop ~bus
     if List.mem fd readable then begin
       let client, _ = Unix.accept ~cloexec:true fd in
       try
-        let raw = Http_server.read_request client in
+        let raw =
+          try Http_server.read_request ?password client
+          with Http_server.Expectation_failed (keep_alive, head) ->
+            Http_server.write_all client
+              (Http_server.expectation_failed_response keep_alive head);
+            raise End_of_file
+        in
         match Http_server.parse_request raw with
         | Ok request when request.method_ = "CONNECT" ->
             Unix.close client

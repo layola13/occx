@@ -454,7 +454,12 @@ let parse_request raw =
                       | None -> false
                     in
                     let body_result =
-                      if chunked then decode_chunked raw_body
+                      (* Expect: 100-continue on a route that does
+                         not read the body: read_request returned
+                         the head alone (par179). *)
+                      if List.mem_assoc "x-expect-unread" headers then
+                        Ok ""
+                      else if chunked then decode_chunked raw_body
                       else
                         match lengths with
                         | first :: _ ->
@@ -1473,14 +1478,18 @@ let payload_operations =
     "generate.decisions";
     "generate.image";
     "generate.speech";
+    "generate.text";
+    "generate.textLegacy";
     "generate.transcription";
     "generate.video.create";
     "integration.command.connect";
     "integration.connect.external";
     "integration.connect.key";
+    "integration.oauth.complete";
     "integration.oauth.connect";
     "integration.wellknown.add";
     "machine.add";
+    "machine.file.ticket";
     "machine.update";
     "mcp.add";
     "mcp.app.call";
@@ -1520,6 +1529,7 @@ let payload_operations =
     "session.switchAgent";
     "session.switchModel";
     "session.synthetic";
+    "session.terminal";
     "session.update";
     "session.view";
     "shell.create";
@@ -1618,7 +1628,8 @@ let unsupported_content_type request route =
         String.lowercase_ascii media = "application/json"
         || route.Protocol.operation = "experimental.blob.create"
         || route.Protocol.operation = "experimental.fs.write"
-        || request.body = ""
+        || (request.body = ""
+            && header request "x-expect-unread" = None)
         || not (route_has_payload route.Protocol.operation)
       then None
       else
@@ -2180,7 +2191,8 @@ let keep_alive_of_request request =
         |> List.map (fun part -> trim (String.lowercase_ascii part))
     | None -> []
   in
-  if List.mem "close" tokens then false
+  if header request "x-expect-unread" <> None then false
+  else if List.mem "close" tokens then false
   else if header request "x-http-version" = Some "HTTP/1.0" then
     List.mem "keep-alive" tokens
   else true
@@ -2220,6 +2232,19 @@ let request_timeout_seconds = 300.0
 
 exception Header_too_large
 
+(* Node answers an Expect header that is not 100-continue with a
+   bare 417 before routing or auth (HTTP/1.1 only); the argument
+   is the connection's keep-alive disposition (par179). *)
+exception Expectation_failed of bool * bool
+
+let expectation_failed_response keep_alive head =
+  "HTTP/1.1 417 Expectation Failed\r\n" ^ "date: " ^ http_date_now ()
+  ^ "\r\n"
+  ^ (if keep_alive then "connection: keep-alive\r\n"
+     else "connection: close\r\n")
+  ^ (if head then "\r\n"
+     else "transfer-encoding: chunked\r\n\r\n0\r\n\r\n")
+
 let leftover : (Unix.file_descr, string) Hashtbl.t = Hashtbl.create 16
 let leftover_mutex = Mutex.create ()
 
@@ -2236,7 +2261,7 @@ let stash_leftover fd value =
   else Hashtbl.replace leftover fd value;
   Mutex.unlock leftover_mutex
 
-let read_request fd =
+let read_request ?password fd =
   let started = Unix.gettimeofday () in
   let buf = Buffer.create 4096 in
   Buffer.add_string buf (take_leftover fd);
@@ -2284,41 +2309,130 @@ let read_request fd =
   in
   let head_len = await_headers () in
   let raw = Buffer.contents buf in
-  (* Expect: 100-continue is answered before the body is read. *)
-  let head_lower =
-    String.lowercase_ascii (String.sub raw 0 (min head_len (String.length raw)))
-  in
-  let contains needle =
-    let ln = String.length needle and lh = String.length head_lower in
-    let rec go i = i + ln <= lh && (String.sub head_lower i ln = needle || go (i + 1)) in
-    go 0
-  in
-  if contains "expect:" && contains "100-continue" then begin
-    let interim = "HTTP/1.1 100 Continue\r\n\r\n" in
-    let bytes = Bytes.of_string interim in
-    let rec write_all offset =
-      if offset < Bytes.length bytes then
-        let n = Unix.write fd bytes offset (Bytes.length bytes - offset) in
-        write_all (offset + n)
-    in
-    try write_all 0 with _ -> ()
-  end;
   (* Framing from the head alone: parse_request needs the whole
      body, so read the head fields directly here. *)
   let head = String.sub raw 0 head_len in
-  let field name =
+  let fields =
     String.split_on_char '\n' head
-    |> List.find_map (fun line ->
+    |> List.filter_map (fun line ->
            match String.index_opt line ':' with
-           | Some i
-             when String.lowercase_ascii (trim (String.sub line 0 i))
-                  = name ->
+           | Some i ->
                Some
-                 (trim
-                    (String.sub line (i + 1)
-                       (String.length line - i - 1)))
-           | _ -> None)
+                 ( String.lowercase_ascii (trim (String.sub line 0 i)),
+                   trim
+                     (String.sub line (i + 1)
+                        (String.length line - i - 1)) )
+           | None -> None)
   in
+  let field name = List.assoc_opt name fields in
+  (* Expect handling (dual-serve v2.5.1, par179): Node answers a
+     non-100-continue Expect with a bare 417 before routing/auth
+     (HTTP/1.0 ignores the header). For 100-continue the framework
+     only sends 100 and pulls the body when the route declares a
+     payload and auth/content-type pass; every other request is
+     answered from the head alone and the connection closes. *)
+  let expect_unread = ref false in
+  let version =
+    match String.split_on_char '\n' head with
+    | first :: _ -> (
+        match String.split_on_char ' ' (trim first) with
+        | [ _; _; version ] -> version
+        | _ -> "")
+    | [] -> ""
+  in
+  let expect_values =
+    List.filter_map
+      (fun (name, value) -> if name = "expect" then Some value else None)
+      fields
+  in
+  if expect_values <> [] then begin
+    let tokens =
+      expect_values
+      |> List.concat_map (fun value ->
+             String.split_on_char ',' value
+             |> List.concat_map (String.split_on_char ';')
+             |> List.concat_map (String.split_on_char ' ')
+             |> List.concat_map (String.split_on_char '\t'))
+      |> List.map (fun token -> trim (String.lowercase_ascii token))
+      |> List.filter (fun token -> token <> "")
+    in
+    if not (List.mem "100-continue" tokens) then begin
+      if version = "HTTP/1.1" then begin
+        let connection =
+          Option.value (field "connection") ~default:""
+          |> String.lowercase_ascii
+        in
+        let keep_alive =
+          not
+            (String.split_on_char ',' connection
+            |> List.exists (fun part -> trim part = "close"))
+        in
+        let method_ =
+          match String.split_on_char '\n' head with
+          | first :: _ -> (
+              match String.split_on_char ' ' (trim first) with
+              | method_ :: _ -> method_
+              | [] -> "")
+          | [] -> ""
+        in
+        raise (Expectation_failed (keep_alive, method_ = "HEAD"))
+      end
+      else expect_unread := true
+    end;
+    let reads_body =
+      if !expect_unread then false
+      else
+      match
+        parse_request
+          (let n = String.length head in
+           let stripped =
+             if n >= 4 && String.sub head (n - 4) 4 = "\r\n\r\n" then
+               String.sub head 0 (n - 4)
+             else if n >= 2 && String.sub head (n - 2) 2 = "\n\n" then
+               String.sub head 0 (n - 2)
+             else head
+           in
+           stripped ^ "\r\nx-expect-unread: 1\r\n\r\n")
+      with
+      | Error _ -> false
+      | Ok request -> (
+          match
+            Protocol.match_route ~method_:request.method_
+              ~path:request.path
+          with
+          | Some (route, _) ->
+              route_has_payload route.Protocol.operation
+              && authorized ?password request
+              && unsupported_content_type
+                   { request with body = "x" }
+                   route
+                 = None
+              && (route.Protocol.operation <> "experimental.fs.write"
+                  ||
+                  match header request "content-type" with
+                  | Some content_type ->
+                      let media =
+                        match String.index_opt content_type ';' with
+                        | Some i -> trim (String.sub content_type 0 i)
+                        | None -> trim content_type
+                      in
+                      String.lowercase_ascii media
+                      = "application/octet-stream"
+                  | None -> false)
+          | None -> false)
+    in
+    if reads_body && version = "HTTP/1.1" then begin
+      let interim = "HTTP/1.1 100 Continue\r\n\r\n" in
+      let bytes = Bytes.of_string interim in
+      let rec write_all offset =
+        if offset < Bytes.length bytes then
+          let n = Unix.write fd bytes offset (Bytes.length bytes - offset) in
+          write_all (offset + n)
+      in
+      try write_all 0 with _ -> ()
+    end
+    else if not reads_body then expect_unread := true
+  end;
   let chunked =
     match field "transfer-encoding" with
     | Some value ->
@@ -2399,7 +2513,22 @@ let read_request fd =
           await_body ()
         else raw (* truncated: parse_request reports it *)
   in
-  await_body ()
+  if !expect_unread then begin
+    (* Head alone, flagged so parse_request skips the body-length
+       check and keep-alive is forced off. Buffered body bytes are
+       discarded with the connection. *)
+    stash_leftover fd "";
+    let stripped =
+      let n = String.length head in
+      if n >= 4 && String.sub head (n - 4) 4 = "\r\n\r\n" then
+        String.sub head 0 (n - 4)
+      else if n >= 2 && String.sub head (n - 2) 2 = "\n\n" then
+        String.sub head 0 (n - 2)
+      else head
+    in
+    stripped ^ "\r\nx-expect-unread: 1\r\n\r\n"
+  end
+  else await_body ()
 
 let write_all fd s =
   let bytes = Bytes.of_string s in
@@ -2455,7 +2584,14 @@ let handle_client ?password ~(handler : handler) client =
   let upgraded = ref false in
   (try
      let rec loop () =
-       let raw = read_request client in
+       match
+         (try `Raw (read_request ?password client)
+          with Expectation_failed (keep_alive, head) -> `Expect (keep_alive, head))
+       with
+       | `Expect (keep_alive, head) ->
+           write_all client (expectation_failed_response keep_alive head);
+           if keep_alive then loop ()
+       | `Raw raw -> (
        match parse_request raw with
        | Ok request when request.method_ = "CONNECT" ->
            (* No connect handler: Node destroys the socket. *)
@@ -2471,7 +2607,7 @@ let handle_client ?password ~(handler : handler) client =
        | Error _ ->
            write_all client
              (render_response
-                { status = 400; headers = []; body = "" })
+                { status = 400; headers = []; body = "" }))
      in
      loop ()
    with
