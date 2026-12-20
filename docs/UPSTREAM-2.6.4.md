@@ -416,3 +416,51 @@ case still loads instead of falling back to last-good.
   audio markers, Gemini safetySettings, content-filter wording)
   is still open; chat audio models currently return
   UnsupportedModel instead of transcribing.
+
+## Batch 10 (par214): remaining ai/core leftovers
+
+- Meta Muse Video 2 (`meta-video`): direct + gateway protocol
+  resolution (package -> api), reference images/videos/audios
+  (start frame first), end/sound rejections, exact status table,
+  content download with same-origin credentials, size/seconds/
+  30-day expiry, usage seconds/images/gateway cost, failure
+  classification, cancel unsupported. No hardcoded catalog model
+  (models.dev delivers it). Bedrock inline/S3 audio+video was
+  already lowered;dedicated tests added (inline audio, S3 video,
+  parallel tool hoist placeholders, invalid base64/MIME/non-S3).
+- Pooled Responses WS: openai-beta handshake header, xAI
+  continuation shape (store=false full, strip instructions),
+  fallback sticky/request/never, send-not-sent single fallback,
+  1009 fallback, checkpoint pending/complete, affinity header
+  sort, close on session delete/move + exit, interrupt retire,
+  azure enabled validation. Persistent reasoning narrowed to
+  the OpenAI protocol routes (Cloudflare gateway native endpoint
+  reuses OpenAIResponses upstream, kept), deadline "24h" only,
+  /compact experimental+clock. Hosted clock/video_read parser
+  wiring on the main route + hosted items embedded at history
+  position; video_read tool definition.
+- Video background recovery: job-table persisted recovery record
+  (persist before fork, settle upsert, delete on notice ack),
+  single track entry (wait -> authorize -> copy blobs), restart
+  sweep (settled re-notice, running re-track, three failure
+  wordings, cancelled synthetic, resume:false). Target base/cwd
+  use Place shape with local environment id (no Place concept);
+  messageID/callID persisted empty (media handler has no
+  tool-call context); sweep hangs on serve configure.
+- Audio chat transcription: language-model path (dedicated ASR
+  over chat-completions and chat models with audio input),
+  verbatim system prompt + audio markers + reminder, Gemini
+  safetySettings OFF only on generate-content/interactions,
+  timestamps/images validation order, content-filter withheld
+  wording + no retry, cost/tokens response.
+- Claude Agent runtime: local `claude` subprocess stream-json +
+  control protocol (no JS SDK), initialize/hooks/MCP manifest,
+  bare tool aliases wired, park across steps with pending tool
+  pairing, steer priority, interrupt+drain, idle retire, launch
+  fingerprint restart, probe/catalog/status needs_auth, session
+  record + fresh/changed/catch-up/continue, quota limited
+  mapping. Cut: multi-account rotation, forkSession (fresh +
+  checkpoint replay instead), websearch, per-model pricing,
+  context-window measurement (default 1M, probe can enable).
+  Not verified against a real claude account (fake-claude
+  recording replay only).
