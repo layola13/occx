@@ -1260,10 +1260,24 @@ let drain t ~session_id ?(promotable = Session_runner.Promotable_input) () =
   let reach =
     Session_runner.reach_of (Session_runner.Fresh false) true promotable
   in
+  let consumed = ref false in
   let rec loop () =
-    if consume_boundary t ~session_id ~reach then loop ()
+    if consume_boundary t ~session_id ~reach then begin
+      consumed := true;
+      loop ()
+    end
   in
-  loop ()
+  loop ();
+  (* Execution end records the idle marker (par189 dual-serve:
+     a lone compact settles compaction failed/succeeded plus
+     idle succeeded, like a prompt drain). Input still waiting
+     means the drain continues elsewhere, so no marker yet. *)
+  if !consumed && Session_deep.inbox_list t.deep session_id = [] then
+    match Session_store.get t.store session_id with
+    | Some session ->
+        ignore (Session.add_message session (Message.idle "succeeded"));
+        t.ops.persist session
+    | None -> ()
 
 (* execution.wake: an idle session starts a drain now; an active
    one rings the doorbell (pendingWake, widest scope wins) and

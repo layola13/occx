@@ -737,10 +737,78 @@ let parse_gen strict input =
 
 let parse input = parse_gen false input
 
+(* JS double printing (JSON.stringify of the JSON.parse value):
+   1e3 -> 1000, 1.50 -> 1.5, -0 -> 0, 9007199254740993 ->
+   9007199254740992, 1e21 -> 1e+21. Same algorithm as
+   Config_load.js_number_text (par186). *)
+let js_number_text value =
+  if value = 0. then "0"
+  else
+    let rec shortest prec =
+      let text = Printf.sprintf "%.*e" prec value in
+      if float_of_string text = value || prec >= 17 then text
+      else shortest (prec + 1)
+    in
+    let text = shortest 0 in
+    let mantissa, exponent =
+      match String.split_on_char 'e' text with
+      | [ m; e ] -> (m, int_of_string e)
+      | _ -> (text, 0)
+    in
+    let sign, mantissa =
+      if String.length mantissa > 0 && mantissa.[0] = '-' then
+        ("-", String.sub mantissa 1 (String.length mantissa - 1))
+      else ("", mantissa)
+    in
+    let digits = String.concat "" (String.split_on_char '.' mantissa) in
+    let digits =
+      let rec strip d =
+        if String.length d > 1 && d.[String.length d - 1] = '0' then
+          strip (String.sub d 0 (String.length d - 1))
+        else d
+      in
+      strip digits
+    in
+    let ndigits = String.length digits in
+    if exponent >= 21 || exponent <= -7 then
+      let mantissa =
+        if ndigits = 1 then digits
+        else String.sub digits 0 1 ^ "." ^ String.sub digits 1 (ndigits - 1)
+      in
+      Printf.sprintf "%s%se%s%d" sign mantissa
+        (if exponent >= 0 then "+" else "-")
+        (abs exponent)
+    else if exponent >= ndigits - 1 then
+      sign ^ digits ^ String.make (exponent - ndigits + 1) '0'
+    else if exponent >= 0 then
+      sign
+      ^ String.sub digits 0 (exponent + 1)
+      ^ "."
+      ^ String.sub digits (exponent + 1) (ndigits - exponent - 1)
+    else sign ^ "0." ^ String.make (-exponent - 1) '0' ^ digits
+
+(* Finite numbers normalize to the JS double text; non-finite
+   source text (1e400) is kept so schema finite checks still
+   reject it instead of seeing null. *)
+let rec normalize_js_numbers = function
+  | Number text -> (
+      match float_of_string_opt text with
+      | Some value when Float.is_finite value -> Number (js_number_text value)
+      | _ -> Number text)
+  | Array items -> Array (List.map normalize_js_numbers items)
+  | Object fields ->
+      Object (List.map (fun (k, v) -> (k, normalize_js_numbers v)) fields)
+  | value -> value
+
 (* Strict JSON (no comments, no trailing commas): HTTP payload
    bodies decode with JSON.parse in the original, unlike config
-   files which are JSONC. *)
-let parse_strict input = parse_gen true input
+   files which are JSONC. Numbers therefore carry JS double
+   values, and verbatim echoes (prompt metadata etc.) print
+   canonical double text (par189 dual-serve). *)
+let parse_strict input =
+  match parse_gen true input with
+  | Ok value -> Ok (normalize_js_numbers value)
+  | Error _ as error -> error
 
 let parse_exn input =
   match parse input with

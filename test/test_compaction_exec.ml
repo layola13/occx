@@ -72,7 +72,8 @@ let () =
   (* completed compaction message in history, keepID metadata *)
   let history = Session.history session in
   (match List.rev history with
-   | Message.Compaction { base; reason = "manual"; status } :: _ ->
+   | Message.Idle { outcome = "succeeded"; _ }
+     :: Message.Compaction { base; reason = "manual"; status } :: _ ->
        assert (base.id = "msg_compact1");
        (match status with
         | Message.Compaction_completed { summary; model; _ } ->
@@ -87,7 +88,7 @@ let () =
        assert (String.length text > String.length summary_text)
    | _ -> assert false);
   (* JSON round trip of the compaction message *)
-  let compaction_message = List.hd (List.rev history) in
+  let compaction_message = List.nth (List.rev history) 1 in
   (match Message_json.of_json (Message_json.to_json compaction_message) with
    | Ok (Message.Compaction { status = Message.Compaction_completed _; _ }) ->
        ()
@@ -120,8 +121,8 @@ let () =
          = "Compaction summary did not match the required template")
    | _ -> assert false);
   (match List.rev (Session.history session2) with
-   | Message.Compaction
-       { status = Message.Compaction_failed _; _ } :: _ ->
+   | Message.Idle { outcome = "succeeded"; _ }
+     :: Message.Compaction { status = Message.Compaction_failed _; _ } :: _ ->
        ()
    | _ -> assert false);
 

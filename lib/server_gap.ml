@@ -599,7 +599,7 @@ let parse_body (request : Http_server.request) =
   let body = Http_server.trim request.body in
   if body = "" then Ok (Json.Object [])
   else
-    match Json.parse body with
+    match Json.parse_strict body with
     | Ok (Json.Object _ as value) -> Ok value
     | Ok _ -> Error (payload_error "Expected object")
     | Error _ -> Error (payload_error "Expected a valid JSON body")

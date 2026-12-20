@@ -22179,8 +22179,18 @@ let serve_command args =
                      ~agents:
                        (List.map server_agent_json (Agent.list ctx.agents))
                      ~compaction_wake:(fun session_id ->
-                       Compaction_exec.wake (compaction_executor ctx)
-                         ~session_id ())
+                       (* Original execution.wake is async: the
+                          compact response returns with the item
+                          still in the inbox, drain settles after
+                          (par189 dual-serve). *)
+                       ignore
+                         (Thread.create
+                            (fun () ->
+                              try
+                                Compaction_exec.wake
+                                  (compaction_executor ctx) ~session_id ()
+                              with _ -> ())
+                            ()))
                      ~prompt_wake
                      ~on_inbox_enqueued:
                        (fun ~session_id ~inbox_id ~item ~location ->

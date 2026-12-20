@@ -166,7 +166,7 @@ let with_project wiring project_id f =
       f project
 
 let parse_body (request : Http_server.request) =
-  match Json.parse request.body with Ok json -> Some json | Error _ -> None
+  match Json.parse_strict request.body with Ok json -> Some json | Error _ -> None
 
 (* worktree.list: query projectID, saved inventory only *)
 let handle_list wiring (request : Http_server.request) =
