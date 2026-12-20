@@ -466,7 +466,8 @@ let () =
   in
   assert (contains shown "HEAD-LINE");
   assert (contains shown "full output saved to");
-  assert (not (contains shown "TAIL-LINE"));
+  (* head+tail: the tail line survives the cut too *)
+  assert (contains shown "TAIL-LINE");
   assert (String.length shown < String.length big_text);
 
   (* --- compaction settle identity: session replaced during the
@@ -549,20 +550,18 @@ let () =
   assert (Session_deep.promote_inbox deep3 parent3 = 0);
   assert (List.length (Session_deep.inbox_list deep3 parent3.Session.id) = 1);
 
-  (* --- truncated:false does not bypass the output bound --- *)
+  (* --- truncated already defined (even false) passes through
+     untouched, as the original truncate returns it as-is --- *)
   let out = Tool_output.create ~data:"/tmp" () in
   Tool_output.transform out
     (Tool_output.configure ~max_lines:1 ~max_bytes:10);
-  let bounded =
-    Tool_output.truncate out
-      {
-        Tool_output.content = [ Tool_output.Text (String.make 100 'x') ];
-        metadata = [ ("truncated", Json.Bool false) ];
-      }
+  let preset =
+    {
+      Tool_output.content = [ Tool_output.Text (String.make 100 'x') ];
+      metadata = [ ("truncated", Json.Bool false) ];
+    }
   in
-  assert (
-    List.assoc_opt "truncated" bounded.Tool_output.metadata
-    = Some (Json.Bool true));
+  assert (Tool_output.truncate out preset = preset);
 
   (* --- foreign reasoning signature does not replay to Gemini --- *)
   let foreign =

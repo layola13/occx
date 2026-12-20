@@ -177,19 +177,14 @@ let () =
     }
   in
   assert (Tool_output.truncate output preset = preset);
-  (* countLines / afterLines / byteBoundary decisions. *)
+  (* countLines decisions. *)
   assert (Tool_output.count_lines "" = 0);
   assert (Tool_output.count_lines "a" = 1);
   assert (Tool_output.count_lines "a\n" = 1);
   assert (Tool_output.count_lines "a\nb\n" = 2);
   assert (Tool_output.count_lines "a\n\n" = 2);
-  assert (Tool_output.after_lines "a\nb\nc" 2 = 4);
-  assert (Tool_output.after_lines "a\nb" 5 = 3);
-  assert (Tool_output.byte_boundary "hello" 3 = 3);
-  assert (Tool_output.byte_boundary "a\r\nb" 2 = 1);
-  assert (Tool_output.byte_boundary "héllo" 2 = 1);
-  assert (Tool_output.byte_boundary "héllo" 3 = 3);
-  (* Byte-limit cut marks the last line cut. *)
+  (* Byte-limit cut keeps both ends around the cut note, merged
+     into one text part: head ceil(5/2), tail floor(5/2). *)
   let small = Tool_output.create ~data:tmp () in
   Tool_output.transform small
     (Tool_output.configure ~max_lines:100 ~max_bytes:5);
@@ -201,12 +196,12 @@ let () =
       }
   in
   (match result.content with
-  | [ Tool_output.Text shown; Tool_output.Text marker ] ->
-      assert (shown = "abcde");
+  | [ Tool_output.Text shown ] ->
       assert (
-        marker
+        shown
         = Printf.sprintf
-            "[showing lines 1-1 of 1 (last line cut); full output saved to %s]"
+            "abc\n\n[part of line 1 of 1 cut (5 bytes); full output saved \
+             to %s]\n\nij"
             (match List.assoc_opt "outputPath" result.metadata with
             | Some (Json.String path) -> path
             | _ -> assert false))

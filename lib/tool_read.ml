@@ -1634,7 +1634,9 @@ let media_kind mime =
 
 let to_model_content ~path ~offset output =
   match output with
-  | Media { mime; _ } -> media_kind mime ^ " read successfully"
+  | Media { mime; _ } ->
+      Printf.sprintf "%s read successfully: %s [%s]" (media_kind mime) path
+        mime
   | Directory { next; entries } ->
       let start = max 1 (Option.value offset ~default:1) in
       let header =

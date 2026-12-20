@@ -11807,6 +11807,33 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                 persist_session ctx session;
                 step_loop step
               end
+            else if
+              turn.finish.reason = Turn.Stop
+              && not (Session_runner.has_visible_output turn.content)
+            then
+              (* runner/llm.ts empty stop: no visible output
+                 injects the synthetic continue prompt and reruns
+                 the same step; the third empty stop in a row
+                 (two already in history) fails empty-response. *)
+              if Session_runner.empty_stop_streak (Session.history session) >= 2
+              then
+                Error
+                  (Session_runner.provider_error
+                     Session_runner.empty_response_error)
+              else begin
+                ignore
+                  (Session.add_message session
+                     (Message.assistant ~agent:agent.id ~model
+                        ?time_first_token:turn.time_first_token
+                        ?time_streamed:turn.time_streamed
+                        ~time_completed:(Message.now_ms ()) ~finish:"stop"
+                        ~tokens:turn.tokens turn.content));
+                ignore
+                  (Session.add_message session
+                     (Message.synthetic Session_runner.empty_stop_text));
+                persist_session ctx session;
+                step_loop step
+              end
             else Ok ())
   in
   match step_loop 1 with

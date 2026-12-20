@@ -98,6 +98,78 @@ let outcome_to_string = function
   | Busy -> "busy"
   | No_work -> "no-work"
 
+(* runner/llm.ts empty stop: a stop finish with no visible output
+   (non-whitespace text or any tool call; reasoning and
+   whitespace-only text do not count) continues the same step
+   behind a synthetic prompt, twice; a third empty stop in a row
+   fails empty-response. *)
+let empty_stop_text =
+  "Your previous response had no visible output. Continue and produce a \
+   visible response."
+
+let text_has_visible text =
+  (* JS trim whitespace: ASCII plus the Unicode space separators. *)
+  let n = String.length text in
+  let rec go i =
+    if i >= n then false
+    else
+      match text.[i] with
+      | ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c' -> go (i + 1)
+      | '\xc2' when i + 1 < n && text.[i + 1] = '\xa0' -> go (i + 2)
+      | '\xe1'
+        when i + 2 < n && text.[i + 1] = '\x9a' && text.[i + 2] = '\x80' ->
+          go (i + 3)
+      | '\xe2'
+        when i + 2 < n && text.[i + 1] = '\x80'
+             && ((text.[i + 2] >= '\x80' && text.[i + 2] <= '\x8a')
+                || text.[i + 2] = '\xa8' || text.[i + 2] = '\xa9'
+                || text.[i + 2] = '\xaf') ->
+          go (i + 3)
+      | '\xe2'
+        when i + 2 < n && text.[i + 1] = '\x81' && text.[i + 2] = '\x9f' ->
+          go (i + 3)
+      | '\xe3'
+        when i + 2 < n && text.[i + 1] = '\x80' && text.[i + 2] = '\x80' ->
+          go (i + 3)
+      | '\xef'
+        when i + 2 < n && text.[i + 1] = '\xbb' && text.[i + 2] = '\xbf' ->
+          go (i + 3)
+      | _ -> true
+  in
+  go 0
+
+let has_visible_output content =
+  List.exists
+    (function
+      | Message.Text { text; _ } -> text_has_visible text
+      | Message.Tool _ -> true
+      | Message.Reasoning _ | Message.Compaction_part _ -> false)
+    content
+
+(* Trailing stop+invisible assistant messages in [history],
+   counting only user/assistant messages: a user message (a new
+   prompt) or any other assistant finish resets the streak, the
+   synthetic continuations between them do not. *)
+let empty_stop_streak history =
+  let rec go count = function
+    | Message.Assistant { finish = Some "stop"; content; _ } :: rest
+      when not (has_visible_output content) ->
+        go (count + 1) rest
+    | Message.Assistant _ :: _ | Message.User _ :: _ -> count
+    | _ :: rest -> go count rest
+    | [] -> count
+  in
+  go 0 (List.rev history)
+
+let empty_response_error : Message.error =
+  {
+    type_ = "empty-response";
+    message = "Response remained empty after two continuations";
+    status = None;
+    retryAfterMs = None;
+    response_body = None;
+  }
+
 (* Host services for the direct built-ins (question form,
    subagent child sessions, websearch provider, skill resolution,
    wait/cancel background work, request_secret store), built per
@@ -913,6 +985,25 @@ let drain runner ~session_id ?(reach_queue = true) () =
                         end
                         else if result.needs_continuation then
                           step_loop (step + 1)
+                        else if
+                          turn.finish.reason = Turn.Stop
+                          && not (has_visible_output turn.content)
+                        then
+                          (* Empty stop: the assistant message is
+                             already in history, so a streak of
+                             three is the third empty response. *)
+                          if empty_stop_streak (Session.history session) >= 3
+                          then begin
+                            append_idle runner session "failed"
+                              (Some empty_response_error);
+                            finish (Failed empty_response_error)
+                          end
+                          else begin
+                            ignore
+                              (Session.add_message session
+                                 (Message.synthetic empty_stop_text));
+                            step_loop step
+                          end
                         else begin
                           append_idle runner session "succeeded" None;
                           finish Succeeded
