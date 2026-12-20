@@ -1640,9 +1640,11 @@ let unsupported_content_type request route =
 
 let rec handle_inner ?password ~(handler : handler) request =
   (* protocol/groups/server.ts isPairingConnectURL:
-     ^/auth/connect/[^/]+$ exactly. A trailing slash or extra
-     segment is not a pairing URL (401, code not consumed);
-     other methods on the exact URL skip auth and 404. *)
+     ^/auth/connect/[^/]+$ exactly for the auth exemption.
+     A trailing slash is not exempt (401 unauthenticated, code
+     not consumed) but still routes when authorized; an extra
+     segment is not a pairing URL. Other methods on the exact
+     URL skip auth and 404. *)
   let connect_prefix = "/auth/connect/" in
   (* The auth mount is exact but the connect segment matches
      case-insensitively, like the api router (par164). *)
@@ -1659,7 +1661,24 @@ let rec handle_inner ?password ~(handler : handler) request =
         (String.length request.path - String.length connect_prefix)
     in
     if String.contains code '/' then
-      if authorized ?password request then
+      (* Trailing slashes only: the router still matches
+         server.connect (empty segments collapse) and an
+         authorized request redeems the code, but the pairing
+         auth exemption does not apply (par195 dual-serve).
+         An extra segment is a bare 404 when authorized. *)
+      let trimmed =
+        let rec strip_end i =
+          if i > 0 && code.[i - 1] = '/' then strip_end (i - 1) else i
+        in
+        String.sub code 0 (strip_end (String.length code))
+      in
+      if trimmed <> "" && not (String.contains trimmed '/') then
+        if authorized ?password request then
+          if request.method_ <> "GET" && request.method_ <> "HEAD" then
+            { status = 404; headers = []; body = "" }
+          else handle_inner_dispatch ?password ~handler request
+        else unauthorized request
+      else if authorized ?password request then
         { status = 404; headers = []; body = "" }
       else unauthorized request
     else if request.method_ <> "GET" && request.method_ <> "HEAD" then

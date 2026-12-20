@@ -12694,6 +12694,26 @@ let pv_validate operation (request : Http_server.request) params =
   in
   if mcp_bad_segment || project_bad_segment || auth_bad_segment then
     Some { Http_server.status = 404; headers = []; body = "" }
+  else if
+    (* Integration query schema: location is an object
+       (location[directory]=...); a bare scalar location=...
+       fails query decode before payload/handler, on every
+       integration operation including wellknown (par195
+       dual-serve). Credential operations have no location
+       query and ignore it. *)
+    (match operation with
+     | "integration.list" | "integration.get"
+     | "integration.connect.key" | "integration.connect.external"
+     | "integration.oauth.connect" | "integration.oauth.status"
+     | "integration.oauth.complete" | "integration.oauth.cancel"
+     | "integration.command.connect" | "integration.command.status"
+     | "integration.command.cancel"
+     | "experimental.integration.wellknown.add" -> true
+     | _ -> false)
+    && List.mem_assoc "location" request.query
+  then
+    Some
+      (pv_kind_error "Query" "Expected object\n  at [\"location\"]")
   else
   let with_payload checks =
     match pv_payload request with
