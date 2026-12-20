@@ -1,0 +1,26 @@
+(library
+ (name ocmini_lib)
+ (modules ocmini_cmd ocmini_error ocmini_json))
+
+; sqrequest TLS merged into ocmini only (occ keeps sqrequest
+; standalone): copy the TLS modules in at build time, no source
+; duplication, sqrequest/ untouched.
+(copy_files ../sqrequest/sq_tls.ml)
+(copy_files ../sqrequest/bear_tls_server.ml)
+(copy_files ../sqrequest/bear_mlkem.ml)
+(copy_files ../sqrequest/bear_chacha.ml)
+(copy_files ../sqrequest/bear_tls_server.mli)
+(copy_files ../sqrequest/bear_mlkem.mli)
+(copy_files ../sqrequest/bear_chacha.mli)
+
+(executable
+ (name ocmini_main)
+ (public_name ocmini)
+ (modules ocmini_main ocmini_http sq_tls bear_tls_server bear_mlkem
+  bear_chacha)
+ (libraries unix threads ocmini_lib))
+
+(test
+ (name test_ocmini)
+ (modules test_ocmini)
+ (libraries ocmini_lib))
