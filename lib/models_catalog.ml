@@ -316,14 +316,15 @@ let order_settings = function
           "cache"; "transport"; "encoding"; "tls";
         ]
       in
+      let front = named @ [ "apiKey"; "baseURL" ] in
       Some
         (Json.Object
            (List.filter_map
               (fun key ->
                 Option.map (fun value -> (key, value))
                   (List.assoc_opt key fields))
-              named
-           @ List.filter (fun (key, _) -> not (List.mem key named)) fields))
+              front
+           @ List.filter (fun (key, _) -> not (List.mem key front)) fields))
   | other -> other
 
 (* Provider.mergeHeaders: case-insensitive keys, overlay wins. *)

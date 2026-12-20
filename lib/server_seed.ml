@@ -311,9 +311,16 @@ let commands_with ?(plugin_commands = []) ~entries ~mcp_prompts (config : Config
             |> List.map (fun command -> (command.name, command.description)))
       entries
   in
-  (* The merged config carries the documents' commands; entry order
-     then decides markdown vs document precedence. *)
-  let configured = configured_of config @ from_entries in
+  (* Entry order decides: global document, global markdown
+     directory, project document, project markdown directory
+     (replace by name keeps first insertion). The merged config
+     only appends commands no entry carried. *)
+  let configured =
+    from_entries
+    @ List.filter
+        (fun (name, _) -> not (List.mem_assoc name from_entries))
+        (configured_of config)
+  in
   let mcp_commands =
     List.map
       (fun (prompt : Mcp.prompt) ->

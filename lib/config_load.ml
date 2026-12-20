@@ -527,8 +527,9 @@ let normalize_legacy value =
         "provider" "providers" (fun entries ->
           (* Legacy model decode is strict about object-shaped
              fields: a non-object variants/limit/cost/modalities/
-             options, a non-object variant value, or a non-string
-             status drops the whole provider entry. *)
+             options, a non-object variant value, a non-string
+             status, or a malformed interleaved (not bool/string/
+             {field: string}) drops the whole provider entry. *)
           let models_ok fields =
             match List.assoc_opt "models" fields with
             | Some (Json.Object models) ->
@@ -555,6 +556,17 @@ let normalize_legacy value =
                            | None -> true)
                         && (match List.assoc_opt "status" model_fields with
                            | Some (Json.String _) | None -> true
+                           | Some _ -> false)
+                        && (match
+                              List.assoc_opt "interleaved" model_fields
+                            with
+                           | Some (Json.Bool _)
+                           | Some (Json.String _)
+                           | None -> true
+                           | Some (Json.Object interleaved) -> (
+                               match List.assoc_opt "field" interleaved with
+                               | Some (Json.String _) -> true
+                               | _ -> false)
                            | Some _ -> false)
                     | _ -> true)
                   models
@@ -840,8 +852,24 @@ let normalize_legacy value =
                   | None -> fields
                   | Some value -> fields @ [ (key, value) ]
                 in
+                let compatibility =
+                  match get "interleaved" with
+                  | Some (Json.String field) ->
+                      Some
+                        (Json.Object
+                           [ ("reasoningField", Json.String field) ])
+                  | Some (Json.Object interleaved) -> (
+                      match List.assoc_opt "field" interleaved with
+                      | Some (Json.String field) ->
+                          Some
+                            (Json.Object
+                               [ ("reasoningField", Json.String field) ])
+                      | _ -> None)
+                  | _ -> None
+                in
                 Json.Object
                   (kept
+                  |> add "compatibility" compatibility
                   |> add "modelID" (get "id")
                   |> add "package"
                        (Option.map
@@ -886,11 +914,11 @@ let normalize_legacy value =
                   (* Legacy provider options migrate known keys in
                      compatible-key order first, unknown keys after
                      in input order. *)
-                  let known =
-                    [ "apiKey"; "baseURL"; "extraBody"; "timeout";
-                      "chunkTimeout"; "headerTimeout"; "disabled";
-                      "reasoningEffort"; "textVerbosity"; "user";
-                      "strictJsonSchema" ]
+                  (* Only apiKey/baseURL front; every other option
+                     (known or unknown) keeps input order, with the
+                     named timeout leaves reordered by the schema
+                     settings filter downstream. *)
+                  let known = [ "apiKey"; "baseURL" ]
                   in
                   List.filter_map
                     (fun key ->
@@ -1492,7 +1520,60 @@ let normalize_legacy value =
           (List.map fst (js_order (List.map (fun k -> (k, Json.Null)) !order)))
       in
       let normalize_agent_entry ~legacy value =
+        (* Legacy agent decode is strict (v1/config/agent.ts):
+           permission effects, tools booleans, options object and
+           a named/hex color; any malformed one drops the agent. *)
+        let legacy_valid entries =
+          let effect = function
+            | Json.String ("allow" | "ask" | "deny") -> true
+            | _ -> false
+          in
+          let permission_ok =
+            match List.assoc_opt "permission" entries with
+            | None -> true
+            | Some (Json.String _ as value) -> effect value
+            | Some (Json.Object permissions) ->
+                List.for_all
+                  (fun (_, value) ->
+                    effect value
+                    ||
+                    match value with
+                    | Json.Object resources ->
+                        List.for_all (fun (_, v) -> effect v) resources
+                    | _ -> false)
+                  permissions
+            | Some _ -> false
+          in
+          let tools_ok =
+            match List.assoc_opt "tools" entries with
+            | None -> true
+            | Some (Json.Object tools) ->
+                List.for_all
+                  (fun (_, value) ->
+                    match value with Json.Bool _ -> true | _ -> false)
+                  tools
+            | Some _ -> false
+          in
+          let options_ok =
+            match List.assoc_opt "options" entries with
+            | None | Some (Json.Object _) -> true
+            | Some _ -> false
+          in
+          let color_ok =
+            match List.assoc_opt "color" entries with
+            | None -> true
+            | Some (Json.String color) ->
+                Config.valid_color color
+                || List.mem color
+                     [ "primary"; "secondary"; "accent"; "success";
+                       "warning"; "error"; "info" ]
+            | Some _ -> false
+          in
+          permission_ok && tools_ok && options_ok && color_ok
+        in
         match value with
+        | Json.Object entries when legacy && not (legacy_valid entries) ->
+            None
         | Json.Object entries ->
             (* Native agents have no variant field: excess, ignored.
                Only legacy migration merges it into the selection. *)
@@ -1538,28 +1619,30 @@ let normalize_legacy value =
                   "prompt"; "system"; "tools"; "disable"; "disabled";
                   "description"; "mode"; "hidden"; "options"; "color";
                   "steps"; "maxSteps"; "permission";
-                  "request";
                 ]
               in
               let custom =
                 List.filter (fun (key, _) -> not (List.mem key known)) entries
               in
-              let fields =
-                List.fold_left
-                  (fun acc (key, value) ->
-                    (key, value) :: List.remove_assoc key acc)
-                  options custom
+              (* Body order: options in input order, then custom
+                 keys in entry order, then temperature/top_p;
+                 a repeated key replaces in place. *)
+              let put fields (key, value) =
+                if List.mem_assoc key fields then
+                  List.map
+                    (fun (k, v) -> if k = key then (k, value) else (k, v))
+                    fields
+                else fields @ [ (key, value) ]
               in
+              let fields = List.fold_left put options custom in
               let fields =
                 match List.assoc_opt "temperature" entries with
                 | Some (Json.Number _ as value) ->
-                    ("temperature", value)
-                    :: List.remove_assoc "temperature" fields
+                    put fields ("temperature", value)
                 | _ -> fields
               in
               match List.assoc_opt "top_p" entries with
-              | Some (Json.Number _ as value) ->
-                  ("top_p", value) :: List.remove_assoc "top_p" fields
+              | Some (Json.Number _ as value) -> put fields ("top_p", value)
               | _ -> fields
             in
             let entries =
@@ -1636,10 +1719,15 @@ let normalize_legacy value =
             let entries =
               if body_fields = [] then entries
               else
+                (* Legacy request is an unknown key: it lands in
+                   body verbatim (body_fields), never as the
+                   native request object. *)
                 let request =
-                  match List.assoc_opt "request" entries with
-                  | Some (Json.Object fields) -> fields
-                  | _ -> []
+                  if legacy then []
+                  else
+                    match List.assoc_opt "request" entries with
+                    | Some (Json.Object fields) -> fields
+                    | _ -> []
                 in
                 let existing_body =
                   match List.assoc_opt "body" request with
@@ -1649,30 +1737,36 @@ let normalize_legacy value =
                 let body =
                   List.fold_left
                     (fun acc (key, value) ->
-                      (key, value) :: List.remove_assoc key acc)
-                    body_fields existing_body
+                      if List.mem_assoc key acc then
+                        List.map
+                          (fun (k, v) ->
+                            if k = key then (k, value) else (k, v))
+                          acc
+                      else acc @ [ (key, value) ])
+                    existing_body body_fields
                 in
                 ( "request",
                   Json.Object
-                    (("body", Json.Object (List.rev body))
+                    (("body", Json.Object body)
                     :: List.remove_assoc "body" request) )
                 :: List.remove_assoc "request" entries
             in
-            Json.Object entries
-        | _ -> value
+            Some (Json.Object entries)
+        | _ -> Some value
       in
       (match get "agents" with
        | Some (Json.Object entries) ->
            set "agents"
              (Json.Object
-                (List.map
+                (List.filter_map
                    (fun (name, value) ->
-                     ( name,
-                       normalize_agent_entry
-                         ~legacy:
-                           (List.mem name legacy_agent_names
-                           && not (List.mem name native_agent_names))
-                         value ))
+                     Option.map
+                       (fun entry -> (name, entry))
+                       (normalize_agent_entry
+                          ~legacy:
+                            (List.mem name legacy_agent_names
+                            && not (List.mem name native_agent_names))
+                          value))
                    entries))
        | _ -> ());
       (match get "commands" with

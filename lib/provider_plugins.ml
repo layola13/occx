@@ -796,6 +796,7 @@ module Attribution = struct
     user_wins : user_wins;
     configured_only : bool;
     active_only : bool;
+    provider_id : string option;
   }
 
   let referer =
@@ -812,6 +813,7 @@ module Attribution = struct
       user_wins = Keys [];
       configured_only = false;
       active_only = false;
+      provider_id = None;
     }
 
   let zenmux =
@@ -823,6 +825,7 @@ module Attribution = struct
       user_wins = All;
       configured_only = false;
       active_only = false;
+      provider_id = None;
     }
 
   let nvidia =
@@ -834,6 +837,7 @@ module Attribution = struct
       user_wins = Keys [ "X-BILLING-INVOKE-ORIGIN" ];
       configured_only = false;
       active_only = false;
+      provider_id = None;
     }
 
   let cerebras =
@@ -845,6 +849,9 @@ module Attribution = struct
       user_wins = Keys [];
       configured_only = false;
       active_only = false;
+      (* Only the catalog cerebras provider, not a custom
+         provider that merely uses the cerebras package. *)
+      provider_id = Some "cerebras";
     }
 
   let llmgateway =
@@ -856,6 +863,7 @@ module Attribution = struct
       user_wins = Keys [];
       configured_only = true;
       active_only = true;
+      provider_id = None;
     }
 
   let rules = [ kilo; zenmux; nvidia; cerebras; llmgateway ]
@@ -871,6 +879,9 @@ module Attribution = struct
   let matches ?configured rule (provider : Models_catalog.provider_info) =
     (not (rule.active_only && provider.activation = Models_catalog.Disabled))
     && provider.package = rule.package
+    && (match rule.provider_id with
+        | None -> true
+        | Some id -> provider.id = id)
     && (match rule.base_url with
         | None -> true
         | Some url -> base_url_of provider = Some url)

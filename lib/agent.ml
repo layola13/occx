@@ -674,6 +674,19 @@ let parse_agent_markdown ~directory ~filepath ~primary content =
             (fun (key, value) -> (key, Instructions.yaml_to_json value))
             fields
         in
+        (* Markdown frontmatter color is caught: an invalid color
+           drops the color, not the agent (config agents drop). *)
+        let entries =
+          match List.assoc_opt "color" entries with
+          | Some (Json.String color)
+            when Config.valid_color color
+                 || List.mem color
+                      [ "primary"; "secondary"; "accent"; "success";
+                        "warning"; "error"; "info" ] ->
+              entries
+          | Some _ -> List.remove_assoc "color" entries
+          | None -> entries
+        in
         (* markdown.ts joinLegacyVariant: model + variant join
            with # when model has no variant yet. *)
         let entries =
