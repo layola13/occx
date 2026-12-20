@@ -112,6 +112,12 @@ let () =
           Tui_screens.stash_id = "s" ^ string_of_int i;
           text = "t" ^ string_of_int i;
           timestamp_ms = float_of_int i;
+          prompt =
+            Json.Object
+              [
+                ("text", Json.String ("t" ^ string_of_int i));
+                ("pasted", Json.Array []);
+              ];
         })
   in
   assert_eq "stash cap" "50"

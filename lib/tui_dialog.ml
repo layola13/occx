@@ -360,6 +360,9 @@ let default_commands =
       "Session";
     cmd ~shortcut:"ctrl+x enter" "prompt.queue" "Queue prompt" "Prompt";
     cmd "prompt.skills" "Skills" "Prompt";
+    cmd "prompt.stash" "Stash prompt" "Prompt";
+    cmd "prompt.stash.pop" "Stash pop" "Prompt";
+    cmd "prompt.stash.list" "Stash list" "Prompt";
     cmd ~shortcut:"ctrl+x m" ~suggested:true "model.list" "Switch model"
       "Agent";
     cmd ~shortcut:"ctrl+x a" "agent.list" "Switch agent" "Agent";

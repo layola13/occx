@@ -1436,8 +1436,27 @@ type hooks = {
   on_open_new_worktree :
     string -> string option -> (Session.t, string) result;
   on_experiment_changed : string -> bool -> unit;
-  on_stash_selected : string -> string option;
-  on_stash_delete : string -> unit;
+  (* PromptStash (prompt/stash.tsx): every operation re-reads under
+     the flock and returns the retained list; selected/delete take
+     the caller's current entries so removal matches the exact row
+     by deep equality. reload is the watch poll: Some when another
+     terminal changed the file. *)
+  on_stash_push :
+    Tui_input.history_entry -> Tui_screens.stash_entry list;
+  on_stash_pop :
+    unit -> Tui_input.history_entry option * Tui_screens.stash_entry list;
+  on_stash_selected :
+    string ->
+    Tui_screens.stash_entry list ->
+    Tui_input.history_entry option * Tui_screens.stash_entry list;
+  on_stash_delete :
+    string ->
+    Tui_screens.stash_entry list ->
+    Tui_screens.stash_entry list;
+  on_stash_reload :
+    Tui_screens.stash_entry list -> Tui_screens.stash_entry list option;
+  on_stash_loaded : unit -> Tui_screens.stash_entry list;
+  on_session_metadata : string -> Session.t option;
   on_update_action : Tui_screens.update_action -> unit;
   on_workspace_delete : string -> unit;
   on_workspace_refresh : unit -> unit;
@@ -1537,8 +1556,13 @@ let default_hooks =
     on_open_selected = (fun _ -> None);
     on_open_new_worktree = (fun _ _ -> Error "Worktrees unavailable");
     on_experiment_changed = (fun _ _ -> ());
-    on_stash_selected = (fun _ -> None);
-    on_stash_delete = (fun _ -> ());
+    on_stash_push = (fun _ -> []);
+    on_stash_pop = (fun () -> (None, []));
+    on_stash_selected = (fun _ entries -> (None, entries));
+    on_stash_delete = (fun _ entries -> entries);
+    on_stash_reload = (fun _ -> None);
+    on_stash_loaded = (fun () -> []);
+    on_session_metadata = (fun _ -> None);
     on_update_action = (fun _ -> ());
     on_workspace_delete = (fun _ -> ());
     on_workspace_refresh = (fun () -> ());
@@ -1576,6 +1600,55 @@ let default_hooks =
 let hooks_of_env (env : Tui_data.env) =
   let config_path = Tui_data.tui_config_path env.paths in
   let config = ref (Tui_effects.load_config config_path) in
+  let stash_file = Tui_data.stash_path env.paths in
+  let stash_watcher = Tui_data.stash_watcher_create ~path:stash_file in
+  (* promptServer(client.url): the server origin a server file is
+     recorded under, "" when there is none *)
+  let prompt_server =
+    match env.server_urls with
+    | [] -> ""
+    | url :: _ -> (
+        match String.index_opt url '/' with
+        | _ -> (
+            let scheme_end =
+              let rec find i =
+                if i + 2 < String.length url
+                   && String.sub url i 3 = "://"
+                then Some (i + 3)
+                else if i < String.length url then find (i + 1)
+                else None
+              in
+              find 0
+            in
+            match scheme_end with
+            | None -> ""
+            | Some start -> (
+                match String.index_from_opt url start '/' with
+                | Some stop -> String.sub url 0 stop
+                | None -> url)))
+  in
+  let stash_entry_of_prompt (entry : Tui_screens.stash_entry) =
+    match Prompt_attach.entry_of_json entry.prompt with
+    | Some prompt -> prompt
+    | None ->
+        {
+          Tui_input.text = entry.text;
+          mode = Tui_input.Normal;
+          pasted = [];
+          mentions = [];
+          files = [];
+        }
+  in
+  let stash_remove_by_id stash_id current =
+    match
+      List.find_opt
+        (fun (entry : Tui_screens.stash_entry) -> entry.stash_id = stash_id)
+        current
+    with
+    | Some target -> Tui_data.stash_remove_entry ~path:stash_file target
+    | None ->
+        (None, Tui_data.stash_remove ~path:stash_file stash_id)
+  in
   {
     default_hooks with
     on_session_delete =
@@ -1701,18 +1774,98 @@ let hooks_of_env (env : Tui_data.env) =
     on_experiment_changed =
       (fun id next ->
         config := Tui_data.save_experiment ~path:config_path !config id next);
+    on_stash_push =
+      (fun entry ->
+        (* persistablePrompt: media bytes become kept files, server
+           files record their origin; mode rides explicitly *)
+        let entry =
+          Prompt_attach.persistable_entry env.paths.state entry
+        in
+        let prompt =
+          match Prompt_attach.entry_to_json entry with
+          | Json.Object fields ->
+              let fields =
+                List.filter (fun (key, _) -> key <> "mode") fields
+                @ List.filter_map
+                    (fun key ->
+                      if List.mem_assoc key fields then None
+                      else Some (key, Json.Array []))
+                    [ "files"; "agents"; "skills" ]
+                @ [
+                    ( "mode",
+                      Json.String
+                        (match entry.mode with
+                         | Tui_input.Shell -> "shell"
+                         | Tui_input.Normal -> "normal") );
+                  ]
+              in
+              let fields =
+                match List.assoc_opt "files" fields with
+                | Some (Json.Array files) ->
+                    let files =
+                      List.map
+                        (fun file ->
+                          let is_server_file =
+                            match Json.find "uri" file with
+                            | Some (Json.String uri) ->
+                                String.length uri >= 5
+                                && String.sub uri 0 5 = "file:"
+                                && Json.find "path" file = None
+                                &&
+                                (match Json.find "mention" file with
+                                 | Some mention -> (
+                                     match Json.find "text" mention with
+                                     | Some (Json.String text) ->
+                                         not
+                                           (String.length text > 0
+                                           && text.[0] = '@')
+                                     | _ -> true)
+                                 | None -> true)
+                            | _ -> false
+                          in
+                          match file with
+                          | Json.Object file_fields
+                            when is_server_file
+                                 && not
+                                      (List.mem_assoc "server" file_fields)
+                            ->
+                              Json.Object
+                                (file_fields
+                                @ [ ("server", Json.String prompt_server) ])
+                          | _ -> file)
+                        files
+                    in
+                    List.map
+                      (fun (key, value) ->
+                        if key = "files" then (key, Json.Array files)
+                        else (key, value))
+                      fields
+                | _ -> fields
+              in
+              Json.Object fields
+          | other -> other
+        in
+        Tui_data.stash_push_prompt ~path:stash_file
+          ~now_ms:(Unix.gettimeofday () *. 1000.)
+          prompt);
+    on_stash_pop =
+      (fun () ->
+        let entry, entries = Tui_data.stash_pop ~path:stash_file in
+        (Option.map stash_entry_of_prompt entry, entries));
     on_stash_selected =
-      (fun stash_id ->
-        Tui_data.load_stash ~path:(Tui_data.stash_path env.paths)
-        |> List.find_opt
-             (fun (entry : Tui_screens.stash_entry) ->
-               entry.stash_id = stash_id)
-        |> Option.map (fun (entry : Tui_screens.stash_entry) -> entry.text));
+      (fun stash_id current ->
+        (* DialogStash onSelect removes the entry, then restores it;
+           a row another terminal already took restores nothing *)
+        let entry, entries = stash_remove_by_id stash_id current in
+        (Option.map stash_entry_of_prompt entry, entries));
     on_stash_delete =
-      (fun stash_id ->
-        ignore
-          (Tui_data.stash_remove ~path:(Tui_data.stash_path env.paths)
-             stash_id));
+      (fun stash_id current ->
+        snd (stash_remove_by_id stash_id current));
+    on_stash_reload =
+      (fun current -> Tui_data.stash_watch_poll stash_watcher ~current);
+    on_stash_loaded = (fun () -> Tui_data.stash_loaded ~path:stash_file);
+    on_session_metadata =
+      (fun id -> Session_store.get_metadata env.store id);
     on_rename_submit =
       (fun session_id title ->
         match Session_store.get env.store session_id with
@@ -2333,10 +2486,201 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
     let pty_attachments : (string, Pty.attachment) Hashtbl.t =
       Hashtbl.create 4
     in
+    (* OSC 7501 program status (context/program-status.ts +
+       session-tabs.tsx): root summary + per-session records for
+       tabs visited in this terminal. Done/error report unread
+       results only under the terminal-results experiment. *)
+    let program_visited : string list ref = ref [] in
+    let program_sent : (string * Tui_program_status.record) list ref =
+      ref []
+    in
+    let program_queried = ref false in
+    let program_last_sync = ref 0. in
+    (* sync runs on the idle loop and on the drive ticker (a turn
+       drives synchronously, so working/blocked transitions would
+       otherwise wait for settle) *)
+    let program_mutex = Mutex.create () in
+    let write_program records =
+      if records <> [] then begin
+        Mutex.lock draw_mutex;
+        Fun.protect
+          ~finally:(fun () -> Mutex.unlock draw_mutex)
+          (fun () ->
+            List.iter
+              (fun record ->
+                Tui_notty.write_stdout (Tui_program_status.encode record))
+              records)
+      end
+    in
+    let sync_program_status ?(force = false) () =
+      Mutex.lock program_mutex;
+      Fun.protect
+        ~finally:(fun () -> Mutex.unlock program_mutex)
+        (fun () ->
+          let now = Unix.gettimeofday () in
+          if force || now -. !program_last_sync >= 0.2 then begin
+          program_last_sync := now;
+          if not !program_queried then begin
+            program_queried := true;
+            Mutex.lock draw_mutex;
+            Fun.protect
+              ~finally:(fun () -> Mutex.unlock draw_mutex)
+              (fun () -> Tui_notty.write_stdout Tui_program_status.query)
+          end;
+          let st = !state in
+          let current = (Tui_app.tui st).Tui.session in
+          let current_id = Session.id current in
+          let viewed =
+            if Tui_app.is_home st then None else Some current_id
+          in
+          let tab_ids =
+            st.Tui_app.tabs.Tui_sidebar.tabs
+            |> List.filter (fun (tab : Tui_sidebar.tab) -> not tab.draft)
+            |> List.map (fun (tab : Tui_sidebar.tab) -> tab.session_id)
+          in
+          program_visited :=
+            Tui_program_status.local_sessions
+              ~tabs_enabled:st.Tui_app.session_tabs_enabled ~tab_ids
+              ~viewed ~previous:!program_visited;
+          let terminal_results =
+            List.assoc_opt "terminal-results"
+              st.Tui_app.screens.Tui_screens.experiments_config
+            = Some true
+          in
+          let tabs_status =
+            (Tui_app.tabs_with_status st st.Tui_app.tabs).Tui_sidebar.tabs
+          in
+          let statuses =
+            List.map
+              (fun id ->
+                let tab =
+                  List.find_opt
+                    (fun (tab : Tui_sidebar.tab) -> tab.session_id = id)
+                    tabs_status
+                in
+                let attention =
+                  match tab with
+                  | Some tab -> (
+                      match tab.Tui_sidebar.attention with
+                      | Some Tui_sidebar.Attention_permission ->
+                          Some Tui_program_status.Permission
+                      | Some Tui_sidebar.Attention_question ->
+                          Some Tui_program_status.Question
+                      | None -> None)
+                  | None ->
+                      if
+                        st.Tui_app.permission_owner = Some id
+                        && st.Tui_app.live.Tui_live.permission <> None
+                      then Some Tui_program_status.Permission
+                      else if
+                        st.Tui_app.form_owner = Some id
+                        && st.Tui_app.form_prompt <> None
+                      then Some Tui_program_status.Question
+                      else None
+                in
+                let busy =
+                  (match tab with
+                   | Some tab -> tab.Tui_sidebar.busy
+                   | None -> false)
+                  || (id = current_id && Tui_app.is_running st)
+                  || Tui_app.drive_running id
+                  || Session_claim.foreign_active id
+                  || List.exists
+                       (fun (entry : Tui_app.pending_prompt) ->
+                         entry.pending_session_id = id)
+                       st.Tui_app.queued
+                in
+                let tab_title =
+                  Option.bind tab (fun tab -> tab.Tui_sidebar.title)
+                in
+                (* metadata only when a result/title needs it: the
+                   common working/blocked path stays off the store *)
+                let metadata =
+                  if id = current_id then Some current
+                  else if terminal_results || tab_title = None then
+                    hooks.on_session_metadata id
+                  else None
+                in
+                let title =
+                  match
+                    Option.bind metadata (fun session -> session.Session.title)
+                  with
+                  | Some _ as title -> title
+                  | None -> (
+                      match tab_title with
+                      | Some _ as title -> title
+                      | None ->
+                          Option.map
+                            (fun session ->
+                              Printf.sprintf "%s session - %s"
+                                (if session.Session.parentID <> None then
+                                   "Child"
+                                 else "New")
+                                (Tui_data.flock_iso_of_ms
+                                   (Int64.to_float session.Session.time_created)))
+                            metadata)
+                in
+                let unread, outcome =
+                  match metadata with
+                  | Some session ->
+                      ( (match session.Session.time_idle with
+                         | Some idle ->
+                             session.Session.time_viewed = None
+                             || Option.value session.Session.time_viewed
+                                  ~default:0L
+                                < idle
+                         | None -> false),
+                        session.Session.outcome )
+                  | None -> (false, None)
+                in
+                let has_jobs =
+                  Background_jobs.list id
+                  |> List.exists (fun (job : Background_jobs.job) ->
+                         job.status = Background_jobs.Running)
+                  || Codemode_exec.running_jobs id <> []
+                in
+                {
+                  Tui_program_status.status_id = id;
+                  status_title = title;
+                  attention;
+                  busy;
+                  unread;
+                  outcome;
+                  has_jobs;
+                })
+              !program_visited
+          in
+          let pending =
+            Tui_program_status.pending_of ~terminal_results
+              ~focused:(Some (Tui_notty.terminal_focused_value ()))
+              ~viewed statuses
+          in
+          let records = ref [] in
+          program_sent :=
+            Tui_program_status.sync ~sent:!program_sent pending
+              (fun record ->
+                records := record :: !records;
+                true);
+          write_program (List.rev !records)
+        end)
+    in
+    let clear_program_status () =
+      if !program_queried then begin
+        let records = ref [] in
+        program_sent :=
+          Tui_program_status.clear_root ~sent:!program_sent
+            (fun record ->
+              records := record :: !records;
+              true);
+        write_program (List.rev !records)
+      end
+    in
     let cleaned = ref false in
     let cleanup () =
       if not !cleaned then begin
         cleaned := true;
+        (* clear the OSC 7501 root before releasing the terminal *)
+        (try clear_program_status () with _ -> ());
         Logging.set_sink None;
         Form_present.presenter := None;
         Tui_notty.release_input_reader !reader;
@@ -2360,7 +2704,12 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
       prev_input_empty := not (!state.Tui_app.input.Tui_input.text = "");
       Tui_notty.invalidate_frame frame_diff;
       last_drawn_state := None;
-      last_draw_at := 0.
+      last_draw_at := 0.;
+      (* the terminal was released for the editor: re-query and
+         re-report program status from scratch *)
+      program_sent := [];
+      program_queried := false;
+      program_last_sync := 0.
     in
     let next_event () =
       match Tui_notty.reader_event !reader !term with
@@ -2499,7 +2848,8 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                           last_tick_at := now;
                           state := Tui_app.tick !state
                         end;
-                        draw_locked ~force:true ()))
+                        draw_locked ~force:true ()));
+                (try sync_program_status () with _ -> ())
               end
             done)
           ()
@@ -3778,24 +4128,74 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
          | Experiment_changed (id, next) ->
              hooks.on_experiment_changed id next;
              true
-         | Stash_selected stash_id ->
-             (match hooks.on_stash_selected stash_id with
-              | Some text ->
-                  state :=
-                    {
-                      !state with
-                      input =
-                        {
-                          (Tui_input.create ~width:!state.input.width ()) with
-                          text;
-                          cursor = String.length text;
-                        };
-                    }
-              | None -> ());
-             true
-         | Stash_delete stash_id ->
-             hooks.on_stash_delete stash_id;
-             true
+         | Stash_push entry -> (
+             match hooks.on_stash_push entry with
+             | entries ->
+                 (* resetComposer + mode normal, once the push lands *)
+                 state :=
+                   Tui_app.apply_stash_entries
+                     {
+                       !state with
+                       input =
+                         Tui_input.create
+                           ~width:!state.Tui_app.input.width
+                           ~history:!state.Tui_app.input.history ();
+                     }
+                     entries;
+                 true
+             | exception Failure message ->
+                 state :=
+                   Tui_app.show_toast !state
+                     (Tui_screens.toast_make
+                        ~variant:Tui_screens.Toast_error message);
+                 true)
+         | Stash_pop -> (
+             match hooks.on_stash_pop () with
+             | entry, entries ->
+                 state := Tui_app.apply_stash_entries !state entries;
+                 (match entry with
+                  | Some entry ->
+                      state := Tui_app.restore_stash_prompt !state entry
+                  | None -> ());
+                 true
+             | exception Failure message ->
+                 state :=
+                   Tui_app.show_toast !state
+                     (Tui_screens.toast_make
+                        ~variant:Tui_screens.Toast_error message);
+                 true)
+         | Stash_selected stash_id -> (
+             match
+               hooks.on_stash_selected stash_id
+                 !state.Tui_app.screens.Tui_screens.stash_entries
+             with
+             | entry, entries ->
+                 state := Tui_app.apply_stash_entries !state entries;
+                 (match entry with
+                  | Some entry ->
+                      state := Tui_app.restore_stash_prompt !state entry
+                  | None -> ());
+                 true
+             | exception Failure message ->
+                 state :=
+                   Tui_app.show_toast !state
+                     (Tui_screens.toast_make
+                        ~variant:Tui_screens.Toast_error message);
+                 true)
+         | Stash_delete stash_id -> (
+             match
+               hooks.on_stash_delete stash_id
+                 !state.Tui_app.screens.Tui_screens.stash_entries
+             with
+             | entries ->
+                 state := Tui_app.apply_stash_entries !state entries;
+                 true
+             | exception Failure message ->
+                 state :=
+                   Tui_app.show_toast !state
+                     (Tui_screens.toast_make
+                        ~variant:Tui_screens.Toast_error message);
+                 true)
          | Update_action action ->
              hooks.on_update_action action;
              true
@@ -4030,7 +4430,31 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              true
       in
       execute_action_ref := execute_action;
+       (* PromptStashProvider loaded: self-heal under the flock and
+          prune kept media once, before the first frame settles;
+          a failure only logs (original .catch(console.error)) *)
+       (match hooks.on_stash_loaded () with
+        | entries -> state := Tui_app.apply_stash_entries !state entries
+        | exception Failure message ->
+            Logging.error ("stash load failed: " ^ message));
+       let stash_watch_last = ref 0. in
        let rec loop () =
+         (* OSC 7501 sync + stash watch poll: both ride the idle
+            loop cadence (<=1s idle, faster while animating) *)
+         (try sync_program_status () with _ -> ());
+         let watch_now = Unix.gettimeofday () in
+         if watch_now -. !stash_watch_last >= 0.5 then begin
+           stash_watch_last := watch_now;
+           match
+             hooks.on_stash_reload
+               !state.Tui_app.screens.Tui_screens.stash_entries
+           with
+           | Some entries ->
+               state := Tui_app.apply_stash_entries !state entries;
+               draw ~force:true ()
+           | None -> ()
+           | exception _ -> ()
+         end;
          (match !idle_action_queue with
           | [] -> ()
           | queued ->

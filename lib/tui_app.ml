@@ -445,6 +445,8 @@ type action =
   | Experiment_changed of string * bool
   | Stash_selected of string
   | Stash_delete of string
+  | Stash_push of Tui_input.history_entry
+  | Stash_pop
   | Update_action of Tui_screens.update_action
   | Shell_copy of Tui_screens.shell_copy * string
   | Error_copy of string
@@ -3072,6 +3074,12 @@ let open_dialog state kind =
           ~flag_enabled:state.screens.experiments_flag_enabled ()
     | Stash ->
         Tui_screens.stash_dialog ~theme ~color_enabled
+          ~shortcut:
+            (match
+               List.assoc_opt "stash.delete" state.screens.keybinds
+             with
+             | Some (key :: _) -> key
+             | _ -> Tui_screens.stash_delete_shortcut)
           ~now_ms:(Unix.gettimeofday () *. 1000.0)
           ~datetime:Tui_dialog.locale_datetime
           ~to_delete:state.stash_to_delete
@@ -3231,6 +3239,60 @@ let reopen_dialog state kind =
               } );
       }
   | _ -> state
+
+(* PromptStash list signal: a push/pop/remove here or in another
+   terminal (watch) replaces the entries; an open Stash dialog
+   rebuilds in place, keeping filter/selection, and a delete arm
+   for an entry that is gone disarms. *)
+let apply_stash_entries state entries =
+  let stash_to_delete =
+    match state.stash_to_delete with
+    | Some id
+      when List.exists
+             (fun (entry : Tui_screens.stash_entry) -> entry.stash_id = id)
+             entries ->
+        Some id
+    | _ -> None
+  in
+  let state =
+    {
+      state with
+      stash_to_delete;
+      screens = { state.screens with stash_entries = entries };
+    }
+  in
+  match state.dialog with
+  | Some (Stash, _) -> reopen_dialog state Stash
+  | _ -> state
+
+(* restoreStash: the whole prompt returns -- text, mode, pasted
+   parts, mentions and file chips -- cursor at the end. *)
+let restore_stash_prompt state (entry : Tui_input.history_entry) =
+  {
+    state with
+    input =
+      {
+        (Tui_input.create ~width:state.input.width
+           ~history:state.input.history ()) with
+        text = entry.text;
+        cursor = String.length entry.text;
+        mode = entry.mode;
+        pasted = entry.pasted;
+        mentions = entry.mentions;
+        files = entry.files;
+      };
+  }
+
+(* The composer as a PromptInfo-shaped history entry, for
+   prompt.stash push ({...store.prompt, mode: store.mode}). *)
+let composer_history_entry state : Tui_input.history_entry =
+  {
+    text = state.input.text;
+    mode = state.input.mode;
+    pasted = state.input.pasted;
+    mentions = state.input.mentions;
+    files = state.input.files;
+  }
 
 (* dialog-session-list.tsx rebuilds its options from the search
    signal, scope preference, pins and delete arm; preserve the
@@ -5607,6 +5669,23 @@ let rec dispatch_command state command =
       else (open_dialog state Variants, Continue)
   | "mcp.list" -> (open_dialog state Mcps, Continue)
   | "prompt.skills" -> (open_dialog state Skills, Continue)
+  (* component/prompt/index.tsx stashCommands: stash is enabled
+     with composer text, pop/list with a non-empty stash; push
+     clears the composer and returns to normal mode, pop restores
+     the newest entry, list opens DialogStash. The file work is
+     the caller's (flock/watch in Tui_data). *)
+  | "prompt.stash" ->
+      if state.input.text = "" then (state, Continue)
+      else
+        (* composer clears only once the push lands (wiring), so a
+           failed flock/write keeps the draft *)
+        (close_dialog state, Stash_push (composer_history_entry state))
+  | "prompt.stash.pop" ->
+      if state.screens.stash_entries = [] then (state, Continue)
+      else (close_dialog state, Stash_pop)
+  | "prompt.stash.list" ->
+      if state.screens.stash_entries = [] then (state, Continue)
+      else (open_dialog state Stash, Continue)
   | "opencode.settings" -> (open_dialog state Settings, Continue)
   | "open.menu" -> (open_dialog state Open, Continue)
   | "session.move" -> (open_dialog state Workspaces, Continue)
@@ -16037,7 +16116,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                           else
                             (reopen_dialog state Queued_prompts, Continue)
                         end)))
-        | Some (Stash, dialog) when Tui_notty.is_ctrl 'd' event -> (
+        | Some (Stash, dialog) when bound state "stash.delete" event -> (
             match Tui_dialog.selected_option dialog with
             | None -> (state, Continue)
             | Some item -> (
@@ -16313,6 +16392,18 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   then rebuild_palette_dialog state
                   else if kind = Plugins_list then
                     rebuild_plugins_dialog state dialog
+                  else if kind = Stash then
+                    (* DialogStash onMove: moving disarms delete *)
+                    let selected =
+                      match Tui_dialog.selected_option dialog with
+                      | Some item -> Some item.value
+                      | None -> None
+                    in
+                    if state.stash_to_delete = selected then state
+                    else
+                      reopen_dialog
+                        { state with stash_to_delete = None }
+                        Stash
                   else if kind = Sessions then
                     (* search/scope rebuild; moving selection
                        disarms delete (dialog-session-list.tsx
@@ -16673,6 +16764,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     && state.input.text = ""
                     && state.input.mode = Tui_input.Normal
                   then (state, Exit)
+                  else if bound state "prompt.stash" event then
+                    dispatch_command state "prompt.stash"
+                  else if bound state "prompt.stash.pop" event then
+                    dispatch_command state "prompt.stash.pop"
+                  else if bound state "prompt.stash.list" event then
+                    dispatch_command state "prompt.stash.list"
                   else if bound state "prompt.paste" event then
                     (state, Paste_clipboard)
                   else step_input state (input_key_of_event event))

@@ -343,98 +343,585 @@ let save_experiment ~path config id next =
   Unix.rename tmp path;
   config
 
-(* ---------- DialogStash ---------- *)
+(* ---------- DialogStash (prompt/stash.tsx) ---------- *)
 
 let max_stash_entries = 50
 
 let stash_path (paths : Global_paths.t) =
   Filename.concat paths.state "prompt-stash.jsonl"
 
-(* parsePromptStash: JSONL {prompt:{text,...}, timestamp}, invalid
-   lines dropped, last 50 kept. Prompt text is the dialog surface. *)
+let take_last_stash entries =
+  let count = List.length entries in
+  if count <= max_stash_entries then entries
+  else List.filteri (fun i _ -> i >= count - max_stash_entries) entries
+
+(* parsePromptInfo (prompt/history.tsx): text must be a string and
+   pasted an array; every other field rides through untouched, and a
+   server file (file: uri, no local path, no @ mention) gains
+   server:"" when an older entry did not record its origin. Entries
+   this replica wrote before pasted was recorded are accepted and
+   normalized instead of dropped, so an upgrade does not lose them;
+   the next update rewrites them in the original shape. *)
+let normalize_stash_prompt prompt =
+  match prompt with
+  | Json.Object fields ->
+      let fields =
+        if List.mem_assoc "pasted" fields then fields
+        else fields @ [ ("pasted", Json.Array []) ]
+      in
+      let fields =
+        match List.assoc_opt "files" fields with
+        | Some (Json.Array files) ->
+            let files =
+              List.map
+                (fun file ->
+                  let is_server_file =
+                    match Json.find "uri" file with
+                    | Some (Json.String uri) ->
+                        String.length uri >= 5
+                        && String.sub uri 0 5 = "file:"
+                        && Json.find "path" file = None
+                        &&
+                        (match Json.find "mention" file with
+                         | Some mention -> (
+                             match Json.find "text" mention with
+                             | Some (Json.String text) ->
+                                 not
+                                   (String.length text > 0 && text.[0] = '@')
+                             | _ -> true)
+                         | None -> true)
+                    | _ -> false
+                  in
+                  match file with
+                  | Json.Object file_fields
+                    when is_server_file
+                         && not (List.mem_assoc "server" file_fields) ->
+                      Json.Object (file_fields @ [ ("server", Json.String "") ])
+                  | _ -> file)
+                files
+            in
+            List.map
+              (fun (key, value) ->
+                if key = "files" then (key, Json.Array files) else (key, value))
+              fields
+        | _ -> fields
+      in
+      Json.Object fields
+  | _ -> prompt
+
+(* parsePromptStash: JSONL {prompt, timestamp}, invalid lines
+   dropped, last 50 kept. stash_id is this replica's dialog value:
+   timestamp + text hash + position, so duplicate entries stay
+   individually selectable; removal itself matches by deep equality
+   like the original. *)
 let parse_stash text =
   text |> String.split_on_char '\n'
-  |> List.filter (fun line -> String.trim line <> "")
+  |> List.filter (fun line -> line <> "")
   |> List.filter_map (fun line ->
          match Json.parse line with
          | Error _ -> None
          | Ok json -> (
              match (Json.find "prompt" json, Json.find "timestamp" json) with
-             | Some prompt, Some (Json.Number raw) -> (
-                 match Json.find "text" prompt with
-                 | Some (Json.String text) ->
-                     Some
-                       {
-                         Tui_screens.stash_id =
-                           Printf.sprintf "stash-%s-%d" raw
-                             (Hashtbl.hash text);
-                         text;
-                         timestamp_ms = float_of_string raw;
-                       }
+             | Some (Json.Object _ as prompt), Some (Json.Number raw) -> (
+                 match
+                   ( Json.find "text" prompt,
+                     Json.find "pasted" prompt,
+                     float_of_string_opt raw )
+                 with
+                 | Some (Json.String text), pasted, Some timestamp_ms
+                   when (match pasted with
+                         | None | Some (Json.Array _) -> true
+                         | _ -> false) ->
+                     Some (text, timestamp_ms, normalize_stash_prompt prompt)
                  | _ -> None)
              | _ -> None))
-  |> fun entries ->
-  let count = List.length entries in
-  if count <= max_stash_entries then entries
-  else
-    List.filteri (fun i _ -> i >= count - max_stash_entries) entries
+  |> take_last_stash
+  |> List.mapi (fun index (text, timestamp_ms, prompt) ->
+         {
+           Tui_screens.stash_id =
+             Printf.sprintf "stash-%s-%d-%d"
+               (Json.js_number_text timestamp_ms)
+               (Hashtbl.hash text) index;
+           text;
+           timestamp_ms;
+           prompt;
+         })
+
+let serialize_stash entries =
+  entries
+  |> List.map (fun (entry : Tui_screens.stash_entry) ->
+         Json.to_string
+           (Json.Object
+              [
+                ("prompt", entry.prompt);
+                ( "timestamp",
+                  Json.Number (Json.js_number_text entry.timestamp_ms) );
+              ])
+         ^ "\n")
+  |> String.concat ""
+
+let stash_entries_equal left right =
+  List.length left = List.length right
+  && List.for_all2
+       (fun (a : Tui_screens.stash_entry) (b : Tui_screens.stash_entry) ->
+         a.timestamp_ms = b.timestamp_ms && Json.equal a.prompt b.prompt)
+       left right
 
 let load_stash ~path =
   match Tui_effects.read_file path with
   | None -> []
   | Some text -> parse_stash text
 
-let write_stash ~path entries =
+(* util/persistence.ts writeText: unique temp file + rename, so a
+   reader in another terminal sees the old or the new content, never
+   part of it, and two writers never share a temp name. Windows
+   rename onto a briefly-open file retries EPERM/EACCES/EBUSY. *)
+let write_text_atomic path content =
   Tui_effects.mkdir_p (Filename.dirname path);
-  let kept =
-    let count = List.length entries in
-    if count <= max_stash_entries then entries
-    else List.filteri (fun i _ -> i >= count - max_stash_entries) entries
+  let temporary =
+    Printf.sprintf "%s.%d.%d.tmp" path (Unix.getpid ())
+      (Random.int 1_000_000_000)
   in
-  let tmp = path ^ ".tmp" in
-  let channel = open_out_bin tmp in
-  Fun.protect
-    ~finally:(fun () -> close_out_noerr channel)
-    (fun () ->
-      List.iter
-        (fun (entry : Tui_screens.stash_entry) ->
-          let json =
-            Json.Object
-              [
-                ( "prompt",
-                  Json.Object [ ("text", Json.String entry.text) ] );
-                ( "timestamp",
-                  Json.Number
-                    (Printf.sprintf "%.0f" entry.timestamp_ms) );
-              ]
-          in
-          output_string channel (Json.to_string json);
-          output_char channel '\n')
-        kept);
-  Unix.rename tmp path;
-  kept
+  let write () =
+    let channel = open_out_bin temporary in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel content)
+  in
+  let rec replace attempt =
+    match Unix.rename temporary path with
+    | () -> ()
+    | exception Unix.Unix_error (error, _, _)
+      when attempt < 20
+           && (error = Unix.EPERM || error = Unix.EACCES
+              || error = Unix.EBUSY) ->
+        Thread.delay 0.01;
+        replace (attempt + 1)
+  in
+  match write (); replace 0 with
+  | () -> ()
+  | exception error ->
+      (try Sys.remove temporary with _ -> ());
+      raise error
 
-(* push/pop/remove re-read the file first (never write a cached
-   list back), exactly like prompt/stash.tsx update(). *)
+(* ---------- Flock (util/flock.ts) ----------
+   Directory lock shared with the original and the Rust TUI: the
+   same file key (the stash path) and lock directory
+   (<state>/locks) name the same <sha1(key)>.lock directory, so
+   terminals of either implementation exclude each other. A lock is
+   stale after 60s without a heartbeat; waiters back off
+   100ms * 1.7 (jitter +-30%) capped at 2s, for up to 5 minutes. *)
+
+let flock_stale_ms = 60_000
+let flock_timeout_ms = 5 * 60_000
+let flock_base_delay_ms = 100
+let flock_max_delay_ms = 2_000
+
+let flock_lock_path ~dir key =
+  Filename.concat dir (Project_id.sha1_hex key ^ ".lock")
+
+let rec remove_tree path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error _ -> ()
+  | stats ->
+      if stats.Unix.st_kind = Unix.S_DIR then begin
+        (match Sys.readdir path with
+         | entries ->
+             Array.iter
+               (fun name -> remove_tree (Filename.concat path name))
+               entries
+         | exception Sys_error _ -> ());
+        try Unix.rmdir path with Unix.Unix_error _ -> ()
+      end
+      else try Sys.remove path with Sys_error _ -> ()
+
+let flock_mtime_ms path =
+  match Unix.stat path with
+  | stats -> Some (stats.Unix.st_mtime *. 1000.)
+  | exception Unix.Unix_error _ -> None
+
+let flock_is_stale lock_dir stale_ms =
+  let now = Unix.gettimeofday () *. 1000. in
+  let stale_of path =
+    Option.map (fun mtime -> now -. mtime > float_of_int stale_ms) (flock_mtime_ms path)
+  in
+  match stale_of (Filename.concat lock_dir "heartbeat") with
+  | Some stale -> stale
+  | None -> (
+      match stale_of (Filename.concat lock_dir "meta.json") with
+      | Some stale -> stale
+      | None -> (
+          match stale_of lock_dir with Some stale -> stale | None -> false))
+
+let flock_token () =
+  let bytes =
+    match open_in_bin "/dev/urandom" with
+    | exception Sys_error _ -> None
+    | channel ->
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () ->
+            try Some (really_input_string channel 16) with _ -> None)
+  in
+  match bytes with
+  | Some bytes ->
+      let buf = Buffer.create 32 in
+      String.iter
+        (fun c -> Buffer.add_string buf (Printf.sprintf "%02x" (Char.code c)))
+        bytes;
+      Buffer.contents buf
+  | None ->
+      Printf.sprintf "%d-%d-%d" (Unix.getpid ())
+        (int_of_float (Unix.gettimeofday () *. 1000.))
+        (Random.int 1_000_000_000)
+
+let flock_iso_of_ms ms =
+  let seconds = ms /. 1000. in
+  let tm = Unix.gmtime seconds in
+  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+    (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+    tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
+    (int_of_float ((seconds -. floor seconds) *. 1000.))
+
+let flock_iso_now () = flock_iso_of_ms (Unix.gettimeofday () *. 1000.)
+
+(* One acquisition attempt: Some release when the lock is ours, None
+   when another owner holds it (or won the stale-break race). *)
+let flock_try_acquire lock_dir stale_ms =
+  let token = flock_token () in
+  let meta_path = Filename.concat lock_dir "meta.json" in
+  let heartbeat_path = Filename.concat lock_dir "heartbeat" in
+  let make_lock_dir () =
+    match Unix.mkdir lock_dir 0o700 with
+    | () -> `Acquired
+    | exception Unix.Unix_error (Unix.EEXIST, _, _) -> `Exists
+  in
+  let acquired =
+    match make_lock_dir () with
+    | `Acquired -> true
+    | `Exists ->
+        if not (flock_is_stale lock_dir stale_ms) then false
+        else begin
+          let breaker = lock_dir ^ ".breaker" in
+          match Unix.mkdir breaker 0o700 with
+          | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
+              (* a stale breaker is cleared for the next attempt *)
+              (match flock_mtime_ms breaker with
+               | Some mtime
+                 when Unix.gettimeofday () *. 1000. -. mtime
+                      > float_of_int stale_ms ->
+                   remove_tree breaker
+               | _ -> ());
+              false
+          | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) ->
+              false
+          | () ->
+              Fun.protect
+                ~finally:(fun () -> remove_tree breaker)
+                (fun () ->
+                  (* breaker ownership: only one contender cleans up *)
+                  if not (flock_is_stale lock_dir stale_ms) then false
+                  else begin
+                    remove_tree lock_dir;
+                    match make_lock_dir () with
+                    | `Acquired -> true
+                    | `Exists -> false
+                  end)
+        end
+  in
+  if not acquired then None
+  else begin
+    let write_exclusive path content =
+      let fd =
+        Unix.openfile path
+          [ Unix.O_CLOEXEC; Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY ]
+          0o600
+      in
+      Fun.protect
+        ~finally:(fun () -> Unix.close fd)
+        (fun () ->
+          ignore
+            (Unix.write fd (Bytes.of_string content) 0
+               (String.length content)))
+    in
+    (match write_exclusive heartbeat_path "" with
+     | () -> ()
+     | exception _ ->
+         remove_tree lock_dir;
+         failwith
+           "Lock acquired but heartbeat already existed (possible \
+            compromise).");
+    let meta =
+      Json.Object
+        [
+          ("token", Json.String token);
+          ("pid", Json.Number (string_of_int (Unix.getpid ())));
+          ( "hostname",
+            Json.String
+              (try Unix.gethostname () with _ -> "") );
+          ("createdAt", Json.String (flock_iso_now ()));
+        ]
+    in
+    (match
+       write_exclusive meta_path (Json.to_string_pretty meta)
+     with
+     | () -> ()
+     | exception _ ->
+         remove_tree lock_dir;
+         failwith
+           "Lock acquired but meta.json already existed (possible \
+            compromise).");
+    (* heartbeat: a long critical section must not read as stale *)
+    let released = ref false in
+    let interval = max 0.1 (float_of_int stale_ms /. 3000.) in
+    ignore
+      (Thread.create
+         (fun () ->
+           let rec beat waited =
+             if not !released then begin
+               Thread.delay 0.05;
+               let waited = waited +. 0.05 in
+               if waited >= interval then begin
+                 (try
+                    let now = Unix.gettimeofday () in
+                    Unix.utimes heartbeat_path now now
+                  with _ -> ());
+                 beat 0.
+               end
+               else beat waited
+             end
+           in
+           beat 0.)
+         ());
+    let release () =
+      released := true;
+      let current =
+        match Tui_effects.read_file meta_path with
+        | None ->
+            failwith
+              "Refusing to release: lock is compromised (metadata \
+               missing)."
+        | Some raw -> (
+            match Json.parse raw with
+            | Error _ ->
+                failwith
+                  "Refusing to release: lock is compromised (metadata \
+                   invalid)."
+            | Ok json -> Json.find "token" json)
+      in
+      (* token check: never delete a lock re-acquired by another *)
+      if current <> Some (Json.String token) then
+        failwith "Refusing to release: lock token mismatch (not the owner).";
+      remove_tree lock_dir
+    in
+    Some release
+  end
+
+let with_flock ?(stale_ms = flock_stale_ms) ?(timeout_ms = flock_timeout_ms)
+    ?(base_delay_ms = flock_base_delay_ms)
+    ?(max_delay_ms = flock_max_delay_ms) ~dir key f =
+  Tui_effects.mkdir_p dir;
+  let lock_dir = flock_lock_path ~dir key in
+  let deadline = Unix.gettimeofday () +. (float_of_int timeout_ms /. 1000.) in
+  let rec acquire delay_ms =
+    match flock_try_acquire lock_dir stale_ms with
+    | Some release -> release
+    | None ->
+        if Unix.gettimeofday () > deadline then
+          failwith ("Timed out waiting for lock: " ^ key);
+        let jitter_span = delay_ms * 30 / 100 in
+        let jitter =
+          if jitter_span = 0 then 0
+          else Random.int ((2 * jitter_span) + 1) - jitter_span
+        in
+        Thread.delay (float_of_int (max 0 (delay_ms + jitter)) /. 1000.);
+        acquire (min max_delay_ms (delay_ms * 17 / 10))
+  in
+  let release = acquire base_delay_ms in
+  match f () with
+  | value ->
+      release ();
+      value
+  | exception error ->
+      (try release () with _ -> ());
+      raise error
+
+(* prompt/stash.tsx update(): edits run one at a time in this
+   process (pending chain) and under the flock across terminals;
+   the file is re-read under the lock, never written back from a
+   cached list. The result list is what JSONL retains, including
+   omitted optional fields. *)
+let stash_mutex = Mutex.create ()
+
+let stash_update ~path edit =
+  Mutex.lock stash_mutex;
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock stash_mutex)
+    (fun () ->
+      let locks = Filename.concat (Filename.dirname path) "locks" in
+      with_flock ~dir:locks path (fun () ->
+          let text =
+            match Tui_effects.read_file path with
+            | Some text -> text
+            | None ->
+                if Sys.file_exists path then
+                  failwith ("Cannot read stash file: " ^ path)
+                else ""
+          in
+          let entries, value = edit (parse_stash text) in
+          let next = serialize_stash (take_last_stash entries) in
+          if next <> text then write_text_atomic path next;
+          (value, parse_stash next)))
+
+(* loaded: one update at startup self-heals the file (cap, invalid
+   lines, normalization), then kept prompt media is pruned. *)
+let stash_loaded ~path =
+  let _, entries = stash_update ~path (fun entries -> (entries, ())) in
+  Prompt_attach.prune_prompt_media (Filename.dirname path);
+  entries
+
+let stash_push_prompt ~path ~now_ms prompt =
+  let text =
+    match Json.find "text" prompt with
+    | Some (Json.String text) -> text
+    | _ -> ""
+  in
+  let trimmed, entries =
+    stash_update ~path (fun entries ->
+        let entries =
+          entries
+          @ [
+              {
+                Tui_screens.stash_id = "";
+                text;
+                timestamp_ms = floor now_ms;
+                prompt = normalize_stash_prompt prompt;
+              };
+            ]
+        in
+        (entries, List.length entries > max_stash_entries))
+  in
+  if trimmed then
+    Prompt_attach.prune_prompt_media (Filename.dirname path);
+  entries
+
 let stash_push ~path ~now_ms text =
-  let entries = load_stash ~path in
-  write_stash ~path
-    (entries
-    @ [
-        {
-          Tui_screens.stash_id =
-            Printf.sprintf "stash-%.0f-%d" now_ms (Hashtbl.hash text);
-          text;
-          timestamp_ms = now_ms;
-        };
-      ])
+  stash_push_prompt ~path ~now_ms
+    (Json.Object
+       [
+         ("text", Json.String text);
+         ("files", Json.Array []);
+         ("agents", Json.Array []);
+         ("skills", Json.Array []);
+         ("pasted", Json.Array []);
+         ("mode", Json.String "normal");
+       ])
+
+let stash_pop ~path =
+  stash_update ~path (fun entries ->
+      match List.rev entries with
+      | [] -> (entries, None)
+      | last :: rest -> (List.rev rest, Some last))
+
+(* remove(entry): another terminal may have moved or removed this
+   row since the dialog opened, so match the last deep-equal entry
+   in the freshly read list; no match leaves the file alone. *)
+let stash_remove_entry ~path (target : Tui_screens.stash_entry) =
+  stash_update ~path (fun entries ->
+      let rec find_last index found = function
+        | [] -> found
+        | (entry : Tui_screens.stash_entry) :: rest ->
+            let found =
+              if
+                entry.timestamp_ms = target.timestamp_ms
+                && Json.equal entry.prompt target.prompt
+              then Some index
+              else found
+            in
+            find_last (index + 1) found rest
+      in
+      match find_last 0 None entries with
+      | None -> (entries, None)
+      | Some index ->
+          ( List.filteri (fun i _ -> i <> index) entries,
+            Some (List.nth entries index) ))
 
 let stash_remove ~path stash_id =
-  let entries = load_stash ~path in
-  write_stash ~path
-    (List.filter
-       (fun (entry : Tui_screens.stash_entry) -> entry.stash_id <> stash_id)
-       entries)
+  let _, entries =
+    stash_update ~path (fun entries ->
+        match
+          List.find_opt
+            (fun (entry : Tui_screens.stash_entry) ->
+              entry.stash_id = stash_id)
+            entries
+        with
+        | None -> (entries, ())
+        | Some target ->
+            let rec find_last index found = function
+              | [] -> found
+              | (entry : Tui_screens.stash_entry) :: rest ->
+                  let found =
+                    if
+                      entry.timestamp_ms = target.timestamp_ms
+                      && Json.equal entry.prompt target.prompt
+                    then Some index
+                    else found
+                  in
+                  find_last (index + 1) found rest
+            in
+            (match find_last 0 None entries with
+             | None -> (entries, ())
+             | Some index ->
+                 (List.filteri (fun i _ -> i <> index) entries, ())))
+  in
+  entries
+
+let write_stash ~path entries =
+  let _, kept = stash_update ~path (fun _ -> (entries, ())) in
+  kept
+
+(* ---------- stash watch (util/watch.ts safeWatch) ----------
+   The original watches the state directory and reloads when
+   prompt-stash.jsonl changes, so a push/pop/remove in another
+   terminal lands in this one's list (and open dialog) live. This
+   replica polls the file content on the idle loop instead of
+   inotify, honoring the same disable switch; the file holds at
+   most 50 small entries. *)
+let stash_watch_disabled ?(getenv = Sys.getenv_opt) () =
+  let disabled =
+    match getenv "OPENCODE_FILEWATCHER_DISABLE" with
+    | Some _ as value -> value
+    | None -> getenv "OPENCODE_DISABLE_FILEWATCHER"
+  in
+  match disabled with
+  | Some value ->
+      value = "1" || String.lowercase_ascii value = "true"
+  | None -> false
+
+type stash_watcher = {
+  watch_path : string;
+  mutable watch_text : string option;
+}
+
+let stash_watcher_create ~path = { watch_path = path; watch_text = None }
+
+(* Some entries when the file changed since the last poll (or, on
+   the first poll, when it differs from what the caller shows). *)
+let stash_watch_poll ?getenv watcher ~current =
+  if stash_watch_disabled ?getenv () then None
+  else begin
+    let text =
+      match Tui_effects.read_file watcher.watch_path with
+      | Some text -> text
+      | None -> ""
+    in
+    match watcher.watch_text with
+    | Some previous when previous = text -> None
+    | _ ->
+        watcher.watch_text <- Some text;
+        let entries = parse_stash text in
+        if stash_entries_equal entries current then None else Some entries
+  end
 
 (* ---------- DialogShellOutput polling ---------- *)
 

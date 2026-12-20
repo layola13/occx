@@ -662,6 +662,13 @@ let take_focus_repaint () =
   let pending = !focus_repaint_pending in
   focus_repaint_pending := false;
   pending
+
+(* session-tabs.tsx focused signal, for program-status done/error
+   suppression while the viewed session is being read *)
+let terminal_focused_value () = !terminal_focused
+
+(* OSC 7501 support reply, when the terminal answers the query *)
+let program_status_reported = ref false
 let color_scheme_reported : int option ref = ref None
 
 let note_caps_mode mode ps =
@@ -1805,6 +1812,34 @@ let decoder_feed decoder bytes =
             caps_answered := true
           end;
           i := stop + 2;
+          plain_start := !i
+    end
+    else if
+      text.[!i] = '\027' && !i + 1 < n && text.[!i + 1] = ']'
+    then begin
+      (* OSC replies (7501 program-status support, 10/11 colors):
+         BEL- or ST-terminated; consume so they never reach the key
+         decoder. An unterminated tail waits in pending. *)
+      let rec find_end j =
+        if j >= n then None
+        else if text.[j] = '\007' then Some (j, j + 1)
+        else if text.[j] = '\027' && j + 1 < n && text.[j + 1] = '\\'
+        then Some (j, j + 2)
+        else find_end (j + 1)
+      in
+      match find_end (!i + 2) with
+      | None ->
+          flush_plain !i;
+          decoder.pending <- String.sub text !i (n - !i);
+          plain_start := n;
+          i := n
+      | Some (stop, next) ->
+          flush_plain !i;
+          let body = String.sub text (!i + 2) (stop - !i - 2) in
+          if
+            String.length body >= 5 && String.sub body 0 5 = "7501;"
+          then program_status_reported := true;
+          i := next;
           plain_start := !i
     end
     else if

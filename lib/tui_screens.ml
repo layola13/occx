@@ -726,7 +726,16 @@ let experiments_dialog ?theme ?color_enabled ~config ~flag_enabled () =
 
 (* ---------- DialogStash ---------- *)
 
-type stash_entry = { stash_id : string; text : string; timestamp_ms : float }
+(* prompt is the full PromptInfo JSON as stored (text/files/agents/
+   skills/pasted/mode): another terminal's entry must survive a
+   rewrite here byte-semantically, and remove() matches by deep
+   equality on {prompt, timestamp} (prompt/stash.tsx). *)
+type stash_entry = {
+  stash_id : string;
+  text : string;
+  timestamp_ms : float;
+  prompt : Json.t;
+}
 
 let stash_title = "Stash"
 let stash_delete_shortcut = "ctrl+d"
@@ -756,7 +765,8 @@ let stash_line_count text =
   List.length (String.split_on_char '\n' text)
 
 (* most recent first; deleting row asks for the second press *)
-let stash_dialog ?theme ?color_enabled ~now_ms ~datetime ~to_delete entries =
+let stash_dialog ?theme ?color_enabled
+    ?(shortcut = stash_delete_shortcut) ~now_ms ~datetime ~to_delete entries =
   let items =
     entries |> List.rev
     |> List.map (fun entry ->
@@ -765,7 +775,7 @@ let stash_dialog ?theme ?color_enabled ~now_ms ~datetime ~to_delete entries =
            Tui_dialog.make_item ~value:entry.stash_id
              ~title:
                (if deleting then
-                  "Press " ^ stash_delete_shortcut ^ " again to confirm"
+                  "Press " ^ shortcut ^ " again to confirm"
                 else stash_preview entry.text)
              ~description:
                (stash_relative_time ~now_ms ~datetime entry.timestamp_ms)
@@ -777,7 +787,7 @@ let stash_dialog ?theme ?color_enabled ~now_ms ~datetime ~to_delete entries =
   (* dialog-stash.tsx: default placeholder, delete footer action *)
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
     ~title:stash_title ~title_placeholder:"Search"
-    ~footer_actions:[ ("delete", stash_delete_shortcut) ] items
+    ~footer_actions:[ ("delete", shortcut) ] items
 
 type stash_delete_step = Stash_arm of string | Stash_delete_now of string
 

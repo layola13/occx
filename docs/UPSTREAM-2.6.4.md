@@ -81,9 +81,7 @@ Still open in tui batch: reference-completion @alias
 autocomplete (needs location reference data in TUI), compaction
 fold experiment rendering + session.compaction.toggle,
 subagents-tab/inline subagent cost (needs family cost in TUI
-data, same as batch 1), stash flock/watch multi-terminal sync,
-program-status done/error states (terminal-results experiment),
-session-list pinned-global inclusion, dialog inset/layout
+data, same as batch 1), session-list pinned-global inclusion, dialog inset/layout
 refactors, Go refusal notice wording (usage.tsx), startup
 --continue/--session resolving flow, terminal-dimensions
 shared resize ordering.
@@ -265,3 +263,31 @@ no persistent job flag on the wire), cli config invalid-file
 last-good fallback (config.ts `last`), shutdown deadline
 constants sourced from client service, app-assets headless
 empty-archive API-only mode. Next: Web UI.
+
+## Batch 8 (par211a): stash flock/watch, program-status done/error
+
+- Prompt stash (prompt/stash.tsx + util/flock.ts + util/watch.ts):
+  push/pop/remove and the startup self-heal now run under the
+  original directory flock (`<state>/locks/<sha1(stashPath)>.lock`,
+  heartbeat/meta.json, 60s stale break with breaker, 5min wait,
+  token-checked release), re-reading the file under the lock and
+  rewriting via unique-temp rename; the full PromptInfo JSON is
+  preserved across terminals (files/agents/skills/pasted/mode,
+  server-file origin default) instead of text only, and entries
+  written without `pasted` are normalized rather than dropped.
+  Removal matches the last deep-equal entry. The list reloads when
+  another terminal changes the file (poll on the idle loop instead
+  of fs.watch, same OPENCODE_FILEWATCHER_DISABLE switch), rebuilding
+  an open Stash dialog. prompt.stash / prompt.stash.pop /
+  prompt.stash.list commands (palette + keybind) were missing and
+  are wired; restore brings back mode/pasted/mentions/files.
+- Program status (context/program-status.ts + session-tabs.tsx):
+  OSC 7501 root summary + per-session records for tabs visited in
+  this terminal (blocked > working > error > done, summaries,
+  record-ID hashing, title/message clipping, clear on resolve and
+  on exit, support query first). Done/error report unread
+  succeeded/failed results only under the terminal-results
+  experiment, suppressed for the focused viewed session and while
+  a job can wake the session. Sync rides the idle loop and the
+  drive ticker. Mini footer program status and the session.view
+  acknowledgement remain open.
