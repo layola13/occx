@@ -11767,6 +11767,11 @@ let project_update state request params =
 (* Saved approvals live in the permission table (written by the
    turn's on_save); the collection is only a cache for update/
    remove. List reads the table so always-replies are visible. *)
+(* [project_id] None lists every project (an empty projectID
+   query is falsy in the original and drops the filter, par180).
+   A filtered list scans the (project_id, action, resource)
+   unique index, so rows come back in action/resource order; an
+   unfiltered list is a table scan in insertion order. *)
 let permission_saved_rows state project_id =
   let from_db =
     match state.db with
@@ -11776,10 +11781,13 @@ let permission_saved_rows state project_id =
           Sqlite_store.query db
             [ "id"; "project_id"; "action"; "resource"; "time_created";
               "time_updated" ]
-            (Printf.sprintf
-               "FROM permission WHERE project_id = %s ORDER BY \
-                time_created ASC"
-               (Sqlite_store.sql_text project_id))
+            (match project_id with
+             | Some project_id ->
+                 Printf.sprintf
+                   "FROM permission WHERE project_id = %s ORDER BY \
+                    action ASC, resource ASC"
+                   (Sqlite_store.sql_text project_id)
+             | None -> "FROM permission")
         with
         | Ok rows ->
             List.filter_map
@@ -11811,13 +11819,31 @@ let permission_saved_rows state project_id =
   let cached =
     !(collection state "permission_saved")
     |> List.filter (fun item ->
-           string_field item "projectID" = Some project_id
+           (match project_id with
+            | Some project_id ->
+                string_field item "projectID" = Some project_id
+            | None -> true)
            && not
                 (List.exists
                    (fun row -> string_field row "id" = string_field item "id")
                    from_db))
   in
-  from_db @ cached
+  match project_id with
+  | None -> from_db @ cached
+  | Some _ ->
+      List.sort
+        (fun a b ->
+          match
+            compare
+              (Option.value (string_field a "action") ~default:"")
+              (Option.value (string_field b "action") ~default:"")
+          with
+          | 0 ->
+              compare
+                (Option.value (string_field a "resource") ~default:"")
+                (Option.value (string_field b "resource") ~default:"")
+          | order -> order)
+        (from_db @ cached)
 
 (* The Permission service is per-location: listing another
    location returns none of this location's pending asks, and the
@@ -11890,13 +11916,13 @@ let permission_saved_update state request params =
   if not (List.exists (fun item -> string_field item "id" = Some id) !saved)
   then
     saved :=
-      permission_saved_rows state state.project_id
+      permission_saved_rows state (Some state.project_id)
       @ List.filter
           (fun item ->
             not
               (List.exists
                  (fun row -> string_field row "id" = string_field item "id")
-                 (permission_saved_rows state state.project_id)))
+                 (permission_saved_rows state (Some state.project_id))))
           !saved;
   match List.find_opt (fun item -> string_field item "id" = Some id) !saved with
   | None ->
@@ -13085,12 +13111,14 @@ let handler state (request : Http_server.request)
          explicit projectID names another project. *)
       let directory = requested_directory state request in
       let project_id =
-        Option.value
-          (Http_server.query_param request "projectID")
-          ~default:
-            (if directory = state.directory && state.project_id <> "" then
-               state.project_id
-             else Project_id.resolve directory)
+        match Http_server.query_param request "projectID" with
+        | Some "" -> None
+        | Some project_id -> Some project_id
+        | None ->
+            Some
+              (if directory = state.directory && state.project_id <> ""
+               then state.project_id
+               else Project_id.resolve directory)
       in
       Some (data (Json.Array (permission_saved_rows state project_id)))
   | "experimental.flag.get" ->

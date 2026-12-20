@@ -5540,17 +5540,28 @@ let pv_opt_bool ?(expected = "boolean") ?(null_ok = false) ?(prefix = [])
   | Some (Json.Bool _) -> None
   | Some _ -> pv_expected (pv_suffix null_ok expected) (prefix @ [ pv_k name ])
 
+(* Schema.Number is finite: a JSON number that overflowed to
+   Infinity (1e400) reports "a finite number", probed par180. *)
+let pv_number_finite text =
+  match float_of_string_opt text with
+  | Some value -> Float.is_finite value
+  | None -> false
+
 let pv_req_number ?(expected = "number") ?(prefix = []) payload name =
   match Json.find name payload with
   | None -> pv_missing (prefix @ [ pv_k name ])
-  | Some (Json.Number _) -> None
+  | Some (Json.Number text) ->
+      if pv_number_finite text then None
+      else pv_expected "a finite number" (prefix @ [ pv_k name ])
   | Some _ -> pv_expected expected (prefix @ [ pv_k name ])
 
 let pv_opt_number ?(expected = "number") ?(null_ok = false) payload name =
   match Json.find name payload with
   | None -> None
   | Some Json.Null when null_ok -> None
-  | Some (Json.Number _) -> None
+  | Some (Json.Number text) ->
+      if pv_number_finite text then None
+      else pv_expected "a finite number" [ pv_k name ]
   | Some _ -> pv_expected (pv_suffix null_ok expected) [ pv_k name ]
 
 let pv_req_enum ~expected values payload name =
@@ -5582,6 +5593,32 @@ let pv_opt_object ?(expected = "object") ?(null_ok = false) ?(prefix = [])
   | Some (Json.Object _) -> None
   | Some _ -> pv_expected (pv_suffix null_ok expected) (prefix @ [ pv_k name ])
 
+
+(* Metadata is Record<string, JSON>: every top-level value must be
+   a JSON value (finite numbers recursively); a failure reports
+   "JSON value" at the top-level key however deep it sits
+   (par180). *)
+let pv_json_value_ok value =
+  let rec go = function
+    | Json.Number text -> pv_number_finite text
+    | Json.Array items -> List.for_all go items
+    | Json.Object fields -> List.for_all (fun (_, v) -> go v) fields
+    | _ -> true
+  in
+  go value
+
+let pv_metadata ?(expected = "object") ?(null_ok = false) ?(prefix = [])
+    payload name =
+  match Json.find name payload with
+  | None -> None
+  | Some Json.Null when null_ok -> None
+  | Some (Json.Object fields) ->
+      List.find_map
+        (fun (key, value) ->
+          if pv_json_value_ok value then None
+          else pv_expected "JSON value" (prefix @ [ pv_k name; pv_k key ]))
+        fields
+  | Some _ -> pv_expected (pv_suffix null_ok expected) (prefix @ [ pv_k name ])
 
 (* Deep union members (schema/prompt.ts, prompt-input.ts, form.ts):
    a valid tag/type selects the variant and nested field failures
@@ -5656,7 +5693,12 @@ let pv_form_when at item =
                        pv_expected "\"eq\" | \"neq\"" (wat @ [ pv_k "op" ]));
                   (match Json.find "value" condition with
                    | None -> pv_missing (wat @ [ pv_k "value" ])
-                   | Some (Json.String _ | Json.Number _ | Json.Bool _) -> None
+                   | Some (Json.Number text) ->
+                       if pv_number_finite text then None
+                       else
+                         pv_expected "a finite number"
+                           (wat @ [ pv_k "value" ])
+                   | Some (Json.String _ | Json.Bool _) -> None
                    | Some _ ->
                        pv_expected
                          "string | number | \"Infinity\" | \"-Infinity\" | \"NaN\" | boolean"
@@ -5700,11 +5742,22 @@ let pv_form_field at item =
               pv_form_options ~required:false at item;
               pv_opt_bool ~prefix:at item "custom" ]
         | "number" | "integer" ->
+            (* Encoded number: finite JSON number, or the
+               "Infinity"/"-Infinity"/"NaN" strings (par180). *)
             let number_field name =
               match Json.find name item with
-              | None | Some (Json.Number _) -> None
-              | Some _ ->
+              | None -> None
+              | Some (Json.Number text) ->
+                  if pv_number_finite text then None
+                  else pv_expected "a finite number" (at @ [ pv_k name ])
+              | Some (Json.String ("Infinity" | "-Infinity" | "NaN")) ->
+                  None
+              | Some (Json.String _) ->
                   pv_expected "\"Infinity\" | \"-Infinity\" | \"NaN\""
+                    (at @ [ pv_k name ])
+              | Some _ ->
+                  pv_expected
+                    "number | \"Infinity\" | \"-Infinity\" | \"NaN\""
                     (at @ [ pv_k name ])
             in
             [ number_field "minimum"; number_field "maximum";
@@ -5948,7 +6001,7 @@ let pv_import_info info =
        | Some _ -> pv_expected "object" (at @ [ pv_k "time" ]));
       pv_opt_string ~prefix:at info "title";
       pv_opt_string ~expected:"RelativePath" ~prefix:at info "subpath";
-      pv_opt_object ~expected:"Session.Metadata" ~prefix:at info "metadata";
+      pv_metadata ~expected:"Session.Metadata" ~prefix:at info "metadata";
       pv_permissions ~null_ok:false ~prefix:at info;
       pv_opt_object ~expected:"Session.Revert" ~prefix:at info "revert";
       pv_location ~required:true ~prefix:at info "location" ]
@@ -5980,7 +6033,7 @@ let pv_import_message at item =
     | Some _ -> pv_expected "object" (at @ [ pv_k "time" ])
   in
   let metadata_check =
-    pv_opt_object ~prefix:at item "metadata"
+    pv_metadata ~prefix:at item "metadata"
   in
   let content_check =
     match Json.find "content" item with
@@ -6282,13 +6335,13 @@ let pv_validate operation (request : Http_server.request) =
             pv_opt_string ~expected:"Agent.ID" ~null_ok:true p "agent";
             pv_model ~null_ok:true p "model";
             pv_location ~null_ok:true p "location";
-            pv_opt_object ~expected:"Session.Metadata" ~null_ok:true p
+            pv_metadata ~expected:"Session.Metadata" ~null_ok:true p
               "metadata";
             pv_permissions p ])
   | "session.update" ->
       with_payload (fun p ->
           [ pv_opt_string ~null_ok:true p "title";
-            pv_opt_object ~expected:"Session.Metadata" ~null_ok:true p
+            pv_metadata ~expected:"Session.Metadata" ~null_ok:true p
               "metadata";
             pv_permissions p;
             pv_opt_bool ~null_ok:true p "archived" ])
@@ -6312,7 +6365,7 @@ let pv_validate operation (request : Http_server.request) =
               "id";
             pv_req_string p "text" ]
           @ pv_prompt_attachments p
-          @ [ pv_opt_object p "metadata"; pv_delivery p;
+          @ [ pv_metadata p "metadata"; pv_delivery p;
               pv_opt_bool ~null_ok:true p "resume" ])
   | "session.command" ->
       with_payload (fun p ->
@@ -6329,7 +6382,7 @@ let pv_validate operation (request : Http_server.request) =
               "id";
             pv_req_string p "text";
             pv_opt_string ~null_ok:true p "description";
-            pv_opt_object p "metadata"; pv_delivery p;
+            pv_metadata p "metadata"; pv_delivery p;
             pv_opt_bool ~null_ok:true p "resume" ])
   | "session.shell" ->
       with_payload (fun p ->
@@ -6353,7 +6406,7 @@ let pv_validate operation (request : Http_server.request) =
       with_payload_named "Form.CreatePayload" (fun p ->
           [ pv_opt_string ~expected:"Form.ID" ~null_ok:true ~starts_with:"frm_" p "id";
             pv_req_string p "title";
-            pv_opt_object ~expected:"Form.Metadata" p "metadata";
+            pv_metadata ~expected:"Form.Metadata" p "metadata";
             (match Json.find "fields" p with
              | Some (Json.Array []) ->
                  pv_missing [ pv_k "fields"; "0" ]
@@ -6370,7 +6423,12 @@ let pv_validate operation (request : Http_server.request) =
                  List.find_map
                    (fun (key, value) ->
                      match value with
-                     | Json.String _ | Json.Number _ | Json.Bool _ -> None
+                     | Json.Number text ->
+                         if pv_number_finite text then None
+                         else
+                           pv_expected "a finite number"
+                             [ pv_k "answer"; pv_k key ]
+                     | Json.String _ | Json.Bool _ -> None
                      | Json.Array items ->
                          List.find_map
                            (fun (index, item) ->
@@ -6391,7 +6449,7 @@ let pv_validate operation (request : Http_server.request) =
             pv_req_string p "action";
             pv_array ~required:true ~elem_string:true p "resources";
             pv_array ~elem_string:true p "save";
-            pv_opt_object p "metadata";
+            pv_metadata p "metadata";
             (match Json.find "source" p with
              | None -> None
              | Some (Json.Object _ as source)
