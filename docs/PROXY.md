@@ -1,10 +1,53 @@
 # 代理配置（通用）
 
-occ（opencode-fast）本身**没有 `--proxy` 命令行标志**，代理只通过
-环境变量配置，由独立的 sqrequest 传输进程在每次请求时读取
+代理由独立的 sqrequest 传输进程在每次请求时从环境变量读取
 （Bun fetch 语义，见 `docs/SQREQUEST.md`）。不设置任何代理变量
 即直连。本文只讲静态代理配置：选定一个代理地址，进程运行期间
-不变。
+不变，不轮询、不切换出口。
+
+## `--proxy` 标志（opencode-fast 新增）
+
+原版 opencode v2.5.1 没有 `--proxy` 标志，这是 opencode-fast
+新增（`--help` 已标注）。不带 `--proxy` 时行为不变（系统代理
+环境变量 / 直连）。
+
+```bash
+./opencode-fast --proxy http://127.0.0.1:8080    # 显式代理 URL
+./opencode-fast --proxy=socks5h://127.0.0.1:1080
+./opencode-fast --proxy                          # 本地 sing-box
+```
+
+- 显式 URL 支持 `http://`、`https://`、`socks5://`、
+  `socks5h://` 和裸 `host:port`（按 http）；它覆盖系统已有
+  代理环境变量（socks 形式设 `ALL_PROXY` 并清掉 scheme 专属
+  变量，http 形式反之）。
+- 裸 `--proxy` 启动流程：
+  1. 检查 sing-box 是否安装，未安装先打印安装指引；
+  2. 检测到系统代理配置（代理环境变量）时给两个选项：
+     `1) 使用系统代理配置` / `2) 自定义输入节点 (sing-box)`
+     （回车默认 1）；
+  3. 选系统配置先做 TCP 连通性检查（只连代理 host:port，
+     不发请求、不带凭据）：连通则使用系统配置；无法连通
+     则再给三个选项：`1) 继续使用系统代理配置` /
+     `2) 自定义输入节点` / `3) 直连`（回车默认 3，
+     直连会清掉代理环境变量）；
+  4. 无系统代理时，已有 sing-box 配置（`$SINGBOX_CONFIG`、
+     用户 config 目录下 `sing-box.json`、或
+     `/etc/sing-box/config.json`）直接复用其 `listen_port`
+     拉起（已在监听则复用不重复启动），没有配置则走
+     自定义输入。
+- 自定义输入提示输入节点链接（`vless://`、`vmess://`、
+  `trojan://`、`ss://`、`hysteria2://`，或粘贴 sing-box
+  outbound JSON 对象）；有已保存配置时回车复用它，没有
+  时回车跳过 = 直连。输入不回显，生成的配置只写到用户
+  config 目录 `sing-box.json`（权限 0600，不进仓库、节点
+  凭据不进日志），mixed 入站用**随机空闲端口**（不用
+  10808/8080 等固定端口），随后拉起 sing-box 并把代理
+  环境指向该端口。sing-box 未安装时输入节点会先保存
+  配置，安装后重新运行 `--proxy` 即可。`SINGBOX_BIN`
+  可指定 sing-box 二进制路径。非交互终端不提问：系统
+  代理连通则用、无法连通则直连，无系统代理则跳过输入。
+- `--help` / `--version` / `--completions` 不触发代理流程。
 
 ## 环境变量
 
@@ -121,8 +164,9 @@ ALL_PROXY 可以同时指向它；https 请求实际走 `HTTPS_PROXY`
 ## wrapper 脚本（opt-in 代理，默认直连）
 
 把下面脚本存为与二进制同目录的 `occ.sh`（二进制名按你的实际
-文件名改 `OCC_BIN`）。`--proxy` 是 wrapper 自己的开关，会被
-脚本消费掉、不会传给 occ（occ 不认识这个标志）：
+文件名改 `OCC_BIN`）。occ 现在自带 `--proxy`（见上），wrapper
+只是可选的等价做法；脚本的 `--proxy` 会被脚本消费掉、不会
+传给 occ：
 
 ```bash
 #!/usr/bin/env bash

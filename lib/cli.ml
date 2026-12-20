@@ -19,6 +19,7 @@ let global_flags =
       "  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)";
       "  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)";
       "  --print-logs                                                        Print logs to stderr (server logs require --standalone)";
+      "  --proxy [url]                                                       Use a proxy: explicit URL, or bare for local sing-box (opencode-fast addition, not in original opencode)";
     ]
 
 let server_global_flags =
@@ -29130,8 +29131,43 @@ let dispatch_with_precheck dispatch args =
                       unknowns))
             else dispatch effective
 
+(* --proxy (opencode-fast addition; original v2.5.1 has no such
+   flag): stripped from argv before dispatch, like --mem. Help /
+   version / completions never trigger the proxy flow. *)
+let proxy_prepare argv =
+  match Array.to_list argv with
+  | [] -> Ok argv
+  | a0 :: args -> (
+      match Proxy_flag.extract args with
+      | Error _ as e -> e
+      | Ok (args, None) -> Ok (Array.of_list (a0 :: args))
+      | Ok (args, Some mode) ->
+          let rec informational = function
+            | [] | "--" :: _ -> false
+            | arg :: _
+              when List.mem arg
+                     [ "--help"; "-h"; "--version"; "-v";
+                       "--completions" ]
+                   || (String.length arg > 14
+                       && String.sub arg 0 14 = "--completions=") ->
+                true
+            | _ :: rest -> informational rest
+          in
+          if informational args then Ok (Array.of_list (a0 :: args))
+          else
+            match Proxy_flag.apply mode with
+            | Ok () -> Ok (Array.of_list (a0 :: args))
+            | Error _ as e -> e)
+
 let rec run argv =
   Printexc.record_backtrace true;
+  let argv =
+    match proxy_prepare argv with
+    | Ok argv -> argv
+    | Error message ->
+        prerr_endline message;
+        exit 1
+  in
   (* index.ts: keep local-service requests off any proxy (merge
      both NO_PROXY spellings, force loopback entries) and never
      leak the OSC 7577 resume token to children. *)
