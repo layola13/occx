@@ -550,8 +550,19 @@ let auth_provider registry server =
             in
             match (client_id, token_url) with
             | Some client_id, Some url -> (
+                (* oauth.ts loggedFetch: the refresh request
+                   carries the server's configured headers only
+                   when the token endpoint shares its origin. *)
+                let headers =
+                  match server.config with
+                  | Mcp.Remote remote ->
+                      Mcp_remote.oauth_headers ~server_url:remote.url
+                        ~configured:(Option.value remote.headers ~default:[])
+                        ~url []
+                  | Mcp.Local _ -> []
+                in
                 match
-                  Oauth_refresh.refresh_via_endpoint ~url ~client_id
+                  Oauth_refresh.refresh_via_endpoint ~url ~client_id ~headers
                     ~send:registry.refresh_send ~now_ms:(now_ms ()) value
                 with
                 | Ok refreshed ->

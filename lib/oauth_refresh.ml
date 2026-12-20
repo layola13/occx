@@ -199,17 +199,22 @@ type token_request = {
   url : string;
   content_type : string;
   body : string;
+  (* Extra headers the transport must send with the form post,
+     e.g. an MCP server's configured headers when the token
+     endpoint shares its origin (oauth.ts loggedFetch). *)
+  headers : (string * string) list;
 }
 
 (* chatgpt.ts refresh(): form body grant_type/client_id/refresh_token
    (+resource when the provider uses one). *)
-let refresh_request ~url ~client_id ?resource current =
+let refresh_request ~url ~client_id ?resource ?(headers = []) current =
   match current with
   | Credential.OAuth { refresh = refresh_token; _ } ->
       Ok
         {
           url;
           content_type = "application/x-www-form-urlencoded";
+          headers;
           body =
             form_encode
               ([
@@ -252,9 +257,9 @@ let apply_token_response ~now_ms current tokens =
   | other -> other
 
 (* [send] is the mockable transport: request -> (status, body). *)
-let refresh_via_endpoint ~url ~client_id ?resource ?rejected_message ~send
-    ~now_ms current =
-  match refresh_request ~url ~client_id ?resource current with
+let refresh_via_endpoint ~url ~client_id ?resource ?headers ?rejected_message
+    ~send ~now_ms current =
+  match refresh_request ~url ~client_id ?resource ?headers current with
   | Error message -> Error message
   | Ok request -> (
       match send request with

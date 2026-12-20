@@ -9,6 +9,22 @@
    the original binary: --version stays opencode v2.6.6). *)
 let app_channel, version = Cli_wire.release_identity ()
 
+(* The real OAuth refresh transport for MCP registries: one form
+   POST through Mcp_remote.http_request, carrying the request's
+   extra headers (the server's configured headers when the
+   token endpoint shares its origin, computed by the wiring). *)
+let mcp_refresh_send (request : Oauth_refresh.token_request) =
+  match
+    Mcp_remote.http_request ~method_name:"POST" ~url:request.url
+      ~headers:
+        (("Content-Type", request.content_type)
+        :: ("Accept", "application/json")
+        :: request.headers)
+      ~body:request.body ~timeout_ms:30_000 ()
+  with
+  | Ok response -> Ok (response.status, response.body)
+  | Error error -> Error (Mcp_remote.error_to_string error)
+
 let global_flags =
   String.concat "\n"
     [
@@ -3102,6 +3118,10 @@ type discovery_state = {
   mutable notify_key : string;
   mutable callbacks : (Models_catalog.snapshot list -> unit) list;
   mutable started : bool;
+  (* Gateway model lists refresh on the SharedCache interval
+     (ten minutes from each response), not on every 30s poll;
+     the cache lives here so it survives across passes. *)
+  gateway_cache : Shared_cache.t;
 }
 
 let discovery_states : (string, discovery_state) Hashtbl.t =
@@ -3126,6 +3146,7 @@ let discovery_state_of key =
               notify_key = "";
               callbacks = [];
               started = false;
+              gateway_cache = Shared_cache.make Shared_cache.real_clock;
             }
           in
           Hashtbl.replace discovery_states key state;
@@ -3341,6 +3362,7 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
          | _ -> base.limit_context);
     }
   in
+  let discovery_state = discovery_state_of (paths.home ^ "\000" ^ start) in
   let discover_local catalog =
     let locals =
       [
@@ -3625,8 +3647,50 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
                       in
                       (* None: a page failed, keep the previous
                          overlay. Some []: the gateway listed no
-                         models, clear it. *)
-                      match pages (origin ^ list_path) None [] 0 with
+                         models, clear it. The list fetch itself
+                         rides the discovery state's SharedCache:
+                         fresh for ten minutes after each response
+                         (discovery.ts), a failed refresh keeps the
+                         last good list, and a changed connection
+                         (credential, key, headers, format, list
+                         URL) refetches at once. *)
+                      let credential_id =
+                        Credential.all credentials
+                        |> List.find_map (fun (entry : Credential.entry) ->
+                               if entry.integration_id = provider_id then
+                                 match entry.value with
+                                 | Credential.Key { key; _ } when key <> "" ->
+                                     Some entry.id
+                                 | Credential.OAuth { access; _ }
+                                   when access <> "" ->
+                                     Some entry.id
+                                 | _ -> None
+                               else None)
+                        |> Option.value ~default:""
+                      in
+                      let list_url = origin ^ list_path in
+                      let key =
+                        Provider_plugins.Gateway_plugin.discovery_cache_key
+                          ~provider_id ~credential_id ~api_key ~headers
+                          ~format ~list_url
+                      in
+                      let fetched =
+                        Shared_cache.get discovery_state.gateway_cache ~key
+                          ~interval_ms:Shared_cache.interval_ms
+                          ~keep:(fun _ -> true)
+                          ~load:(fun () ->
+                            match pages list_url None [] 0 with
+                            | Some ids -> Shared_cache.Success ids
+                            | None -> Shared_cache.Failure ())
+                          ()
+                      in
+                      match
+                        (match fetched with
+                         | Shared_cache.Success ids -> Some ids
+                         | Shared_cache.Failure _ | Shared_cache.Die _
+                         | Shared_cache.Interrupt ->
+                             None)
+                      with
                       | None -> (catalog, provider_id :: failed)
                       | Some [] -> (catalog, failed)
                       | Some ids ->
@@ -4352,9 +4416,6 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
      catalog in [finalize_catalog], so clearing it restores the
      catalog snapshots instead of leaving discovered ones baked
      into the merged base. *)
-  let discovery =
-    discovery_state_of (paths.home ^ "\000" ^ start)
-  in
   let discovery_signature =
     let providers =
       Option.value config.providers ~default:[]
@@ -4399,15 +4460,15 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
       Fun.protect
         ~finally:(fun () -> Mutex.unlock discovery_mutex)
         (fun () ->
-          discovery.base <- catalog;
-          discovery.fetch <- discover_pass;
-          let changed = discovery.signature <> discovery_signature in
+          discovery_state.base <- catalog;
+          discovery_state.fetch <- discover_pass;
+          let changed = discovery_state.signature <> discovery_signature in
           if changed then begin
-            discovery.signature <- discovery_signature;
-            discovery.overlay <- []
+            discovery_state.signature <- discovery_signature;
+            discovery_state.overlay <- []
           end;
-          if not discovery.started then begin
-            discovery.started <- true;
+          if not discovery_state.started then begin
+            discovery_state.started <- true;
             `Start
           end
           else if changed then `Retry
@@ -4419,7 +4480,7 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
            (Thread.create
               (fun () ->
                 let rec loop () =
-                  (try discovery_poll discovery with _ -> ());
+                  (try discovery_poll discovery_state with _ -> ());
                   (* each pass re-runs the local/gateway probes
                      (child processes, connects) and allocates a
                      full discovered catalog; on a low-memory host
@@ -4437,7 +4498,7 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
             waiting out the poll interval. *)
          ignore
            (Thread.create
-              (fun () -> try discovery_poll discovery with _ -> ())
+              (fun () -> try discovery_poll discovery_state with _ -> ())
               ())
      | `None -> ());
     catalog
@@ -4562,7 +4623,7 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
        folds over the merged base here, non-destructively, so a
        cleared overlay restores the catalog snapshots. *)
     let catalog =
-      Models_catalog.apply_discovery_overlay catalog discovery.overlay
+      Models_catalog.apply_discovery_overlay catalog discovery_state.overlay
     in
     (* config/plugin/policy.ts: provider.use / integration.use deny
        removes the provider from the catalog. *)
@@ -4680,12 +4741,12 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
   (* A background discovery poll that changes the overlay (or the
      Console entry behind it) reloads the live catalog, entries,
      and agents, like the original's provider reload. *)
-  let applied_notify_key = ref discovery.notify_key in
+  let applied_notify_key = ref discovery_state.notify_key in
   let apply_overlay _overlay =
     ctx.config_entries <- insert_remote_entries ctx.config_entries;
     ctx.catalog <- finalize_catalog !merged_base;
-    if discovery.notify_key <> !applied_notify_key then begin
-      applied_notify_key := discovery.notify_key;
+    if discovery_state.notify_key <> !applied_notify_key then begin
+      applied_notify_key := discovery_state.notify_key;
       refresh_agents ()
     end
   in
@@ -4693,15 +4754,15 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
   (* Contexts are not unregistered on close; keep only the newest
      callbacks so repeated load_context calls cannot grow this
      without bound. *)
-  discovery.callbacks <-
+  discovery_state.callbacks <-
     apply_overlay
     :: (let rec take n = function
           | [] -> []
           | _ when n <= 0 -> []
           | head :: rest -> head :: take (n - 1) rest
         in
-        take 15 discovery.callbacks);
-  let landed = discovery.overlay in
+        take 15 discovery_state.callbacks);
+  let landed = discovery_state.overlay in
   Mutex.unlock discovery_mutex;
   (* The first poll may have landed before this context
      registered; its overlay already folded in through
@@ -4738,16 +4799,16 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
           [ "opencode"; "github-copilot"; "digitalocean"; "litellm" ]
       then begin
         Mutex.lock discovery_mutex;
-        discovery.overlay <- [];
-        discovery.notify_key <- "";
-        let callbacks = discovery.callbacks in
+        discovery_state.overlay <- [];
+        discovery_state.notify_key <- "";
+        let callbacks = discovery_state.callbacks in
         Mutex.unlock discovery_mutex;
         List.iter
           (fun apply -> try apply [] with _ -> ())
           callbacks;
         ignore
           (Thread.create
-             (fun () -> try discovery_poll discovery with _ -> ())
+             (fun () -> try discovery_poll discovery_state with _ -> ())
              ())
       end);
   (let service =
@@ -8222,7 +8283,7 @@ let namespace_handler_of ctx ~session ~run_child =
           | Some registry -> registry
           | None ->
               let registry =
-                Mcp_wiring.of_config
+                Mcp_wiring.of_config ~refresh_send:mcp_refresh_send
                   ~directory:(session_directory session) ~version
                   ~managed:
                     (Managed_policy.statements_of_entries ctx.config_entries)
@@ -17556,7 +17617,8 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
       | Some registry -> registry
       | None ->
           let registry =
-            Mcp_wiring.of_config ~directory ~version
+            Mcp_wiring.of_config ~refresh_send:mcp_refresh_send
+              ~directory ~version
               ~managed:(Managed_policy.statements_of_entries ctx.config_entries)
               ~apps:(flag_enabled ctx "mcp_apps") ~form_state:ctx.deep
               ?kv_db:(Option.map Store_wiring.db ctx.wired)
@@ -22768,7 +22830,8 @@ let seed_server_lists ctx (paths : Global_paths.t) directory =
   Server_gap.set_skill_provider Server_gap.default_state (fun directory ->
       Server_seed.skills (skills_of ~directory ctx));
   let mcp_registry =
-    Mcp_wiring.of_config ~directory ~version
+    Mcp_wiring.of_config ~refresh_send:mcp_refresh_send
+      ~directory ~version
       ~managed:(Managed_policy.statements_of_entries ctx.config_entries)
       ~apps:(flag_enabled ctx "mcp_apps") ~form_state:ctx.deep
       ?kv_db:(Option.map Store_wiring.db ctx.wired)
@@ -22812,7 +22875,8 @@ let seed_server_lists ctx (paths : Global_paths.t) directory =
             in
             let entries = insert_remote_entries loaded.Config_load.entries in
             let registry =
-              Mcp_wiring.of_config ~directory:requested ~version
+              Mcp_wiring.of_config ~refresh_send:mcp_refresh_send
+                ~directory:requested ~version
                 ~managed:(Managed_policy.statements_of_entries entries)
                 ~apps:(flag_enabled ctx "mcp_apps") ~form_state:ctx.deep
                 ?kv_db:(Option.map Store_wiring.db ctx.wired)
@@ -22826,7 +22890,8 @@ let seed_server_lists ctx (paths : Global_paths.t) directory =
             ignore (Mcp_wiring.connect_all registry);
             registry
           with _ ->
-            Mcp_wiring.of_config ~directory:requested ~version
+            Mcp_wiring.of_config ~refresh_send:mcp_refresh_send
+              ~directory:requested ~version
               ~apps:(flag_enabled ctx "mcp_apps") ~form_state:ctx.deep
               ?kv_db:(Option.map Store_wiring.db ctx.wired)
               ?workspace_id:None ~credentials:ctx.credentials Config.empty
@@ -23531,7 +23596,8 @@ let () =
               (match !namespace_mcp_registry with
                | Some registry -> registry
                | None ->
-                   Mcp_wiring.of_config ~directory ~version
+                   Mcp_wiring.of_config ~refresh_send:mcp_refresh_send
+                     ~directory ~version
                      ~managed:
                        (Managed_policy.statements_of_entries
                           ctx.config_entries)
@@ -23611,7 +23677,7 @@ let generate_for_session ctx ~session_id ~prompt ~payload =
               last_step = false;
               system =
                 system_parts_for
-                  ~directory:(session_directory session) ~session ctx agent;
+              ~directory:(session_directory session) ~session ctx agent;
               history =
                 Compaction.window_history (Session.history session)
                 @ [ Message.user prompt ];
@@ -24414,7 +24480,8 @@ let clack_outro message = Printf.printf "│\n└  %s\n\n%!" message
 let clack_log symbol message = Printf.printf "%s  %s\n%!" symbol message
 
 let mcp_registry ctx =
-  Mcp_wiring.of_config ~directory:(Sys.getcwd ()) ~version
+  Mcp_wiring.of_config ~refresh_send:mcp_refresh_send
+    ~directory:(Sys.getcwd ()) ~version
     ~managed:(Managed_policy.statements_of_entries ctx.config_entries)
     ~apps:(flag_enabled ctx "mcp_apps") ~form_state:ctx.deep
     ?kv_db:(Option.map Store_wiring.db ctx.wired)
@@ -24482,10 +24549,15 @@ let http_json ~method_name ~url ~headers ~body =
   | Error error -> Error (Mcp_remote.error_to_string error)
   | Ok response -> Ok response
 
-let fetch_json url =
+(* Discovery fetches go through oauth_headers: the server's
+   configured headers ride only to its own origin. *)
+let fetch_json ~server_url ~configured url =
   match
     http_json ~method_name:"GET" ~url
-      ~headers:[ ("Accept", "application/json") ] ~body:""
+      ~headers:
+        (Mcp_remote.oauth_headers ~server_url ~configured ~url
+           [ ("Accept", "application/json") ])
+      ~body:""
   with
   | Ok response when response.status >= 200 && response.status < 300 -> (
       match Json.parse response.body with
@@ -24545,6 +24617,14 @@ let mcp_authorize ctx (plan : Mcp_wiring.auth_plan) =
       in
       let state = Mcp_remote.new_state () in
       let verifier = Mcp_remote.new_code_verifier () in
+      let configured_headers = Option.value remote.headers ~default:[] in
+      let fetch_json =
+        fetch_json ~server_url:remote.url ~configured:configured_headers
+      in
+      let oauth_headers ~url headers =
+        Mcp_remote.oauth_headers ~server_url:remote.url
+          ~configured:configured_headers ~url headers
+      in
       let listener = ref None in
       let steps : Mcp_remote.authorize_steps =
         {
@@ -24593,6 +24673,22 @@ let mcp_authorize ctx (plan : Mcp_wiring.auth_plan) =
                     (Printf.sprintf
                        "Could not discover OAuth authorization server for %s"
                        plan.server.name)
+              | Some expected, Some metadata -> (
+                  (* RFC 8414 section 3.3, with Entra's
+                     {tenantid} template forgiven. *)
+                  match
+                    Mcp_remote.validate_metadata_issuer ~expected metadata
+                  with
+                  | Error _ as error -> error
+                  | Ok () ->
+                      Ok
+                        {
+                          Mcp_remote.authorization_server = expected;
+                          metadata = Some metadata;
+                          resource =
+                            Option.bind resource_meta (fun meta ->
+                                meta.resource);
+                        })
               | _ ->
                   Ok
                     {
@@ -24651,8 +24747,9 @@ let mcp_authorize ctx (plan : Mcp_wiring.auth_plan) =
                       match
                         http_json ~method_name:"POST" ~url:endpoint
                           ~headers:
-                            [ ("Content-Type", "application/json");
-                              ("Accept", "application/json") ]
+                            (oauth_headers ~url:endpoint
+                               [ ("Content-Type", "application/json");
+                                 ("Accept", "application/json") ])
                           ~body
                       with
                       | Error _ as error -> error
@@ -24752,8 +24849,9 @@ let mcp_authorize ctx (plan : Mcp_wiring.auth_plan) =
               match
                 http_json ~method_name:"POST" ~url:endpoint
                   ~headers:
-                    [ ("Content-Type", "application/x-www-form-urlencoded");
-                      ("Accept", "application/json") ]
+                    (oauth_headers ~url:endpoint
+                       [ ("Content-Type", "application/x-www-form-urlencoded");
+                         ("Accept", "application/json") ])
                   ~body
               with
               | Error _ as error -> error

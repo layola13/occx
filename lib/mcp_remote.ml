@@ -679,9 +679,95 @@ let normalize_expected_issuer expected =
       scheme ^ "://" ^ authority ^ path
       ^ match parts.query with Some query -> "?" ^ query | None -> ""
 
+(* The origin URL parsing reports: scheme and authority
+   lowercased, userinfo dropped, the scheme's default port
+   dropped. *)
+let normalized_origin parts =
+  let scheme = String.lowercase_ascii parts.scheme in
+  let authority =
+    match String.rindex_opt parts.authority '@' with
+    | Some at ->
+        String.sub parts.authority (at + 1)
+          (String.length parts.authority - at - 1)
+    | None -> parts.authority
+  in
+  let authority = String.lowercase_ascii authority in
+  let suffix =
+    match scheme with "https" -> ":443" | "http" -> ":80" | _ -> ""
+  in
+  let authority =
+    if
+      suffix <> ""
+      && String.length authority > String.length suffix
+      && String.sub authority
+           (String.length authority - String.length suffix)
+           (String.length suffix)
+         = suffix
+    then String.sub authority 0 (String.length authority - String.length suffix)
+    else authority
+  in
+  scheme ^ "://" ^ authority
+
+(* Entra's multi-tenant authorities (common, organizations) name
+   the literal {tenantid} template as the issuer, which the
+   plain comparison rejects. Forgive the tenant segment on the
+   same origin and nothing else: the expected authority URL must
+   be http(s) with no userinfo, query, or fragment and a
+   non-empty first path segment, and the received issuer must
+   be that origin with only the first segment replaced by
+   {tenantid}, the remaining segments verbatim (trailing slash
+   included). *)
+let tenant_template ~expected ~received =
+  match parse_url expected with
+  | None -> false
+  | Some parts ->
+      let scheme = String.lowercase_ascii parts.scheme in
+      if
+        (scheme <> "https" && scheme <> "http")
+        || String.contains parts.authority '@'
+        || parts.query <> None
+        || String.contains expected '#'
+      then false
+      else
+        match String.split_on_char '/' parts.path with
+        | "" :: tenant :: rest when tenant <> "" ->
+            received
+            = normalized_origin parts ^ "/{tenantid}"
+              ^ String.concat "" (List.map (fun segment -> "/" ^ segment) rest)
+        | _ -> false
+
 let issuer_matches ~expected ~received =
   strip_one_trailing_slash (normalize_expected_issuer expected)
   = strip_one_trailing_slash received
+  || tenant_template ~expected ~received
+
+(* oauth.ts loggedFetch: OAuth requests to the server's own
+   origin carry its configured headers, which a gateway in
+   front of it (Cloudflare Access) may require; other origins
+   never receive them. A request header overrides a configured
+   one of the same name, case-insensitively. *)
+let same_origin left right =
+  match (parse_url left, parse_url right) with
+  | Some left, Some right ->
+      let http parts =
+        let scheme = String.lowercase_ascii parts.scheme in
+        scheme = "https" || scheme = "http"
+      in
+      http left && http right
+      && normalized_origin left = normalized_origin right
+  | _ -> false
+
+let oauth_headers ~server_url ~configured ~url request_headers =
+  if configured = [] || not (same_origin server_url url) then request_headers
+  else
+    let overridden name =
+      List.exists
+        (fun (request_name, _) ->
+          String.lowercase_ascii request_name = String.lowercase_ascii name)
+        request_headers
+    in
+    List.filter (fun (name, _) -> not (overridden name)) configured
+    @ request_headers
 
 let validate_metadata_issuer ~expected metadata =
   match metadata.issuer with
