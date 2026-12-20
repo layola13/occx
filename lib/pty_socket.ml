@@ -327,6 +327,8 @@ let connect_persistent ~registry ~tickets ~password request pty_id fd =
     if ticket <> None && not ticket_ok then Error (empty_response 403)
     else if ticket = None && not (Http_server.authorized ?password request)
     then Error (Http_server.unauthorized request)
+    else if Pty.Persistent.get registry pty_id = None then
+      Error (empty_response 400)
     else
       let cursor =
         match Http_server.query_param request "cursor" with

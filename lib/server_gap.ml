@@ -3070,6 +3070,39 @@ let mcp_attached_call state name ~tool ~arguments =
    connection, or the HTTP response to send instead. *)
 let socket_connect state ~password request route params fd =
   let pty_id = Option.value (List.assoc_opt "ptyID" params) ~default:"" in
+  (* Params decode runs after auth and before the connect
+     handler's origin/existence checks: a ptyID without the
+     "pty" prefix is a 400 Params error, not a bare 404/403.
+     A ticket query stands in for auth here, as in the connect
+     handlers. *)
+  let params_error =
+    let has_ticket =
+      match Http_server.query_param request "ticket" with
+      | Some ticket -> ticket <> ""
+      | None -> false
+    in
+    if
+      (route.Protocol.operation = "pty.connect"
+       || route.Protocol.operation = "experimental.persistentPty.connect")
+      && (has_ticket || Http_server.authorized ?password request)
+      && not
+           (String.length pty_id >= 3 && String.sub pty_id 0 3 = "pty")
+    then
+      Some
+        (Error
+           (json ~status:400
+              (Json.Object
+                 [ ("_tag", Json.String "InvalidRequestError");
+                   ( "message",
+                     Json.String
+                       "Expected a string starting with \"pty\"\n  at \
+                        [\"ptyID\"]" );
+                   ("kind", Json.String "Params") ])))
+    else None
+  in
+  match params_error with
+  | Some error -> Some error
+  | None -> (
   match route.Protocol.operation with
   | "pty.connect" ->
       Some
@@ -3086,7 +3119,7 @@ let socket_connect state ~password request route params fd =
       Some (connect_browser_tunnel state ~password request fd)
   | "experimental.mcp.client" ->
       Some (connect_mcp_client state ~password request fd)
-  | _ -> None
+  | _ -> None)
 
 (* --- fs / vcs / websearch / rpc / job / skill.file ---
    handlers/{fs,vcs,websearch,rpc,job,skill}.ts over the location
@@ -12852,13 +12885,13 @@ let pv_validate operation (request : Http_server.request) params =
   | "pty.update" ->
       with_payload (fun p -> [ pv_opt_string p "title"; pv_size p ])
   | "experimental.persistentPty.create" ->
-      with_payload (fun p ->
+      with_payload_named "PersistentPty.CreateInput" (fun p ->
           [ pv_opt_string p "command";
             pv_array ~required:true ~elem_string:true p "args";
             pv_opt_string p "cwd"; pv_req_string p "title";
             pv_record ~required:true p "env"; pv_size p ])
   | "experimental.persistentPty.update" ->
-      with_payload (fun p ->
+      with_payload_named "PersistentPty.UpdateInput" (fun p ->
           [ pv_size p; pv_opt_string p "attachmentID";
             pv_opt_string ~null_ok:true p "title" ])
   | "experimental.persistentPty.read" -> (

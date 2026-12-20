@@ -1628,8 +1628,6 @@ let unsupported_content_type request route =
         String.lowercase_ascii media = "application/json"
         || route.Protocol.operation = "experimental.blob.create"
         || route.Protocol.operation = "experimental.fs.write"
-        || (request.body = ""
-            && header request "x-expect-unread" = None)
         || not (route_has_payload route.Protocol.operation)
       then None
       else
