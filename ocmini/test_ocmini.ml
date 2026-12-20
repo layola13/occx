@@ -4,7 +4,7 @@ let check name cond =
     exit 1
   end
 
-open Ocmini_lib
+open Ocaml_opencode_lib
 
 let () =
   let p = Ocmini_cmd.parse in
@@ -42,6 +42,11 @@ let () =
         Ocmini_cmd.provider_id = "opencode";
         model_id = "iceman-free";
         name = "Iceman Free";
+      };
+      {
+        Ocmini_cmd.provider_id = "edenai";
+        model_id = "ember-1";
+        name = "Ember-1";
       };
       {
         Ocmini_cmd.provider_id = "openai";

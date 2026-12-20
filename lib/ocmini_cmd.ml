@@ -192,6 +192,7 @@ let match_model query candidates =
   if q = "" then None
   else
     let score (c : candidate) =
+      let base =
       let id = normalize c.model_id in
       let name = normalize c.name in
       let full = normalize (c.provider_id ^ c.model_id) in
@@ -207,6 +208,13 @@ let match_model query candidates =
           else sub (i + 1) j
         in
         if sub 0 0 then 30 else 0
+      in
+      (* free opencode models are the default surface: a strong
+         bonus so "ember" lands on muse-ember-1.1-free, not a
+         same-named paid model on another provider *)
+      if base = 0 then 0
+      else if c.provider_id = "opencode" then base + 25
+      else base
     in
     let ranked =
       List.filter_map

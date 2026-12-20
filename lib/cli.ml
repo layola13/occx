@@ -13851,7 +13851,7 @@ let run_command args =
    mutex-serialized and seq-guarded against out-of-order frames
    from the turn thread; the cursor parks at the input insertion
    point after every paint. *)
-let mini_live_terminal ctx ~options session =
+let mini_live_terminal ?(ocmini = false) ctx ~options session =
   match Mini.validate_options options with
   | Error message -> Mini.fail message
   | Ok () ->
@@ -14005,8 +14005,23 @@ let mini_live_terminal ctx ~options session =
             if (not !paint_suppressed) && seq >= !last_seq then begin
               last_seq := seq;
               let width, height = Mini.terminal_size () in
+              let ocmini_entry_lines entries =
+                List.concat_map
+                  (fun (entry : Mini.entry) ->
+                    let entry =
+                      if entry.Mini.kind = Mini.Error_entry then
+                        { entry with
+                          Mini.text = Ocmini_error.explain entry.Mini.text }
+                      else entry
+                    in
+                    Mini.entry_lines ~width
+                      ~mono:options.Mini.mono entry)
+                  entries
+              in
               let settled =
-                Mini.scrollback_lines ~width state.Mini_live.mini
+                if ocmini then
+                  ocmini_entry_lines state.Mini_live.mini.Mini.entries
+                else Mini.scrollback_lines ~width state.Mini_live.mini
               in
               (* resize rewraps settled scrollback, so its line
                  count no longer matches what was printed: skip
@@ -14024,12 +14039,25 @@ let mini_live_terminal ctx ~options session =
                 List.filteri (fun i _ -> i >= !printed) settled
               in
               let live =
-                List.concat_map
-                  (Mini.entry_lines ~width ~mono:options.Mini.mono)
-                  (Mini_live.live_entries state)
+                if ocmini then
+                  ocmini_entry_lines (Mini_live.live_entries state)
+                else
+                  List.concat_map
+                    (Mini.entry_lines ~width ~mono:options.Mini.mono)
+                    (Mini_live.live_entries state)
               in
               let footer =
-                Mini_live.footer_lines ~width ~height state
+                if ocmini && not (Mini_live.awaiting_blocker state)
+                then
+                  let mini = state.Mini_live.mini in
+                  [
+                    Mini.pad width
+                      (Printf.sprintf "%s/%s \xc2\xb7 %s \xc2\xb7 %s"
+                         mini.Mini.provider mini.Mini.model
+                         mini.Mini.agent (Sys.getcwd ()));
+                    Mini.pad width ("> " ^ mini.Mini.input);
+                  ]
+                else Mini_live.footer_lines ~width ~height state
               in
               let frame = live @ footer in
               if !frame_height > 0 then
@@ -14049,7 +14077,16 @@ let mini_live_terminal ctx ~options session =
               end;
               printed := List.length settled;
               frame_height := List.length frame;
-              (match Mini_live.footer_cursor ~width ~height state with
+              (match
+                 if ocmini && not (Mini_live.awaiting_blocker state)
+                 then
+                   Some
+                     ( 1,
+                       2
+                       + Mini.text_width
+                           state.Mini_live.mini.Mini.input )
+                 else Mini_live.footer_cursor ~width ~height state
+               with
                | Some (row, col) ->
                    let row = List.length live + row in
                    parked_row := row;
@@ -14294,6 +14331,198 @@ let mini_live_terminal ctx ~options session =
               clear_and_repaint ()
             end
           in
+          (* ocmini frontend: natural-language system commands
+             (voice-rehearsal) intercepted before submit; anything
+             else is a normal prompt through the full core flow.
+             Returns true when the input was consumed locally. *)
+          let ocmini_notice text =
+            Mini_live.engine_update engine (fun state ->
+                let mini = state.Mini_live.mini in
+                {
+                  state with
+                  Mini_live.mini =
+                    {
+                      mini with
+                      Mini.input = "";
+                      cursor = 0;
+                      entries =
+                        mini.Mini.entries
+                        @ [ { Mini.kind = Mini.System; text } ];
+                    };
+                })
+          in
+          let ocmini_submit text =
+            match Ocmini_cmd.parse text with
+            | Ocmini_cmd.Prompt _ -> false
+            | Ocmini_cmd.Exit ->
+                exit_now := true;
+                true
+            | Ocmini_cmd.Help ->
+                ocmini_notice Ocmini_cmd.help_text;
+                true
+            | Ocmini_cmd.Status ->
+                let mini =
+                  (Mini_live.engine_state engine).Mini_live.mini
+                in
+                ocmini_notice
+                  (Printf.sprintf "模型 %s/%s · agent %s · 目录 %s"
+                     mini.Mini.provider mini.Mini.model mini.Mini.agent
+                     (Sys.getcwd ()));
+                true
+            | Ocmini_cmd.New_session ->
+                ignore (Mini_live.engine_submit engine "/new");
+                true
+            | Ocmini_cmd.Compact ->
+                compact_session_now ctx
+                  (Mini_live.engine_state engine).Mini_live.mini.Mini
+                    .session.Session.id;
+                ocmini_notice "已压缩上下文";
+                paint_current ();
+                true
+            | Ocmini_cmd.Switch_model query -> (
+                let candidates =
+                  List.concat_map
+                    (fun (snap : Models_catalog.snapshot) ->
+                      List.filter_map
+                        (fun (m : Models_catalog.model_info) ->
+                          if m.Models_catalog.enabled then
+                            Some
+                              {
+                                Ocmini_cmd.provider_id =
+                                  m.Models_catalog.provider_id;
+                                model_id = m.Models_catalog.model_id;
+                                name = m.Models_catalog.name;
+                              }
+                          else None)
+                        snap.Models_catalog.models)
+                    ctx.catalog
+                in
+                match Ocmini_cmd.match_model query candidates with
+                | None ->
+                    ocmini_notice
+                      (Ocmini_error.explain
+                         ("model not found: " ^ query));
+                    true
+                | Some c ->
+                    Mini_live.engine_update engine (fun state ->
+                        let mini = state.Mini_live.mini in
+                        {
+                          state with
+                          Mini_live.mini =
+                            {
+                              mini with
+                              Mini.model = c.Ocmini_cmd.model_id;
+                              provider = c.Ocmini_cmd.provider_id;
+                              variant = None;
+                              input = "";
+                              cursor = 0;
+                              entries =
+                                mini.Mini.entries
+                                @ [
+                                    {
+                                      Mini.kind = Mini.System;
+                                      text =
+                                        Printf.sprintf
+                                          "已切换到模型 %s/%s（%s）"
+                                          c.Ocmini_cmd.provider_id
+                                          c.Ocmini_cmd.model_id
+                                          c.Ocmini_cmd.name;
+                                    };
+                                  ];
+                            };
+                        });
+                    true)
+            | Ocmini_cmd.Switch_agent name ->
+                let ids =
+                  Agent.list ctx.agents
+                  |> List.filter (fun (agent : Agent.info) ->
+                         agent.mode <> Agent.Subagent
+                         && not agent.hidden)
+                  |> List.map (fun (agent : Agent.info) -> agent.id)
+                in
+                if List.mem name ids then begin
+                  Mini_live.engine_update engine (fun state ->
+                      let mini = state.Mini_live.mini in
+                      {
+                        state with
+                        Mini_live.mini =
+                          {
+                            mini with
+                            Mini.agent = name;
+                            input = "";
+                            cursor = 0;
+                            entries =
+                              mini.Mini.entries
+                              @ [
+                                  {
+                                    Mini.kind = Mini.System;
+                                    text = "已切换到 agent " ^ name;
+                                  };
+                                ];
+                          };
+                      });
+                  true
+                end
+                else begin
+                  ocmini_notice
+                    (Ocmini_error.explain
+                       ("agent not found: " ^ name ^ "（可用："
+                       ^ String.concat ", " ids ^ "）"));
+                  true
+                end
+            | Ocmini_cmd.Switch_dir raw ->
+                let dir =
+                  let raw = String.trim raw in
+                  if raw = "~" then
+                    Option.value (Sys.getenv_opt "HOME") ~default:raw
+                  else if
+                    String.length raw > 2
+                    && String.sub raw 0 2 = "~/"
+                  then
+                    Filename.concat
+                      (Option.value (Sys.getenv_opt "HOME")
+                         ~default:"~")
+                      (String.sub raw 2 (String.length raw - 2))
+                  else raw
+                in
+                (try
+                   Unix.chdir dir;
+                   let cwd = Sys.getcwd () in
+                   Mini_live.engine_update engine (fun state ->
+                       let mini = state.Mini_live.mini in
+                       mini.Mini.session.Session.location <-
+                         {
+                           mini.Mini.session.Session.location with
+                           Session.directory = cwd;
+                         };
+                       {
+                         state with
+                         Mini_live.mini =
+                           {
+                             mini with
+                             Mini.input = "";
+                             cursor = 0;
+                             options =
+                               { mini.Mini.options with
+                                 Mini.directory = cwd };
+                             entries =
+                               mini.Mini.entries
+                               @ [
+                                   {
+                                     Mini.kind = Mini.System;
+                                     text =
+                                       "工作目录已切换到 " ^ cwd;
+                                   };
+                                 ];
+                           };
+                       })
+                 with Unix.Unix_error (err, _, _) ->
+                   ocmini_notice
+                     (Ocmini_error.explain
+                        (Printf.sprintf "chdir %s: %s" dir
+                           (Unix.error_message err))));
+                true
+          in
           let handle_action = function
             | Mini_live.Exit -> exit_now := true
             | Mini_live.Clear_screen -> clear_and_repaint ()
@@ -14352,7 +14581,8 @@ let mini_live_terminal ctx ~options session =
              paint_current ();
              (match initial with
               | Some text when String.trim text <> "" ->
-                  handle_action (Mini_live.engine_submit engine text)
+                  if not (ocmini && ocmini_submit text) then
+                    handle_action (Mini_live.engine_submit engine text)
               | _ -> ());
              while not !exit_now do
                List.iter handle_action
@@ -14361,7 +14591,18 @@ let mini_live_terminal ctx ~options session =
                  match Mini.read_key_timeout input_fd (Some 0.1) with
                  | None -> Mini_live.engine_tick engine
                  | Some key ->
-                     handle_action (Mini_live.engine_step_key engine key)
+                     let consumed =
+                       ocmini && key = Mini.Enter
+                       && not
+                            (Mini_live.awaiting_blocker
+                               (Mini_live.engine_state engine))
+                       && ocmini_submit
+                            (Mini_live.engine_state engine)
+                              .Mini_live.mini.Mini.input
+                     in
+                     if not consumed then
+                       handle_action
+                         (Mini_live.engine_step_key engine key)
              done
            with e ->
              Mini_live.engine_close engine;
@@ -14371,7 +14612,8 @@ let mini_live_terminal ctx ~options session =
           restore ();
           let final_state = Mini_live.engine_state engine in
           if
-            (not final_state.Mini_live.mini.Mini.first)
+            (not ocmini)
+            && (not final_state.Mini_live.mini.Mini.first)
             && options.Mini.splash_show
           then begin
             let width, _ = Mini.terminal_size () in
@@ -14381,7 +14623,9 @@ let mini_live_terminal ctx ~options session =
           0
         end
 
-let mini_command args =
+let ocmini_mode = ref false
+
+let mini_command ?(ocmini = false) args =
   if has_help args then begin
     print_string mini_help;
     0
@@ -14566,7 +14810,9 @@ let mini_command args =
                    }
                    mini_config ~flag_replay ~flag_replay_limit:replay_limit
                in
-               let code = mini_live_terminal ctx ~options session in
+               let code =
+                 mini_live_terminal ~ocmini ctx ~options session
+               in
                persist_session ctx session;
                close_context ctx;
                code
@@ -27748,9 +27994,20 @@ let rec run argv =
   | [ _ ] -> guard (fun () -> root_command [])
   | _ :: args -> guard (fun () -> dispatch_with_precheck dispatch args)
 
+and ocmini_run argv =
+  (* ocmini binary entry: same full core flow as mini (system
+     prompt, tools, network assembly, mcp, plugin, catalog),
+     waterfall + input frontend. Args are mini's flags. The
+     mode ref is only ever set here; occ never sets it, so occ
+     mini behavior is unchanged. *)
+  ocmini_mode := true;
+  match Array.to_list argv with
+  | [] -> 1
+  | a0 :: args -> run (Array.of_list (a0 :: "mini" :: args))
+
 and dispatch = function
   | "run" :: rest -> run_command rest
-  | "mini" :: rest -> mini_command rest
+  | "mini" :: rest -> mini_command ~ocmini:!ocmini_mode rest
   | "auth" :: rest -> auth_command rest
   | "login" :: rest ->
       auth_login_command ~help:login_help ~command:"opencode login" rest
