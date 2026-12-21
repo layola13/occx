@@ -1212,25 +1212,34 @@ let gateway_mutex = Mutex.create ()
 let rate_windows : (string, float list) Hashtbl.t =
   Hashtbl.create 16
 
-let log_request provider group model key status started =
+let log_request ?usage provider group model key status started =
   let entry =
     Json.Object
-      [
-        ("at", num_int (now_ms ()));
-        ("provider", Json.String (provider_id provider));
-        ("group", Json.String (group_id group));
-        ("model", Json.String model);
-        ("key", Json.String (mask_key key));
-        ("status", num_int status);
-        ( "ms",
-          num_int
-            (int_of_float
-               ((Unix.gettimeofday () -. started) *. 1000.)) );
-        ( "ratio",
-          num_float
-            (Option.value (get_float "groupRatio" group)
-               ~default:1.0) );
-      ]
+      ([
+         ("at", num_int (now_ms ()));
+         ("provider", Json.String (provider_id provider));
+         ("group", Json.String (group_id group));
+         ("model", Json.String model);
+         ("key", Json.String (mask_key key));
+         ("status", num_int status);
+         ( "ms",
+           num_int
+             (int_of_float
+                ((Unix.gettimeofday () -. started) *. 1000.)) );
+         ( "ratio",
+           num_float
+             (Option.value (get_float "groupRatio" group)
+                ~default:1.0) );
+       ]
+      @
+      match usage with
+      | Some (input_tokens, output_tokens, cost_usd) ->
+          [
+            ("inputTokens", num_int input_tokens);
+            ("outputTokens", num_int output_tokens);
+            ("costUsd", num_float cost_usd);
+          ]
+      | None -> [])
   in
   Mutex.lock gateway_mutex;
   (try
@@ -1589,6 +1598,509 @@ let upstream_attempt ~meth ~url ~headers ~body =
   let status, response_headers = read_block () in
   (status, response_headers, ic)
 
+(* ---- usage accounting / tiered ratios / auto-ban ---- *)
+
+(* Largest integer following any of [keys] in a response body
+   (plain JSON or SSE): the final usage block carries the
+   totals, Anthropic splits input (message_start) and output
+   (message_delta), so max-per-key is the right aggregate. *)
+let max_token_field keys text =
+  List.fold_left
+    (fun acc key ->
+      let needle = "\"" ^ key ^ "\"" in
+      let nlen = String.length needle in
+      let tlen = String.length text in
+      let rec scan i acc =
+        if i + nlen > tlen then acc
+        else if String.sub text i nlen = needle then begin
+          let j = ref (i + nlen) in
+          while
+            !j < tlen
+            && (text.[!j] = ' ' || text.[!j] = ':' || text.[!j] = '\t')
+          do
+            incr j
+          done;
+          let start = !j in
+          while
+            !j < tlen && text.[!j] >= '0' && text.[!j] <= '9'
+          do
+            incr j
+          done;
+          let acc =
+            if !j > start then
+              max acc
+                (Option.value
+                   (int_of_string_opt
+                      (String.sub text start (!j - start)))
+                   ~default:0)
+            else acc
+          in
+          scan (i + nlen) acc
+        end
+        else scan (i + 1) acc
+      in
+      scan 0 acc)
+    0 keys
+
+let usage_of_body text =
+  let input =
+    max_token_field
+      [ "prompt_tokens"; "input_tokens"; "promptTokenCount" ]
+      text
+  in
+  let output =
+    max_token_field
+      [
+        "completion_tokens";
+        "output_tokens";
+        "candidatesTokenCount";
+      ]
+      text
+  in
+  if input = 0 && output = 0 then None else Some (input, output)
+
+(* Tiered context: ratio of the tier whose [minTokens,
+   maxTokens] window contains the input size (max null =
+   infinity); 1.0 when disabled or no tier matches. *)
+let tier_ratio group input_tokens =
+  if get_bool "enableTieredContext" group <> Some true then 1.0
+  else
+    match get "tieredContextRatios" group with
+    | Some (Json.Array tiers) ->
+        List.find_map
+          (fun tier ->
+            let min_tokens =
+              Option.value (get_int "minTokens" tier) ~default:0
+            in
+            let in_window =
+              input_tokens >= min_tokens
+              &&
+              match get_int "maxTokens" tier with
+              | Some max_tokens -> input_tokens <= max_tokens
+              | None -> true
+            in
+            if in_window then get_float "ratio" tier else None)
+          tiers
+        |> Option.value ~default:1.0
+    | _ -> 1.0
+
+(* new-api quota unit: 500k tokens = $1 at ratio 1. Cost is
+   tokens/500k * groupRatio * tierRatio (no per-model ratio
+   in the cxu store), accumulated into usedQuotaUsd on both
+   the group and its provider so the quota check above
+   actually trips. Returns the charged cost. *)
+let record_usage provider group input_tokens output_tokens =
+  let ratio =
+    Option.value (get_float "groupRatio" group) ~default:1.0
+  in
+  let cost =
+    float_of_int (input_tokens + output_tokens)
+    /. 500000.0 *. ratio *. tier_ratio group input_tokens
+  in
+  if cost > 0.0 then begin
+    Mutex.lock gateway_mutex;
+    (try
+       let store = load_store () in
+       (match find_provider store (provider_id provider) with
+        | Some current_provider -> (
+            match find_group current_provider (group_id group) with
+            | Some current_group ->
+                let add json =
+                  set_field "usedQuotaUsd"
+                    (num_float
+                       (Option.value
+                          (get_float "usedQuotaUsd" json)
+                          ~default:0.0
+                       +. cost))
+                    json
+                in
+                let provider =
+                  add
+                    (replace_group current_provider
+                       (add current_group))
+                in
+                save_store (replace_provider store provider)
+            | None -> ())
+        | None -> ())
+     with _ -> ());
+    Mutex.unlock gateway_mutex
+  end;
+  cost
+
+(* autoBan (new-api channel semantics): a final 401/403 after
+   the whole key pool failed disables the group until the
+   user re-enables it (status=enabled); reason + time are
+   recorded on the group. Transient 429/5xx never bans. *)
+let auto_ban provider group status =
+  if
+    get_bool "autoBan" group = Some true
+    && List.mem status [ 401; 403 ]
+    && get_string_default "status" "enabled" group = "enabled"
+  then begin
+    Mutex.lock gateway_mutex;
+    (try
+       let store = load_store () in
+       (match find_provider store (provider_id provider) with
+        | Some current_provider -> (
+            match find_group current_provider (group_id group) with
+            | Some current_group ->
+                let banned =
+                  current_group
+                  |> set_field "status" (Json.String "disabled")
+                  |> set_field "bannedAt" (num_int (now_ms ()))
+                  |> set_field "banReason"
+                       (Json.String
+                          (Printf.sprintf
+                             "auto-ban: upstream HTTP %d for all keys"
+                             status))
+                in
+                save_store
+                  (replace_provider store
+                     (replace_group current_provider banned))
+            | None -> ())
+        | None -> ())
+     with _ -> ());
+    Mutex.unlock gateway_mutex
+  end
+
+(* Fallback target: enableFallback + fallbackGroupName (same
+   provider, by id or name) and/or fallbackChannelId (another
+   provider; its fallbackGroupName group, else first enabled
+   group). Disabled targets are skipped. *)
+let fallback_target store provider group =
+  if get_bool "enableFallback" group <> Some true then None
+  else
+    let target_provider =
+      match get_string "fallbackChannelId" group with
+      | Some channel when channel <> "" ->
+          Option.value (find_provider store channel)
+            ~default:provider
+      | _ -> provider
+    in
+    let enabled group =
+      get_string_default "status" "enabled" group = "enabled"
+    in
+    let by_name =
+      match get_string "fallbackGroupName" group with
+      | Some name when name <> "" ->
+          find_group target_provider name
+      | _ -> None
+    in
+    let candidate =
+      match by_name with
+      | Some _ as found -> found
+      | None ->
+          if provider_id target_provider = provider_id provider
+          then None
+          else
+            List.find_opt enabled (groups_of target_provider)
+    in
+    match candidate with
+    | Some target
+      when enabled target
+           && entry_id target_provider target
+              <> entry_id provider group ->
+        Some (target_provider, target)
+    | _ -> None
+
+(* ---- command blacklist (codex-react-ui commandBlacklist.ts) ----
+   The gateway cannot intercept tool execution (no hooks, by
+   design), so the policy is exposed as /cxu-blacklist check
+   with the same builtin rules, custom fragments and network
+   allowlist semantics; group fields drive it. *)
+
+let blacklist_rules =
+  [
+    ( "file-delete",
+      "file or directory deletion",
+      "file-delete",
+      "\\(^\\|[ \t;&|]\\)\\(sudo[ \t]+\\|doas[ \t]+\\|command[ \t]+\\|env\\([ \t]+[^ \t=]+=[^ \t]+\\)*[ \t]+\\)*\\(rm\\|rmdir\\|unlink\\|shred\\|del\\|erase\\|rd\\|remove-item\\|ri\\)\\b" );
+    ( "find-delete",
+      "find -delete",
+      "file-delete",
+      "\\bfind\\b[^;&|]*[ \t]\\(-delete\\|--delete\\)\\b" );
+    ( "git-branch-delete",
+      "git branch deletion",
+      "git-destructive",
+      "\\bgit[ \t]+branch\\b[^;&|]*\\(^\\|[ \t]\\)\\(-d\\|-D\\|--delete\\)\\b" );
+    ( "git-remote-delete",
+      "git remote or remote-ref deletion",
+      "git-destructive",
+      "\\bgit[ \t]+\\(push\\b[^;&|]*\\(--delete\\|-d\\b\\|[ \t]:[^ \t;&|]+\\)\\|remote[ \t]+\\(remove\\|rm\\|prune\\)\\b\\|update-ref\\b[^;&|]*[ \t]-d\\b\\|symbolic-ref\\b[^;&|]*--delete\\b\\)" );
+    ( "git-history-destructive",
+      "destructive Git history operation",
+      "git-destructive",
+      "\\bgit[ \t]+\\(reset\\b[^;&|]*--hard\\b\\|clean\\b\\|restore\\b\\|rebase\\b\\|filter-\\(branch\\|repo\\)\\b\\|reflog[ \t]+\\(delete\\|expire\\)\\b\\|tag\\b[^;&|]*\\(^\\|[ \t]\\)-d\\b\\|worktree[ \t]+remove\\b\\|gc\\b[^;&|]*--prune\\b\\|stash[ \t]+\\(drop\\|clear\\)\\b\\|prune\\b\\|notes[ \t]+remove\\b\\|replace[ \t]+-d\\b\\)" );
+    ( "git-force-write",
+      "forced Git remote update",
+      "git-destructive",
+      "\\bgit[ \t]+push\\b[^;&|]*\\(--force\\|-f\\b\\|--mirror\\b\\)" );
+    ( "disk-format",
+      "disk or volume formatting",
+      "disk-destructive",
+      "\\(^\\|[ \t;&|]\\)\\(format\\(\\.com\\)?\\|mkfs\\(\\.[a-z0-9-]+\\)?\\|diskpart\\|clear-disk\\|format-volume\\)\\b\\|\\bdd\\b[^;&|]*\\bif[ \t]*=" );
+    ( "database-destructive",
+      "database or persistent-volume deletion",
+      "database-destructive",
+      "\\b\\(drop[ \t]+\\(database\\|schema\\|table\\|index\\|view\\)\\|truncate[ \t]+\\(table\\b\\|[a-z0-9_]\\)\\|delete[ \t]+from[ \t]+[a-z0-9_]\\|redis-cli\\b[^;&|]*\\bflush\\(all\\|db\\)\\b\\|docker[ \t]+\\(volume\\|system\\)[ \t]+\\(rm\\|prune\\)\\b\\|kubectl[ \t]+delete\\b\\)" );
+    ( "external-http",
+      "non-search third-party HTTP request",
+      "network-external",
+      "\\b\\(curl\\|wget\\|http\\|httpie\\)\\b[^;&|]*\\(https?://\\|\\$[{]?[a-z_][a-z0-9_-]*[}]?\\b\\)\\|\\b\\(invoke-webrequest\\|invoke-restmethod\\|start-bitstransfer\\)\\b\\|\\b\\(python\\|python3\\)\\b[^;&|]*\\(requests?\\.\\(get\\|post\\|put\\|patch\\|delete\\)\\|urllib\\)\\b\\|\\bnode\\b[^;&|]*\\(fetch[ \t]*(\\|axios\\.\\(get\\|post\\|put\\|patch\\|delete\\)\\)\\|\\bgit[ \t]+clone[ \t]+https?://\\|\\b\\(scp\\|sftp\\|rsync\\)\\b[^;&|]*\\b\\([a-z0-9._-]+@\\)?[a-z0-9.-]+:\\(/\\|[^ \t;&|]+\\)\\|\\brclone[ \t]+\\(copy\\|sync\\|move\\)\\b" );
+    ( "windows-special-read",
+      "reading a protected Windows system directory",
+      "restricted-read",
+      "[a-z]:[\\\\/]+\\(windows\\|program[ _-]?files\\|programdata\\|system[ \t]+volume[ \t]+information\\)\\([\\\\/]\\|$\\)\\|[a-z]:[\\\\/]+users[\\\\/]+[^\\\\/ \t]+[\\\\/]appdata\\([\\\\/]\\|$\\)" );
+    ( "credential-probe",
+      "probing for SSH credentials or scanning hosts",
+      "restricted-probe",
+      "\\b\\(ls\\|dir\\|stat\\|file\\|tree\\|find\\|fd\\|locate\\|readlink\\|realpath\\|test\\|get-childitem\\|gci\\|get-item\\|test-path\\|where\\|whereis\\|which\\)\\b[^;&|]*\\(\\.ssh\\b\\|id_\\(rsa\\|dsa\\|ecdsa\\|ed25519\\)\\b\\|authorized_keys\\b\\|known_hosts\\b\\)\\|\\b\\(grep\\|rg\\|ag\\|findstr\\)\\b[^;&|]*\\(private key\\|begin openssh\\|ssh-rsa\\|ssh-ed25519\\)\\|\\bssh-keyscan\\b\\|\\b\\(nmap\\|masscan\\|zmap\\|rustscan\\|naabu\\|hping3?\\|arp-scan\\|fping\\|nbtscan\\|test-netconnection\\)\\b\\|\\b\\(nc\\|ncat\\|netcat\\)\\b[^;&|]*[ \t]-[a-z]*z[a-z]*\\b" );
+    ( "ssh-key-read",
+      "reading, copying or exporting SSH key material",
+      "restricted-read",
+      "[\\\\/]\\.ssh\\b\\|\\.ssh[\\\\/]\\|\\bid_\\(rsa\\|dsa\\|ecdsa\\|ed25519\\|ed448\\|xmss\\)\\(_sk\\)?\\b\\|\\bauthorized_keys2?\\b\\|\\bknown_hosts2?\\b\\|\\bssh_host_[a-z0-9_]*key\\b\\|\\.\\(pub\\|pem\\|ppk\\)\\b\\|-----begin[a-z ]*private key\\|\\bssh-add\\b[^;&|]*[ \t]-[lle]\\b" );
+  ]
+
+let normalize_command command =
+  let buf = Buffer.create (String.length command) in
+  let last_space = ref true in
+  String.iter
+    (fun c ->
+      let c =
+        if c = '\000' || c = '\r' || c = '\n' || c = '\t' then ' '
+        else Char.lowercase_ascii c
+      in
+      if c = ' ' then begin
+        if not !last_space then Buffer.add_char buf ' ';
+        last_space := true
+      end
+      else begin
+        Buffer.add_char buf c;
+        last_space := false
+      end)
+    command;
+  String.trim (Buffer.contents buf)
+
+let contains_sub haystack needle =
+  let n = String.length needle and h = String.length haystack in
+  let rec go i =
+    i + n <= h && (String.sub haystack i n = needle || go (i + 1))
+  in
+  n = 0 || go 0
+
+(* ssh -i <key> / IdentityFile= masks for connection tools. *)
+let mask_connection_identity command =
+  let connection =
+    Str.regexp
+      "^[ \t]*\\(sudo[ \t]+\\|doas[ \t]+\\)*\\(ssh\\|scp\\|sftp\\|rsync\\|git\\)\\b"
+  in
+  let identity_arg =
+    Str.regexp "\\(^\\|[ \t]\\)-i[ \t]+\\(\"[^\"]*\"\\|'[^']*'\\|[^ \t]+\\)"
+  in
+  let identity_file =
+    Str.regexp
+      "\\(^\\|[\"' \t]\\)\\(-o[ \t]+\\)?identityfile[ \t=]+\\(\"[^\"]*\"\\|'[^']*'\\|[^ \t\"']+\\)"
+  in
+  command
+  |> Str.global_replace (Str.regexp "&&\\|||\\||") ";"
+  |> String.split_on_char ';'
+  |> List.map (fun segment ->
+         if Str.string_match connection segment 0 then
+           segment
+           |> Str.global_replace identity_arg "\\1"
+           |> Str.global_replace identity_file "\\1"
+         else segment)
+  |> String.concat " ; "
+
+let is_private_host host =
+  let host = String.lowercase_ascii (String.trim host) in
+  if
+    List.mem host [ "localhost"; "localhost.localdomain"; "::1" ]
+  then true
+  else
+    match
+      String.split_on_char '.' host
+      |> List.map int_of_string_opt
+    with
+    | [ Some a; Some b; Some _; Some _ ] ->
+        a = 10 || a = 127
+        || (a = 172 && b >= 16 && b <= 31)
+        || (a = 192 && b = 168)
+        || (a = 169 && b = 254)
+    | _ ->
+        let starts prefix =
+          String.length host >= String.length prefix
+          && String.sub host 0 (String.length prefix) = prefix
+        in
+        starts "fc" || starts "fd" || starts "fe80:"
+
+(* (protocol, host, port, path) for every URL in the command *)
+let network_targets command =
+  let url_re =
+    Str.regexp "https?://[^ \t'\"`;&|)]+"
+  in
+  let rec collect pos acc =
+    match
+      try Some (Str.search_forward url_re command pos)
+      with Not_found -> None
+    with
+    | None -> List.rev acc
+    | Some start ->
+        let raw = Str.matched_string command in
+        let rest = Str.match_end () in
+        let parsed =
+          match String.index_opt raw ':' with
+          | Some colon -> (
+              let protocol =
+                String.sub raw 0 colon
+              in
+              let after =
+                String.sub raw (colon + 3)
+                  (String.length raw - colon - 3)
+              in
+              let slash =
+                Option.value (String.index_opt after '/')
+                  ~default:(String.length after)
+              in
+              let authority = String.sub after 0 slash in
+              let path =
+                if slash < String.length after then
+                  String.sub after slash
+                    (String.length after - slash)
+                else "/"
+              in
+              let authority =
+                match String.rindex_opt authority '@' with
+                | Some at ->
+                    String.sub authority (at + 1)
+                      (String.length authority - at - 1)
+                | None -> authority
+              in
+              match String.rindex_opt authority ':' with
+              | Some p ->
+                  Some
+                    ( protocol,
+                      String.sub authority 0 p,
+                      Some
+                        (String.sub authority (p + 1)
+                           (String.length authority - p - 1)),
+                      path )
+              | None -> Some (protocol, authority, None, path))
+          | None -> None
+        in
+        collect rest
+          (match parsed with
+           | Some target -> target :: acc
+           | None -> acc)
+  in
+  collect 0 []
+
+let allowlist_matches (protocol, host, port, path) allowed =
+  if allowed = "*" then true
+  else
+    let allowed = String.lowercase_ascii (String.trim allowed) in
+    let with_scheme =
+      if contains_sub allowed "://" then allowed
+      else "https://" ^ allowed
+    in
+    match network_targets with_scheme with
+    | [ (allowed_protocol, allowed_host, allowed_port, prefix) ]
+      ->
+        let host_matches =
+          if
+            String.length allowed_host > 2
+            && String.sub allowed_host 0 2 = "*."
+          then
+            let base =
+              String.sub allowed_host 2
+                (String.length allowed_host - 2)
+            in
+            host = base
+            || (String.length host > String.length base + 1
+                && String.sub host
+                     (String.length host - String.length base - 1)
+                     (String.length base + 1)
+                   = "." ^ base)
+          else host = allowed_host
+        in
+        host_matches
+        && protocol = allowed_protocol
+        && (allowed_port = None || allowed_port = port)
+        && (prefix = "/" || path = prefix
+            || (String.length path > String.length prefix
+                && String.sub path 0 (String.length prefix + 1)
+                   = prefix ^ "/"))
+    | _ -> false
+
+let network_command_allowed group command =
+  if get_bool "commandBlacklistEnabled" group = Some false then
+    true
+  else
+    let targets = network_targets command in
+    targets <> []
+    && List.for_all
+         (fun ((protocol, host, port, _) as target) ->
+           if is_private_host host then true
+           else if protocol <> "https" || port <> None then false
+           else
+             List.exists (allowlist_matches target)
+               (get_strings "networkAllowlist" group))
+         targets
+
+(* Returns (ruleId, rule, category) of the first match. *)
+let blacklist_inspect group command =
+  if get_bool "commandBlacklistEnabled" group = Some false then
+    None
+  else
+    let normalized = normalize_command command in
+    if normalized = "" then None
+    else
+      let masked = lazy (mask_connection_identity normalized) in
+      let builtin =
+        List.find_map
+          (fun (rule_id, rule, category, pattern) ->
+            let target =
+              if
+                rule_id = "credential-probe"
+                || rule_id = "ssh-key-read"
+              then Lazy.force masked
+              else normalized
+            in
+            let matched =
+              try
+                ignore
+                  (Str.search_forward (Str.regexp pattern) target
+                     0);
+                true
+              with Not_found -> false
+            in
+            if not matched then None
+            else if
+              rule_id = "external-http"
+              && network_command_allowed group normalized
+            then None
+            else Some (rule_id, rule, category))
+          blacklist_rules
+      in
+      match builtin with
+      | Some _ as found -> found
+      | None ->
+          List.find_map
+            (fun custom ->
+              let fragment =
+                String.lowercase_ascii (String.trim custom)
+              in
+              if fragment <> "" && contains_sub normalized fragment
+              then
+                Some
+                  ( "custom",
+                    String.sub (String.trim custom) 0
+                      (min 256
+                         (String.length (String.trim custom))),
+                    "custom" )
+              else None)
+            (get_strings "commandBlacklist" group)
+
 let forward_request sock ~meth ~path ~query ~headers ~body =
   let started = Unix.gettimeofday () in
   let segments =
@@ -1678,201 +2190,310 @@ let forward_request sock ~meth ~path ~query ~headers ~body =
                   (error_body
                      ("cxu: no group " ^ group_name))
             | Some group ->
-                if quota_exceeded provider || quota_exceeded group
-                then
-                  send_json sock 429
-                    (error_body "cxu: quota exceeded")
-                else if rate_limited group then
-                  send_json sock 429
-                    (error_body "cxu: request limit reached")
-                else begin
-                  let provider, group, upstream_model =
-                    resolve_mapping store provider group model
+                (* One dispatch = quota/rate gate, mapping,
+                   key rotation, streaming reply. A retryable
+                   final failure (429/5xx after the key pool,
+                   or a transport error) re-dispatches to the
+                   group's fallback target when configured;
+                   visited entries cannot repeat, so fallback
+                   chains terminate. *)
+                let rec dispatch visited provider group =
+                  let visited =
+                    entry_id provider group :: visited
                   in
-                  let body =
-                    if upstream_model <> model && model <> ""
-                    then rewrite_model body upstream_model
-                    else body
+                  let fallback () =
+                    match fallback_target store provider group with
+                    | Some (fb_provider, fb_group)
+                      when not
+                             (List.mem
+                                (entry_id fb_provider fb_group)
+                                visited) ->
+                        Some (fb_provider, fb_group)
+                    | _ -> None
                   in
-                  let rest_path = "/" ^ String.concat "/" rest in
-                  let base = group_base_url provider group in
-                  let rest_path =
-                    if
-                      Filename.check_suffix base "/v1"
-                      && String.length rest_path >= 4
-                      && String.sub rest_path 0 4 = "/v1/"
-                    then
-                      String.sub rest_path 3
-                        (String.length rest_path - 3)
-                    else rest_path
-                  in
-                  let url =
-                    base
-                    ^ (match
-                         get_string "endpointPathOverride" group
-                       with
-                       | Some override when override <> "" ->
-                           override
-                       | _ -> "")
-                    ^ rest_path
-                    ^ (if query = "" then "" else "?" ^ query)
-                  in
-                  let pass_headers =
-                    List.filter
-                      (fun (name, _) ->
-                        let lower = String.lowercase_ascii name in
-                        not
-                          (List.mem lower
-                             [
-                               "host";
-                               "authorization";
-                               "x-api-key";
-                               "x-goog-api-key";
-                               "content-length";
-                               "connection";
-                               "accept-encoding";
-                             ]))
-                      headers
-                  in
-                  let pass_headers =
-                    if
-                      get_bool "claudeCodeHeadersEnabled" group
-                      = Some true
-                    then
-                      ( "User-Agent",
-                        "claude-cli/"
-                        ^ get_string_default "claudeCodeVersion"
-                            "2.0.0" group
-                        ^ " (external, cli)" )
-                      :: List.filter
-                           (fun (name, _) ->
-                             String.lowercase_ascii name
-                             <> "user-agent")
-                           pass_headers
-                    else pass_headers
-                  in
-                  let attempts = key_attempts provider group in
-                  let rec try_keys = function
-                    | [] ->
-                        send_json sock 502
-                          (error_body
-                             "cxu: all keys failed upstream")
-                    | key :: remaining ->
-                        let auth, query_key =
-                          auth_headers provider group key
-                        in
-                        let url =
-                          match query_key with
-                          | Some query_key ->
-                              url
-                              ^ (if String.contains url '?'
-                                 then "&key="
-                                 else "?key=")
-                              ^ query_key
-                          | None -> url
-                        in
-                        (match
-                           try
-                             Ok
-                               (upstream_attempt ~meth ~url
-                                  ~headers:(pass_headers @ auth)
-                                  ~body)
-                           with
-                           | End_of_file -> Error "upstream closed"
-                           | Unix.Unix_error (error, _, _) ->
-                               Error (Unix.error_message error)
+                  if
+                    get_string_default "status" "enabled" group
+                    <> "enabled"
+                  then
+                    send_json sock 503
+                      (error_body
+                         ("cxu: group disabled"
+                         ^
+                         match get_string "banReason" group with
+                         | Some reason -> " (" ^ reason ^ ")"
+                         | None -> ""))
+                  else if
+                    quota_exceeded provider || quota_exceeded group
+                  then
+                    send_json sock 429
+                      (error_body "cxu: quota exceeded")
+                  else if rate_limited group then
+                    send_json sock 429
+                      (error_body "cxu: request limit reached")
+                  else begin
+                    let provider, group, upstream_model =
+                      resolve_mapping store provider group model
+                    in
+                    let body =
+                      if upstream_model <> model && model <> ""
+                      then rewrite_model body upstream_model
+                      else body
+                    in
+                    let rest_path =
+                      "/" ^ String.concat "/" rest
+                    in
+                    let base = group_base_url provider group in
+                    let rest_path =
+                      if
+                        Filename.check_suffix base "/v1"
+                        && String.length rest_path >= 4
+                        && String.sub rest_path 0 4 = "/v1/"
+                      then
+                        String.sub rest_path 3
+                          (String.length rest_path - 3)
+                      else rest_path
+                    in
+                    let url =
+                      base
+                      ^ (match
+                           get_string "endpointPathOverride" group
                          with
-                         | Error message ->
-                             if remaining = [] then begin
-                               log_request provider group model key
-                                 502 started;
-                               send_json sock 502
-                                 (error_body
-                                    ("cxu upstream: " ^ message))
-                             end
-                             else try_keys remaining
-                         | Ok (status, response_headers, ic) ->
-                             if
-                               List.mem status [ 401; 403; 429 ]
-                               && remaining <> []
-                             then begin
-                               (* rotate to next key *)
-                               (try close_in ic
-                                with Sys_error _ -> ());
-                               log_request provider group model key
-                                 status started;
-                               try_keys remaining
-                             end
-                             else begin
-                               let status =
-                                 match
-                                   get "statusCodeMapping" group
-                                 with
-                                 | Some (Json.Array rules) ->
-                                     List.find_map
-                                       (fun rule ->
-                                         if
-                                           get_int "from" rule
-                                           = Some status
-                                         then get_int "to" rule
-                                         else None)
-                                       rules
-                                     |> Option.value ~default:status
-                                 | _ -> status
-                               in
-                               let out_headers =
-                                 List.filter
-                                   (fun (name, _) ->
-                                     let lower =
-                                       String.lowercase_ascii name
-                                     in
-                                     not
-                                       (List.mem lower
-                                          [
-                                            "content-length";
-                                            "transfer-encoding";
-                                            "connection";
-                                          ]))
-                                   response_headers
-                               in
-                               send_all sock
-                                 (Printf.sprintf
-                                    "HTTP/1.1 %d Status\r\n%s\
-                                     Transfer-Encoding: chunked\r\n\
-                                     Connection: close\r\n\r\n"
-                                    status
-                                    (String.concat ""
-                                       (List.map
-                                          (fun (name, value) ->
-                                            name ^ ": " ^ value
-                                            ^ "\r\n")
-                                          out_headers)));
-                               let chunk = Bytes.create 16384 in
-                               (try
-                                  while true do
-                                    let count =
-                                      input ic chunk 0 16384
+                         | Some override when override <> "" ->
+                             override
+                         | _ -> "")
+                      ^ rest_path
+                      ^ (if query = "" then "" else "?" ^ query)
+                    in
+                    let pass_headers =
+                      List.filter
+                        (fun (name, _) ->
+                          let lower =
+                            String.lowercase_ascii name
+                          in
+                          not
+                            (List.mem lower
+                               [
+                                 "host";
+                                 "authorization";
+                                 "x-api-key";
+                                 "x-goog-api-key";
+                                 "content-length";
+                                 "connection";
+                                 "accept-encoding";
+                               ]))
+                        headers
+                    in
+                    let pass_headers =
+                      if
+                        get_bool "claudeCodeHeadersEnabled" group
+                        = Some true
+                      then
+                        ( "User-Agent",
+                          "claude-cli/"
+                          ^ get_string_default
+                              "claudeCodeVersion" "2.0.0" group
+                          ^ " (external, cli)" )
+                        :: List.filter
+                             (fun (name, _) ->
+                               String.lowercase_ascii name
+                               <> "user-agent")
+                             pass_headers
+                      else pass_headers
+                    in
+                    let attempts = key_attempts provider group in
+                    let rec try_keys = function
+                      | [] ->
+                          send_json sock 502
+                            (error_body
+                               "cxu: all keys failed upstream")
+                      | key :: remaining ->
+                          let auth, query_key =
+                            auth_headers provider group key
+                          in
+                          let url =
+                            match query_key with
+                            | Some query_key ->
+                                url
+                                ^ (if String.contains url '?'
+                                   then "&key="
+                                   else "?key=")
+                                ^ query_key
+                            | None -> url
+                          in
+                          (match
+                             try
+                               Ok
+                                 (upstream_attempt ~meth ~url
+                                    ~headers:
+                                      (pass_headers @ auth)
+                                    ~body)
+                             with
+                             | End_of_file ->
+                                 Error "upstream closed"
+                             | Unix.Unix_error (error, _, _) ->
+                                 Error (Unix.error_message error)
+                           with
+                           | Error message ->
+                               if remaining <> [] then
+                                 try_keys remaining
+                               else begin
+                                 log_request provider group model
+                                   key 502 started;
+                                 match fallback () with
+                                 | Some (fb_provider, fb_group) ->
+                                     dispatch visited fb_provider
+                                       fb_group
+                                 | None ->
+                                     send_json sock 502
+                                       (error_body
+                                          ("cxu upstream: "
+                                          ^ message))
+                               end
+                           | Ok (status, response_headers, ic) ->
+                               if
+                                 List.mem status [ 401; 403; 429 ]
+                                 && remaining <> []
+                               then begin
+                                 (* rotate to next key *)
+                                 (try close_in ic
+                                  with Sys_error _ -> ());
+                                 log_request provider group model
+                                   key status started;
+                                 try_keys remaining
+                               end
+                               else if
+                                 List.mem status
+                                   [ 429; 500; 502; 503; 504 ]
+                                 && fallback () <> None
+                               then begin
+                                 (* drain + discard, re-dispatch
+                                    to the fallback group *)
+                                 (try
+                                    let chunk =
+                                      Bytes.create 16384
                                     in
-                                    if count = 0 then
-                                      raise End_of_file;
-                                    send_all sock
-                                      (Printf.sprintf "%x\r\n"
-                                         count);
-                                    ignore
-                                      (Unix.write sock chunk 0
-                                         count);
-                                    send_all sock "\r\n"
-                                  done
-                                with End_of_file -> ());
-                               (try close_in ic
-                                with Sys_error _ -> ());
-                               send_all sock "0\r\n\r\n";
-                               log_request provider group model key
-                                 status started
-                             end)
-                  in
-                  try_keys attempts
-                end))
+                                    while
+                                      input ic chunk 0 16384 > 0
+                                    do
+                                      ()
+                                    done
+                                  with End_of_file -> ());
+                                 (try close_in ic
+                                  with Sys_error _ -> ());
+                                 log_request provider group model
+                                   key status started;
+                                 match fallback () with
+                                 | Some (fb_provider, fb_group) ->
+                                     dispatch visited fb_provider
+                                       fb_group
+                                 | None -> ()
+                               end
+                               else begin
+                                 auto_ban provider group status;
+                                 let status =
+                                   match
+                                     get "statusCodeMapping" group
+                                   with
+                                   | Some (Json.Array rules) ->
+                                       List.find_map
+                                         (fun rule ->
+                                           if
+                                             get_int "from" rule
+                                             = Some status
+                                           then get_int "to" rule
+                                           else None)
+                                         rules
+                                       |> Option.value
+                                            ~default:status
+                                   | _ -> status
+                                 in
+                                 let out_headers =
+                                   List.filter
+                                     (fun (name, _) ->
+                                       let lower =
+                                         String.lowercase_ascii
+                                           name
+                                       in
+                                       not
+                                         (List.mem lower
+                                            [
+                                              "content-length";
+                                              "transfer-encoding";
+                                              "connection";
+                                            ]))
+                                     response_headers
+                                 in
+                                 send_all sock
+                                   (Printf.sprintf
+                                      "HTTP/1.1 %d Status\r\n%s\
+                                       Transfer-Encoding: chunked\r\n\
+                                       Connection: close\r\n\r\n"
+                                      status
+                                      (String.concat ""
+                                         (List.map
+                                            (fun (name, value) ->
+                                              name ^ ": " ^ value
+                                              ^ "\r\n")
+                                            out_headers)));
+                                 (* tee the tail for usage
+                                    accounting (final SSE usage
+                                    block / JSON usage) *)
+                                 let tail = Buffer.create 8192 in
+                                 let chunk = Bytes.create 16384 in
+                                 (try
+                                    while true do
+                                      let count =
+                                        input ic chunk 0 16384
+                                      in
+                                      if count = 0 then
+                                        raise End_of_file;
+                                      Buffer.add_subbytes tail
+                                        chunk 0 count;
+                                      if Buffer.length tail > 1048576
+                                      then begin
+                                        let text =
+                                          Buffer.contents tail
+                                        in
+                                        Buffer.clear tail;
+                                        Buffer.add_string tail
+                                          (String.sub text
+                                             (String.length text
+                                             - 524288)
+                                             524288)
+                                      end;
+                                      send_all sock
+                                        (Printf.sprintf "%x\r\n"
+                                           count);
+                                      ignore
+                                        (Unix.write sock chunk 0
+                                           count);
+                                      send_all sock "\r\n"
+                                    done
+                                  with End_of_file -> ());
+                                 (try close_in ic
+                                  with Sys_error _ -> ());
+                                 send_all sock "0\r\n\r\n";
+                                 let usage =
+                                   match
+                                     usage_of_body
+                                       (Buffer.contents tail)
+                                   with
+                                   | Some (input, output) ->
+                                       Some
+                                         ( input,
+                                           output,
+                                           record_usage provider
+                                             group input output )
+                                   | None -> None
+                                 in
+                                 log_request ?usage provider group
+                                   model key status started
+                               end)
+                    in
+                    try_keys attempts
+                  end
+                in
+                dispatch [] provider group))
   | _ ->
       send_json sock 404 (error_body "cxu gateway: bad path")
 
@@ -2054,6 +2675,7 @@ let help_lines =
     "/cxu-group-clone <provider> <group> <newGroup>";
     "/cxu-keys <provider> <group> remove <n|masked>... |      rotate | test";
     "/cxu-stats [n]  request log summary (gateway)";
+    "/cxu-blacklist <provider> <group> check <command...> | rules";
     "/cxu-console [path] [json] [refresh] [fps=N]  system \
      monitor: CPU/GPU/APP/RAM/Disk/FPS (15s cache)";
     "group fields: ratio weight priority quota context \
@@ -2848,6 +3470,52 @@ let exec name input =
                   (List.length imported) (List.length models)
                   (String.concat ", " group_names))
               :: warnings)
+    | "cxu-blacklist",
+      provider_name :: group_name :: "check" :: command_parts ->
+        let* provider = require_provider store provider_name in
+        let* group = require_group provider group_name in
+        let command = String.concat " " command_parts in
+        if command = "" then
+          Error
+            "usage: /cxu-blacklist <provider> <group> check \
+             <command...>"
+        else
+          Ok
+            (match blacklist_inspect group command with
+             | Some (rule_id, rule, category) ->
+                 [
+                   Printf.sprintf
+                     "blocked [%s] %s (%s): %s" rule_id rule
+                     category command;
+                 ]
+             | None -> [ "allowed: " ^ command ])
+    | "cxu-blacklist", [ provider_name; group_name; "rules" ] ->
+        let* provider = require_provider store provider_name in
+        let* group = require_group provider group_name in
+        Ok
+          (Printf.sprintf
+             "command blacklist %s (provider %s group %s)"
+             (if
+                get_bool "commandBlacklistEnabled" group
+                = Some false
+              then "disabled"
+              else "enabled")
+             provider_name group_name
+           :: List.map
+                (fun (rule_id, rule, category, _) ->
+                  Printf.sprintf "  [%s] %s (%s)" rule_id rule
+                    category)
+                blacklist_rules
+           @ [
+               "custom fragments: "
+               ^ (match get_strings "commandBlacklist" group with
+                  | [] -> "(none)"
+                  | fragments -> String.concat ", " fragments);
+               "network allowlist: "
+               ^ (match get_strings "networkAllowlist" group with
+                  | [] -> "(none; private hosts only)"
+                  | entries -> String.concat ", " entries);
+             ])
     | "cxu-console", rest -> Cxu_console.exec rest
     | "cxu-stats", rest ->
         let limit =
@@ -3011,6 +3679,7 @@ let command_names =
     ("cxu-catalog", "Import new-api catalog as model groups");
     ("cxu-group-clone", "Clone a group with all details");
     ("cxu-stats", "Gateway request statistics");
+    ("cxu-blacklist", "Command blacklist check/rules for a group");
     ("cxu-console", "System monitor CPU/GPU/APP/RAM/Disk/FPS");
     ("cxu-help", "cxu command help");
   ]

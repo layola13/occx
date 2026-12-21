@@ -93,6 +93,36 @@ the group details take effect **per request**:
   restricted to groups containing the requested model
 - every request logged (masked key) to
   `~/.config/opencode/cxu-requests.jsonl`; `/cxu-stats`
+- **fallback routing**: `enableFallback` +
+  `fallbackGroupName` (same provider) and/or
+  `fallbackChannelId` (another provider): a final
+  429/500/502/503/504 after the key pool, or a transport
+  error, re-dispatches to the fallback group (chains
+  terminate; a group never repeats)
+- **usage accounting**: response usage (JSON or final SSE
+  block; OpenAI/Anthropic/Gemini field names) is charged
+  as tokens/500k x groupRatio x tiered-context ratio
+  (`enableTieredContext` + `tieredContextRatios` windows
+  over input tokens) into `usedQuotaUsd` on group and
+  provider, so the quota check trips for real; the request
+  log gains `inputTokens`/`outputTokens`/`costUsd`
+- **auto-ban**: with `autoBan`, a final 401/403 after all
+  keys disables the group (`bannedAt`/`banReason`
+  recorded, gateway answers 503) until re-enabled with
+  `status=enabled`; 429/5xx never ban. Manually disabled
+  groups are refused the same way
+- **command blacklist policy** (`/cxu-blacklist <provider>
+  <group> check <command...>` / `rules`): the
+  codex-react-ui builtin rules (file/git/disk/database
+  destructive, external HTTP, Windows special reads, SSH
+  credential probe/read with `ssh -i` identity masking),
+  custom `commandBlacklist` fragments, and
+  `networkAllowlist` semantics (private hosts allowed;
+  public must be https on the default port and match an
+  allowlist entry, `*.domain` and path prefixes included).
+  The gateway itself cannot intercept tool execution (no
+  hooks by design), so this is the checkable policy
+  surface driven by the group fields
 
 `/cxu-gateway off` restores direct baseURLs with
 sync-time key picking. `/cxu-gateway status|start|stop`
@@ -144,6 +174,8 @@ Restart opencode-fast, then (all namespaced `/cxu-*`):
 /cxu-keys myrelay vip test      # probe every key
 /cxu-gateway status
 /cxu-stats 20
+/cxu-blacklist myrelay vip check rm -rf /tmp/x
+/cxu-blacklist myrelay vip rules
 /cxu-console                   # system monitor panel
 /cxu-help
 ```
@@ -221,12 +253,13 @@ stored relay definitions/keys.
 
 ## Known limits
 
-Still stored/round-tripped only (no gateway enforcement
-yet): auto-ban bookkeeping, tiered-context billing,
-command blacklist, network allowlist, fallback routing,
-quota usage accounting (the quota *check* is enforced;
-usage is not yet accumulated from responses), image-group
-generation endpoints. Everything else above takes effect
-through the local gateway. Catalog import merges like the
+Still stored/round-tripped only: image-group generation
+endpoints, and check-in toggles. Command-blacklist
+enforcement at tool-execution time is not possible from a
+no-hooks plugin; the policy itself is fully implemented
+and checkable via `/cxu-blacklist`. Usage cost uses the
+new-api 500k-token dollar unit with group/tier ratios
+(there is no per-model ratio in the store). Everything
+else above takes effect through the local gateway. Catalog import merges like the
 reference UI: keys/quota/priority/weight/keyMode/mappings
 survive a re-import, catalog-managed model lists refresh.
