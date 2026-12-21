@@ -44,6 +44,32 @@ let sanitize id =
 
 let lock_path id = Filename.concat (lock_dir ()) (sanitize id ^ ".lock")
 
+(* Cross-process interrupt request flag: SIGUSR1 alone proved
+   unreliable in the field (owner main thread blocked in select/
+   read defers the OCaml handler; Windows has no SIGUSR1 at all),
+   so the requester also drops this file and the owner polls it
+   from its drive poller. Content: "<requester-pid> <unix-time>". *)
+let interrupt_path id =
+  Filename.concat (lock_dir ()) (sanitize id ^ ".interrupt")
+
+let clear_interrupt id =
+  try Unix.unlink (interrupt_path id) with _ -> ()
+
+let interrupt_requested id ~since =
+  try
+    let ic = open_in (interrupt_path id) in
+    let text =
+      try really_input_string ic (in_channel_length ic) with _ -> ""
+    in
+    close_in ic;
+    match String.split_on_char ' ' (String.trim text) with
+    | [ _pid; at ] -> (
+        match float_of_string_opt at with
+        | Some at -> at >= since -. 1.
+        | None -> true)
+    | _ -> true
+  with _ -> false
+
 let mkdir_p dir =
   let rec go path =
     if path = "" || path = "." || Sys.file_exists path then ()
@@ -89,6 +115,7 @@ let acquire id =
                  let pid = string_of_int (Unix.getpid ()) in
                  ignore (Unix.write_substring fd pid 0 (String.length pid))
                with _ -> ());
+              clear_interrupt id;
               Hashtbl.replace held id (fd, ref 1);
               true
             end
@@ -178,9 +205,17 @@ let request_interrupt id =
   if owned_by_self id || not (foreign_active id) then false
   else
     match owner_pid id with
-    | Some pid when pid <> Unix.getpid () -> (
-        try
-          Unix.kill pid Sys.sigusr1;
-          true
-        with _ -> false)
+    | Some pid when pid <> Unix.getpid () ->
+        let wrote =
+          try
+            mkdir_p (lock_dir ());
+            let oc = open_out (interrupt_path id) in
+            Printf.fprintf oc "%d %.3f" (Unix.getpid ())
+              (Unix.gettimeofday ());
+            close_out oc;
+            true
+          with _ -> false
+        in
+        (try Unix.kill pid Sys.sigusr1 with _ -> ());
+        wrote
     | _ -> false

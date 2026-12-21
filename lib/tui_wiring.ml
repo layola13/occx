@@ -3721,8 +3721,19 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
         | Tui_app.Exit -> raise Exit_loop
         | Tui_app.Continue | Tui_app.Permission_reply _ -> true
         | Tui_app.Interrupt ->
-            Tui_app.drive_interrupt
-              (Session.id (Tui_app.tui !state).Tui.session);
+            let sent =
+              Tui_app.drive_interrupt
+                (Session.id (Tui_app.tui !state).Tui.session)
+            in
+            state :=
+              Tui_app.show_toast !state
+                (Tui_screens.toast_make
+                   ~variant:Tui_screens.Toast_info ~duration_ms:5000
+                   (if sent then "Interrupt requested."
+                    else
+                      "Interrupt could not be delivered — the \
+                       other terminal may have already finished."));
+            needs_draw := true;
             true
         | Tui_app.Background ->
             let current_id =

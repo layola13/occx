@@ -262,6 +262,9 @@ let () =
          (Session_claim.owner_pid foreign_id = Some pid);
        check "request_interrupt signals owner"
          (Session_claim.request_interrupt foreign_id);
+       check "interrupt flag file written for owner poll"
+         (Session_claim.interrupt_requested foreign_id
+            ~since:(Unix.gettimeofday () -. 60.));
        let _, status = Unix.waitpid [] pid in
        check "owner received interrupt signal"
          (status = Unix.WEXITED 42);
