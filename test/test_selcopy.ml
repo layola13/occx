@@ -58,7 +58,9 @@ let () =
   (* Escape clears *)
   let st, _ = step st (`Key (`Escape, [])) in
   assert (st.Tui_app.text_selection = None);
-  (* manual mode: release does not copy, right-click does *)
+  (* manual mode: release does not copy; right-click opens the
+     cxu selection menu (Copy selection / Reply with quote),
+     Copy item copies *)
   let manual =
     state
       ~settings_stored:(fun (s : Tui_dialogs.setting) ->
@@ -69,7 +71,11 @@ let () =
   in
   let st, action = drag manual in
   assert (action = Tui_app.Continue);
-  let _st, action = step st (mouse (`Press `Right) 10 10) in
+  let st, action = step st (mouse (`Press `Right) 10 10) in
+  assert (action = Tui_app.Continue);
+  assert (st.Tui_app.reply_menu <> None);
+  let st, _ = step st (mouse (`Press `Left) 11 11) in
+  let _st, action = step st (mouse `Release 11 11) in
   (match action with
    | Tui_app.Copy_selection text -> assert (contains text "alpha")
    | _ -> assert false);

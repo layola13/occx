@@ -5020,10 +5020,11 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
            | None -> "")
         ^ (if interrupted then muted " · interrupted" else "")
         ^ (match copy_icon with
-           | Some `Copy -> muted " \u{29c9}"
+           | Some `Copy -> muted " \u{29c9} \u{21a9}"
            | Some `Check ->
                styled ~color theme.Tui_theme.text_feedback_success.base
                  " \u{2713}"
+               ^ muted " \u{21a9}"
            | None -> "")
       in
       append_tail (append_tail error_lines retry_lines) [ footer ]
