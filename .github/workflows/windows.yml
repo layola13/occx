@@ -46,11 +46,16 @@ jobs:
           New-Item -ItemType Directory -Force stage | Out-Null
           Copy-Item _build/default/bin/main.exe stage/opencode-fast.exe
           Copy-Item _build/default/sqrequest/sqrequest.exe stage/sqrequest.exe
-          $sqlite = (Get-Command sqlite3.exe -ErrorAction SilentlyContinue).Source
-          if (-not $sqlite) { $sqlite = Get-ChildItem C:\ProgramData\chocolatey -Recurse -Filter sqlite3.exe | Select-Object -First 1 -ExpandProperty FullName }
+          # Chocolatey's bin/*.exe are 24KB shims pointing at
+          # ..\lib\<pkg>\tools\*.exe relative to the shim; copying a
+          # shim into the zip breaks it (real-hardware + gate found
+          # this). Copy the real, largest exe from lib instead.
+          $sqlite = Get-ChildItem C:\ProgramData\chocolatey\lib -Recurse -Filter sqlite3.exe |
+            Sort-Object Length -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $sqlite) { throw "real sqlite3.exe not found under chocolatey lib" }
           Copy-Item $sqlite stage/sqlite3.exe
-          $zstd = (Get-Command zstd.exe -ErrorAction SilentlyContinue).Source
-          if (-not $zstd) { $zstd = Get-ChildItem C:\ProgramData\chocolatey -Recurse -Filter zstd.exe | Select-Object -First 1 -ExpandProperty FullName }
+          $zstd = Get-ChildItem C:\ProgramData\chocolatey\lib -Recurse -Filter zstd.exe |
+            Sort-Object Length -Descending | Select-Object -First 1 -ExpandProperty FullName
           if ($zstd) { Copy-Item $zstd stage/zstd.exe }
           Copy-Item docs/WINDOWS.md stage/README-WINDOWS.md
           Get-ChildItem stage
