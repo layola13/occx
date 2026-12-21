@@ -147,11 +147,26 @@ let () =
     text
   in
   check "offset persisted" (contains prefs "\"offset\":3");
+  (* live (current turn) user prompt is a floor too *)
+  let live_frame =
+    send
+      "{\"type\":\"frame\",\"width\":100,\"height\":30,\
+       \"settled\":[],\"live\":[{\"kind\":\"user\",\"text\":\"live prompt six\",\"detail\":\"\"}],\
+       \"running\":true,\"model\":\"m\",\"provider\":\"prov\",\
+       \"directory\":\"/tmp\",\"version\":\"2.6.6\",\"input\":\"\",\
+       \"cursor\":0,\"sessionID\":\"s1\",\"pendingTexts\":[],\"now\":1000.0}"
+  in
+  check "live floor" (contains live_frame "6. live prompt six");
   (* tab to scheduled, then collapse shrink *)
   ignore (send "{\"type\":\"key\",\"key\":\"tab\"}");
   let scheduled = frame "" in
   check "scheduled row" (contains scheduled "daily");
   check "scheduled label" (contains scheduled "every 3600s");
+  (* j/wheel on scheduled scrolls the list, clamped at the end *)
+  ignore (send "{\"type\":\"key\",\"key\":\"j\"}");
+  ignore (send "{\"type\":\"key\",\"key\":\"wheel-down\"}");
+  let scheduled2 = frame "" in
+  check "scheduled scroll clamped" (contains scheduled2 "daily");
   ignore (send "{\"type\":\"key\",\"key\":\"c\"}");
   let collapsed = frame "" in
   check "collapsed hides tabs" (not (contains collapsed "Prompts"));

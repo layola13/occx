@@ -2944,6 +2944,8 @@ let rail_rect = ref (0, 0, 0, 0) (* x,y,w,h, 0-based *)
 let rail_row_actions : (int * string) list ref = ref []
 let rail_last_live : (string * string * string) list ref = ref []
 let rail_drag : (int * int * int * bool * string) option ref = ref None
+let rail_body_h = ref 10
+let rail_just_opened = ref false
 (* start_y, start_offset, max_offset, moved, pending_action *)
 let rail_sched_cache : (float * Json.t list) ref = ref (0., [])
 
@@ -3053,13 +3055,16 @@ let rail_compact_label text =
     text;
   let line = Buffer.contents buf in
   if fe_width line > 80 then
-    let kept = ref "" and used = ref 0 in
+    let kept = ref "" and used = ref 0 and stopped = ref false in
     List.iter
       (fun (cp, ch) ->
-        let w = fe_cp_width cp in
-        if !used + w <= 77 then begin
-          kept := !kept ^ ch;
-          used := !used + w
+        if not !stopped then begin
+          let w = fe_cp_width cp in
+          if !used + w <= 77 then begin
+            kept := !kept ^ ch;
+            used := !used + w
+          end
+          else stopped := true
         end)
       (fe_codepoints line);
     !kept ^ "..."
@@ -3275,6 +3280,20 @@ let rail_overlay ~width ~height json lines =
       body_start := 2
     end;
     let body_h = max 0 (panel_h - !body_start) in
+    rail_body_h := max 1 body_h;
+    rail_sel :=
+      max 0 (min (max 0 (List.length floors - 1)) !rail_sel);
+    rail_scroll :=
+      max 0
+        (min
+           (max 0
+              ((match !rail_tab with
+                | Rail_prompts -> List.length floors
+                | Rail_scheduled -> List.length tasks
+                | Rail_requests -> List.length requests)
+               - body_h))
+           !rail_scroll);
+    if !rail_tab <> Rail_prompts then rail_just_opened := false;
     let rows =
       match !rail_tab with
       | Rail_prompts ->
@@ -3289,6 +3308,10 @@ let rail_overlay ~width ~height json lines =
               (match floors with (i, _, _) :: _ -> i | [] -> 0)
               floors
           in
+          if !rail_just_opened && active > 0 then begin
+            rail_just_opened := false;
+            rail_sel := active - 1
+          end;
           if
             Unix.gettimeofday () >= !rail_suppress_follow_until
             && active > 0
@@ -3435,8 +3458,8 @@ let rail_mouse key =
                 (* header zones: collapse chevron at the right,
                    Scheduled tab right of Prompts *)
                 if mx - 1 >= x + w - 3 then "collapse"
-                else if mx - 1 >= x + 14 then "tab:scheduled"
-                else if mx - 1 >= x + 5 then "tab:prompts"
+                else if mx - 1 >= x + 15 then "tab:scheduled"
+                else if mx - 1 >= x + 6 then "tab:prompts"
                 else "header"
               else row_action
             in
@@ -3678,6 +3701,9 @@ let render json =
    | text -> terminal_bg := Some (parse_rgb text));
   if fe_bool "reset" json then begin
     started := false;
+    rail_sel := 0;
+    rail_scroll := 0;
+    rail_flash_line := -1;
     all_settled := [];
     seen_decisions := [];
     decision_lines_all := [];
@@ -3688,6 +3714,9 @@ let render json =
   let session_id = fe_string "sessionID" json in
   if session_id <> "" && session_id <> !pager_last_session then begin
     if !pager_last_session <> "" then begin
+      rail_sel := 0;
+      rail_scroll := 0;
+      rail_flash_line := -1;
       older_settled := [];
       pager_search_loading := false;
       pager_awaiting_chunk := false
@@ -3701,6 +3730,7 @@ let render json =
   let settled_entries = fe_entries_detail "settled" json in
   all_settled := !all_settled @ settled_entries;
   let live = fe_entries_detail "live" json in
+  rail_last_live := live;
   let running = fe_bool "running" json in
   let now =
     match Json.find "now" json with
@@ -4105,6 +4135,7 @@ let () =
         | "ctrl+l" ->
             pager_open := true;
             rail_open := true;
+            rail_just_opened := true;
             pager_mode := Browse;
             pager_notice := "";
             "modal"
@@ -4484,6 +4515,7 @@ let () =
                 match key with
                 | "ctrl+l" ->
                     rail_open := not !rail_open;
+                    if !rail_open then rail_just_opened := true;
                     "repaint"
                 | "esc" when !rail_open ->
                     rail_open := false;
@@ -4508,8 +4540,8 @@ let () =
                         (!rail_sel + 1);
                     rail_suppress_follow_until :=
                       Unix.gettimeofday () +. 1.2;
-                    if !rail_sel >= !rail_scroll + 10 then
-                      rail_scroll := !rail_sel - 9;
+                    if !rail_sel >= !rail_scroll + !rail_body_h then
+                      rail_scroll := !rail_sel - !rail_body_h + 1;
                     "repaint"
                 | ("k" | "up") when !rail_open && !rail_tab = Rail_prompts ->
                     rail_sel := max 0 (!rail_sel - 1);
@@ -4517,6 +4549,17 @@ let () =
                       Unix.gettimeofday () +. 1.2;
                     if !rail_sel < !rail_scroll then
                       rail_scroll := !rail_sel;
+                    "repaint"
+                | ("j" | "down") when !rail_open ->
+                    (* scheduled/requests: scroll the list itself *)
+                    rail_scroll := !rail_scroll + 1;
+                    rail_suppress_follow_until :=
+                      Unix.gettimeofday () +. 1.2;
+                    "repaint"
+                | ("k" | "up") when !rail_open ->
+                    rail_scroll := max 0 (!rail_scroll - 1);
+                    rail_suppress_follow_until :=
+                      Unix.gettimeofday () +. 1.2;
                     "repaint"
                 | "enter" when !rail_open && !rail_tab = Rail_prompts ->
                     (match List.nth_opt (rail_floors ()) !rail_sel with
@@ -4563,6 +4606,18 @@ let () =
                     else "repaint"
                 | "end" | "G" ->
                     pager_offset := 0;
+                    "repaint"
+                | "wheel-up"
+                  when !rail_open && !rail_tab <> Rail_prompts ->
+                    rail_scroll := max 0 (!rail_scroll - 3);
+                    rail_suppress_follow_until :=
+                      Unix.gettimeofday () +. 1.2;
+                    "repaint"
+                | "wheel-down"
+                  when !rail_open && !rail_tab <> Rail_prompts ->
+                    rail_scroll := !rail_scroll + 3;
+                    rail_suppress_follow_until :=
+                      Unix.gettimeofday () +. 1.2;
                     "repaint"
                 | "wheel-up" ->
                     if at_top () && !pager_has_older then
