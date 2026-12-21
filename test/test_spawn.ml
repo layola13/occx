@@ -49,6 +49,18 @@ let main () =
   Unix.putenv "OPENCODE_PTY_DEBUG" "1";
   diag
     (Printf.sprintf "start os_type=%s cwd=%s" Sys.os_type (Sys.getcwd ()));
+  (* Representation probe: what does a Win32 file_descr look
+     like as an int (CRT fd, HANDLE, or block pointer), and
+     does Spawn.fd_kind classify a real pipe as a pipe? *)
+  let probe_r, probe_w = Unix.pipe ~cloexec:true () in
+  diag
+    (Printf.sprintf
+       "fd repr stdin=%d stdout=%d stderr=%d pipe_r=%d pipe_w=%d kind_stdin=%d kind_pipe=%d"
+       (Obj.magic Unix.stdin) (Obj.magic Unix.stdout)
+       (Obj.magic Unix.stderr) (Obj.magic probe_r) (Obj.magic probe_w)
+       (Spawn.fd_kind Unix.stdin) (Spawn.fd_kind probe_r));
+  Unix.close probe_r;
+  Unix.close probe_w;
   step "devnull";
   (* devnull opens on every platform (NUL on Windows). *)
   let devnull = Spawn.open_devnull [ Unix.O_RDWR ] in

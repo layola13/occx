@@ -131,12 +131,14 @@ CAMLprim value ocaml_pty_resize(value fd, value cols, value rows) {
    writes keystrokes to the input pipe and reads rendered output
    from the output pipe, and Resize/Close act on the HPCON.  So
    the Windows spawn is a separate extern returning
-   (pid, input_fd, output_fd, hpcon, process_handle, job_handle);
-   lib/pty.ml keeps both fds plus the handles in its proc record
-   (on Unix input == output == the forkpty master and the handles
-   are 0).  Handles cross as nativeint; the pipe HANDLEs cross as
-   Unix.file_descr, which is a HANDLE stored as a long in the
-   OCaml win32 Unix library (same convention as spawn_stubs.c).
+   (pid, input_handle, output_handle, hpcon, process_handle,
+   job_handle); lib/pty.ml keeps both pipe HANDLEs plus the
+   other handles in its proc record (on Unix input == output ==
+   the forkpty master fd and the handles are 0).  Every HANDLE
+   crosses as nativeint and pipe I/O goes through the
+   ocaml_pty_read/write_pipe stubs: a Win32 Unix.file_descr is
+   not a bare HANDLE value, so fabricating one from a HANDLE
+   crashes inside Unix.write/set_close_on_exec.
 
    CreatePseudoConsole & friends are resolved with GetProcAddress
    instead of linked directly: they exist only on Windows 10
@@ -288,7 +290,8 @@ static int ocaml_conpty_append_arg(char **buf, size_t *len, size_t *cap,
 CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
                                       value cols, value rows) {
   CAMLparam5(argv, env, cwd, cols, rows);
-  CAMLlocal4(result, hpcon_value, process_value, job_value);
+  CAMLlocal5(result, input_value, master_value, hpcon_value, process_value);
+  CAMLlocal1(job_value);
   OCAML_CONPTY_DEBUG("spawn entry argc=%d envc=%d cwd=%s",
                      (int)Wosize_val(argv), (int)Wosize_val(env),
                      String_val(cwd));
@@ -453,13 +456,22 @@ CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
      compute &Field(result, i) in an unspecified order against
      an allocation that can move result, writing through a
      stale address and corrupting the heap. */
+  /* The pipe ends cross as nativeint HANDLEs, never as
+     Unix.file_descr: a Win32 file_descr is not a bare HANDLE
+     value, and handing OCaml a Val_long(handle) made
+     Unix.set_close_on_exec / Unix.write dereference it as a
+     descriptor block and crash (CI runs 50765740328,
+     50767568621).  All pipe I/O therefore goes through the
+     ocaml_pty_read/write_pipe stubs below. */
+  input_value = caml_copy_nativeint((intnat)input_write);
+  master_value = caml_copy_nativeint((intnat)output_read);
   hpcon_value = caml_copy_nativeint((intnat)hpcon);
   process_value = caml_copy_nativeint((intnat)process.hProcess);
   job_value = caml_copy_nativeint((intnat)job);
   result = caml_alloc_tuple(6);
   Store_field(result, 0, Val_int((int)process.dwProcessId));
-  Store_field(result, 1, Val_long((intnat)input_write));
-  Store_field(result, 2, Val_long((intnat)output_read));
+  Store_field(result, 1, input_value);
+  Store_field(result, 2, master_value);
   Store_field(result, 3, hpcon_value);
   Store_field(result, 4, process_value);
   Store_field(result, 5, job_value);
@@ -584,6 +596,47 @@ CAMLprim value ocaml_pty_close_handle_conpty(value handle) {
   CAMLreturn(Val_unit);
 }
 
+/* Pipe I/O on the ConPTY HANDLEs (see the spawn return comment
+   for why these are not Unix.read/write on a file_descr).
+   No runtime-lock release: writes are keystroke-sized and
+   reads only happen after PeekNamedPipe reports data, so
+   neither blocks materially, and the bytes buffer stays put. */
+CAMLprim value ocaml_pty_write_pipe(value handle, value buf, value ofs,
+                                    value len) {
+  CAMLparam4(handle, buf, ofs, len);
+  DWORD written = 0;
+  if (!WriteFile((HANDLE)Nativeint_val(handle),
+                 (char *)Bytes_val(buf) + Long_val(ofs),
+                 (DWORD)Long_val(len), &written, NULL))
+    unix_error(ocaml_conpty_errno(GetLastError()), "pty_write_pipe",
+               Nothing);
+  CAMLreturn(Val_long((intnat)written));
+}
+
+CAMLprim value ocaml_pty_read_pipe(value handle, value buf, value ofs,
+                                   value len) {
+  CAMLparam4(handle, buf, ofs, len);
+  DWORD read_count = 0;
+  if (!ReadFile((HANDLE)Nativeint_val(handle),
+                (char *)Bytes_val(buf) + Long_val(ofs),
+                (DWORD)Long_val(len), &read_count, NULL)) {
+    DWORD error = GetLastError();
+    if (error == ERROR_BROKEN_PIPE) CAMLreturn(Val_long(0));
+    unix_error(ocaml_conpty_errno(error), "pty_read_pipe", Nothing);
+  }
+  CAMLreturn(Val_long((intnat)read_count));
+}
+
+CAMLprim value ocaml_pty_pipe_available(value handle) {
+  CAMLparam1(handle);
+  DWORD available = 0;
+  if (PeekNamedPipe((HANDLE)Nativeint_val(handle), NULL, 0, NULL,
+                    &available, NULL))
+    CAMLreturn(Val_bool(available > 0));
+  /* Broken pipe: a read returns EOF, so the pipe is readable. */
+  CAMLreturn(Val_bool(GetLastError() == ERROR_BROKEN_PIPE));
+}
+
 #else /* !_WIN32: ConPTY externs exist so pty.ml links everywhere;
          they are never called off Windows. */
 
@@ -632,6 +685,34 @@ CAMLprim value ocaml_pty_close_handle_conpty(value handle) {
   CAMLparam1(handle);
   (void)handle;
   CAMLreturn(Val_unit);
+}
+
+CAMLprim value ocaml_pty_write_pipe(value handle, value buf, value ofs,
+                                    value len) {
+  CAMLparam4(handle, buf, ofs, len);
+  (void)handle;
+  (void)buf;
+  (void)ofs;
+  (void)len;
+  unix_error(ENOSYS, "pty_write_pipe", Nothing);
+  CAMLreturn(Val_unit); /* unreachable: unix_error raises */
+}
+
+CAMLprim value ocaml_pty_read_pipe(value handle, value buf, value ofs,
+                                   value len) {
+  CAMLparam4(handle, buf, ofs, len);
+  (void)handle;
+  (void)buf;
+  (void)ofs;
+  (void)len;
+  unix_error(ENOSYS, "pty_read_pipe", Nothing);
+  CAMLreturn(Val_unit); /* unreachable: unix_error raises */
+}
+
+CAMLprim value ocaml_pty_pipe_available(value handle) {
+  CAMLparam1(handle);
+  (void)handle;
+  CAMLreturn(Val_false);
 }
 
 #endif /* _WIN32 */

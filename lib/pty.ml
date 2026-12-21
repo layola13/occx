@@ -30,14 +30,27 @@ external resize_native : Unix.file_descr -> int -> int -> unit
    handles instead of one master fd.  The externs exist on Unix
    too (ENOSYS/no-op stubs) so this file links everywhere; they
    are only called when [Spawn.is_windows]. *)
+(* The ConPTY pipe ends cross as nativeint HANDLEs, not
+   Unix.file_descr: a Win32 file_descr is not a bare HANDLE
+   value, and OCaml Unix operations on a fabricated one crash.
+   Pipe I/O goes through the three stubs below instead. *)
 external spawn_conpty_native :
   string array ->
   string array ->
   string ->
   int ->
   int ->
-  int * Unix.file_descr * Unix.file_descr * nativeint * nativeint * nativeint
+  int * nativeint * nativeint * nativeint * nativeint * nativeint
   = "ocaml_pty_spawn_conpty"
+
+external write_pipe_native : nativeint -> bytes -> int -> int -> int
+  = "ocaml_pty_write_pipe"
+
+external read_pipe_native : nativeint -> bytes -> int -> int -> int
+  = "ocaml_pty_read_pipe"
+
+external pipe_available_native : nativeint -> bool
+  = "ocaml_pty_pipe_available"
 
 external resize_conpty_native : nativeint -> int -> int -> unit
   = "ocaml_pty_resize_conpty"
@@ -128,6 +141,12 @@ type proc = {
      on Unix, the ConPTY input pipe on Windows. *)
   master : Unix.file_descr;
   input : Unix.file_descr;
+  (* Windows ConPTY pipe HANDLEs (0n on Unix).  [master]/[input]
+     above are the forkpty master on Unix and unused dummies on
+     Windows, where all pipe I/O uses these handles through the
+     native stubs. *)
+  master_handle : nativeint;
+  input_handle : nativeint;
   (* Windows handles (0n on Unix / once closed): the HPCON for
      resize/close, the process handle for wait/kill (the pid is
      not in the runtime's create_process table, so Unix.waitpid
@@ -186,14 +205,13 @@ let spawn ~command ~args ~cwd ~env ~cols ~rows =
     if debug then
       Printf.eprintf "conpty: ocaml spawn command=%s cwd=%s env=%d\n%!"
         command cwd (Array.length env);
-    let pid, input, master, conpty, process_handle, job_handle =
+    let pid, input_handle, master_handle, conpty, process_handle, job_handle =
       spawn_conpty_native argv env cwd cols rows
     in
     if debug then
       Printf.eprintf
-        "conpty: ocaml spawn returned pid=%d input=%d master=%d conpty=%nd process=%nd job=%nd\n%!"
-        pid (Obj.magic input) (Obj.magic master) conpty process_handle
-        job_handle;
+        "conpty: ocaml spawn returned pid=%d input=%nd master=%nd conpty=%nd process=%nd job=%nd\n%!"
+        pid input_handle master_handle conpty process_handle job_handle;
     (* No set_nonblock: Windows pipes have no non-blocking mode in
        the OCaml Unix library; poll_proc checks readiness with
        Spawn.select (PeekNamedPipe) before reading instead.  No
@@ -204,8 +222,10 @@ let spawn ~command ~args ~cwd ~env ~cols ~rows =
        those calls as the only native calls in between. *)
     let proc = {
       pid;
-      master;
-      input;
+      master = Unix.stdin;
+      input = Unix.stdin;
+      master_handle;
+      input_handle;
       conpty;
       process_handle;
       job_handle;
@@ -230,6 +250,8 @@ let spawn ~command ~args ~cwd ~env ~cols ~rows =
       pid;
       master;
       input = master;
+      master_handle = 0n;
+      input_handle = 0n;
       conpty = 0n;
       process_handle = 0n;
       job_handle = 0n;
@@ -270,9 +292,9 @@ let close_proc proc =
          when the child is still running (callers normally kill
          before close; this keeps close alone from leaking). *)
       if proc.exit_code = None then kill_proc proc;
-      (try Unix.close proc.input with _ -> ());
+      (try close_handle_conpty_native proc.input_handle with _ -> ());
       close_conpty proc;
-      (try Unix.close proc.master with _ -> ());
+      (try close_handle_conpty_native proc.master_handle with _ -> ());
       (try close_handle_conpty_native proc.job_handle with _ -> ());
       proc.job_handle <- 0n;
       (try close_handle_conpty_native proc.process_handle with _ -> ());
@@ -291,7 +313,14 @@ let write_proc proc data =
       let bytes = Bytes.of_string data in
       let rec go offset =
         if offset < Bytes.length bytes then
-          match Unix.write proc.input bytes offset (Bytes.length bytes - offset) with
+          match
+            (if Spawn.is_windows then
+               write_pipe_native proc.input_handle bytes offset
+                 (Bytes.length bytes - offset)
+             else
+               Unix.write proc.input bytes offset
+                 (Bytes.length bytes - offset))
+          with
           | n ->
               debug_log "write_proc wrote %d at %d" n offset;
               go (offset + n)
@@ -302,8 +331,12 @@ let write_proc proc data =
                  write larger than its buffer to a child that is
                  not reading can block here; keystroke-sized
                  writes (the terminal input path) do not. *)
-              let _, writable, _ = Spawn.select [] [ proc.input ] [] 1.0 in
-              if writable <> [] then go offset
+              if not Spawn.is_windows then begin
+                let _, writable, _ =
+                  Spawn.select [] [ proc.input ] [] 1.0
+                in
+                if writable <> [] then go offset
+              end
       in
       go 0;
       debug_log "write_proc done pid=%d" proc.pid
@@ -335,14 +368,17 @@ let poll_proc proc ~on_data ~on_exit =
          keeping the historical drain exactly. *)
       let ready =
         if Spawn.is_windows then
-          match Spawn.select [ proc.master ] [] [] 0.0 with
-          | readable, _, _ -> readable <> []
-          | exception _ -> true
+          try pipe_available_native proc.master_handle with _ -> true
         else true
       in
       if verbose then debug_log "poll drain ready=%b" ready;
       if ready then
-        match Unix.read proc.master chunk 0 (Bytes.length chunk) with
+        match
+          (if Spawn.is_windows then
+             read_pipe_native proc.master_handle chunk 0
+               (Bytes.length chunk)
+           else Unix.read proc.master chunk 0 (Bytes.length chunk))
+        with
         | 0 ->
             if verbose then debug_log "poll read eof";
             proc.eof <- true
