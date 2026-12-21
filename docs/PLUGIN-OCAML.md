@@ -154,6 +154,16 @@ be namespaced (e.g. `/splitview`, `/opencode` to return to
 the original layout) so they never clash with built-ins. In the OCaml SDK this is the `run_layout`
 field of `tui_command`. See `plugins/split-view/` for a
 complete independent plugin using both.
+A TUI plugin command may also return a permission-mode request
+in `dispatch_result`: `{"permission": "prompt" | "autoaccept"}`.
+Those are the only two modes: `prompt` asks per action;
+`autoaccept` is full access -- non-required asks are
+auto-approved once, while explicit denies and required
+requests still prompt. The host applies it to the live
+session immediately (the composer metadata shows `auto` in
+autoaccept). In the OCaml SDK this is the `run_permission`
+field of `tui_command`. See `plugins/cxu-permission/`.
+
 A TUI plugin command may also request a frontend mode switch in
 `dispatch_result`: `{"mode": "mini" | "muse" | "opencode"}`.
 The host exits the current frontend and re-enters the requested

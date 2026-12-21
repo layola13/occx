@@ -3336,6 +3336,13 @@ let open_plugin_dialog state dialog =
 
 let close_plugin_dialog state = { state with dialog = None }
 let set_themes state themes = { state with themes }
+
+(* Generic plugin permission-mode request: flip the prompt
+   metadata auto flag so the composer shows the live mode. *)
+let set_auto state auto =
+  let app = state.live.app in
+  let tui = { app.tui with Tui.auto } in
+  { state with live = { state.live with app = { app with tui } } }
 let update_sidebar state update = { state with sidebar = update state.sidebar }
 let set_composer state composer = { state with composer }
 
