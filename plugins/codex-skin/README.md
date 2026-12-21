@@ -12,7 +12,12 @@ descriptions. It adds two slash commands:
   transcript cells (user `›`, assistant/tool `•`), composer
   (`›` prompt, "Ask Codex to do anything" placeholder),
   footer (`? for shortcuts` + model · directory), Working
-  status line, and the Codex theme (blue accent `#3b82f6`).
+  status line with elapsed timer and shimmer, exec/exploring/
+  plan/patch/approval cells, pending-input preview,
+  context-left statusline, ctrl+t transcript pager with
+  search and vim selection, and the Codex theme (dark accent
+  `#63A8F8`, light `#1C64C8`). Full item table:
+  `CODEX-TUI-PARITY.md`.
   Same session, same slash commands. `/opencode` (or
   `/codex-skin` again, or `/codex-off`) switches back to the
   original opencode frontend.
@@ -94,16 +99,16 @@ program has no codex-specific logic to remove.
   plugin never touches prompt assembly.
 - TUI part (`tui`): registers the slash commands.
   `/codex-skin` answers with a `dispatch_result` mode request
-  (`"codex"`) plus a `layout.frontend` descriptor (header,
-  transcript prefixes, composer, footer, working label) and a
-  theme request; the host re-enters the waterfall frontend on
-  the same session and renders it through the descriptor.
+  (`"codex"`) plus a `layout.frontendRenderer` pointing at the
+  plugin's own `frontend` renderer process and a theme
+  request; the host forwards state snapshots to that process
+  and paints the lines it returns, on the same session.
   `/codex-off` restores the previous theme and returns to the
   original frontend.
 - Both parts are plain NDJSON plugin processes (see
   `docs/PLUGIN-OCAML.md`); the host only gained generic hooks
-  (`session/context` wiring, tool-description overrides, plugin
-  theme/mode/layout-descriptor requests).
+  (plugin theme/mode/frontend-renderer requests, modal keys,
+  clipboard and older-history actions).
 
 License: theme material adapted from openai/codex under
 Apache-2.0; see `NOTICE`.

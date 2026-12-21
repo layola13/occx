@@ -188,7 +188,9 @@ let home_relative directory =
   match Sys.getenv_opt "HOME" with
   | Some home
     when String.length directory >= String.length home
-         && String.sub directory 0 (String.length home) = home ->
+         && String.sub directory 0 (String.length home) = home
+         && (String.length directory = String.length home
+             || directory.[String.length home] = '/') ->
       "~"
       ^ String.sub directory (String.length home)
           (String.length directory - String.length home)
@@ -201,6 +203,7 @@ let shortcuts = ref false
 let working_since = ref None
 let all_settled : (string * string * string) list ref = ref []
 let pager_open = ref false
+let expand_transcript = ref false (* transcript pager: no preview caps *)
 let pager_offset = ref 0 (* lines from bottom; 0 = follow tail *)
 type pager_mode = Browse | Search_edit | Search_read | Select_mode
 
@@ -270,14 +273,14 @@ let header_lines ~width json =
       ("  /init" ^ dim " - create an AGENTS.md file with instructions for Codex");
     fe_pad width
       ("  /status"
-      ^ dim " - show current session configuration and token usage");
+      ^ dim " - show current session configuration");
     fe_pad width
       ("  /permissions" ^ dim " - choose what Codex is allowed to do");
     fe_pad width
       ("  /model"
       ^ dim " - choose what model and reasoning effort to use");
     fe_pad width
-      ("  /review" ^ dim " - review my current changes and find issues");
+      ("  /review" ^ dim " - review any changes and find issues");
     "";
   ]
 
@@ -440,6 +443,8 @@ type hl_state =
   | Hl_normal
   | Hl_string of char (* the open quote character *)
   | Hl_block_comment of string (* close marker text *)
+  | Hl_heredoc of string * bool (* delimiter, strip leading tabs (<<-) *)
+  | Hl_pending_heredoc of string * bool (* opener seen on this line *)
 
 let highlight_line_state ~bash ~lang state line =
   let n = String.length line in
@@ -453,7 +458,19 @@ let highlight_line_state ~bash ~lang state line =
   (* resume an unterminated string / block comment from the
      previous logical line before tokenizing afresh *)
   (match !state with
-   | Hl_normal -> ()
+   | Hl_normal | Hl_pending_heredoc _ -> ()
+   | Hl_heredoc (delim, strip_tabs) ->
+       let trimmed =
+         if strip_tabs then
+           let j = ref 0 in
+           while !j < n && line.[!j] = '\t' do incr j done;
+           String.sub line !j (n - !j)
+         else line
+       in
+       push line (Some hl_string);
+       i := n;
+       command_pos := false;
+       if String.trim trimmed = delim then state := Hl_normal
    | Hl_string quote ->
        let start = !i in
        let closed = ref false in
@@ -631,6 +648,44 @@ let highlight_line_state ~bash ~lang state line =
       push word color;
       if not assignment then command_pos := false
     end
+    else if
+      bash && c = '<' && !i + 1 < n && line.[!i + 1] = '<'
+      && not (!i + 2 < n && line.[!i + 2] = '<')
+    then begin
+      (* heredoc opener <<[-]['"]DELIM['"]; body lines lex as
+         string until the delimiter line (syntect bash grammar) *)
+      let start = !i in
+      i := !i + 2;
+      let strip_tabs = !i < n && line.[!i] = '-' in
+      if strip_tabs then incr i;
+      while !i < n && (line.[!i] = ' ' || line.[!i] = '\t') do incr i done;
+      let quote =
+        if !i < n && (line.[!i] = '\'' || line.[!i] = '"') then begin
+          let q = line.[!i] in
+          incr i;
+          Some q
+        end
+        else None
+      in
+      let dstart = !i in
+      while
+        !i < n
+        && ((line.[!i] >= 'a' && line.[!i] <= 'z')
+            || (line.[!i] >= 'A' && line.[!i] <= 'Z')
+            || (line.[!i] >= '0' && line.[!i] <= '9')
+            || line.[!i] = '_')
+      do
+        incr i
+      done;
+      let delim = String.sub line dstart (!i - dstart) in
+      (match quote with
+       | Some q when !i < n && line.[!i] = q -> incr i
+       | _ -> ());
+      if delim <> "" then
+        state := Hl_pending_heredoc (delim, strip_tabs);
+      push (String.sub line start (!i - start)) (Some hl_operator);
+      command_pos := false
+    end
     else begin
       (* operators / punctuation *)
       let start = !i in
@@ -650,7 +705,12 @@ let highlight_line_state ~bash ~lang state line =
       then command_pos := true
     end
   done;
-  (List.rev !spans, !state)
+  let final_state =
+    match !state with
+    | Hl_pending_heredoc (delim, strip_tabs) -> Hl_heredoc (delim, strip_tabs)
+    | other -> other
+  in
+  (List.rev !spans, final_state)
 
 let highlight_line ~bash ~lang line =
   fst (highlight_line_state ~bash ~lang Hl_normal line)
@@ -836,6 +896,17 @@ let inline_spans text =
       | None ->
           Buffer.add_char buf text.[!i];
           incr i
+    else if !i + 1 < n && text.[!i] = '~' && text.[!i + 1] = '~' then
+      match find_close "~~" (!i + 2) with
+      | Some close ->
+          flush ();
+          spans :=
+            (String.sub text (!i + 2) (close - !i - 2), Some "strike")
+            :: !spans;
+          i := close + 2
+      | None ->
+          Buffer.add_char buf text.[!i];
+          incr i
     else if text.[!i] = '`' then
       match find_close "`" (!i + 1) with
       | Some close ->
@@ -847,7 +918,11 @@ let inline_spans text =
       | None ->
           Buffer.add_char buf text.[!i];
           incr i
-    else if text.[!i] = '*' || text.[!i] = '_' then
+    else if
+      text.[!i] = '*'
+      || (text.[!i] = '_'
+          && (!i = 0 || text.[!i - 1] = ' ' || text.[!i - 1] = '('))
+    then
       match find_close (String.make 1 text.[!i]) (!i + 1) with
       | Some close when close > !i + 1 ->
           flush ();
@@ -864,9 +939,12 @@ let inline_spans text =
           match find_close ")" (mid + 2) with
           | Some close ->
               flush ();
+              let label = String.sub text (!i + 1) (mid - !i - 1) in
+              let url =
+                String.sub text (mid + 2) (close - mid - 2)
+              in
               spans :=
-                ( String.sub text (!i + 1) (mid - !i - 1),
-                  Some (accent_rgb ()) )
+                (label ^ " (" ^ url ^ ")", Some (accent_rgb ()))
                 :: !spans;
               i := close + 1
           | None ->
@@ -886,6 +964,7 @@ let inline_spans text =
          match color with
          | Some "bold" -> (bold text, None)
          | Some "italic" -> (italic_dim text, None)
+         | Some "strike" -> (strike_dim text, None)
          | _ -> (text, color))
 
 let render_inline text = render_spans (inline_spans text)
@@ -893,6 +972,38 @@ let render_inline text = render_spans (inline_spans text)
 let markdown_lines ~width text =
   let body_width = max 10 (width - 4) in
   let in_fence = ref None in
+  (* table column widths from every table row in the block *)
+  let table_widths =
+    let widths = ref [] in
+    String.split_on_char '\n' text
+    |> List.iter (fun raw ->
+           let line = String.trim raw in
+           if String.length line > 0 && line.[0] = '|' then
+             let cells =
+               String.split_on_char '|' line
+               |> List.map String.trim
+               |> List.filter (fun c -> c <> "")
+             in
+             if
+               not
+                 (List.for_all
+                    (fun c ->
+                      String.for_all
+                        (fun ch -> ch = '-' || ch = ':' || ch = ' ')
+                        c)
+                    cells)
+             then
+               widths :=
+                 List.mapi
+                   (fun i cell ->
+                     let w = min 32 (fe_width cell) in
+                     match List.nth_opt !widths i with
+                     | Some old -> max old w
+                     | None -> w)
+                   cells
+                 @ List.filteri (fun i _ -> i >= List.length cells) !widths);
+    !widths
+  in
   String.split_on_char '\n' text
   |> List.concat_map (fun raw ->
          let line = String.trim raw in
@@ -977,7 +1088,15 @@ let markdown_lines ~width text =
                  [
                    fe_truncate body_width
                      (String.concat (dim " │ ")
-                        (List.map render_inline cells));
+                        (List.mapi
+                           (fun i cell ->
+                             let w =
+                               Option.value (List.nth_opt table_widths i)
+                                 ~default:(fe_width cell)
+                             in
+                             render_inline cell
+                             ^ String.make (max 0 (w - fe_width cell)) ' ')
+                           cells));
                  ]
              else if line = "---" || line = "***" then
                [ dim (String.make (min body_width 40) '-') ]
@@ -1038,7 +1157,7 @@ let exec_lines ~width ~running name detail output =
     @ List.concat_map (wrap_spans (max 10 (width - 4))) rest_spans
   in
   let cont_shown, cont_hidden =
-    if List.length cont_all <= 2 then (cont_all, 0)
+    if !expand_transcript || List.length cont_all <= 2 then (cont_all, 0)
     else
       ( List.filteri (fun i _ -> i < 2) cont_all,
         List.length cont_all - 2 )
@@ -1049,7 +1168,7 @@ let exec_lines ~width ~running name detail output =
            if line = "" then [ "" ] else fe_wrap (max 10 (width - 4)) line)
   in
   let shown, hidden =
-    if List.length output_rows <= 3 then (output_rows, 0)
+    if !expand_transcript || List.length output_rows <= 3 then (output_rows, 0)
     else
       ( List.filteri (fun i _ -> i < 3) output_rows,
         List.length output_rows - 3 )
@@ -1107,20 +1226,31 @@ let exploring_lines ~width ~running items =
     dim "•" ^ " " ^ bold (if running then "Exploring" else "Explored")
   in
   [ fe_pad width head ]
-  @ List.mapi
-      (fun i (title, target, exit) ->
-        let suffix =
-          match exit with
-          | Some code when code <> 0 ->
-              let text = Printf.sprintf " (exit %d)" code in
-              if code = 1 && title = "Search" then dim text
-              else fg red text
-          | _ -> ""
-        in
-        fe_pad width
-          (dim (if i = 0 then "  └ " else "    ")
-          ^ fg (accent_rgb ()) title ^ " " ^ target ^ suffix))
-      merged
+  @ List.concat
+      (List.mapi
+         (fun i (title, target, exit) ->
+           let suffix =
+             match exit with
+             | Some code when code <> 0 ->
+                 let text = Printf.sprintf " (exit %d)" code in
+                 if code = 1 && title = "Search" then dim text
+                 else fg red text
+             | _ -> ""
+           in
+           let avail = max 10 (width - 4 - fe_width title - 1) in
+           let rows =
+             if target = "" then [ "" ] else fe_wrap avail target
+           in
+           List.mapi
+             (fun j row ->
+               fe_pad width
+                 (dim (if i = 0 && j = 0 then "  └ " else "    ")
+                 ^ (if j = 0 then fg (accent_rgb ()) title ^ " " else
+                      String.make (fe_width title + 1) ' ')
+                 ^ row
+                 ^ if j = List.length rows - 1 then suffix else ""))
+             rows)
+         merged)
   @ [ "" ]
 
 let plan_lines ~width detail =
@@ -1161,30 +1291,34 @@ let plan_lines ~width detail =
         match detail_string fields n with "" -> None | v -> Some v)
       [ "proposedPlan"; "planMarkdown"; "proposed_plan" ]
   in
-  [ fe_pad width (dim "• " ^ bold "Updated Plan") ]
-  @ (if String.trim explanation = "" then []
+  let body =
+    (if String.trim explanation = "" then []
      else
        fe_wrap (max 10 (width - 4)) (String.trim explanation)
-       |> List.mapi (fun i line ->
-              fe_pad width
-                (dim (if i = 0 then "  └ " else "    ")
-                ^ italic_dim line)))
-  @ (if steps = [] then
-       [ fe_pad width (dim "  └ " ^ italic_dim "(no steps provided)") ]
-     else
-       List.mapi
-         (fun i (text, status) ->
-           let marker, styled =
-             match status with
-             | "completed" | "complete" | "done" ->
-                 ("✔ ", strike_dim text)
-             | "in_progress" | "inProgress" | "active" ->
-                 (fg (accent_rgb ()) (bold "□ "), fg (accent_rgb ()) (bold text))
-             | _ -> (dim "□ ", dim text)
-           in
-           fe_pad width
-             (dim (if i = 0 then "  └ " else "    ") ^ marker ^ styled))
-         steps)
+       |> List.map italic_dim)
+    @ (if steps = [] then [ italic_dim "(no steps provided)" ]
+       else
+         List.concat_map
+           (fun (text, status) ->
+             let marker, style =
+               match status with
+               | "completed" | "complete" | "done" ->
+                   (strike_dim "✔ ", strike_dim)
+               | "in_progress" | "inProgress" | "active" ->
+                   ( fg (accent_rgb ()) (bold "□ "),
+                     fun t -> fg (accent_rgb ()) (bold t) )
+               | _ -> (dim "□ ", dim)
+             in
+             fe_wrap (max 10 (width - 6)) text
+             |> List.mapi (fun j row ->
+                    (if j = 0 then marker else "  ") ^ style row))
+           steps)
+  in
+  [ fe_pad width (dim "• " ^ bold "Updated Plan") ]
+  @ List.mapi
+      (fun i line ->
+        fe_pad width (dim (if i = 0 then "  └ " else "    ") ^ line))
+      body
   @ [ "" ]
   @ (match proposed with
      | Some markdown -> proposed_plan_lines ~width markdown
@@ -1333,15 +1467,48 @@ let patch_file_lines ~width ~path ~status diff_text =
           Printf.sprintf "    %*d %s" gutter ln sign
         in
         let avail = max 10 (width - fe_width prefix) in
-        let content = fe_truncate avail content in
-        let highlighted = highlight_code ~path content in
-        let rendered =
-          match kind with
-          | `Add -> row_bg (33, 58, 43) (fg green prefix ^ highlighted)
-          | `Del -> row_bg (74, 34, 29) (fg red prefix ^ highlighted)
-          | `Ctx -> fe_pad width (dim prefix ^ highlighted)
+        (* diff_render.rs: hard-wrap long lines, tab = 4
+           spaces, gutter dim with colored sign only, light
+           theme tint when terminal bg is light *)
+        let content =
+          String.concat "    " (String.split_on_char '\t' content)
         in
-        rows := rendered :: !rows
+        let wrapped =
+          if content = "" then [ "" ] else fe_wrap avail content
+        in
+        let light =
+          match !terminal_bg with
+          | Some bg -> is_light_bg bg
+          | None -> false
+        in
+        List.iteri
+          (fun j part ->
+            let highlighted = highlight_code ~path part in
+            let sign_styled =
+              match kind with
+              | `Add -> fg green sign
+              | `Del -> fg red sign
+              | `Ctx -> dim sign
+            in
+            let row_prefix =
+              if j = 0 then
+                dim (Printf.sprintf "    %*d " gutter ln) ^ sign_styled
+              else String.make (fe_width prefix) ' '
+            in
+            let rendered =
+              match kind with
+              | `Add ->
+                  row_bg
+                    (if light then (218, 251, 225) else (33, 58, 43))
+                    (row_prefix ^ highlighted)
+              | `Del ->
+                  row_bg
+                    (if light then (255, 235, 233) else (74, 34, 29))
+                    (row_prefix ^ highlighted)
+              | `Ctx -> fe_pad width (row_prefix ^ highlighted)
+            in
+            rows := rendered :: !rows)
+          wrapped
       end)
     lines;
   let verb =
@@ -1507,7 +1674,7 @@ let patch_lines ~width detail output =
     |> List.concat
   in
   let shown =
-    if List.length body <= 10 then body
+    if !expand_transcript || List.length body <= 10 then body
     else List.filteri (fun i _ -> i < 10) body
   in
   [ header ] @ shown @ [ "" ]
@@ -1725,7 +1892,7 @@ let tool_lines ~width ~running (text, detail) =
   else
     (* generic tool cell *)
     let shown, hidden =
-      if List.length output <= 3 then (output, 0)
+      if !expand_transcript || List.length output <= 3 then (output, 0)
       else
         ( List.filteri (fun i _ -> i < 3) output,
           List.length output - 3 )
@@ -1746,6 +1913,32 @@ let tool_lines ~width ~running (text, detail) =
     @ [ "" ]
 
 (* group consecutive exploring tools into one Explored cell *)
+(* Assistant prose renders markdown (messages.rs
+   render_markdown_agent_with_list_spacing): headings, lists,
+   fences with syntax highlight, tables, blockquote, inline
+   bold/italic/code/links. First row carries the dim bullet,
+   continuations the 2-col gutter. *)
+let assistant_lines ~width text =
+  let body = markdown_lines ~width:(width + 2) text in
+  let body =
+    match body with "" :: rest -> rest | _ -> body
+  in
+  (match body with
+   | [] -> [ fe_pad width (dim "• ") ]
+   | first :: rest ->
+       fe_pad width (dim "• " ^ first)
+       :: List.map (fun line -> fe_pad width ("  " ^ line)) rest)
+  @ [ "" ]
+
+let has_markup text =
+  List.exists
+    (fun marker ->
+      let n = String.length marker and h = String.length text in
+      let rec go i = i + n <= h && (String.sub text i n = marker || go (i + 1)) in
+      go 0)
+    [ "**"; "`"; "\n# "; "\n- "; "\n> "; "```" ]
+  || (String.length text > 2 && String.sub text 0 2 = "# ")
+
 let entries_lines ~width ~running entries =
   let rec go acc = function
     | [] -> List.concat (List.rev acc)
@@ -1781,8 +1974,17 @@ let entries_lines ~width ~running entries =
       match kind with
       | "user" ->
           let lines =
-            wrap_prefixed ~width ~first:(bold (dim "› ")) ~cont:"  "
-              ~style:(fun l -> l) text
+            if has_markup text then
+              (* user cell renders markdown when markup is
+                 visible (messages.rs), else literal *)
+              match markdown_lines ~width:(width + 2) text with
+              | [] -> [ bold (dim "› ") ]
+              | first :: rest ->
+                  (bold (dim "› ") ^ first)
+                  :: List.map (fun line -> "  " ^ line) rest
+            else
+              wrap_prefixed ~width ~first:(bold (dim "› ")) ~cont:"  "
+                ~style:(fun l -> l) text
           in
           filled width "" :: List.map (filled width) lines
           @ [ filled width ""; "" ]
@@ -1802,10 +2004,7 @@ let entries_lines ~width ~running entries =
             go from
           in
           match find open_tag 0 with
-          | None ->
-              wrap_prefixed ~width ~first:(dim "• ") ~cont:"  "
-                ~style:(fun l -> l) text
-              @ [ "" ]
+          | None -> assistant_lines ~width text
           | Some open_at ->
               let body_start = open_at + String.length open_tag in
               let close_at =
@@ -1830,18 +2029,10 @@ let entries_lines ~width ~running entries =
                       - String.length close_tag))
                 else ""
               in
-              (if before = "" then []
-               else
-                 wrap_prefixed ~width ~first:(dim "• ") ~cont:"  "
-                   ~style:(fun l -> l) before
-                 @ [ "" ])
+              (if before = "" then [] else assistant_lines ~width before)
               @ proposed_plan_lines ~width markdown
               @
-              if after = "" then []
-              else
-                wrap_prefixed ~width ~first:(dim "• ") ~cont:"  "
-                  ~style:(fun l -> l) after
-                @ [ "" ])
+              if after = "" then [] else assistant_lines ~width after)
       | "reasoning" ->
           let body =
             if
@@ -1850,8 +2041,15 @@ let entries_lines ~width ~running entries =
             then String.trim (String.sub text 9 (String.length text - 9))
             else text
           in
-          wrap_prefixed ~width ~first:(dim "• ") ~cont:"  "
-            ~style:italic_dim body
+          (* reasoning renders markdown then patches whole cell
+             dim+italic (messages.rs:405-433) *)
+          (match markdown_lines ~width:(width + 2) body with
+           | [] -> [ fe_pad width (dim "• ") ]
+           | first :: rest ->
+               fe_pad width (dim "• " ^ italic_dim first)
+               :: List.map
+                    (fun line -> fe_pad width ("  " ^ italic_dim line))
+                    rest)
           @ [ "" ]
       | "error" ->
           let lines =
@@ -1862,8 +2060,16 @@ let entries_lines ~width ~running entries =
           in
           List.mapi
             (fun i line ->
-              fe_pad width (fg red ((if i = 0 then "■ " else "") ^ line)))
+              fe_pad width (fg red ((if i = 0 then "■ " else "  ") ^ line)))
             lines
+          @ [ "" ]
+      | "warning" ->
+          wrap_prefixed ~width ~first:(fg "229;192;123" "⚠ ") ~cont:"  "
+            ~style:(fun l -> l) text
+          @ [ "" ]
+      | "info" | "notice" ->
+          wrap_prefixed ~width ~first:(dim "• ") ~cont:"  "
+            ~style:dim text
           @ [ "" ]
       | "tool" -> tool_lines ~width ~running (text, detail)
       | _ ->
@@ -2119,9 +2325,16 @@ let context_left json =
    Copy goes through the host clipboard hook ("copy:" action). *)
 
 let pager_all_lines ~width live =
-  entries_lines ~width ~running:false (!older_settled @ !all_settled)
-  @ !decision_lines_all
-  @ entries_lines ~width ~running:true live
+  (* transcript view shows full tool output / patch bodies, so
+     search and selection cover text the settled preview caps *)
+  expand_transcript := true;
+  let lines =
+    entries_lines ~width ~running:false (!older_settled @ !all_settled)
+    @ !decision_lines_all
+    @ entries_lines ~width ~running:true live
+  in
+  expand_transcript := false;
+  lines
 
 let contains_ci haystack needle =
   let lower = String.lowercase_ascii in
@@ -2596,7 +2809,7 @@ let pager_lines ~width ~height json live =
     body
     @ List.init (max 0 (body_height - List.length body)) (fun _ -> "")
   in
-  let title = "/ T R A N S C R I P T /" in
+  let title = "/ T R A N S C R I P T" in
   let rule =
     let buf = Buffer.create width in
     while Buffer.length buf < width do
@@ -2681,7 +2894,13 @@ let pager_lines ~width ~height json live =
                 (dim " / find · ctrl+space select · q close");
             ] )
         else if !pager_offset > 0 then
-          (fe_pad width (" " ^ bold "end" ^ dim " latest"), [ ""; "" ])
+          ( fe_pad width (" " ^ bold "end" ^ dim " latest"),
+            [
+              fe_pad width
+                (dim " ↑/↓ to scroll · pgup/pgdn to page · home/end to jump");
+              fe_pad width
+                (dim " / find · ctrl+space select · q close · esc browse prompts");
+            ] )
         else
           ( fe_pad width (" " ^ dim "ctrl+space select"),
             [
@@ -2692,6 +2911,167 @@ let pager_lines ~width ~height json live =
             ] )
   in
   [ fe_pad width header ] @ body @ [ ""; status ] @ hints
+
+
+(* ---------- blockers (approval_overlay.rs /
+   request_user_input) ----------
+   The renderer draws question/permission blockers itself
+   (serve_frontend_blockers); host keeps key handling and
+   selection state in the snapshot. *)
+let selection_rows ~width ~selected rows =
+  List.mapi
+    (fun i (label, description) ->
+      let marker = if i = selected then fg (accent_rgb ()) (bold "› ") else "  " in
+      let number = dim (string_of_int (i + 1) ^ ". ") in
+      let text =
+        if i = selected then bold label else label
+      in
+      let desc =
+        if description = "" then "" else dim ("  " ^ description)
+      in
+      fe_pad width ("  " ^ marker ^ number ^ text ^ desc))
+    rows
+
+let approval_block ~width (a : fe_approval) =
+  let title =
+    match a.stage with
+    | "reject" -> "Tell Codex what to do instead"
+    | "always" -> "Allow this for the rest of the session?"
+    | _ ->
+        if a.action = "bash" || a.action = "shell" then
+          "Would you like to run the following command?"
+        else if a.action = "webfetch" || a.action = "network" then
+          "Would you like to allow network access?"
+        else if a.action = "edit" || a.action = "write" || a.action = "patch" then
+          "Would you like to make the following edits?"
+        else "Would you like to allow the following action?"
+  in
+  let head =
+    [ ""; fe_pad width ("  " ^ bold title) ]
+    @ (if a.message = "" then []
+       else
+         fe_wrap (max 10 (width - 4)) a.message
+         |> List.map (fun line -> fe_pad width ("  " ^ italic_dim line)))
+    @ List.concat_map
+        (fun resource ->
+          if a.action = "bash" || a.action = "shell" then
+            highlight_bash_script resource
+            |> List.mapi (fun i spans ->
+                   fe_pad width
+                     ("  " ^ (if i = 0 then dim "$ " else "  ")
+                      ^ render_spans spans))
+          else
+            fe_wrap (max 10 (width - 4)) resource
+            |> List.map (fun line -> fe_pad width ("  " ^ line)))
+        a.resources
+    @ List.concat_map
+        (fun line ->
+          fe_wrap (max 10 (width - 4)) line
+          |> List.map (fun l -> fe_pad width ("  " ^ dim l)))
+        a.always_lines
+    @ (if a.reject_message = "" then []
+       else [ fe_pad width ("  " ^ a.reject_message) ])
+    @ [ "" ]
+  in
+  let label = function
+    | "Allow once" -> ("Yes, proceed", "")
+    | "Always allow" -> ("Yes, and don't ask again for this session", "")
+    | "Reject" -> ("No, and tell Codex what to do differently", "")
+    | "Confirm" -> ("Yes, proceed", "")
+    | "Cancel" -> ("Cancel", "")
+    | other -> (other, "")
+  in
+  let rows = selection_rows ~width ~selected:a.selected (List.map label a.options) in
+  let hint =
+    [ fe_pad width ("  " ^ bold "enter" ^ dim " to confirm · " ^ bold "esc" ^ dim " to cancel") ]
+  in
+  (head @ rows @ [ "" ] @ hint,
+   (List.length head + min a.selected (max 0 (List.length rows - 1)), 2))
+
+let question_block ~width (q : fe_question) =
+  let total = List.length q.fields in
+  let progress =
+    if q.review then "Review answers"
+    else Printf.sprintf "Question %d/%d" (q.tab + 1) (max 1 total)
+  in
+  let head =
+    [ ""; fe_pad width ("  " ^ dim progress) ]
+    @ (if q.title = "" then []
+       else [ fe_pad width ("  " ^ bold q.title) ])
+  in
+  let error_lines =
+    if q.error = "" then []
+    else [ fe_pad width ("  " ^ fg red q.error) ]
+  in
+  let hint =
+    [ fe_pad width
+        ("  " ^ bold "enter" ^ dim " select · " ^ bold "tab" ^ dim " next · "
+         ^ bold "esc" ^ dim " cancel") ]
+  in
+  if q.review then
+    let rows =
+      List.concat_map
+        (fun (f : fe_field) ->
+          fe_wrap (max 10 (width - 4)) (f.label ^ ": " ^ f.answer)
+          |> List.map (fun line -> fe_pad width ("  " ^ line)))
+        q.fields
+      @ [ fe_pad width ("  " ^ fg (accent_rgb ()) (bold "› ") ^ bold "Submit answers") ]
+    in
+    (head @ rows @ error_lines @ [ "" ] @ hint,
+     (List.length head + List.length rows - 1, 2))
+  else
+    match List.nth_opt q.fields q.tab with
+    | None -> (head @ error_lines @ hint, (0, 2))
+    | Some field ->
+        let label =
+          fe_wrap (max 10 (width - 4)) field.label
+          |> List.map (fun line -> fe_pad width ("  " ^ bold line))
+        in
+        let description =
+          if field.description = "" then []
+          else
+            fe_wrap (max 10 (width - 4)) field.description
+            |> List.map (fun line -> fe_pad width ("  " ^ dim line))
+        in
+        let textual =
+          field.type_ = "number" || field.type_ = "integer"
+          || (field.type_ = "string" && field.options = [])
+          || field.type_ = "external"
+        in
+        let head = head @ label @ description @ [ "" ] in
+        if textual then
+          let shown = if q.text = "" then dim "Add notes" else q.text in
+          ( head
+            @ [ filled width ("› " ^ shown); "" ]
+            @ error_lines @ hint,
+            (List.length head, 2 + fe_width q.text) )
+        else
+          let options =
+            List.map
+              (fun (opt : fe_option) ->
+                ( (if field.type_ = "multiselect" then
+                     (if opt.checked then "[x] " else "[ ] ") ^ opt.label
+                   else opt.label),
+                  opt.description ))
+              field.options
+          in
+          let rows = selection_rows ~width ~selected:q.selected options in
+          let custom_row =
+            if not field.custom then []
+            else if q.editing then
+              [ filled width ("› " ^ if q.text = "" then dim "Add notes" else q.text) ]
+            else
+              let i = List.length options in
+              selection_rows ~width ~selected:q.selected
+                (List.init (i + 1) (fun j ->
+                     if j = i then ("None of the above", "type your own answer")
+                     else ("", "")))
+              |> List.filteri (fun j _ -> j = i)
+          in
+          ( head @ rows @ custom_row @ error_lines @ [ "" ] @ hint,
+            ( List.length head
+              + min q.selected (max 0 (List.length rows + List.length custom_row - 1)),
+              2 ) )
 
 
 (* ---------- render ---------- *)
@@ -2740,7 +3120,30 @@ let render json =
     | _ -> 0.
   in
   let decision_fresh = collect_decision_lines ~width json in
-  if !pager_open then begin
+  let blocker =
+    match (fe_approval json, fe_question json) with
+    | Some approval, _ -> Some (approval_block ~width approval)
+    | None, Some question -> Some (question_block ~width question)
+    | None, None -> None
+  in
+  if blocker <> None then begin
+    shortcuts := false;
+    queued_settled := !queued_settled @ decision_fresh;
+    let lines, (crow, ccol) = Option.get blocker in
+    let header =
+      if !started then []
+      else begin started := true; header_lines ~width json end
+    in
+    {
+      settled =
+        header @ entries_lines ~width ~running:false settled_entries;
+      live = entries_lines ~width ~running live;
+      footer = lines;
+      cursor_row = crow;
+      cursor_col = ccol;
+    }
+  end
+  else if !pager_open then begin
     queued_settled := !queued_settled @ decision_fresh;
     {
       settled = [];
@@ -2794,24 +3197,56 @@ let render json =
             ~elapsed_since_start:(now -. !header_started_at)
             !sample_title
         in
-        [
-          fe_pad width
-            (bullet ^ " " ^ title ^ " " ^ dim ("(" ^ elapsed ^ " • ")
-            ^ bold "esc" ^ dim " to interrupt)");
-          "";
-        ]
+        let line =
+          if width < 24 then
+            bullet ^ " " ^ dim "(" ^ bold "esc" ^ dim ": stop)"
+          else if width < 44 then
+            bullet ^ " " ^ title ^ " " ^ dim "(" ^ bold "esc"
+            ^ dim " to stop)"
+          else
+            bullet ^ " " ^ title ^ " " ^ dim ("(" ^ elapsed ^ " • ")
+            ^ bold "esc" ^ dim " to interrupt)"
+        in
+        [ fe_pad width line; "" ]
       else []
     in
     let overlay =
       if !shortcuts then
+        (* shortcut_overlay.rs: Compose / Session / Transcript
+           groups, list fallback; ctrl+p toggles (host owns ?
+           typing), esc closes via host interrupt path *)
+        let row key desc =
+          fe_pad width ("  " ^ bold key ^ dim ("  " ^ desc))
+        in
+        let group name = fe_pad width (fg (accent_rgb ()) (bold name)) in
         [
           fe_pad width (bold "Keyboard shortcuts");
-          fe_pad width (dim "  enter" ^ "  submit (steer while running)");
-          fe_pad width (dim "  tab" ^ "  queue message while running");
-          fe_pad width (dim "  esc" ^ "  interrupt / edit previous message");
-          fe_pad width (dim "  ctrl+c" ^ "  interrupt / quit");
-          fe_pad width (dim "  ctrl+t" ^ "  transcript pager");
-          fe_pad width (dim "  /opencode" ^ "  back to opencode frontend");
+          group "Compose";
+          row "enter" "submit (steer while running)";
+          row "tab" "queue message while running";
+          row "esc" "interrupt / edit previous message";
+          row "ctrl+c" "interrupt / quit";
+          row "ctrl+j" "insert newline";
+          row "ctrl+u" "delete line";
+          row "ctrl+w" "delete word";
+          row "ctrl+a / ctrl+e" "start / end of line";
+          row "up / down" "history / cursor";
+          group "Session";
+          row "ctrl+t" "transcript pager";
+          row "ctrl+p" "shortcuts (this overlay)";
+          row "/model" "choose model";
+          row "/permissions" "choose what Codex is allowed to do";
+          row "/status" "session configuration and token usage";
+          row "/opencode" "back to opencode frontend";
+          group "Transcript";
+          row "up/down pgup/pgdn" "scroll / page";
+          row "home / end" "jump to top / latest";
+          row "/" "find in transcript";
+          row "ctrl+space" "select text";
+          row "v / V" "character / line selection";
+          row "y" "copy selection";
+          row "q" "close transcript";
+          fe_pad width (dim "  ctrl+p to close");
           "";
         ]
       else []
@@ -2826,11 +3261,42 @@ let render json =
         |> List.concat_map (fun line ->
                if line = "" then [ "" ] else fe_wrap inner line)
     in
+    (* real cursor: snapshot cursor is a codepoint offset;
+       wrap the prefix the same way to find its row/col, and
+       window the 6-row composer around the cursor row *)
+    let cursor_offset = fe_int "cursor" json in
+    let cursor_prefix =
+      fe_codepoints input
+      |> List.filteri (fun i _ -> i < cursor_offset)
+      |> List.map snd |> String.concat ""
+    in
+    let prefix_rows =
+      if cursor_prefix = "" then [ "" ]
+      else
+        String.split_on_char '\n' cursor_prefix
+        |> List.concat_map (fun line ->
+               if line = "" then [ "" ] else fe_wrap inner line)
+    in
+    let cursor_logical_row = List.length prefix_rows - 1 in
+    let cursor_logical_col =
+      match List.rev prefix_rows with
+      | last :: _ -> fe_width last
+      | [] -> 0
+    in
     let max_rows = 6 in
-    let shown_rows, hidden_above =
+    let window_start =
       let n = List.length logical in
-      if n <= max_rows then (logical, false)
-      else (List.filteri (fun i _ -> i >= n - max_rows) logical, true)
+      if n <= max_rows then 0
+      else
+        max 0
+          (min (n - max_rows)
+             (cursor_logical_row - max_rows + 1))
+    in
+    let shown_rows, hidden_above =
+      ( List.filteri
+          (fun i _ -> i >= window_start && i < window_start + max_rows)
+          logical,
+        window_start > 0 )
     in
     let prompt_glyph =
       if shell then fg "255;135;135" (bold "!") else bold "›"
@@ -2842,9 +3308,19 @@ let render json =
             if i = 0 && not hidden_above then prompt_glyph ^ " " else "  "
           in
           let body =
-            if input = "" then dim "Ask Codex to do anything" else line
+            if input = "" && not shell then dim "Ask Codex to do anything"
+            else line
           in
-          filled width (prefix ^ body))
+          let scroll =
+            if i = 0 && hidden_above then dim " ↑"
+            else if
+              i = List.length shown_rows - 1
+              && window_start + List.length shown_rows
+                 < List.length logical
+            then dim " ↓"
+            else ""
+          in
+          filled width (prefix ^ body ^ scroll))
         shown_rows
     in
     let composer = filled width "" :: composer_rows @ [ filled width "" ] in
@@ -2852,29 +3328,28 @@ let render json =
     let cursor_row =
       List.length working + List.length pending
       + List.length overlay + 1
-      + (List.length shown_rows - 1)
+      + max 0 (min (List.length shown_rows - 1)
+                 (cursor_logical_row - window_start))
     in
-    let cursor_col =
-      if input = "" then 2
-      else
-        let last = List.nth shown_rows (List.length shown_rows - 1) in
-        2 + fe_width last
-    in
-    let pending_count = fe_int "pending" json in
+    let cursor_col = 2 + cursor_logical_col in
     let left =
+      (* footer.rs: queue hint only running+draft, shortcuts
+         only empty composer, otherwise no left hint *)
       if fe_bool "exitArmed" json then bold "ctrl+c" ^ dim " again to quit"
+      else if !shortcuts then bold "?/esc" ^ dim " close"
       else if running && input <> "" then
         bold "tab" ^ dim " to queue message"
-      else if running then bold "esc" ^ dim " to interrupt"
-      else if pending_count > 0 then
-        dim (string_of_int pending_count ^ " queued · ")
-        ^ bold "?" ^ dim " for shortcuts"
-      else bold "?" ^ dim " for shortcuts"
+      else if input = "" then bold "?" ^ dim " for shortcuts"
+      else ""
     in
     let context =
       match context_left json with
       | Some percent -> dim (Printf.sprintf " · %d%% context left" percent)
-      | None -> ""
+      | None ->
+          let used = fe_int "contextUsed" json in
+          if used > 0 then
+            dim (Printf.sprintf " · %dk used" (used / 1000))
+          else dim " · 100% context left"
     in
     let right =
       fg cyan (fe_string "model" json)
@@ -2899,7 +3374,7 @@ let render json =
 
 let () =
   Waterfall_actions.enter_mode "codex";
-  serve_frontend ~name:"codex"
+  serve_frontend_blockers ~name:"codex"
     ~on_context:(Waterfall_actions.handle_context ~mode:"codex")
     ~on_command:(Waterfall_actions.handle_command ~mode:"codex")
     ~on_tool:(Waterfall_actions.handle_tool ~mode:"codex")
