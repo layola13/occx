@@ -650,6 +650,8 @@ let defect_response request exn =
   let ref_ = defect_ref () in
   let stack = Printexc.get_backtrace () in
   let cause = Printexc.to_string exn in
+  Debug_log.logf "defect ref=%s route=%s %s cause=%s stack=%s" ref_
+    request.method_ request.path cause stack;
   !defect_log
     (Printf.sprintf "request failed ref=%s route=%s %s cause=%s%s" ref_
        request.method_ request.path cause
