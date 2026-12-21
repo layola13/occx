@@ -380,12 +380,24 @@ let main () =
   Spawn.kill pid Spawn.Probe;
   step "kill_tree term";
   Spawn.kill_tree pid Spawn.Term;
-  check "kill_tree ends child" (wait_deadline pid <> None);
   step "probe dead child";
-  check "probe dead child raises"
-    (match Spawn.kill pid Spawn.Probe with
-     | () -> false
-     | exception Unix.Unix_error _ -> true);
+  (* Probe before waitpid reaps: on Windows the spawn pid is a
+     process HANDLE, and after reaping the closed handle value
+     can be reused by an unrelated process, making a post-reap
+     probe report a stranger as alive (CI flake). *)
+  let probe_deadline = Unix.gettimeofday () +. 5.0 in
+  let rec probe_until_dead () =
+    match Spawn.kill pid Spawn.Probe with
+    | () ->
+        if Unix.gettimeofday () < probe_deadline then begin
+          Thread.delay 0.05;
+          probe_until_dead ()
+        end
+        else false
+    | exception Unix.Unix_error _ -> true
+  in
+  check "probe dead child raises" (probe_until_dead ());
+  check "kill_tree ends child" (wait_deadline pid <> None);
   let pid = spawn_long () in
   (* Unix: the setsid group exists only once the fork child has
      run setsid, so wait for the group probe before signalling
