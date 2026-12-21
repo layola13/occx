@@ -432,7 +432,16 @@ let render_spans spans =
          | Some rgb -> fg rgb text)
        spans)
 
-let highlight_line ~bash ~lang line =
+(* Lexer state carried across logical lines (syntect parses the
+   whole script in highlight_bash_to_lines, so a string or block
+   comment opened on one line keeps its style on the wrapped /
+   continuation rows until it closes). *)
+type hl_state =
+  | Hl_normal
+  | Hl_string of char (* the open quote character *)
+  | Hl_block_comment of string (* close marker text *)
+
+let highlight_line_state ~bash ~lang state line =
   let n = String.length line in
   let spans = ref [] in
   let push text color =
@@ -440,6 +449,40 @@ let highlight_line ~bash ~lang line =
   in
   let i = ref 0 in
   let command_pos = ref true in
+  let state = ref state in
+  (* resume an unterminated string / block comment from the
+     previous logical line before tokenizing afresh *)
+  (match !state with
+   | Hl_normal -> ()
+   | Hl_string quote ->
+       let start = !i in
+       let closed = ref false in
+       while !i < n && not !closed do
+         if line.[!i] = '\\' && quote <> '\'' then i := min n (!i + 2)
+         else if line.[!i] = quote then begin
+           incr i;
+           closed := true
+         end
+         else incr i
+       done;
+       push (String.sub line start (!i - start)) (Some hl_string);
+       command_pos := false;
+       if !closed then state := Hl_normal
+   | Hl_block_comment close ->
+       let m = String.length close in
+       let start = !i in
+       let closed = ref false in
+       while !i + m <= n && not !closed do
+         if String.sub line !i m = close then begin
+           i := !i + m;
+           closed := true
+         end
+         else incr i
+       done;
+       if not !closed then i := n;
+       push (String.sub line start (!i - start)) (Some "dim");
+       command_pos := false;
+       if !closed then state := Hl_normal);
   let hash_comment =
     bash || List.mem lang [ "py"; "rb"; "sh"; "bash"; "zsh"; "pl"; "r"; "toml"; "yaml"; "yml" ]
   in
@@ -469,7 +512,11 @@ let highlight_line ~bash ~lang line =
       while !i + 1 < n && not (line.[!i] = '*' && line.[!i + 1] = '/') do
         incr i
       done;
-      i := min n (!i + 2);
+      if !i + 1 < n then i := !i + 2
+      else begin
+        i := n;
+        state := Hl_block_comment "*/"
+      end;
       push (String.sub line start (!i - start)) (Some "dim")
     end
     else if (not bash) && c = '(' && !i + 1 < n && line.[!i + 1] = '*' then begin
@@ -478,7 +525,11 @@ let highlight_line ~bash ~lang line =
       while !i + 1 < n && not (line.[!i] = '*' && line.[!i + 1] = ')') do
         incr i
       done;
-      i := min n (!i + 2);
+      if !i + 1 < n then i := !i + 2
+      else begin
+        i := n;
+        state := Hl_block_comment "*)"
+      end;
       push (String.sub line start (!i - start)) (Some "dim")
     end
     else if c = '"' || c = '\'' || (not bash && c = '`') then begin
@@ -489,7 +540,7 @@ let highlight_line ~bash ~lang line =
         if line.[!i] = '\\' && quote <> '\'' then incr i;
         if !i < n then incr i
       done;
-      if !i < n then incr i;
+      if !i < n then incr i else state := Hl_string quote;
       push (String.sub line start (!i - start)) (Some hl_string);
       command_pos := false
     end
@@ -599,7 +650,10 @@ let highlight_line ~bash ~lang line =
       then command_pos := true
     end
   done;
-  List.rev !spans
+  (List.rev !spans, !state)
+
+let highlight_line ~bash ~lang line =
+  fst (highlight_line_state ~bash ~lang Hl_normal line)
 
 let highlight_bash line =
   let too_long =
@@ -608,6 +662,131 @@ let highlight_bash line =
   in
   if too_long then line
   else render_spans (highlight_line ~bash:true ~lang:"bash" line)
+
+(* Whole-script bash spans, one span list per logical line,
+   lexer state threaded across lines (highlight_bash_to_lines).
+   The 256-byte token guardrail scans the whole script's
+   whitespace-split tokens, as upstream does. *)
+let highlight_bash_script command =
+  let logical = String.split_on_char '\n' command in
+  let too_long =
+    String.split_on_char '\n' command
+    |> List.concat_map (String.split_on_char ' ')
+    |> List.concat_map (String.split_on_char '\t')
+    |> List.exists (fun token -> String.length token > 256)
+  in
+  if too_long then List.map (fun line -> [ (line, None) ]) logical
+  else
+    let _, rev =
+      List.fold_left
+        (fun (state, acc) line ->
+          let spans, state =
+            highlight_line_state ~bash:true ~lang:"bash" state line
+          in
+          (state, spans :: acc))
+        (Hl_normal, []) logical
+    in
+    List.rev rev
+
+(* Word-wrap styled spans to [width], preserving each span's
+   style on every wrapped row (a string that wraps mid-token
+   keeps its color on the continuation row). Mirrors fe_wrap:
+   greedy words, the breaking space is dropped, long words
+   hard-split; leading indent of the logical line is kept. *)
+let wrap_spans width spans =
+  if width <= 0 then [ render_spans spans ]
+  else
+    (* flatten to (codepoint text, color) cells *)
+    let cells =
+      List.concat_map
+        (fun (text, color) ->
+          List.map (fun (_, ch) -> (ch, color)) (fe_codepoints text))
+        spans
+    in
+    let cell_width (ch, _) =
+      match fe_codepoints ch with
+      | (cp, _) :: _ -> fe_cp_width cp
+      | [] -> 0
+    in
+    (* split into words and space runs, keeping order *)
+    let tokens =
+      let rec go cells cur cur_space acc =
+        match cells with
+        | [] -> List.rev (if cur = [] then acc else List.rev cur :: acc)
+        | ((ch, _) as cell) :: rest ->
+            let space = ch = " " || ch = "\t" in
+            if cur = [] then go rest [ cell ] space acc
+            else if space = cur_space then go rest (cell :: cur) space acc
+            else go rest [ cell ] space (List.rev cur :: acc)
+      in
+      go cells [] false []
+    in
+    let token_width token =
+      List.fold_left (fun acc cell -> acc + cell_width cell) 0 token
+    in
+    let is_space_token = function
+      | (ch, _) :: _ -> ch = " " || ch = "\t"
+      | [] -> false
+    in
+    let render_cells cells =
+      (* merge adjacent same-color cells back into spans *)
+      let rec merge acc = function
+        | [] -> List.rev acc
+        | (ch, color) :: rest -> (
+            match acc with
+            | (text, c) :: tail when c = color ->
+                merge ((text ^ ch, c) :: tail) rest
+            | _ -> merge ((ch, color) :: acc) rest)
+      in
+      render_spans (merge [] cells)
+    in
+    let rows = ref [] in
+    let cur = ref [] in
+    let cur_w = ref 0 in
+    let push () =
+      rows := render_cells (List.rev !cur) :: !rows;
+      cur := [];
+      cur_w := 0
+    in
+    let add_cells cells =
+      List.iter
+        (fun cell ->
+          cur := cell :: !cur;
+          cur_w := !cur_w + cell_width cell)
+        cells
+    in
+    let add_word token =
+      let w = token_width token in
+      if w > width then begin
+        if !cur <> [] then push ();
+        List.iter
+          (fun cell ->
+            let cw = cell_width cell in
+            if !cur_w + cw > width && !cur <> [] then push ();
+            add_cells [ cell ])
+          token
+      end
+      else if !cur_w + w <= width then add_cells token
+      else begin
+        push ();
+        add_cells token
+      end
+    in
+    List.iter
+      (fun token ->
+        if is_space_token token then begin
+          (* spaces ride along when they fit and the row already
+             has content (or this is the leading indent); a space
+             run at a wrap point is dropped like fe_wrap *)
+          if !cur = [] && !rows = [] then add_cells token
+          else if !cur <> [] && !cur_w + token_width token <= width
+          then add_cells token
+          else if !cur <> [] then push ()
+        end
+        else add_word token)
+      tokens;
+    if !cur <> [] || !rows = [] then push ();
+    List.rev !rows
 
 let lang_of_path path =
   match String.rindex_opt path '.' with
@@ -845,18 +1024,18 @@ let exec_lines ~width ~running name detail output =
   in
   let head_prefix = bullet ^ " " ^ bold title ^ " " in
   let head_width = max 10 (width - fe_width head_prefix) in
-  let logical = String.split_on_char '\n' command in
-  let first_line = match logical with h :: _ -> h | [] -> "" in
-  let rest_lines = match logical with _ :: r -> r | [] -> [] in
-  let wrapped_first = fe_wrap head_width first_line in
+  (* highlight the whole script first, then wrap the styled
+     spans: a multi-line string keeps its style across logical
+     lines and across wrapped continuation rows *)
+  let script_spans = highlight_bash_script command in
+  let first_spans = match script_spans with h :: _ -> h | [] -> [] in
+  let rest_spans = match script_spans with _ :: r -> r | [] -> [] in
+  let wrapped_first = wrap_spans head_width first_spans in
   let head_shown = match wrapped_first with h :: _ -> h | [] -> "" in
-  let overflow =
-    (match wrapped_first with _ :: r -> r | [] -> [])
-    |> List.concat_map (fe_wrap (max 10 (width - 4)))
-  in
+  let overflow = match wrapped_first with _ :: r -> r | [] -> [] in
   let cont_all =
     overflow
-    @ List.concat_map (fe_wrap (max 10 (width - 4))) rest_lines
+    @ List.concat_map (wrap_spans (max 10 (width - 4))) rest_spans
   in
   let cont_shown, cont_hidden =
     if List.length cont_all <= 2 then (cont_all, 0)
@@ -875,10 +1054,8 @@ let exec_lines ~width ~running name detail output =
       ( List.filteri (fun i _ -> i < 3) output_rows,
         List.length output_rows - 3 )
   in
-  [ fe_pad width (head_prefix ^ highlight_bash head_shown) ]
-  @ List.map
-      (fun line -> fe_pad width (dim "  │ " ^ highlight_bash line))
-      cont_shown
+  [ fe_pad width (head_prefix ^ head_shown) ]
+  @ List.map (fun line -> fe_pad width (dim "  │ " ^ line)) cont_shown
   @ (if cont_hidden > 0 then
        [
          fe_pad width
@@ -1348,9 +1525,20 @@ let approval_snippet target =
   in
   fe_truncate 80 first
 
+(* Wording matrix from history_cell/approvals.rs
+   (new_approval_decision_cell + guardian denied/timed-out
+   patch/action cells): actor user|guardian ("You " /
+   "Auto-reviewer "), subject command|network|patch|action,
+   decision once|always|always-prefix|persist-allow|
+   persist-deny|reject|timeout|cancel. The host records user
+   decisions (cancel = interrupt-cancelled waiter); guardian /
+   timeout / persist variants render exactly when a host
+   reports them. *)
 let approval_decision_lines ~width fields =
   let action = detail_string fields "action" in
   let decision = detail_string fields "decision" in
+  let guardian = detail_string fields "actor" = "guardian" in
+  let actor = if guardian then "Auto-reviewer " else "You " in
   let resources =
     match List.assoc_opt "resources" fields with
     | Some (Json.Array items) ->
@@ -1359,27 +1547,140 @@ let approval_decision_lines ~width fields =
           items
     | _ -> []
   in
-  let target =
-    match resources with r :: _ -> approval_snippet r | [] -> action
+  let kind =
+    if action = "shell" || action = "bash" then `Command
+    else if action = "webfetch" || action = "websearch" then `Network
+    else if
+      List.mem action
+        [ "edit"; "write"; "apply_patch"; "patch"; "multiedit" ]
+    then `Patch
+    else `Action
   in
-  let subject =
-    if action = "shell" || action = "bash" then
-      " codex to run " ^ dim target
-    else " codex to " ^ action ^ " " ^ dim target
+  (* network target is the origin (scheme://host[:port]), as in
+     the upstream network approval history cells *)
+  let network_target url =
+    let strip_suffix_from s chars =
+      let cut =
+        List.fold_left
+          (fun acc c ->
+            match String.index_opt s c with
+            | Some at -> min acc at
+            | None -> acc)
+          (String.length s) chars
+      in
+      String.sub s 0 cut
+    in
+    match String.index_opt url ':' with
+    | Some colon
+      when colon + 2 < String.length url
+           && String.sub url (colon + 1) 2 = "//" ->
+        let rest =
+          String.sub url (colon + 3) (String.length url - colon - 3)
+        in
+        String.sub url 0 (colon + 3)
+        ^ strip_suffix_from rest [ '/'; '?'; '#' ]
+    | _ -> approval_snippet url
   in
+  let snippet =
+    match resources with
+    | r :: _ -> (
+        match kind with
+        | `Network -> network_target r
+        | _ -> approval_snippet r)
+    | [] -> ""
+  in
+  let has_target = snippet <> "" in
+  let patch_touching =
+    match resources with
+    | [ file ] -> "a patch touching " ^ dim (approval_snippet file)
+    | [] -> "a patch"
+    | files ->
+        "a patch touching "
+        ^ dim (string_of_int (List.length files))
+        ^ " files"
+  in
+  let verb =
+    match detail_string fields "summary" with
+    | "" ->
+        if has_target then action ^ " " ^ dim snippet else action
+    | summary -> dim (approval_snippet summary)
+  in
+  (* "codex to ..." / "codex could ..." subject phrases *)
+  let to_phrase, could_phrase =
+    match kind with
+    | `Command ->
+        ( "codex to run " ^ dim snippet,
+          "codex could run " ^ dim snippet )
+    | `Network ->
+        ( "codex network access to " ^ dim snippet,
+          "codex could access " ^ dim snippet )
+    | `Patch ->
+        ( "codex to apply " ^ patch_touching,
+          "codex could apply " ^ patch_touching )
+    | `Action -> ("codex to " ^ verb, "codex could " ^ verb)
+  in
+  let check = fg green "✔ " and cross = fg red "✗ " in
   let symbol, summary =
     match decision with
     | "always" ->
-        ( fg green "✔ ",
-          "You " ^ bold "approved" ^ subject ^ " "
-          ^ bold "every time this session" )
-    | "reject" ->
-        ( fg red "✗ ",
-          "You " ^ bold "did not approve" ^ subject )
+        if has_target || kind <> `Command then
+          ( check,
+            actor ^ bold "approved" ^ " " ^ to_phrase ^ " "
+            ^ bold "every time this session" )
+        else
+          ( check,
+            actor ^ bold "approved" ^ " this request "
+            ^ bold "every time this session" )
+    | "always-prefix" | "execpolicy" ->
+        ( check,
+          actor ^ bold "approved"
+          ^ " codex to always run commands that start with "
+          ^ dim snippet )
+    | "persist-allow" ->
+        ( check,
+          actor ^ bold "persisted" ^ " Codex network access to "
+          ^ dim snippet )
+    | "persist-deny" ->
+        ( cross,
+          actor ^ bold "denied" ^ " codex network access to "
+          ^ dim snippet ^ " and saved that rule" )
+    | "reject" | "denied" ->
+        if guardian then
+          if has_target || kind <> `Command then
+            (cross, "Request " ^ bold "denied" ^ " for " ^ to_phrase)
+          else (cross, "Request " ^ bold "denied")
+        else if has_target || kind <> `Command then
+          (cross, actor ^ bold "did not approve" ^ " " ^ to_phrase)
+        else (cross, actor ^ bold "did not approve" ^ " this request")
+    | "timeout" | "timed-out" ->
+        if has_target || kind <> `Command then
+          ( cross,
+            "Review " ^ bold "timed out" ^ " before " ^ could_phrase )
+        else
+          ( cross,
+            "Review " ^ bold "timed out"
+            ^ " before this request could be approved" )
+    | "cancel" | "abort" | "canceled" ->
+        let request =
+          match kind with
+          | `Command ->
+              if has_target then "the request to run " ^ dim snippet
+              else "this request"
+          | `Network ->
+              "the request for codex network access to " ^ dim snippet
+          | `Patch -> "the request to apply " ^ patch_touching
+          | `Action -> "the request to " ^ verb
+        in
+        (cross, actor ^ bold "canceled" ^ " " ^ request)
     | _ ->
-        ( fg green "✔ ",
-          "You " ^ bold "approved" ^ subject ^ " "
-          ^ bold "this time" )
+        if has_target || kind <> `Command then
+          ( check,
+            actor ^ bold "approved" ^ " " ^ to_phrase ^ " "
+            ^ bold "this time" )
+        else
+          ( check,
+            actor ^ bold "approved" ^ " this request "
+            ^ bold "this time" )
   in
   wrap_prefixed ~width ~first:symbol ~cont:"  "
     ~style:(fun l -> l) summary

@@ -53,7 +53,10 @@ type permission_decision = {
   request_id : string;
   action : string;
   resources : string list;
-  decision : string; (* once | always | reject *)
+  (* once | always | reject | cancel (interrupt-cancelled
+     waiter; the reply itself is still Reject) *)
+  decision : string;
+  actor : string; (* user | guardian *)
   message : string option;
 }
 
@@ -627,8 +630,8 @@ let request_permission state request =
     permission = Some (request, Mini_service.permission_create request);
   }
 
-let record_permission_decision state (request : Permission.request)
-    (reply : Permission.reply) message =
+let record_permission_decision ?(actor = "user") ?decision_label state
+    (request : Permission.request) (reply : Permission.reply) message =
   {
     state with
     permission_decisions =
@@ -638,7 +641,10 @@ let record_permission_decision state (request : Permission.request)
             request_id = request.id;
             action = request.action;
             resources = request.resources;
-            decision = Permission.reply_to_string reply;
+            decision =
+              Option.value decision_label
+                ~default:(Permission.reply_to_string reply);
+            actor;
             message;
           };
         ];
@@ -1378,8 +1384,8 @@ let cancel_waiters_locked engine =
         waiter.p_reply :=
           Some (Permission.Reject, Some Permission.permission_rejected_feedback);
         engine.engine_state <-
-          record_permission_decision engine.engine_state
-            waiter.p_request Permission.Reject
+          record_permission_decision ~decision_label:"cancel"
+            engine.engine_state waiter.p_request Permission.Reject
             (Some Permission.permission_rejected_feedback)
       end)
     engine.permission_waiters;

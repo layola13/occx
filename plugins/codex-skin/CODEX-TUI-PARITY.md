@@ -62,8 +62,15 @@ Parity round 4 (par222) closed the pager selection/search items:
 | Mouse-drag selection | drag extends selection (`transcript_view/input.rs` mouse mode) | host decodes SGR mouse (button/x/y/press-release) + shift-arrows, forwards while modal; press anchors char mark, drag extends, release keeps for y/enter |
 | Search unloaded history | incremental literal search, bounded chunk per frame, oldest loaded entry asks history pager for another page, "Searching earlier history…" (`search.rs:1-5`, `search_footer.rs`) | host serves the pre-replay-window prefix in 50-message chunks via generic `load-older-history` action + `olderEntries`/`hasOlderHistory` snapshot fields; typing with no loaded match and ctrl+p past the oldest match scan chunk by chunk automatically; browse/select at the top load older and keep place |
 
+Parity round 5 (par223) closed the approval-wording and
+multi-line-string items:
+
+| Item | Codex (evidence) | Now |
+|---|---|---|
+| Guardian/network approval wording | actor You/Auto-reviewer, subjects command/network/patch/action, decisions once/always/execpolicy-prefix/persist-allow/persist-deny/denied/timed-out/canceled (`history_cell/approvals.rs:40-351`, guardian cells in `chatwidget/tool_requests.rs`) | exact wording matrix in the renderer (network target = origin, patch = file / N files, empty command = this request); host records user decisions incl. interrupt-cancelled waiters as `cancel` and reports `actor` in the snapshot — guardian/timeout/persist render exactly when a host reports them (opencode core has no auto-reviewer source) |
+| Multi-line string highlight | syntect parses the whole script (`highlight_bash_to_lines`, `render/highlight.rs:763-778`), styles survive line breaks and wrapping | lexer state (open quote / block comment) threaded across logical lines; exec head + continuations wrap styled spans, so a string wrapping mid-token keeps its color on continuation rows; 256-byte token guardrail scans the whole script |
+
 Still not claimed: syntect-exact grammar/theme colors (tokenizer
-approximation), table/block/markdown selection scopes, search over
-collapsed tool-output text beyond the rendered lines, guardian/
-network approval wording variants, multi-line string highlight
-state across wrapped exec continuations.
+approximation; heredoc bodies not lexed as strings),
+table/block/markdown selection scopes, search over
+collapsed tool-output text beyond the rendered lines.

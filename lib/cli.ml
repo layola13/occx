@@ -15471,6 +15471,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                                               d.resources) );
                                        ( "decision",
                                          Json.String d.decision );
+                                       ("actor", Json.String d.actor);
                                        ( "message",
                                          Json.String
                                            (Option.value d.message
