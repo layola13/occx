@@ -70,7 +70,53 @@ multi-line-string items:
 | Guardian/network approval wording | actor You/Auto-reviewer, subjects command/network/patch/action, decisions once/always/execpolicy-prefix/persist-allow/persist-deny/denied/timed-out/canceled (`history_cell/approvals.rs:40-351`, guardian cells in `chatwidget/tool_requests.rs`) | exact wording matrix in the renderer (network target = origin, patch = file / N files, empty command = this request); host records user decisions incl. interrupt-cancelled waiters as `cancel` and reports `actor` in the snapshot — guardian/timeout/persist render exactly when a host reports them (opencode core has no auto-reviewer source) |
 | Multi-line string highlight | syntect parses the whole script (`highlight_bash_to_lines`, `render/highlight.rs:763-778`), styles survive line breaks and wrapping | lexer state (open quote / block comment) threaded across logical lines; exec head + continuations wrap styled spans, so a string wrapping mid-token keeps its color on continuation rows; 256-byte token guardrail scans the whole script |
 
+Parity round 6 (codexlayout) closed the heredoc and
+collapsed-output items:
+
+| Item | Codex (evidence) | Now |
+|---|---|---|
+| Heredoc bodies | syntect bash grammar lexes heredoc body as string until delimiter (`render/highlight.rs:763-778`) | `<<[-]['"]DELIM['"]` opener state threaded across lines; body + delimiter rows string-colored, `<<-` strips leading tabs, `<<<` herestring excluded |
+| Transcript full output | ctrl+t transcript shows full exec output/patch (`pager_overlay/transcript.rs`) | pager renders uncapped exec continuations/output, patch bodies and generic tool output; search/selection cover previously collapsed lines (settled preview caps unchanged) |
+
+Parity round 7 (codexlayout deep pass):
+
+| Item | Codex (evidence) | Now |
+|---|---|---|
+| Assistant markdown | `render_markdown_agent_with_list_spacing` (`history_cell/messages.rs:747`) | assistant prose renders markdown: heading levels (h1 accent/h2 bold/h4+ italic, `markdown_render.rs:198-207`), nested lists + checkbox ✔/□, fences wrap+highlight, tables column-aligned, blockquote, inline bold/italic/strike/code/links; user cell markdown only when markup visible |
+| Approval overlay | title by kind, `$ cmd` bash highlight, options, enter/esc footer (`bottom_pane/approval_overlay.rs:284-333,679-704,879-963`) | renderer draws blocker itself (`serve_frontend_blockers`): kind titles, bash-highlighted command, Yes proceed / don't ask again / No tell differently, enter confirm · esc cancel |
+| Question overlay | progress, options, notes, None of the above (`bottom_pane/request_user_input/render.rs:286-376`) | Question n/m progress, selection rows with descriptions, custom row = None of the above, notes composer `Add notes`, review page |
+| Shortcuts overlay | Compose/Session/Transcript groups (`bottom_pane/shortcut_overlay.rs:237-333`) | three groups, ~20 rows, ctrl+p toggle/close (host owns `?` typing) |
+| Pager footer | status + two hint rows always (`pager_overlay/transcript.rs:111-200`), title `/ T R A N S C R I P T` | hints retained when scrolled, title exact |
+| Composer cursor | textarea cursor (`bottom_pane/chat_composer`) | snapshot codepoint cursor mapped through wrap; 6-row window follows cursor row |
+
+Parity round 8 (audit-driven): footer state machine (queue
+only running+draft, shortcuts only empty, ?/esc close),
+context fallback (Xk used / 100%), shell mode no placeholder,
+composer scroll ↑/↓ indicators, working narrow degradation
+(esc to stop / esc: stop), header /status+/review wording
+exact, home-relative boundary, plan single └ + wrapped steps
++ crossed ✔, exploring wrapped targets, diff hard-wrap +
+tab=4 + dim gutter/colored sign + light-theme tint, link
+label (url), snake_case underscore guard, heading # prefix
+kept with level styles, blockquote > green with inline,
+hr ———, reasoning markdown dim+italic, warning ⚠ / info
+notice cells.
+
+Parity round 9 (polish): approval option labels by kind
+(network `Yes, just this once` / `allow this host for this
+conversation` + `Do you want to approve network access to
+"host"?` title, edits `don't ask again for these files`,
+command `don't ask again for this command in this session`,
+`approval_overlay.rs:284-333,879-963,1068-1078`); footer
+statusline truncates directory/model with ellipsis instead
+of overflowing (`footer.rs` truncation); composer
+placeholder/scroll indicators fit the inner width; working
+elapsed clamped at 0.
+
 Still not claimed: syntect-exact grammar/theme colors (tokenizer
-approximation; heredoc bodies not lexed as strings),
-table/block/markdown selection scopes, search over
-collapsed tool-output text beyond the rendered lines.
+approximation), table/block/markdown selection scopes (needs
+markdown structure in the snapshot; pager lines are plain),
+model/slash pickers in codex style (host snapshot has no
+dialog items/selected; host picker shows), approval header
+reason/thread/environment and queue count (snapshot lacks
+fields), elicitation server name / decline-vs-cancel.
