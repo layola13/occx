@@ -2115,10 +2115,15 @@ let start_standalone ?(command = [ "opencode"; "serve" ]) () =
         (* First stdout line is the readiness JSON {"url": ...}. *)
         let buf = Buffer.create 256 in
         let chunk = Bytes.create 1 in
+        Debug_log.logf "standalone spawned pid=%d stdout_kind=%d"
+          pid (Spawn.fd_kind stdout_read);
         let rec read_line () =
           let readable, _, _ = Spawn.select [ stdout_read ] [] [] 30.0 in
+          Debug_log.logf "standalone select readable=%d"
+            (List.length readable);
           if readable = [] then raise Exit;
           let n = Unix.read stdout_read chunk 0 1 in
+          Debug_log.logf "standalone read n=%d" n;
           if n = 0 then raise Exit;
           if Bytes.get chunk 0 = '\n' then Buffer.contents buf
           else begin
@@ -2146,8 +2151,12 @@ let start_standalone ?(command = [ "opencode"; "serve" ]) () =
             signal pid Sys.sigterm;
             Error "Standalone server exited before reporting readiness"
       with
-      | Exit -> Error "Standalone server exited before reporting readiness"
-      | Unix.Unix_error (error, _, _) ->
+      | Exit ->
+          Debug_log.log "standalone readiness EOF/timeout";
+          Error "Standalone server exited before reporting readiness"
+      | Unix.Unix_error (error, fn, _) ->
+          Debug_log.logf "standalone readiness unix_error %s in %s"
+            (Unix.error_message error) fn;
           Error ("Failed to start server: " ^ Unix.error_message error))
 
 let stop_standalone standalone =
