@@ -39,7 +39,7 @@ let lock_for path =
   Mutex.unlock locks_guard;
   lock
 
-let run_capture argv =
+let run_capture_impl argv =
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let err_r, err_w = Unix.pipe ~cloexec:true () in
   let pid =
@@ -72,6 +72,9 @@ let run_capture argv =
     | Unix.WSTOPPED signal -> 128 + signal
   in
   (code, stdout, stderr)
+
+let run_capture argv =
+  try run_capture_impl argv with Unix.Unix_error _ -> (127, "", "")
 
 let git args = run_capture ("git" :: args)
 

@@ -465,7 +465,7 @@ let default_directory ~data_dir ~project_id =
 
 (* ---------- git strategy (worktree/git.ts + git.ts worktree ops) ---------- *)
 
-let run_capture ~cwd argv =
+let run_capture_impl ~cwd argv =
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let err_r, err_w = Unix.pipe ~cloexec:true () in
   let pid =
@@ -509,6 +509,12 @@ let run_capture ~cwd argv =
   in
   ignore cwd;
   (exit_code, stdout, stderr)
+
+(* git is optional: Windows CreateProcess raises ENOENT where
+   POSIX fork+execvp exits 127 in the child. *)
+let run_capture ~cwd argv =
+  try run_capture_impl ~cwd argv
+  with Unix.Unix_error _ -> (127, "", "")
 
 let git_run ~cwd args =
   (* cwd is applied by the caller through [git -C]; argv[0] is git *)
