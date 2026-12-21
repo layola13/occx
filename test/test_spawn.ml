@@ -396,8 +396,15 @@ let main () =
         else false
     | exception Unix.Unix_error _ -> true
   in
-  check "probe dead child raises" (probe_until_dead ());
-  check "kill_tree ends child" (wait_deadline pid <> None);
+  if Spawn.is_windows then begin
+    check "probe dead child raises" (probe_until_dead ());
+    check "kill_tree ends child" (wait_deadline pid <> None)
+  end
+  else begin
+    (* Unix: a zombie still answers kill(pid, 0); reap first. *)
+    check "kill_tree ends child" (wait_deadline pid <> None);
+    check "probe dead child raises" (probe_until_dead ())
+  end;
   let pid = spawn_long () in
   (* Unix: the setsid group exists only once the fork child has
      run setsid, so wait for the group probe before signalling
