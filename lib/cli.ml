@@ -28165,8 +28165,8 @@ let run_capture ?(timeout_s = 300) argv =
         in
         Unix.close out_w;
         Unix.close err_w;
-        Unix.set_nonblock out_r;
-        Unix.set_nonblock err_r;
+        Spawn.set_nonblock out_r;
+        Spawn.set_nonblock err_r;
         let out_buf = Buffer.create 4096 in
         let err_buf = Buffer.create 4096 in
         let chunk = Bytes.create 4096 in

@@ -312,8 +312,8 @@ let run_ffmpeg args input =
         Unix.close devnull;
         (* Feed input and drain output concurrently via select so a
            large image cannot deadlock on pipe buffers. *)
-        Unix.set_nonblock stdin_write;
-        Unix.set_nonblock stdout_read;
+        Spawn.set_nonblock stdin_write;
+        Spawn.set_nonblock stdout_read;
         let out = Buffer.create 65536 in
         let chunk = Bytes.create 65536 in
         let written = ref 0 in

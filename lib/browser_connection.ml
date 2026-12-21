@@ -998,7 +998,7 @@ let request t ~session_id ?connection_id ~action_json ?generation
                 let wake_r, wake_w = Unix.pipe () in
                 Unix.set_close_on_exec wake_r;
                 Unix.set_close_on_exec wake_w;
-                Unix.set_nonblock wake_w;
+                Spawn.set_nonblock wake_w;
                 let pending =
                   {
                     request_id;

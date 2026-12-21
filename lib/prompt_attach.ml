@@ -441,7 +441,7 @@ let run_capture ?(timeout = 2.0) argv =
     in
     Unix.close write_fd;
     Unix.close devnull;
-    Unix.set_nonblock read_fd;
+    Spawn.set_nonblock read_fd;
     let buf = Buffer.create 65536 in
     let chunk = Bytes.create 65536 in
     let deadline = Unix.gettimeofday () +. timeout in

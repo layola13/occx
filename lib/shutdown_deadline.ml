@@ -110,18 +110,25 @@ let install ?deadline_ms ?log_flush_ms ~on_first () =
     | `First -> on_first signum
     | `Second -> ()
   in
-  let old_term = Sys.signal Sys.sigterm (Sys.Signal_handle on_signal) in
-  let old_int = Sys.signal Sys.sigint (Sys.Signal_handle on_signal) in
+  (* Windows has no SIGHUP (and signal support is partial):
+     Sys.signal raises Invalid_argument there. Guard every
+     install/restore; a missing signal just means no deadline
+     handler for it, never a startup crash. *)
+  let set_signal signum handler =
+    try Sys.signal signum handler with Invalid_argument _ -> Sys.Signal_default
+  in
+  let old_term = set_signal Sys.sigterm (Sys.Signal_handle on_signal) in
+  let old_int = set_signal Sys.sigint (Sys.Signal_handle on_signal) in
   let hangup = Unix.isatty Unix.stdin || Unix.isatty Unix.stdout in
   let old_hup =
     if hangup then
-      Sys.signal Sys.sighup
+      set_signal Sys.sighup
         (Sys.Signal_handle (fun _ -> on_signal Sys.sigterm))
     else Sys.Signal_default
   in
   fun () ->
     if not t.started then begin
-      ignore (Sys.signal Sys.sigterm old_term);
-      ignore (Sys.signal Sys.sigint old_int);
-      if hangup then ignore (Sys.signal Sys.sighup old_hup)
+      ignore (set_signal Sys.sigterm old_term);
+      ignore (set_signal Sys.sigint old_int);
+      if hangup then ignore (set_signal Sys.sighup old_hup)
     end
