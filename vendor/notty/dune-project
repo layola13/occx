@@ -1,0 +1,10 @@
+(lang dune 3.0)
+(name notty)
+
+; Vendored notty is its own dune project scope so its libraries keep
+; the upstream public names (notty / notty.unix) without turning the
+; whole ococ tree multi-package.  See VENDOR.md.
+(package
+ (name notty)
+ (synopsis "Declaring terminals (vendored 0.2.3, Win32 console support)")
+ (depends uutf))

@@ -6,7 +6,7 @@ license: "MIT"
 depends: [
   "ocaml" {>= "4.14" & < "5.4"}
   "dune" {build & >= "3.0"}
-  "notty" {>= "0.2.3"}
+  "uutf" {>= "1.0.0"}
 ]
 build: [
   ["dune" "build" "-p" name "-j" jobs]

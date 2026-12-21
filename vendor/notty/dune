@@ -1,0 +1,26 @@
+; Vendored notty 0.2.3 (see VENDOR.md).  Upstream does not build on
+; Windows/mingw (native/winsize.c includes <sys/ioctl.h>), and the
+; notty-community fork cannot be opam-pinned under the name "notty"
+; (its package name differs), so the sources live in-tree and resolve
+; through the dune workspace: lib/dune keeps (libraries notty
+; notty.unix) unchanged on every platform.
+(include_subdirs unqualified)
+
+(library
+ (name notty)
+ (public_name notty)
+ (wrapped false)
+ (modules notty notty_uucp notty_uucp_data notty_grapheme_cluster)
+ (private_modules notty_uucp notty_uucp_data notty_grapheme_cluster)
+ (libraries uutf))
+
+(library
+ (name notty_unix)
+ (public_name notty.unix)
+ (wrapped false)
+ (modules notty_unix)
+ (libraries notty unix threads)
+ (foreign_stubs
+  (language c)
+  (names winsize)))
+

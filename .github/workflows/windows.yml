@@ -13,11 +13,9 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: 4.14.1
-      # Upstream notty 0.2.3 does not build on Windows
-      # (native/winsize.c includes sys/ioctl.h). Pin the
-      # notty-community fork, which carries Windows console
-      # support, under the same package name.
-      - run: opam pin add notty https://github.com/ocaml-community/notty-community.git -y
+      # notty is vendored in vendor/notty (upstream 0.2.3 does not
+      # build on Windows/mingw); only its pure-OCaml uutf dependency
+      # comes from opam.
       - run: opam install . --deps-only -y
       - run: opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
       - run: ./_build/default/bin/main.exe --version
