@@ -1,0 +1,959 @@
+(* cxu-theme plugin core: the cxu (codex-react-ui, freehand
+   branch) theme pack as a standalone opencode plugin.
+
+   Semantics copied from cxu source:
+   - apps/web/src/theme/theme-config.ts: the themePlugins
+     catalogue (id, name, description, source,
+     installedByDefault, preview primary/secondary/background,
+     dark flag) -- all 19 themes, in catalogue order;
+   - apps/web/src/theme/core/palette.ts: themePalette, the
+     exact per-theme palette (primary/secondary + light/dark
+     variants, defaultBg, paper, panel, textPrimary,
+     textSecondary, dividerBase, contrastText) and the mix()
+     colour blender;
+   - apps/web/src/theme/create-theme.ts: semantic colours
+     info/success/warning/error, with the cursor-minimal
+     overrides;
+   - apps/web/src/components/ThemeQuickSwitcher.tsx: the
+     quick switcher list (check mark + "Current" on the
+     active theme, preview dots primary/secondary/background
+     otherwise, name + description), and the terminal toggle
+     "CLI default" / "Follow WEB";
+   - apps/web/src/app/terminal/terminalTheme.tsx: terminal
+     mode cli|web persisted, cli = the CLI's own default
+     colours, web = follow the cxu theme palette;
+   - apps/web/src/theme/theme-provider.tsx: system mode
+     resolves to official-black when dark is preferred,
+     official-light otherwise.
+
+   Each cxu palette is mapped onto an opencode v1 theme
+   document (the shape the host registers/applies for plugin
+   theme requests and discovers under themes/*.json):
+   primary/secondary/accent, text/textMuted,
+   background/backgroundPanel/backgroundElement, borders,
+   diff, markdown and syntax tokens all derive from the
+   palette fields above; diff backgrounds are mix() blends
+   toward defaultBg, as cxu blends its surfaces.
+
+   Applying a theme (/cxu-theme <id>) does three things:
+   1. returns the host theme request {name, document} so the
+      running TUI repaints immediately (run_theme);
+   2. installs themes/cxu-<id>.json under the config dir so
+      the native /themes dialog lists it and later sessions
+      discover it;
+   3. persists theme.name/theme.mode in cli.json (the host
+      settings store) plus this plugin's own store
+      (current theme, terminal mode, previous theme for
+      restore). Only the theme entry of cli.json is touched;
+      the rest of the file is preserved.
+
+   No hooks: the system prompt and tool surface are never
+   touched. *)
+
+type palette = {
+  dark : bool;
+  primary : string;
+  primary_light : string;
+  primary_dark : string;
+  secondary : string;
+  secondary_light : string;
+  secondary_dark : string;
+  default_bg : string;
+  paper : string;
+  panel : string;
+  text_primary : string;
+  text_secondary : string;
+  divider_base : string;
+  contrast_text : string;
+}
+
+type theme = {
+  id : string;
+  name : string;
+  description : string;
+  source : string; (* official | local-plugin | customer-slot *)
+  installed_by_default : bool;
+  preview_primary : string;
+  preview_secondary : string;
+  preview_background : string;
+  palette : palette;
+}
+
+let pal dark primary primary_light primary_dark secondary
+    secondary_light secondary_dark default_bg paper panel
+    text_primary text_secondary divider_base contrast_text =
+  {
+    dark;
+    primary;
+    primary_light;
+    primary_dark;
+    secondary;
+    secondary_light;
+    secondary_dark;
+    default_bg;
+    paper;
+    panel;
+    text_primary;
+    text_secondary;
+    divider_base;
+    contrast_text;
+  }
+
+(* theme-config.ts catalogue order; palettes from
+   core/palette.ts themePalette verbatim. *)
+let themes =
+  [
+    {
+      id = "official-light";
+      name = "Official Light";
+      description =
+        "Clean Minimal/MUI-inspired default for daily work.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#1877F2";
+      preview_secondary = "#8E33FF";
+      preview_background = "#F4F6F8";
+      palette =
+        pal false "#1877F2" "#73BAFB" "#0C44AE" "#8E33FF"
+          "#C684FF" "#5119B7" "#F4F6F8" "#FFFFFF" "#FFFFFF"
+          "#1C252E" "#637381" "#919EAB" "#FFFFFF";
+    };
+    {
+      id = "codex";
+      name = "Codex";
+      description =
+        "Crisp black-and-white workspace with cool gray \
+         navigation and restrained Codex blue accents.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#339CFF";
+      preview_secondary = "#5F6368";
+      preview_background = "#FFFFFF";
+      palette =
+        pal false "#339CFF" "#8CC8FF" "#1677D2" "#5F6368"
+          "#A9ADB2" "#35383C" "#FFFFFF" "#FFFFFF" "#F1F5F9"
+          "#1A1C1F" "#62676D" "#B8BEC5" "#FFFFFF";
+    };
+    {
+      id = "codex-light";
+      name = "Codex Light";
+      description =
+        "Codex light theme with a white canvas, blue \
+         controls, and compact neutral surfaces.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#339CFF";
+      preview_secondary = "#5F6368";
+      preview_background = "#FFFFFF";
+      palette =
+        pal false "#339CFF" "#8CC8FF" "#1677D2" "#5F6368"
+          "#A9ADB2" "#35383C" "#FFFFFF" "#FFFFFF" "#F5F5F5"
+          "#1A1C1F" "#62676D" "#D8D8D8" "#FFFFFF";
+    };
+    {
+      id = "codex-dark";
+      name = "Codex Dark";
+      description =
+        "Codex dark theme with graphite surfaces, white \
+         text, and the same focused blue accent.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#339CFF";
+      preview_secondary = "#A6ADB5";
+      preview_background = "#181818";
+      palette =
+        pal true "#339CFF" "#80BFFF" "#1677D2" "#A6ADB5"
+          "#D6D9DE" "#717982" "#181818" "#202020" "#242424"
+          "#FFFFFF" "#A6A6A6" "#3A3A3A" "#FFFFFF";
+    };
+    {
+      id = "official-black";
+      name = "Official Black";
+      description =
+        "Dark workbench with cyan accents and high contrast \
+         code surfaces.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#61F3F3";
+      preview_secondary = "#FFAB00";
+      preview_background = "#070A0E";
+      palette =
+        pal true "#61F3F3" "#CAFDF5" "#00B8D9" "#FFAB00"
+          "#FFD666" "#B76E00" "#070A0E" "#10161D" "#0D1218"
+          "#F9FAFB" "#A8B3BF" "#FFFFFF" "#06202A";
+    };
+    {
+      id = "claude-warm";
+      name = "Claude Warm";
+      description =
+        "Warm ivory surfaces, earthen orange accents, and \
+         restrained contrast inspired by Claude.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#C15F3C";
+      preview_secondary = "#75675E";
+      preview_background = "#F7F6F2";
+      palette =
+        pal false "#C15F3C" "#D99076" "#914329" "#75675E"
+          "#B7AAA0" "#4E433C" "#F7F6F2" "#FEFDFB" "#F0EEE9"
+          "#2F2925" "#756B63" "#9A8E84" "#FFFFFF";
+    };
+    {
+      id = "cursor-minimal";
+      name = "Cursor Minimal";
+      description =
+        "Warm paper surfaces, hairline borders, compact \
+         contrast, and restrained amber and green accents \
+         inspired by Cursor.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#C58A2A";
+      preview_secondary = "#6F6A63";
+      preview_background = "#F3F2EE";
+      palette =
+        pal false "#C58A2A" "#E8C98E" "#8D5D16" "#6F6A63"
+          "#B9B5AE" "#44413D" "#F3F2EE" "#FAFAF8" "#F7F6F2"
+          "#1E1D1A" "#817B73" "#B8B3AB" "#FFFFFF";
+    };
+    {
+      id = "atmospheric-codex";
+      name = "Atmospheric Codex";
+      description =
+        "Mint green Soccer Stadium brand direction with \
+         glassmorphic layers.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#00361a";
+      preview_secondary = "#5a605d";
+      preview_background = "#f8faf5";
+      palette =
+        pal false "#00361a" "#9dd3aa" "#00210e" "#5a605d"
+          "#dfe4e1" "#171d1b" "#f8faf5" "#ffffff" "#f3f4ef"
+          "#191c19" "#414942" "#c1c9bf" "#ffffff";
+    };
+    {
+      id = "dollar-green";
+      name = "Dollar Green";
+      description =
+        "Soft sage-green canvas with deep dollar-green \
+         controls, inspired by the Junction Lab \
+         traffic-console palette.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#35704A";
+      preview_secondary = "#6E8461";
+      preview_background = "#E9EEE5";
+      palette =
+        pal false "#35704A" "#8CC39C" "#24573A" "#6E8461"
+          "#BCCAB2" "#47573F" "#E9EEE5" "#FAFBF6" "#F2F4EC"
+          "#22301F" "#5F6F60" "#BCC8B4" "#FFFFFF";
+    };
+    {
+      id = "sakura-pink";
+      name = "Sakura Pink";
+      description =
+        "Serene cherry blossom theme featuring soft rose \
+         surfaces and shadows.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#d46b7a";
+      preview_secondary = "#8e5e6e";
+      preview_background = "#fbf2f4";
+      palette =
+        pal false "#d46b7a" "#ffb2bb" "#380b15" "#8e5e6e"
+          "#fcecee" "#6d3748" "#fbf2f4" "#ffffff" "#faf0f2"
+          "#3d2b2d" "#414942" "#c1c9bf" "#ffffff";
+    };
+    {
+      id = "developer-leaf";
+      name = "Developer (Hidden Leaf)";
+      description =
+        "Charcoal workspace with vibrant Fox Spirit orange \
+         accents.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#d97736";
+      preview_secondary = "#5a605d";
+      preview_background = "#12100e";
+      palette =
+        pal true "#d97736" "#f09e6c" "#ab5118" "#5a605d"
+          "#dfe4e1" "#171d1b" "#12100e" "#1a1715" "#24201c"
+          "#e4e4e4" "#9ca3af" "#4b5563" "#ffffff";
+    };
+    {
+      id = "violet-night";
+      name = "Violet Night";
+      description =
+        "Low-light workspace with violet controls and calm \
+         neutral surfaces.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#8B5CF6";
+      preview_secondary = "#C4B5FD";
+      preview_background = "#121215";
+      palette =
+        pal true "#8B5CF6" "#C4B5FD" "#6D28D9" "#C4B5FD"
+          "#DDD6FE" "#8B5CF6" "#121215" "#1A1A20" "#22222A"
+          "#F2F2F7" "#B9B9CD" "#4A4A58" "#FFFFFF";
+    };
+    {
+      id = "midnight-cyan";
+      name = "Midnight Cyan";
+      description =
+        "Deep blue-gray workbench with a clean cyan emphasis.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#38BDF8";
+      preview_secondary = "#A5F3FC";
+      preview_background = "#161B22";
+      palette =
+        pal true "#38BDF8" "#A5F3FC" "#0284C7" "#A5F3FC"
+          "#CFFAFE" "#0891B2" "#161B22" "#1C212A" "#252B36"
+          "#DCE5F1" "#A8B2C2" "#3D4654" "#082F49";
+    };
+    {
+      id = "neon-terminal";
+      name = "Neon Terminal";
+      description =
+        "High-contrast dark terminal palette with magenta \
+         and cyan accents.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#FF0080";
+      preview_secondary = "#22D3EE";
+      preview_background = "#030305";
+      palette =
+        pal true "#FF0080" "#FF66B3" "#BE185D" "#22D3EE"
+          "#A5F3FC" "#0891B2" "#030305" "#0A0A10" "#141420"
+          "#FFFFFF" "#B8B8CE" "#3C1A4D" "#FFFFFF";
+    };
+    {
+      id = "clean-dawn";
+      name = "Clean Dawn";
+      description =
+        "Bright neutral workspace with focused blue \
+         controls for daily work.";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#2563EB";
+      preview_secondary = "#64748B";
+      preview_background = "#FFFFFF";
+      palette =
+        pal false "#2563EB" "#93C5FD" "#1D4ED8" "#64748B"
+          "#CBD5E1" "#475569" "#FFFFFF" "#FFFFFF" "#F8FAFC"
+          "#212529" "#495057" "#DEE2E6" "#FFFFFF";
+    };
+    {
+      id = "dream-rose";
+      name = "Dream Rose";
+      description =
+        "Soft rose skin plugin inspired by local Dream Skin \
+         concepts.";
+      source = "local-plugin";
+      installed_by_default = false;
+      preview_primary = "#D84F7A";
+      preview_secondary = "#B76E79";
+      preview_background = "#FFF7F8";
+      palette =
+        pal false "#D84F7A" "#F7B9C8" "#9E2F55" "#8E5E6E"
+          "#D9A4B4" "#6D3748" "#FFF7F8" "#FFFFFF" "#FFFDFD"
+          "#2F2028" "#7B5F68" "#D9A4B4" "#FFFFFF";
+    };
+    {
+      id = "studio-black-gold";
+      name = "Studio Black Gold";
+      description =
+        "Warm studio skin for low-light work with gold \
+         controls.";
+      source = "local-plugin";
+      installed_by_default = false;
+      preview_primary = "#D6A85D";
+      preview_secondary = "#8D6A3F";
+      preview_background = "#080706";
+      palette =
+        pal true "#D6A85D" "#F1D29A" "#8D6A3F" "#8B5E34"
+          "#C99A64" "#5C391D" "#080706" "#15110D" "#1B1510"
+          "#FFF7E8" "#C8B89C" "#F1D29A" "#15110D";
+    };
+    {
+      id = "glass-blue";
+      name = "Glass Blue";
+      description =
+        "Cool translucent blue direction reserved for \
+         customer themes.";
+      source = "customer-slot";
+      installed_by_default = false;
+      preview_primary = "#38BDF8";
+      preview_secondary = "#7DD3FC";
+      preview_background = "#EEF8FF";
+      palette =
+        pal false "#0284C7" "#7DD3FC" "#075985" "#2563EB"
+          "#93C5FD" "#1D4ED8" "#EEF8FF" "#FFFFFF" "#F8FCFF"
+          "#102033" "#52677D" "#93C5FD" "#FFFFFF";
+    };
+    {
+      id = "chatgpt";
+      name = "ChatGPT";
+      description =
+        "Official ChatGPT-style centered chat with streaming \
+         assistant prose + reasoning + tool runs \
+         (reverse-engineered from the Codex desktop app).";
+      source = "official";
+      installed_by_default = true;
+      preview_primary = "#10a37f";
+      preview_secondary = "#6e6f80";
+      preview_background = "#ffffff";
+      palette =
+        pal false "#10a37f" "#3ecdb0" "#0b7c5f" "#6e6f80"
+          "#9d9eac" "#4f505e" "#ffffff" "#ffffff" "#f7f7f8"
+          "#0d0d0d" "#6e6f80" "#e3e3e3" "#ffffff";
+    };
+  ]
+
+let host_name theme = "cxu-" ^ theme.id
+
+(* create-theme.ts semantic colours; cursor-minimal has its
+   own info/success/warning/error. *)
+let semantic theme =
+  if theme.id = "cursor-minimal" then
+    ("#4389C7", "#16956B", "#C58A2A", "#C6534C")
+  else ("#00B8D9", "#22C55E", "#FFAB00", "#FF5630")
+
+(* core/palette.ts mix(): blend [color] toward [target]. *)
+let parse_hex value =
+  let raw =
+    let text = String.trim value in
+    if String.length text > 0 && text.[0] = '#' then
+      String.sub text 1 (String.length text - 1)
+    else text
+  in
+  let hex text =
+    try Some (int_of_string ("0x" ^ text)) with _ -> None
+  in
+  if String.length raw = 3 then
+    match
+      ( hex (String.make 2 raw.[0]),
+        hex (String.make 2 raw.[1]),
+        hex (String.make 2 raw.[2]) )
+    with
+    | Some r, Some g, Some b -> Some (r, g, b)
+    | _ -> None
+  else if String.length raw = 6 then
+    match
+      ( hex (String.sub raw 0 2),
+        hex (String.sub raw 2 2),
+        hex (String.sub raw 4 2) )
+    with
+    | Some r, Some g, Some b -> Some (r, g, b)
+    | _ -> None
+  else None
+
+let mix color target amount =
+  match (parse_hex color, parse_hex target) with
+  | Some (r1, g1, b1), Some (r2, g2, b2) ->
+      let channel a b =
+        int_of_float
+          (Float.round
+             (float_of_int a
+             +. ((float_of_int b -. float_of_int a) *. amount)))
+      in
+      Printf.sprintf "#%02x%02x%02x" (channel r1 r2)
+        (channel g1 g2) (channel b1 b2)
+  | _ -> color
+
+(* cxu palette -> opencode v1 theme document. *)
+let document theme =
+  let p = theme.palette in
+  let info, success, warning, error = semantic theme in
+  let str value = Json.String value in
+  let border =
+    (* dividerBase is drawn at alpha 0.14 dark / 0.24 light
+       in cxu; pre-blend it over the background. *)
+    mix p.default_bg p.divider_base (if p.dark then 0.35 else 0.55)
+  in
+  Json.Object
+    [
+      ("$schema", str "https://opencode.ai/theme.json");
+      ( "theme",
+        Json.Object
+          [
+            ("primary", str p.primary);
+            ("secondary", str p.secondary);
+            ("accent", str p.primary);
+            ("error", str error);
+            ("warning", str warning);
+            ("success", str success);
+            ("info", str info);
+            ("text", str p.text_primary);
+            ("textMuted", str p.text_secondary);
+            ("background", str p.default_bg);
+            ("backgroundPanel", str p.panel);
+            ("backgroundElement", str p.paper);
+            ("backgroundMenu", str p.paper);
+            ("border", str border);
+            ("borderActive", str p.primary);
+            ("borderSubtle", str p.panel);
+            ("diffAdded", str success);
+            ("diffRemoved", str error);
+            ("diffContext", str p.text_secondary);
+            ("diffHunkHeader", str info);
+            ("diffHighlightAdded", str success);
+            ("diffHighlightRemoved", str error);
+            ("diffAddedBg", str (mix p.default_bg success 0.18));
+            ("diffRemovedBg", str (mix p.default_bg error 0.18));
+            ("diffContextBg", str p.panel);
+            ("diffLineNumber", str p.text_secondary);
+            ( "diffAddedLineNumberBg",
+              str (mix p.default_bg success 0.28) );
+            ( "diffRemovedLineNumberBg",
+              str (mix p.default_bg error 0.28) );
+            ("markdownText", str p.text_primary);
+            ("markdownHeading", str p.primary);
+            ("markdownLink", str p.primary);
+            ("markdownLinkText", str info);
+            ("markdownCode", str success);
+            ("markdownBlockQuote", str p.text_secondary);
+            ("markdownEmph", str warning);
+            ("markdownStrong", str p.primary_dark);
+            ("markdownHorizontalRule", str border);
+            ("markdownListItem", str p.primary);
+            ("markdownListEnumeration", str info);
+            ("markdownImage", str p.primary);
+            ("markdownImageText", str info);
+            ("markdownCodeBlock", str p.text_primary);
+            ("syntaxComment", str p.text_secondary);
+            ("syntaxKeyword", str p.secondary);
+            ("syntaxFunction", str p.primary);
+            ("syntaxVariable", str p.text_primary);
+            ("syntaxString", str success);
+            ("syntaxNumber", str warning);
+            ("syntaxType", str info);
+            ("syntaxOperator", str p.secondary_light);
+            ("syntaxPunctuation", str p.text_secondary);
+            ("selectedListItemText", str p.contrast_text);
+          ] );
+    ]
+
+(* ---- paths / store ---- *)
+
+let config_dir () =
+  match Sys.getenv_opt "XDG_CONFIG_HOME" with
+  | Some dir when dir <> "" -> Filename.concat dir "opencode"
+  | _ ->
+      Filename.concat
+        (Filename.concat (Sys.getenv "HOME") ".config")
+        "opencode"
+
+let store_path () =
+  match Sys.getenv_opt "CXU_THEME_STORE" with
+  | Some path when path <> "" -> path
+  | _ -> Filename.concat (config_dir ()) "cxu-theme.json"
+
+let cli_config_path () =
+  Filename.concat (config_dir ()) "cli.json"
+
+let themes_dir () = Filename.concat (config_dir ()) "themes"
+
+let theme_file theme =
+  Filename.concat (themes_dir ()) (host_name theme ^ ".json")
+
+let mkdir_p dir =
+  let rec go path =
+    if path <> "" && path <> "/" && not (Sys.file_exists path)
+    then begin
+      go (Filename.dirname path);
+      try Unix.mkdir path 0o755 with Unix.Unix_error _ -> ()
+    end
+  in
+  go dir
+
+let read_file_opt path =
+  try
+    let ic = open_in_bin path in
+    let buf = Buffer.create 4096 in
+    (try
+       while true do
+         Buffer.add_channel buf ic 4096
+       done
+     with End_of_file -> ());
+    close_in ic;
+    Some (Buffer.contents buf)
+  with Sys_error _ -> None
+
+let write_file path text =
+  mkdir_p (Filename.dirname path);
+  let tmp = path ^ ".tmp" in
+  let oc = open_out_bin tmp in
+  output_string oc text;
+  close_out oc;
+  Unix.rename tmp path
+
+let fields_of = function Json.Object fields -> fields | _ -> []
+
+let get_string name json =
+  match List.assoc_opt name (fields_of json) with
+  | Some (Json.String text) -> Some text
+  | _ -> None
+
+type store = {
+  current : string option;
+  terminal_mode : string; (* cli | web *)
+  previous : string option;
+}
+
+let load_store () =
+  let json =
+    match read_file_opt (store_path ()) with
+    | Some text -> (
+        match Json.parse text with
+        | Ok json -> json
+        | Error _ -> Json.Object [])
+    | None -> Json.Object []
+  in
+  {
+    current = get_string "current" json;
+    terminal_mode =
+      (match get_string "terminalMode" json with
+       | Some "web" -> "web"
+       | _ -> "cli");
+    previous = get_string "previous" json;
+  }
+
+let save_store store =
+  let opt = function
+    | Some text -> Json.String text
+    | None -> Json.Null
+  in
+  write_file (store_path ())
+    (Json.to_string_pretty
+       (Json.Object
+          [
+            ("current", opt store.current);
+            ("terminalMode", Json.String store.terminal_mode);
+            ("previous", opt store.previous);
+          ])
+    ^ "\n")
+
+(* cli.json theme entry: only theme.name/theme.mode are
+   touched, everything else preserved. *)
+let load_cli_config () =
+  match read_file_opt (cli_config_path ()) with
+  | Some text -> (
+      match Json.parse text with
+      | Ok (Json.Object _ as json) -> json
+      | _ -> Json.Object [])
+  | None -> Json.Object []
+
+let cli_theme_name () =
+  match List.assoc_opt "theme" (fields_of (load_cli_config ())) with
+  | Some theme -> get_string "name" theme
+  | None -> None
+
+let set_cli_theme name mode =
+  let fields = fields_of (load_cli_config ()) in
+  let theme_fields =
+    match List.assoc_opt "theme" fields with
+    | Some theme -> fields_of theme
+    | None -> []
+  in
+  let theme_fields =
+    ("name", Json.String name)
+    :: ("mode", Json.String mode)
+    :: List.filter
+         (fun (key, _) -> key <> "name" && key <> "mode")
+         theme_fields
+  in
+  let fields =
+    ("theme", Json.Object theme_fields)
+    :: List.remove_assoc "theme" fields
+  in
+  write_file (cli_config_path ())
+    (Json.to_string_pretty (Json.Object fields) ^ "\n")
+
+(* ---- lookup ---- *)
+
+let normalize text =
+  let buf = Buffer.create (String.length text) in
+  String.iter
+    (fun c ->
+      let c = Char.lowercase_ascii c in
+      if c = ' ' || c = '_' || c = '(' || c = ')' then
+        Buffer.add_char buf '-'
+      else Buffer.add_char buf c)
+    (String.trim text);
+  let text = Buffer.contents buf in
+  (* collapse repeated '-' *)
+  let buf = Buffer.create (String.length text) in
+  let last_dash = ref true in
+  String.iter
+    (fun c ->
+      if c = '-' then begin
+        if not !last_dash then Buffer.add_char buf c;
+        last_dash := true
+      end
+      else begin
+        Buffer.add_char buf c;
+        last_dash := false
+      end)
+    text;
+  let text = Buffer.contents buf in
+  let len = String.length text in
+  if len > 0 && text.[len - 1] = '-' then String.sub text 0 (len - 1)
+  else text
+
+let find_theme query =
+  let query = normalize query in
+  let query =
+    if
+      String.length query > 4
+      && String.sub query 0 4 = "cxu-"
+    then String.sub query 4 (String.length query - 4)
+    else query
+  in
+  match
+    List.find_opt
+      (fun theme ->
+        theme.id = query || normalize theme.name = query)
+      themes
+  with
+  | Some _ as found -> found
+  | None ->
+      (* unique prefix, e.g. "sakura", "developer" *)
+      let matches =
+        List.filter
+          (fun theme ->
+            String.length theme.id >= String.length query
+            && String.sub theme.id 0 (String.length query) = query)
+          themes
+      in
+      (match matches with [ theme ] -> Some theme | _ -> None)
+
+(* theme-provider.tsx: system -> official-black (dark
+   preferred) / official-light. *)
+let system_theme dark_preferred =
+  find_theme (if dark_preferred then "official-black" else "official-light")
+
+(* ---- actions ---- *)
+
+let install_theme theme =
+  write_file (theme_file theme)
+    (Json.to_string_pretty (document theme) ^ "\n")
+
+let apply_theme theme =
+  install_theme theme;
+  let store = load_store () in
+  let previous =
+    match cli_theme_name () with
+    | Some name when name <> host_name theme -> Some name
+    | _ -> store.previous
+  in
+  set_cli_theme (host_name theme)
+    (if theme.palette.dark then "dark" else "light");
+  save_store
+    {
+      current = Some theme.id;
+      terminal_mode = "web";
+      previous;
+    };
+  [
+    Printf.sprintf "cxu theme: %s (%s) applied"
+      theme.name (host_name theme);
+    Printf.sprintf "installed %s" (theme_file theme);
+  ]
+
+let restore () =
+  let store = load_store () in
+  let previous = Option.value store.previous ~default:"opencode" in
+  set_cli_theme previous "dark";
+  save_store { store with terminal_mode = "cli" };
+  [ Printf.sprintf "cxu theme: restored %s (CLI default)" previous ]
+
+let list_lines () =
+  let store = load_store () in
+  let current = store.current in
+  ("Quick theme switcher"
+   :: Printf.sprintf "Terminal: %s"
+        (if store.terminal_mode = "web" then "Follow WEB"
+         else "CLI default")
+   :: List.map
+        (fun theme ->
+          let active =
+            store.terminal_mode = "web" && current = Some theme.id
+          in
+          let marker =
+            if active then "✓"
+            else
+              Printf.sprintf "●%s ●%s ●%s"
+                theme.preview_primary theme.preview_secondary
+                theme.preview_background
+          in
+          Printf.sprintf "%s %s%s — %s" marker theme.name
+            (if active then " (Current)"
+             else if not theme.installed_by_default then
+               " [not installed by default]"
+             else "")
+            theme.description)
+        themes)
+  @ [ "use: /cxu-theme <id>   e.g. /cxu-theme sakura-pink" ]
+
+let show_lines theme =
+  let p = theme.palette in
+  [
+    Printf.sprintf "%s (%s) — %s" theme.name theme.id
+      theme.description;
+    Printf.sprintf "source %s, installedByDefault %b, %s"
+      theme.source theme.installed_by_default
+      (if p.dark then "dark" else "light");
+    Printf.sprintf "preview primary %s secondary %s background %s"
+      theme.preview_primary theme.preview_secondary
+      theme.preview_background;
+    Printf.sprintf
+      "palette primary %s/%s/%s secondary %s/%s/%s bg %s paper %s panel %s"
+      p.primary p.primary_light p.primary_dark p.secondary
+      p.secondary_light p.secondary_dark p.default_bg p.paper
+      p.panel;
+    Printf.sprintf "text %s / %s, divider %s, contrast %s"
+      p.text_primary p.text_secondary p.divider_base
+      p.contrast_text;
+    Printf.sprintf "host theme %s, file %s" (host_name theme)
+      (theme_file theme);
+  ]
+
+let status_lines () =
+  let store = load_store () in
+  [
+    Printf.sprintf "cxu theme current: %s"
+      (Option.value store.current ~default:"(none)");
+    Printf.sprintf "terminal mode: %s (%s)" store.terminal_mode
+      (if store.terminal_mode = "web" then "Follow WEB"
+       else "CLI default");
+    Printf.sprintf "cli.json theme: %s"
+      (Option.value (cli_theme_name ()) ~default:"(unset)");
+    Printf.sprintf "themes in pack: %d" (List.length themes);
+  ]
+
+let help_lines =
+  [
+    "/cxu-theme [id]        list themes, or apply one";
+    "/cxu-theme-list        quick theme switcher list";
+    "/cxu-theme-show <id>   palette details";
+    "/cxu-theme-use <id>    apply (same as /cxu-theme <id>)";
+    "/cxu-theme-install [id|all]  write themes/cxu-*.json";
+    "/cxu-theme-remove [id|all]   delete installed theme files";
+    "/cxu-theme-restore     back to previous / CLI default";
+    "/cxu-theme-mode cli|web  terminal: CLI default / Follow WEB";
+    "/cxu-theme-status      current theme + terminal mode";
+    "ids: "
+    ^ String.concat ", " (List.map (fun t -> t.id) themes);
+  ]
+
+let command_names =
+  [
+    ("cxu-theme", "cxu theme pack: list or apply a theme");
+    ("cxu-theme-list", "List cxu themes (quick switcher)");
+    ("cxu-theme-show", "Show a cxu theme palette");
+    ("cxu-theme-use", "Apply a cxu theme");
+    ("cxu-theme-install", "Install cxu theme files");
+    ("cxu-theme-remove", "Remove installed cxu theme files");
+    ("cxu-theme-restore", "Restore previous theme");
+    ("cxu-theme-mode", "Terminal theme mode cli|web");
+    ("cxu-theme-status", "cxu theme status");
+    ("cxu-theme-help", "cxu theme help");
+  ]
+
+let with_theme input f =
+  let input = String.trim input in
+  if input = "" then Error "usage: /cxu-theme <id> (see /cxu-theme-list)"
+  else
+    match find_theme input with
+    | Some theme -> Ok (f theme)
+    | None ->
+        Error
+          (Printf.sprintf
+             "unknown cxu theme %S (see /cxu-theme-list)" input)
+
+let exec name input =
+  let input = String.trim input in
+  match name with
+  | "cxu-theme" ->
+      if input = "" then Ok (list_lines ())
+      else with_theme input apply_theme
+  | "cxu-theme-list" -> Ok (list_lines ())
+  | "cxu-theme-show" -> with_theme input show_lines
+  | "cxu-theme-use" -> with_theme input apply_theme
+  | "cxu-theme-install" ->
+      if input = "" || normalize input = "all" then begin
+        List.iter install_theme themes;
+        Ok
+          [
+            Printf.sprintf "installed %d cxu themes into %s"
+              (List.length themes) (themes_dir ());
+          ]
+      end
+      else
+        with_theme input (fun theme ->
+            install_theme theme;
+            [ Printf.sprintf "installed %s" (theme_file theme) ])
+  | "cxu-theme-remove" ->
+      let remove theme =
+        try Sys.remove (theme_file theme) with Sys_error _ -> ()
+      in
+      if input = "" || normalize input = "all" then begin
+        List.iter remove themes;
+        Ok [ "removed installed cxu theme files" ]
+      end
+      else
+        with_theme input (fun theme ->
+            remove theme;
+            [ Printf.sprintf "removed %s" (theme_file theme) ])
+  | "cxu-theme-restore" -> Ok (restore ())
+  | "cxu-theme-mode" -> (
+      match normalize input with
+      | "cli" -> Ok (restore ())
+      | "web" -> (
+          let store = load_store () in
+          match store.current with
+          | Some id -> (
+              match find_theme id with
+              | Some theme -> Ok (apply_theme theme)
+              | None -> Error "no cxu theme selected yet")
+          | None ->
+              Error
+                "no cxu theme selected yet: /cxu-theme <id> first")
+      | _ -> Error "usage: /cxu-theme-mode cli|web")
+  | "cxu-theme-status" -> Ok (status_lines ())
+  | "cxu-theme-help" -> Ok help_lines
+  | _ -> Error ("unknown cxu-theme command: " ^ name)
+
+(* Host theme request for the TUI dispatch_result: apply
+   registers+paints immediately, restore returns to the
+   theme active before the plugin applied one. *)
+let theme_request name input =
+  let input = String.trim input in
+  let apply theme =
+    Some
+      (Json.Object
+         [
+           ("name", Json.String (host_name theme));
+           ("document", document theme);
+         ])
+  in
+  match name with
+  | "cxu-theme" | "cxu-theme-use" -> (
+      match find_theme input with
+      | Some theme -> apply theme
+      | None -> None)
+  | "cxu-theme-restore" ->
+      Some (Json.Object [ ("restore", Json.Bool true) ])
+  | "cxu-theme-mode" -> (
+      match normalize input with
+      | "cli" -> Some (Json.Object [ ("restore", Json.Bool true) ])
+      | "web" -> (
+          match (load_store ()).current with
+          | Some id -> (
+              match find_theme id with
+              | Some theme -> apply theme
+              | None -> None)
+          | None -> None)
+      | _ -> None)
+  | _ -> None
