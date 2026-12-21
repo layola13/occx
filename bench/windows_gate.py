@@ -200,8 +200,6 @@ def tui_windows(exe, cwd, env):
                                  ctypes.byref(hpcon))
     if hr != 0:
         raise OSError(f'CreatePseudoConsole hr={hr:#x}')
-    k32.CloseHandle(in_read)
-    k32.CloseHandle(out_write)
 
     size = ctypes.c_size_t(0)
     k32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
@@ -215,19 +213,28 @@ def tui_windows(exe, cwd, env):
 
     si = STARTUPINFOEX()
     si.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEX)
+    # Child std handles must be the pseudoconsole ends, else it
+    # inherits the harness pipes and isatty(stdin) is false, so
+    # the TUI takes its non-tty line mode and exits on EOF.
+    si.StartupInfo.dwFlags |= 0x00000100  # STARTF_USESTDHANDLES
+    si.StartupInfo.hStdInput = in_read
+    si.StartupInfo.hStdOutput = out_write
+    si.StartupInfo.hStdError = out_write
     si.lpAttributeList = ctypes.cast(attr, ctypes.c_void_p)
     pi = PROCESS_INFORMATION()
     env_block = ''.join(f'{k}={v}\0' for k, v in env.items()) + '\0'
     EXTENDED_STARTUPINFO_PRESENT = 0x00080000
     CREATE_UNICODE_ENVIRONMENT = 0x00000400
     ok = k32.CreateProcessW(
-        None, ctypes.create_unicode_buffer(f'"{exe}"'), None, None, False,
+        None, ctypes.create_unicode_buffer(f'"{exe}"'), None, None, True,
         EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
         ctypes.create_unicode_buffer(env_block), cwd,
         ctypes.byref(si), ctypes.byref(pi))
     if not ok:
         raise OSError(f'CreateProcessW error {ctypes.get_last_error()}')
     k32.DeleteProcThreadAttributeList(attr)
+    k32.CloseHandle(in_read)
+    k32.CloseHandle(out_write)
 
     screen = bytearray()
     lock = threading.Lock()
