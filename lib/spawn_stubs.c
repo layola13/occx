@@ -17,6 +17,8 @@
 #endif
 #include <caml/mlvalues.h>
 #include <caml/memory.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -105,8 +107,19 @@ CAMLprim value caml_spawn_process_alive(value pid) {
   DWORD process_id = (DWORD)Int_val(pid);
   HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
                                FALSE, process_id);
+  if (getenv("OPENCODE_PTY_DEBUG")) {
+    fprintf(stderr, "spawn: process_alive pid=%lu handle=%p error=%lu\n",
+            (unsigned long)process_id, process,
+            process ? 0UL : (unsigned long)GetLastError());
+    fflush(stderr);
+  }
   if (!process) return Val_bool(GetLastError() == ERROR_ACCESS_DENIED);
   DWORD wait = WaitForSingleObject(process, 0);
+  if (getenv("OPENCODE_PTY_DEBUG")) {
+    fprintf(stderr, "spawn: process_alive pid=%lu wait=%lu\n",
+            (unsigned long)process_id, (unsigned long)wait);
+    fflush(stderr);
+  }
   int alive;
   if (wait == WAIT_TIMEOUT) {
     alive = 1;

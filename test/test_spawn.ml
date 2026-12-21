@@ -355,7 +355,21 @@ let main () =
     pid
   in
   let pid = spawn_long () in
-  diag (Printf.sprintf "long child pid=%d, probe live" pid);
+  diag
+    (Printf.sprintf "long child pid=%d alive=%b, probe live" pid
+       (Spawn.process_alive pid));
+  (match Unix.waitpid [ Unix.WNOHANG ] pid with
+   | 0, _ -> diag "long child waitpid: running"
+   | _, Unix.WEXITED code ->
+       diag (Printf.sprintf "long child waitpid: exited %d" code)
+   | _, Unix.WSIGNALED signal ->
+       diag (Printf.sprintf "long child waitpid: signaled %d" signal)
+   | _, Unix.WSTOPPED signal ->
+       diag (Printf.sprintf "long child waitpid: stopped %d" signal)
+   | exception exn ->
+       diag
+         (Printf.sprintf "long child waitpid exn %s"
+            (Printexc.to_string exn)));
   Spawn.kill pid Spawn.Probe;
   step "kill_tree term";
   Spawn.kill_tree pid Spawn.Term;
