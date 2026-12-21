@@ -23706,10 +23706,25 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
           Debug_log.log "serve stage: printing";
           (match resolved.mode with
            | Service.Stdio_mode ->
-               print_endline
-                 (Json.to_string
-                    (Json.Object [ ("url", Json.String url) ]));
-               flush stdout
+               (* Readiness line for the parent's pipe: write the
+                  fd directly.  The stdout channel flush raises
+                  Sys_error("Invalid argument") on Windows when
+                  stdout is the standalone pipe (CI gate), which
+                  killed serve before it could report readiness. *)
+               let line =
+                 Json.to_string
+                   (Json.Object [ ("url", Json.String url) ])
+                 ^ "\n"
+               in
+               let bytes = Bytes.unsafe_of_string line in
+               let rec write_all offset =
+                 if offset < Bytes.length bytes then
+                   write_all
+                     (offset
+                      + Unix.write Unix.stdout bytes offset
+                          (Bytes.length bytes - offset))
+               in
+               write_all 0
            | Service.Default | Service.Service_mode ->
                print_endline ("server listening on " ^ url);
                if
