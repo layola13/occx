@@ -797,3 +797,54 @@ pty create + connect-token + websocket replay/echo + resize.
   agent deny-rule hiding beyond the session gate, codemode host
   catalog refresh when attach lands mid-session, inspect/target
   two-phase permission, desktop-side CDP itself (Rune).
+
+## Batch 17 (par225): console_watch.* event watches
+
+- Original: `plugin/provider/opencode-watches.ts` (888 lines) +
+  the `opencode.ts` publish/syncWatches gate. Watching starts
+  when the `console_watches` flag is on, the Console config
+  answer carries `x-opencode-event-watches`, the integration
+  document is allowed (not policy-withheld) and the active
+  credential is not external; otherwise the tools do not
+  register and no connection runs.
+- `lib/console_watch.ml`: constants verbatim (lease 4401,
+  oversized 1009, silence 11m, ack 1000, poll wait 25s / retry
+  WS 10m, settle 15s/30s, window 5-in-10m, prompt 20, paused
+  text, description 300, minutes max 14d); Watch/WatchEvent/
+  EventType decoders; wake text shaping (own/bot/channel_post/
+  MCP event/status, one-line labels, body fence); wake limits
+  (own-word and 30-quiet-minute reset, unattended skips the 20
+  never the window, CI counts toward 20 not the window, mixed
+  batch counts once, mid-run steer counts nothing, synthetic
+  `msg_watch_<sha256[:26]>` conflict = replay ack, metadata
+  source console.watch, delivery steer); settle merging;
+  shellTarget (gh pr create / git push branch / artifact share
+  slug, root session for artifact comments, 403 refusal told
+  once per reason); deleted-session marks (72h retention,
+  cancel + ack later events, foreign sessions left
+  unacknowledged); prompt hook resets the streak.
+- Connection: WebSocket first through sqrequest `--ws`
+  (headers resolved per use, ack frames chunked at 1000, lease
+  close reconnects at once, oversized logs + backoff, silence
+  fails the socket), long-poll fallback with opaque cursor
+  when the upgrade is refused (no sqrequest), backoff
+  1s doubling to 60s. Verified against a local WS server with
+  the real sqrequest (snapshot, ack frame, 4401 reconnect) and
+  a fake Console on 127.0.0.1 for poll/tools.
+- Tools `console_watch.{watch,unwatch,watches,events}`
+  (watch codemode-pinned): descriptions/schemas verbatim,
+  target xor server+event refusal, unattended mark kept
+  client-side, unwatch only own watches, events descriptions
+  collapsed and cut at 300. Registration gated on a synced
+  Console; artifact provider `wakes` now follows the same
+  sync.
+- Still open: no real Console account verification (header,
+  stream and poll shapes are from the upstream source/tests
+  only); one member per process instead of the per-workspace
+  hub shared across Locations (a second context's host
+  replaces the first; same-workspace sync only refreshes the
+  sign-in); the flag is read on each discovery publish, so a
+  flag toggle lands on the next Console config check rather
+  than reactively; headers resolve from the active credential
+  rather than the pinned connection, so an account switch can
+  briefly send the new token before the next publish re-syncs.

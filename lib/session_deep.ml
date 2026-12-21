@@ -595,11 +595,20 @@ let has_pending_input state session_id =
   |> List.exists (fun item ->
          item.kind = "user" || item.kind = "synthetic")
 
+(* session.hook("prompt") subscribers (the Console watches
+   streak reset), installed by the CLI wiring. *)
+let prompt_hook : (string -> unit) ref = ref (fun _ -> ())
+
 let admit ?wake_on_restart state ~session_id ~id ~kind ~payload ~delivery
     ~admitted_after =
-  with_inbox_lock state (fun () ->
-      admit_locked ?wake_on_restart state ~time_created:(Message.now_ms ())
-        ~session_id ~id ~kind ~payload ~delivery ~admitted_after)
+  let item =
+    with_inbox_lock state (fun () ->
+        admit_locked ?wake_on_restart state
+          ~time_created:(Message.now_ms ()) ~session_id ~id ~kind ~payload
+          ~delivery ~admitted_after)
+  in
+  if kind = "user" then (try !prompt_hook session_id with _ -> ());
+  item
 
 (* synthetic.ts: after admit, mark wake_on_restart so a wake lost
    to shutdown/crash replays on next boot until delivered. *)

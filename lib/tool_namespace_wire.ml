@@ -121,8 +121,8 @@ let now_iso () = iso_of_ms (Message.now_ms ())
    Flag sqlite_fts. The CLI resolves flags/config into [gates];
    [handler] rechecks per call, as automation's caller does. *)
 let gates_of ~machines ~automations ~artifacts ~session_search
-    ?(browser = false) () : Tool_namespace.gates =
-  { machines; automations; artifacts; session_search; browser }
+    ?(browser = false) ?(console_watch = false) () : Tool_namespace.gates =
+  { machines; automations; artifacts; session_search; browser; console_watch }
 
 (* artifact_create description rendered from the active providers
    (artifact.ts renderCreateDescription). The CLI fills
@@ -2837,6 +2837,12 @@ let handler env path input : outcome =
            | Ok (content, output, metadata) ->
                Ok (content, output, Some metadata)
            | Error message -> Error message)
+      | _ when String.starts_with ~prefix:"console_watch." path -> (
+          match
+            Console_watch.execute ~session_id:env.session_id path input
+          with
+          | Ok (content, output) -> Ok (content, output, None)
+          | Error message -> Error message)
       | _ when String.starts_with ~prefix:"machine." path ->
           machine env path input
       | _ when String.starts_with ~prefix:"automation." path ->

@@ -2897,6 +2897,110 @@ let serve_config_defect : string option ref = ref None
    settings while their policies outrank user/project policies. *)
 let console_entry : Config_load.entry option ref = ref None
 let console_connection : string option ref = ref None
+
+(* Console event watches (plugin/provider/opencode-watches.ts):
+   the host services its plugin context would carry, installed
+   per context; the wake lands through wake_for_notice once that
+   is defined. Storage is the plugin KV (ctx.storage). *)
+let console_watch_wake_hook : (context -> string -> unit) option ref =
+  ref None
+
+let console_watch_memory : (string, Json.t) Hashtbl.t = Hashtbl.create 8
+
+let install_console_watch_host ctx =
+  let db = Option.map Store_wiring.db ctx.wired in
+  Console_watch.install_host
+    {
+      Console_watch.storage_get =
+        (fun key ->
+          match db with
+          | Some db -> Kv.get db key
+          | None -> Hashtbl.find_opt console_watch_memory key);
+      storage_set =
+        (fun key value ->
+          match db with
+          | Some db -> Kv.set db key value
+          | None -> Hashtbl.replace console_watch_memory key value);
+      storage_remove =
+        (fun key ->
+          match db with
+          | Some db -> Kv.remove db key
+          | None -> Hashtbl.remove console_watch_memory key);
+      storage_scan =
+        (fun ~prefix ~limit ->
+          match db with
+          | Some db ->
+              List.map
+                (fun (entry : Kv.entry) -> (entry.key, entry.value))
+                (Kv.scan db ~prefix ~limit:(float_of_int limit) ()).entries
+          | None ->
+              Hashtbl.fold
+                (fun key value acc ->
+                  if String.starts_with ~prefix key then
+                    (key, value) :: acc
+                  else acc)
+                console_watch_memory []
+              |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+              |> List.filteri (fun i _ -> i < limit));
+      session =
+        (fun session_id ->
+          match Session_store.get ctx.store session_id with
+          | None -> None
+          | Some session ->
+              let running =
+                match (session.Session.time_busy, session.time_idle) with
+                | Some _busy, None -> true
+                | Some busy, Some idle -> Int64.compare busy idle > 0
+                | None, _ -> false
+              in
+              Some (running, session.parentID));
+      synthetic =
+        (fun ~session_id ~id ~text ~description ~metadata ~delivery
+             ~resume ->
+          (* SyntheticConflictError: the id already made a
+             message, in history or still in the inbox. *)
+          let conflict =
+            (match Session_store.get ctx.store session_id with
+            | Some session ->
+                Session.history session
+                |> List.exists (fun message -> Message.id message = id)
+            | None -> false)
+            || Session_deep.find_inbox ctx.deep id <> None
+          in
+          if conflict then false
+          else begin
+            ignore
+              (Session_deep.admit ctx.deep ~session_id ~id
+                 ~kind:"synthetic"
+                 ~payload:
+                   (Json.Object
+                      ([
+                         ("text", Json.String text);
+                         ("metadata", metadata);
+                       ]
+                      @
+                      match description with
+                      | Some description ->
+                          [ ("description", Json.String description) ]
+                      | None -> []))
+                 ~delivery ~admitted_after:0);
+            Session_deep.set_wake_on_restart ctx.deep ~session_id ~id;
+            if resume then
+              Option.iter
+                (fun wake -> wake ctx session_id)
+                !console_watch_wake_hook;
+            true
+          end);
+      http =
+        (fun ~method_ ~url ~headers ~body ~timeout ->
+          (* Every request here goes to the Console, which reads
+             the User-Agent to tell which OpenCode a member runs. *)
+          Console_watch.http_transport ~method_ ~url
+            ~headers:
+              (("user-agent", user_agent ())
+              :: ("accept", "application/json") :: headers)
+            ~body ~timeout);
+    }
 let wellknown_entries : Config_load.entry list ref = ref []
 
 let insert_remote_entries entries =
@@ -4228,6 +4332,60 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
                            },
                          [] ))))
   in
+  (* Watching starts when the console_watches flag is on and the
+     Console's config says the workspace has event watches, and
+     stops when either no longer holds (opencode.ts publish +
+     syncWatches). Headers resolve on every use, so a refreshed
+     token is the one sent. *)
+  let sync_console_watches ~connection_id ~server ~metadata ~watching =
+    if not watching then Console_watch.sync None
+    else
+      let org_id =
+        match List.assoc_opt "orgID" metadata with
+        | Some (Json.String org_id) -> Some org_id
+        | _ -> None
+      in
+      Console_watch.sync
+        (Some
+           {
+             Console_watch.key =
+               Json.to_string
+                 (Json.Array
+                    [
+                      Json.String server;
+                      Json.String connection_id;
+                      (match org_id with
+                      | Some org_id -> Json.String org_id
+                      | None -> Json.Null);
+                    ]);
+             server;
+             headers =
+               (fun () ->
+                 match Credential.active_entry credentials "opencode" with
+                 | Some { Credential.value = Credential.External _; _ }
+                 | None ->
+                     None
+                 | Some { Credential.value; _ } ->
+                     let access, metadata =
+                       match value with
+                       | Credential.OAuth { access; metadata; _ } ->
+                           (access, metadata)
+                       | Credential.Key { key; metadata } -> (key, metadata)
+                       | Credential.External _ -> ("", None)
+                     in
+                     if access = "" then None
+                     else
+                       Some
+                         (Connect.console_headers ~access
+                            ~metadata:(Option.value metadata ~default:[])));
+           })
+  in
+  let console_watches_flag () =
+    Server_seed.resolve_flags ~channel:app_channel config_entries
+    |> List.assoc_opt "console_watches"
+    |> Option.map (fun (state : Server_seed.flag_state) -> state.enabled)
+    |> Option.value ~default:false
+  in
   let discover_console catalog =
     let credential =
       match Credential.active_entry credentials "opencode" with
@@ -4238,6 +4396,7 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
     | None ->
         console_entry := None;
         console_connection := None;
+        Console_watch.sync None;
         catalog
     | Some ({ id = connection_id; value; _ } : Credential.entry) -> (
         let access, metadata =
@@ -4249,6 +4408,7 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
         if access = "" then begin
           console_entry := None;
           console_connection := None;
+          Console_watch.sync None;
           catalog
         end
         else
@@ -4273,23 +4433,27 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
             else begin
               console_entry := None;
               console_connection := Some connection_id;
+              Console_watch.sync None;
               catalog
             end
           in
           match
-            wellknown_http.Wellknown.get
+            Console_watch.http_transport ~method_:"GET"
               ~url:(Connect.console_config_url ~server)
               ~headers:
                 (("user-agent", user_agent ())
                 :: ("accept", "application/json")
                 :: Connect.console_headers ~access
                      ~metadata:(Option.value metadata ~default:[]))
+              ~body:None ~timeout:15.
           with
-          | Ok (404, _) | Ok (401, _) | Ok (403, _) ->
+          | Ok (404, _, _) | Ok (401, _, _) | Ok (403, _, _) ->
               console_entry := None;
               console_connection := Some connection_id;
+              Console_watch.sync None;
               catalog
-          | Ok (status, body) when status >= 200 && status < 300 -> (
+          | Ok (status, response_headers, body)
+            when status >= 200 && status < 300 -> (
               match Json.parse body with
               | Ok remote -> (
                   (* ConfigIntegration.Remote + make: only the
@@ -4312,14 +4476,21 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
                             info = remote_config;
                           }
                       in
-                      let entry =
-                        if
-                          Managed_policy.integration_denied
-                            (lockdown_statements config_entries)
-                            credentials "opencode"
-                        then Config_load.withhold entry
-                        else entry
+                      let denied =
+                        Managed_policy.integration_denied
+                          (lockdown_statements config_entries)
+                          credentials "opencode"
                       in
+                      let entry =
+                        if denied then Config_load.withhold entry else entry
+                      in
+                      sync_console_watches ~connection_id ~server
+                        ~metadata:(Option.value metadata ~default:[])
+                        ~watching:
+                          ((not denied)
+                          && List.mem_assoc Console_watch.header
+                               response_headers
+                          && console_watches_flag ());
                       console_entry := Some entry;
                       console_connection := Some connection_id;
                       let info =
@@ -4884,6 +5055,8 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
   if landed <> [] || !console_entry <> None then apply_overlay landed;
   ctx_ref := Some ctx;
   shell_notice_ctx := Some ctx;
+  install_console_watch_host ctx;
+  Session_deep.prompt_hook := Console_watch.on_prompt;
   (* Remote documents reload (config.ts): WellKnown.Event.Updated
      and the 10-minute well-known manifest poll re-resolve the
      well-known documents into entries/catalog/agents; a failed
@@ -8286,6 +8459,7 @@ let namespace_gates ?session_id ctx =
       (match session_id with
        | Some session_id -> Browser_tools.is_attached session_id
        | None -> Browser_tools.any_attached ())
+    ~console_watch:(Console_watch.is_active ())
     ()
 
 (* Artifact provider registry (artifact.ts + opencode-artifacts.ts):
@@ -8375,7 +8549,7 @@ let rec refresh_artifact_providers ctx =
              match db with
              | Some db -> Kv.remove db key
              | None -> ())
-           ~wakes:false);
+           ~wakes:(Console_watch.is_active ()));
       Artifact_provider.set_default registry
         Artifact_provider.console_provider_id
   | None -> ());
@@ -13045,6 +13219,8 @@ let () =
                  ~delivery:"steer" ~admitted_after:0);
             wake_for_notice ctx job.session_id);
   notice_wake_hook :=
+    Some (fun ctx session_id -> wake_session ctx session_id);
+  console_watch_wake_hook :=
     Some (fun ctx session_id -> wake_session ctx session_id);
   compaction_wake_ctx_hook :=
     Some
@@ -19062,6 +19238,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
               in
               (match result with
                | Ok () ->
+                   Console_watch.on_session_deleted session_id;
                    Goal_wire.notify_deleted session_id;
                    Claude_agent.remove ~getenv:Sys.getenv_opt
                      ~storage:(Claude_agent.default_storage ())
@@ -21331,6 +21508,7 @@ let session_delete_command args =
             let result = Session_cmd.delete ctx.store session_id in
             (match result with
              | Ok output ->
+                 Console_watch.on_session_deleted session_id;
                  (match ctx.wired with
                   | Some wired ->
                       ignore (Store_wiring.remove_session wired session_id)
@@ -25212,15 +25390,24 @@ let serve_command args =
                      ?config_defect:!serve_config_defect
                      ~persist_session:(persist_session ctx)
                      ~remove_session:(fun session_id ->
-                       match ctx.wired with
-                       | Some wired ->
-                           Result.map_error Store_wiring.error_to_string
-                             (Store_wiring.remove_session wired session_id)
-                       | None -> (
-                           match Session_store.remove ctx.store session_id with
-                           | Ok () -> Ok ()
-                           | Error (Session_store.Not_found id) ->
-                               Error ("Session not found: " ^ id)))
+                       let result =
+                         match ctx.wired with
+                         | Some wired ->
+                             Result.map_error Store_wiring.error_to_string
+                               (Store_wiring.remove_session wired session_id)
+                         | None -> (
+                             match
+                               Session_store.remove ctx.store session_id
+                             with
+                             | Ok () -> Ok ()
+                             | Error (Session_store.Not_found id) ->
+                                 Error ("Session not found: " ^ id))
+                       in
+                       (match result with
+                       | Ok () ->
+                           Console_watch.on_session_deleted session_id
+                       | Error _ -> ());
+                       result)
                      ctx.store
                  in
                  server_ctx.Server_handlers.refresh_catalog_lists <-

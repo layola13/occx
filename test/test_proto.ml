@@ -59,6 +59,7 @@ let () =
           artifacts = false;
           session_search = false;
           browser = false;
+          console_watch = false;
         }
       ~image:true ~video:true ()
   in

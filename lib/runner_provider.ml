@@ -1226,6 +1226,47 @@ let tool_schemas =
             string_schema Tool_cd_classify.Classify.model_description );
         ]
         [ "input"; "questions" ] );
+    (* plugin/provider/opencode-watches.ts inputs *)
+    ( "console_watch_watch",
+      schema
+        [
+          ( "target",
+            string_schema
+              "A Slack message or thread link, a GitHub pull \
+               request, issue, commit or Actions run link, \
+               owner/repo#123, or owner/repo@<full commit SHA>" );
+          ( "server",
+            string_schema
+              "Instead of target: the server of an event type \
+               `events` lists" );
+          ("event", string_schema "The event type's name, with server");
+          ( "arguments",
+            Message.Object
+              [
+                ("type", Message.String "object");
+                ( "description",
+                  Message.String
+                    "The event type's arguments, as its input \
+                     schema describes" );
+                ("additionalProperties", Message.Object []);
+              ] );
+          ( "minutes",
+            bounded_integer
+              "How long to watch from now, in minutes; the event \
+               type's own default otherwise"
+              (Some 1) (Some Console_watch.max_minutes) );
+          ( "unattended",
+            boolean_schema
+              "For a session whose job is to keep handling a \
+               stream unattended, such as a router: its updates \
+               keep waking the session past 20 since the user's \
+               last prompt, though never more than 5 in 10 \
+               minutes" );
+        ]
+        [] );
+    ("console_watch_unwatch", schema [ ("id", string_schema "") ] [ "id" ]);
+    ("console_watch_watches", schema [] []);
+    ("console_watch_events", schema [] []);
   ]
   @ List.map
       (fun (operation : Browser_rpc.operation) ->
@@ -1933,6 +1974,72 @@ let tool_output_schemas =
         [ "now"; "automations" ] );
     ( "automation_delete",
       obj [ ("id", str); ("removed", bool) ] [ "id"; "removed" ] );
+    (* plugin/provider/opencode-watches.ts outputs: Watch,
+       {id, removed}, {watches}, EventTypeList *)
+    ( "console_watch_watch",
+      obj
+        [
+          ("id", str);
+          ("sessionID", str);
+          ("routingKey", str);
+          ("mode", str);
+          ("expiresAt", str);
+          ("serverSlug", str);
+          ("eventType", str);
+          ( "arguments",
+            Message.Object
+              [
+                ("type", Message.String "object");
+                ("additionalProperties", Message.Object []);
+              ] );
+        ]
+        [ "id"; "sessionID"; "routingKey"; "mode"; "expiresAt" ] );
+    ( "console_watch_unwatch",
+      obj [ ("id", str); ("removed", bool) ] [ "id"; "removed" ] );
+    ( "console_watch_watches",
+      obj
+        [
+          ( "watches",
+            arr
+              (obj
+                 [
+                   ("id", str);
+                   ("sessionID", str);
+                   ("routingKey", str);
+                   ("mode", str);
+                   ("expiresAt", str);
+                   ("serverSlug", str);
+                   ("eventType", str);
+                   ( "arguments",
+                     Message.Object
+                       [
+                         ("type", Message.String "object");
+                         ("additionalProperties", Message.Object []);
+                       ] );
+                 ]
+                 [ "id"; "sessionID"; "routingKey"; "mode"; "expiresAt" ]) );
+        ]
+        [ "watches" ] );
+    ( "console_watch_events",
+      obj
+        [
+          ( "types",
+            arr
+              (obj
+                 [
+                   ("server", str);
+                   ("name", str);
+                   ("description", str);
+                   ( "inputSchema",
+                     Message.Object
+                       [
+                         ("type", Message.String "object");
+                         ("additionalProperties", Message.Object []);
+                       ] );
+                 ]
+                 [ "server"; "name"; "inputSchema" ]) );
+        ]
+        [ "types" ] );
   ]
   @ List.map
       (fun (operation : Browser_rpc.operation) ->
@@ -2209,6 +2316,7 @@ let create ~catalog ~credentials ?(getenv = Provider_env.getenv)
         artifacts = false;
         session_search = false;
         browser = false;
+        console_watch = false;
       })
     ?(catalog_mode = Codemode.plain_mode) ?(catalog_image = true)
     ?(catalog_video = true) ?catalog_artifact_description ?catalog_state ?on_catalog_state

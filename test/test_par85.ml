@@ -6,7 +6,8 @@
    This file pins the fixed built-in tool inventory: original has
    99 fixed tools (13 base + 9 direct + opencode 18 + machine 5 +
    automation 6 + console_watch 4 + browser 44); ococ has no extra
-   built-in tool and is missing only browser.*/console_watch.*. *)
+   built-in tool and is missing none of them (browser.* par224,
+   console_watch.* par225). *)
 open Ocaml_opencode_lib
 
 let check name condition =
