@@ -102,6 +102,17 @@ kept with level styles, blockquote > green with inline,
 hr ———, reasoning markdown dim+italic, warning ⚠ / info
 notice cells.
 
+Parity round 9 (polish): approval option labels by kind
+(network `Yes, just this once` / `allow this host for this
+conversation` + `Do you want to approve network access to
+"host"?` title, edits `don't ask again for these files`,
+command `don't ask again for this command in this session`,
+`approval_overlay.rs:284-333,879-963,1068-1078`); footer
+statusline truncates directory/model with ellipsis instead
+of overflowing (`footer.rs` truncation); composer
+placeholder/scroll indicators fit the inner width; working
+elapsed clamped at 0.
+
 Still not claimed: syntect-exact grammar/theme colors (tokenizer
 approximation), table/block/markdown selection scopes (needs
 markdown structure in the snapshot; pager lines are plain),
