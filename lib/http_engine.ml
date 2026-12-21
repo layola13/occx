@@ -33,6 +33,7 @@ type spawned = {
   pid : int;
   out : Unix.file_descr;
   err_fd : Unix.file_descr;
+  err_path : string option;
   engine : Sqrequest.engine;
   writer : Thread.t;
   writer_done : bool ref;
@@ -142,7 +143,12 @@ let spawn_gen ?(curl_path = "curl") ?stdin_text ~method_ ~url ~headers ~body
   let err_fd =
     Unix.openfile err_path [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o600
   in
-  Unix.unlink err_path;
+  (* POSIX unlinks the open temp file immediately; Windows
+     refuses (EACCES) while the fd is open, so there the path
+     is kept and unlinked when the fd closes (close_err). *)
+  let err_path =
+    try Unix.unlink err_path; None with Unix.Unix_error _ -> Some err_path
+  in
   Unix.set_close_on_exec err_fd;
   let program, args, stdin_payload =
     match engine with
@@ -172,6 +178,9 @@ let spawn_gen ?(curl_path = "curl") ?stdin_text ~method_ ~url ~headers ~body
         (fun fd -> try Unix.close fd with _ -> ())
         ([ config_r; config_w; body_r; body_w; out_r; out_w; err_fd ]
         @ List.filter_map Fun.id [ head_r; head_w ]);
+      (match err_path with
+       | Some path -> (try Unix.unlink path with _ -> ())
+       | None -> ());
       Error message
   | Ok pid ->
       Unix.close config_r;
@@ -201,6 +210,7 @@ let spawn_gen ?(curl_path = "curl") ?stdin_text ~method_ ~url ~headers ~body
           pid;
           out = out_r;
           err_fd;
+          err_path;
           engine;
           writer;
           writer_done;
@@ -272,6 +282,12 @@ let join_writer_bounded ?(grace = 2.0) spawned =
   if !(spawned.writer_done) then
     try Thread.join spawned.writer with _ -> ()
 
+let close_err spawned =
+  (try Unix.close spawned.err_fd with _ -> ());
+  match spawned.err_path with
+  | Some path -> (try Unix.unlink path with _ -> ())
+  | None -> ()
+
 let kill spawned =
   (try Spawn.kill spawned.pid Spawn.Kill with _ -> ());
   ignore (reap_bounded spawned.pid);
@@ -279,7 +295,7 @@ let kill spawned =
   (match spawned.head_fd with
    | Some fd -> (try Unix.close fd with _ -> ())
    | None -> ());
-  (try Unix.close spawned.err_fd with _ -> ())
+  close_err spawned
 
 (* Collect a spawned response: raw curl -i bytes, stderr, exit
    status. [deadline] (gettimeofday) kills the child on expiry;
@@ -370,7 +386,7 @@ let collect ?deadline ?cap ?(split_head = false) spawned =
   join_writer_bounded spawned;
   Unix.close spawned.out;
   let stderr = read_stderr spawned.err_fd in
-  Unix.close spawned.err_fd;
+  close_err spawned;
   (* bytes [skip, total) of the chunks, joined into one string *)
   let join ~skip =
     let size = !total - skip in
@@ -661,7 +677,7 @@ let finish_stream spawned =
   join_writer_bounded spawned;
   (try Unix.close spawned.out with _ -> ());
   let stderr = read_stderr spawned.err_fd in
-  (try Unix.close spawned.err_fd with _ -> ());
+  close_err spawned;
   (status, stderr)
 
 (* Cancel a live body (reader.cancel / redirect hop): kill the
