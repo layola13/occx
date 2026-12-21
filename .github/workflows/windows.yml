@@ -53,35 +53,21 @@ jobs:
           if (-not $zstd) { $zstd = Get-ChildItem C:\ProgramData\chocolatey -Recurse -Filter zstd.exe | Select-Object -First 1 -ExpandProperty FullName }
           if ($zstd) { Copy-Item $zstd stage/zstd.exe }
           Copy-Item docs/WINDOWS.md stage/README-WINDOWS.md
-          # Regression: bundled sqlite3.exe/zstd.exe next to the exe
-          # must satisfy the deps gate with no PATH install.
-          $env:PATH = "$env:SystemRoot\System32"
-          $job = Start-Job { & $using:PWD/stage/opencode-fast.exe run hi 2>&1 }
-          Wait-Job $job -Timeout 30 | Out-Null
-          $out = Receive-Job $job | Out-String
-          Stop-Job $job -ErrorAction SilentlyContinue
-          Write-Host $out
-          if ($out -match "missing required system dependencies") { throw "bundled sqlite3.exe not discovered" }
-          if ($out -match "Unix.fork not implemented") { throw "fork crash on startup path" }
-          if ($out -match "Unix.select") { throw "pipe select crash on startup path" }
-          if ($out -match "/dev/urandom|Sys_error") { throw "POSIX path crash on startup path" }
-          # Bare startup (no args, TUI path): real hardware crashed
-          # here on /dev/urandom while run hi passed. Closed stdin
-          # + timeout; crash shapes fail, clean exit/timeout pass.
-          $job0 = Start-Job { & $using:PWD/stage/opencode-fast.exe 2>&1 }
-          Wait-Job $job0 -Timeout 20 | Out-Null
-          $out0 = Receive-Job $job0 | Out-String
-          Stop-Job $job0 -ErrorAction SilentlyContinue
-          Write-Host $out0
-          if ($out0 -match "/dev/urandom|/dev/null|Sys_error|Unix.fork|Unix.select") { throw "bare startup crash shape" }
-          # Free-model hi: reply or free-limit both prove transport;
-          # crash shapes fail. Network/quota variance is not a build failure.
-          $job2 = Start-Job { & $using:PWD/stage/opencode-fast.exe run --model opencode/iceman-free hi 2>&1 }
-          Wait-Job $job2 -Timeout 90 | Out-Null
-          $out2 = Receive-Job $job2 | Out-String
-          Stop-Job $job2 -ErrorAction SilentlyContinue
-          Write-Host $out2
-          if ($out2 -match "Unix.fork not implemented|Unix.select|missing required|/dev/urandom|Sys_error") { throw "free hi crash shape" }
+          Get-ChildItem stage
+      # Real-test gate BEFORE packaging: staged exe in an isolated
+      # profile must (1) run hi against a local mock and get the
+      # reply, (2) complete a shell tool round, (3) start the TUI
+      # under ConPTY, render, and answer hi on screen, (4) run
+      # free-model hi (reply or free-limit proves sqrequest).
+      # Timeouts/silence are failures. No artifact if this fails.
+      - name: Windows real-test gate
+        shell: pwsh
+        run: |
+          python bench/windows_gate.py stage/opencode-fast.exe
+          if ($LASTEXITCODE -ne 0) { throw "windows gate failed" }
+      - name: Package
+        shell: pwsh
+        run: |
           Compress-Archive -Path stage/* -DestinationPath special-opencode-fast-windows-x64.zip
           Get-ChildItem stage
       - uses: actions/upload-artifact@v4
