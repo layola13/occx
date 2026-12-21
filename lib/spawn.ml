@@ -366,3 +366,15 @@ let select readers writers except timeout =
 (* [Unix.set_nonblock] on a Windows pipe is not supported; the
    pipe-safe [select] above is the readiness mechanism there. *)
 let set_nonblock fd = if not is_windows then Unix.set_nonblock fd
+
+(* Socket read/write timeout in seconds.  OCaml win32unix passes
+   a struct timeval to setsockopt, but Windows SO_RCVTIMEO /
+   SO_SNDTIMEO expect a DWORD millisecond count and read tv_sec
+   as milliseconds (60.0 -> 60ms, CI gate ETIMEDOUT); encode the
+   millisecond count in the tv_sec field there. *)
+let set_sockopt_timeout fd option secs =
+  let value =
+    if is_windows then float_of_int (int_of_float (secs *. 1000.))
+    else secs
+  in
+  Unix.setsockopt_float fd option value

@@ -13785,7 +13785,7 @@ let machine_link_upgrade state (request : Http_server.request) fd =
       (Thread.create
          (fun () ->
            (try
-              Unix.setsockopt_float fd Unix.SO_RCVTIMEO
+              Spawn.set_sockopt_timeout fd Unix.SO_RCVTIMEO
                 Machine_link.handshake_deadline_s;
               (match Machine_link.ws_server_carrier fd request with
                | None -> ()
@@ -13793,7 +13793,7 @@ let machine_link_upgrade state (request : Http_server.request) fd =
                    ignore (Machine_link.serve (registry_of state) carrier));
               (* Handshake done: the link lives on its reader thread;
                  clear the deadline for the served connection. *)
-              Unix.setsockopt_float fd Unix.SO_RCVTIMEO 0.0
+              Spawn.set_sockopt_timeout fd Unix.SO_RCVTIMEO 0.0
             with _ ->
               (try Unix.shutdown fd Unix.SHUTDOWN_ALL with _ -> ());
               try Unix.close fd with _ -> ());

@@ -1747,8 +1747,8 @@ module Persistent = struct
     let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
     Unix.set_close_on_exec fd;
     (try
-       Unix.setsockopt_float fd Unix.SO_RCVTIMEO 5.0;
-       Unix.setsockopt_float fd Unix.SO_SNDTIMEO 5.0;
+       Spawn.set_sockopt_timeout fd Unix.SO_RCVTIMEO 5.0;
+       Spawn.set_sockopt_timeout fd Unix.SO_SNDTIMEO 5.0;
        Unix.connect fd (Unix.ADDR_UNIX path)
      with exn ->
        (try Unix.close fd with _ -> ());
@@ -1926,8 +1926,8 @@ module Persistent = struct
     match result with
     | Ok () ->
         Unix.clear_nonblock fd;
-        (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO 0.0 with _ -> ());
-        (try Unix.setsockopt_float fd Unix.SO_SNDTIMEO 5.0 with _ -> ());
+        (try Spawn.set_sockopt_timeout fd Unix.SO_RCVTIMEO 0.0 with _ -> ());
+        (try Spawn.set_sockopt_timeout fd Unix.SO_SNDTIMEO 5.0 with _ -> ());
         transport.owner <- Some fd;
         transport.registration <- Some registration
     | Error exn ->
@@ -3279,7 +3279,7 @@ module Persistent = struct
                   (try Unix.close fd with _ -> ());
                   raise exn
               | Ok initial ->
-                  (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO 0.0
+                  (try Spawn.set_sockopt_timeout fd Unix.SO_RCVTIMEO 0.0
                    with _ -> ());
                   let process =
                     Option.value (Json.find "process" initial)
@@ -3506,7 +3506,7 @@ module Persistent = struct
                 in
                 (* Waits on its own connection, with no timeout, until
                    the pipe process exits. Never starts the daemon. *)
-                (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO 0.0 with _ -> ());
+                (try Spawn.set_sockopt_timeout fd Unix.SO_RCVTIMEO 0.0 with _ -> ());
                 let result =
                   try
                     write_all fd

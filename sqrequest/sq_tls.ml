@@ -1792,8 +1792,17 @@ let connect_budget_s () = env_ms "SQREQUEST_CONNECT_TIMEOUT_MS" 30.
 let phase_timeout_s () = env_ms "SQREQUEST_PHASE_TIMEOUT_MS" 60.
 
 let set_fd_timeouts fd secs =
-  (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO secs with _ -> ());
-  try Unix.setsockopt_float fd Unix.SO_SNDTIMEO secs with _ -> ()
+  (* OCaml win32unix passes a struct timeval to setsockopt, but
+     Windows SO_RCVTIMEO/SO_SNDTIMEO expect a DWORD millisecond
+     count: it reads tv_sec as milliseconds, so 60.0 became a
+     60ms timeout and every local request ETIMEDOUT (CI gate).
+     Encode the millisecond count in the tv_sec field. *)
+  let value =
+    if Sys.os_type = "Win32" then float_of_int (int_of_float (secs *. 1000.))
+    else secs
+  in
+  (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO value with _ -> ());
+  try Unix.setsockopt_float fd Unix.SO_SNDTIMEO value with _ -> ()
 
 let race_connect ~host addrs =
   let deadline = Unix.gettimeofday () +. connect_budget_s () in
