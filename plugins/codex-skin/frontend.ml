@@ -2244,7 +2244,7 @@ let update_sample ~now ~running live =
         end
 
 let elapsed_text seconds =
-  let s = int_of_float seconds in
+  let s = max 0 (int_of_float seconds) in
   if s < 60 then Printf.sprintf "%ds" s
   else if s < 3600 then Printf.sprintf "%dm %02ds" (s / 60) (s mod 60)
   else
@@ -2941,7 +2941,11 @@ let approval_block ~width (a : fe_approval) =
         if a.action = "bash" || a.action = "shell" then
           "Would you like to run the following command?"
         else if a.action = "webfetch" || a.action = "network" then
-          "Would you like to allow network access?"
+          (match a.resources with
+           | host :: _ when host <> "" ->
+               Printf.sprintf
+                 "Do you want to approve network access to \"%s\"?" host
+           | _ -> "Would you like to allow network access?")
         else if a.action = "edit" || a.action = "write" || a.action = "patch" then
           "Would you like to make the following edits?"
         else "Would you like to allow the following action?"
@@ -2973,9 +2977,20 @@ let approval_block ~width (a : fe_approval) =
        else [ fe_pad width ("  " ^ a.reject_message) ])
     @ [ "" ]
   in
+  let network = a.action = "webfetch" || a.action = "network" in
+  let edits =
+    a.action = "edit" || a.action = "write" || a.action = "patch"
+  in
   let label = function
-    | "Allow once" -> ("Yes, proceed", "")
-    | "Always allow" -> ("Yes, and don't ask again for this session", "")
+    | "Allow once" ->
+        ((if network then "Yes, just this once" else "Yes, proceed"), "")
+    | "Always allow" ->
+        ( (if network then
+             "Yes, and allow this host for this conversation"
+           else if edits then "Yes, and don't ask again for these files"
+           else
+             "Yes, and don't ask again for this command in this session"),
+          "" )
     | "Reject" -> ("No, and tell Codex what to do differently", "")
     | "Confirm" -> ("Yes, proceed", "")
     | "Cancel" -> ("Cancel", "")
@@ -3307,10 +3322,6 @@ let render json =
           let prefix =
             if i = 0 && not hidden_above then prompt_glyph ^ " " else "  "
           in
-          let body =
-            if input = "" && not shell then dim "Ask Codex to do anything"
-            else line
-          in
           let scroll =
             if i = 0 && hidden_above then dim " ↑"
             else if
@@ -3319,6 +3330,12 @@ let render json =
                  < List.length logical
             then dim " ↓"
             else ""
+          in
+          let body =
+            if input = "" && not shell then
+              dim (fe_truncate inner "Ask Codex to do anything")
+            else if scroll <> "" then fe_truncate (inner - 2) line
+            else line
           in
           filled width (prefix ^ body ^ scroll))
         shown_rows
@@ -3352,9 +3369,22 @@ let render json =
           else dim " · 100% context left"
     in
     let right =
-      fg cyan (fe_string "model" json)
-      ^ dim " · "
-      ^ fg green (home_relative (fe_string "directory" json))
+      let model = fe_string "model" json in
+      let directory = home_relative (fe_string "directory" json) in
+      let fixed =
+        fe_width left + fe_width context + String.length " · " + 4
+      in
+      let budget = max 0 (width - fixed) in
+      let model, directory =
+        if fe_width model + fe_width directory <= budget then
+          (model, directory)
+        else if fe_width model + 4 <= budget then
+          (model, fe_truncate (budget - fe_width model) directory)
+        else (fe_truncate budget model, "")
+      in
+      fg cyan model
+      ^ (if directory = "" then ""
+         else dim " · " ^ fg green directory)
       ^ context
     in
     let footer_line =

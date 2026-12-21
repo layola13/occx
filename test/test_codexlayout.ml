@@ -184,4 +184,57 @@ let () =
            check "question progress" (contains footer "Question 1/1");
            check "question option" (contains footer "Alpha");
            check "question none-of-above" (contains footer "None of the above"));
+      (* network approval wording (approval_overlay.rs) *)
+      let network_state =
+        ( "approval",
+          Json.Object
+            [ ("action", Json.String "webfetch");
+              ("resources", Json.Array [ Json.String "example.com" ]);
+              ("message", Json.String "");
+              ("stage", Json.String "permission");
+              ( "options",
+                Json.Array
+                  [ Json.String "Allow once"; Json.String "Always allow";
+                    Json.String "Reject" ] );
+              ("selected", Json.Number "0");
+              ("alwaysLines", Json.Array []);
+              ("rejectMessage", Json.String "") ] )
+        :: state
+      in
+      (match
+         Frontend_plugin.frame renderer ~width:80 ~height:24 ~settled:[]
+           ~live:[] ~state_fields:network_state
+       with
+       | None -> failwith "network approval frame"
+       | Some frame ->
+           let footer =
+             strip_ansi (String.concat "\n" frame.Frontend_plugin.footer)
+           in
+           check "network title"
+             (contains footer
+                "Do you want to approve network access to \"example.com\"?");
+           check "network once label"
+             (contains footer "Yes, just this once");
+           check "network always label"
+             (contains footer "allow this host for this conversation"));
+      (* narrow footer: statusline truncates, never overflows *)
+      let narrow_state =
+        List.map
+          (fun (key, value) ->
+            if key = "directory" then
+              (key, Json.String "/very/long/path/that/keeps/going/onwards")
+            else (key, value))
+          state
+      in
+      (match
+         Frontend_plugin.frame renderer ~width:40 ~height:24 ~settled:[]
+           ~live:[] ~state_fields:narrow_state
+       with
+       | None -> failwith "narrow frame"
+       | Some frame ->
+           let footer =
+             strip_ansi (String.concat "\n" frame.Frontend_plugin.footer)
+           in
+           check "footer truncates directory"
+             (not (contains footer "keeps/going/onwards")));
       print_endline "test_codexlayout ok"
