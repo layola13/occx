@@ -2127,6 +2127,7 @@ let start_standalone ?(command = [ "opencode"; "serve" ]) () =
           end
         in
         let line = read_line () in
+        Debug_log.logf "standalone readiness line: %s" line;
         Unix.close stdout_read;
         match Json.parse line with
         | Ok json -> (
