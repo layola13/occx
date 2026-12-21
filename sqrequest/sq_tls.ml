@@ -1858,10 +1858,15 @@ let race_connect ~host addrs =
             | [] -> until_deadline
             | _ -> min until_deadline (max 0. (next_start -. now))
           in
-          match Unix.select [] !pending [] wait with
+          match Unix.select [] !pending !pending wait with
           | exception Unix.Unix_error (Unix.EINTR, _, _) ->
               loop addrs next_start
-          | _, writable, _ ->
+          | _, writable, exceptional ->
+              (* Windows reports a completed nonblocking connect
+                 in the exception set as well as writable;
+                 getsockopt_error below decides success/failure
+                 either way. *)
+              let writable = writable @ exceptional in
               let winner = ref None in
               List.iter
                 (fun fd ->
