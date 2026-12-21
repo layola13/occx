@@ -1,5 +1,5 @@
 (* par216: TUI batch -- session.view acknowledgement + tab
-   unread, tab scroll anchor (message+screenY), mini footer
+   unread, tab scroll anchor (part/group+screenY, par226), mini footer
    program-status, compaction in-place-complete re-anchor,
    Find shown-text counting. Original: context/session-tabs.tsx
    (isUnread/status/ack effect/scrollAnchors),
@@ -308,20 +308,30 @@ let () =
   (* following the bottom saves no anchor *)
   assert (Tui_app.save_scroll_anchor state = None);
   let anchor_start = start_of state "msg_f20" in
-  (* reader a row into msg_f20: its top sits at screen row -1 *)
-  let state = Tui_app.set_offset state (anchor_start + 1 + 1) in
+  (* reader at msg_f20's part row: screen row 0 (the next part
+     sits below its gap row at screen row 2, past the inset) *)
+  let state = Tui_app.set_offset state (anchor_start + 1) in
   let anchor = Option.get (Tui_app.save_scroll_anchor state) in
-  assert (anchor.anchor_message = "msg_f20");
-  assert (anchor.anchor_screen_y = -1);
+  assert (
+    anchor.anchor_target
+    = Tui_message.Anchor_part { message_id = "msg_f20"; part_id = "text:0" });
+  assert (anchor.anchor_screen_y = 0);
   (* restore at a different width: the message lands back on
      its screen row even though absolute rows moved *)
   let narrow = make_state ~width:50 messages in
   let narrow = Tui_app.restore_scroll_anchor narrow (Some anchor) in
-  assert (start_of narrow "msg_f20" + 1 - offset_of narrow = -1);
+  assert (start_of narrow "msg_f20" + 1 - offset_of narrow = 0);
   (* vanished anchor follows the bottom *)
   let gone =
     Tui_app.restore_scroll_anchor narrow
-      (Some { Tui_app.anchor_message = "msg_gone"; anchor_screen_y = 0 })
+      (Some
+         {
+           Tui_app.anchor_target =
+             Tui_message.Anchor_part
+               { message_id = "msg_gone"; part_id = "text:0" };
+           anchor_screen_y = 0;
+           anchor_slack = false;
+         })
   in
   assert (gone.transcript_offset = None);
   (* switch away and back restores by anchor; closing the tab
@@ -336,7 +346,7 @@ let () =
     (fun m -> ignore (Session.add_message home_session m))
     (List.init 5 (fun i -> filler (200 + i)));
   let state = Tui_app.switch_session state home_session in
-  assert (offset_of state = anchor_start + 1 + 1);
+  assert (offset_of state = anchor_start + 1);
   let state = Tui_app.forget_tab_scroll state "ses_x" in
   assert (not (List.mem_assoc "ses_x" state.tab_scroll));
   (* anchor inside a since-folded summary goes to its divider *)
@@ -349,7 +359,14 @@ let () =
   let header = start_of state "msg_c" in
   let state =
     Tui_app.restore_scroll_anchor state
-      (Some { Tui_app.anchor_message = "msg_c"; anchor_screen_y = -4 })
+      (Some
+         {
+           Tui_app.anchor_target =
+             Tui_message.Anchor_part
+               { message_id = "msg_c"; part_id = "message" };
+           anchor_screen_y = -4;
+           anchor_slack = false;
+         })
   in
   assert (offset_of state = header + 1);
 

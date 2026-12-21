@@ -43,6 +43,37 @@ let unread attention =
   | Some _, None -> true
   | _ -> false
 
+(* Reactive other-tab unread (context/session-tabs.tsx status()
+   reads data.session.get, a store fed by session events): the
+   local snapshot and a fresh row read merge monotonically --
+   idle/viewed never regress, and the outcome follows whichever
+   idle watermark is newer, so a foreign completion (fresh idle)
+   lights the badge and a foreign acknowledgement (fresh viewed)
+   clears it, while a locally-driven session whose row write lags
+   keeps its in-memory terminal state. *)
+let merge_attention local remote =
+  let idle, outcome =
+    match (local.idle, remote.idle) with
+    | Some l, Some r when r > l -> (Some r, remote.outcome)
+    | Some _ as idle, _ -> (idle, local.outcome)
+    | None, idle -> (idle, remote.outcome)
+  in
+  let viewed =
+    match (local.viewed, remote.viewed) with
+    | Some l, Some r -> Some (max l r)
+    | (Some _ as v), None -> v
+    | None, v -> v
+  in
+  { idle; viewed; outcome; updated = max local.updated remote.updated }
+
+let attention_of_session (session : Session.t) =
+  {
+    idle = session.Session.time_idle;
+    viewed = session.Session.time_viewed;
+    outcome = session.Session.outcome;
+    updated = session.Session.time_updated;
+  }
+
 (* session-tabs.tsx status.unread: root only, failed outcome is
    the error badge, anything else activity. *)
 let unread_kind ~idle ~viewed ~outcome =
@@ -52,8 +83,10 @@ let unread_kind ~idle ~viewed ~outcome =
 
 (* The session.view acknowledgement effect (session-tabs.tsx):
    viewed state is server-global, so it runs even with tabs
-   disabled. Only while the terminal is focused and a session
-   route is shown; the watermark is recorded before the request
+   disabled. Only while the terminal is focused (the focused
+   signal starts undefined and the effect requires === true, so
+   the caller passes [focused = Some true], never a default) and
+   a session route is shown; the watermark is recorded before the request
    so event-driven re-runs don't re-post it. A failure forgets
    the watermark and retries with backoff (250ms doubling,
    capped at 5s); a success resets the attempt count. *)

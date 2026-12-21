@@ -154,13 +154,17 @@ type split_pane = {
      request that opened the split *)
 }
 
-(* context/session-tabs.tsx ScrollAnchor: the message at the
-   viewport top edge and its screen row (negative above the
-   viewport). Restoring by message+screenY survives history
-   growth, folds and width changes that an absolute offset
-   does not. The original anchors parts/groups; message is the
-   granularity this renderer registers. *)
-type scroll_anchor = { anchor_message : string; anchor_screen_y : int }
+(* context/session-tabs.tsx ScrollAnchor: the part/group target
+   at the viewport top edge, its screen row (negative above the
+   viewport), and whether a message jump had blank navigation
+   slack rows below the transcript. Restoring by target+screenY
+   survives history growth, folds and width changes that an
+   absolute offset does not. *)
+type scroll_anchor = {
+  anchor_target : Tui_message.anchor_target;
+  anchor_screen_y : int;
+  anchor_slack : bool;
+}
 
 type state = {
   live : Tui_live.state;
@@ -382,6 +386,20 @@ type state = {
      must land back at the same place, not sticky-bottom.
      None = following the bottom (no anchor saved). *)
   tab_scroll : (string * scroll_anchor option) list;
+  (* routes/session navigationMessage/navigationSlack: a message
+     jump aligns its target at the viewport top, adding blank
+     slack rows below the transcript when the tail is too short
+     to scroll that far. Either one makes the reader away from
+     the bottom and unsticks sticky scroll until cleared
+     (manual transcript move, toBottom, resize, session switch). *)
+  navigation_message : string option;
+  navigation_slack : int;
+  (* reactive other-tab attention (context/session-tabs.tsx
+     status reads the event-fed data.session store): the wiring
+     polls fresh idle/viewed/outcome for open tabs on the idle
+     tick and merges them here, so a foreign completion lights
+     the unread badge without a data refresh *)
+  tab_attention : (string * Session_view.attention) list;
   (* compaction ids seen running on the last tick: one that
      completes and folds in place re-anchors like the fold
      effect (routes/session), without a reload *)
@@ -779,6 +797,80 @@ let with_registry_lock f =
 
 let drive_running session_id =
   with_registry_lock (fun () -> Hashtbl.mem drive_registry session_id)
+
+(* context/session-tabs.tsx status(): busy while the session
+   (or a background drive for it) runs, attention "permission"
+   while its permission ask is pending, else "question" while
+   its form is pending; unread reads the root session's
+   idle/viewed watermark (failed outcome is the error badge).
+   The viewed session reads its live object (the ack clears it
+   in place); other tabs read the reactive tab_attention feed,
+   falling back to the sessions snapshot. *)
+let tab_status_of state (tab : Tui_sidebar.tab) =
+  let session = (tui state).Tui.session in
+  let current = session.Session.id in
+  let busy =
+    (tab.session_id = current && is_running state)
+    || drive_running tab.session_id
+    || Session_claim.foreign_active tab.session_id
+  in
+  let attention =
+    if
+      state.permission_owner = Some tab.session_id
+      && state.live.Tui_live.permission <> None
+    then Some Tui_sidebar.Attention_permission
+    else if
+      state.form_owner = Some tab.session_id && state.form_prompt <> None
+    then Some Tui_sidebar.Attention_question
+    else None
+  in
+  let unread =
+    let kind =
+      if tab.session_id = current then
+        Session_view.unread_kind ~idle:session.time_idle
+          ~viewed:session.time_viewed ~outcome:session.outcome
+      else
+        match List.assoc_opt tab.session_id state.tab_attention with
+        | Some attention ->
+            Session_view.unread_kind ~idle:attention.idle
+              ~viewed:attention.viewed ~outcome:attention.outcome
+        | None -> (
+            match
+              List.find_opt
+                (fun (entry : Tui_dialog.session_entry) ->
+                  entry.id = tab.session_id)
+                state.sessions
+            with
+            | Some entry ->
+                Session_view.unread_kind ~idle:entry.idle_ms
+                  ~viewed:entry.viewed_ms ~outcome:entry.outcome
+            | None -> None)
+    in
+    match kind with
+    | Some `Error -> Some Tui_sidebar.Error_unread
+    | Some `Activity -> Some Tui_sidebar.Activity
+    | None -> None
+  in
+  { tab with Tui_sidebar.busy; attention; unread }
+
+(* Merge a fresh attention poll for the open tabs (the wiring's
+   idle-tick read of the session rows, the event-fed
+   data.session store in the original). Identity when nothing
+   changed, so idle frames still skip. *)
+let apply_tab_attention state updates =
+  let merged =
+    List.map
+      (fun (id, fresh) ->
+        let attention =
+          match List.assoc_opt id state.tab_attention with
+          | Some previous -> Session_view.merge_attention previous fresh
+          | None -> fresh
+        in
+        (id, attention))
+      updates
+  in
+  if merged = state.tab_attention then state
+  else { state with tab_attention = merged }
 
 (* composer/tabs.ts busyCounts + footer.tsx live labels: running
    background shells/scripts/subagents of this session. The shell
@@ -2035,6 +2127,9 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       tab_did_drag = false;
       tab_drafts = [];
       tab_scroll = [];
+      navigation_message = None;
+      navigation_slack = 0;
+      tab_attention = [];
       running_compactions = [];
       live_by_session = [];
       plugin_panel_focused = false;
@@ -2389,7 +2484,7 @@ let transcript_bottom_of state =
 let transcript_geometry state =
   let width = transcript_width_of state in
   let total =
-    1
+    1 + state.navigation_slack
     + Tui_live.transcript_total ~diff_view:(diff_view_of_setting state)
         ~diff_wrap:(diff_wrap_of_setting state)
         ?find:(find_view_of state)
@@ -2413,20 +2508,51 @@ let transcript_geometry state =
 let set_offset state offset =
   let _, _, max_offset, _ = transcript_geometry state in
   let offset = max 0 (min offset max_offset) in
+  (* sticky bottom only without navigation: a jump target at the
+     slack-extended maximum is still away from the bottom *)
+  let sticky =
+    offset >= max_offset && state.navigation_slack = 0
+    && state.navigation_message = None
+  in
   {
     state with
-    transcript_offset =
-      (if offset >= max_offset then None else Some offset);
+    transcript_offset = (if sticky then None else Some offset);
     latest_hovered =
-      (if offset >= max_offset then false else state.latest_hovered);
+      (if sticky then false else state.latest_hovered);
   }
 
+(* routes/session isAwayFromBottom: navigation message/slack
+   count as away even at the scroll maximum *)
 let away_from_bottom_of state =
-  match state.transcript_offset with
-  | None -> false
-  | Some _ ->
-      let _, _, max_offset, offset = transcript_geometry state in
-      offset < max_offset
+  if state.navigation_message <> None || state.navigation_slack > 0
+  then true
+  else
+    match state.transcript_offset with
+    | None -> false
+    | Some _ ->
+        let _, _, max_offset, offset = transcript_geometry state in
+        offset < max_offset
+
+(* clearMessageNavigation *)
+let clear_message_navigation state =
+  if state.navigation_message = None && state.navigation_slack = 0
+  then state
+  else { state with navigation_message = None; navigation_slack = 0 }
+
+(* message-navigation.ts messageNavigationSlack *)
+let navigation_slack_for state ~top =
+  let total, view, _, _ = transcript_geometry state in
+  let content_height = total - state.navigation_slack in
+  max 0 (top + view - content_height)
+
+(* alignMessage: pin the message, size the slack so [top] is
+   reachable, scroll there *)
+let align_message state message_id top =
+  let top = max 0 top in
+  let slack = navigation_slack_for state ~top in
+  set_offset
+    { state with navigation_message = Some message_id; navigation_slack = slack }
+    top
 
 (* Shared Tui_message arguments for row geometry queries. *)
 let message_row_starts_of state =
@@ -2460,6 +2586,36 @@ let message_row_starts_of state =
 let group_summary_rows_of state =
   let tui = tui state in
   Tui_message.group_summary_rows ~color:false ~theme:tui.Tui.theme
+    ?model_name:
+      (if tui.Tui.model_label <> "" then Some tui.Tui.model_label
+       else None)
+    ~thinking:(if tui.Tui.thinking_show then Tui_message.Show else Hide)
+    ~tps:tui.Tui.tps_show
+    ~verbosity:(Tui_message.verbosity_of_string tui.Tui.session_verbosity)
+    ~grouping:
+      (if tui.Tui.session_grouping_auto then Tui_message.Grouping_auto
+       else Tui_message.Grouping_none)
+    ~markdown:
+      (if tui.Tui.session_markdown_source then Tui_message.Source
+       else Tui_message.Rendered)
+    ~expanded_groups:state.live.expanded_reasoning_groups
+    ~compaction_fold:tui.Tui.compaction_fold
+    ?find:(find_view_of state)
+    ~subagent_costs:(subagent_costs_of state)
+    ~model_names:(model_names_of state)
+    ~subagent_running:(subagent_running_of state)
+    ~frame:state.live.frame
+    ~diff_view:(diff_view_of_setting state)
+    ~diff_wrap:(diff_wrap_of_setting state)
+    ~width:(transcript_width_of state)
+    (Session.history tui.Tui.session)
+
+(* anchors.ts registry for the current transcript, same render
+   arguments as the summary rows *)
+let timeline_anchors_of state =
+  let tui = tui state in
+  Tui_message.timeline_anchors ~color:tui.Tui.color_enabled
+    ~theme:tui.Tui.theme
     ?model_name:
       (if tui.Tui.model_label <> "" then Some tui.Tui.model_label
        else None)
@@ -2659,70 +2815,123 @@ let running_compaction_ids_of session =
        | _ -> None)
 
 (* saveScrollAnchor: following the bottom saves nothing. Else
-   the anchor is the last message whose top sits at or above
-   the viewport top, keeping its screen row; no candidate
-   (everything below) anchors the first message. The original
-   insets assistant/group part anchors by 1 because the part
-   node sits below its header/gap row; a message anchor's top
-   is that header row, so the inset is 0 here. *)
+   the anchor is the mounted part/group whose top sits at or
+   above the viewport top edge (assistant/group targets inset
+   by 1: their node sits below the header/gap row), keeping its
+   screen row and whether navigation slack is present; no
+   candidate (everything below) anchors the first mounted
+   target. *)
 let save_scroll_anchor state =
   if not (away_from_bottom_of state) then None
   else
     let _, _, _, offset = transcript_geometry state in
     let candidates =
-      message_row_starts_of state
-      |> List.filter (fun (_, _, height) -> height > 0)
-      |> List.map (fun (id, start, _) -> (id, start + 1 - offset))
+      timeline_anchors_of state
+      |> List.map (fun (anchor : Tui_message.timeline_anchor) ->
+             let screen_y = anchor.anchor_row + 1 - offset in
+             let inset =
+               match anchor.anchor_target with
+               | Tui_message.Anchor_group _ -> 1
+               | Tui_message.Anchor_part _ ->
+                   if anchor.anchor_assistant then 1 else 0
+             in
+             (anchor, screen_y, inset))
     in
     let anchor =
       List.fold_left
-        (fun best (id, screen_y) ->
-          if screen_y > 0 then best
+        (fun best (anchor, screen_y, inset) ->
+          if screen_y > inset then best
           else
             match best with
             | Some (_, best_y) when best_y >= screen_y -> best
-            | _ -> Some (id, screen_y))
+            | _ -> Some (anchor, screen_y))
         None candidates
     in
-    match anchor with
-    | Some (id, screen_y) ->
-        Some { anchor_message = id; anchor_screen_y = screen_y }
-    | None -> (
-        match candidates with
-        | (id, screen_y) :: _ ->
-            Some { anchor_message = id; anchor_screen_y = screen_y }
-        | [] -> None)
+    let chosen =
+      match anchor with
+      | Some _ as chosen -> chosen
+      | None -> (
+          match candidates with
+          | (anchor, screen_y, _) :: _ -> Some (anchor, screen_y)
+          | [] -> None)
+    in
+    Option.map
+      (fun ((anchor : Tui_message.timeline_anchor), screen_y) ->
+        {
+          anchor_target = anchor.anchor_target;
+          anchor_screen_y = screen_y;
+          anchor_slack = state.navigation_slack > 0;
+        })
+      chosen
 
-(* restoreScrollPosition: land the anchored message back on
+(* restoreScrollPosition: land the anchored part/group back on
    its screen row. A place deeper than the gap below a summary
    that has since folded was inside the summary and goes back
-   to its divider line. A vanished anchor (or none saved)
-   follows the bottom. *)
+   to its divider line. A target that is no longer mounted
+   (vanished, or folded inside a collapsed group) follows the
+   bottom. When the tail is too short to scroll the target to
+   its row, navigation slack rows are added -- unless a folded
+   summary from the anchor onward shrank the transcript, where
+   blank rows must not stand in for it and the scroll clamps. *)
 let restore_scroll_anchor state anchor =
+  let state = clear_message_navigation state in
   match anchor with
   | None -> { state with transcript_offset = None }
   | Some anchor -> (
-      match
+      let mounted =
         List.find_opt
-          (fun (id, _, _) -> id = anchor.anchor_message)
-          (message_row_starts_of state)
-      with
+          (fun (candidate : Tui_message.timeline_anchor) ->
+            Tui_message.anchor_key candidate.anchor_target
+            = Tui_message.anchor_key anchor.anchor_target)
+          (timeline_anchors_of state)
+      in
+      match mounted with
       | None -> { state with transcript_offset = None }
-      | Some (_, start, _) ->
-          let folded_compaction =
+      | Some mounted ->
+          let history = Session.history (tui state).Tui.session in
+          let folded_compaction message =
             (tui state).Tui.compaction_fold
-            && List.exists
-                 (fun message ->
-                   Message.id message = anchor.anchor_message
-                   && Tui_message.compaction_can_fold message
-                   && not (compaction_expanded_of state anchor.anchor_message))
-                 (Session.history (tui state).Tui.session)
+            && Tui_message.compaction_can_fold message
+            && not (compaction_expanded_of state (Message.id message))
+          in
+          let anchor_is_folded =
+            match anchor.anchor_target with
+            | Tui_message.Anchor_part { message_id; _ } ->
+                List.exists
+                  (fun message ->
+                    Message.id message = message_id
+                    && folded_compaction message)
+                  history
+            | Tui_message.Anchor_group _ -> false
           in
           let screen_y =
-            if anchor.anchor_screen_y < -1 && folded_compaction then 0
+            if anchor.anchor_screen_y < -1 && anchor_is_folded then 0
             else anchor.anchor_screen_y
           in
-          set_offset state (start + 1 - screen_y))
+          let target = mounted.anchor_row + 1 - screen_y in
+          let total, view, maximum, _ = transcript_geometry state in
+          if target <= maximum then set_offset state target
+          else
+            let shrunk =
+              (not anchor.anchor_slack)
+              && (let rec from_anchor = function
+                    | [] -> false
+                    | message :: rest ->
+                        if
+                          Message.id message
+                          = mounted.anchor_message_id
+                        then
+                          List.exists folded_compaction (message :: rest)
+                        else from_anchor rest
+                  in
+                  from_anchor history)
+            in
+            if shrunk then set_offset state target
+            else
+              let slack =
+                max 0 (target + view - total)
+              in
+              set_offset { state with navigation_slack = slack } target)
 
 (* Closing a tab drops its anchor (scrollAnchors.delete): a
    reopened tab starts at the bottom, not the old place. *)
@@ -2797,8 +3006,15 @@ let center_find_match state (m : Tui_find.match_) =
               lines;
             Option.value !found ~default:0
       in
-      let _, view, _, _ = transcript_geometry state in
-      set_offset state (start + 1 + row_in_message - (view / 2))
+      let total, view, _, _ = transcript_geometry state in
+      let content = total - state.navigation_slack in
+      let top =
+        max 0
+          (min
+             (start + 1 + row_in_message - (view / 2))
+             (content - view))
+      in
+      align_message state m.message_id top
 
 (* revealFind: Find's current match holds its compaction open
    and scrolls to center. *)
@@ -4790,9 +5006,10 @@ let transcript_inner_width state =
 let transcript_metrics state =
   let width = transcript_inner_width state in
   let height = height state in
-  (* body window total includes the leading pad row *)
+  (* body window total includes the leading pad row and any
+     navigation slack rows below the transcript *)
   let total =
-    1
+    1 + state.navigation_slack
     + Tui_live.transcript_total ~diff_view:(diff_view_of_setting state)
         ~diff_wrap:(diff_wrap_of_setting state)
         ?find:(find_view_of state)
@@ -4818,33 +5035,46 @@ let transcript_metrics state =
 let set_transcript_offset state offset =
   let _, _, max_offset, _ = transcript_metrics state in
   let offset = max 0 (min offset max_offset) in
+  let sticky =
+    offset >= max_offset && state.navigation_slack = 0
+    && state.navigation_message = None
+  in
   {
     state with
-    transcript_offset =
-      (if offset >= max_offset then None else Some offset);
+    transcript_offset = (if sticky then None else Some offset);
     latest_hovered =
-      (if offset >= max_offset then false else state.latest_hovered);
+      (if sticky then false else state.latest_hovered);
   }
 
+(* moveTranscript: a manual move ends message navigation *)
 let move_transcript state delta =
   let _, _, _, offset = transcript_metrics state in
-  set_transcript_offset state (offset + delta)
+  set_transcript_offset (clear_message_navigation state) (offset + delta)
 
-let transcript_first state = set_transcript_offset state 0
+let transcript_first state =
+  set_transcript_offset (clear_message_navigation state) 0
 
 let jump_latest_label = "Jump to latest \u{2193}"
 
+(* toBottom: clearMessageNavigation + sticky bottom *)
 let transcript_last state =
-  { state with transcript_offset = None; latest_hovered = false }
+  {
+    (clear_message_navigation state) with
+    transcript_offset = None;
+    latest_hovered = false;
+  }
 
 (* routes/session awayFromBottom: scrolled above the sticky
    bottom (offset below max); at the bottom re-sticks to None *)
 let away_from_bottom state =
-  match state.transcript_offset with
-  | None -> false
-  | Some _ ->
-      let _, _, max_offset, offset = transcript_metrics state in
-      offset < max_offset
+  if state.navigation_message <> None || state.navigation_slack > 0
+  then true
+  else
+    match state.transcript_offset with
+    | None -> false
+    | Some _ ->
+        let _, _, max_offset, offset = transcript_metrics state in
+        offset < max_offset
 
 (* jumpToMessage (routes/session): scroll the transcript so the
    message's first row is at the viewport top. Timeline/Fork
@@ -4855,8 +5085,21 @@ let message_line_offset state message_id =
     (message_row_starts_of state)
 
 let jump_to_message state message_id =
-  match message_line_offset state message_id with
-  | Some offset -> set_transcript_offset state offset
+  (* anchors.forMessage: the message's first mounted part/group;
+     assistant targets inset by 1 (the gap row above the part) *)
+  match
+    List.find_opt
+      (fun (anchor : Tui_message.timeline_anchor) ->
+        anchor.anchor_message_id = message_id
+        &&
+        match anchor.anchor_target with
+        | Tui_message.Anchor_part { message_id = id; _ } -> id = message_id
+        | Tui_message.Anchor_group _ -> true)
+      (timeline_anchors_of state)
+  with
+  | Some anchor ->
+      let inset = if anchor.anchor_assistant then 1 else 0 in
+      align_message state message_id (anchor.anchor_row + 1 - inset)
   | None -> state
 
 (* DialogTimeline/DialogFork onMove: preview the focused user
@@ -5399,7 +5642,7 @@ let admit_pending ?(mentions = []) state ~delivery ~text ~files =
     }
   in
   !pending_admit_hook entry;
-  { state with queued = state.queued @ [ entry ]; transcript_offset = None }
+  { (clear_message_navigation state) with queued = state.queued @ [ entry ]; transcript_offset = None }
 
 (* Command dispatch: commands this layer can perform itself
    (dialogs, sidebar, composer, theme, exit, editor) are done;
@@ -6269,9 +6512,13 @@ let rec dispatch_command state command =
   | "model.cycle_favorite_reverse" -> cycle_model state ~favorite:true (-1)
   | "session.message.next" | "session.message.previous"
   | "session.message.user.next" | "session.message.user.previous" ->
-      (* routes/session scrollToMessage: jump to the next/previous
-         message boundary from the current scroll top (userOnly
-         restricts to user messages); no target leaves the view *)
+      (* routes/session scrollToMessage + message-navigation.ts
+         findMessageBoundary: boundaries are the first mounted
+         anchor of each user message with text / assistant
+         message with a text part; walking continues from the
+         navigation message when one is pinned, else from the
+         scroll top. alignMessage adds navigation slack when
+         the target sits too close to the tail. *)
       let user_only =
         command = "session.message.user.next"
         || command = "session.message.user.previous"
@@ -6280,27 +6527,59 @@ let rec dispatch_command state command =
         command = "session.message.next"
         || command = "session.message.user.next"
       in
-      let _, _, _, offset = transcript_metrics state in
-      let offsets =
-        Session.history (tui state).Tui.session
-        |> List.filter_map (fun message ->
-               if user_only && Message.type_name message <> "user" then
-                 None
-               else
-                 Option.map
-                   (fun line -> (line, Message.id message))
-                   (message_line_offset state (Message.id message)))
-      in
-      let target =
-        if forward then
-          List.find_opt (fun (line, _) -> line > offset) offsets
+      let history = Session.history (tui state).Tui.session in
+      let anchors = timeline_anchors_of state in
+      let boundary message =
+        let eligible =
+          match message with
+          | Message.User _ ->
+              String.trim (Message.text_of message) <> ""
+          | Message.Assistant { content; _ } ->
+              (not user_only)
+              && List.exists
+                   (function
+                     | Message.Text { text; _ } -> String.trim text <> ""
+                     | _ -> false)
+                   content
+          | _ -> false
+        in
+        if not eligible then None
         else
-          List.rev offsets
-          |> List.find_opt (fun (line, _) -> line < offset)
+          List.find_opt
+            (fun (anchor : Tui_message.timeline_anchor) ->
+              anchor.anchor_message_id = Message.id message)
+            anchors
+          |> Option.map (fun (anchor : Tui_message.timeline_anchor) ->
+                 let y = anchor.anchor_row + 1 in
+                 let top =
+                   if anchor.anchor_assistant then max 0 (y - 1) else y
+                 in
+                 (Message.id message, y, top))
+      in
+      let boundaries = List.filter_map boundary history in
+      let _, _, _, offset = transcript_metrics state in
+      let target =
+        match state.navigation_message with
+        | Some current -> (
+            let rec index i = function
+              | [] -> None
+              | (id, _, _) :: _ when id = current -> Some i
+              | _ :: rest -> index (i + 1) rest
+            in
+            match index 0 boundaries with
+            | Some i ->
+                List.nth_opt boundaries (if forward then i + 1 else i - 1)
+            | None -> None)
+        | None ->
+            if forward then
+              List.find_opt (fun (_, y, _) -> y > offset) boundaries
+            else
+              List.rev boundaries
+              |> List.find_opt (fun (_, y, _) -> y < offset)
       in
       (match target with
-       | Some (_, message_id) ->
-           (close_dialog (jump_to_message state message_id), Continue)
+       | Some (message_id, _, top) ->
+           (close_dialog (align_message state message_id top), Continue)
        | None -> (state, Continue))
   | "session.messages_last_user" ->
       (* routes/session: jump to the most recent user message
@@ -7705,7 +7984,7 @@ let submit_prompt_inner ?(files = []) ?(mentions = []) ?(admit = true) state tex
     in
     (* submitting re-sticks the transcript to the bottom
        (routes/session toBottom on submit) *)
-    ({ state with live; transcript_offset = None }, Submit text)
+    ({ (clear_message_navigation state) with live; transcript_offset = None }, Submit text)
   end
 
 (* typed slash command (autocomplete dismissed, pasted, or with
@@ -9250,7 +9529,31 @@ let plugin_command_for_key state event =
       |> (function [] -> None | command :: _ -> Some command)
 
 let step_tabs_key state key =
-  let tabs, action = Tui_sidebar.step_tabs state.tabs key in
+  (* cycleUnread reads live status (unread/attention), which the
+     stored tabs do not carry: overlay it for the step, then
+     strip it back off so stored tabs stay status-free *)
+  let overlaid =
+    {
+      state.tabs with
+      Tui_sidebar.tabs = List.map (tab_status_of state) state.tabs.tabs;
+    }
+  in
+  let tabs, action = Tui_sidebar.step_tabs overlaid key in
+  let tabs =
+    {
+      tabs with
+      Tui_sidebar.tabs =
+        List.map
+          (fun (tab : Tui_sidebar.tab) ->
+            {
+              tab with
+              Tui_sidebar.busy = false;
+              attention = None;
+              unread = None;
+            })
+          tabs.tabs;
+    }
+  in
   let state = { state with tabs } in
   match action with
   | Tui_sidebar.Activate session_id -> (state, Activate_session session_id)
@@ -12196,7 +12499,10 @@ let content_lines_inner ?color ~width ~height state =
           ~diff_wrap:(diff_wrap_of_setting state)
           ~pending_lines:
             (compaction_queued_lines ?color ~width state
-             @ steer_pending_lines ?color ~width state)
+             @ steer_pending_lines ?color ~width state
+             (* navigation slack: blank rows below the transcript
+                so a jump target can reach the viewport top *)
+             @ List.init state.navigation_slack (fun _ -> ""))
           ?find:(find_view_of state)
           ~subagent_costs:(subagent_costs_of state)
           ~model_names:(model_names_of state)
@@ -12755,58 +13061,9 @@ let fork_pending_lines ~width ~height _state =
    its form is pending. Tabs carry no live status of their own,
    so overlay it at render time. *)
 let tabs_with_status state (tabs_state : Tui_sidebar.tabs_state) =
-  let session = (tui state).Tui.session in
-  let current = session.Session.id in
   {
     tabs_state with
-    Tui_sidebar.tabs =
-      List.map
-        (fun (tab : Tui_sidebar.tab) ->
-          let busy =
-            (tab.session_id = current && is_running state)
-            || drive_running tab.session_id
-            || Session_claim.foreign_active tab.session_id
-          in
-          let attention =
-            if
-              state.permission_owner = Some tab.session_id
-              && state.live.Tui_live.permission <> None
-            then Some Tui_sidebar.Attention_permission
-            else if
-              state.form_owner = Some tab.session_id
-              && state.form_prompt <> None
-            then Some Tui_sidebar.Attention_question
-            else None
-          in
-          (* session-tabs.tsx status.unread: root session only,
-             idle past the viewed watermark; failed outcome is
-             the error badge. The viewed session reads its live
-             object (the ack clears it in place); other tabs read
-             the sessions snapshot. *)
-          let unread =
-            let kind =
-              if tab.session_id = current then
-                Session_view.unread_kind ~idle:session.time_idle
-                  ~viewed:session.time_viewed ~outcome:session.outcome
-              else
-                match
-                  List.find_opt
-                    (fun (entry : Tui_dialog.session_entry) ->
-                      entry.id = tab.session_id)
-                    state.sessions
-                with
-                | Some entry ->
-                    Session_view.unread_kind ~idle:entry.idle_ms
-                      ~viewed:entry.viewed_ms ~outcome:entry.outcome
-                | None -> None
-            in
-            match kind with
-            | Some `Error -> Some Tui_sidebar.Error_unread
-            | Some `Activity -> Some Tui_sidebar.Activity
-            | None -> None
-          in
-          { tab with Tui_sidebar.busy; attention; unread })
-        tabs_state.Tui_sidebar.tabs;
+    Tui_sidebar.tabs = List.map (tab_status_of state) tabs_state.Tui_sidebar.tabs;
   }
 
 let render_lines_base ?color ~width ~height state =
@@ -13553,6 +13810,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
     state (event : Tui_notty.term_event) =
   match event with
   | `Resize (width, height) ->
+      (* dimensions effect: clearMessageNavigation on resize *)
+      let state = clear_message_navigation state in
       let width, height = Tui_util.clamp_terminal_size width height in
       let app = state.live.app in
       let state =

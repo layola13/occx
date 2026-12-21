@@ -97,7 +97,7 @@ let () =
   assert (!Tui_notty.kitty_keyboard_flags = Some 3);
   assert (!Tui_notty.kitty_graphics_reported);
   assert (!Tui_notty.color_scheme_reported = Some 1);
-  assert (!Tui_notty.terminal_focused);
+  assert (!Tui_notty.terminal_focused = Some true);
   (* split DCS reply across reads waits in pending *)
   let decoder = Tui_notty.create_input_decoder () in
   Tui_notty.decoder_feed decoder "\027P>|WezTerm";

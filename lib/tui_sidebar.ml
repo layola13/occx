@@ -1247,7 +1247,7 @@ let step_tabs state = function
   | Alt_shift_down -> (
       match
         cycle_tab
-          ~matches:(fun t -> t.unread <> None)
+          ~matches:(fun t -> t.unread <> None || t.attention <> None)
           state.tabs state.active 1
       with
       | Some tab -> activate_cyclic state tab.session_id
@@ -1255,7 +1255,7 @@ let step_tabs state = function
   | Alt_shift_up -> (
       match
         cycle_tab
-          ~matches:(fun t -> t.unread <> None)
+          ~matches:(fun t -> t.unread <> None || t.attention <> None)
           state.tabs state.active (-1)
       with
       | Some tab -> activate_cyclic state tab.session_id

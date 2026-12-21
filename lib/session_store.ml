@@ -427,6 +427,8 @@ let reload store session_id =
                     loaded.Session.time_updated;
                   session.Session.time_busy <- loaded.Session.time_busy;
                   session.Session.time_idle <- loaded.Session.time_idle;
+                  session.Session.time_viewed <-
+                    loaded.Session.time_viewed;
                   session.Session.messages_rev <-
                     List.rev (loaded_history @ local_only);
                   session.Session.history_cache <- None;
@@ -471,6 +473,20 @@ let get_metadata store session_id =
       match store.backend with
       | None -> None
       | Some backend -> backend.load_metadata session_id)
+
+(* Fresh metadata row bypassing the cache: another process may
+   have advanced time_idle/time_viewed/outcome (a foreign turn
+   completing, a foreign session.view ack) while our cached copy
+   sits stale. The tab unread badge reads this reactively
+   (data.session.get in the original is event-fed). Falls back
+   to the cached copy without a backend. *)
+let fresh_metadata store session_id =
+  match store.backend with
+  | Some backend -> (
+      match backend.load_metadata session_id with
+      | Some _ as found -> found
+      | None -> get_metadata store session_id)
+  | None -> get_metadata store session_id
 
 (* Insert/replace a locally-held session. Not evictable until
    [mark_persisted]: the caller may hold the only copy. Replacing

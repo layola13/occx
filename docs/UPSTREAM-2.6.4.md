@@ -848,3 +848,38 @@ pty create + connect-token + websocket replay/echo + resize.
   than reactively; headers resolve from the active credential
   rather than the pinned connection, so an account switch can
   briefly send the new token before the next publish re-syncs.
+
+## Batch 18 (par226): TUI tab unread reactive, terminal focus,
+## part/group scroll anchor + navigation slack
+
+Absorbed (context/session-tabs.tsx, routes/session/{anchors,
+anchor-view,index,message-navigation} at v2.6.6), closing the
+Batch 12 gaps:
+
+- Other-tab unread is reactive: the idle/drive tick polls the
+  open tabs' session rows (fresh row merged monotonically with
+  the cached copy: idle/viewed never regress, outcome follows
+  the newer idle), so a foreign completion lights the badge and
+  a foreign session.view ack clears it without a data refresh.
+  cycleUnread now reads live status (unread or attention; the
+  stored tabs carry neither, so it never cycled before).
+  Session_store.reload also copies time_viewed now.
+- Terminal focus is tri-state like the original signal
+  (undefined until a focus report or a key): the session.view
+  ack requires focused === true, and program-status done/error
+  suppression keeps treating undefined as reading.
+- Tab scroll restore anchors the mounted part/group target
+  (anchors.ts registry: exact part IDs, whole-message body
+  part, groupID = first ref + kind + level; collapsed children
+  and footers register nothing) with its screen row and saved
+  slack flag. A target no longer mounted follows the bottom;
+  a folded-compaction place lands on the divider.
+- Navigation slack: message jumps, boundary walks
+  (findMessageBoundary from the pinned navigation message),
+  Find centering and anchor restore add blank rows below the
+  transcript when the tail is too short to align the target,
+  except restore clamps when a folded summary from the anchor
+  onward shrank the transcript and no slack was saved.
+  Navigation message/slack count as away-from-bottom and
+  unstick sticky scroll; manual move, toBottom, resize,
+  submit and session switch clear them.

@@ -1502,6 +1502,13 @@ type hooks = {
     Tui_screens.stash_entry list -> Tui_screens.stash_entry list option;
   on_stash_loaded : unit -> Tui_screens.stash_entry list;
   on_session_metadata : string -> Session.t option;
+  (* reactive tab attention: fresh idle/viewed/outcome for the
+     open tabs (data.session.get is event-fed in the original;
+     here the idle tick re-reads the session rows, merging the
+     cached copy with the fresh row so foreign completions and
+     foreign session.view acks both land) *)
+  on_tab_attention :
+    string list -> (string * Session_view.attention) list;
   (* session.view acknowledgement (session-tabs.tsx): post the
      viewed watermark for the root session being read; Error
      drives the retry backoff *)
@@ -1612,6 +1619,7 @@ let default_hooks =
     on_stash_reload = (fun _ -> None);
     on_stash_loaded = (fun () -> []);
     on_session_metadata = (fun _ -> None);
+    on_tab_attention = (fun _ -> []);
     on_session_view =
       (fun session idle ->
         Session_view.apply_view session ~idle;
@@ -1919,6 +1927,25 @@ let hooks_of_env (env : Tui_data.env) =
     on_stash_loaded = (fun () -> Tui_data.stash_loaded ~path:stash_file);
     on_session_metadata =
       (fun id -> Session_store.get_metadata env.store id);
+    on_tab_attention =
+      (fun ids ->
+        List.filter_map
+          (fun id ->
+            let cached =
+              Option.map Session_view.attention_of_session
+                (Session_store.get_metadata env.store id)
+            in
+            let fresh =
+              Option.map Session_view.attention_of_session
+                (Session_store.fresh_metadata env.store id)
+            in
+            match (cached, fresh) with
+            | Some cached, Some fresh ->
+                Some (id, Session_view.merge_attention cached fresh)
+            | Some attention, None | None, Some attention ->
+                Some (id, attention)
+            | None, None -> None)
+          ids);
     on_session_view =
       (fun session idle ->
         Session_view.apply_view session ~idle;
@@ -2709,6 +2736,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                             metadata)
                 in
                 let unread, outcome =
+                  match List.assoc_opt id st.Tui_app.tab_attention with
+                  | Some attention when id <> current_id ->
+                      ( Session_view.unread attention,
+                        attention.Session_view.outcome )
+                  | _ -> (
                   match metadata with
                   | Some session ->
                       ( (match session.Session.time_idle with
@@ -2719,7 +2751,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                                 < idle
                          | None -> false),
                         session.Session.outcome )
-                  | None -> (false, None)
+                  | None -> (false, None))
                 in
                 let has_jobs =
                   Background_jobs.list id
@@ -2740,7 +2772,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
           in
           let pending =
             Tui_program_status.pending_of ~terminal_results
-              ~focused:(Some (Tui_notty.terminal_focused_value ()))
+              ~focused:(Tui_notty.terminal_focused_value ())
               ~viewed statuses
           in
           let records = ref [] in
@@ -2751,6 +2783,28 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                 true);
           write_program (List.rev !records)
         end)
+    in
+    (* reactive other-tab unread: poll the open tabs' session
+       rows on the idle/drive cadence (throttled; the original
+       is event-fed, this bounds the badge lag to one tick) *)
+    let tab_attention_last = ref 0. in
+    let sync_tab_attention () =
+      let now = Unix.gettimeofday () in
+      if now -. !tab_attention_last >= 0.5 then begin
+        tab_attention_last := now;
+        let st = !state in
+        let ids =
+          st.Tui_app.tabs.Tui_sidebar.tabs
+          |> List.filter (fun (tab : Tui_sidebar.tab) -> not tab.draft)
+          |> List.map (fun (tab : Tui_sidebar.tab) -> tab.session_id)
+        in
+        if ids <> [] then begin
+          let updates = hooks.on_tab_attention ids in
+          if updates <> [] then
+            Tui_app.with_state_lock (fun () ->
+                state := Tui_app.apply_tab_attention !state updates)
+        end
+      end
     in
     (* session.view acknowledgement (session-tabs.tsx): the
        viewed watermark is server-global, so ack even with tabs
@@ -2776,7 +2830,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
         let now = Unix.gettimeofday () in
         let next, post =
           Session_view.ack_due !view_ack ~now
-            ~focused:(Tui_notty.terminal_focused_value ())
+            ~focused:(Tui_notty.terminal_focused_value () = Some true)
             ~session_id:(Session.id session) ~idle:session.time_idle
             ~viewed:session.time_viewed
         in
@@ -2977,6 +3031,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                           state := Tui_app.tick !state
                         end;
                         draw_locked ~force:true ()));
+                (try sync_tab_attention () with _ -> ());
                 (try sync_program_status () with _ -> ());
                 (try sync_session_view () with _ -> ())
               end
@@ -4582,6 +4637,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
        let rec loop () =
          (* OSC 7501 sync + stash watch poll: both ride the idle
             loop cadence (<=1s idle, faster while animating) *)
+         (try sync_tab_attention () with _ -> ());
          (try sync_program_status () with _ -> ());
          (try sync_session_view () with _ -> ());
          let watch_now = Unix.gettimeofday () in

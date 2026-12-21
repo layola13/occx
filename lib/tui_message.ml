@@ -5943,30 +5943,149 @@ let exploration_label entries completed =
   (if completed then "Explored: " else "Exploring: ")
   ^ String.concat ", " names
 
-let rec render_node ctx node =
+(* routes/session/anchors.ts: only mounted parts and actual
+   group headers register. A part target names the exact part
+   (rows.ts partID: tool id, text:<ordinal>, reasoning:<ordinal>,
+   ordinals counting empty parts too); whole non-assistant
+   messages have the canonical body part "message"; derived
+   footer rows register nothing. A group target is anchors.ts
+   groupID: JSON [first ref messageID, partID, kind, level]. *)
+type anchor_target =
+  | Anchor_part of { message_id : string; part_id : string }
+  | Anchor_group of string
+
+type timeline_anchor = {
+  anchor_target : anchor_target;
+  anchor_row : int; (* history-body row of the node top *)
+  anchor_height : int;
+  anchor_message_id : string; (* first ref's message *)
+  anchor_assistant : bool;
+}
+
+let anchor_key = function
+  | Anchor_part { message_id; part_id } ->
+      Printf.sprintf "[\"part\",%S,%S]" message_id part_id
+  | Anchor_group group_id -> Printf.sprintf "[\"group\",%S]" group_id
+
+let part_id_of_entry entry =
+  match entry.te_part with
+  | Some (Message.Tool { id; _ }) -> Some id
+  | Some (Message.Text _) | Some (Message.Reasoning _) -> (
+      let kind =
+        match entry.te_part with
+        | Some (Message.Text _) -> "text"
+        | _ -> "reasoning"
+      in
+      match entry.te_message with
+      | Message.Assistant { content; _ } ->
+          let ordinal =
+            content
+            |> List.filteri (fun i _ -> i < entry.te_part_index)
+            |> List.fold_left
+                 (fun acc part ->
+                   match (kind, part) with
+                   | "text", Message.Text _ -> acc + 1
+                   | "reasoning", Message.Reasoning _ -> acc + 1
+                   | _ -> acc)
+                 0
+          in
+          Some (kind ^ ":" ^ string_of_int ordinal)
+      | _ -> None)
+  | Some (Message.Compaction_part _) -> None
+  | None -> if entry.te_footer then None else Some "message"
+
+(* anchors.ts entryRef *)
+let entry_anchor_target entry =
+  Option.map
+    (fun part_id ->
+      Anchor_part { message_id = Message.id entry.te_message; part_id })
+    (part_id_of_entry entry)
+
+let group_kind_name = function
+  | GActivity -> "activity"
+  | GReasoning -> "reasoning"
+  | GExploration -> "exploration"
+  | GInstructions -> "instructions"
+
+(* anchors.ts groupID + firstRef *)
+let group_anchor_id ~level kind entries =
+  let rec first = function
+    | [] -> None
+    | entry :: rest -> (
+        match part_id_of_entry entry with
+        | Some part_id -> Some (Message.id entry.te_message, part_id)
+        | None -> first rest)
+  in
+  Option.map
+    (fun (message_id, part_id) ->
+      Printf.sprintf "[%S,%S,%S,%d]" message_id part_id
+        (group_kind_name kind) level)
+    (first entries)
+
+
+let rec render_node ?(level = 0) ctx node =
   match node with
   | TEntry entry ->
-      ( render_entry ctx entry,
-        if compaction_foldable ctx entry.te_message then
-          [ (compaction_key (Message.id entry.te_message), 0) ]
-        else [] )
+      let lines = render_entry ctx entry in
+      ( lines,
+        (if compaction_foldable ctx entry.te_message then
+           [ (compaction_key (Message.id entry.te_message), 0) ]
+         else []),
+        (match entry_anchor_target entry with
+         | Some target when lines <> [] ->
+             [
+               {
+                 anchor_target = target;
+                 anchor_row = 0;
+                 anchor_height = List.length lines;
+                 anchor_message_id = Message.id entry.te_message;
+                 anchor_assistant =
+                   (match entry.te_message with
+                    | Message.Assistant _ -> true
+                    | _ -> false);
+               };
+             ]
+         | _ -> []) )
   | TGroup { kind; children; completed; key } -> (
       let entries = concat_map_tail node_entries children in
       let expanded = group_expanded ctx kind key in
+      (* GroupAnchor: the whole group box registers under its
+         groupID while the header actually shows *)
+      let group_anchor height =
+        match group_anchor_id ~level kind entries with
+        | Some group_id when height > 0 ->
+            [
+              {
+                anchor_target = Anchor_group group_id;
+                anchor_row = 0;
+                anchor_height = height;
+                anchor_message_id =
+                  (match entries with
+                   | entry :: _ -> Message.id entry.te_message
+                   | [] -> "");
+                anchor_assistant = false;
+              };
+            ]
+        | _ -> []
+      in
+      let shift_anchors offset anchors =
+        List.map
+          (fun anchor ->
+            { anchor with anchor_row = anchor.anchor_row + offset })
+          anchors
+      in
       let render_children () =
-        let lines, summaries =
-          List.fold_left
-            (fun (lines, summaries) child ->
-              let child_lines, child_summaries = render_node ctx child in
-              let offset = List.length lines in
-              ( append_tail lines child_lines,
-                append_tail summaries
-                  (List.map
-                     (fun (k, o) -> (k, o + offset))
-                     child_summaries) ))
-            ([], []) children
-        in
-        (lines, summaries)
+        List.fold_left
+          (fun (lines, summaries, anchors) child ->
+            let child_lines, child_summaries, child_anchors =
+              render_node ~level:(level + 1) ctx child
+            in
+            let offset = List.length lines in
+            ( append_tail lines child_lines,
+              append_tail summaries
+                (List.map (fun (k, o) -> (k, o + offset)) child_summaries),
+              append_tail anchors (shift_anchors offset child_anchors) ))
+          ([], [], []) children
       in
       match kind with
       | GReasoning ->
@@ -5983,19 +6102,22 @@ let rec render_node ctx node =
                   | _ -> false)
                 parts
             in
-            if thoughts = [] then ([], [])
+            if thoughts = [] then ([], [], [])
             else if not expanded && not ctx.rc_expanded_reasoning then
               let message_completed =
                 if completed then Some 0L else None
               in
-              ( reasoning_group_lines ~color:ctx.rc_color
+              let lines =
+                reasoning_group_lines ~color:ctx.rc_color
                   ~theme:ctx.rc_theme ~animations:ctx.rc_animations
                   ~frame:ctx.rc_frame ?message_completed
-                  ~width:ctx.rc_width parts,
-                [ (key, 0) ] )
+                  ~width:ctx.rc_width parts
+              in
+              (lines, [ (key, 0) ], group_anchor (List.length lines))
             else
               (* expanded: "- Thought..." row, bodies in a
-                 paddingLeft-3 box (group-view.tsx) *)
+                 paddingLeft-3 box (group-view.tsx); each mounted
+                 thought registers its part anchor (ThoughtEntry) *)
               let message_completed =
                 if completed then Some 0L else None
               in
@@ -6016,35 +6138,60 @@ let rec render_node ctx node =
                        in
                        swap 0)
               in
-              let bodies =
-                concat_map_tail
-                  (fun entry ->
+              let bodies, body_anchors =
+                List.fold_left
+                  (fun (lines, anchors) entry ->
                     match entry.te_part with
                     | Some (Message.Reasoning { text; time_completed; _ }) ->
                         let content = reasoning_content text in
-                        if content = "" then []
+                        if content = "" then (lines, anchors)
                         else
                           let border_fg =
                             Tui_theme.decrease ctx.rc_theme
                               ctx.rc_theme.Tui_theme.background_base 1
                           in
-                          ""
-                          :: (markdown_lines ~color:ctx.rc_color
-                                ~theme:ctx.rc_theme ~mode:ctx.rc_markdown
-                                ~fg:ctx.rc_theme.Tui_theme.text_muted
-                                ~width:(max 1 (ctx.rc_width - 8)) content
-                              |> map_tail (fun line ->
-                                     "      "
-                                     ^ styled ~color:ctx.rc_color border_fg
-                                         "\u{2503}"
-                                     ^ " " ^ line))
-                          |> fun lines ->
+                          let block =
+                            ""
+                            :: (markdown_lines ~color:ctx.rc_color
+                                  ~theme:ctx.rc_theme ~mode:ctx.rc_markdown
+                                  ~fg:ctx.rc_theme.Tui_theme.text_muted
+                                  ~width:(max 1 (ctx.rc_width - 8)) content
+                                |> map_tail (fun line ->
+                                       "      "
+                                       ^ styled ~color:ctx.rc_color border_fg
+                                           "\u{2503}"
+                                       ^ " " ^ line))
+                          in
                           ignore time_completed;
-                          lines
-                    | _ -> [])
-                  entries
+                          let anchors =
+                            match entry_anchor_target entry with
+                            | Some target ->
+                                anchors
+                                @ [
+                                    {
+                                      anchor_target = target;
+                                      (* marginTop 1: the blank row
+                                         above the thought box *)
+                                      anchor_row =
+                                        List.length header
+                                        + List.length lines + 1;
+                                      anchor_height =
+                                        List.length block - 1;
+                                      anchor_message_id =
+                                        Message.id entry.te_message;
+                                      anchor_assistant = true;
+                                    };
+                                  ]
+                            | None -> anchors
+                          in
+                          (append_tail lines block, anchors)
+                    | _ -> (lines, anchors))
+                  ([], []) entries
               in
-              (append_tail header bodies, [ (key, 0) ])
+              let lines = append_tail header bodies in
+              ( lines,
+                [ (key, 0) ],
+                group_anchor (List.length lines) @ body_anchors )
       | GExploration ->
           let tools =
             List.filter
@@ -6054,7 +6201,7 @@ let rec render_node ctx node =
                 | _ -> false)
               entries
           in
-          if tools = [] then ([], [])
+          if tools = [] then ([], [], [])
           else if ctx.rc_grouping = Grouping_none then render_children ()
           else
             let all_done =
@@ -6076,13 +6223,18 @@ let rec render_node ctx node =
                 ~pending:label ~complete:done_ label
             in
             if expanded then
-              let child_lines, child_summaries = render_children () in
-              ( append_tail row child_lines,
+              let child_lines, child_summaries, child_anchors =
+                render_children ()
+              in
+              let lines = append_tail row child_lines in
+              ( lines,
                 (key, 0)
                 :: List.map
                      (fun (k, o) -> (k, o + List.length row))
-                     child_summaries )
-            else (row, [ (key, 0) ])
+                     child_summaries,
+                group_anchor (List.length lines)
+                @ shift_anchors (List.length row) child_anchors )
+            else (row, [ (key, 0) ], group_anchor (List.length row))
       | GInstructions ->
           let files =
             List.fold_left
@@ -6106,16 +6258,21 @@ let rec render_node ctx node =
                 ~icon:"\u{25c8}" ~pending:"" ~complete:true label
             in
             if expanded then
-              let child_lines, child_summaries = render_children () in
-              ( append_tail row child_lines,
+              let child_lines, child_summaries, child_anchors =
+                render_children ()
+              in
+              let lines = append_tail row child_lines in
+              ( lines,
                 (key, 0)
                 :: List.map
                      (fun (k, o) -> (k, o + List.length row))
-                     child_summaries )
-            else (row, [ (key, 0) ])
+                     child_summaries,
+                group_anchor (List.length lines)
+                @ shift_anchors (List.length row) child_anchors )
+            else (row, [ (key, 0) ], group_anchor (List.length row))
       | GActivity ->
           let label, active = activity_summary entries completed in
-          if label = "" then ([], [])
+          if label = "" then ([], [], [])
           else
             let row =
               inline_tool_row ~color:ctx.rc_color ~theme:ctx.rc_theme
@@ -6128,22 +6285,27 @@ let rec render_node ctx node =
               (* box gap 1 marginTop 1 between summary and each
                  child group/entry *)
               let child_blocks =
-                List.map (render_node ctx) children
-                |> List.filter (fun (lines, _) -> lines <> [])
+                List.map (render_node ~level:(level + 1) ctx) children
+                |> List.filter (fun (lines, _, _) -> lines <> [])
               in
-              let lines, summaries =
+              let lines, summaries, anchors =
                 List.fold_left
-                  (fun (lines, summaries) (child_lines, child_summaries) ->
+                  (fun (lines, summaries, anchors)
+                       (child_lines, child_summaries, child_anchors) ->
                     let offset = List.length lines + 1 in
                     ( append_tail lines ("" :: child_lines),
                       append_tail summaries
                         (List.map
                            (fun (k, o) -> (k, o + offset))
-                           child_summaries) ))
-                  (row, [ (key, 0) ]) child_blocks
+                           child_summaries),
+                      append_tail anchors
+                        (shift_anchors offset child_anchors) ))
+                  (row, [ (key, 0) ], []) child_blocks
               in
-              (lines, summaries)
-            else (row, [ (key, 0) ]))
+              ( lines,
+                summaries,
+                group_anchor (List.length lines) @ anchors )
+            else (row, [ (key, 0) ], group_anchor (List.length row)))
 
 (* Render the projection into per-message chunks (summary lines
    land in the chunk of the group's first entry; a footer keeps
@@ -6163,9 +6325,10 @@ let render_projection ctx messages =
   in
   let chunks = Array.make (List.length messages) [] in
   let summaries = ref [] in
+  let anchors = ref [] in
   List.iter
     (fun node ->
-      let lines, node_summaries = render_node ctx node in
+      let lines, node_summaries, node_anchors = render_node ctx node in
       if lines <> [] then begin
         let first_entry =
           match node_entries node with
@@ -6184,10 +6347,17 @@ let render_projection ctx messages =
           (fun (key, line_offset) ->
             summaries :=
               (key, chunk_index, offset + line_offset) :: !summaries)
-          node_summaries
+          node_summaries;
+        List.iter
+          (fun anchor ->
+            anchors :=
+              ( { anchor with anchor_row = anchor.anchor_row + offset },
+                chunk_index )
+              :: !anchors)
+          node_anchors
       end)
     nodes;
-  (Array.to_list chunks, List.rev !summaries)
+  (Array.to_list chunks, List.rev !summaries, List.rev !anchors)
 
 let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
     ?(thinking = Hide) ?(tps = true) ?(expanded_reasoning = false)
@@ -6254,7 +6424,7 @@ let message_lines ?color ?theme ?thinking ?tps ?expanded_reasoning
         { ctx with rc_metrics = metrics }
   in
   match render_projection ctx [ message ] with
-  | [ lines ], _ -> lines
+  | [ lines ], _, _ -> lines
   | _ -> []
 
 (* History-body height of one message chunk: its lines plus one
@@ -6278,7 +6448,7 @@ let group_summary_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
       ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages
   in
-  let chunks, summaries = render_projection ctx messages in
+  let chunks, summaries, _anchors = render_projection ctx messages in
   let starts =
     let _, starts =
       List.fold_left
@@ -6292,6 +6462,77 @@ let group_summary_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
     (fun (key, chunk_index, offset) -> (key, starts.(chunk_index) + offset))
     summaries
 
+(* anchors.ts createTimelineAnchors().list(): mounted part/group
+   anchors in history-body coordinates, sorted by row, height > 0
+   only. The app saves/restores tab scroll by these targets. *)
+(* Single-entry anchor cache: save/restore/jump ask in bursts
+   over one history; heights depend only on the key below
+   (color/theme/frame/footer metrics never change a row count).
+   The history list is physically stable across frames
+   (Session.history cache), so identity is a sound key. *)
+let timeline_anchors_cache :
+    (Message.t list * string * timeline_anchor list) option ref =
+  ref None
+
+let timeline_anchors ?color ?theme ?thinking ?tps ?expanded_reasoning
+    ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
+    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages =
+  let cache_key =
+    Printf.sprintf "%d|%s|%s|%s|%s|%s|%b|%b|%s|%s|%s" width
+      (match verbosity with
+       | Some Low -> "low"
+       | Some Medium -> "medium"
+       | Some High -> "high"
+       | None -> "low")
+      (match grouping with
+       | Some Grouping_none -> "none"
+       | _ -> "auto")
+      (match thinking with Some Show -> "show" | _ -> "hide")
+      (match markdown with Some Source -> "source" | _ -> "rendered")
+      (String.concat "," (Option.value expanded_groups ~default:[]))
+      (Option.value expanded_reasoning ~default:false)
+      (Option.value compaction_fold ~default:false)
+      (match diff_view with
+       | Some Unified -> "unified"
+       | Some Split -> "split"
+       | _ -> "auto")
+      (match diff_wrap with Some Wrap_none -> "nowrap" | _ -> "wrap")
+      (match find with
+       | Some find -> Option.value find.fv_found ~default:""
+       | None -> "")
+  in
+  match !timeline_anchors_cache with
+  | Some (cached_messages, cached_key, anchors)
+    when cached_messages == messages && cached_key = cache_key ->
+      anchors
+  | _ ->
+  let ctx =
+    make_render_ctx ?color ?theme ?thinking ?tps ?expanded_reasoning
+      ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
+      ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages
+  in
+  let chunks, _summaries, anchors = render_projection ctx messages in
+  let starts =
+    let _, starts =
+      List.fold_left
+        (fun (offset, acc) lines ->
+          (offset + chunk_height lines, offset :: acc))
+        (0, []) chunks
+    in
+    Array.of_list (List.rev starts)
+  in
+  let anchors =
+    anchors
+    |> List.map (fun (anchor, chunk_index) ->
+           {
+             anchor with
+             anchor_row = starts.(chunk_index) + anchor.anchor_row;
+           })
+    |> List.filter (fun anchor -> anchor.anchor_height > 0)
+    |> List.sort (fun a b -> compare a.anchor_row b.anchor_row)
+  in
+  timeline_anchors_cache := Some (messages, cache_key, anchors);
+  anchors
 
 (* Completed-message render cache: history messages are immutable
    and physically identical across frames, so their laid-out
@@ -6693,7 +6934,7 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
     let lines = ref [] in
     List.iter
       (fun node ->
-        let node_lines, _ = render_node ctx node in
+        let node_lines, _, _ = render_node ctx node in
         if node_lines <> [] then begin
           let first_entry =
             match node_entries node with

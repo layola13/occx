@@ -650,7 +650,11 @@ let truecolor_reported = ref false
 let terminal_version : string option ref = ref None
 let kitty_keyboard_flags : int option ref = ref None
 let kitty_graphics_reported = ref false
-let terminal_focused = ref true
+(* context/session-tabs.tsx focused signal: createSignal<boolean>()
+   starts undefined; renderer focus/blur and any keyboard event
+   (useKeyboard(onFocus)) set it. The session.view ack requires
+   focused === true, so an untouched terminal must not ack. *)
+let terminal_focused : bool option ref = ref None
 
 (* Focus-in after switching away (web terminal tab remount)
    can land on a cleared screen at the same size: the row
@@ -664,8 +668,12 @@ let take_focus_repaint () =
   pending
 
 (* session-tabs.tsx focused signal, for program-status done/error
-   suppression while the viewed session is being read *)
+   suppression while the viewed session is being read (suppressed
+   unless focused === false, undefined included) and the
+   session.view ack (only when === true) *)
 let terminal_focused_value () = !terminal_focused
+
+let note_terminal_focus focused = terminal_focused := Some focused
 
 (* OSC 7501 support reply, when the terminal answers the query *)
 let program_status_reported = ref false
@@ -1865,7 +1873,7 @@ let decoder_feed decoder bytes =
           let blen = String.length body in
           if body = "" && (text.[!j] = 'I' || text.[!j] = 'O') then begin
             (* focus in/out (mode 1004) *)
-            terminal_focused := text.[!j] = 'I';
+            note_terminal_focus (text.[!j] = 'I');
             if text.[!j] = 'I' then focus_repaint_pending := true;
             true
           end
@@ -2083,7 +2091,11 @@ let reader_pending reader =
 let reader_event ?timeout reader term : term_event option =
   let rec loop deadline =
     match decoder_next reader.decoder with
-    | Some event -> Some event
+    | Some event ->
+        (* useKeyboard(onFocus): a key proves the terminal has
+           focus even if no focus-in report ever arrived *)
+        (match event with `Key _ -> note_terminal_focus true | _ -> ());
+        Some event
     | None -> (
         match take_resize reader term with
         | Some _ as resize -> resize
