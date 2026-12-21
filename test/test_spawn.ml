@@ -340,7 +340,11 @@ let main () =
     let devnull = Spawn.open_devnull [ Unix.O_RDWR ] in
     let prog, argv =
       if Spawn.is_windows then
-        ("cmd.exe", [| "cmd.exe"; "/c"; "ping -n 30 127.0.0.1" |])
+        (* Separate argv words: cmd /c with one quoted compound
+           string tries to execute the whole string as a program
+           name and exits immediately, so the child was already
+           dead at the probe. *)
+        ("cmd.exe", [| "cmd.exe"; "/c"; "ping"; "-n"; "30"; "127.0.0.1" |])
       else ("/bin/sh", [| "/bin/sh"; "-c"; "sleep 30" |])
     in
     let pid =

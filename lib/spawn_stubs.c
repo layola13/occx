@@ -21,8 +21,21 @@
 #ifdef _WIN32
 #include <windows.h>
 
-/* OCaml win32 file_descr is a HANDLE stored as a long. */
-#define Spawn_handle_val(v) ((HANDLE) Long_val(v))
+/* A Win32 Unix.file_descr is a boxed struct filedescr
+   { HANDLE handle; enum descr_kind kind; } (win32unix
+   unixsupport.h, not installed as a public header), not a
+   bare HANDLE: the fd repr probe in test_spawn prints block
+   pointers for stdin/pipe fds and fd_kind classified every
+   real fd as kind 0, so Spawn.select silently fell back to
+   Unix.select slices.  Read the handle from the first word
+   of the block; a long value (never produced by the Unix
+   library) is taken as the HANDLE itself.  A wrong guess
+   only yields GetFileType failure -> kind 0 -> the previous
+   Unix.select fallback, never a crash. */
+static HANDLE Spawn_handle_val(value v) {
+  if (Is_block(v)) return ((HANDLE *)Data_custom_val(v))[0];
+  return (HANDLE)Long_val(v);
+}
 
 CAMLprim value caml_spawn_fd_is_pipe(value fd) {
   HANDLE h = Spawn_handle_val(fd);
