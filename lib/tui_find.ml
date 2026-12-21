@@ -3,12 +3,15 @@
    summaries -- not reasoning or tool output. Counts are what
    markdown shows (find-view.tsx useFindHighlight reports the
    shown count back): a query that only matches concealed
-   markup (fence info strings, link targets, markers) does not
-   count, and text the source splits but the render joins does.
+   markup (fence info strings, markers) does not count, text
+   the source splits but the render joins does, and rendering
+   decorations the reader sees -- list bullets, the visible
+   link target in "label (url)" -- are shown text and count.
    The app layer supplies the shown count per markdown part;
    a part with no shown count (user prompt, source mode) counts
-   its source. Case folding is ASCII; non-ASCII bytes compare
-   exactly (the original's giu regex folds Unicode case). *)
+   its source. Matching is the original's giu regex: Unicode
+   simple case folding per code point (Unicode_norm.case_fold),
+   so ß matches ẞ but not "ss" and İ matches only itself. *)
 
 type part = {
   message_id : string;
@@ -19,7 +22,27 @@ type part = {
 
 type match_ = { message_id : string; part_id : string; occurrence : int }
 
-let trim = String.trim
+(* JS String.prototype.trim: Unicode white space, not just
+   ASCII (findParts/findPattern trim with it). Byte offsets of
+   the kept span are preserved; invalid bytes decode as U+FFFD
+   and are kept. *)
+let trim text =
+  let n = String.length text in
+  let rec first i =
+    if i >= n then n
+    else
+      let cp, step = Tui_util.decode text i in
+      if Fuzzy.is_js_whitespace cp then first (i + step) else i
+  in
+  let start = first 0 in
+  let rec last i stop =
+    if i >= n then stop
+    else
+      let cp, step = Tui_util.decode text i in
+      last (i + step) (if Fuzzy.is_js_whitespace cp then stop else i + step)
+  in
+  let stop = last start start in
+  if start = 0 && stop = n then text else String.sub text start (stop - start)
 
 (* findParts: user prompt and compaction summary are the
    "message" part; assistant text parts are "text:<ordinal>"
@@ -82,29 +105,70 @@ let parts_of_messages messages =
     messages
 
 (* findPattern: surrounding whitespace ignored, empty query is no
-   pattern. Returns the normalized (trimmed, ASCII-lowercased)
-   needle so queries differing only in case/whitespace compare
-   equal and keep the current match (searchFind). *)
+   pattern. Returns the normalized needle so queries differing
+   only in case/whitespace compare equal and keep the current
+   match (searchFind): each code point is lowercased
+   (Unicode_norm.lowercase_simple), except a character whose
+   lowercase form is longer stays as typed -- İ stays İ and
+   the i flag folds case. This is
+   pattern identity, not folding: Σ and ς normalize differently
+   (σ vs ς) even though they match the same text. *)
 let pattern query =
   let text = trim query in
-  if text = "" then None else Some (String.lowercase_ascii text)
+  if text = "" then None
+  else
+    let buf = Buffer.create (String.length text) in
+    List.iter
+      (fun cp -> Fuzzy.encode_cp buf (Unicode_norm.lowercase_simple cp))
+      (Fuzzy.codepoints text);
+    Some (Buffer.contents buf)
 
-(* findRanges: non-overlapping occurrences, byte offsets. *)
+(* findRanges: non-overlapping occurrences, byte offsets.
+   Code points compare by Unicode simple case folding, the
+   giu regex semantics: the needle is already lowercased by
+   [pattern], the text is not, and both sides fold. *)
 let ranges text needle =
   match needle with
   | None -> []
   | Some needle ->
-      let haystack = String.lowercase_ascii text in
-      let n = String.length haystack and m = String.length needle in
-      if m = 0 || m > n then []
+      let needle =
+        Array.of_list
+          (List.map Unicode_norm.case_fold (Fuzzy.codepoints needle))
+      in
+      let m = Array.length needle in
+      if m = 0 then []
       else
-        let rec go i acc =
-          if i + m > n then List.rev acc
-          else if String.sub haystack i m = needle then
-            go (i + m) ((i, i + m) :: acc)
-          else go (i + 1) acc
+        (* decoded text: folded code point + byte span *)
+        let cells = ref [] in
+        let rec decode i =
+          if i < String.length text then begin
+            let cp, step = Tui_util.decode text i in
+            cells := (Unicode_norm.case_fold cp, i, i + step) :: !cells;
+            decode (i + step)
+          end
         in
-        go 0 []
+        decode 0;
+        let cells = Array.of_list (List.rev !cells) in
+        let n = Array.length cells in
+        if m > n then []
+        else
+          let matches_at i =
+            let rec go j =
+              j = m
+              || (let cp, _, _ = cells.(i + j) in
+                  cp = needle.(j) && go (j + 1))
+            in
+            go 0
+          in
+          let rec go i acc =
+            if i + m > n then List.rev acc
+            else if matches_at i then
+              let _, start, _ = cells.(i) in
+              let _, _, stop = cells.(i + m - 1) in
+              go (i + m) ((start, stop) :: acc)
+            else go (i + 1) acc
+          in
+          go 0 []
 
 let count_in text needle = List.length (ranges text needle)
 

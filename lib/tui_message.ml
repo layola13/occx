@@ -3767,11 +3767,16 @@ let text_part_lines ?(color = true) ?(theme = Tui_theme.default)
 
 (* find-view.tsx shown count: how many matches the rendered
    markdown shows. Rendered at a width past the text length so
-   wrapping never splits a match the chunk text holds whole;
-   concealed markup (fence info, link targets, markers) is
-   absent from the render and does not count, joined text
-   does. Source mode shows the source verbatim: no shown
-   count, Tui_find counts the source. *)
+   wrapping never splits a match the chunk text holds whole
+   (decorations -- table borders, quote bars -- can widen a
+   line past its source, hence the factor); concealed markup
+   (fence info, markers) is absent from the render and does
+   not count, joined text does, and decorations the reader
+   sees -- list bullets, the visible link target in
+   "label (url)" -- are shown text and count, in the same
+   occurrence order paint_find_lines paints them. Source mode
+   shows the source verbatim: no shown count, Tui_find counts
+   the source. *)
 let find_shown_count ?(theme = Tui_theme.default) ?(mode = Rendered) text
     needle =
   match mode with
@@ -3782,7 +3787,7 @@ let find_shown_count ?(theme = Tui_theme.default) ?(mode = Rendered) text
       else
         let lines =
           markdown_lines ~color:false ~theme ~mode
-            ~width:(String.length text + 16) text
+            ~width:((2 * String.length text) + 64) text
         in
         Some (Tui_find.count_in (String.concat "\n" lines) needle)
 
