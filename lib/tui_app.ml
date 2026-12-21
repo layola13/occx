@@ -8729,7 +8729,8 @@ let drive_interrupt session_id =
   (* No local drive: the turn belongs to another terminal
      (reopened session). Signal its owner instead of silently
      doing nothing while prompts queue behind it. *)
-  if not local then ignore (Session_claim.request_interrupt session_id)
+  if local then true
+  else Session_claim.request_interrupt session_id
 
 (* One pending ask owns the terminal at a time. *)
 let ask_mutex = Mutex.create ()
@@ -8937,7 +8938,7 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                     in
                     (match action with
                      | Interrupt ->
-                         drive_interrupt current_id;
+                         ignore (drive_interrupt current_id);
                          if current_id = session_id then
                            interrupt_flag := true
                      | Submit text when current_id <> session_id ->
@@ -9020,8 +9021,17 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                      | _ -> pending := !pending @ [ action ]);
                     !interrupt_flag
             in
+            let drive_since = Unix.gettimeofday () in
             let poll_interrupt _live =
               if !interrupt_flag then true
+              else if
+                Session_claim.interrupt_requested session_id
+                  ~since:drive_since
+              then begin
+                Session_claim.clear_interrupt session_id;
+                interrupt_flag := true;
+                true
+              end
               else with_state_lock poll_locked
             in
             let ask =
@@ -9035,19 +9045,20 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                           ask request))
             in
             let poller_stop = ref false in
+            (* Poller runs even without poll_event (background
+               drive): the cross-process interrupt flag file is
+               only seen if something polls it while the stream
+               is silent. *)
             let poller =
-              match poll_event with
-              | None -> None
-              | Some _ ->
-                  Some
-                    (Thread.create
-                       (fun () ->
-                         while not !poller_stop do
-                           Thread.delay 0.016;
-                           if not !poller_stop then
-                             ignore (poll_interrupt !state.live)
-                         done)
-                       ())
+              Some
+                (Thread.create
+                   (fun () ->
+                     while not !poller_stop do
+                       Thread.delay 0.05;
+                       if not !poller_stop then
+                         ignore (poll_interrupt !state.live)
+                     done)
+                   ())
             in
             (* Merge a stream render into the shared state: only
                the current session's live is replaced; a
