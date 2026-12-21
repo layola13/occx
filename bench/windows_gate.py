@@ -320,6 +320,7 @@ def main():
         # crashing server child is invisible behind devnull.
         'OPENCODE_PRINT_LOGS': '1',
         'OPENCODE_DEBUG_LOG': '1',
+        'OCAMLRUNPARAM': 'b',
     })
     # Bundled deps must be found beside the exe, not via PATH:
     # strip any sqlite3/zstd from PATH on Windows CI.
