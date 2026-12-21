@@ -70,7 +70,11 @@ let args file command =
 let find_executable ?bin name = Which_util.which ?bin name
 
 let is_file path =
-  try (Unix.stat path).Unix.st_kind = Unix.S_REG with Unix.Unix_error _ -> false
+  (* select.ts executable: check the app execution alias first,
+     stat throws EACCES for it (Store pwsh.exe). *)
+  Which_util.is_app_execution_alias path
+  || try (Unix.stat path).Unix.st_kind = Unix.S_REG
+     with Unix.Unix_error _ -> false
 
 let rooted file =
   let path = windows_path file in
@@ -123,7 +127,10 @@ let win ?options_gitbash ?bin () =
       find_executable ?bin "pwsh";
       find_executable ?bin "powershell";
       gitbash ?options_gitbash ?bin ();
-      Some (Option.value (Sys.getenv_opt "COMSPEC") ~default:"cmd.exe");
+      Some
+        (match Sys.getenv_opt "COMSPEC" with
+         | Some comspec when comspec <> "" -> comspec
+         | _ -> "cmd.exe");
     ]
     |> List.filter_map Fun.id
     |> List.map (full ?options_gitbash ?bin)

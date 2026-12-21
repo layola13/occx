@@ -25321,7 +25321,7 @@ let configure_server_hooks ctx ~directory ~mcp_registry =
                   if host <> Unix.gethostname () then true
                   else
                     try
-                      Unix.kill pid 0;
+                      Spawn.kill pid Spawn.Probe;
                       true
                     with Unix.Unix_error (Unix.EPERM, _, _) -> true
                     | Unix.Unix_error _ -> false
@@ -28177,7 +28177,7 @@ let run_capture ?(timeout_s = 300) argv =
           | _ ->
               let remaining = deadline -. Unix.gettimeofday () in
               if remaining <= 0.0 then begin
-                (try Unix.kill pid Sys.sigkill with _ -> ());
+                (try Spawn.kill pid Spawn.Kill with _ -> ());
                 List.iter Unix.close fds
               end
               else
@@ -28984,7 +28984,7 @@ let http_stream ~method_ ~url ~headers ~body =
           last := Some text.[String.length text - 1]
         with Unix.Unix_error (Unix.EPIPE, _, _) ->
           output_closed := true;
-          (try Unix.kill pid Sys.sigterm with _ -> ())
+          (try Spawn.kill pid Spawn.Term with _ -> ())
     in
     (* Consume header blocks (skipping proxy CONNECT and 1xx) from
        [pending]; once the final block is consumed, flush the rest. *)

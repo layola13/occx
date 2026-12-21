@@ -5885,25 +5885,32 @@ let run_shell_capture ~directory ~command ~timeout_ms =
   (* automation/shell.ts: fixed command in the automation
      directory, timeout counts from launch and stops the command;
      output is "Exit code: <exit|unknown>\n<output>".
-     Windows has no /bin/sh (and SHELL is not consulted there):
-     COMSPEC (cmd.exe) /c. Spawn.spawn replaces fork+chdir+exec;
+     Windows resolves like the shell tool (shell/select.ts):
+     pwsh, then powershell (-NoLogo -NoProfile -NonInteractive
+     -Command), then gitbash, COMSPEC/cmd.exe last; a configured
+     SHELL still wins there as in select.ts.  Unix keeps
+     $SHELL/-c (or /bin/sh) exactly.  Spawn.spawn replaces
+     fork+chdir+exec;
      Unix chdir/exec failure exits 127 in the child as before,
      Windows CreateProcess failure raises and folds into the
      same (Some 127, message) shape. Stdin is inherited, as
      before. *)
-  let shell, shell_flag =
+  let shell, argv =
     if Spawn.is_windows then
-      (Option.value (Sys.getenv_opt "COMSPEC") ~default:"cmd.exe", "/c")
+      let shell = Shell_select.environment ~compatible_only:true () in
+      (shell, Array.of_list (shell :: Shell_select.args shell command))
     else
-      ( (match Sys.getenv_opt "SHELL" with
-         | Some shell when shell <> "" -> shell
-         | _ -> "/bin/sh"),
-        "-c" )
+      let shell =
+        match Sys.getenv_opt "SHELL" with
+        | Some shell when shell <> "" -> shell
+        | _ -> "/bin/sh"
+      in
+      (shell, [| shell; "-c"; command |])
   in
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   match
     Spawn.spawn ~cwd:directory ~prog:shell
-      ~argv:[| shell; shell_flag; command |] ~stdin:Unix.stdin
+      ~argv ~stdin:Unix.stdin
       ~stdout:out_w ~stderr:out_w ()
   with
   | exception Unix.Unix_error (error, _, _) ->
@@ -5934,7 +5941,13 @@ let run_shell_capture ~directory ~command ~timeout_ms =
         match Unix.waitpid [ Unix.WNOHANG ] pid with
         | 0, _ ->
             if Unix.gettimeofday () > deadline then begin
-              (try Unix.kill pid Sys.sigkill with _ -> ());
+              (* No setsid here, so Unix keeps the single kill
+                 (a group kill would hit our own group); Windows
+                 has no groups, so the timeout ends the tree. *)
+              (try
+                 if Spawn.is_windows then Spawn.kill_tree pid Spawn.Kill
+                 else Spawn.kill pid Spawn.Kill
+               with _ -> ());
               let _, final = Unix.waitpid [] pid in
               status := Some final
             end

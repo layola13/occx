@@ -1,10 +1,23 @@
 (* util/which.ts (read as plain text): PATH search with the global
    bin directory appended, Windows Path/PathExt casing fallbacks and
-   PATHEXT extensions. The Microsoft Store app-execution-alias
-   fallback is Windows-only; on this platform [is_app_execution_alias]
-   is always false, exactly as the original's platform check. *)
+   PATHEXT extensions, and the Microsoft Store app-execution-alias
+   fallback (WindowsApps\pwsh.exe is a reparse point whose stat
+   rejects with EACCES, so a plain stat-based search skips the
+   Store PowerShell 7; the original checks lstat-is-symlink). *)
 
 let is_windows = Sys.os_type = "Win32"
+
+(* Pure shape of which.ts isAppExecutionAlias, testable on Linux. *)
+let app_execution_alias_kind ~os_type kind =
+  os_type = "Win32" && kind = Unix.S_LNK
+
+let is_app_execution_alias file =
+  is_windows
+  &&
+  try
+    app_execution_alias_kind ~os_type:Sys.os_type
+      (Unix.lstat file).Unix.st_kind
+  with Unix.Unix_error _ -> false
 
 let is_executable path =
   try
@@ -14,9 +27,7 @@ let is_executable path =
         ||
         (Unix.access path [ Unix.X_OK ];
          true))
-  with Unix.Unix_error _ -> false
-
-let is_app_execution_alias _file = false
+  with Unix.Unix_error _ -> is_app_execution_alias path
 
 let which ?env ?bin cmd =
   let getenv name =

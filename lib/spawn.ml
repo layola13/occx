@@ -134,6 +134,145 @@ let fork_child f =
         Unix._exit 0
     | pid -> pid
 
+(* ---------- kill: signal mapping + process-tree kill ----------
+
+   Windows has no POSIX signals and no process groups, and the
+   [Sys.sig*] numbers for signals Windows does not have (sigkill,
+   sighup, sigusr1, sigtstp, ...) collapse to one unavailable
+   value there, so an [int] signal cannot tell "kill it" from
+   "interrupt its turn" (session_claim's SIGUSR1) once compiled
+   for Win32.  Callers therefore name the signal with this type;
+   on Unix it maps straight back to the [Sys] number and [kill]
+   is [Unix.kill] verbatim (negative pid = process group, pid 0
+   = own group, signal 0 = existence probe), so Linux behaviour
+   is unchanged.
+
+   Windows mapping (original cross-spawn-spawner killGroup /
+   killOne): a terminating signal (Term/Kill/Int/Hup) ends the
+   process -- [kill] terminates just it (TerminateProcess via
+   [Unix.kill] with SIGTERM, [taskkill /F] as fallback), and
+   [kill_tree] runs [taskkill /pid <pid> /T /F] whatever the
+   terminating signal was, falling back to terminating the root
+   alone when taskkill fails (already-dead root, no taskkill).
+   [Probe] is the existence check.  Usr1/Tstp have no Windows
+   equivalent and raise [Unix_error (EINVAL, "kill", _)] instead
+   of silently terminating the target -- callers already catch
+   [Unix_error] around these (session_claim then reports the
+   interrupt as not delivered, terminal.suspend is non-Windows).
+
+   Negative-pid guard: a negative pid never reaches Win32 or
+   taskkill.  [kill (-pid) signal] on Windows means the tree
+   rooted at [pid], exactly what the Unix group kill meant for
+   a setsid child; [kill_tree] requires a positive pid on every
+   platform, and [kill 0 _] on Windows is a probe of self or
+   EINVAL, never a group terminate. *)
+
+type signal = Probe | Term | Kill | Int | Hup | Usr1 | Tstp | Number of int
+
+let signal_number = function
+  | Probe -> 0
+  | Term -> Sys.sigterm
+  | Kill -> Sys.sigkill
+  | Int -> Sys.sigint
+  | Hup -> Sys.sighup
+  | Usr1 -> Sys.sigusr1
+  | Tstp -> Sys.sigtstp
+  | Number number -> number
+
+type kill_action =
+  | Probe_process
+  | Terminate_process
+  | Terminate_tree
+  | Unsupported_signal
+
+(* Pure Windows decision, testable on Linux: [tree] is the
+   kill_tree shape, a negative [pid] is the group shape.  A
+   [Number] is a raw [Sys] value from a variable-signal caller
+   (pty/machine_link/service, which only ever build Term/Kill/
+   Int/Hup): the POSIX numbers for HUP/INT/KILL/TERM and the
+   collapsed unavailable value (negative) terminate, 0 probes,
+   anything else (e.g. SIGUSR1's POSIX number) is unsupported. *)
+let windows_kill_action ~tree pid signal =
+  let terminating =
+    match signal with
+    | Term | Kill | Int | Hup -> true
+    | Number number ->
+        number < 0 || List.mem number [ 1; 2; 9; 15 ]
+    | Probe | Usr1 | Tstp -> false
+  in
+  let probe =
+    match signal with Probe | Number 0 -> true | _ -> false
+  in
+  if pid = 0 then if probe then Probe_process else Unsupported_signal
+  else if probe then Probe_process
+  else if not terminating then Unsupported_signal
+  else if tree || pid < 0 then Terminate_tree
+  else Terminate_process
+
+(* Original argv order: taskkill /pid <pid> /T /F. *)
+let taskkill_argv ~tree pid =
+  if tree then [| "taskkill"; "/pid"; string_of_int pid; "/T"; "/F" |]
+  else [| "taskkill"; "/pid"; string_of_int pid; "/F" |]
+
+let run_taskkill ~tree pid =
+  let devnull = open_devnull [ Unix.O_RDWR ] in
+  match
+    spawn ~prog:"taskkill" ~argv:(taskkill_argv ~tree pid)
+      ~stdin:devnull ~stdout:devnull ~stderr:devnull ()
+  with
+  | child ->
+      Unix.close devnull;
+      (match Unix.waitpid [] child with
+       | _, Unix.WEXITED 0 -> true
+       | _ -> false
+       | exception Unix.Unix_error _ -> false)
+  | exception Unix.Unix_error _ ->
+      Unix.close devnull;
+      false
+
+let terminate_one_windows pid =
+  match Unix.kill pid Sys.sigterm with
+  | () -> true
+  | exception Unix.Unix_error _ -> run_taskkill ~tree:false pid
+
+let kill_tree_windows pid =
+  run_taskkill ~tree:true pid || terminate_one_windows pid
+
+let kill pid signal =
+  if not is_windows then Unix.kill pid (signal_number signal)
+  else
+    match windows_kill_action ~tree:false pid signal with
+    | Probe_process -> if pid = 0 then () else Unix.kill (abs pid) 0
+    | Terminate_process ->
+        if not (terminate_one_windows pid) then
+          raise (Unix.Unix_error (Unix.ESRCH, "kill", string_of_int pid))
+    | Terminate_tree ->
+        if not (kill_tree_windows (-pid)) then
+          raise (Unix.Unix_error (Unix.ESRCH, "kill", string_of_int pid))
+    | Unsupported_signal ->
+        raise (Unix.Unix_error (Unix.EINVAL, "kill", string_of_int pid))
+
+(* Process-group/tree kill for a setsid child: Unix signals the
+   group then the leader (each best-effort, as the historical
+   pairs did); Windows taskkills the tree with the root-only
+   fallback.  Best-effort once the signal is a terminating one:
+   an already-dead tree is not an error for cancel/stop paths.
+   [pid] must be positive -- a group/tree root, never 0 or a
+   pre-negated group id. *)
+let kill_tree pid signal =
+  if pid <= 0 then
+    raise (Unix.Unix_error (Unix.EINVAL, "kill", string_of_int pid))
+  else if not is_windows then begin
+    (try Unix.kill (-pid) (signal_number signal) with _ -> ());
+    try Unix.kill pid (signal_number signal) with _ -> ()
+  end
+  else
+    match windows_kill_action ~tree:true pid signal with
+    | Probe_process -> Unix.kill pid 0
+    | Terminate_tree | Terminate_process -> ignore (kill_tree_windows pid)
+    | Unsupported_signal ->
+        raise (Unix.Unix_error (Unix.EINVAL, "kill", string_of_int pid))
+
 (* Pipe/console-safe select.  Returns (readable, writable,
    exceptional) like [Unix.select].  On Windows a console reader
    is readable only when a queued input record will produce

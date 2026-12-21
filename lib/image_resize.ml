@@ -324,7 +324,7 @@ let run_ffmpeg args input =
           let writes = if !writing then [ stdin_write ] else [] in
           match Unix.select reads writes [] 120.0 with
           | [], [], [] ->
-              Unix.kill pid Sys.sigkill;
+              Spawn.kill pid Spawn.Kill;
               writing := false;
               reading := false
           | readable, writable, _ ->

@@ -246,7 +246,7 @@ let reap_bounded ?(grace = 2.0) pid =
     match Unix.waitpid [ Unix.WNOHANG ] pid with
     | 0, _ ->
         if Unix.gettimeofday () >= deadline then begin
-          (try Unix.kill pid Sys.sigkill with _ -> ());
+          (try Spawn.kill pid Spawn.Kill with _ -> ());
           try snd (Unix.waitpid [] pid)
           with _ -> Unix.WEXITED 127
         end
@@ -273,7 +273,7 @@ let join_writer_bounded ?(grace = 2.0) spawned =
     try Thread.join spawned.writer with _ -> ()
 
 let kill spawned =
-  (try Unix.kill spawned.pid Sys.sigkill with _ -> ());
+  (try Spawn.kill spawned.pid Spawn.Kill with _ -> ());
   ignore (reap_bounded spawned.pid);
   (try Unix.close spawned.out with _ -> ());
   (match spawned.head_fd with
@@ -365,7 +365,7 @@ let collect ?deadline ?cap ?(split_head = false) spawned =
   in
   loop ();
   if !timed_out || !too_large then
-    (try Unix.kill spawned.pid Sys.sigkill with _ -> ());
+    (try Spawn.kill spawned.pid Spawn.Kill with _ -> ());
   let status = reap_bounded spawned.pid in
   join_writer_bounded spawned;
   Unix.close spawned.out;

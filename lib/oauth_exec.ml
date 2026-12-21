@@ -3919,7 +3919,7 @@ let create env =
                         ignore status);
                 command_cancel =
                   (fun () ->
-                    (try Unix.kill pid Sys.sigterm with _ -> ());
+                    (try Spawn.kill pid Spawn.Term with _ -> ());
                     (try Unix.close stdout_read with _ -> ());
                     (try Unix.close stderr_read with _ -> ()));
               }

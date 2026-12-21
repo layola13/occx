@@ -226,11 +226,10 @@ let spawn ~command ~args ~cwd ~env ~cols ~rows =
 let kill_proc proc =
   if proc.exit_code = None then
     if Spawn.is_windows then
+      (* ConPTY: terminate the job object, so the whole tree dies
+         (stage 4) instead of taskkill-ing the root's tree. *)
       try kill_conpty_native proc.process_handle proc.job_handle with _ -> ()
-    else begin
-      (try Unix.kill (-proc.pid) Sys.sighup with _ -> ());
-      try Unix.kill proc.pid Sys.sighup with _ -> ()
-    end
+    else Spawn.kill_tree proc.pid Spawn.Hup
 
 (* Closing the HPCON is what makes the output pipe reach EOF once
    the child has exited (conhost holds its write end until then);
@@ -2003,7 +2002,7 @@ module Persistent = struct
     let rec poll () =
       let alive =
         try
-          Unix.kill child_pid 0;
+          Spawn.kill child_pid Spawn.Probe;
           true
         with _ -> false
       in
@@ -2031,7 +2030,7 @@ module Persistent = struct
     in
     try poll ()
     with exn ->
-      (try Unix.kill child_pid Sys.sigterm with _ -> ());
+      (try Spawn.kill child_pid Spawn.Term with _ -> ());
       raise exn
 
   let abandon transport =
@@ -3502,8 +3501,7 @@ module Persistent = struct
         | Some pipe -> (
             match (signal_of_name signal, pipe.pipe_pid) with
             | Some number, Some pid ->
-                (try Unix.kill (-pid) number
-                 with _ -> (try Unix.kill pid number with _ -> ()));
+                Spawn.kill_tree pid (Spawn.Number number);
                 Ok ()
             | _ -> Error (`Request (Printf.sprintf "terminal %d not found" pipe_id))))
     | Some _ ->
@@ -3546,8 +3544,7 @@ module Persistent = struct
         | Some pipe ->
             (match pipe.pipe_pid with
              | Some pid when pipe.lifecycle = "running" ->
-                 (try Unix.kill (-pid) Sys.sigterm
-                  with _ -> (try Unix.kill pid Sys.sigterm with _ -> ()))
+                 Spawn.kill_tree pid Spawn.Term
              | _ -> ());
             registry.pipes <-
               List.filter (fun other -> other.pipe_id <> pipe_id) registry.pipes;
@@ -3613,8 +3610,7 @@ module Persistent = struct
         (fun pipe ->
           match pipe.pipe_pid with
           | Some pid when pipe.lifecycle = "running" ->
-              (try Unix.kill (-pid) Sys.sigterm
-               with _ -> (try Unix.kill pid Sys.sigterm with _ -> ()))
+              Spawn.kill_tree pid Spawn.Term
           | _ -> ())
         state.registry.pipes;
       (try Sys.remove state.socket_path with _ -> ());
@@ -3879,8 +3875,7 @@ module Persistent = struct
             | Some pipe ->
                 (match pipe.pipe_pid with
                  | Some pid when pipe.lifecycle = "running" ->
-                     (try Unix.kill (-pid) Sys.sigterm
-                      with _ -> (try Unix.kill pid Sys.sigterm with _ -> ()))
+                     Spawn.kill_tree pid Spawn.Term
                  | _ -> ());
                 registry.pipes <-
                   List.filter
@@ -3908,8 +3903,7 @@ module Persistent = struct
                 pipe.pipe_pid )
             with
             | Some number, Some pid ->
-                (try Unix.kill (-pid) number
-                 with _ -> (try Unix.kill pid number with _ -> ()));
+                Spawn.kill_tree pid (Spawn.Number number);
                 Some daemon_ok
             | _ -> Some not_found))
     | "set_metadata" -> (

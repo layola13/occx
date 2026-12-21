@@ -1195,11 +1195,15 @@ type shell_result = { output : string; exit_code : int }
 let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let err_r, err_w = Unix.pipe ~cloexec:true () in
-  (* Windows has no /bin/sh: COMSPEC (cmd.exe) /c. *)
-  let shell, shell_flag =
+  (* Windows resolves like the shell tool (shell/select.ts):
+     pwsh, then powershell (-NoLogo -NoProfile -NonInteractive
+     -Command), then gitbash, COMSPEC/cmd.exe last.  Unix keeps
+     the historical /bin/sh -c exactly. *)
+  let shell, argv =
     if Spawn.is_windows then
-      (Option.value (Sys.getenv_opt "COMSPEC") ~default:"cmd.exe", "/c")
-    else ("/bin/sh", "-c")
+      let shell = Shell_select.environment ~compatible_only:true () in
+      (shell, Array.of_list (shell :: Shell_select.args shell command))
+    else ("/bin/sh", [| "/bin/sh"; "-c"; command |])
   in
   let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_RDONLY ] 0 in
   (* The old fork child reported a chdir failure on stderr and
@@ -1214,7 +1218,7 @@ let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
   in
   match
     Spawn.spawn ~setsid:true ~cwd:directory ~cwd_optional:true
-      ~prog:shell ~argv:[| shell; shell_flag; command |]
+      ~prog:shell ~argv
       ~stdin:devnull ~stdout:out_w ~stderr:err_w ()
   with
   | exception Unix.Unix_error (error, _, _) ->
@@ -1237,12 +1241,12 @@ let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
       register_kill (fun () ->
           if not !killed then begin
             killed := true;
-            (try Unix.kill (-pid) Sys.sigterm with _ -> ());
+            Spawn.kill_tree pid Spawn.Term;
             ignore
               (Thread.create
                  (fun () ->
                    Thread.delay 1.0;
-                   try Unix.kill (-pid) Sys.sigkill with _ -> ())
+                   Spawn.kill_tree pid Spawn.Kill)
                  ())
           end);
       let read_all fd =

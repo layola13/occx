@@ -387,7 +387,11 @@ let shell_environment ?session_id ?(extra_env = []) () =
              in
              let dir = Filename.dirname rg in
              set key
-               (if current = "" then dir else current ^ ":" ^ dir)
+               (if current = "" then dir
+                else
+                  current
+                  ^ (if Spawn.is_windows then ";" else ":")
+                  ^ dir)
                env)
     |> fun env ->
     List.fold_left (fun env (k, v) -> set k v env) env extra_env
@@ -960,9 +964,10 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
           else None
         in
         let bg_timed_out = ref false in
-        let kill_group signal =
-          (try Unix.kill (-pid) signal with _ -> ());
-          try Unix.kill pid signal with _ -> ()
+        (* setsid group kill on Unix, taskkill /T tree kill on
+           Windows (Spawn.kill_tree); the negative group pid
+           never reaches Win32. *)
+        let kill_group signal = Spawn.kill_tree pid (Spawn.Number signal)
         in
         (* shell.ts startJob: every non-automation shell registers
            its job at spawn under its shell ID, with the shell

@@ -154,4 +154,153 @@ let () =
   check "pty exit code" (echo_info.Pty.exit_code = Some 0);
   ignore (Pty.remove registry echo_info.Pty.id);
   Pty.shutdown registry;
+  (* --- shell selection args (shell/select.ts args) --- *)
+  check "pwsh args"
+    (Shell_select.args "C:\\Program Files\\PowerShell\\7\\pwsh.exe" "ls"
+     = [ "-NoLogo"; "-NoProfile"; "-NonInteractive"; "-Command"; "ls" ]);
+  check "powershell args"
+    (Shell_select.args
+       "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" "ls"
+     = [ "-NoLogo"; "-NoProfile"; "-NonInteractive"; "-Command"; "ls" ]);
+  check "cmd args" (Shell_select.args "cmd.exe" "dir" = [ "/c"; "dir" ]);
+  check "gitbash args"
+    (Shell_select.args "C:\\Program Files\\Git\\bin\\bash.exe" "ls"
+     = [ "-c"; "ls" ]);
+  check "win candidates nonempty, no empty shell"
+    (let candidates = Shell_select.win () in
+     candidates <> [] && not (List.mem "" candidates));
+  check "app alias kind"
+    (Which_util.app_execution_alias_kind ~os_type:"Win32" Unix.S_LNK
+     && not (Which_util.app_execution_alias_kind ~os_type:"Win32" Unix.S_REG)
+     && not (Which_util.app_execution_alias_kind ~os_type:"Unix" Unix.S_LNK));
+  (* --- Windows kill mapping (pure) --- *)
+  check "taskkill tree argv"
+    (Spawn.taskkill_argv ~tree:true 4242
+     = [| "taskkill"; "/pid"; "4242"; "/T"; "/F" |]);
+  check "taskkill single argv"
+    (Spawn.taskkill_argv ~tree:false 4242
+     = [| "taskkill"; "/pid"; "4242"; "/F" |]);
+  check "win kill term single"
+    (Spawn.windows_kill_action ~tree:false 10 Spawn.Term
+     = Spawn.Terminate_process);
+  check "win kill term tree"
+    (Spawn.windows_kill_action ~tree:true 10 Spawn.Term
+     = Spawn.Terminate_tree);
+  check "win kill negative pid is tree, never forwarded"
+    (Spawn.windows_kill_action ~tree:false (-10) Spawn.Kill
+     = Spawn.Terminate_tree);
+  check "win kill probe"
+    (Spawn.windows_kill_action ~tree:false 10 Spawn.Probe
+     = Spawn.Probe_process
+     && Spawn.windows_kill_action ~tree:false 0 Spawn.Probe
+        = Spawn.Probe_process);
+  check "win kill zero pid terminate guarded"
+    (Spawn.windows_kill_action ~tree:false 0 Spawn.Term
+     = Spawn.Unsupported_signal);
+  check "win kill usr1/tstp unsupported, not terminate"
+    (Spawn.windows_kill_action ~tree:false 10 Spawn.Usr1
+     = Spawn.Unsupported_signal
+     && Spawn.windows_kill_action ~tree:true 10 Spawn.Tstp
+        = Spawn.Unsupported_signal);
+  check "win kill number mapping"
+    (Spawn.windows_kill_action ~tree:false 10 (Spawn.Number 9)
+     = Spawn.Terminate_process
+     && Spawn.windows_kill_action ~tree:false 10 (Spawn.Number 0)
+        = Spawn.Probe_process
+     && Spawn.windows_kill_action ~tree:false 10 (Spawn.Number 10)
+        = Spawn.Unsupported_signal);
+  check "kill_tree rejects non-positive pid"
+    (match Spawn.kill_tree 0 Spawn.Term with
+     | () -> false
+     | exception Unix.Unix_error (Unix.EINVAL, _, _) -> true);
+  check "kill_tree rejects negative pid"
+    (match Spawn.kill_tree (-5) Spawn.Term with
+     | () -> false
+     | exception Unix.Unix_error (Unix.EINVAL, _, _) -> true);
+  (* --- real shell execution through Shell_select --- *)
+  let shell =
+    if Spawn.is_windows then
+      Shell_select.environment ~compatible_only:true ()
+    else "/bin/sh"
+  in
+  check "selected shell name"
+    (List.mem (Shell_select.name shell)
+       [ "pwsh"; "powershell"; "bash"; "cmd"; "sh"; "zsh" ]);
+  let out_r, out_w = Unix.pipe ~cloexec:true () in
+  let pid =
+    Spawn.spawn ~prog:shell
+      ~argv:
+        (Array.of_list
+           (shell :: Shell_select.args shell "echo spawn-shell-ok"))
+      ~stdin:Unix.stdin ~stdout:out_w ~stderr:out_w ()
+  in
+  Unix.close out_w;
+  let output = read_all out_r in
+  Unix.close out_r;
+  let _, status = Unix.waitpid [] pid in
+  check "shell echo exit" (status = Unix.WEXITED 0);
+  check "shell echo output"
+    (let needle = "spawn-shell-ok" in
+     let rec go i =
+       i + String.length needle <= String.length output
+       && (String.sub output i (String.length needle) = needle || go (i + 1))
+     in
+     go 0);
+  (* --- kill_tree / negative-pid kill / probe on a live child --- *)
+  let wait_deadline pid =
+    let deadline = Unix.gettimeofday () +. 10.0 in
+    let rec go () =
+      match Unix.waitpid [ Unix.WNOHANG ] pid with
+      | 0, _ ->
+          if Unix.gettimeofday () >= deadline then None
+          else begin
+            Thread.delay 0.02;
+            go ()
+          end
+      | _, status -> Some status
+    in
+    go ()
+  in
+  let spawn_long () =
+    let devnull = Spawn.open_devnull [ Unix.O_RDWR ] in
+    let prog, argv =
+      if Spawn.is_windows then
+        ("cmd.exe", [| "cmd.exe"; "/c"; "ping -n 30 127.0.0.1" |])
+      else ("/bin/sh", [| "/bin/sh"; "-c"; "sleep 30" |])
+    in
+    let pid =
+      Spawn.spawn ~setsid:true ~prog ~argv ~stdin:devnull
+        ~stdout:devnull ~stderr:devnull ()
+    in
+    Unix.close devnull;
+    pid
+  in
+  let pid = spawn_long () in
+  Spawn.kill pid Spawn.Probe;
+  Spawn.kill_tree pid Spawn.Term;
+  check "kill_tree ends child" (wait_deadline pid <> None);
+  check "probe dead child raises"
+    (match Spawn.kill pid Spawn.Probe with
+     | () -> false
+     | exception Unix.Unix_error _ -> true);
+  let pid = spawn_long () in
+  (* Unix: the setsid group exists only once the fork child has
+     run setsid, so wait for the group probe before signalling
+     it.  Windows: the CreateProcess pid is valid immediately
+     and the negative form means its tree. *)
+  if not Spawn.is_windows then begin
+    let deadline = Unix.gettimeofday () +. 5.0 in
+    let rec wait_group () =
+      match Spawn.kill (-pid) Spawn.Probe with
+      | () -> ()
+      | exception Unix.Unix_error _ ->
+          if Unix.gettimeofday () < deadline then begin
+            Thread.delay 0.02;
+            wait_group ()
+          end
+    in
+    wait_group ()
+  end;
+  Spawn.kill (-pid) Spawn.Term;
+  check "negative pid kill ends group/tree" (wait_deadline pid <> None);
   print_endline "test_spawn ok"

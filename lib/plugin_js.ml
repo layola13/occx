@@ -730,7 +730,7 @@ let shutdown host =
             wait ()
           end
           else begin
-            (try Unix.kill host.pid Sys.sigkill with _ -> ());
+            (try Spawn.kill host.pid Spawn.Kill with _ -> ());
             ignore (Unix.waitpid [] host.pid)
           end
       | _ -> ()

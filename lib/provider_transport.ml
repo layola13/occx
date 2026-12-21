@@ -1043,7 +1043,7 @@ let pool_acquire path =
            whose pre-head requests replay one-shot. *)
         pool_state := None;
         if not host.dead then
-          (try Unix.kill host.pid Sys.sigkill with _ -> ());
+          (try Spawn.kill host.pid Spawn.Kill with _ -> ());
         (try
            let host = pool_start path in
            pool_state := Some host;
@@ -1114,7 +1114,7 @@ let pool_submit host (request : request) headers =
        requests replay one-shot) instead of every later request
        queueing behind the same blocked stdin. *)
     if not written then
-      (try Unix.kill host.pid Sys.sigkill with _ -> ());
+      (try Spawn.kill host.pid Spawn.Kill with _ -> ());
     if written then Some entry
     else begin
       pool_remove host entry;
@@ -1141,7 +1141,7 @@ let pool_cancel host entry =
   in
   Mutex.unlock host.write_mutex;
   if not written then
-    (try Unix.kill host.pid Sys.sigkill with _ -> ())
+    (try Spawn.kill host.pid Spawn.Kill with _ -> ())
 
 let pool_finish_entry host entry =
   pool_remove host entry;
@@ -1185,7 +1185,7 @@ let pool_pid_for_test () =
 
 let pool_kill_for_test () =
   match !pool_state with
-  | Some host -> (try Unix.kill host.pid Sys.sigkill with _ -> ())
+  | Some host -> (try Spawn.kill host.pid Spawn.Kill with _ -> ())
   | None -> ()
 
 let validate_timeouts timeouts =
@@ -1710,7 +1710,7 @@ let send_stream_spawn ?on_info ~engine (request : request) headers ~on_chunk =
         end
         else `Again
   in
-  let abort () = try Unix.kill pid Sys.sigkill with _ -> () in
+  let abort () = try Spawn.kill pid Spawn.Kill with _ -> () in
   let finish () =
     if !finished then (Unix.WEXITED 0, "")
     else begin

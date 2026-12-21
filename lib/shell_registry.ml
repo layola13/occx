@@ -104,8 +104,7 @@ let forget registry run ~remove_file =
   registry.exit_order <-
     List.filter (fun id -> id <> run.info.id) registry.exit_order;
   if run.info.status = "running" then begin
-    (try Unix.kill (-run.pid) Sys.sigterm with _ -> ());
-    (try Unix.kill run.pid Sys.sigterm with _ -> ());
+    Spawn.kill_tree run.pid Spawn.Term;
     registry.on_event "shell.exited"
       (Json.Object
          [
@@ -159,8 +158,7 @@ let stop_run run reason =
     run.stop_reason <- Some reason;
     run.deadline <- None;
     run.kill_at <- Some (Unix.gettimeofday () +. stop_grace_seconds);
-    (try Unix.kill (-run.pid) Sys.sigterm with _ -> ());
-    try Unix.kill run.pid Sys.sigterm with _ -> ()
+    Spawn.kill_tree run.pid Spawn.Term
   end
 
 let poll registry =
@@ -174,8 +172,7 @@ let poll registry =
         (match run.kill_at with
          | Some kill_at when now >= kill_at ->
              run.kill_at <- None;
-             (try Unix.kill (-run.pid) Sys.sigkill with _ -> ());
-             (try Unix.kill run.pid Sys.sigkill with _ -> ())
+             Spawn.kill_tree run.pid Spawn.Kill
          | _ -> ());
         match Unix.waitpid [ Unix.WNOHANG ] run.pid with
         | 0, _ -> ()

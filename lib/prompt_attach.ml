@@ -464,7 +464,7 @@ let run_capture ?(timeout = 2.0) argv =
     let outcome = loop () in
     Unix.close read_fd;
     (match outcome with
-     | `Timeout -> (try Unix.kill pid Sys.sigkill with _ -> ())
+     | `Timeout -> (try Spawn.kill pid Spawn.Kill with _ -> ())
      | `Done -> ());
     let _, status = Unix.waitpid [] pid in
     match (outcome, status) with

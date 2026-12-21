@@ -4090,7 +4090,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                   renderer.suspend, SIGTSTP the process group,
                   resume on SIGCONT *)
                suspend_term ();
-               (try Unix.kill 0 Sys.sigtstp with Unix.Unix_error _ -> ());
+               (try Spawn.kill 0 Spawn.Tstp with Unix.Unix_error _ -> ());
                resume_term ();
                draw ~force:true ();
                true

@@ -3206,7 +3206,7 @@ let connect_local_ex ?version ?elicitation ?on_tools_changed
     let kill client =
       client.closed <- true;
       (try Unix.close client.stdin with _ -> ());
-      (try Unix.kill client.pid Sys.sigterm with _ -> ())
+      (try Spawn.kill client.pid Spawn.Term with _ -> ())
     in
     let legacy client timeout_ms =
       match initialize ~timeout_ms client with
@@ -3292,7 +3292,7 @@ let close client =
             wait ()
           end
           else begin
-            (try Unix.kill client.pid Sys.sigterm with _ -> ());
+            (try Spawn.kill client.pid Spawn.Term with _ -> ());
             let deadline = Unix.gettimeofday () +. 2.0 in
             let rec force () =
               match Unix.waitpid [ Unix.WNOHANG ] client.pid with
@@ -3302,7 +3302,7 @@ let close client =
                     force ()
                   end
                   else begin
-                    (try Unix.kill client.pid Sys.sigkill with _ -> ());
+                    (try Spawn.kill client.pid Spawn.Kill with _ -> ());
                     ignore (Unix.waitpid [] client.pid)
                   end
               | _ -> ()

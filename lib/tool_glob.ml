@@ -240,7 +240,7 @@ let run_rg ~cwd ~args ~max_items ~is_item =
             let remaining = deadline -. Unix.gettimeofday () in
             if remaining <= 0. then begin
               timed_out := true;
-              (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+              (try Spawn.kill pid Spawn.Kill with Unix.Unix_error _ -> ());
               open_out := false;
               open_err := false
             end
@@ -273,7 +273,7 @@ let run_rg ~cwd ~args ~max_items ~is_item =
             end
           done;
           if !enough then
-            (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+            (try Spawn.kill pid Spawn.Kill with Unix.Unix_error _ -> ());
           Unix.close out_r;
           Unix.close err_r;
           let code =

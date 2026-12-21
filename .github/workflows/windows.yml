@@ -1,7 +1,7 @@
 name: windows
 on:
   push:
-    branches: [windows]
+    branches: [windows, win-shell]
   workflow_dispatch:
 jobs:
   build:

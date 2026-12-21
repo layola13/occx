@@ -253,7 +253,7 @@ let run_script_locked store script =
         let remaining = deadline -. Unix.gettimeofday () in
         if remaining <= 0. then begin
           (match store.pid with
-           | Some pid -> ( try Unix.kill pid Sys.sigkill with _ -> ())
+           | Some pid -> ( try Spawn.kill pid Spawn.Kill with _ -> ())
            | None -> ());
           mark_dead store;
           Error (Sqlite_error "sqlite3 timed out")

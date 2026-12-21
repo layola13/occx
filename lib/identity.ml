@@ -1068,7 +1068,7 @@ let run_command ~timeout_ms argv =
           in
           (match loop () with
            | `Timeout ->
-               (try Unix.kill pid Sys.sigkill with _ -> ());
+               (try Spawn.kill pid Spawn.Kill with _ -> ());
                ignore (Unix.waitpid [] pid);
                Unix.close stdout_read;
                Error ()

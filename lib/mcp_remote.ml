@@ -1903,7 +1903,7 @@ let spawn_stream ?(extra_headers = []) client ~method_name ~body =
       Ok { pid = spawned.pid; out = spawned.out }
 
 let kill_stream stream =
-  (try Unix.kill stream.pid Sys.sigkill with _ -> ());
+  (try Spawn.kill stream.pid Spawn.Kill with _ -> ());
   (try ignore (Unix.waitpid [] stream.pid) with _ -> ());
   (try Unix.close stream.out with _ -> ())
 
@@ -2911,7 +2911,7 @@ let close client =
     client.listen_generation <- client.listen_generation + 1;
     client.listen_kinds <- [];
     List.iter
-      (fun pid -> try Unix.kill pid Sys.sigkill with _ -> ())
+      (fun pid -> try Spawn.kill pid Spawn.Kill with _ -> ())
       client.stream_pids;
     client.stream_pids <- [];
     match client.session_id with

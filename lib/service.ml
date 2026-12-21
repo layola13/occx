@@ -969,13 +969,20 @@ let process_running pid =
   | _, _ -> false
   | exception Unix.Unix_error (Unix.ECHILD, _, _) -> (
       try
-        Unix.kill pid 0;
+        Spawn.kill pid Spawn.Probe;
         true
       with Unix.Unix_error (Unix.ESRCH, _, _) -> false
            | Unix.Unix_error (Unix.EPERM, _, _) -> true
            | Unix.Unix_error _ -> false)
 
-let signal pid signum = try Unix.kill pid signum with Unix.Unix_error _ -> ()
+(* Unix signals the server alone, as before; Windows ends the
+   whole tree (original standalone shutdown: taskkill /T /F, so
+   the LSP/MCP servers it started do not outlive it). *)
+let signal pid signum =
+  try
+    if Spawn.is_windows then Spawn.kill_tree pid (Spawn.Number signum)
+    else Spawn.kill pid (Spawn.Number signum)
+  with Unix.Unix_error _ -> ()
 
 let wait_stopped timing pid =
   let rec go attempts =

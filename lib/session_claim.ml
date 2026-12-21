@@ -180,7 +180,7 @@ let request_interrupt id =
     match owner_pid id with
     | Some pid when pid <> Unix.getpid () -> (
         try
-          Unix.kill pid Sys.sigusr1;
+          Spawn.kill pid Spawn.Usr1;
           true
         with _ -> false)
     | _ -> false

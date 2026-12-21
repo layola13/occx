@@ -437,8 +437,8 @@ let interrupt proc ~on_reverse = ignore
     if proc.exit_status = None && Unix.gettimeofday () < deadline then begin
       Unix.sleepf 0.02; wait () end in wait ();
   if proc.exit_status = None then begin
-    (try Unix.kill proc.pid Sys.sigterm with Unix.Unix_error _ -> ()); Unix.sleepf 0.2;
+    (try Spawn.kill proc.pid Spawn.Term with Unix.Unix_error _ -> ()); Unix.sleepf 0.2;
     poll_exit proc; if proc.exit_status = None then
-      try Unix.kill proc.pid Sys.sigkill with Unix.Unix_error _ -> () end;
+      try Spawn.kill proc.pid Spawn.Kill with Unix.Unix_error _ -> () end;
   (try ignore (Unix.waitpid [] proc.pid) with Unix.Unix_error _ -> ()); proc.ended <- true;
   try Unix.close proc.stdout with Unix.Unix_error _ -> ()

@@ -110,7 +110,7 @@ let spawn path =
                   sent_width = 0;
                 }
           | _ ->
-              (try Unix.kill pid Sys.sigterm with Unix.Unix_error _ -> ());
+              (try Spawn.kill pid Spawn.Term with Unix.Unix_error _ -> ());
               None)
     with Unix.Unix_error _ | Sys_error _ -> None
 

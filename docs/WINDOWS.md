@@ -119,11 +119,10 @@ code-signed yet, so SmartScreen may warn on first run
 
 ## Not covered here
 
-- No Windows build or CI run yet: this slice was verified by
-  Linux build/tests plus pure win32-shape checks, not on a
-  Windows machine. The TUI/PTY, shell selection, process
-  spawning, and installer/release packaging for Windows are
-  separate work.
+- Installer/release packaging for Windows is separate work;
+  process spawning, TUI Console VT, ConPTY terminals, shell
+  selection, and process-tree kill are covered by the stage
+  2-5 sections below and `test/test_spawn.ml` in CI.
 - Whether the upstream original keeps an XDG layout on Windows
   instead of APPDATA/LOCALAPPDATA roots should be re-checked
   against `global.ts` before a Windows release ships; the
@@ -143,7 +142,7 @@ for the duration of the spawn. `Spawn.select` is the pipe-safe
 readiness poll (Windows `Unix.select` only works on sockets;
 pipes are polled with PeekNamedPipe in `lib/spawn_stubs.c`), and
 `/dev/null` opens go through `Spawn.devnull_path` (`NUL`).
-Shell commands run via `COMSPEC`/`cmd.exe /c` on Windows.
+Shell selection and process-tree kill are stage 5 below.
 
 ## Stage 3: TUI Console VT
 
@@ -231,3 +230,40 @@ the input pipe write is blocking (keystroke-sized writes are
 fine; a huge paste to a child that is not reading can block),
 and `.bat`/`.cmd` commands cannot be started directly by
 `CreateProcess` (the default shell is powershell/cmd.exe).
+
+## Stage 5: PowerShell shell execution + process-tree kill
+
+Shell execution resolves exactly like the original
+`shell/select.ts` on Windows -- `pwsh`, then `powershell`
+(both `-NoLogo -NoProfile -NonInteractive -Command <command>`),
+then gitbash (`-c`), `COMSPEC`/`cmd.exe` (`/c`) only as the
+last fallback; a configured/`SHELL` shell still wins when it
+is compatible and executable. This covers the shell tool
+(`lib/tool_bash.ml`), the shell registry, mini's shell
+commands, and automation shell capture; Unix branches keep
+their historical `/bin/sh -c` / `$SHELL -c` shapes. The
+Microsoft Store app-execution alias (`WindowsApps\pwsh.exe`,
+a reparse point whose stat fails with EACCES) counts as
+executable via the lstat-is-symlink check from `util/which.ts`,
+so Store PowerShell 7 is not skipped. The shell tool's rg
+`PATH` append uses `;` on Windows.
+
+Kill goes through `Spawn.kill` / `Spawn.kill_tree`
+(`lib/spawn.ml`); no other module calls `Unix.kill` directly.
+Signals are named (`Probe|Term|Kill|Int|Hup|Usr1|Tstp|Number`)
+because the Win32 `Sys.sig*` values for unavailable signals
+collapse to one value, so an int cannot distinguish SIGKILL
+from SIGUSR1 there. On Unix both are the historical
+`Unix.kill` shapes verbatim. On Windows, matching the
+original `killGroup`/`killOne`: `kill_tree` runs
+`taskkill /pid <pid> /T /F` for any terminating signal and
+falls back to terminating the root alone; `kill` terminates
+just the process (TerminateProcess, `taskkill /F` fallback);
+`Probe` is the existence check; `Usr1`/`Tstp` raise
+`Unix_error EINVAL` instead of terminating the target. A
+negative pid is never forwarded to Win32/taskkill: on
+Windows it means the tree rooted at `-pid`, and `kill_tree`
+requires a positive pid on every platform. The one exception
+is a ConPTY terminal (stage 4): killing it terminates its job
+object instead of taskkilling the tree, and on Unix the same
+path is `Spawn.kill_tree pid Hup`.

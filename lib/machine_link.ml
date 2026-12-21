@@ -5454,7 +5454,7 @@ let worker_handle_process worker json =
              | Some "SIGINT" -> Sys.sigint
              | _ -> Sys.sigterm
            in
-           (try Unix.kill process.wp_pid signal with _ -> ()));
+           (try Spawn.kill process.wp_pid (Spawn.Number signal) with _ -> ()));
       true
   | Some "release", Some id ->
       Mutex.lock worker_processes_mutex;
