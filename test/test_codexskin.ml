@@ -91,8 +91,16 @@ let () =
   compile "server";
   compile "tui";
   compile "frontend";
+  (* Legacy HOME state from an older install: prompt toggle on.
+     Skin-only plugin must ignore it entirely. *)
+  let config_dir = Filename.concat home ".config/opencode" in
+  Unix.mkdir (Filename.concat home ".config") 0o755;
+  Unix.mkdir config_dir 0o755;
+  let legacy = open_out_bin (Filename.concat config_dir "codex-skin.json") in
+  output_string legacy "{\"skin\":false,\"prompt\":true}\n";
+  close_out legacy;
   let theme_document = ref Json.Null in
-  (* TUI part: /codex-prompt and /codex-skin toggles + theme. *)
+  (* TUI part: skin toggle + theme; no prompt command. *)
   (match Tui_plugin_js.load plugin_dir with
    | Error message -> failwith ("tui load: " ^ message)
    | Ok loaded ->
@@ -104,16 +112,13 @@ let () =
             loaded.commands
          && List.exists
               (fun (c : Tui_plugin_js.command) ->
-                c.slash_name = Some "codex-prompt")
-              loaded.commands);
-       (match Tui_plugin_js.dispatch loaded ~id:"codex-prompt" () with
-        | Ok toasts ->
-            check "prompt on toast"
+                c.slash_name = Some "codex-off")
+              loaded.commands
+         && not
               (List.exists
-                 (fun (t : Tui_plugin_js.toast) ->
-                   contains t.message "Codex prompt on")
-                 toasts)
-        | Error message -> failwith ("dispatch prompt: " ^ message));
+                 (fun (c : Tui_plugin_js.command) ->
+                   c.slash_name = Some "codex-prompt")
+                 loaded.commands));
        (match Tui_plugin_js.dispatch loaded ~id:"codex-skin" () with
         | Ok _ -> (
             match loaded.pending_theme with
@@ -455,8 +460,8 @@ let () =
               (loaded.pending_mode = Some "opencode")
         | Error message -> failwith ("dispatch skin off: " ^ message));
        Tui_plugin_js.deactivate loaded);
-  (* Server part through real wiring: context hook rewrites
-     system + tool descriptions while prompt toggle is on. *)
+  (* Server part through real wiring: skin only, so no
+     session/context hook even with legacy prompt state on. *)
   let wiring =
     Plugin_wiring.load
       {
@@ -472,8 +477,10 @@ let () =
         diagnostics = [];
       }
   in
-  check "context hook registered"
-    (Plugin_wiring.has_hook_point wiring ~domain:"session" ~name:"context");
+  check "no context hook"
+    (not
+       (Plugin_wiring.has_hook_point wiring ~domain:"session"
+          ~name:"context"));
   let event =
     Json.Object
       [
@@ -501,11 +508,10 @@ let () =
    with
    | Error message -> failwith ("context hook: " ^ message)
    | Ok edited -> (
+       check "event unchanged" (edited = event);
        match Json.find "system" edited with
        | Some (Json.Array [ Json.String system ]) ->
-           check "codex system prompt" (contains system "You are Codex");
-           check "original replaced"
-             (not (contains system "original system"))
+           check "original system kept" (system = "original system")
        | _ -> failwith "system shape");
        match Json.find "tools" edited with
        | Some (Json.Array tools) ->
@@ -520,14 +526,10 @@ let () =
                  | _ -> None)
                tools
            in
-           check "shell description rewritten"
-             (match description "shell" with
-              | Some d -> contains d "Runs a command in a shell"
-              | None -> false);
-           check "read description rewritten"
-             (match description "read" with
-              | Some d -> contains d "line numbers"
-              | None -> false)
+           check "shell description kept"
+             (description "shell" = Some "original shell");
+           check "read description kept"
+             (description "read" = Some "original read")
        | _ -> failwith "tools shape");
   Plugin_wiring.shutdown wiring;
   (* Host override plumbing: edited descriptions reach model_tools. *)

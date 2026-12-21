@@ -1,8 +1,7 @@
 codex-skin plugin
 
-The system prompt text in codex_skin_common.ml is adapted from
-openai/codex (codex-rs/core/gpt_5_codex_prompt.md), and the theme
-palette follows codex-rs/tui style constants.
+The theme palette follows openai/codex codex-rs/tui style
+constants. Skin only; no prompt text is included.
 
 Copyright (c) OpenAI
 Licensed under the Apache License, Version 2.0 (the "License");

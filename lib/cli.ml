@@ -36,6 +36,7 @@ let global_flags =
       "  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)";
       "  --print-logs                                                        Print logs to stderr (server logs require --standalone)";
       "  --proxy [url]                                                       Use a proxy: explicit URL, or bare for local sing-box (opencode-fast addition, not in original opencode)";
+      "  --clean-codex                                                       Back up legacy codex plugin state (codex-skin.json, plugin/codex-skin) and exit (opencode-fast addition)";
     ]
 
 let server_global_flags =
@@ -30984,6 +30985,20 @@ let proxy_prepare argv =
 
 let rec run argv =
   Printexc.record_backtrace true;
+  (* --clean-codex (opencode-fast addition): back up legacy
+     codex plugin state and exit; never starts the TUI/server. *)
+  (match Array.to_list argv with
+   | _ :: args
+     when List.exists
+            (fun arg -> arg = "--clean-codex")
+            (let rec before_dashdash = function
+               | [] | "--" :: _ -> []
+               | arg :: rest -> arg :: before_dashdash rest
+             in
+             before_dashdash args) ->
+       List.iter print_endline (Codex_clean.run ());
+       exit 0
+   | _ -> ());
   let argv =
     match proxy_prepare argv with
     | Ok argv -> argv

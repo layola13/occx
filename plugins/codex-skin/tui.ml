@@ -1,21 +1,19 @@
 (* codex-skin tui part: /codex-skin enters the Codex CLI TUI
    layout (dispatch_result mode "codex" + layout.frontend
    descriptor + Codex theme), /codex-off restores the theme and
-   returns to the original opencode frontend, /codex-prompt
-   toggles the shared prompt state the server part reads.
-   Inside the Codex layout frontend, /opencode, /codex-skin and
+   returns to the original opencode frontend. Skin only: no
+   prompt rewriting. Inside the Codex layout frontend,
+   /opencode, /codex-skin and
    /codex-off leave back (descriptor exitSlashes). *)
 
 open Plugin_sdk
 
 let enter_skin _input =
-  let state = Codex_skin_common.read_state () in
-  Codex_skin_common.write_state { state with skin = true };
+  Codex_skin_common.write_state { Codex_skin_common.skin = true };
   Ok [ "Codex skin on" ]
 
 let leave_skin _input =
-  let state = Codex_skin_common.read_state () in
-  Codex_skin_common.write_state { state with skin = false };
+  Codex_skin_common.write_state { Codex_skin_common.skin = false };
   Ok [ "Codex skin off" ]
 
 let skin_theme _input =
@@ -36,16 +34,6 @@ let skin_layout _input =
 let skin_mode _input =
   let state = Codex_skin_common.read_state () in
   Some (if state.skin then "codex" else "opencode")
-
-let toggle_prompt _input =
-  let state = Codex_skin_common.read_state () in
-  let prompt = not state.prompt in
-  Codex_skin_common.write_state { state with prompt };
-  Ok
-    [
-      (if prompt then "Codex prompt on (next turn)"
-       else "Codex prompt off (next turn)");
-    ]
 
 let () =
   serve_tui
@@ -76,15 +64,6 @@ let () =
             run_theme = skin_theme;
             run_mode = skin_mode;
           };
-          {
-            (default_tui_command ~key:"codex-skin.prompt") with
-            id = Some "codex-skin.prompt";
-            title = Some "Toggle Codex prompt";
-            description =
-              Some "Switch system/tool prompt assembly to Codex style";
-            slash_name = Some "codex-prompt";
-            run = toggle_prompt;
-          };
         ];
       toasts = [];
       slots = [ "append:sidebar.content" ];
@@ -92,7 +71,7 @@ let () =
         [
           ( "append",
             "sidebar.content",
-            "codex-skin: /codex-skin /codex-off /codex-prompt" );
+            "codex-skin: /codex-skin /codex-off" );
         ];
       on_cleanup = (fun () -> ());
     }
