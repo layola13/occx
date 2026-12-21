@@ -8288,13 +8288,18 @@ let env_secret_handler_of ctx ~session =
    store/deep state, worktree wiring, catalog, server-gap
    artifact/automation/machine state and the MCP wiring. *)
 
-let namespace_gates ctx =
+let namespace_gates ?session_id ctx =
   Tool_namespace_wire.gates_of ~machines:(flag_of ctx "machines")
     ~automations:(Option.value ctx.config.Config.automations ~default:true)
     ~artifacts:
       (List.mem "opencode_artifact_create"
          (gated_tools_of ctx).Flag_service.registered)
     ~session_search:(flag_of ctx "sqlite_fts")
+    ~browser:
+      (match session_id with
+       | Some session_id -> Browser_tools.is_attached session_id
+       | None -> Browser_tools.any_attached ())
+    ()
 
 (* Artifact provider registry (artifact.ts + opencode-artifacts.ts):
    local always, Console while an opencode credential is active
@@ -8421,7 +8426,7 @@ let namespace_handler_of ctx ~session ~run_child =
       project_id = session.Session.projectID;
       directory = session_directory session;
       home = (Global_paths.current ()).home;
-      gates = namespace_gates ctx;
+      gates = namespace_gates ~session_id:session.Session.id ctx;
       persist = persist_session ctx;
       deliver_prompt =
         (fun ~session_id ~text ~delivery ~origin ->
@@ -8610,7 +8615,12 @@ let () =
                | None -> false);
           }
         in
-        let gates = namespace_gates ctx in
+        let gates =
+          namespace_gates
+            ?session_id:
+              (Option.map (fun session -> session.Session.id) session)
+            ctx
+        in
         ( gates,
           mode,
           media_available ctx "image",
@@ -11356,7 +11366,7 @@ and ensure_codemode ?ask ?saved ctx (session : Session.t) ~agent_id
                (Shell_select.name
                   (Shell_select.resolve_service
                      ctx.config_wire.Config_wire.shell Shell_select.Compat))
-             ~gates:(namespace_gates ctx)
+             ~gates:(namespace_gates ~session_id:session.Session.id ctx)
              ~artifact_description:
                (artifact_description_of ctx)
              ~image:(media_available ctx "image")
@@ -11645,7 +11655,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
              (fun (output : Codemode_exec.output_schema) -> output.json)
              (Codemode_agents_wire.expected_output session)
          else None)
-      ~gates:(namespace_gates ctx)
+      ~gates:(namespace_gates ~session_id:session.Session.id ctx)
       ~artifact_description:
         (artifact_description_of ctx)
       ~execute_denied:
@@ -23363,6 +23373,11 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
             Server_events.of_context server_ctx (Server_sse.create_bus ())
           in
           goal_event_producer := Some producer;
+          Browser_tools.publish_hook :=
+            Some
+              (fun ~session_id:_ control ->
+                Server_events.publish producer
+                  ~type_:"rpc.experimental.browser.control" ~data:control);
           serve_event_producer := Some producer;
           title_event_producer := Some producer;
           reference_publish_hook :=
@@ -24853,9 +24868,106 @@ let configure_server_hooks ctx ~directory ~mcp_registry =
              ("name", Json.String provider.name);
            ])
        Tool_hooks.Websearch.providers_sorted);
+  (* plugin-browser (opencode.browser): grant/revoke write the
+     ACCESS allow rules into session.permissions (machine.ts
+     reconcileBrowserPermissions); refuse reads config/agent/session
+     rules minus the grant, deny only, never prompts. *)
+  let browser_write_permissions session_id allow =
+    match Session_store.get ctx.store session_id with
+    | None -> false
+    | Some session ->
+        let is_grant rule =
+          Json.find "effect" rule = Some (Json.String "allow")
+          && ((Json.find "action" rule = Some (Json.String "browser")
+               && Json.find "resource" rule = Some (Json.String "*"))
+              || (Json.find "action" rule = Some (Json.String "skill")
+                  && Json.find "resource" rule
+                     = Some (Json.String "browser")))
+        in
+        let current =
+          match session.Session.permissions with
+          | Some (Json.Array rules) -> rules
+          | _ -> []
+        in
+        let kept = List.filter (fun rule -> not (is_grant rule)) current in
+        let access =
+          [
+            Json.Object
+              [
+                ("action", Json.String "browser");
+                ("resource", Json.String "*");
+                ("effect", Json.String "allow");
+              ];
+            Json.Object
+              [
+                ("action", Json.String "skill");
+                ("resource", Json.String "browser");
+                ("effect", Json.String "allow");
+              ];
+          ]
+        in
+        session.Session.permissions <-
+          Some (Json.Array (if allow then kept @ access else kept));
+        persist_session ctx session;
+        true
+  in
+  Browser_tools.grant_hook :=
+    Some
+      (fun ~session_id ~connection_id:_ ->
+        browser_write_permissions session_id true);
+  Browser_tools.revoke_hook :=
+    Some
+      (fun ~session_id ~connection_id:_ ->
+        ignore (browser_write_permissions session_id false));
+  Browser_tools.refuse_hook :=
+    Some
+      (fun ~session_id operations ->
+        match Session_store.get ctx.store session_id with
+        | None -> Some ("Session not found: " ^ session_id)
+        | Some session ->
+            let agent =
+              agent_info ctx
+                (Option.value session.Session.agent ~default:"build")
+            in
+            let session_rules =
+              Permission.rules_of_json session.Session.permissions
+              |> List.filter (fun (rule : Permission.rule) ->
+                     not
+                       (rule.effect = Permission.Allow
+                        && ((rule.action = "browser" && rule.resource = "*")
+                            || (rule.action = "skill"
+                                && rule.resource = "browser"))))
+            in
+            let policy =
+              Permission.from_rules
+                [ agent.Agent.permissions; session_rules ]
+            in
+            List.find_map
+              (fun operation ->
+                if
+                  Permission.evaluate_all policy "browser" [ operation ]
+                  = Permission.Deny
+                then
+                  Some
+                    (if operation = "preview" then
+                       "[browser.denied] Showing a workspace file in the \
+                        browser (permission browser.preview) is denied for \
+                        this agent by configuration; no action ran. Do not \
+                        retry it."
+                     else
+                       Printf.sprintf
+                         "[browser.denied] browser.%s is denied for this \
+                          agent by configuration; no action ran. Do not \
+                          retry it."
+                         operation)
+                else None)
+              operations);
   Server_gap.rpc_handler_hook :=
     Some
       (fun ~rpc_id ~method_ ~input ->
+        if rpc_id = "experimental.browser" then
+          Browser_tools.rpc_call ~method_ ~input
+        else
         (* builtin goal plugin RPC (schema/goal.ts Definition):
            get -> State | null *)
         if rpc_id = Goal.plugin_id && method_ = "get" then

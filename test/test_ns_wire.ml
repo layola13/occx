@@ -438,7 +438,7 @@ let () =
       env with
       gates =
         Tool_namespace_wire.gates_of ~machines:false ~automations:false
-          ~artifacts:false ~session_search:false;
+          ~artifacts:false ~session_search:false ();
     }
   in
   check "gate automation"

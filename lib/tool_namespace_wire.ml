@@ -120,9 +120,9 @@ let now_iso () = iso_of_ms (Message.now_ms ())
    (default true); artifact: Flag artifacts; session search/read:
    Flag sqlite_fts. The CLI resolves flags/config into [gates];
    [handler] rechecks per call, as automation's caller does. *)
-let gates_of ~machines ~automations ~artifacts ~session_search :
-    Tool_namespace.gates =
-  { machines; automations; artifacts; session_search }
+let gates_of ~machines ~automations ~artifacts ~session_search
+    ?(browser = false) () : Tool_namespace.gates =
+  { machines; automations; artifacts; session_search; browser }
 
 (* artifact_create description rendered from the active providers
    (artifact.ts renderCreateDescription). The CLI fills
@@ -2829,6 +2829,14 @@ let handler env path input : outcome =
       | "opencode.list_mcp_resources" | "opencode.read_mcp_resource"
       | "opencode.list_mcp_events" ->
           mcp env path input
+      | _ when String.starts_with ~prefix:"browser." path ->
+          (match
+             Browser_tools.execute ~session_id:env.session_id
+               ~directory:env.directory ~path input
+           with
+           | Ok (content, output, metadata) ->
+               Ok (content, output, Some metadata)
+           | Error message -> Error message)
       | _ when String.starts_with ~prefix:"machine." path ->
           machine env path input
       | _ when String.starts_with ~prefix:"automation." path ->

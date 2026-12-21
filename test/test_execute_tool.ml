@@ -115,7 +115,9 @@ let () =
         ([ "cancel"; "edit"; "patch"; "question"; "read"; "shell"; "skill";
            "subagent"; "write" ]
         @ List.map Tool_namespace.effective_name
-            Tool_namespace.definitions));
+            (List.filter
+               (Tool_namespace.enabled Tool_namespace.all_gates)
+               Tool_namespace.definitions)));
 
   (* structured_output joins direct tools with the child's schema. *)
   let with_structured =

@@ -762,3 +762,38 @@ pty create + connect-token + websocket replay/echo + resize.
 - Still open (Web): slash execution, provider connect landing,
   MCP real connect, browser tunnel (server-blocked, Batch 11);
   terminal emulator fidelity, file editing, @agent completion.
+
+## Batch 16 (par224): browser.* server infrastructure
+
+- Original architecture: the desktop owns tabs/CDP/capture; the
+  server plugin (`packages/plugin-browser`) owns tools, permission
+  and the attachment. No local Chromium/CDP client exists upstream
+  either; without a desktop attach the 44 tools are hidden.
+- `lib/browser_rpc.ml`: the rpc.ts contract transcribed — 44
+  Operations (descriptions verbatim, tool/action input schemas,
+  output schemas), Tab/State/File/Command/Result/Outcome/Control/
+  tunnel shapes, FailureCode, extension/loopback/matchesURL
+  helpers, strict tool-input/action validation.
+- `lib/browser_connection.ml`: attachment registry (attempt
+  generations, replace semantics, pending commands with 60s
+  timeout + cancel control events, tab inventory from `state`),
+  legacy chunked TCP tunnel pool (64/attachment, 64KiB chunks,
+  half-close).
+- `lib/browser_tools.ml`: tools.ts workflow — refuse (config deny,
+  no prompt) before normalize, alias/url/path normalization,
+  not_attached shapes, wait plans with element probing,
+  preview/navigate.path workspace checks, upload/drop byte
+  transfer, capture export landing, untrusted content + image
+  parts; `experimental.browser` RPC (attach/state/command/result/
+  tunnel.open/read/write/close) over rpc.call, control events on
+  `rpc.experimental.browser.control`.
+- Registration: namespace definitions `browser.*` (permission
+  action `browser`, codemode), gated on a live attachment for the
+  session; grant/revoke write the ACCESS allow rules into
+  session.permissions. Browser skill already transcribed.
+- Still open: stream tunnel + egress policy (`tunnel.ticket`/
+  `tunnel.grant` answer unavailable; legacy tunnel has no egress
+  filtering, as upstream with the flag off), stale-grant reconcile,
+  agent deny-rule hiding beyond the session gate, codemode host
+  catalog refresh when attach lands mid-session, inspect/target
+  two-phase permission, desktop-side CDP itself (Rune).

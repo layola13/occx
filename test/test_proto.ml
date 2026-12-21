@@ -58,6 +58,7 @@ let () =
           automations = true;
           artifacts = false;
           session_search = false;
+          browser = false;
         }
       ~image:true ~video:true ()
   in

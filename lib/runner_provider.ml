@@ -1227,6 +1227,12 @@ let tool_schemas =
         ]
         [ "input"; "questions" ] );
   ]
+  @ List.map
+      (fun (operation : Browser_rpc.operation) ->
+        ( "browser_"
+          ^ String.map (fun c -> if c = '.' then '_' else c) operation.name,
+          operation.tool_input_schema ))
+      Browser_rpc.operations
 
 (* Structured output schemas (tool/plugin/*.ts Output), feeding
    the Code Mode catalog signatures. Descriptions stripped in the
@@ -1928,6 +1934,12 @@ let tool_output_schemas =
     ( "automation_delete",
       obj [ ("id", str); ("removed", bool) ] [ "id"; "removed" ] );
   ]
+  @ List.map
+      (fun (operation : Browser_rpc.operation) ->
+        ( "browser_"
+          ^ String.map (fun c -> if c = '.' then '_' else c) operation.name,
+          operation.output_schema ))
+      Browser_rpc.operations
 
 
 let direct_tool ?description ?(wait = false) ?(subagent_join = false)
@@ -2202,6 +2214,7 @@ let create ~catalog ~credentials ?(getenv = Provider_env.getenv)
         automations = true;
         artifacts = false;
         session_search = false;
+        browser = false;
       })
     ?(catalog_mode = Codemode.plain_mode) ?(catalog_image = true)
     ?(catalog_video = true) ?catalog_artifact_description ?catalog_state ?on_catalog_state

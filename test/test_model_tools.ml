@@ -111,7 +111,9 @@ let () =
            "subagent"; "todowrite"; "websearch"; "write";
          ]
         @ List.map Tool_namespace.effective_name
-            Tool_namespace.definitions));
+            (List.filter
+               (Tool_namespace.enabled Tool_namespace.all_gates)
+               Tool_namespace.definitions)));
 
   (* Schemas carry the original field descriptions. *)
   let tool name =
@@ -144,13 +146,19 @@ let () =
     (List.map
        (fun (entry : Codemode_exec.tool_entry) -> entry.path)
        (Codemode_exec.registry_entries ())
-    = List.map Tool_namespace.qualified_path Tool_namespace.definitions);
+    = List.map Tool_namespace.qualified_path
+        (List.filter
+           (Tool_namespace.enabled Tool_namespace.all_gates)
+           Tool_namespace.definitions));
   check "full catalog pinned"
     (List.map
        (fun (entry : Codemode_exec.tool_entry) -> entry.path)
        (Codemode_exec.registry_entries ~mode:full_mode ())
     = [ "read"; "edit"; "write"; "patch"; "shell"; "websearch" ]
-      @ List.map Tool_namespace.qualified_path Tool_namespace.definitions);
+      @ List.map Tool_namespace.qualified_path
+          (List.filter
+             (Tool_namespace.enabled Tool_namespace.all_gates)
+             Tool_namespace.definitions));
 
   (* Dispatch: todowrite settles and replaces state. *)
   let allow_all =

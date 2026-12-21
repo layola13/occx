@@ -11,13 +11,13 @@ let names tools =
   List.map (fun (t : Provider_openai.tool) -> t.name) tools
 
 let () =
-  (* 29 namespace definitions, unique effective names and paths. *)
-  check "count" (List.length Tool_namespace.definitions = 29);
+  (* 73 namespace definitions (29 + 44 browser), unique effective names and paths. *)
+  check "count" (List.length Tool_namespace.definitions = 73);
   let effective =
     List.map Tool_namespace.effective_name Tool_namespace.definitions
   in
   check "unique effective"
-    (List.length (List.sort_uniq String.compare effective) = 29);
+    (List.length (List.sort_uniq String.compare effective) = 73);
   check "flatten session"
     (List.mem "opencode_session_rename" effective
     && List.mem "opencode_worktree_create" effective
@@ -44,7 +44,7 @@ let () =
   let models = Option.get (Tool_loop.find "opencode_models") in
   check "models idempotent" models.idempotent;
   check "namespace descriptions"
-    (List.length Tool_namespace.namespace_descriptions = 3);
+    (List.length Tool_namespace.namespace_descriptions = 4);
 
   (* Plain snapshot: namespace tools stay in Code Mode, direct table
      unchanged; execute denied makes them direct (flattened, sorted). *)
@@ -70,6 +70,7 @@ let () =
              automations = false;
              artifacts = false;
              session_search = false;
+              browser = false;
            }
          ())
   in
@@ -82,7 +83,8 @@ let () =
     && List.mem "opencode_models" gated);
   (* Schemas exist for every namespace tool. *)
   let denied_tools =
-    Runner_provider.model_tools ~execute_denied:true ()
+    Runner_provider.model_tools ~execute_denied:true
+      ~gates:{ Tool_namespace.all_gates with browser = true } ()
   in
   check "schemas"
     (List.for_all
