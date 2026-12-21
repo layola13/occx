@@ -12,7 +12,7 @@ let () =
   let e =
     Message.normalize_error
       { Message.type_ = "rate-limit"; message = "slow down";
-        status = Some 429; retryAfterMs = Some 7000 }
+        status = Some 429; retryAfterMs = Some 7000; response_body = None }
   in
   assert_eq "normalize type" "provider.rate-limit" e.Message.type_;
   assert (e.Message.status = Some 429);
@@ -20,7 +20,7 @@ let () =
   let e2 =
     Message.normalize_error
       { Message.type_ = "provider.auth"; message = "no";
-        status = Some 401; retryAfterMs = None }
+        status = Some 401; retryAfterMs = None; response_body = None }
   in
   assert_eq "normalize passthrough" "provider.auth" e2.Message.type_;
   assert (e2.Message.retryAfterMs = None);

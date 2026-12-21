@@ -115,6 +115,7 @@ let () =
           message = "rate limited";
           status = Some 429;
           retryAfterMs = Some 5000;
+          response_body = None;
         }
       []
   in

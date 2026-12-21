@@ -167,6 +167,7 @@ let () =
                    message = "too long";
                    status = None;
                    retryAfterMs = None;
+                   response_body = None;
                  },
                  Some (usage 0.1 500. 0.) )
            else
@@ -217,6 +218,7 @@ let () =
                    message = "413";
                    status = Some 413;
                    retryAfterMs = None;
+                   response_body = None;
                  },
                  None )
            else

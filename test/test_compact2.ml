@@ -175,6 +175,7 @@ let () =
                   message = "too long";
                   status = None;
                   retryAfterMs = None;
+                  response_body = None;
                 },
                 None )
           else
@@ -323,6 +324,7 @@ let () =
                    message = "boom";
                    status = None;
                    retryAfterMs = None;
+                   response_body = None;
                  },
                  None )
            else

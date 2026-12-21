@@ -111,6 +111,7 @@ let () =
           message = "Step interrupted";
           status = None;
           retryAfterMs = None;
+          response_body = None;
         }
       ~time_created:1000L ~time_completed:3000L
       [ Message.Text { text = "partial"; native = None } ]

@@ -178,6 +178,7 @@ let () =
            message = "boom";
            status = None;
            retryAfterMs = None;
+           response_body = None;
          });
   let frames = drain sub in
   let failed =
@@ -206,6 +207,7 @@ let () =
         message = "slow down";
         status = Some 429;
         retryAfterMs = Some 5000;
+        response_body = None;
       }
     ~fresh_assistant:false;
   assert_true "retry keeps assistant"
@@ -257,6 +259,7 @@ let () =
         message = "boom";
         status = None;
         retryAfterMs = None;
+        response_body = None;
       }
     ~fresh_assistant:true;
   let rotated = Server_events.turn_assistant_message_id publisher in

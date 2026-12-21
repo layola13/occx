@@ -27,6 +27,7 @@ let () =
       message = "Free usage limit reached";
       status = Some 429;
       retryAfterMs = None;
+      response_body = None;
     }
   in
   let message =
@@ -187,6 +188,7 @@ let () =
           busy = false;
           draft = false;
           unread = None;
+          attention = None;
         })
   in
   let tabs_state = { state.tabs with tabs = many_tabs; active = "ses_19" } in

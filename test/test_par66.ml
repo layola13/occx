@@ -16,6 +16,7 @@ let err ?code ?status ?retry_after ?http ?delivery type_ =
       message = "m";
       status;
       retryAfterMs = retry_after;
+      response_body = None;
     }
 
 let () =

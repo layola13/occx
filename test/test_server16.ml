@@ -72,6 +72,7 @@ let () =
                    message = "slow down";
                    status = Some 429;
                    retryAfterMs = None;
+                   response_body = None;
                  },
                  None )
            else

@@ -131,6 +131,7 @@ let () =
              message = "slow down";
              status = Some 429;
              retryAfterMs = Some 5000;
+             response_body = None;
            })
     else Ok (text_turn "recovered")
   in
@@ -154,7 +155,7 @@ let () =
   (* retry policy pure checks *)
   let err type_ retryable =
     Session_runner.provider_error ~retryable
-      { Message.type_ = type_; message = "m"; status = None; retryAfterMs = None }
+      { Message.type_ = type_; message = "m"; status = None; retryAfterMs = None; response_body = None }
   in
   assert (Session_runner.retry_delay_ms ~jitter:(fun () -> 1.0) ~retry_index:0 (err "x" true) = 2000);
   assert (Session_runner.retry_delay_ms ~jitter:(fun () -> 1.0) ~retry_index:1 (err "x" true) = 4000);
@@ -166,6 +167,7 @@ let () =
         message = "certificate verify failed";
         status = None;
         retryAfterMs = None;
+        response_body = None;
       }
   in
   assert (Session_runner.is_certificate_failure cert);
@@ -180,6 +182,7 @@ let () =
                message = "bad key";
                status = Some 401;
                retryAfterMs = None;
+               response_body = None;
              }))
   in
   let session = new_session store in

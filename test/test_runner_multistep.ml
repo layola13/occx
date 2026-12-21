@@ -87,6 +87,7 @@ let () =
              message = "boom";
              status = Some 503;
              retryAfterMs = None;
+             response_body = None;
            })
     else Ok (text_turn "recovered")
   in

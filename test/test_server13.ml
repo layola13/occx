@@ -183,6 +183,7 @@ let () =
            message = "Free usage limit reached";
            status = None;
            retryAfterMs = None;
+           response_body = None;
          });
   let types = types_of (drain sub) in
   assert_true "failure sequence"

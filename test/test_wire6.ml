@@ -145,6 +145,7 @@ let () =
             message = "line1\nline2";
             status = None;
             retryAfterMs = None;
+            response_body = None;
           };
         cost = None;
         tokens = None;

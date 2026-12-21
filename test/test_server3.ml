@@ -531,6 +531,7 @@ let () =
                           message = "boom";
                           status = None;
                           retryAfterMs = None;
+                          response_body = None;
                         };
                       content = None;
                       metadata = None;

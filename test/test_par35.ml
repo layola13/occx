@@ -34,6 +34,7 @@ let () =
               message = "slow down";
               status = Some 429;
               retryAfterMs = Some 1000;
+              response_body = None;
             };
         }
       ~time_completed:1_700_000_001_000L

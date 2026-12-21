@@ -90,6 +90,7 @@ let () =
         message = "Free usage limit reached.";
         status = Some 429;
         retryAfterMs = Some 4490000;
+        response_body = None;
       }
     "Free usage limit reached.";
   let line = Buffer.contents out in

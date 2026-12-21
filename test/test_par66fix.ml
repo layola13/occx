@@ -4,7 +4,7 @@ let check name cond = if not cond then failwith ("par66fix: " ^ name)
 
 let err ?code ?delivery type_ =
   Session_runner.provider_error ?code ?delivery ~retryable:true
-    { Message.type_; message = "m"; status = None; retryAfterMs = None }
+    { Message.type_; message = "m"; status = None; retryAfterMs = None; response_body = None }
 
 let () =
   (* P1-3: delivery rides the main path and network /
@@ -45,6 +45,7 @@ let () =
             message = "cert";
             status = None;
             retryAfterMs = None;
+            response_body = None;
           }));
 
   (* P1-4: malformed unicode escape is a parse failure, not an
@@ -96,6 +97,7 @@ let () =
                      message = "slow";
                      status = None;
                      retryAfterMs = None;
+                     response_body = None;
                    },
                  None )
            else

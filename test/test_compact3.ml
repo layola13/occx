@@ -41,7 +41,7 @@ let make_session store =
   session
 
 let error type_ =
-  { Message.type_; message = type_; status = None; retryAfterMs = None }
+  { Message.type_; message = type_; status = None; retryAfterMs = None; response_body = None }
 
 let () =
   (* Retained window: media parts kept, skills stripped, only task

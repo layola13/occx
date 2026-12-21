@@ -275,15 +275,10 @@ let () =
 
 let provider_error ~type_ ~message ?code () =
   Session_runner.provider_error ?code ~retryable:true
-    { Message.type_; message; status = None; retryAfterMs = None }
+    { Message.type_; message; status = None; retryAfterMs = None; response_body = None }
 
 let decisions error count =
-  let state =
-    {
-      Session_runner.general = 0;
-      timeouts = 0;
-      unreachable_waited_ms = 0;
-    }
+  let state = Session_runner.fresh_retry_state ()
   in
   List.init count (fun _ ->
       Option.is_some (Session_runner.retry_decision state error))
@@ -310,13 +305,17 @@ let () =
   assert (decisions internal 11 = List.init 10 (fun _ -> true) @ [ false ]);
   (* "keeps retrying an unreachable host for an hour with gaps of
      at most 30 seconds" *)
+  let clock = ref 0 in
   let state =
-    { Session_runner.general = 0; timeouts = 0; unreachable_waited_ms = 0 }
+    Session_runner.fresh_retry_state ~jitter:(fun () -> 1.0)
+      ~now_ms:(fun () -> !clock) ()
   in
   let rec collect acc =
     match Session_runner.retry_decision state dns with
     | None -> List.rev acc
-    | Some delay -> collect (delay :: acc)
+    | Some delay ->
+        clock := !clock + delay;
+        collect (delay :: acc)
   in
   let delays = collect [] in
   assert (List.length delays > 100);
@@ -331,9 +330,8 @@ let () =
      marks it retryable" *)
   assert (decisions certificate 1 = [ false ]);
   (* "doesn't spend the general allowance on an unreachable host" *)
-  let state =
-    { Session_runner.general = 0; timeouts = 0; unreachable_waited_ms = 0 }
-  in
+  let state = Session_runner.fresh_retry_state () in
+
   for _ = 1 to 20 do
     assert (Option.is_some (Session_runner.retry_decision state dns))
   done;

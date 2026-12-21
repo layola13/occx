@@ -5,7 +5,7 @@ let check name cond =
 
 let err ?code ~type_ ~retryable message =
   Session_runner.provider_error ?code ~retryable
-    { Message.type_; message; status = None; retryAfterMs = None }
+    { Message.type_; message; status = None; retryAfterMs = None; response_body = None }
 
 let fresh_state () : Session_runner.retry_state =
   Session_runner.fresh_retry_state ~jitter:(fun () -> 1.0)

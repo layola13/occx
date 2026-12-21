@@ -97,6 +97,7 @@ let () =
           unread = None;
           busy = false;
           draft = false;
+          attention = None;
         };
       ]
       "s1"
