@@ -403,7 +403,7 @@ def main():
                     path = os.path.join(dirpath, name)
                     print('--- debug log', path)
                     try:
-                        print('\n'.join(l for l in open(path, errors='replace').read().splitlines() if 'candidate' not in l)[-6000:])
+                        print('\n'.join(l for l in open(path, errors='replace').read().splitlines() if 'candidate' not in l and 'run_remote' not in l and 'standalone read' not in l and 'standalone select' not in l)[-6000:])
                     except OSError as e:
                         print(e)
     print('windows-gate:', 'ALL PASS' if not FAILED else f'FAILED {FAILED}')
