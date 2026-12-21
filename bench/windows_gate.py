@@ -334,7 +334,7 @@ def main():
         proc = subprocess.Popen([exe, 'serve', '--stdio', '--port', '0'],
                                 cwd=proj, env=env, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT)
+                                stderr=subprocess.PIPE)
         line_box = []
         def _read_line():
             try:
@@ -348,10 +348,10 @@ def main():
         check('serve-stdio', b'"url"' in line, f'line={line!r}')
         proc.terminate()
         try:
-            rest = proc.communicate(timeout=10)[0] or b''
+            rest = proc.communicate(timeout=10)[1] or b''
         except Exception:
             proc.kill()
-            rest = proc.communicate()[0] or b''
+            rest = proc.communicate()[1] or b''
         if 'serve-stdio' in FAILED:
             print(rest.decode(errors='replace')[-6000:])
     except Exception as e:
