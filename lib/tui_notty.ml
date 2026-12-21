@@ -2151,8 +2151,12 @@ let reader_event ?timeout reader term : term_event option =
                   let buffer = Bytes.create 8192 in
                   let count =
                     try Unix.read Unix.stdin buffer 0 8192
-                    with Unix.Unix_error _ -> 0
+                    with Unix.Unix_error (err, _, _) ->
+                      Debug_log.logf "tui reader: stdin read error %s"
+                        (Unix.error_message err);
+                      0
                   in
+                  Debug_log.logf "tui reader: stdin read count=%d" count;
                   if count = 0 then Some `End
                   else begin
                     decoder_feed reader.decoder

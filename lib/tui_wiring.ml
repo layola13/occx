@@ -2132,8 +2132,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
        instead of stderr (which would corrupt the frame) *)
     List.iter Tui_app.console_log (Logging.recent ());
     Logging.set_sink (Some Tui_app.console_log);
+    Debug_log.log "tui run: creating term";
     let term = ref (Tui_notty.create_term ~mouse:data.screens.Tui_screens.mouse_enabled ()) in
     let width, height = Notty_unix.Term.size !term in
+    Debug_log.logf "tui run: term size %dx%d stdin_tty=%b stdout_tty=%b"
+      width height (Unix.isatty Unix.stdin) (Unix.isatty Unix.stdout);
     let state =
       ref
         (create_state ~width ~height ?agent ?model ?provider ?variant
@@ -2263,7 +2266,9 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
         ~finally:(fun () -> Mutex.unlock draw_mutex)
         (fun () -> draw_locked ?force ())
     in
+    Debug_log.log "tui run: creating input reader";
     let reader = ref (Tui_notty.create_input_reader !term) in
+    Debug_log.log "tui run: input reader ready";
 
     (* Drive ui endpoint (simulation/frontend): when OPENCODE_DRIVE
        is set the TUI also serves the ui websocket; actions inject
