@@ -1,0 +1,145 @@
+# cxu plugin for opencode-fast (ococ)
+
+Independent plugin (not part of the main program): ships as
+its own tarball `cxu-plugin-<version>-linux-x64.tgz` with
+`server`, `tui` and `cxu` (standalone CLI) executables.
+
+**cxu is a third-party relay (中转站) provider connector.**
+The data model is copied from
+[codex-react-ui](https://github.com/layola13/codex-react-ui)
+(`freehand` branch) `ProviderConfig` / `ChannelGroupConfig`:
+one provider (a named connection instance of a service
+provider — Anthropic, Gemini, xAI, DeepSeek, DeepKey,
+Linux DO, Custom provider, …) carries **many groups**, and
+each group carries the full detail set from that UI:
+
+- identity: name/ID, kind (text/image), capabilities,
+  status (enabled/disabled), tag, remark
+- billing/routing: group ratio, group quota limit (USD,
+  unlimited when empty) + used quota, priority, weight
+- protocol: response protocol (`openai-response` /
+  `openai` / `anthropic` / `gemini`), protocol selection
+  (fixed / model_auto), Claude Code header simulation +
+  version, prompt-cache routing, group base-URL override,
+  endpoint-path override, upstream authentication
+  (`inherit`/`bearer`/`anthropic`/`google_api_key`/
+  `google_query_key`/`none`)
+- credentials: credential source (provider credential or
+  group credential), **same-group key rotation pool**
+  (one key per line in the reference UI; here a list) with
+  key mode `polling` / `random` / `single`
+- models: model list (fetched automatically from the
+  upstream `/models` on quick create, or entered manually),
+  supported endpoint types, context window override
+  (0 = model default), model mapping, advanced
+  cross-channel model mapping, status-code mapping
+- guardrails: auto-ban, request limit / interval, command
+  blacklist (enabled + extra fragments), network allowlist
+- fallback (channel/group), tiered context ratios,
+  catalog group name / catalog-managed flag
+
+Provider-level fields: instance name, provider name, base
+URL, API key, default model, channel mode (fast/advanced),
+total quota + used, station type
+(third_party/rich/charity/official), check-in toggles,
+remark, model aliases/rates, capability catalog URL.
+
+## How it connects
+
+The store lives in `~/.config/opencode/cxu.json` (mode
+0600, it contains keys; keys are only ever displayed
+masked). Every change **syncs** each enabled group into the
+opencode config (`~/.config/opencode/opencode.json`) as a
+custom provider entry `cxu-<provider>-<group>`:
+
+```json
+{ "provider": { "cxu-myrelay-default": {
+  "npm": "@ai-sdk/openai",
+  "name": "MyRelay / default",
+  "options": { "baseURL": "https://relay.example/v1",
+               "apiKey": "<picked from the rotation pool>" },
+  "models": { "gpt-x": { "name": "gpt-x",
+                         "limit": { "context": 1000000 } } }
+} } }
+```
+
+Protocol → package: `openai-response` → `@ai-sdk/openai`,
+`openai` → `@ai-sdk/openai-compatible`, `anthropic` →
+`@ai-sdk/anthropic`, `gemini` → `@ai-sdk/google`. Only
+`cxu-*` entries are touched; the rest of your config is
+preserved. Polling key mode advances the pool cursor on
+each sync. `/cxu-unsync` removes all `cxu-*` entries.
+Restart opencode-fast (or start a new session) after sync
+for `/model` to pick the entries up.
+
+cxu registers **no hooks** — it never touches the system
+prompt or tool descriptions.
+
+Model fetching uses `curl` against `{baseUrl}/models`
+(or `{baseUrl}/v1/models` when the base has no `/v1`),
+with the group's auth convention.
+
+## Install
+
+```bash
+mkdir -p ~/.config/opencode/plugin
+tar xzf cxu-plugin-<version>-linux-x64.tgz -C ~/.config/opencode/plugin
+chmod +x ~/.config/opencode/plugin/cxu/{server,tui,cxu}
+```
+
+Project-local: extract into `<project>/.opencode/plugin/`
+instead. From source: `cd plugins/cxu && ./build.sh`.
+
+## Activate / use
+
+Restart opencode-fast, then (all namespaced `/cxu-*`):
+
+```
+/cxu-add myrelay https://relay.example/v1 sk-... openai-response
+/cxu-list
+/cxu-show myrelay
+/cxu-group-add myrelay vip ratio=0.8 weight=10 quota=50 context=1000000
+/cxu-group-set myrelay vip protocol=anthropic credential=group keyMode=polling
+/cxu-keys myrelay vip add sk-a sk-b sk-c
+/cxu-keys myrelay vip list
+/cxu-fetch myrelay vip
+/cxu-use myrelay vip some-model
+/cxu-sync
+/cxu-remove myrelay
+/cxu-export ~/cxu-profile.json
+/cxu-import ~/cxu-profile.json
+/cxu-help
+```
+
+Quick create mirrors the reference UI: name + base URL +
+API key + response protocol, models fetched automatically
+into the default group. Export/import use the
+`codex-react-ui.profile.v1` shape, so profiles move
+between cxu and codex-react-ui.
+
+The same commands work standalone: `cxu add ...`,
+`cxu list`, `cxu group-set ...` (env `CXU_STORE` and
+`OPENCODE_CONFIG` override file locations).
+
+## Disable / uninstall
+
+Disable: `/plugins` toggle `cxu` off, or rename the plugin
+directory. Uninstall: delete
+`~/.config/opencode/plugin/cxu/`, run `cxu unsync` (or
+delete the `cxu-*` provider entries), and delete
+`~/.config/opencode/cxu.json` if you no longer want the
+stored relay definitions/keys.
+
+## Known limits
+
+Gateway-side fields (status-code mapping, advanced
+cross-channel re-dispatch, request limits, auto-ban,
+tiered-context billing, command blacklist, network
+allowlist, fallback routing, quota accounting) are stored
+and round-tripped faithfully, but opencode has no relay
+gateway layer, so they do not take effect on requests yet.
+What takes effect today: base URL/endpoint override,
+protocol package, picked API key (rotation on sync),
+model list + context limit + model mapping id, Claude
+Code User-Agent header, enabled/disabled, default model
+via `/cxu-use`.
