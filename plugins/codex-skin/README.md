@@ -15,7 +15,13 @@ descriptions. It adds two slash commands:
   status line with elapsed timer and shimmer, exec/exploring/
   plan/patch/approval cells, pending-input preview,
   context-left statusline, ctrl+t transcript pager with
-  search and vim selection, and the Codex theme (dark accent
+  search and vim selection, ctrl+l prompt rail (cxu
+  ChatFloorRail semantics: Prompts floors click/enter jump
+  to the user message with flash, Scheduled (n) tab from
+  `~/.config/opencode/codex-scheduled-tasks.json`, Requests
+  count chip for the running turn + queued prompts, collapse
+  shrink, vertical-only header drag; prefs in
+  `~/.config/opencode/codex-prompt-rail.json`), and the Codex theme (dark accent
   `#63A8F8`, light `#1C64C8`). Full item table:
   `CODEX-TUI-PARITY.md`.
   Same session, same slash commands. `/opencode` (or

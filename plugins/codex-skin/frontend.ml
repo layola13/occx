@@ -2913,6 +2913,580 @@ let pager_lines ~width ~height json live =
   [ fe_pad width header ] @ body @ [ ""; status ] @ hints
 
 
+
+(* ---------- prompt rail (cxu ChatFloorRail semantics) ----------
+   ctrl+l opens the rail over the transcript pager: Prompts
+   tab lists user messages (1-based floors, compactLine labels),
+   click / enter jumps the transcript to that user message
+   (align start, 1.4s flash); Scheduled (n) tab lists the
+   plugin scheduled-task store; Requests chip counts live
+   requests (running turn + queued prompts) and opens their
+   table. The rail shrinks to a grip (collapse, persisted)
+   and drags VERTICALLY ONLY by its header (cxu: drag handle
+   moves translateY, clamped to the container, 4px threshold,
+   click suppressed after a drag, offset persisted). Active
+   floor = last floor at/above the first visible transcript
+   line; the list auto-follows it (centered) unless the user
+   interacted within the last 1.2s. *)
+type rail_tab = Rail_prompts | Rail_scheduled | Rail_requests
+
+let rail_open = ref false
+let rail_collapsed = ref false
+let rail_offset = ref 0
+let rail_tab = ref Rail_prompts
+let rail_prefs_loaded = ref false
+let rail_scroll = ref 0
+let rail_sel = ref 0
+let rail_flash_line = ref (-1)
+let rail_flash_until = ref 0.
+let rail_suppress_follow_until = ref 0.
+let rail_rect = ref (0, 0, 0, 0) (* x,y,w,h, 0-based *)
+let rail_row_actions : (int * string) list ref = ref []
+let rail_last_live : (string * string * string) list ref = ref []
+let rail_drag : (int * int * int * bool * string) option ref = ref None
+(* start_y, start_offset, max_offset, moved, pending_action *)
+let rail_sched_cache : (float * Json.t list) ref = ref (0., [])
+
+let rail_config_dir () =
+  match Sys.getenv_opt "XDG_CONFIG_HOME" with
+  | Some dir when dir <> "" -> Filename.concat dir "opencode"
+  | _ ->
+      Filename.concat
+        (Option.value (Sys.getenv_opt "HOME") ~default:".")
+        ".config/opencode"
+
+let rail_prefs_path () =
+  Filename.concat (rail_config_dir ()) "codex-prompt-rail.json"
+
+let rail_sched_path () =
+  Filename.concat (rail_config_dir ()) "codex-scheduled-tasks.json"
+
+let rail_read_file path =
+  try
+    let ic = open_in path in
+    let text = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    Some text
+  with _ -> None
+
+let rail_load_prefs () =
+  if not !rail_prefs_loaded then begin
+    rail_prefs_loaded := true;
+    match rail_read_file (rail_prefs_path ()) with
+    | Some text -> (
+        match Json.parse text with
+        | Ok json ->
+            rail_collapsed := fe_bool "collapsed" json;
+            rail_offset := max 0 (fe_int "offset" json);
+            rail_tab :=
+              (match fe_string "tab" json with
+               | "scheduled" -> Rail_scheduled
+               | "requests" -> Rail_requests
+               | _ -> Rail_prompts)
+        | Error _ -> ())
+    | None -> ()
+  end
+
+let rail_save_prefs () =
+  let path = rail_prefs_path () in
+  let rec mkdir_p dir =
+    if dir = "" || dir = "." || Sys.file_exists dir then ()
+    else begin
+      mkdir_p (Filename.dirname dir);
+      try Unix.mkdir dir 0o755 with _ -> ()
+    end
+  in
+  mkdir_p (Filename.dirname path);
+  try
+    let oc = open_out path in
+    output_string oc
+      (Json.to_string
+         (Json.Object
+            [
+              ("collapsed", Json.Bool !rail_collapsed);
+              ("offset", Json.Number (string_of_int !rail_offset));
+              ( "tab",
+                Json.String
+                  (match !rail_tab with
+                   | Rail_prompts -> "prompts"
+                   | Rail_scheduled -> "scheduled"
+                   | Rail_requests -> "requests") );
+            ]));
+    close_out oc
+  with _ -> ()
+
+let rail_scheduled_tasks () =
+  let path = rail_sched_path () in
+  let mtime =
+    try (Unix.stat path).Unix.st_mtime with _ -> 0.
+  in
+  if mtime = fst !rail_sched_cache then snd !rail_sched_cache
+  else
+    let tasks =
+      match rail_read_file path with
+      | Some text -> (
+          match Json.parse text with
+          | Ok (Json.Array items) -> items
+          | Ok json -> (
+              match Json.find "tasks" json with
+              | Some (Json.Array items) -> items
+              | _ -> [])
+          | Error _ -> [])
+      | None -> []
+    in
+    rail_sched_cache := (mtime, tasks);
+    tasks
+
+(* chatRows.ts compactLine: collapse whitespace, 80 cap *)
+let rail_compact_label text =
+  let buf = Buffer.create (String.length text) in
+  let pending_space = ref false in
+  String.iter
+    (fun c ->
+      if c = ' ' || c = '\t' || c = '\n' || c = '\r' then
+        pending_space := Buffer.length buf > 0
+      else begin
+        if !pending_space then Buffer.add_char buf ' ';
+        pending_space := false;
+        Buffer.add_char buf c
+      end)
+    text;
+  let line = Buffer.contents buf in
+  if fe_width line > 80 then
+    let kept = ref "" and used = ref 0 in
+    List.iter
+      (fun (cp, ch) ->
+        let w = fe_cp_width cp in
+        if !used + w <= 77 then begin
+          kept := !kept ^ ch;
+          used := !used + w
+        end)
+      (fe_codepoints line);
+    !kept ^ "..."
+  else line
+
+(* floors: user entries in order, zipped with their rendered
+   transcript lines (user cells start with the prompt glyph) *)
+let rail_floors () =
+  let users =
+    (!older_settled @ !all_settled @ !rail_last_live)
+    |> List.filter_map (fun (kind, text, _detail) ->
+           if kind = "user" && String.trim text <> "" then
+             Some (rail_compact_label text)
+           else None)
+  in
+  let user_lines =
+    !pager_plain
+    |> List.mapi (fun i line -> (i, line))
+    |> List.filter_map (fun (i, line) ->
+           if
+             String.length line >= 4
+             && String.sub line 0 4 = "\226\128\186 "
+           then Some i
+           else None)
+  in
+  let rec zip index labels lines =
+    match (labels, lines) with
+    | label :: labels, line :: lines ->
+        (index, label, line) :: zip (index + 1) labels lines
+    | label :: labels, [] -> (index, label, -1) :: zip (index + 1) labels []
+    | [], _ -> []
+  in
+  zip 1 users user_lines
+
+let rail_requests json =
+  let running =
+    if fe_bool "running" json then
+      [
+        ( fe_string "provider" json,
+          fe_string "model" json,
+          "running",
+          "main" );
+      ]
+    else []
+  in
+  let queued =
+    match Json.find "pendingTexts" json with
+    | Some (Json.Array items) ->
+        List.map
+          (fun item ->
+            ( fe_string "provider" json,
+              fe_string "model" json,
+              "queued: " ^ rail_compact_label (fe_string "text" item),
+              fe_string "delivery" item ))
+          items
+    | _ -> []
+  in
+  running @ queued
+
+let rail_schedule_label task =
+  let schedule =
+    match Json.find "schedule" task with Some s -> s | None -> task
+  in
+  let when_ =
+    match fe_string "kind" schedule with
+    | "every" -> Printf.sprintf "every %ds" (fe_int "seconds" schedule)
+    | "at" ->
+        let ms =
+          match Json.find "atMs" schedule with
+          | Some (Json.Number n) -> float_of_string_opt n
+          | _ -> None
+        in
+        (match ms with
+         | Some ms ->
+             let tm = Unix.localtime (ms /. 1000.) in
+             Printf.sprintf "once %04d-%02d-%02d %02d:%02d"
+               (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1)
+               tm.Unix.tm_mday tm.Unix.tm_hour tm.Unix.tm_min
+         | None -> "once")
+    | _ ->
+        let expr = fe_string "expression" schedule in
+        let tz = fe_string "timezone" schedule in
+        if tz = "" then expr else expr ^ " (" ^ tz ^ ")"
+  in
+  let kind = if fe_string "kind" task = "patrol" then "patrol" else "task" in
+  let focus =
+    match Json.find "meta" task with
+    | Some meta ->
+        let focus = fe_string "focus" meta in
+        if focus = "" then ""
+        else " \194\183 " ^ fe_truncate 40 focus
+    | None -> ""
+  in
+  let state =
+    if Json.find "enabled" task = Some (Json.Bool false) then
+      " \194\183 disabled"
+    else ""
+  in
+  Printf.sprintf "%s %s \194\183 %s%s%s" kind (fe_string "name" task)
+    when_ focus state
+
+(* ANSI-aware splice: keep the left [x] cells of [line], then
+   [panel] (already padded to its width), then pad to [width] *)
+let rail_splice ~width ~x line panel =
+  let buf = Buffer.create (String.length line) in
+  let used = ref 0 and i = ref 0 in
+  while !i < String.length line && !used < x do
+    if line.[!i] = '\027' && !i + 1 < String.length line
+       && line.[!i + 1] = '['
+    then begin
+      let start = !i in
+      i := !i + 2;
+      while
+        !i < String.length line
+        && not (line.[!i] >= '@' && line.[!i] <= '~')
+      do
+        incr i
+      done;
+      if !i < String.length line then incr i;
+      Buffer.add_string buf (String.sub line start (!i - start))
+    end
+    else begin
+      let rest = String.sub line !i (String.length line - !i) in
+      match fe_codepoints rest with
+      | (cp, ch) :: _ ->
+          let w = fe_cp_width cp in
+          if !used + w <= x then begin
+            Buffer.add_string buf ch;
+            used := !used + w
+          end;
+          i := !i + String.length ch
+      | [] -> i := String.length line
+    end
+  done;
+  let left = fe_pad x (Buffer.contents buf ^ "\027[0m") in
+  fe_pad width (left ^ panel)
+
+let rail_jump_to_floor (index, _label, line) =
+  if line >= 0 then begin
+    let total = List.length !pager_plain in
+    let body = max 1 !pager_body_height in
+    (* jumpToRow align start *)
+    pager_offset := max 0 (total - body - line);
+    rail_flash_line := line;
+    rail_flash_until := Unix.gettimeofday () +. 1.4;
+    rail_suppress_follow_until := Unix.gettimeofday () +. 1.2;
+    rail_sel := index - 1
+  end
+
+let rail_overlay ~width ~height json lines =
+  rail_load_prefs ();
+  let floors = rail_floors () in
+  let tasks = rail_scheduled_tasks () in
+  let requests = rail_requests json in
+  (* cxu auto-hide: <2 floors and no scheduled tab data; an
+     explicitly opened rail stays visible so the user can see
+     the counts, the panel just lists what exists *)
+  let panel_w =
+    if !rail_collapsed then 6 else min 36 (max 20 (width - 4))
+  in
+  let panel_h =
+    if !rail_collapsed then 3
+    else min 26 (max 6 (height * 52 / 100))
+  in
+  let x = max 0 (width - panel_w - 1) in
+  let max_offset = max 0 (height - panel_h) in
+  if !rail_offset > max_offset then rail_offset := max_offset;
+  let y = !rail_offset in
+  rail_rect := (x, y, panel_w, panel_h);
+  let accent = accent_rgb () in
+  let tab_text label selected =
+    if selected then fg accent (bold label) else dim label
+  in
+  let actions = ref [] in
+  let panel = Array.make panel_h "" in
+  let border_row row =
+    fe_pad panel_w (dim ("\226\148\130" ^ row))
+  in
+  if !rail_collapsed then begin
+    panel.(0) <- border_row " \226\139\174  \226\152\176";
+    panel.(1) <- border_row "";
+    panel.(2) <- border_row "";
+    actions := [ (y, "collapse") ]
+  end
+  else begin
+    let header =
+      " \226\139\174 \226\152\176 "
+      ^ tab_text "Prompts" (!rail_tab = Rail_prompts)
+      ^ "  "
+      ^ tab_text
+          (Printf.sprintf "\226\151\183 Scheduled (%d)"
+             (List.length tasks))
+          (!rail_tab = Rail_scheduled)
+    in
+    panel.(0) <-
+      border_row
+        (fe_pad (panel_w - 3) header
+        ^ fg accent "\226\128\186");
+    actions :=
+      [
+        (y, "header");
+        (y + 1, "requests");
+      ];
+    let body_start = ref 1 in
+    if requests <> [] || !rail_tab = Rail_requests then begin
+      panel.(1) <-
+        border_row
+          ("  "
+          ^ tab_text
+              (Printf.sprintf "\226\150\166 Requests %d"
+                 (List.length requests))
+              (!rail_tab = Rail_requests));
+      body_start := 2
+    end;
+    let body_h = max 0 (panel_h - !body_start) in
+    let rows =
+      match !rail_tab with
+      | Rail_prompts ->
+          let total = List.length !pager_plain in
+          let body = max 1 !pager_body_height in
+          let first_visible = max 0 (total - body - !pager_offset) in
+          let active =
+            List.fold_left
+              (fun acc (index, _label, line) ->
+                if line >= 0 && line <= first_visible then index
+                else acc)
+              (match floors with (i, _, _) :: _ -> i | [] -> 0)
+              floors
+          in
+          if
+            Unix.gettimeofday () >= !rail_suppress_follow_until
+            && active > 0
+          then
+            rail_scroll :=
+              max 0
+                (min
+                   (max 0 (List.length floors - body_h))
+                   (active - 1 - (body_h / 2)));
+          floors
+          |> List.filteri (fun i _ ->
+                 i >= !rail_scroll && i < !rail_scroll + body_h)
+          |> List.map (fun (index, label, _line) ->
+                 let is_active = index = active in
+                 let is_sel = index - 1 = !rail_sel in
+                 let dot =
+                   if is_active then fg accent "\226\151\143"
+                   else dim "\226\151\139"
+                 in
+                 let text =
+                   Printf.sprintf "%d. %s" index label
+                 in
+                 let text =
+                   if is_active || is_sel then fg accent text
+                   else dim text
+                 in
+                 ( " " ^ dot ^ " " ^ text,
+                   "floor:" ^ string_of_int index ))
+      | Rail_scheduled ->
+          if tasks = [] then
+            [
+              ( " " ^ dim "No scheduled tasks.",
+                "none" );
+              ( " " ^ dim "Ask: remind me in 1 hour\226\128\166",
+                "none" );
+            ]
+          else
+            tasks
+            |> List.filteri (fun i _ ->
+                   i >= !rail_scroll && i < !rail_scroll + body_h)
+            |> List.mapi (fun i task ->
+                   let enabled =
+                     Json.find "enabled" task <> Some (Json.Bool false)
+                   in
+                   let dot =
+                     if enabled then fg accent "\226\151\143"
+                     else dim "\226\151\139"
+                   in
+                   ( Printf.sprintf " %s %d. %s" dot
+                       (!rail_scroll + i + 1)
+                       (rail_schedule_label task),
+                     "none" ))
+      | Rail_requests ->
+          if requests = [] then
+            [ (" " ^ dim "No requests yet.", "none") ]
+          else
+            requests
+            |> List.filteri (fun i _ ->
+                   i >= !rail_scroll && i < !rail_scroll + body_h)
+            |> List.mapi (fun i (provider, model, status, source) ->
+                   ( Printf.sprintf " %d. %s \194\183 %s/%s \194\183 %s"
+                       (!rail_scroll + i + 1) status provider model
+                       source,
+                     "none" ))
+    in
+    List.iteri
+      (fun i (row, action) ->
+        let at = !body_start + i in
+        if at < panel_h then begin
+          panel.(at) <- border_row row;
+          actions := (y + at, action) :: !actions
+        end)
+      rows;
+    for i = !body_start + List.length rows to panel_h - 1 do
+      panel.(i) <- border_row ""
+    done
+  end;
+  rail_row_actions := !actions;
+  let now = Unix.gettimeofday () in
+  let total = List.length !pager_plain in
+  let body = max 1 !pager_body_height in
+  let first_visible = max 0 (total - body - !pager_offset) in
+  List.mapi
+    (fun i line ->
+      let line =
+        (* flash feedback on the jumped-to user row (1.4s) *)
+        if
+          !rail_flash_line >= 0 && now < !rail_flash_until
+          && first_visible + (i - 1) = !rail_flash_line && i >= 1
+        then "\027[7m" ^ fe_pad width (fe_strip_ansi line) ^ "\027[27m"
+        else line
+      in
+      if i >= y && i < y + panel_h then
+        rail_splice ~width ~x line panel.(i - y)
+      else line)
+    lines
+
+let rail_action action =
+  rail_suppress_follow_until := Unix.gettimeofday () +. 1.2;
+  match action with
+  | "collapse" ->
+      rail_collapsed := not !rail_collapsed;
+      rail_save_prefs ()
+  | "requests" ->
+      rail_tab := Rail_requests;
+      rail_scroll := 0;
+      rail_save_prefs ()
+  | _ when String.length action > 6 && String.sub action 0 6 = "floor:" ->
+      let index =
+        int_of_string_opt (String.sub action 6 (String.length action - 6))
+      in
+      (match index with
+       | Some index ->
+           List.iter
+             (fun ((i, _, _) as floor) ->
+               if i = index then rail_jump_to_floor floor)
+             (rail_floors ())
+       | None -> ())
+  | _ -> ()
+
+(* mouse for the rail; returns Some action when consumed.
+   Header press starts a vertical-only drag session; a press
+   that does not move executes its pending action on release
+   (tab / collapse / floor / requests), a moved drag
+   suppresses the click (cxu consumeClickSuppression). *)
+let rail_mouse key =
+  match String.split_on_char ':' key with
+  | [ "mouse"; button; xs; ys; phase ] -> (
+      match (int_of_string_opt button, int_of_string_opt xs,
+             int_of_string_opt ys) with
+      | Some button, Some mx, Some my ->
+          let x, y, w, h = !rail_rect in
+          let inside =
+            mx - 1 >= x && mx - 1 < x + w && my - 1 >= y
+            && my - 1 < y + h
+          in
+          if button = 0 && phase = "press" && inside then begin
+            let row_action =
+              Option.value (List.assoc_opt (my - 1) !rail_row_actions)
+                ~default:"none"
+            in
+            let pending =
+              if my - 1 = y && not !rail_collapsed then
+                (* header zones: collapse chevron at the right,
+                   Scheduled tab right of Prompts *)
+                if mx - 1 >= x + w - 3 then "collapse"
+                else if mx - 1 >= x + 14 then "tab:scheduled"
+                else if mx - 1 >= x + 5 then "tab:prompts"
+                else "header"
+              else row_action
+            in
+            rail_drag :=
+              Some
+                ( my,
+                  !rail_offset,
+                  max 0 (!last_height - h),
+                  false,
+                  pending );
+            Some "repaint"
+          end
+          else if button = 32 && phase = "press" then (
+            match !rail_drag with
+            | Some (start_y, start_offset, max_offset, _moved, pending) ->
+                let dy = my - start_y in
+                if abs dy >= 1 then begin
+                  (* vertical only: x is ignored entirely *)
+                  rail_offset :=
+                    max 0 (min max_offset (start_offset + dy));
+                  rail_drag :=
+                    Some (start_y, start_offset, max_offset, true, pending)
+                end;
+                Some "repaint"
+            | None -> None)
+          else if button = 0 && phase = "release" then (
+            match !rail_drag with
+            | Some (_start_y, _start_offset, _max, moved, pending) ->
+                rail_drag := None;
+                if moved then rail_save_prefs ()
+                else begin
+                  match pending with
+                  | "tab:prompts" ->
+                      rail_tab := Rail_prompts;
+                      rail_scroll := 0;
+                      rail_save_prefs ()
+                  | "tab:scheduled" ->
+                      rail_tab := Rail_scheduled;
+                      rail_scroll := 0;
+                      rail_save_prefs ()
+                  | action -> rail_action action
+                end;
+                Some "repaint"
+            | None -> None)
+          else if inside then Some "repaint"
+          else None
+      | _ -> None)
+  | _ -> None
+
+
 (* ---------- blockers (approval_overlay.rs /
    request_user_input) ----------
    The renderer draws question/permission blockers itself
@@ -3148,7 +3722,10 @@ let render json =
     {
       settled = [];
       live = [];
-      footer = pager_lines ~width ~height json live;
+      footer =
+        (let lines = pager_lines ~width ~height json live in
+         if !rail_open then rail_overlay ~width ~height json lines
+         else lines);
       cursor_row =
         (if !pager_mode = Search_edit then
            max 0 (height - 3)
@@ -3233,6 +3810,7 @@ let render json =
           row "up / down" "history / cursor";
           group "Session";
           row "ctrl+t" "transcript pager";
+          row "ctrl+l" "prompt rail (prompts/scheduled/requests)";
           row "ctrl+p" "shortcuts (this overlay)";
           row "/model" "choose model";
           row "/permissions" "choose what Codex is allowed to do";
@@ -3381,10 +3959,11 @@ let () =
     ~on_header:(Waterfall_actions.handle_header ~mode:"codex")
     ~on_cleanup:Waterfall_actions.leave_mode
     ~exit_slashes:[ "opencode"; "codex-skin"; "codex-off" ]
-    ~keys:[ "ctrl+t"; "ctrl+p" ] ~render
+    ~keys:[ "ctrl+t"; "ctrl+p"; "ctrl+l" ] ~render
     ~on_key:(fun key _ ->
       let page = max 1 (!last_height - 5) in
       let close_pager () =
+        rail_open := false;
         pager_open := false;
         pager_mode := Browse;
         pager_anchor := None;
@@ -3493,8 +4072,17 @@ let () =
         | "ctrl+p" ->
             shortcuts := not !shortcuts;
             "repaint"
+        | "ctrl+l" ->
+            pager_open := true;
+            rail_open := true;
+            pager_mode := Browse;
+            pager_notice := "";
+            "modal"
         | _ -> "repaint"
       else
+        match (if !rail_open then rail_mouse key else None) with
+        | Some action -> action
+        | None -> (
         match mouse_key () with
         | Some action -> action
         | None -> (
@@ -3864,6 +4452,47 @@ let () =
                      | _ -> "repaint"))
             | Browse -> (
                 match key with
+                | "ctrl+l" ->
+                    rail_open := not !rail_open;
+                    "repaint"
+                | "esc" when !rail_open ->
+                    rail_open := false;
+                    "repaint"
+                | "tab" when !rail_open ->
+                    rail_tab :=
+                      (match !rail_tab with
+                       | Rail_prompts -> Rail_scheduled
+                       | Rail_scheduled -> Rail_requests
+                       | Rail_requests -> Rail_prompts);
+                    rail_scroll := 0;
+                    rail_save_prefs ();
+                    "repaint"
+                | "c" when !rail_open ->
+                    rail_collapsed := not !rail_collapsed;
+                    rail_save_prefs ();
+                    "repaint"
+                | ("j" | "down") when !rail_open && !rail_tab = Rail_prompts ->
+                    rail_sel :=
+                      min
+                        (max 0 (List.length (rail_floors ()) - 1))
+                        (!rail_sel + 1);
+                    rail_suppress_follow_until :=
+                      Unix.gettimeofday () +. 1.2;
+                    if !rail_sel >= !rail_scroll + 10 then
+                      rail_scroll := !rail_sel - 9;
+                    "repaint"
+                | ("k" | "up") when !rail_open && !rail_tab = Rail_prompts ->
+                    rail_sel := max 0 (!rail_sel - 1);
+                    rail_suppress_follow_until :=
+                      Unix.gettimeofday () +. 1.2;
+                    if !rail_sel < !rail_scroll then
+                      rail_scroll := !rail_sel;
+                    "repaint"
+                | "enter" when !rail_open && !rail_tab = Rail_prompts ->
+                    (match List.nth_opt (rail_floors ()) !rail_sel with
+                     | Some floor -> rail_jump_to_floor floor
+                     | None -> ());
+                    "repaint"
                 | "ctrl+t" | "q" | "ctrl+c" | "esc" -> close_pager ()
                 | "/" | "f3" | "ctrl+f" ->
                     pager_begin_search ();
@@ -3915,5 +4544,5 @@ let () =
                 | "wheel-down" ->
                     pager_offset := max 0 (!pager_offset - 3);
                     "repaint"
-                | _ -> "repaint")))
+                | _ -> "repaint"))))
     ()
