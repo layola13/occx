@@ -13918,8 +13918,9 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
         Debug_log.logf "run_remote %s %s error: %s" method_ path message;
         None
     | Ok collected -> (
-        Debug_log.logf "run_remote %s %s raw_bytes=%d" method_ path
-          (String.length collected.raw);
+        Debug_log.logf "run_remote %s %s raw_bytes=%d status=%d stderr=%s"
+          method_ path (String.length collected.raw)
+          (Http_engine.exit_code collected.status) collected.stderr;
         match Http_engine.split_head collected.raw with
         | Some (code, _headers, text) -> Some (code, text)
         | None -> None)
