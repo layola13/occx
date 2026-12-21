@@ -41,6 +41,8 @@ let () =
     | [] -> Sys.argv
     | a0 :: rest -> Array.of_list (a0 :: strip [] rest)
   in
+  at_exit (fun () ->
+      Ocaml_opencode_lib.Debug_log.log "process at_exit");
   Ocaml_opencode_lib.Gc_policy.configure ();
   Ocaml_opencode_lib.Memdiag.start ();
   (* The same binary is the opencode-pty daemon when spawned as one

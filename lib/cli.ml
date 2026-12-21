@@ -15109,6 +15109,7 @@ let run_command args =
                   (Global_paths.current ()) ()
               with
               | Error message ->
+                  Debug_log.logf "run resolve_connection error: %s" message;
                   Run_cmd.report_error ~sink
                     ~format:options.Run_cmd.format message;
                   1
