@@ -182,15 +182,19 @@ let spawn ~command ~args ~cwd ~env ~cols ~rows =
       spawn_conpty_native argv env cwd cols rows
     in
     if debug then
-      Printf.eprintf "conpty: ocaml spawn returned pid=%d\n%!" pid;
+      Printf.eprintf
+        "conpty: ocaml spawn returned pid=%d input=%d master=%d conpty=%nd process=%nd job=%nd\n%!"
+        pid (Obj.magic input) (Obj.magic master) conpty process_handle
+        job_handle;
     (* No set_nonblock: Windows pipes have no non-blocking mode in
        the OCaml Unix library; poll_proc checks readiness with
-       Spawn.select (PeekNamedPipe) before reading instead.  The
-       pipe ends are created non-inheritable in the stub;
-       set_close_on_exec is belt-and-braces. *)
-    (try Unix.set_close_on_exec input with _ -> ());
-    (try Unix.set_close_on_exec master with _ -> ());
-    {
+       Spawn.select (PeekNamedPipe) before reading instead.  No
+       set_close_on_exec either: the pipe ends are created
+       non-inheritable in the stub (NULL security attributes),
+       so there is nothing to clear, and CI died between the
+       native spawn returning and Pty.create returning with
+       those calls as the only native calls in between. *)
+    let proc = {
       pid;
       master;
       input;
@@ -204,7 +208,9 @@ let spawn ~command ~args ~cwd ~env ~cols ~rows =
       exit_since = 0.;
       eof = false;
       closed = false;
-    }
+    } in
+    if debug then Printf.eprintf "conpty: ocaml proc built pid=%d\n%!" pid;
+    proc
   end
   else begin
     let argv = Array.of_list (command :: args) in
@@ -704,6 +710,8 @@ let create registry input =
     let proc =
       spawn ~command:spawn_command ~args ~cwd:spawn_cwd ~env:input.env ~cols:80 ~rows:24
     in
+    if Sys.getenv_opt "OPENCODE_PTY_DEBUG" <> None then
+      Printf.eprintf "conpty: create spawn done pid=%d\n%!" proc.pid;
     let title =
       match input.title with
       | Some title when title <> "" -> title
@@ -729,6 +737,8 @@ let create registry input =
     registry.sessions <- registry.sessions @ [ session ];
     registry.on_event "pty.created"
       (Json.Object [ ("info", info_json info) ]);
+    if Sys.getenv_opt "OPENCODE_PTY_DEBUG" <> None then
+      Printf.eprintf "conpty: create ok id=%s\n%!" id;
     Ok info
   with Unix.Unix_error (error, _, _) ->
     Error (Unix.error_message error)
