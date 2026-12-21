@@ -10,7 +10,7 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/cxu"
 cp server tui cxu README.md build.sh package.sh \
-   cxu_common.ml server.ml tui.ml cxu.ml "$stage/cxu/"
+   cxu_console.ml cxu_common.ml server.ml tui.ml cxu.ml "$stage/cxu/"
 chmod +x "$stage/cxu/server" "$stage/cxu/tui" "$stage/cxu/cxu"
 tar czf "cxu-plugin-$VERSION-linux-x64.tgz" -C "$stage" cxu
 echo "cxu-plugin-$VERSION-linux-x64.tgz"

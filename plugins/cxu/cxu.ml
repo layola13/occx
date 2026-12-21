@@ -6,6 +6,28 @@ let () =
   let argv = Array.to_list Sys.argv in
   match argv with
   | _ :: "gateway-serve" :: _ -> Cxu_common.gateway_serve ()
+  | _ :: ("console" | "cxu-console") :: "watch" :: rest ->
+      (* badge line every interval (default 15s, the cxu
+         poll interval); count 0 = until Ctrl-C *)
+      let interval =
+        match rest with
+        | value :: _ ->
+            Option.value (float_of_string_opt value)
+              ~default:15.
+        | [] -> 15.
+      in
+      let count =
+        match rest with
+        | _ :: value :: _ ->
+            Option.value (int_of_string_opt value) ~default:0
+        | _ -> 0
+      in
+      let path =
+        match rest with
+        | _ :: _ :: value :: _ -> value
+        | _ -> "/"
+      in
+      Cxu_console.watch ~interval ~count ~path
   | _ :: command :: rest ->
       let name =
         if

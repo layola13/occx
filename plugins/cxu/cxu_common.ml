@@ -2054,6 +2054,8 @@ let help_lines =
     "/cxu-group-clone <provider> <group> <newGroup>";
     "/cxu-keys <provider> <group> remove <n|masked>... |      rotate | test";
     "/cxu-stats [n]  request log summary (gateway)";
+    "/cxu-console [path] [json] [refresh] [fps=N]  system \
+     monitor: CPU/GPU/APP/RAM/Disk/FPS (15s cache)";
     "group fields: ratio weight priority quota context \
      protocol protocol_mode credential auth baseUrl endpoint \
      keyMode status kind tag remark requestLimit \
@@ -2846,6 +2848,7 @@ let exec name input =
                   (List.length imported) (List.length models)
                   (String.concat ", " group_names))
               :: warnings)
+    | "cxu-console", rest -> Cxu_console.exec rest
     | "cxu-stats", rest ->
         let limit =
           match rest with
@@ -3008,5 +3011,6 @@ let command_names =
     ("cxu-catalog", "Import new-api catalog as model groups");
     ("cxu-group-clone", "Clone a group with all details");
     ("cxu-stats", "Gateway request statistics");
+    ("cxu-console", "System monitor CPU/GPU/APP/RAM/Disk/FPS");
     ("cxu-help", "cxu command help");
   ]

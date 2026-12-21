@@ -144,8 +144,61 @@ Restart opencode-fast, then (all namespaced `/cxu-*`):
 /cxu-keys myrelay vip test      # probe every key
 /cxu-gateway status
 /cxu-stats 20
+/cxu-console                   # system monitor panel
 /cxu-help
 ```
+
+## System monitor (`/cxu-console`)
+
+Copied from codex-react-ui's `SystemMetricsTopBarBadge`
+(top-bar badge + hover panel) and its server
+`getSystemMetrics` / ssh probe semantics:
+
+```
+●  CPU 11%  GPU?  APP 0.1% · 143.8 MB · 36 FPS  RAM 60%  Disk 93%
+<hostname>  linux (x86_64)  ⏱ 1天 1小时
+🟢 opencode 程序占用  0%  [success]  (0.1% CPU)
+  内存 143.8 MB · 1 个进程    sqrequest 未运行
+  TUI 渲染帧率  36 FPS [warning]
+  渲染模式  GPU? (待读取 / 终端 CPU 渲染)
+🟢 CPU 处理器  11%  [success]
+  6 核心 · 12th Gen Intel(R) Core(T    Load: 0 / 0 / 0
+🟢 RAM 内存占用  60%  [success]
+  已用 23.8 GB / 共 39.7 GB    可用 15.9 GB
+🔴 Disk 磁盘使用 (/)  93%  [error]
+  已用 186.3 GB / 总 200.0 GB    剩余 13.7 GB
+```
+
+- Badge: online dot, `CPU %`, GPU render mode
+  (`GPU`/`GPU?`), `APP cpu% · memory · FPS`, version
+  chip when `CXU_VERSION`/`OPENCODE_VERSION` is set,
+  `RAM %`, `Disk %`.
+- Progress tiers: `<65` success, `>=65` warning,
+  `>=85` error; FPS `>=50` success, `>=30` warning,
+  else error (same thresholds as the badge).
+- CPU% is a `/proc/stat` delta (idle = idle+iowait);
+  application CPU% is the host process tree's cpu-time
+  delta / elapsed / cores (1 decimal), memory is summed
+  RSS, `sqrequest 已计入/未运行` mirrors the badge's
+  Codex CLI line. Tree root is the host opencode process
+  (plugin parent) or this process for the standalone
+  CLI; `CXU_CONSOLE_ROOT_PID` overrides.
+- Memory free = `MemAvailable` (fallback
+  MemFree+Buffers+Cached), used = total − free; swap
+  line only when swap exists. Disk is `df -Pk <path>`
+  (default `/`, pass a path for another mount).
+- Metrics cache 15s (the badge poll interval);
+  `/cxu-console refresh` forces a sample,
+  `/cxu-console json` emits the cxu `SystemMetrics`
+  JSON shape (plus `gpu`/`fps` extras),
+  `cxu console watch [interval] [count] [path]` prints
+  the badge line repeatedly (default every 15s).
+- Honest TUI gaps: a terminal has no Electron RAF, so
+  FPS shows only when injected (`CXU_CONSOLE_FPS` env
+  or `fps=N` argument); render mode is terminal/CPU
+  rendering, GPU presence is probed from
+  `/sys/class/drm` + `/dev/dri` (unknown → `GPU?`,
+  like the badge before `gpuFeatureStatus` resolves).
 
 Quick create mirrors the reference UI: name + base URL +
 API key + response protocol, models fetched automatically
