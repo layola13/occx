@@ -331,14 +331,14 @@ def main():
     check('run-hi', code == 0 and 'hello from mock' in out
           and not CRASH.search(out), f'exit={code}')
     if FAILED:
-        print(out[-2000:])
+        print(out[-12000:])
 
     code, out = run_case(exe, ['run', '-m', 'mock/mock-1',
                                'CMD:echo windows-tool-ok'], proj, env, 60)
     check('tool-round', code == 0 and 'DONE-OK' in out
           and not CRASH.search(out), f'exit={code}')
     if 'tool-round' in FAILED:
-        print(out[-2000:])
+        print(out[-12000:])
 
     try:
         rendered, replied, screen = (tui_windows if os.name == 'nt'
@@ -364,7 +364,7 @@ def main():
         # A reply or the free-limit message both prove transport;
         # an empty output, a crash shape, or a timeout do not.
         check('free-hi', ok, f'exit={code}')
-        print(out[-1000:])
+        print(out[-12000:])
 
     print('windows-gate:', 'ALL PASS' if not FAILED else f'FAILED {FAILED}')
     return 1 if FAILED else 0
