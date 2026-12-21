@@ -34,7 +34,7 @@ let () =
   check "run_capture after migration" (code = 0);
   (* even if some other subsystem ignores SIGCHLD, run_capture must
      not raise ECHILD *)
-  Sys.set_signal Sys.sigchld Sys.Signal_ignore;
+  (try Sys.set_signal Sys.sigchld Sys.Signal_ignore with Invalid_argument _ -> ());
   let _code, stdout, _ =
     Worktree.run_capture ~cwd:"/tmp" [| "git"; "--version" |]
   in

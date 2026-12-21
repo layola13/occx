@@ -234,7 +234,7 @@ let fire_due_timers () =
 
 let schedule_alarm () =
   match timers.entries with
-  | [] -> ignore (Unix.alarm 0)
+  | [] -> (try ignore (Unix.alarm 0) with Unix.Unix_error _ -> ())
   | entries ->
       let earliest =
         List.fold_left
@@ -242,16 +242,27 @@ let schedule_alarm () =
           infinity entries
       in
       let delay = max 1 (int_of_float (ceil (earliest -. Unix.gettimeofday ()))) in
-      ignore (Unix.alarm delay)
+      (try ignore (Unix.alarm delay) with Unix.Unix_error _ -> ())
 
 let install_timers () =
   if not !timers_installed then begin
     timers_installed := true;
-    Sys.set_signal Sys.sigalrm
-      (Sys.Signal_handle
-         (fun _ ->
-           fire_due_timers ();
-           schedule_alarm ()))
+    (try
+       Sys.set_signal Sys.sigalrm
+         (Sys.Signal_handle
+            (fun _ ->
+              fire_due_timers ();
+              schedule_alarm ()))
+     with Invalid_argument _ ->
+       (* Windows has no SIGALRM: poll due timers on a thread. *)
+       ignore
+         (Thread.create
+            (fun () ->
+              while true do
+                Thread.delay 1.0;
+                fire_due_timers ()
+              done)
+            ()))
   end
 
 let arm_timer ~session_id ~delay_ms callback =

@@ -1,4 +1,4 @@
-let () = Sys.set_signal Sys.sigpipe Sys.Signal_ignore
+let () = (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ())
 
 (* MCP remote (streamable HTTP) transport and OAuth, mirroring
    opencode:

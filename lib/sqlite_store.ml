@@ -800,7 +800,7 @@ let connect store =
       Error error
 
 let open_store ?(sqlite3 = "sqlite3") ?(schema = true) path =
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ());
   restrict_to_owner path;
   let store =
     {

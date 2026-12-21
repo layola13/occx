@@ -2804,7 +2804,7 @@ let run_ws () =
      emit "{\"closed\":1006}")
 
 let () =
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ());
   try
     match Array.to_list Sys.argv with
     | [ _ ] -> run_host ()

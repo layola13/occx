@@ -29032,7 +29032,7 @@ let http_stream ~method_ ~url ~headers ~body =
           if not !output_closed then loop ()
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
     in
-    Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+    (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ());
     loop ();
     Thread.join writer;
     Unix.close spawned.err_fd;

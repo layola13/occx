@@ -711,7 +711,7 @@ let close_all () =
    the close line to an already-dead host must not SIGPIPE the
    process on the way out. *)
 let () =
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ());
   at_exit close_all
 
 (* Promote the staged checkpoint after the caller consumed a

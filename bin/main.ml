@@ -2,7 +2,7 @@ let () =
   (* Writing to a pipe whose reader exited (curl/sqrequest
      child, closed stdout) must surface as EPIPE, not kill
      the process with SIGPIPE (audit test_tool_web rc=141). *)
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ());
   (* Memory red line (low-spec machines): space_overhead 40
      (upstream 7e2dc3b), automatic compaction only as an emergency
      brake, idle-time compaction from the TUI loop -- see

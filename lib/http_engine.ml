@@ -27,7 +27,7 @@
 
 (* See bin/main: EPIPE, not SIGPIPE death, when a child
    exits early. Module init so library callers are covered. *)
-let () = Sys.set_signal Sys.sigpipe Sys.Signal_ignore
+let () = (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ())
 
 type spawned = {
   pid : int;

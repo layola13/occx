@@ -1,4 +1,4 @@
-let () = Sys.set_signal Sys.sigpipe Sys.Signal_ignore
+let () = (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ())
 
 (* MCP (Model Context Protocol) client, mirroring opencode:
    - config schema: packages/schema/src/mcp.ts (LocalConfig /
