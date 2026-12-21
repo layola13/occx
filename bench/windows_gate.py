@@ -328,6 +328,35 @@ def main():
         env['PATH'] = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'),
                                    'System32')
 
+    # Isolate the standalone handshake: serve --stdio must print
+    # the readiness JSON line on its stdout pipe.
+    try:
+        proc = subprocess.Popen([exe, 'serve', '--stdio', '--port', '0'],
+                                cwd=proj, env=env, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        line_box = []
+        def _read_line():
+            try:
+                line_box.append(proc.stdout.readline())
+            except Exception as e:
+                line_box.append(repr(e).encode())
+        reader = threading.Thread(target=_read_line, daemon=True)
+        reader.start()
+        reader.join(30)
+        line = line_box[0] if line_box else b'<timeout>'
+        check('serve-stdio', b'"url"' in line, f'line={line!r}')
+        proc.terminate()
+        try:
+            rest = proc.communicate(timeout=10)[0] or b''
+        except Exception:
+            proc.kill()
+            rest = proc.communicate()[0] or b''
+        if 'serve-stdio' in FAILED:
+            print(rest.decode(errors='replace')[-6000:])
+    except Exception as e:
+        check('serve-stdio', False, f'exception {e!r}')
+
     code, out = run_case(exe, ['run', '-m', 'mock/mock-1', 'hi'], proj, env, 60)
     check('run-hi', code == 0 and 'hello from mock' in out
           and not CRASH.search(out), f'exit={code}')
