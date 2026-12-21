@@ -4,13 +4,16 @@
    fallback is Windows-only; on this platform [is_app_execution_alias]
    is always false, exactly as the original's platform check. *)
 
+let is_windows = Sys.os_type = "Win32"
+
 let is_executable path =
   try
     let stat = Unix.stat path in
     stat.Unix.st_kind = Unix.S_REG
-    &&
-    (Unix.access path [ Unix.X_OK ];
-     true)
+    && (is_windows
+        ||
+        (Unix.access path [ Unix.X_OK ];
+         true))
   with Unix.Unix_error _ -> false
 
 let is_app_execution_alias _file = false
@@ -32,17 +35,44 @@ let which ?env ?bin cmd =
             | Some path -> path
             | None -> Option.value (Sys.getenv_opt "Path") ~default:""))
   in
-  let search =
-    match bin with
-    | Some bin when base <> "" && bin <> "" -> base ^ ":" ^ bin
-    | Some bin when base = "" -> bin
-    | _ -> base
+  let separator = if is_windows then ';' else ':' in
+  let directories =
+    String.split_on_char separator base
+    @ (match bin with Some bin when bin <> "" -> [ bin ] | _ -> [])
+    (* Bundled dependencies (sqlite3.exe/zstd.exe) ship next to
+       opencode-fast.exe in the Windows zip; CreateProcess also
+       searches the executable directory, so discovery must too
+       or the deps gate reports them missing on a clean machine. *)
+    @
+    if is_windows then [ Filename.dirname Sys.executable_name ] else []
   in
-  if String.contains cmd '/' then
-    if is_executable cmd then Some cmd else None
+  let extensions =
+    if not is_windows then [ "" ]
+    else
+      let pathext =
+        match getenv "PATHEXT" with
+        | Some value when value <> "" -> value
+        | _ -> ".COM;.EXE;.BAT;.CMD"
+      in
+      "" :: (String.split_on_char ';' pathext
+             |> List.map String.lowercase_ascii)
+  in
+  let has_separator =
+    String.contains cmd '/' || (is_windows && String.contains cmd '\\')
+  in
+  if has_separator then
+    extensions
+    |> List.find_map (fun ext ->
+           let candidate = cmd ^ ext in
+           if is_executable candidate then Some candidate else None)
   else
-    String.split_on_char ':' search
+    directories
     |> List.find_map (fun directory ->
            let directory = if directory = "" then "." else directory in
-           let candidate = Filename.concat directory cmd in
-           if is_executable candidate then Some candidate else None)
+           extensions
+           |> List.find_map (fun ext ->
+                  let candidate =
+                    Filename.concat directory (cmd ^ ext)
+                  in
+                  if is_executable candidate then Some candidate
+                  else None))

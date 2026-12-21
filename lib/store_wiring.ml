@@ -384,7 +384,15 @@ let sync store =
 
 (* --- open / close --------------------------------------------------------- *)
 
-let open_store ?(sqlite3 = "sqlite3") ?location ?data_dir path =
+let open_store ?sqlite3 ?location ?data_dir path =
+  (* Resolve through the same discovery as the deps gate so the
+     bundled sqlite3.exe next to the executable is used on
+     Windows, not only a PATH install. *)
+  let sqlite3 =
+    match sqlite3 with
+    | Some sqlite3 -> sqlite3
+    | None -> Option.value (Deps.find_tool "sqlite3") ~default:"sqlite3"
+  in
   let data_dir =
     Option.value data_dir
       ~default:(Global_paths.current ()).Global_paths.data

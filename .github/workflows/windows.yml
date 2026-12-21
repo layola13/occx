@@ -40,6 +40,15 @@ jobs:
           if (-not $zstd) { $zstd = Get-ChildItem C:\ProgramData\chocolatey -Recurse -Filter zstd.exe | Select-Object -First 1 -ExpandProperty FullName }
           if ($zstd) { Copy-Item $zstd stage/zstd.exe }
           Copy-Item docs/WINDOWS.md stage/README-WINDOWS.md
+          # Regression: bundled sqlite3.exe/zstd.exe next to the exe
+          # must satisfy the deps gate with no PATH install.
+          $env:PATH = "$env:SystemRoot\System32"
+          $job = Start-Job { & $using:PWD/stage/opencode-fast.exe run hi 2>&1 }
+          Wait-Job $job -Timeout 30 | Out-Null
+          $out = Receive-Job $job | Out-String
+          Stop-Job $job -ErrorAction SilentlyContinue
+          Write-Host $out
+          if ($out -match "missing required system dependencies") { throw "bundled sqlite3.exe not discovered" }
           Compress-Archive -Path stage/* -DestinationPath special-opencode-fast-windows-x64.zip
           Get-ChildItem stage
       - uses: actions/upload-artifact@v4
