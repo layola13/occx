@@ -90,7 +90,16 @@ let () =
   write_file cli_json
     {|{"theme":{"name":"opencode"},"session":{"tps":true}}|};
   let env = "CXU_PERMISSION_CLI_CONFIG=" ^ cli_json ^ " " in
-  let plugin = "plugins/cxu-permission" in
+  let repo =
+    let rec go dir depth =
+      if Sys.file_exists (Filename.concat dir "dune-project") then dir
+      else if depth <= 0 then failwith "repo root not found"
+      else go (Filename.dirname dir) (depth - 1)
+    in
+    go (Sys.getcwd ()) 6
+  in
+  let plugin = Filename.concat repo "plugins/cxu-permission" in
+  ignore (run_capture ("cd " ^ Filename.quote plugin ^ " && ./build.sh"));
   let out =
     run_capture (env ^ plugin ^ "/cxu-permission status")
   in
