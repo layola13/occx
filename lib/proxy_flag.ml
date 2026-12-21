@@ -721,7 +721,7 @@ let start_sing_box bin config port =
           [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND ]
           0o600
       in
-      let devnull = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
+      let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_RDONLY ] 0 in
       let pid =
         Unix.create_process bin [| bin; "run"; "-c"; config |] devnull
           log_fd log_fd

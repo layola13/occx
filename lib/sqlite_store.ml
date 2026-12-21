@@ -169,42 +169,43 @@ let mark_dead store =
 let spawn store =
   let in_read, in_write = Unix.pipe ~cloexec:true () in
   let out_read, out_write = Unix.pipe ~cloexec:true () in
-  match Unix.fork () with
-  | 0 ->
-      (* Child: stdin from pipe, stdout+stderr to pipe, exec sqlite3. *)
+  (* Windows: CreateProcess failure raises here instead of the
+     child exiting 127; surface it on the output pipe so the
+     first script reports it exactly like the Unix child did. *)
+  let pid =
+    try
+      Spawn.spawn ~prog:store.sqlite3
+        ~argv:
+          [|
+            store.sqlite3; "-batch"; "-noheader"; "-list";
+            cli_path store.path;
+          |]
+        ~stdin:in_read ~stdout:out_write ~stderr:out_write
+        ~exec_fail_message:(fun exn ->
+          Printf.sprintf "sqlite3: cannot execute %s: %s" store.sqlite3
+            (match exn with
+             | Unix.Unix_error (error, _, _) -> Unix.error_message error
+             | _ -> Printexc.to_string exn))
+        ()
+    with Unix.Unix_error (error, _, _) ->
+      let message =
+        Printf.sprintf "sqlite3: cannot execute %s: %s\n" store.sqlite3
+          (Unix.error_message error)
+      in
       (try
-         Unix.dup2 in_read Unix.stdin;
-         Unix.dup2 out_write Unix.stdout;
-         Unix.dup2 out_write Unix.stderr;
-         List.iter Unix.close [ in_read; in_write; out_read; out_write ];
-         Unix.execvp store.sqlite3
-           [|
-             store.sqlite3;
-             "-batch";
-             "-noheader";
-             "-list";
-             cli_path store.path;
-           |]
-       with exn ->
-         (* Report on the pipe (stderr is dup'd onto it) so the
-            parent surfaces why the child never started instead of
-            a bare EOF. *)
-         (try
-            prerr_endline
-              (Printf.sprintf "sqlite3: cannot execute %s: %s" store.sqlite3
-                 (match exn with
-                  | Unix.Unix_error (error, _, _) -> Unix.error_message error
-                  | _ -> Printexc.to_string exn))
-          with _ -> ()));
-      Unix._exit 127
-  | pid ->
-      Unix.close in_read;
-      Unix.close out_write;
-      Unix.set_nonblock in_write;
-      Unix.set_nonblock out_read;
-      store.pid <- Some pid;
-      store.stdin_fd <- Some in_write;
-      store.stdout_fd <- Some out_read
+         ignore
+           (Unix.write out_write (Bytes.unsafe_of_string message) 0
+              (String.length message))
+       with _ -> ());
+      -1
+  in
+  Unix.close in_read;
+  Unix.close out_write;
+  Spawn.set_nonblock in_write;
+  Spawn.set_nonblock out_read;
+  store.pid <- (if pid > 0 then Some pid else None);
+  store.stdin_fd <- Some in_write;
+  store.stdout_fd <- Some out_read
 
 (* Send one script and collect output lines up to a unique sentinel row.
    [.bail on] makes the CLI exit on the first SQL error; EOF before the
@@ -223,6 +224,28 @@ let run_script_locked store script =
       in
       let deadline = Unix.gettimeofday () +. 30. in
       let written = ref 0 in
+      (* Windows pipes cannot select/nonblock: write the payload
+         from a thread (blocking) and only poll the read side
+         through Spawn.select. *)
+      if Spawn.is_windows then begin
+        written := String.length payload;
+        ignore
+          (Thread.create
+             (fun () ->
+               try
+                 let rec write_all pos =
+                   if pos < String.length payload then
+                     write_all
+                       (pos
+                       + Unix.write stdin_fd
+                           (Bytes.unsafe_of_string payload)
+                           pos
+                           (String.length payload - pos))
+                 in
+                 write_all 0
+               with _ -> ())
+             ())
+      end;
       let pending = Buffer.create 4096 in
       let lines = ref [] in
       let chunk = Bytes.create 8192 in
@@ -239,7 +262,7 @@ let run_script_locked store script =
           let want_write = !written < String.length payload in
           let readable, writable, _ =
             try
-              Unix.select [ stdout_fd ]
+              Spawn.select [ stdout_fd ]
                 (if want_write then [ stdin_fd ] else [])
                 [] remaining
             with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], [])

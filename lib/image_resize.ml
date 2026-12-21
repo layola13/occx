@@ -300,7 +300,7 @@ let run_ffmpeg args input =
         List.iter Unix.set_close_on_exec
           [ stdin_read; stdin_write; stdout_read; stdout_write ];
         let devnull =
-          Unix.openfile "/dev/null" [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
+          Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
         in
         let pid =
           Unix.create_process ffmpeg

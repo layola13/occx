@@ -1284,19 +1284,29 @@ let stderr_tail_bytes = 1_000
 let drain_stderr client =
   let chunk = Bytes.create 4096 in
   let rec loop () =
-    match Unix.read client.stderr chunk 0 (Bytes.length chunk) with
-    | 0 -> ()
-    | count ->
-        let text = client.stderr_tail ^ Bytes.sub_string chunk 0 count in
-        let length = String.length text in
-        client.stderr_tail <-
-          (if length > stderr_tail_bytes then
-             String.sub text (length - stderr_tail_bytes) stderr_tail_bytes
-           else text);
-        loop ()
-    | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
-    | exception Unix.Unix_error (Unix.EWOULDBLOCK, _, _) -> ()
-    | exception _ -> ()
+    (* Windows pipes stay blocking ([Spawn.set_nonblock] is a
+       no-op there), so only read when [Spawn.select] reports
+       data or EOF ready; on Unix this is the EAGAIN exit. *)
+    let ready =
+      match Spawn.select [ client.stderr ] [] [] 0.0 with
+      | [], _, _ -> false
+      | _ -> true
+      | exception Unix.Unix_error _ -> false
+    in
+    if ready then
+      match Unix.read client.stderr chunk 0 (Bytes.length chunk) with
+      | 0 -> ()
+      | count ->
+          let text = client.stderr_tail ^ Bytes.sub_string chunk 0 count in
+          let length = String.length text in
+          client.stderr_tail <-
+            (if length > stderr_tail_bytes then
+               String.sub text (length - stderr_tail_bytes) stderr_tail_bytes
+             else text);
+          loop ()
+      | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
+      | exception Unix.Unix_error (Unix.EWOULDBLOCK, _, _) -> ()
+      | exception _ -> ()
   in
   loop ()
 
@@ -2470,7 +2480,7 @@ let request_ex client ~timeout_ms method_name params =
                 }
             end
             else begin
-              (match Unix.select [ wake_r ] [] [] remaining with
+              (match Spawn.select [ wake_r ] [] [] remaining with
                | _ -> ());
               await ()
             end
@@ -2752,7 +2762,7 @@ let spawn ?(version = "unknown") ?(roots = true) ~directory ~name (local : local
       let stdin_read, stdin_write = Unix.pipe ~cloexec:true () in
       let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
       let stderr_read, stderr_write = Unix.pipe ~cloexec:true () in
-      Unix.set_nonblock stderr_read;
+      Spawn.set_nonblock stderr_read;
       let cwd = resolve_cwd directory local.cwd in
       let environment =
         let host = Unix.environment () |> Array.to_list in
@@ -2776,19 +2786,15 @@ let spawn ?(version = "unknown") ?(roots = true) ~directory ~name (local : local
                | None -> true)
         |> fun kept -> Array.of_list (kept @ overrides)
       in
-      (match Unix.fork () with
-      | 0 ->
-          (* child *)
-          (try
-             Unix.dup2 stdin_read Unix.stdin;
-             Unix.dup2 stdout_write Unix.stdout;
-             Unix.dup2 stderr_write Unix.stderr;
-             List.iter Unix.close
-               [ stdin_read; stdin_write; stdout_read; stdout_write; stderr_read; stderr_write ];
-             Unix.chdir cwd;
-             Unix.execvpe program (Array.of_list local.command) environment
-           with _ -> ());
-          Unix._exit 127
+      (* Windows CreateProcess failure raises here instead of the
+         child exiting 127; the exception branch below closes
+         every pipe end and reports it as [Error], the existing
+         fork-failure shape. *)
+      (match
+         Spawn.spawn ~env:environment ~cwd ~prog:program
+           ~argv:(Array.of_list local.command) ~stdin:stdin_read
+           ~stdout:stdout_write ~stderr:stderr_write ()
+       with
       | pid ->
           Unix.close stdin_read;
           Unix.close stdout_write;
@@ -3436,7 +3442,7 @@ let attach_socket ?(version = "2.6.6") ?elicitation ?on_tools_changed
   Unix.set_close_on_exec ours;
   Unix.set_close_on_exec theirs;
   let stderr_read, stderr_write = Unix.pipe ~cloexec:true () in
-  Unix.set_nonblock stderr_read;
+  Spawn.set_nonblock stderr_read;
   Unix.close stderr_write;
   let client =
     {
@@ -4266,7 +4272,7 @@ let events_stream ~timeout_ms client ~name ?arguments ?cursor ?max_age_ms
                                    client.name)))
                       end
                       else begin
-                        (match Unix.select [ stream.wake_r ] [] [] remaining with
+                        (match Spawn.select [ stream.wake_r ] [] [] remaining with
                          | [ _ ], _, _ ->
                              let chunk = Bytes.create 64 in
                              ignore (Unix.read stream.wake_r chunk 0 64)

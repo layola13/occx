@@ -1,0 +1,168 @@
+(* Platform process spawning (Windows stage 2).
+
+   [Unix.fork] does not exist on Windows (mingw OCaml raises
+   [Failure "Unix.fork not implemented"]), so every fork+exec site
+   goes through [spawn] instead:
+
+   - Unix: the exact historical fork+dup2+exec shape (setsid,
+     chdir, exec failure exits 127 in the child), so Linux/macOS
+     behaviour is unchanged.
+   - Windows: [Unix.create_process_env] (CreateProcess).  There is
+     no setsid (ignored), no per-child cwd in the OCaml API (the
+     parent chdirs under a lock for the duration of the spawn --
+     the window is one CreateProcess call), and an exec failure
+     raises [Unix.Unix_error] in the parent instead of exiting
+     127 in the child; callers that need the 127 shape catch it.
+
+   Pipe readiness: [Unix.select] on Windows only works on
+   sockets, never on pipes.  [select] below is the pipe-safe
+   replacement for the transport/sqlite paths: on Unix it is
+   [Unix.select] verbatim; on Windows pipe fds are polled with
+   PeekNamedPipe (spawn_stubs.c) in short slices while socket fds
+   go through [Unix.select] with a zero timeout per slice. *)
+
+let is_windows = Sys.os_type = "Win32"
+
+let devnull_path = if is_windows then "NUL" else "/dev/null"
+
+let open_devnull ?(perm = 0o666) flags = Unix.openfile devnull_path flags perm
+
+external fd_is_pipe : Unix.file_descr -> bool = "caml_spawn_fd_is_pipe"
+
+external pipe_available : Unix.file_descr -> bool
+  = "caml_spawn_pipe_available"
+
+let cwd_mutex = Mutex.create ()
+
+let with_cwd ?(optional = false) cwd f =
+  match cwd with
+  | None -> f ()
+  | Some dir ->
+      Mutex.lock cwd_mutex;
+      Fun.protect
+        ~finally:(fun () -> Mutex.unlock cwd_mutex)
+        (fun () ->
+          let old = Sys.getcwd () in
+          match Unix.chdir dir with
+          | () ->
+              Fun.protect
+                ~finally:(fun () -> try Unix.chdir old with _ -> ())
+                f
+          | exception Unix.Unix_error (error, _, _) ->
+              if optional then f ()
+              else raise (Unix.Unix_error (error, "chdir", dir)))
+
+let spawn ?env ?cwd ?(cwd_optional = false) ?(setsid = false)
+    ?(search_path = true) ?exec_fail_message ~prog ~argv ~stdin ~stdout
+    ~stderr () =
+  if is_windows then
+    with_cwd ~optional:cwd_optional cwd (fun () ->
+        Unix.create_process_env prog argv
+          (Option.value env ~default:(Unix.environment ()))
+          stdin stdout stderr)
+  else
+    match Unix.fork () with
+    | 0 ->
+        (try
+           if setsid then ignore (Unix.setsid ());
+           (match cwd with
+            | None -> ()
+            | Some dir -> (
+                try Unix.chdir dir
+                with Unix.Unix_error _ ->
+                  if not cwd_optional then Unix._exit 127));
+           Unix.dup2 stdin Unix.stdin;
+           Unix.dup2 stdout Unix.stdout;
+           Unix.dup2 stderr Unix.stderr;
+           (match (env, search_path) with
+            | Some env, true -> Unix.execvpe prog argv env
+            | Some env, false -> Unix.execve prog argv env
+            | None, true -> Unix.execvp prog argv
+            | None, false -> Unix.execv prog argv)
+         with exn ->
+           (* Report on the child's stderr (often a pipe the
+              parent reads) so exec failure is not a bare EOF. *)
+           (match exec_fail_message with
+            | Some make -> (
+                try
+                  let message = make exn ^ "\n" in
+                  ignore
+                    (Unix.write Unix.stderr
+                       (Bytes.unsafe_of_string message)
+                       0 (String.length message))
+                with _ -> ())
+            | None -> ()));
+        Unix._exit 127
+    | pid -> pid
+
+(* Double-fork detached work (migration): Unix keeps the exact
+   double-fork; Windows has no fork, so the work runs on a thread
+   in-process.  The work must therefore be self-contained and
+   must not call [exit]. *)
+let fork_detached f =
+  if is_windows then ignore (Thread.create f ())
+  else
+    match Unix.fork () with
+    | 0 -> (
+        (match Unix.fork () with
+         | 0 -> (try f () with _ -> ())
+         | _pid -> ()
+         | exception Unix.Unix_error _ -> ());
+        Unix._exit 0)
+    | pid -> (try ignore (Unix.waitpid [] pid) with _ -> ())
+    | exception Unix.Unix_error _ -> ()
+
+(* Fork a child running [f] (daemon-in-process): Unix only.
+   Windows raises [Failure]; callers must have a re-exec path
+   there (pty daemon re-execs the opencode binary). *)
+let fork_child f =
+  if is_windows then failwith "Unix.fork not implemented"
+  else
+    match Unix.fork () with
+    | 0 ->
+        (try f () with _ -> ());
+        Unix._exit 0
+    | pid -> pid
+
+(* Pipe-safe select.  Returns (readable, writable, exceptional)
+   like [Unix.select]. *)
+let select readers writers except timeout =
+  if not is_windows then Unix.select readers writers except timeout
+  else
+    let deadline =
+      if timeout < 0. then infinity else Unix.gettimeofday () +. timeout
+    in
+    let rec loop () =
+      let pipe_readers, other_readers =
+        List.partition fd_is_pipe readers
+      in
+      let ready_pipes = List.filter pipe_available pipe_readers in
+      let socket_readable, socket_writable, socket_except =
+        if other_readers = [] && writers = [] && except = [] then
+          ([], [], [])
+        else
+          try Unix.select other_readers writers except 0.0
+          with Unix.Unix_error _ -> ([], [], [])
+      in
+      (* Pipe writers have no readiness query without blocking;
+         report them writable (the write itself may block, which
+         matches the pre-existing Windows behaviour of the
+         blocking pipe). *)
+      let pipe_writers, _socket_writers =
+        List.partition fd_is_pipe writers
+      in
+      let writable = pipe_writers @ socket_writable in
+      let readable = ready_pipes @ socket_readable in
+      if readable <> [] || writable <> [] || socket_except <> [] then
+        (readable, writable, socket_except)
+      else if Unix.gettimeofday () >= deadline then ([], [], [])
+      else begin
+        Thread.delay 0.005;
+        loop ()
+      end
+    in
+    loop ()
+
+(* [Unix.set_nonblock] on a Windows pipe is not supported; the
+   pipe-safe [select] above is the readiness mechanism there. *)
+let set_nonblock fd = if not is_windows then Unix.set_nonblock fd

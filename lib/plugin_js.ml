@@ -50,29 +50,20 @@ let spawn_program ?on_reverse ~program ~args () =
   let stdin_read, stdin_write = Unix.pipe ~cloexec:true () in
   let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
   let stderr_read, stderr_write = Unix.pipe ~cloexec:true () in
-  match Unix.fork () with
-  | 0 ->
-      (try
-         Unix.dup2 stdin_read Unix.stdin;
-         Unix.dup2 stdout_write Unix.stdout;
-         Unix.dup2 stderr_write Unix.stderr;
-         List.iter Unix.close
-           [
-             stdin_read;
-             stdin_write;
-             stdout_read;
-             stdout_write;
-             stderr_read;
-             stderr_write;
-           ];
-         Unix.execv program (Array.of_list (program :: args))
-       with _ -> ());
-      Unix._exit 127
+  (* [execv] shape: no PATH search.  Windows CreateProcess
+     failure raises here instead of the child exiting 127; the
+     exception branch below closes every pipe end and reports
+     it as [Error], the existing fork-failure shape. *)
+  match
+    Spawn.spawn ~search_path:false ~prog:program
+      ~argv:(Array.of_list (program :: args)) ~stdin:stdin_read
+      ~stdout:stdout_write ~stderr:stderr_write ()
+  with
   | pid ->
       Unix.close stdin_read;
       Unix.close stdout_write;
       Unix.close stderr_write;
-      Unix.set_nonblock stderr_read;
+      Spawn.set_nonblock stderr_read;
       Ok
         {
           runtime = Ocaml;
@@ -108,18 +99,28 @@ let spawn_ocaml ?on_reverse ~program () =
 let drain_stderr host =
   let chunk = Bytes.create 4096 in
   let rec loop () =
-    match Unix.read host.stderr chunk 0 (Bytes.length chunk) with
-    | 0 -> ()
-    | n ->
-        let text = host.stderr_tail ^ Bytes.sub_string chunk 0 n in
-        let len = String.length text in
-        host.stderr_tail <-
-          (if len > stderr_tail_limit then
-             String.sub text (len - stderr_tail_limit) stderr_tail_limit
-           else text);
-        loop ()
-    | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
-    | exception Unix.Unix_error _ -> ()
+    (* Windows pipes stay blocking ([Spawn.set_nonblock] is a
+       no-op there), so only read when [Spawn.select] reports
+       data or EOF ready; on Unix this is the EAGAIN exit. *)
+    let ready =
+      match Spawn.select [ host.stderr ] [] [] 0.0 with
+      | [], _, _ -> false
+      | _ -> true
+      | exception Unix.Unix_error _ -> false
+    in
+    if ready then
+      match Unix.read host.stderr chunk 0 (Bytes.length chunk) with
+      | 0 -> ()
+      | n ->
+          let text = host.stderr_tail ^ Bytes.sub_string chunk 0 n in
+          let len = String.length text in
+          host.stderr_tail <-
+            (if len > stderr_tail_limit then
+               String.sub text (len - stderr_tail_limit) stderr_tail_limit
+             else text);
+          loop ()
+      | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
+      | exception Unix.Unix_error _ -> ()
   in
   loop ()
 
@@ -152,7 +153,7 @@ let read_line host ~timeout_ms =
           let remaining = deadline -. Unix.gettimeofday () in
           if remaining <= 0. then Error "Plugin request timed out"
           else
-            match Unix.select [ host.stdout; host.stderr ] [] [] remaining with
+            match Spawn.select [ host.stdout; host.stderr ] [] [] remaining with
             | [], _, _ -> Error "Plugin request timed out"
             | ready, _, _ ->
                 if List.mem host.stderr ready then drain_stderr host;

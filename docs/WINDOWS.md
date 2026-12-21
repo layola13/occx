@@ -130,3 +130,19 @@ code-signed yet, so SmartScreen may warn on first run
   explicit-XDG-wins rule above keeps both layouts reachable,
   but the default decides where existing Windows users' data
   is found.
+
+## Stage 2: process spawning (fork removal)
+
+`Unix.fork` does not exist on Windows, so all 22 fork+exec sites
+now go through `lib/spawn.ml`: Unix keeps the exact
+fork+dup2+exec shape (exec failure exits 127), Windows uses
+`Unix.create_process_env` (exec failure raises `Unix.Unix_error`
+in the parent; callers convert to their historical failure
+shape). Per-child cwd on Windows is a parent chdir under a lock
+for the duration of the spawn. `Spawn.select` is the pipe-safe
+readiness poll (Windows `Unix.select` only works on sockets;
+pipes are polled with PeekNamedPipe in `lib/spawn_stubs.c`), and
+`/dev/null` opens go through `Spawn.devnull_path` (`NUL`).
+Shell commands run via `COMSPEC`/`cmd.exe /c` on Windows.
+Still stage 3/4: TUI Console VT on real hardware, ConPTY,
+PowerShell shell execution, process-group kill.

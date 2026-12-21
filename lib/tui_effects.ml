@@ -869,7 +869,7 @@ let copy_to_clipboard
       (* Tool chatter (xclip "Can't open display") must not paint
          over the TUI frame. *)
       let devnull =
-        Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0o600
+        Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY ] 0o600
       in
       let pid =
         Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; command |]

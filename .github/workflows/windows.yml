@@ -20,6 +20,7 @@ jobs:
       - run: opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
       - run: ./_build/default/bin/main.exe --version
       - run: ./_build/default/bin/main.exe --help
+      - run: opam exec -- dune exec test/test_spawn.exe
       # Dependencies ship inside the zip (easiest for users: no
       # winget/choco install, no PATH setup). sqlite3.exe is
       # required (session DB), zstd.exe optional (compression
@@ -49,6 +50,8 @@ jobs:
           Stop-Job $job -ErrorAction SilentlyContinue
           Write-Host $out
           if ($out -match "missing required system dependencies") { throw "bundled sqlite3.exe not discovered" }
+          if ($out -match "Unix.fork not implemented") { throw "fork crash on startup path" }
+          if ($out -match "Unix.select") { throw "pipe select crash on startup path" }
           Compress-Archive -Path stage/* -DestinationPath special-opencode-fast-windows-x64.zip
           Get-ChildItem stage
       - uses: actions/upload-artifact@v4

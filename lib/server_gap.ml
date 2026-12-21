@@ -5884,70 +5884,85 @@ let bounded_output text =
 let run_shell_capture ~directory ~command ~timeout_ms =
   (* automation/shell.ts: fixed command in the automation
      directory, timeout counts from launch and stops the command;
-     output is "Exit code: <exit|unknown>\n<output>". *)
-  let shell =
-    match Sys.getenv_opt "SHELL" with
-    | Some shell when shell <> "" -> shell
-    | _ -> "/bin/sh"
+     output is "Exit code: <exit|unknown>\n<output>".
+     Windows has no /bin/sh (and SHELL is not consulted there):
+     COMSPEC (cmd.exe) /c. Spawn.spawn replaces fork+chdir+exec;
+     Unix chdir/exec failure exits 127 in the child as before,
+     Windows CreateProcess failure raises and folds into the
+     same (Some 127, message) shape. Stdin is inherited, as
+     before. *)
+  let shell, shell_flag =
+    if Spawn.is_windows then
+      (Option.value (Sys.getenv_opt "COMSPEC") ~default:"cmd.exe", "/c")
+    else
+      ( (match Sys.getenv_opt "SHELL" with
+         | Some shell when shell <> "" -> shell
+         | _ -> "/bin/sh"),
+        "-c" )
   in
   let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let pid =
-    match Unix.fork () with
-    | 0 ->
-        (try
-           Unix.chdir directory;
-           Unix.dup2 out_w Unix.stdout;
-           Unix.dup2 out_w Unix.stderr;
-           Unix.close out_r;
-           Unix.close out_w;
-           Unix.execve shell [| shell; "-c"; command |] (Unix.environment ())
-         with _ -> ());
-        exit 127
-    | pid -> pid
-  in
-  Unix.close out_w;
-  Unix.set_nonblock out_r;
-  let buffer = Buffer.create 4096 in
-  let chunk = Bytes.create 8192 in
-  let deadline =
-    Unix.gettimeofday () +. (float_of_int timeout_ms /. 1000.)
-  in
-  let status = ref None in
-  let rec loop () =
-    (try
-       match Unix.read out_r chunk 0 (Bytes.length chunk) with
-       | 0 -> ()
-       | n -> Buffer.add_subbytes buffer chunk 0 n
-     with Unix.Unix_error (Unix.EAGAIN, _, _) -> Unix.sleepf 0.01);
-    match Unix.waitpid [ Unix.WNOHANG ] pid with
-    | 0, _ ->
-        if Unix.gettimeofday () > deadline then begin
-          (try Unix.kill pid Sys.sigkill with _ -> ());
-          let _, final = Unix.waitpid [] pid in
-          status := Some final
-        end
-        else loop ()
-    | _, final -> status := Some final
-    | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
-  in
-  loop ();
-  (try
-     let rec drain () =
-       match Unix.read out_r chunk 0 (Bytes.length chunk) with
-       | 0 -> ()
-       | n ->
-           Buffer.add_subbytes buffer chunk 0 n;
-           drain ()
-     in
-     drain ()
-   with _ -> ());
-  Unix.close out_r;
-  let exit =
-    match !status with
-    | Some (Unix.WEXITED code) -> Some code
-    | _ -> None
-  in
-  (exit, Buffer.contents buffer)
+  match
+    Spawn.spawn ~cwd:directory ~prog:shell
+      ~argv:[| shell; shell_flag; command |] ~stdin:Unix.stdin
+      ~stdout:out_w ~stderr:out_w ()
+  with
+  | exception Unix.Unix_error (error, _, _) ->
+      Unix.close out_w;
+      Unix.close out_r;
+      (Some 127, Unix.error_message error ^ "\n")
+  | pid ->
+      Unix.close out_w;
+      Spawn.set_nonblock out_r;
+      let buffer = Buffer.create 4096 in
+      let chunk = Bytes.create 8192 in
+      let deadline =
+        Unix.gettimeofday () +. (float_of_int timeout_ms /. 1000.)
+      in
+      let status = ref None in
+      let rec loop () =
+        (* Spawn.select is pipe-safe on Windows, where
+           set_nonblock is a no-op and a bare read would block
+           past the timeout. *)
+        (match Spawn.select [ out_r ] [] [] 0.01 with
+         | [], _, _ -> ()
+         | _ -> (
+             match Unix.read out_r chunk 0 (Bytes.length chunk) with
+             | 0 -> ()
+             | n -> Buffer.add_subbytes buffer chunk 0 n
+             | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ())
+         | exception Unix.Unix_error (Unix.EINTR, _, _) -> ());
+        match Unix.waitpid [ Unix.WNOHANG ] pid with
+        | 0, _ ->
+            if Unix.gettimeofday () > deadline then begin
+              (try Unix.kill pid Sys.sigkill with _ -> ());
+              let _, final = Unix.waitpid [] pid in
+              status := Some final
+            end
+            else loop ()
+        | _, final -> status := Some final
+        | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
+      in
+      loop ();
+      (try
+         let rec drain () =
+           match Spawn.select [ out_r ] [] [] 0.0 with
+           | [], _, _ -> ()
+           | _ -> (
+               match Unix.read out_r chunk 0 (Bytes.length chunk) with
+               | 0 -> ()
+               | n ->
+                   Buffer.add_subbytes buffer chunk 0 n;
+                   drain ())
+         in
+         drain ()
+       with _ -> ());
+      Unix.close out_r;
+      let exit =
+        match !status with
+        | Some (Unix.WEXITED code) -> Some code
+        | _ -> None
+      in
+      (exit, Buffer.contents buffer)
 
 let message_json_of_json value =
   (* Json.t -> Message.json (same shape, distinct types). *)

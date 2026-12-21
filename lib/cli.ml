@@ -19747,6 +19747,38 @@ let clack_lines prefix message =
          else Printf.printf "\xe2\x94\x82  %s\n" line);
   flush stdout
 
+(* Open [url] in the default browser, detached, output discarded.
+   Windows uses explorer.exe, not [cmd /c start]: start re-parses the
+   URL as shell syntax, so the [&] in an OAuth query string would
+   split it into separate commands; explorer takes the URL as one
+   argument and hands it to the default browser.  Unix keeps the
+   historical xdg-open/open choice.  Spawn failure on Unix still
+   exits 127 in the child (best effort, [Ok]); on Windows
+   CreateProcess raises in the parent, reported as [Error]. *)
+let open_url_detached url =
+  let opener =
+    if Spawn.is_windows then Some "explorer.exe"
+    else if Sys.file_exists "/usr/bin/xdg-open" then Some "xdg-open"
+    else if Sys.file_exists "/usr/bin/open" then Some "open"
+    else None
+  in
+  match opener with
+  | None -> Error "Could not open the browser"
+  | Some program -> (
+      try
+        let devnull =
+          Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_WRONLY ]
+            0o600
+        in
+        Fun.protect
+          ~finally:(fun () -> try Unix.close devnull with _ -> ())
+          (fun () ->
+            ignore
+              (Spawn.spawn ~prog:program ~argv:[| program; url |]
+                 ~stdin:Unix.stdin ~stdout:devnull ~stderr:devnull ());
+            Ok ())
+      with _ -> Error "Could not open the browser")
+
 let auth_emit = function
   | Auth_login.Intro message ->
       Printf.printf "\xe2\x94\x8c  %s\n" message;
@@ -19767,25 +19799,7 @@ let auth_emit = function
   | Auth_login.Log_message message -> clack_lines "\xe2\x94\x82" message
   | Auth_login.Open_url url ->
       (* ui/prompt.ts openUrl: best effort, URL already printed. *)
-      let opener =
-        if Sys.file_exists "/usr/bin/xdg-open" then Some "xdg-open"
-        else if Sys.file_exists "/usr/bin/open" then Some "open"
-        else None
-      in
-      (match opener with
-       | Some program -> (
-           match Unix.fork () with
-           | 0 ->
-               let devnull =
-                 Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0o600
-               in
-               Unix.dup2 devnull Unix.stdout;
-               Unix.dup2 devnull Unix.stderr;
-               (try Unix.execvp program [| program; url |] with _ -> ());
-               exit 127
-           | _ -> ()
-           | exception _ -> ())
-       | None -> ())
+      ignore (open_url_detached url)
 
 let auth_fail message =
   (* handlePromptErrors: log.error + outro "Failed", exit 1. The
@@ -20937,26 +20951,7 @@ let auth_credential_rename ctx id label =
       if Credential.update ctx.credentials id ~label () then Ok ()
       else Error "Credential not found"
 
-let connect_open_url url =
-  let opener =
-    if Sys.file_exists "/usr/bin/xdg-open" then Some "xdg-open"
-    else if Sys.file_exists "/usr/bin/open" then Some "open"
-    else None
-  in
-  match opener with
-  | None -> Error "Could not open the browser"
-  | Some program -> (
-      match Unix.fork () with
-      | 0 ->
-          let devnull =
-            Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0o600
-          in
-          Unix.dup2 devnull Unix.stdout;
-          Unix.dup2 devnull Unix.stderr;
-          (try Unix.execvp program [| program; url |] with _ -> ());
-          exit 127
-      | _ -> Ok ()
-      | exception _ -> Error "Could not open the browser")
+let connect_open_url url = open_url_detached url
 
 let build_connect_executor ctx =
   Connect_exec.create

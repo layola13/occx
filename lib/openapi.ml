@@ -334,7 +334,7 @@ let gunzip_text text =
         (* /dev/null, not the terminal: gzip errors must not leak
            into the TUI (the original decompresses in-process). *)
         let devnull =
-          Unix.openfile "/dev/null" [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
+          Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
         in
         let pid =
           Unix.create_process gzip [| gzip; "-dc" |] in_read out_write devnull

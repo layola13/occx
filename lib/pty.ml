@@ -1688,7 +1688,7 @@ module Persistent = struct
   let spawn_daemon transport =
     let spawn_binary ?env binary =
       try
-        let devnull = Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666 in
+        let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666 in
         let argv =
           [|
             binary;
@@ -1764,27 +1764,35 @@ module Persistent = struct
                     (Array.append (Unix.environment ())
                        [| "OPENCODE_PTY_DAEMON_CHILD=1" |])
                   Sys.executable_name
+              else if Spawn.is_windows then
+                (* Windows has no fork, and this host is not the
+                   opencode binary (handled above by re-exec), so
+                   there is no way to become the daemon here.  Fail
+                   explicitly in the usual spawn-failure shape
+                   instead of inventing a pid or running the daemon
+                   on a thread that dies with the host. *)
+                raise
+                  (daemon_error "spawn"
+                     "cannot fork opencode-pty daemon on Windows without a daemon binary")
               else
                 (* Embedded in a host process with no daemon binary:
                    fork this same code into the daemon process. *)
                 try
-                  match Unix.fork () with
-                  | 0 ->
+                  Spawn.fork_child (fun () ->
                       (try ignore (Unix.setsid ()) with _ -> ());
                       (try
                          let devnull =
-                           Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666
+                           Unix.openfile Spawn.devnull_path
+                             [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666
                          in
                          Unix.dup2 devnull Unix.stdin;
                          Unix.dup2 devnull Unix.stdout;
                          Unix.dup2 devnull Unix.stderr
                        with _ -> ());
-                      (try
-                         !daemon_server_hook ~root:transport.root
-                           ~name:transport.dir_id
-                       with _ -> ());
-                      Unix._exit 0
-                  | pid -> pid
+                      try
+                        !daemon_server_hook ~root:transport.root
+                          ~name:transport.dir_id
+                      with _ -> ())
                 with exn -> raise (failure "spawn" exn)))
     in
     (* Reap the daemon when it eventually stops. *)
@@ -2181,27 +2189,30 @@ module Persistent = struct
                 [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ]
                 0o644
             in
+            (* Historical fork shape via [Spawn.spawn]: setsid,
+               chdir failure ignored ([cwd_optional]), stdin from
+               devnull, stdout/stderr to [output], execve with no
+               PATH search ([search_path:false]; [program] is
+               already resolved).  On Windows a spawn failure
+               raises [Unix.Unix_error] here and is reported as
+               [Error] below, instead of a child exiting 127. *)
             let pid =
-              match Unix.fork () with
-              | 0 ->
-                  (try ignore (Unix.setsid ()) with _ -> ());
-                  (try Unix.chdir input.cwd with _ -> ());
-                  let devnull =
-                    Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0o666
-                  in
-                  Unix.dup2 devnull Unix.stdin;
-                  Unix.dup2 output Unix.stdout;
-                  Unix.dup2 output Unix.stderr;
-                  (try
-                     Unix.execve program
-                       (Array.of_list (input.program :: input.args))
-                       (Array.of_list
-                          (List.map
-                             (fun (key, value) -> key ^ "=" ^ value)
-                             input.env))
-                   with _ -> ());
-                  Unix._exit 127
-              | pid -> pid
+              let devnull =
+                Unix.openfile Spawn.devnull_path
+                  [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0o666
+              in
+              Fun.protect
+                ~finally:(fun () -> try Unix.close devnull with _ -> ())
+                (fun () ->
+                  Spawn.spawn ~setsid:true ~cwd:input.cwd
+                    ~cwd_optional:true ~search_path:false ~prog:program
+                    ~argv:(Array.of_list (input.program :: input.args))
+                    ~env:
+                      (Array.of_list
+                         (List.map
+                            (fun (key, value) -> key ^ "=" ^ value)
+                            input.env))
+                    ~stdin:devnull ~stdout:output ~stderr:output ())
             in
             Unix.close output;
             let pipe_id =

@@ -293,24 +293,25 @@ let create ?shell ?env registry input =
     let out_fd =
       Unix.openfile file [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
     in
-    let devnull = Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
+    let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
     let env =
       Option.value env
         ~default:(Pty.environment_with [] |> Array.of_list)
     in
     let pid =
-      match Unix.fork () with
-      | 0 ->
-          (try
-             ignore (Unix.setsid ());
-             Unix.chdir cwd;
-             Unix.dup2 devnull Unix.stdin;
-             Unix.dup2 out_fd Unix.stdout;
-             Unix.dup2 out_fd Unix.stderr;
-             Unix.execve shell (Tool_bash.shell_args shell input.command) env
-           with _ -> ());
-          Unix._exit 127
+      (* Spawn.spawn: Unix keeps fork+setsid+chdir+exec (failure
+         exits 127 in the child); Windows CreateProcess raises
+         Unix_error here, caught by the handler below as Error. *)
+      match
+        Spawn.spawn ~env ~setsid:true ~cwd ~prog:shell
+          ~argv:(Tool_bash.shell_args shell input.command) ~stdin:devnull
+          ~stdout:out_fd ~stderr:out_fd ()
+      with
       | pid -> pid
+      | exception exn ->
+          Unix.close out_fd;
+          Unix.close devnull;
+          raise exn
     in
     Unix.close out_fd;
     Unix.close devnull;

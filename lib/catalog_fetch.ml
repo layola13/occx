@@ -269,7 +269,7 @@ let gunzip_stream gz (f : in_channel -> 'a option) : 'a option =
             output_string oc gz;
             close_out oc;
             let rd, wr = Unix.pipe ~cloexec:true () in
-            let null = Unix.openfile "/dev/null" [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
+            let null = Unix.openfile Spawn.devnull_path [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
             let pid =
               Fun.protect
                 ~finally:(fun () -> Unix.close wr; Unix.close null)

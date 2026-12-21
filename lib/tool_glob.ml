@@ -195,22 +195,32 @@ let run_rg ~cwd ~args ~max_items ~is_item =
   | Some rg -> (
       let out_r, out_w = Unix.pipe ~cloexec:true () in
       let err_r, err_w = Unix.pipe ~cloexec:true () in
-      match Unix.fork () with
-      | 0 ->
-          Unix.close out_r;
-          Unix.close err_r;
-          Unix.dup2 out_w Unix.stdout;
-          Unix.dup2 err_w Unix.stderr;
+      (* Spawn.spawn replaces fork+chdir+execvp; stdin inherited
+         as before. Unix exec failure exits 127 in the child
+         (chdir failure now also 127, was 126); Windows
+         CreateProcess failure raises and folds into the same
+         code-127 outcome, message on stderr. *)
+      match
+        Spawn.spawn ~cwd ~prog:rg ~argv:(Array.of_list (rg :: args))
+          ~stdin:Unix.stdin ~stdout:out_w ~stderr:err_w ()
+      with
+      | exception Unix.Unix_error (error, _, _) ->
           Unix.close out_w;
           Unix.close err_w;
-          (try Unix.chdir cwd with Unix.Unix_error _ -> exit 126);
-          (try Unix.execvp rg (Array.of_list (rg :: args))
-           with Unix.Unix_error _ -> exit 127)
+          Unix.close out_r;
+          Unix.close err_r;
+          Ok
+            {
+              lines = [];
+              code = 127;
+              stderr = Unix.error_message error ^ "\n";
+              timed_out = false;
+            }
       | pid ->
           Unix.close out_w;
           Unix.close err_w;
-          Unix.set_nonblock out_r;
-          Unix.set_nonblock err_r;
+          Spawn.set_nonblock out_r;
+          Spawn.set_nonblock err_r;
           let deadline =
             Unix.gettimeofday ()
             +. (float_of_int default_search_timeout_ms /. 1000.)
@@ -239,7 +249,7 @@ let run_rg ~cwd ~args ~max_items ~is_item =
                 (if !open_out then [ out_r ] else [])
                 @ if !open_err then [ err_r ] else []
               in
-              match Unix.select fds [] [] (min remaining 0.5) with
+              match Spawn.select fds [] [] (min remaining 0.5) with
               | [], _, _ -> ()
               | ready, _, _ ->
                   List.iter

@@ -238,23 +238,39 @@ let spawn ~getenv ~executable ~directory ~connection ~max_output_tokens ~args =
   let stdin_r, stdin_w = Unix.pipe ~cloexec:true () in
   let stdout_r, stdout_w = Unix.pipe ~cloexec:true () in
   let stderr_r, stderr_w = Unix.pipe ~cloexec:true () in
-  let env = child_env getenv connection max_output_tokens in match Unix.fork () with
-  | 0 -> ( try Unix.dup2 stdin_r Unix.stdin; Unix.dup2 stdout_w Unix.stdout;
-        Unix.dup2 stderr_w Unix.stderr; List.iter Unix.close
-          [ stdin_r; stdin_w; stdout_r; stdout_w; stderr_r; stderr_w ];
-        (try Unix.chdir directory with Unix.Unix_error _ -> ());
-        Unix.execve executable (Array.of_list (executable :: args)) env
-      with _ -> Unix._exit 127) | pid ->
-      List.iter Unix.close [ stdin_r; stdout_w; stderr_w ]; let stderr_tail = ref "" in
-      ignore (Thread.create (fun () -> let chunk = Bytes.create 4096 in (try while true do
-                  let read = Unix.read stderr_r chunk 0 4096 in if read = 0 then raise Exit;
-                  let text = !stderr_tail ^ Bytes.sub_string chunk 0 read in stderr_tail :=
-                    if String.length text > 4096 then
-                      String.sub text (String.length text - 4096) 4096 else text done
-              with _ -> ());
-             try Unix.close stderr_r with Unix.Unix_error _ -> ()) ()); { pid;
-        stdin = stdin_w; stdout = stdout_r; buffer = ""; inbox = []; ended = false;
-        exit_status = None; counter = 0; stderr_tail; }
+  let env = child_env getenv connection max_output_tokens in
+  let stderr_tail = ref "" in
+  (* [execve] shape: no PATH search, and a failed chdir to
+     [directory] is ignored ([cwd_optional]).  On Windows a
+     CreateProcess failure raises here instead of the child
+     exiting 127; convert it to that same shape -- an
+     already-ended process whose pipes are at EOF once the child
+     ends are closed below, with the error in the stderr tail --
+     so callers still see [Ended] from the first read. *)
+  let pid, ended, exit_status =
+    match
+      Spawn.spawn ~env ~cwd:directory ~cwd_optional:true ~search_path:false
+        ~prog:executable ~argv:(Array.of_list (executable :: args))
+        ~stdin:stdin_r ~stdout:stdout_w ~stderr:stderr_w ()
+    with
+    | pid -> (pid, false, None)
+    | exception Unix.Unix_error (error, _, _) when Spawn.is_windows ->
+        stderr_tail := Unix.error_message error;
+        (* No child exists.  [exit_status] is preset, so
+           [poll_exit]/[close] never signal this placeholder pid
+           and their waitpid on it fails ECHILD. *)
+        (Unix.getpid (), true, Some (Unix.WEXITED 127))
+  in
+  List.iter Unix.close [ stdin_r; stdout_w; stderr_w ];
+  ignore (Thread.create (fun () -> let chunk = Bytes.create 4096 in (try while true do
+              let read = Unix.read stderr_r chunk 0 4096 in if read = 0 then raise Exit;
+              let text = !stderr_tail ^ Bytes.sub_string chunk 0 read in stderr_tail :=
+                if String.length text > 4096 then
+                  String.sub text (String.length text - 4096) 4096 else text done
+          with _ -> ());
+         try Unix.close stderr_r with Unix.Unix_error _ -> ()) ());
+  { pid; stdin = stdin_w; stdout = stdout_r; buffer = ""; inbox = []; ended;
+    exit_status; counter = 0; stderr_tail; }
 
 let send proc json =
   let line = Json.to_string json ^ "\n" in
@@ -323,7 +339,7 @@ let read_frame proc ~timeout_ms = let deadline = Option.map
           | None -> -1. | Some deadline ->
               let remaining = deadline -. Unix.gettimeofday () in
               if remaining <= 0. then raise (Ended "timeout"); remaining in
-        let readable, _, _ = Unix.select [ proc.stdout ] [] [] wait in
+        let readable, _, _ = Spawn.select [ proc.stdout ] [] [] wait in
         if readable = [] then raise (Ended "timeout"); let chunk = Bytes.create 65536 in
         let read =
           try Unix.read proc.stdout chunk 0 65536 with Unix.Unix_error _ -> 0 in

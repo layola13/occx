@@ -435,7 +435,7 @@ let which name =
 let run_capture ?(timeout = 2.0) argv =
   try
     let read_fd, write_fd = Unix.pipe ~cloexec:true () in
-    let devnull = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
+    let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY ] 0 in
     let pid =
       Unix.create_process argv.(0) argv Unix.stdin write_fd devnull
     in

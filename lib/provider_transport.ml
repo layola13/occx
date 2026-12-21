@@ -741,7 +741,7 @@ let write_all_bounded fd text timeout_s =
           let remaining = deadline -. Unix.gettimeofday () in
           if remaining <= 0. then false
           else (
-            match Unix.select [] [ fd ] [] remaining with
+            match Spawn.select [] [ fd ] [] remaining with
             | _, [], _ -> false
             | _ -> go pos
             | exception Unix.Unix_error (Unix.EINTR, _, _) -> go pos)
@@ -1013,7 +1013,7 @@ let pool_start path =
   in
   Unix.close stdin_r;
   Unix.close stdout_w;
-  Unix.set_nonblock stdin_w;
+  Spawn.set_nonblock stdin_w;
   let host =
     {
       path;
@@ -1072,8 +1072,8 @@ let pool_submit host (request : request) headers =
     let id = host.next_id in
     host.next_id <- id + 1;
     let wake_r, wake_w = Unix.pipe ~cloexec:true () in
-    Unix.set_nonblock wake_r;
-    Unix.set_nonblock wake_w;
+    Spawn.set_nonblock wake_r;
+    Spawn.set_nonblock wake_w;
     let entry =
       {
         id;
@@ -1676,8 +1676,8 @@ let send_stream_spawn ?on_info ~engine (request : request) headers ~on_chunk =
   let config = curl_config headers in
   (try write_all config_w config with Unix.Unix_error _ -> ());
   Unix.close config_w;
-  Unix.set_nonblock out_r;
-  Unix.set_nonblock body_w;
+  Spawn.set_nonblock out_r;
+  Spawn.set_nonblock body_w;
   let body_pos = ref 0 in
   let body_done = ref (request.body = "") in
   if !body_done then Unix.close body_w;
@@ -1685,7 +1685,7 @@ let send_stream_spawn ?on_info ~engine (request : request) headers ~on_chunk =
   let poll wait =
     let readers = [ out_r ] in
     let writers = if !body_done then [] else [ body_w ] in
-    match Unix.select readers writers [] wait with
+    match Spawn.select readers writers [] wait with
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> `Again
     | readable, writable, _ ->
         if writable <> [] && not !body_done then begin
@@ -1757,16 +1757,21 @@ let send_stream_pooled ?on_info ~path (request : request) headers ~on_chunk =
             | Some Pool_end -> `Eof
             | Some (Pool_failed (message, code)) -> `Failed (message, code)
             | None -> (
-                match Unix.select [ entry.wake_r ] [] [] wait with
+                match Spawn.select [ entry.wake_r ] [] [] wait with
                 | exception Unix.Unix_error (Unix.EINTR, _, _) -> `Again
                 | [], _, _ -> `Again
                 | _ ->
                     let buf = Bytes.create 256 in
                     (try
-                       while Unix.read entry.wake_r buf 0 (Bytes.length buf) > 0
-                       do
-                         ()
-                       done
+                       if Spawn.is_windows then
+                         ignore
+                           (Unix.read entry.wake_r buf 0 (Bytes.length buf))
+                       else
+                         while
+                           Unix.read entry.wake_r buf 0 (Bytes.length buf) > 0
+                         do
+                           ()
+                         done
                      with Unix.Unix_error (Unix.EAGAIN, _, _) -> ());
                     match pool_pop host entry with
                     | Some (Pool_chunk text) -> `Data text

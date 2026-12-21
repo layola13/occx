@@ -1031,7 +1031,7 @@ let spawn_contender ~command ~env =
           Unix.openfile stderr_file [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_TRUNC ] 0o600
         in
         let devnull =
-          Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
+          Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
         in
         let environment =
           let inherited = Unix.environment () |> Array.to_list in
@@ -2090,7 +2090,7 @@ let start_standalone ?(command = [ "opencode"; "serve" ]) () =
         let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
         let stderr_fd =
           if Sys.getenv_opt "OPENCODE_PRINT_LOGS" = Some "1" then Unix.stderr
-          else Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0
+          else Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0
         in
         let environment =
           let inherited = Unix.environment () |> Array.to_list in

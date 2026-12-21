@@ -718,51 +718,82 @@ let run_start_command_in ~command ~cwd ~source_directory ~directory =
       trim (Bytes.to_string buf)
     with _ -> ""
   in
-  match Unix.fork () with
-  | 0 ->
-      (try Unix.chdir cwd with _ -> ());
-      Unix.putenv "OPENCODE_WORKTREE_BASE" source_directory;
-      Unix.putenv "OPENCODE_WORKTREE_PATH" directory;
-      (try
-         let devnull =
-           Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0o666
-         in
-         Unix.dup2 devnull Unix.stdout;
-         let errfd =
-           Unix.openfile err_file [ Unix.O_WRONLY; Unix.O_TRUNC ] 0o600
-         in
-         Unix.dup2 errfd Unix.stderr
-       with _ -> ());
-      (try Unix.execvp "bash" [| "bash"; "-lc"; command |]
-       with _ -> Unix._exit 127)
-  | pid -> (
-      let status =
-        try snd (Unix.waitpid [] pid) with _ -> Unix.WEXITED 127
-      in
-      let stderr = read_stderr () in
-      cleanup ();
-      match status with
-      | Unix.WEXITED 0 -> Ok ()
-      | Unix.WEXITED code ->
-          Error
-            (Operation
-               {
-                 message =
-                   "Command failed (exit " ^ string_of_int code
-                   ^ "): bash -lc " ^ command
-                   ^ (if stderr = "" then "" else ": " ^ stderr);
-                 force_required = None;
-               })
-      | _ ->
-          Error
-            (Operation
-               {
-                 message =
-                   "Command failed: bash -lc " ^ command
-                   ^ ": Unknown: ChildProcess.exitCode (bash -lc "
-                   ^ command ^ ")";
-                 force_required = None;
-               }))
+  (* Spawn.spawn: chdir failure is ignored (cwd_optional, as the
+     old child swallowed it), OPENCODE_WORKTREE_* ride in the
+     spawn env instead of child putenv, stdout goes to devnull
+     and stderr to [err_file] (open failure falls back to the
+     inherited fd, as the old child swallowed it). Unix exec
+     failure exits 127 in the child; Windows CreateProcess
+     failure raises here and is folded into the same exit-127
+     report, with the error message as the stderr text. *)
+  let env =
+    Array.of_list
+      (List.filter
+         (fun entry ->
+           not
+             (String.starts_with ~prefix:"OPENCODE_WORKTREE_BASE=" entry
+             || String.starts_with ~prefix:"OPENCODE_WORKTREE_PATH=" entry))
+         (Array.to_list (Unix.environment ()))
+      @ [
+          "OPENCODE_WORKTREE_BASE=" ^ source_directory;
+          "OPENCODE_WORKTREE_PATH=" ^ directory;
+        ])
+  in
+  let devnull =
+    try Some (Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY ] 0o666)
+    with _ -> None
+  in
+  let errfd =
+    try Some (Unix.openfile err_file [ Unix.O_WRONLY; Unix.O_TRUNC ] 0o600)
+    with _ -> None
+  in
+  let close_fds () =
+    Option.iter Unix.close devnull;
+    Option.iter Unix.close errfd
+  in
+  let spawn_error = ref None in
+  let status =
+    match
+      Spawn.spawn ~env ~cwd ~cwd_optional:true ~prog:"bash"
+        ~argv:[| "bash"; "-lc"; command |] ~stdin:Unix.stdin
+        ~stdout:(Option.value devnull ~default:Unix.stdout)
+        ~stderr:(Option.value errfd ~default:Unix.stderr)
+        ()
+    with
+    | pid ->
+        close_fds ();
+        (try snd (Unix.waitpid [] pid) with _ -> Unix.WEXITED 127)
+    | exception Unix.Unix_error (error, _, _) ->
+        close_fds ();
+        spawn_error := Some (Unix.error_message error);
+        Unix.WEXITED 127
+  in
+  let stderr =
+    match !spawn_error with Some message -> message | None -> read_stderr ()
+  in
+  cleanup ();
+  match status with
+  | Unix.WEXITED 0 -> Ok ()
+  | Unix.WEXITED code ->
+      Error
+        (Operation
+           {
+             message =
+               "Command failed (exit " ^ string_of_int code
+               ^ "): bash -lc " ^ command
+               ^ (if stderr = "" then "" else ": " ^ stderr);
+             force_required = None;
+           })
+  | _ ->
+      Error
+        (Operation
+           {
+             message =
+               "Command failed: bash -lc " ^ command
+               ^ ": Unknown: ChildProcess.exitCode (bash -lc "
+               ^ command ^ ")";
+             force_required = None;
+           })
 
 let create service (project : project) (input : create_input) =
   if not service.local then Error (unavailable ())

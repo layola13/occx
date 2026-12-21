@@ -1195,25 +1195,42 @@ type shell_result = { output : string; exit_code : int }
 let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let err_r, err_w = Unix.pipe ~cloexec:true () in
-  match Unix.fork () with
-  | 0 ->
-      (try
-         ignore (Unix.setsid ());
-         (try Unix.chdir directory
-          with Unix.Unix_error (error, _, _) ->
-            let message = Unix.error_message error ^ "\n" in
-            ignore (Unix.write err_w (Bytes.of_string message) 0 (String.length message)));
-         Unix.dup2 out_w Unix.stdout;
-         Unix.dup2 err_w Unix.stderr;
-         let devnull =
-           Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0
-         in
-         Unix.dup2 devnull Unix.stdin;
-         Unix.execve "/bin/sh" [| "/bin/sh"; "-c"; command |]
-           (Unix.environment ())
-       with _ -> ());
-      Unix._exit 127
+  (* Windows has no /bin/sh: COMSPEC (cmd.exe) /c. *)
+  let shell, shell_flag =
+    if Spawn.is_windows then
+      (Option.value (Sys.getenv_opt "COMSPEC") ~default:"cmd.exe", "/c")
+    else ("/bin/sh", "-c")
+  in
+  let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_RDONLY ] 0 in
+  (* The old fork child reported a chdir failure on stderr and
+     ran the command anyway; Spawn ~cwd_optional keeps the
+     run-anyway half and this parent-side access check keeps
+     the message half (prepended to the stderr text below). *)
+  let chdir_message =
+    match Unix.access directory [ Unix.X_OK ] with
+    | () -> ""
+    | exception Unix.Unix_error (error, _, _) ->
+        Unix.error_message error ^ "\n"
+  in
+  match
+    Spawn.spawn ~setsid:true ~cwd:directory ~cwd_optional:true
+      ~prog:shell ~argv:[| shell; shell_flag; command |]
+      ~stdin:devnull ~stdout:out_w ~stderr:err_w ()
+  with
+  | exception Unix.Unix_error (error, _, _) ->
+      (* Windows CreateProcess failure folds into the Unix
+         child-exit-127 shape, message on the output. *)
+      Unix.close devnull;
+      Unix.close out_w;
+      Unix.close err_w;
+      Unix.close out_r;
+      Unix.close err_r;
+      {
+        output = chdir_message ^ Unix.error_message error ^ "\n";
+        exit_code = 127;
+      }
   | pid ->
+      Unix.close devnull;
       Unix.close out_w;
       Unix.close err_w;
       let killed = ref false in
@@ -1260,7 +1277,7 @@ let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
       let exit_code = wait () in
       Thread.join out_thread;
       Thread.join err_thread;
-      { output = !out_text ^ !err_text; exit_code }
+      { output = !out_text ^ chdir_message ^ !err_text; exit_code }
 
 (* --- async engine ---
    The turn (model stream or shell) runs on its own thread; the

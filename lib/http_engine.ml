@@ -315,7 +315,7 @@ let final_head_end text =
   go 0
 
 let collect ?deadline ?cap ?(split_head = false) spawned =
-  Unix.set_nonblock spawned.out;
+  Spawn.set_nonblock spawned.out;
   (* Read chunks kept as-is and joined once into an exactly sized
      string: a Buffer doubles past the body (8 MB capacity for the
      7 MB models.dev catalog, 4 + 8 MB live while it grows) and
@@ -345,7 +345,7 @@ let collect ?deadline ?cap ?(split_head = false) spawned =
     in
     if !timed_out then ()
     else
-      match Unix.select [ spawned.out ] [] [] wait with
+      match Spawn.select [ spawned.out ] [] [] wait with
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
       | [], _, _ ->
           timed_out := true
@@ -592,7 +592,7 @@ let read_head ?deadline (spawned : spawned) =
     | Sqrequest.Curl, Some fd -> fd
     | _ -> spawned.out
   in
-  Unix.set_nonblock source;
+  Spawn.set_nonblock source;
   let raw = Buffer.create 4096 in
   let chunk = Bytes.create 65536 in
   let rec loop () =
@@ -611,7 +611,7 @@ let read_head ?deadline (spawned : spawned) =
         in
         if wait <= 0.0 && deadline <> None then Error Timeout
         else
-          match Unix.select [ source ] [] [] wait with
+          match Spawn.select [ source ] [] [] wait with
           | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
           | [], _, _ -> Error Timeout
           | _ -> (
@@ -643,7 +643,7 @@ let read_chunk ?deadline ?(max = 65536) spawned =
     in
     if wait <= 0.0 && deadline <> None then Error Timeout
     else
-      match Unix.select [ spawned.out ] [] [] wait with
+      match Spawn.select [ spawned.out ] [] [] wait with
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
       | [], _, _ -> Error Timeout
       | _ -> (
