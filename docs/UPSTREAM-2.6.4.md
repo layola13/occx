@@ -713,3 +713,52 @@ not absorbing, plus the per-item gaps named here).
   provider).
 - Still open for Claude Agent: chat live context measurement,
   experimental.defaultVariant, real-account verification.
+
+## Batch 15 (par221): Web bundle feature gaps
+
+Bundle 47,835 -> 84,586 bytes (still under the 128 KiB budget);
+endpoints were already live, this wires the client seams.
+Live-probed on 127.0.0.1 serve: fs list/find/read, config
+array + experimental patch, model variants (7/12 models),
+session rename/diff/export/archive, attachment validation
+(bad data URL and missing mention file both 400 field files),
+pty create + connect-token + websocket replay/echo + resize.
+
+- Attachments/@mentions: picker, drag-drop and paste read
+  files locally as data: URIs (20 MiB client cap matching the
+  server limit); @ completion over fs/find inserts @path and
+  sends file: URI + mention range like the TUI. Attachment-only
+  prompts send. Gaps: no @agent/@skill completion (agent select
+  exists), no line-range mentions.
+- Diff/review panel: session diff endpoint, per-file patch
+  with status/+N/-N, refresh, auto-refresh after a turn.
+- File browser: fs/list navigation + fs/find search + fs/read
+  view (binary note), mention-in-prompt from the viewer.
+  Read-only; no editing.
+- Terminal: real PTY (create, connect-token with
+  x-opencode-ticket, websocket ticket+cursor, raw key input,
+  close deletes). Rendering is ANSI-stripped text, not an
+  emulator: no alternate screen/cursor addressing, fixed
+  100x30 size (no resize-on-panel-resize).
+- Variant picker from model.variants, carried in the model
+  ref on create/switch and restored from the session.
+- Session rename/fork/export/archive; per-user-message fork
+  (before) and revert stage with restore/commit banner,
+  staged revert restored on session open.
+- Settings: config entries merged for display (model,
+  default_agent, share, permission bash/edit/webfetch/
+  external_directory), saved via experimental config patch
+  (null clears); theme system/light/dark is browser-local.
+- Rich rendering: user file/agent/skill chips with inline
+  images, tool content items, compaction/shell/agent-switched/
+  model-switched/skill/idle-error messages, assistant
+  cost/tokens/snapshot-files/error/retry meta; markdown gains
+  headings/lists/quotes/hr/links (still escape-first).
+- Lite service worker (sw.js, already in the static set):
+  shell-only cache, navigation network-first, /api network-only.
+  Light scheme via prefers-color-scheme + explicit toggle;
+  no theme preload script (index stays script-free), so a
+  light-theme first paint can flash dark.
+- Still open (Web): slash execution, provider connect landing,
+  MCP real connect, browser tunnel (server-blocked, Batch 11);
+  terminal emulator fidelity, file editing, @agent completion.

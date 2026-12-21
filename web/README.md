@@ -34,7 +34,15 @@ sources, grows past its size budget, or references an external URL.
 
 Same-origin v2 serve API only (see the header comment in
 `assets/app.js`): session list/create/delete, message history,
-model/agent catalogs, prompt admission, the `/api/event` SSE feed
+model/agent catalogs (with variant picker), prompt admission with
+file attachments (picker/drop/paste, data: URIs) and @file mentions
+(fs/find completion, file: URIs), the `/api/event` SSE feed
 (subscribed before prompting; terminal `session.execution.*` events
 trigger an authoritative message reload), interrupt, compact,
-permission replies and form replies.
+permission replies and form replies. Side panel: file browser
+(fs/list+find+read), turn diff/review, a real PTY terminal
+(connect-token + websocket, ANSI-stripped rendering), and settings
+(config read + experimental config patch, local theme). Session
+rename/fork/export/archive and per-message fork/revert
+(stage/restore/commit) ride the session endpoints. `sw.js` is a
+lite service worker caching only the shell (API is network-only).

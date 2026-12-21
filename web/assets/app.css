@@ -101,3 +101,79 @@ a{color:var(--accent2)}
   .sidebar{display:none}
   .sidebar.open{display:flex;position:fixed;inset:0 auto 0 0;width:280px;z-index:20}
 }
+/* light scheme: explicit toggle wins, system preference otherwise */
+@media (prefers-color-scheme:light){
+  :root:not([data-theme=dark]){
+    --bg:#fafafa;--panel:#fff;--panel2:#f1f3f6;--border:#dde2ea;
+    --text:#171b23;--muted:#5b6577;--user:#e8effc;--danger:#c62f3b;--ok:#0a7d55;
+  }
+}
+:root[data-theme=light]{
+  --bg:#fafafa;--panel:#fff;--panel2:#f1f3f6;--border:#dde2ea;
+  --text:#171b23;--muted:#5b6577;--user:#e8effc;--danger:#c62f3b;--ok:#0a7d55;
+}
+.msg .body pre,.banner .diff{background:var(--panel2)}
+.banner{background:var(--panel2)}
+.error-banner{background:var(--panel2)}
+/* side panel: files / diff / terminal / settings */
+.panel{width:440px;max-width:92vw;border-left:1px solid var(--border);
+  background:var(--panel);display:flex;flex-direction:column;min-height:0}
+.panel[hidden]{display:none}
+.panel-head{display:flex;align-items:center;gap:8px;padding:10px 14px;
+  border-bottom:1px solid var(--border);font-weight:600}
+.panel-head .spacer{flex:1}
+.panel-body{flex:1;overflow:auto;padding:12px 14px;min-height:0;display:grid;
+  align-content:start;gap:10px}
+.panel-body pre.file-view{margin:0;white-space:pre;overflow:auto;
+  font-family:var(--mono);font-size:12px;line-height:1.5}
+.file-row{display:flex;gap:8px;align-items:center;width:100%;text-align:left;
+  background:transparent;border:1px solid transparent;border-radius:8px;padding:6px 8px}
+.file-row:hover{background:var(--panel2)}
+.file-row .kind{color:var(--muted);font-size:11px;flex:none;width:34px}
+.file-row .path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;font-family:var(--mono);font-size:12px}
+.crumbs{display:flex;gap:6px;align-items:center;flex-wrap:wrap;
+  font-family:var(--mono);font-size:12px;color:var(--muted)}
+.diff-file{display:grid;gap:6px}
+.diff-head{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;
+  font-family:var(--mono);font-size:12px}
+.diff{margin:0;background:var(--panel2);border:1px solid var(--border);
+  border-radius:9px;padding:8px 10px;overflow:auto;max-height:420px;
+  font-family:var(--mono);font-size:12px;line-height:1.5}
+.diff-line{display:block;white-space:pre}
+.diff-add{color:var(--ok)} .diff-del{color:var(--danger)}
+.diff-hunk{color:var(--accent2)}
+.term{background:#0b0d10;color:#e6e9ef;border:1px solid var(--border);
+  border-radius:9px;padding:10px;font-family:var(--mono);font-size:12px;
+  line-height:1.45;white-space:pre-wrap;word-break:break-all;overflow:auto;
+  min-height:300px;max-height:70vh;outline:none}
+.term:focus{border-color:var(--accent)}
+.settings-form{display:grid;gap:12px}
+.settings-form label{display:grid;gap:5px;font-size:13px}
+.settings-form input,.settings-form select{width:100%}
+/* composer attachments + @mention completion */
+.chips{display:flex;gap:7px;flex-wrap:wrap}
+.chips:empty{display:none}
+.chip{display:inline-flex;gap:6px;align-items:center;background:var(--panel2);
+  border:1px solid var(--border);border-radius:999px;padding:3px 6px 3px 11px;
+  font-size:12px;max-width:280px}
+.chip .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip button{border:none;background:transparent;padding:0 5px;color:var(--muted)}
+.chip img{width:22px;height:22px;object-fit:cover;border-radius:5px}
+.mention-box{position:relative}
+.mention-list{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:30;
+  background:var(--panel);border:1px solid var(--border);border-radius:10px;
+  overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.mention-list[hidden]{display:none}
+.mention-item{display:flex;gap:8px;width:100%;text-align:left;border:none;
+  background:transparent;border-radius:0;padding:8px 11px;
+  font-family:var(--mono);font-size:12px}
+.mention-item.active,.mention-item:hover{background:var(--panel2)}
+.attachments{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.attachments img{max-width:220px;max-height:160px;border-radius:9px;
+  border:1px solid var(--border)}
+.msg .role button{padding:1px 8px;font-size:11px}
+.msg .meta-line{color:var(--muted);font-size:12px;margin-top:8px}
+@media (max-width:1100px){
+  .panel{position:fixed;inset:0 0 0 auto;z-index:25}
+}

@@ -7,7 +7,7 @@
    runtime. An explicit OPENCODE_WEB_DIR bundle wins over
    these bytes. *)
 
-let total_bytes = 47835
+let total_bytes = 84586
 
 let files : (string * string) list =
   [
@@ -114,6 +114,82 @@ a{color:var(--accent2)}
   .sidebar{display:none}
   .sidebar.open{display:flex;position:fixed;inset:0 auto 0 0;width:280px;z-index:20}
 }
+/* light scheme: explicit toggle wins, system preference otherwise */
+@media (prefers-color-scheme:light){
+  :root:not([data-theme=dark]){
+    --bg:#fafafa;--panel:#fff;--panel2:#f1f3f6;--border:#dde2ea;
+    --text:#171b23;--muted:#5b6577;--user:#e8effc;--danger:#c62f3b;--ok:#0a7d55;
+  }
+}
+:root[data-theme=light]{
+  --bg:#fafafa;--panel:#fff;--panel2:#f1f3f6;--border:#dde2ea;
+  --text:#171b23;--muted:#5b6577;--user:#e8effc;--danger:#c62f3b;--ok:#0a7d55;
+}
+.msg .body pre,.banner .diff{background:var(--panel2)}
+.banner{background:var(--panel2)}
+.error-banner{background:var(--panel2)}
+/* side panel: files / diff / terminal / settings */
+.panel{width:440px;max-width:92vw;border-left:1px solid var(--border);
+  background:var(--panel);display:flex;flex-direction:column;min-height:0}
+.panel[hidden]{display:none}
+.panel-head{display:flex;align-items:center;gap:8px;padding:10px 14px;
+  border-bottom:1px solid var(--border);font-weight:600}
+.panel-head .spacer{flex:1}
+.panel-body{flex:1;overflow:auto;padding:12px 14px;min-height:0;display:grid;
+  align-content:start;gap:10px}
+.panel-body pre.file-view{margin:0;white-space:pre;overflow:auto;
+  font-family:var(--mono);font-size:12px;line-height:1.5}
+.file-row{display:flex;gap:8px;align-items:center;width:100%;text-align:left;
+  background:transparent;border:1px solid transparent;border-radius:8px;padding:6px 8px}
+.file-row:hover{background:var(--panel2)}
+.file-row .kind{color:var(--muted);font-size:11px;flex:none;width:34px}
+.file-row .path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;font-family:var(--mono);font-size:12px}
+.crumbs{display:flex;gap:6px;align-items:center;flex-wrap:wrap;
+  font-family:var(--mono);font-size:12px;color:var(--muted)}
+.diff-file{display:grid;gap:6px}
+.diff-head{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;
+  font-family:var(--mono);font-size:12px}
+.diff{margin:0;background:var(--panel2);border:1px solid var(--border);
+  border-radius:9px;padding:8px 10px;overflow:auto;max-height:420px;
+  font-family:var(--mono);font-size:12px;line-height:1.5}
+.diff-line{display:block;white-space:pre}
+.diff-add{color:var(--ok)} .diff-del{color:var(--danger)}
+.diff-hunk{color:var(--accent2)}
+.term{background:#0b0d10;color:#e6e9ef;border:1px solid var(--border);
+  border-radius:9px;padding:10px;font-family:var(--mono);font-size:12px;
+  line-height:1.45;white-space:pre-wrap;word-break:break-all;overflow:auto;
+  min-height:300px;max-height:70vh;outline:none}
+.term:focus{border-color:var(--accent)}
+.settings-form{display:grid;gap:12px}
+.settings-form label{display:grid;gap:5px;font-size:13px}
+.settings-form input,.settings-form select{width:100%}
+/* composer attachments + @mention completion */
+.chips{display:flex;gap:7px;flex-wrap:wrap}
+.chips:empty{display:none}
+.chip{display:inline-flex;gap:6px;align-items:center;background:var(--panel2);
+  border:1px solid var(--border);border-radius:999px;padding:3px 6px 3px 11px;
+  font-size:12px;max-width:280px}
+.chip .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip button{border:none;background:transparent;padding:0 5px;color:var(--muted)}
+.chip img{width:22px;height:22px;object-fit:cover;border-radius:5px}
+.mention-box{position:relative}
+.mention-list{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:30;
+  background:var(--panel);border:1px solid var(--border);border-radius:10px;
+  overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.mention-list[hidden]{display:none}
+.mention-item{display:flex;gap:8px;width:100%;text-align:left;border:none;
+  background:transparent;border-radius:0;padding:8px 11px;
+  font-family:var(--mono);font-size:12px}
+.mention-item.active,.mention-item:hover{background:var(--panel2)}
+.attachments{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.attachments img{max-width:220px;max-height:160px;border-radius:9px;
+  border:1px solid var(--border)}
+.msg .role button{padding:1px 8px;font-size:11px}
+.msg .meta-line{color:var(--muted);font-size:12px;margin-top:8px}
+@media (max-width:1100px){
+  .panel{position:fixed;inset:0 0 0 auto;z-index:25}
+}
 |webbundle});
     ("assets/app.js", {webbundle|// OpenCode web UI — a dependency-free bundle served by `opencode serve`
 // itself (embedded in the binary, or from a web/ directory beside it).
@@ -147,6 +223,18 @@ a{color:var(--accent2)}
 //   POST /api/session/:id/permission/:requestID/reply  {decision}
 //   POST /api/session/:id/form/:formID/reply           {answer}
 //   GET  /api/model, /api/model/default, /api/agent, /api/info
+//   prompt files: [{uri: data:…|file:…, name, mention?}] attachments
+//     and @file mentions; model ref carries variant when picked
+//   GET  /api/fs/list?path=, /api/fs/find?query=, /api/fs/read/<path>
+//   GET  /api/session/:id/diff          turn diff (FileDiff.Info[])
+//   PATCH /api/session/:id {title|archived}, POST …/fork {before?},
+//   POST …/revert/stage {messageID}, DELETE …/revert,
+//   POST …/revert/commit, GET /api/experimental/session/:id/export
+//   POST /api/pty {size}, POST /api/pty/:id/connect-token
+//     (x-opencode-ticket: 1), WS /api/pty/:id/connect?ticket=&cursor=
+//     (text frames = output, \0{cursor} binary meta, input = raw keys),
+//   PUT  /api/pty/:id {size:{cols,rows}}, DELETE /api/pty/:id
+//   GET  /api/config (entry array), PATCH /api/experimental/config
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) =>
@@ -175,6 +263,15 @@ const state = {
   connected: false,
   version: "",
   directory: "",
+  // Composer attachments (data: URIs read locally) and @file
+  // mentions picked from completion; both ride prompt files[].
+  attachments: [],
+  mentionedPaths: new Set(),
+  mentionItems: [],
+  mentionIndex: 0,
+  panelMode: null,
+  fileDir: "",
+  term: null,
 };
 
 // --- auth: Basic "opencode:<password>" when the server requires it ---
@@ -303,10 +400,34 @@ async function api(path, options = {}) {
   return body && typeof body === "object" && "data" in body ? body.data : body;
 }
 
+// Plain-text GET (fs/read): same auth, no JSON unwrap.
+async function apiText(path) {
+  const token = authToken();
+  const res = await fetch(path, {
+    headers: token ? { Authorization: "Basic " + token } : {},
+  });
+  if (res.status === 401) {
+    const pw = window.prompt("This OpenCode server requires a password:");
+    if (pw) { storePassword(pw, false); return apiText(path); }
+  }
+  if (!res.ok) throw new Error(`GET ${path} failed (${res.status})`);
+  return res.text();
+}
+
 // --- rendering -------------------------------------------------------
+function renderInline(escaped) {
+  return escaped
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+    // Links: http(s) only, already escaped so no quote breakout.
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+}
 function renderMarkdown(text) {
-  // Safe subset: fenced code, inline code, bold. Everything else is
-  // escaped text; no raw HTML from model output ever reaches the DOM.
+  // Safe subset: fenced code, headings, lists, blockquotes, hr,
+  // inline code/bold/italic/links. Everything is escaped first;
+  // no raw HTML from model output ever reaches the DOM.
   const parts = String(text ?? "").split(/```/);
   return parts
     .map((part, i) => {
@@ -315,37 +436,92 @@ function renderMarkdown(text) {
         const code = nl >= 0 ? part.slice(nl + 1) : part;
         return `<pre><code>${esc(code.replace(/\n$/, ""))}</code></pre>`;
       }
-      return esc(part)
-        .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-        .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+      const out = [];
+      let list = null;
+      const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+      for (const line of part.split("\n")) {
+        const heading = line.match(/^(#{1,4})\s+(.*)$/);
+        const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+        const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+        if (heading) {
+          closeList();
+          const level = heading[1].length + 2;
+          out.push(`<h${level}>${renderInline(esc(heading[2]))}</h${level}>`);
+        } else if (bullet || numbered) {
+          const kind = bullet ? "ul" : "ol";
+          if (list !== kind) { closeList(); out.push(`<${kind}>`); list = kind; }
+          out.push(`<li>${renderInline(esc((bullet || numbered)[1]))}</li>`);
+        } else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+          closeList(); out.push("<hr/>");
+        } else if (/^>\s?/.test(line)) {
+          closeList();
+          out.push(`<blockquote>${renderInline(esc(line.replace(/^>\s?/, "")))}</blockquote>`);
+        } else {
+          closeList();
+          out.push(renderInline(esc(line)));
+        }
+      }
+      closeList();
+      return out.join("\n");
     })
     .join("");
 }
 
+function fileChipHtml(file) {
+  if (!file || typeof file !== "object") return "";
+  const name = file.name || file.mention?.text || "file";
+  const mime = file.mime || "";
+  // Stored attachments carry base64 data; render images inline,
+  // everything else as a named chip.
+  if (mime.startsWith("image/") && file.data)
+    return `<span class="chip"><img alt="${esc(name)}"
+      src="data:${esc(mime)};base64,${esc(file.data)}"/>
+      <span class="name">${esc(name)}</span></span>`;
+  return `<span class="chip"><span class="name">${esc(name)}</span></span>`;
+}
+function attachmentsHtml(message) {
+  const files = Array.isArray(message.files) ? message.files : [];
+  const agents = Array.isArray(message.agents) ? message.agents : [];
+  const skills = Array.isArray(message.skills) ? message.skills : [];
+  if (!files.length && !agents.length && !skills.length) return "";
+  return `<div class="attachments">${files.map(fileChipHtml).join("")}
+    ${agents.map((a) => `<span class="chip"><span class="name">@${esc(a.name || "agent")}</span></span>`).join("")}
+    ${skills.map((a) => `<span class="chip"><span class="name">/${esc(a.name || a.id || "skill")}</span></span>`).join("")}
+    </div>`;
+}
+function toolContentHtml(content) {
+  if (!Array.isArray(content)) return "";
+  return content.map((item) => {
+    if (!item || typeof item !== "object") return "";
+    if (item.type === "text") return `<div class="part-body">${esc(item.text || "")}</div>`;
+    if (item.type === "file" || item.mime || item.data) return fileChipHtml(item);
+    return `<div class="part-body">${esc(JSON.stringify(item, null, 2))}</div>`;
+  }).join("");
+}
 function partHtml(part) {
   if (!part || typeof part !== "object") return "";
   if (part.type === "text") return `<div class="body">${renderMarkdown(part.text)}</div>`;
   if (part.type === "reasoning")
     return `<details class="part reasoning"><summary>reasoning</summary><div class="part-body">${esc(part.text)}</div></details>`;
+  if (part.type === "compaction")
+    return `<div class="meta-line">compaction checkpoint${part.text ? `: ${esc(part.text.slice(0, 200))}` : ""}</div>`;
   if (part.type === "tool") {
     const name = part.tool || part.name || part.state?.name || "tool";
     const input = part.state?.input ?? part.input;
-    const output =
-      part.state?.output ??
-      (Array.isArray(part.state?.content)
-        ? part.state.content.map((c) => c.text || "").join("\n")
-        : undefined);
+    const output = part.state?.output;
     const error = part.state?.error;
     const status = part.state?.status || "";
     let inner = "";
-    if (input !== undefined)
+    if (input !== undefined && !(typeof input === "object" && !Object.keys(input).length))
       inner += `<div class="part-body">${esc(typeof input === "string" ? input : JSON.stringify(input, null, 2))}</div>`;
     if (output) inner += `<div class="part-body">${esc(typeof output === "string" ? output : JSON.stringify(output, null, 2))}</div>`;
-    if (error) inner += `<div class="part-body">${esc(typeof error === "string" ? error : JSON.stringify(error, null, 2))}</div>`;
+    inner += toolContentHtml(part.state?.content);
+    if (error) inner += `<div class="part-body">${esc(typeof error === "string" ? error : error.message || JSON.stringify(error, null, 2))}</div>`;
     return `<details class="part"><summary>${esc(name)}${status ? " · " + esc(status) : ""}</summary>${inner}</details>`;
   }
   if (part.type === "subtask")
     return `<details class="part"><summary>subtask · ${esc(part.agent || "agent")}</summary><div class="part-body">${esc(part.description || part.prompt || "")}</div></details>`;
+  if (part.type === "file" || part.type === "image") return fileChipHtml(part);
   return "";
 }
 
@@ -353,16 +529,59 @@ function messageHtml(message) {
   const role = message.type || message.role || "system";
   if (role === "user") {
     const text = message.text ?? (message.content || []).map((p) => p.text || "").join("");
-    return `<div class="msg user"><div class="role">you</div><div class="body">${renderMarkdown(text)}</div></div>`;
+    const actions = message.id
+      ? `<span style="margin-left:auto"></span>
+         <button data-fork="${esc(message.id)}" title="Fork before this message">fork</button>
+         <button data-revert="${esc(message.id)}" title="Revert to before this message">revert</button>`
+      : "";
+    return `<div class="msg user"><div class="role">you${actions}</div>
+      <div class="body">${renderMarkdown(text)}</div>${attachmentsHtml(message)}</div>`;
   }
   if (role === "assistant") {
     const parts = Array.isArray(message.content) ? message.content : message.parts || [];
     const text = parts.filter((p) => p.type === "text").map((p) => p.text || "").join("");
-    const model = message.model ? `${message.model.providerID}/${message.model.id}` : "";
+    const model = message.model
+      ? `${message.model.providerID}/${message.model.id}${message.model.variant ? " · " + message.model.variant : ""}` : "";
+    const meta = [];
+    if (message.agent) meta.push(message.agent);
+    if (typeof message.cost === "number" && message.cost > 0)
+      meta.push("$" + message.cost.toFixed(4));
+    const tokens = message.tokens;
+    if (tokens && (tokens.input || tokens.output))
+      meta.push(`${tokens.input || 0} in · ${tokens.output || 0} out`);
+    if (message.snapshot?.files?.length)
+      meta.push(`${message.snapshot.files.length} file(s) changed`);
+    const error = message.error
+      ? `<div class="meta-line" style="color:var(--danger)">${esc(message.error.message || message.error.type || "error")}</div>` : "";
+    const retry = message.retry
+      ? `<div class="meta-line">retry ${esc(message.retry.attempt)}: ${esc(message.retry.error?.message || "")}</div>` : "";
     return `<div class="msg assistant"><div class="role">assistant${model ? `<span>${esc(model)}</span>` : ""}
       <button class="copy" data-copy="${esc(text)}" title="Copy answer">copy</button></div>
-      ${parts.map(partHtml).join("") || '<div class="body"></div>'}</div>`;
+      ${parts.map(partHtml).join("") || '<div class="body"></div>'}
+      ${error}${retry}
+      ${meta.length ? `<div class="meta-line">${esc(meta.join(" · "))}</div>` : ""}</div>`;
   }
+  if (role === "compaction") {
+    const status = message.status || {};
+    const summary = status.summary || message.summary || "";
+    return `<div class="msg"><div class="role">compaction · ${esc(message.reason || "")}</div>
+      ${summary ? `<details class="part"><summary>summary</summary><div class="part-body">${esc(summary)}</div></details>` : ""}
+      ${status.error ? `<div class="meta-line" style="color:var(--danger)">${esc(status.error.message || "failed")}</div>` : ""}</div>`;
+  }
+  if (role === "shell")
+    return `<div class="msg"><div class="role">shell · ${esc(message.status || "")}</div>
+      <div class="body"><code>${esc(message.command || "")}</code></div>
+      ${message.output?.output ? `<details class="part"><summary>output</summary><div class="part-body">${esc(message.output.output)}</div></details>` : ""}</div>`;
+  if (role === "agent-switched")
+    return `<div class="meta-line" style="text-align:center">agent → ${esc(message.agent || "")}</div>`;
+  if (role === "model-switched")
+    return `<div class="meta-line" style="text-align:center">model → ${esc(message.model ? message.model.providerID + "/" + message.model.id : "")}</div>`;
+  if (role === "skill")
+    return `<div class="msg"><div class="role">skill · ${esc(message.name || message.skill || "")}</div>
+      <details class="part"><summary>content</summary><div class="part-body">${esc(message.text || "")}</div></details></div>`;
+  if (role === "idle" && message.error)
+    return `<div class="msg"><div class="role">idle · ${esc(message.outcome || "")}</div>
+      <div class="body" style="color:var(--danger)">${esc(message.error.message || "")}</div></div>`;
   if (role === "system" || role === "synthetic")
     return `<div class="msg"><div class="role">${esc(role)}</div><div class="body">${renderMarkdown(message.text || "")}</div></div>`;
   return "";
@@ -387,15 +606,30 @@ function shellHtml() {
         <button id="menu" aria-label="Sessions">☰</button>
         <span class="session-title" id="session-title">New session</span>
         <span class="meta" id="session-meta"></span>
+        <button id="rename" title="Rename session">Rename</button>
+        <button id="fork" title="Fork session">Fork</button>
+        <button id="export" title="Download session JSON">Export</button>
+        <button id="archive" title="Archive session">Archive</button>
         <button id="compact" title="Compact session context">Compact</button>
+        <button id="panel-files" title="File browser">Files</button>
+        <button id="panel-diff" title="Turn diff / review">Diff</button>
+        <button id="panel-terminal" title="Terminal">Terminal</button>
+        <button id="panel-settings" title="Settings">Settings</button>
       </div>
       <div class="messages" id="messages"><div class="messages-inner" id="messages-inner"></div></div>
       <div class="composer"><div class="composer-inner">
         <div id="banners"></div>
-        <textarea id="prompt" placeholder="Ask anything…  (Enter to send, Shift+Enter for a new line)"></textarea>
+        <div class="chips" id="chips"></div>
+        <div class="mention-box">
+          <div class="mention-list" id="mention-list" hidden></div>
+          <textarea id="prompt" placeholder="Ask anything…  @file to mention, Enter to send, Shift+Enter for a new line"></textarea>
+        </div>
         <div class="composer-row">
+          <button id="attach" title="Attach files (or drop / paste)">Attach</button>
+          <input type="file" id="attach-input" multiple hidden />
           <select id="agent" title="Agent"></select>
           <select id="model" title="Model"></select>
+          <select id="variant" title="Model variant" hidden></select>
           <span class="spacer"></span>
           <span class="hint" id="run-state"></span>
           <button id="interrupt" hidden>Stop</button>
@@ -404,6 +638,12 @@ function shellHtml() {
         </div>
       </div></div>
     </main>
+    <aside class="panel" id="panel" hidden>
+      <div class="panel-head"><span id="panel-title"></span>
+        <span class="spacer"></span>
+        <button id="panel-close" title="Close panel">✕</button></div>
+      <div class="panel-body" id="panel-body"></div>
+    </aside>
   </div>`;
 }
 
@@ -595,6 +835,7 @@ async function selectSession(id, { push = true } = {}) {
   $("#sidebar").classList.remove("open");
   try { await loadMessages(); } catch (e) { errorBanner(e.message); }
   restorePending(id);
+  revertBanner(state.sessions.find((s) => s.id === id)?.revert);
 }
 
 async function loadCatalog() {
@@ -615,6 +856,7 @@ async function loadCatalog() {
         return `<option value="${esc(value)}"${selected}>${esc(m.name || value)}</option>`;
       }).join("")
     : `<option value="">default model</option>`;
+  renderVariants(def?.variant);
   state.agents = agents.status === "fulfilled" && Array.isArray(agents.value) ? agents.value : [];
   $("#agent").innerHTML = state.agents.length
     ? state.agents.map((a) =>
@@ -622,11 +864,25 @@ async function loadCatalog() {
     : `<option value="">build</option>`;
 }
 
+function renderVariants(preferred) {
+  const model = state.models.find(
+    (m) => `${m.providerID}/${m.id}` === $("#model").value);
+  const variants = Array.isArray(model?.variants) ? model.variants : [];
+  const select = $("#variant");
+  select.hidden = variants.length === 0;
+  select.innerHTML = `<option value="">default variant</option>` +
+    variants.map((v) => `<option value="${esc(v.id)}">${esc(v.id)}</option>`).join("");
+  if (preferred && variants.some((v) => v.id === preferred))
+    select.value = preferred;
+}
 function selectedModel() {
   const value = $("#model").value;
   const slash = value.indexOf("/");
   if (slash < 0) return undefined;
-  return { providerID: value.slice(0, slash), id: value.slice(slash + 1) };
+  const model = { providerID: value.slice(0, slash), id: value.slice(slash + 1) };
+  const variant = $("#variant").value;
+  if (variant) model.variant = variant;
+  return model;
 }
 
 // Point the dropdowns at the open session's agent/model, so they
@@ -637,7 +893,10 @@ function syncSelectorsFromSession() {
   const session = state.sessions.find((s) => s.id === state.sessionId);
   if (!session) return;
   if (session.agent) $("#agent").value = session.agent;
-  if (session.model) $("#model").value = `${session.model.providerID}/${session.model.id}`;
+  if (session.model) {
+    $("#model").value = `${session.model.providerID}/${session.model.id}`;
+    renderVariants(session.model.variant);
+  }
 }
 
 // Apply dropdown changes to an existing session before prompting
@@ -654,7 +913,8 @@ async function syncSessionSelection(sessionId) {
   const model = selectedModel();
   const current = session?.model;
   if (model && (!current || current.providerID !== model.providerID ||
-                current.id !== model.id)) {
+                current.id !== model.id ||
+                (current.variant || "") !== (model.variant || ""))) {
     await api(`/api/session/${encodeURIComponent(sessionId)}/model`,
       { method: "POST", body: { model } });
     if (session) session.model = model;
@@ -675,10 +935,102 @@ async function ensureSession(firstPrompt) {
   return created.id;
 }
 
+
+// --- attachments + @file mentions ------------------------------------
+// Attachments read locally as data: URIs; @mentions picked from
+// fs/find completion ride as file: URIs with a mention range, the
+// same PromptInput.FileAttachment shape the TUI sends.
+function renderChips() {
+  $("#chips").innerHTML = state.attachments.map((file, i) => `
+    <span class="chip">${file.mime?.startsWith("image/")
+      ? `<img alt="" src="${esc(file.uri)}"/>` : ""}
+      <span class="name">${esc(file.name)}</span>
+      <button data-unattach="${i}" title="Remove">✕</button></span>`).join("");
+}
+function addAttachmentFiles(fileList) {
+  for (const file of fileList) {
+    if (file.size > 20 * 1024 * 1024) {
+      errorBanner(`${file.name} exceeds the 20 MiB attachment limit.`);
+      continue;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      state.attachments.push(
+        { name: file.name, mime: file.type, uri: String(reader.result) });
+      renderChips();
+    };
+    reader.readAsDataURL(file);
+  }
+}
+function mentionFiles(text) {
+  const files = [];
+  for (const path of state.mentionedPaths) {
+    const needle = "@" + path;
+    let at = text.indexOf(needle);
+    while (at >= 0) {
+      const absolute = state.directory
+        ? state.directory.replace(/\/$/, "") + "/" + path : path;
+      files.push({
+        uri: "file://" + absolute.split("/").map(encodeURIComponent).join("/"),
+        name: path,
+        mention: { start: at, end: at + needle.length, text: needle },
+      });
+      at = text.indexOf(needle, at + needle.length);
+    }
+  }
+  return files;
+}
+let mentionTimer = null;
+function hideMentions() {
+  $("#mention-list").hidden = true;
+  state.mentionItems = [];
+}
+async function updateMentions() {
+  const input = $("#prompt");
+  const before = input.value.slice(0, input.selectionStart);
+  const match = before.match(/(?:^|\s)@([^\s@]*)$/);
+  if (!match) return hideMentions();
+  const query = match[1];
+  clearTimeout(mentionTimer);
+  mentionTimer = setTimeout(async () => {
+    try {
+      const found = await api(
+        `/api/fs/find?query=${encodeURIComponent(query)}&limit=20`);
+      state.mentionItems = (Array.isArray(found) ? found : [])
+        .filter((entry) => entry.path && entry.path !== "/");
+      state.mentionIndex = 0;
+      const list = $("#mention-list");
+      if (!state.mentionItems.length) return hideMentions();
+      list.innerHTML = state.mentionItems.map((entry, i) => `
+        <button class="mention-item ${i === 0 ? "active" : ""}"
+          data-mention="${esc(entry.path)}">
+          <span>${entry.type === "directory" ? "dir" : "file"}</span>
+          <span>${esc(entry.path)}</span></button>`).join("");
+      list.hidden = false;
+    } catch { hideMentions(); }
+  }, 120);
+}
+function pickMention(path) {
+  const input = $("#prompt");
+  const before = input.value.slice(0, input.selectionStart);
+  const after = input.value.slice(input.selectionStart);
+  const replaced = before.replace(/@([^\s@]*)$/, "@" + path + " ");
+  input.value = replaced + after;
+  const cursor = replaced.length;
+  input.setSelectionRange(cursor, cursor);
+  if (!path.endsWith("/")) state.mentionedPaths.add(path);
+  hideMentions();
+  input.focus();
+}
+
 async function sendPrompt(delivery) {
   const input = $("#prompt");
   const text = input.value.trim();
-  if (!text || state.sending) return;
+  if ((!text && !state.attachments.length) || state.sending) return;
+  const files = [
+    ...state.attachments.map((f) => ({ uri: f.uri, name: f.name })),
+    ...mentionFiles(input.value),
+  ];
   // Idle send starts a turn (steer is the admission default);
   // while running, Send queues and Steer injects.
   const mode = delivery || (state.running ? "queue" : "steer");
@@ -696,7 +1048,8 @@ async function sendPrompt(delivery) {
     const inner = $("#messages-inner");
     if (inner.querySelector(".empty")) inner.innerHTML = "";
     inner.insertAdjacentHTML("beforeend",
-      `<div class="msg user"><div class="role">you${mode === "queue" ? " · queued" : ""}</div><div class="body">${renderMarkdown(text)}</div></div>`);
+      `<div class="msg user"><div class="role">you${mode === "queue" ? " · queued" : ""}</div><div class="body">${renderMarkdown(text)}</div>
+       ${files.length ? `<div class="attachments">${files.map((f) => `<span class="chip"><span class="name">${esc(f.name || "file")}</span></span>`).join("")}</div>` : ""}</div>`);
     setRunning(true);
     renderLive();
     scrollToBottom();
@@ -705,8 +1058,11 @@ async function sendPrompt(delivery) {
     promptStarted = true;
     await api(`/api/session/${encodeURIComponent(sessionId)}/prompt`, {
       method: "POST",
-      body: { text, delivery: mode },
+      body: { text, delivery: mode, ...(files.length ? { files } : {}) },
     });
+    state.attachments = [];
+    state.mentionedPaths.clear();
+    renderChips();
   } catch (e) {
     if (!state.running) setRunning(false);
     // Nothing was admitted (e.g. the model/agent switch failed):
@@ -716,6 +1072,374 @@ async function sendPrompt(delivery) {
   } finally {
     state.sending = false;
   }
+}
+
+// --- side panel: files / diff / terminal / settings -----------------
+function openPanel(mode, title) {
+  state.panelMode = mode;
+  $("#panel-title").textContent = title;
+  $("#panel").hidden = false;
+}
+function closePanel() {
+  state.panelMode = null;
+  $("#panel").hidden = true;
+  closeTerminal();
+}
+function diffFilesHtml(files) {
+  if (!Array.isArray(files) || files.length === 0)
+    return `<div class="empty">No file changes in the latest turn.</div>`;
+  return files.map((file) => {
+    const patch = typeof file?.patch === "string" ? file.patch : "";
+    const lines = patch
+      ? patch.replace(/\n$/, "").split("\n").map((line) => {
+          const kind =
+            line.startsWith("+") && !line.startsWith("+++") ? "diff-add"
+            : line.startsWith("-") && !line.startsWith("---") ? "diff-del"
+            : line.startsWith("@@") ? "diff-hunk" : "";
+          return `<span class="diff-line ${kind}">${esc(line) || " "}</span>`;
+        }).join("")
+      : "";
+    return `<div class="diff-file">
+      <div class="diff-head"><code>${esc(file?.file || "")}</code>
+        ${file?.status ? `<span class="hint">${esc(file.status)}</span>` : ""}
+        <span class="diff-add">+${esc(file?.additions ?? 0)}</span>
+        <span class="diff-del">-${esc(file?.deletions ?? 0)}</span></div>
+      ${lines ? `<pre class="diff">${lines}</pre>` : ""}
+    </div>`;
+  }).join("");
+}
+async function loadDiffPanel() {
+  openPanel("diff", "Diff");
+  const body = $("#panel-body");
+  if (!state.sessionId) {
+    body.innerHTML = `<div class="empty">Open a session first.</div>`;
+    return;
+  }
+  body.innerHTML = `<div class="hint">Loading diff…</div>`;
+  try {
+    const files = await api(
+      `/api/session/${encodeURIComponent(state.sessionId)}/diff`);
+    body.innerHTML =
+      `<div><button id="diff-refresh">Refresh</button></div>` +
+      diffFilesHtml(files);
+    $("#diff-refresh").onclick = loadDiffPanel;
+  } catch (e) { body.innerHTML = ""; errorBanner(e.message); }
+}
+
+async function loadFilesPanel(path = state.fileDir) {
+  openPanel("files", "Files");
+  state.fileDir = path;
+  const body = $("#panel-body");
+  body.innerHTML = `<div class="hint">Loading…</div>`;
+  try {
+    const entries = await api(
+      `/api/fs/list${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+    const parent = path.replace(/\/$/, "").split("/").slice(0, -1).join("/");
+    body.innerHTML = `
+      <div class="crumbs"><button id="file-up" ${path ? "" : "disabled"}>↑</button>
+        <span>${esc(state.directory || "")}${path ? "/" + esc(path.replace(/\/$/, "")) : ""}</span></div>
+      <input type="text" id="file-search" placeholder="Search files…" />
+      <div id="file-entries">${fileEntriesHtml(entries)}</div>`;
+    $("#file-up").onclick = () => loadFilesPanel(parent);
+    let timer = null;
+    $("#file-search").oninput = (e) => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const query = e.target.value.trim();
+        if (!query) return loadFilesPanel(state.fileDir);
+        try {
+          const found = await api(
+            `/api/fs/find?query=${encodeURIComponent(query)}&limit=50`);
+          $("#file-entries").innerHTML = fileEntriesHtml(
+            (found || []).filter((entry) => entry.path !== "/"));
+        } catch (err) { errorBanner(err.message); }
+      }, 150);
+    };
+  } catch (e) { body.innerHTML = ""; errorBanner(e.message); }
+}
+function fileEntriesHtml(entries) {
+  if (!Array.isArray(entries) || !entries.length)
+    return `<div class="empty">Nothing here.</div>`;
+  return entries.map((entry) => `
+    <button class="file-row" data-file="${esc(entry.path)}"
+      data-kind="${esc(entry.type)}">
+      <span class="kind">${entry.type === "directory" ? "dir" : "file"}</span>
+      <span class="path">${esc(entry.path)}</span></button>`).join("");
+}
+async function viewFile(path) {
+  openPanel("files", path);
+  const body = $("#panel-body");
+  body.innerHTML = `<div class="hint">Loading…</div>`;
+  try {
+    const encoded = path.split("/").map(encodeURIComponent).join("/");
+    const text = await apiText(`/api/fs/read/${encoded}`);
+    const binary = text.includes("\0");
+    body.innerHTML = `
+      <div class="crumbs"><button id="file-back">← Files</button>
+        <span>${esc(path)}</span></div>
+      <div><button id="file-mention">Mention in prompt</button></div>
+      ${binary ? `<div class="empty">Binary file.</div>`
+        : `<pre class="file-view">${esc(text.slice(0, 200000))}</pre>`}`;
+    $("#file-back").onclick = () => loadFilesPanel(state.fileDir);
+    $("#file-mention").onclick = () => {
+      const input = $("#prompt");
+      input.value += (input.value && !input.value.endsWith(" ") ? " " : "")
+        + "@" + path + " ";
+      state.mentionedPaths.add(path);
+      input.focus();
+    };
+  } catch (e) { body.innerHTML = ""; errorBanner(e.message); }
+}
+
+// Terminal: a real PTY over the connect websocket. Output is
+// ANSI-stripped into a <pre> (no emulator dependency); keys typed
+// while it is focused go to the PTY verbatim.
+function stripAnsi(text) {
+  return text
+    .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[@-Z\\-_]/g, "");
+}
+function termAppend(chunk) {
+  const term = state.term;
+  if (!term) return;
+  let text = stripAnsi(chunk).replace(/\r\n/g, "\n");
+  for (const ch of text) {
+    if (ch === "\r") {
+      const nl = term.text.lastIndexOf("\n");
+      term.text = term.text.slice(0, nl + 1);
+    } else if (ch === "\x7f" || ch === "\b") {
+      term.text = term.text.slice(0, -1);
+    } else if (ch >= " " || ch === "\n" || ch === "\t") {
+      term.text += ch;
+    }
+  }
+  if (term.text.length > 200000) term.text = term.text.slice(-200000);
+  const el = $("#term-output");
+  if (el) { el.textContent = term.text; el.scrollTop = el.scrollHeight; }
+}
+function closeTerminal() {
+  if (!state.term) return;
+  const term = state.term;
+  state.term = null;
+  try { term.ws?.close(); } catch { /* already closed */ }
+  if (term.id)
+    api(`/api/pty/${encodeURIComponent(term.id)}`, { method: "DELETE" })
+      .catch(() => {});
+}
+async function loadTerminalPanel() {
+  if (state.term) { openPanel("terminal", "Terminal"); return; }
+  openPanel("terminal", "Terminal");
+  const body = $("#panel-body");
+  body.innerHTML = `<div class="hint">Starting terminal…</div>`;
+  try {
+    const cols = 100, rows = 30;
+    const created = await api("/api/pty",
+      { method: "POST", body: { size: { cols, rows } } });
+    const id = created?.id;
+    if (!id) throw new Error("terminal creation returned no id");
+    const token = await api(`/api/pty/${encodeURIComponent(id)}/connect-token`,
+      { method: "POST", headers: { "x-opencode-ticket": "1" }, body: {} });
+    const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(
+      `${scheme}//${location.host}/api/pty/${encodeURIComponent(id)}/connect` +
+      `?ticket=${encodeURIComponent(token.ticket)}&cursor=0`);
+    ws.binaryType = "arraybuffer";
+    state.term = { id, ws, text: "", cursor: 0 };
+    body.innerHTML = `
+      <div class="hint">Click the terminal and type. Ctrl+C interrupts.</div>
+      <pre class="term" id="term-output" tabindex="0"></pre>
+      <div><button id="term-close">Close terminal</button></div>`;
+    const output = $("#term-output");
+    ws.onmessage = (message) => {
+      if (typeof message.data === "string") return termAppend(message.data);
+      const bytes = new Uint8Array(message.data);
+      if (bytes[0] === 0) {
+        try {
+          state.term.cursor =
+            JSON.parse(new TextDecoder().decode(bytes.slice(1))).cursor;
+        } catch { /* meta frame */ }
+      } else termAppend(new TextDecoder().decode(bytes));
+    };
+    ws.onclose = () => termAppend("\n[terminal closed]\n");
+    output.addEventListener("keydown", (e) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      let data = null;
+      if (e.key === "Enter") data = "\r";
+      else if (e.key === "Backspace") data = "\x7f";
+      else if (e.key === "Tab") data = "\t";
+      else if (e.key === "ArrowUp") data = "\x1b[A";
+      else if (e.key === "ArrowDown") data = "\x1b[B";
+      else if (e.key === "ArrowRight") data = "\x1b[C";
+      else if (e.key === "ArrowLeft") data = "\x1b[D";
+      else if (e.ctrlKey && e.key.length === 1)
+        data = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) - 64);
+      else if (e.key.length === 1 && !e.metaKey) data = e.key;
+      if (data !== null) { e.preventDefault(); ws.send(data); }
+    });
+    $("#term-close").onclick = () => { closeTerminal(); closePanel(); };
+    output.focus();
+  } catch (e) { body.innerHTML = ""; errorBanner(e.message); }
+}
+
+function themeChoice() {
+  return localStorage.getItem("opencode-web-theme") || "system";
+}
+function applyTheme(choice) {
+  if (choice === "light" || choice === "dark")
+    document.documentElement.dataset.theme = choice;
+  else delete document.documentElement.dataset.theme;
+}
+async function loadSettingsPanel() {
+  openPanel("settings", "Settings");
+  const body = $("#panel-body");
+  body.innerHTML = `<div class="hint">Loading settings…</div>`;
+  let info = {};
+  try {
+    const entries = await api("/api/config");
+    for (const entry of Array.isArray(entries) ? entries : [])
+      if (entry?.info) info = { ...info, ...entry.info };
+  } catch (e) { errorBanner(e.message); }
+  const permission = typeof info.permission === "object" && info.permission
+    ? info.permission : {};
+  const permSelect = (key) => `
+    <label>Permission: ${key}
+      <select id="set-perm-${key}">
+        ${["", "allow", "ask", "deny"].map((v) =>
+          `<option value="${v}"${(permission[key] || "") === v ? " selected" : ""}>${v || "(default)"}</option>`).join("")}
+      </select></label>`;
+  body.innerHTML = `
+    <form class="settings-form" id="settings-form">
+      <label>Theme
+        <select id="set-theme">
+          ${["system", "light", "dark"].map((v) =>
+            `<option value="${v}"${themeChoice() === v ? " selected" : ""}>${v}</option>`).join("")}
+        </select></label>
+      <label>Default model (provider/model)
+        <input type="text" id="set-model" value="${esc(
+          typeof info.model === "string" ? info.model
+          : info.model ? `${info.model.providerID}/${info.model.id}` : "")}"/></label>
+      <label>Default agent
+        <select id="set-agent"><option value="">(default)</option>
+          ${state.agents.map((a) => `<option value="${esc(a.id || a.name)}"${
+            info.default_agent === (a.id || a.name) ? " selected" : ""}>${esc(a.name || a.id)}</option>`).join("")}
+        </select></label>
+      <label>Share
+        <select id="set-share">
+          ${["", "manual", "auto", "disabled"].map((v) =>
+            `<option value="${v}"${(info.share || "") === v ? " selected" : ""}>${v || "(default)"}</option>`).join("")}
+        </select></label>
+      ${["bash", "edit", "webfetch", "external_directory"].map(permSelect).join("")}
+      <div><button class="primary" type="submit">Save settings</button></div>
+      <div class="hint">Saved to the server config
+        (PATCH /api/experimental/config); theme is local to this browser.</div>
+    </form>`;
+  $("#set-theme").onchange = (e) => {
+    localStorage.setItem("opencode-web-theme", e.target.value);
+    applyTheme(e.target.value);
+  };
+  $("#settings-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const patch = {};
+    const model = $("#set-model").value.trim();
+    patch.model = model || null;
+    patch.default_agent = $("#set-agent").value || null;
+    patch.share = $("#set-share").value || null;
+    const perms = {};
+    for (const key of ["bash", "edit", "webfetch", "external_directory"]) {
+      const value = $(`#set-perm-${key}`).value;
+      if (value) perms[key] = value;
+    }
+    if (Object.keys(perms).length) patch.permission = perms;
+    try {
+      await api("/api/experimental/config", { method: "PATCH", body: patch });
+      banner(`<div>Settings saved.</div>
+        <div class="actions"><button data-dismiss>Dismiss</button></div>`)
+        .querySelector("[data-dismiss]").onclick = (ev) =>
+          ev.target.closest(".banner").remove();
+    } catch (err) { errorBanner(err.message); }
+  };
+}
+
+// --- session actions: rename / fork / export / archive / revert ----
+async function renameSession() {
+  if (!state.sessionId) return;
+  const current = state.sessions.find((s) => s.id === state.sessionId);
+  const title = window.prompt("Session title:", current?.title || "");
+  if (!title?.trim()) return;
+  try {
+    await api(`/api/session/${encodeURIComponent(state.sessionId)}`,
+      { method: "PATCH", body: { title: title.trim() } });
+    await loadSessions();
+  } catch (e) { errorBanner(e.message); }
+}
+async function forkSession(before) {
+  if (!state.sessionId) return;
+  try {
+    const forked = await api(
+      `/api/session/${encodeURIComponent(state.sessionId)}/fork`,
+      { method: "POST", body: before ? { before } : {} });
+    await loadSessions();
+    if (forked?.id) await selectSession(forked.id);
+  } catch (e) { errorBanner(e.message); }
+}
+async function exportSession() {
+  if (!state.sessionId) return;
+  try {
+    const data = await api(
+      `/api/experimental/session/${encodeURIComponent(state.sessionId)}/export`);
+    const blob = new Blob([JSON.stringify(data, null, 2)],
+      { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${state.sessionId}.json`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  } catch (e) { errorBanner(e.message); }
+}
+async function archiveSession() {
+  if (!state.sessionId) return;
+  try {
+    await api(`/api/session/${encodeURIComponent(state.sessionId)}`,
+      { method: "PATCH", body: { archived: true } });
+    state.sessionId = null;
+    syncSessionUrl(null);
+    await loadSessions();
+    renderMessages([]);
+  } catch (e) { errorBanner(e.message); }
+}
+function revertBanner(revert) {
+  if (!revert || document.querySelector("[data-revert-banner]")) return;
+  const el = banner(`<div><strong>Revert staged</strong> to before
+    <code>${esc(revert.messageID || "")}</code>
+    ${revert.files?.length ? `(${revert.files.length} file(s))` : ""}</div>
+    <div class="actions">
+      <button class="primary" data-revert-restore>Restore (clear)</button>
+      <button data-revert-commit>Commit revert</button>
+    </div>`);
+  el.dataset.revertBanner = "1";
+  const act = async (path, method) => {
+    el.remove();
+    try {
+      await api(path, { method, body: method === "POST" ? {} : undefined });
+      await loadSessions();
+      await loadMessages();
+    } catch (e) { errorBanner(e.message); }
+  };
+  el.querySelector("[data-revert-restore]").onclick = () =>
+    act(`/api/session/${encodeURIComponent(state.sessionId)}/revert`, "DELETE");
+  el.querySelector("[data-revert-commit]").onclick = () =>
+    act(`/api/session/${encodeURIComponent(state.sessionId)}/revert/commit`, "POST");
+}
+async function stageRevert(messageId) {
+  if (!state.sessionId) return;
+  try {
+    const revert = await api(
+      `/api/session/${encodeURIComponent(state.sessionId)}/revert/stage`,
+      { method: "POST", body: { messageID: messageId } });
+    await loadSessions();
+    revertBanner(revert);
+  } catch (e) { errorBanner(e.message); }
 }
 
 // --- live events -----------------------------------------------------
@@ -786,6 +1510,7 @@ async function finishTurn(error) {
   // stored message list is the truth.
   try { await loadMessages(); } catch (e) { errorBanner(e.message); }
   loadSessions().catch(() => {});
+  if (state.panelMode === "diff") loadDiffPanel();
 }
 
 // metadata.files (FileDiff.Info[]) rides along on edit-like
@@ -794,24 +1519,7 @@ async function finishTurn(error) {
 function permissionDiffHtml(data) {
   const files = data.metadata?.files;
   if (!Array.isArray(files) || files.length === 0) return "";
-  return files.map((file) => {
-    const patch = typeof file?.patch === "string" ? file.patch : "";
-    const lines = patch
-      ? patch.replace(/\n$/, "").split("\n").map((line) => {
-          const kind =
-            line.startsWith("+") && !line.startsWith("+++") ? "diff-add"
-            : line.startsWith("-") && !line.startsWith("---") ? "diff-del"
-            : line.startsWith("@@") ? "diff-hunk" : "";
-          return `<span class="diff-line ${kind}">${esc(line) || " "}</span>`;
-        }).join("")
-      : "";
-    return `<div class="diff-file">
-      <div class="diff-head"><code>${esc(file?.file || "")}</code>
-        <span class="diff-add">+${esc(file?.additions ?? 0)}</span>
-        <span class="diff-del">-${esc(file?.deletions ?? 0)}</span></div>
-      ${lines ? `<pre class="diff">${lines}</pre>` : ""}
-    </div>`;
-  }).join("");
+  return diffFilesHtml(files);
 }
 
 function permissionBanner(data) {
@@ -957,6 +1665,9 @@ function subscribeEvents() {
 
 // --- boot ------------------------------------------------------------
 async function boot() {
+  applyTheme(themeChoice());
+  if ("serviceWorker" in navigator && window.isSecureContext)
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
   $("#root").innerHTML = shellHtml();
   $("#new-session").onclick = () => selectSession(null);
   $("#messages").addEventListener("scroll", () => {
@@ -967,6 +1678,23 @@ async function boot() {
   $("#send").onclick = () => sendPrompt();
   $("#steer").onclick = () => sendPrompt("steer");
   $("#prompt").addEventListener("keydown", (e) => {
+    if (!$("#mention-list").hidden && state.mentionItems.length) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const delta = e.key === "ArrowDown" ? 1 : -1;
+        state.mentionIndex = (state.mentionIndex + delta +
+          state.mentionItems.length) % state.mentionItems.length;
+        [...$("#mention-list").children].forEach((el, i) =>
+          el.classList.toggle("active", i === state.mentionIndex));
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && !e.isComposing) {
+        e.preventDefault();
+        pickMention(state.mentionItems[state.mentionIndex].path);
+        return;
+      }
+      if (e.key === "Escape") { hideMentions(); return; }
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendPrompt();
@@ -991,6 +1719,46 @@ async function boot() {
       await loadMessages();
     } catch (e) { errorBanner(e.message); }
   };
+  $("#panel-files").onclick = () => loadFilesPanel();
+  $("#panel-diff").onclick = loadDiffPanel;
+  $("#panel-terminal").onclick = loadTerminalPanel;
+  $("#panel-settings").onclick = loadSettingsPanel;
+  $("#panel-close").onclick = closePanel;
+  $("#panel-body").addEventListener("click", (e) => {
+    const row = e.target.closest("[data-file]");
+    if (!row) return;
+    if (row.dataset.kind === "directory") loadFilesPanel(row.dataset.file);
+    else viewFile(row.dataset.file);
+  });
+  $("#rename").onclick = renameSession;
+  $("#fork").onclick = () => forkSession();
+  $("#export").onclick = exportSession;
+  $("#archive").onclick = archiveSession;
+  $("#model").onchange = () => renderVariants();
+  $("#attach").onclick = () => $("#attach-input").click();
+  $("#attach-input").onchange = (e) => {
+    addAttachmentFiles(e.target.files);
+    e.target.value = "";
+  };
+  $("#chips").addEventListener("click", (e) => {
+    const remove = e.target.closest("[data-unattach]");
+    if (!remove) return;
+    state.attachments.splice(Number(remove.dataset.unattach), 1);
+    renderChips();
+  });
+  document.addEventListener("paste", (e) => {
+    if (e.clipboardData?.files?.length) addAttachmentFiles(e.clipboardData.files);
+  });
+  document.addEventListener("dragover", (e) => e.preventDefault());
+  document.addEventListener("drop", (e) => {
+    e.preventDefault();
+    if (e.dataTransfer?.files?.length) addAttachmentFiles(e.dataTransfer.files);
+  });
+  $("#prompt").addEventListener("input", updateMentions);
+  $("#mention-list").addEventListener("mousedown", (e) => {
+    const item = e.target.closest("[data-mention]");
+    if (item) { e.preventDefault(); pickMention(item.dataset.mention); }
+  });
   $("#session-list").addEventListener("click", async (e) => {
     const del = e.target.closest("[data-delete]");
     if (del) {
@@ -1007,6 +1775,10 @@ async function boot() {
     if (item) selectSession(item.dataset.session);
   });
   $("#messages-inner").addEventListener("click", async (e) => {
+    const fork = e.target.closest("[data-fork]");
+    if (fork) return forkSession(fork.dataset.fork);
+    const revert = e.target.closest("[data-revert]");
+    if (revert) return stageRevert(revert.dataset.revert);
     const copy = e.target.closest("[data-copy]");
     if (!copy) return;
     try {
@@ -1072,4 +1844,45 @@ boot();
 </html>
 |webbundle});
     ("manifest.webmanifest", {webbundle|{"background_color":"#fafafa","display":"standalone","display_override":["standalone","minimal-ui"],"icons":[{"purpose":"any","sizes":"any","src":"icons/icon.svg","type":"image/svg+xml"}],"id":"./","name":"OpenCode","orientation":"any","scope":"./","short_name":"OpenCode","shortcuts":[{"name":"New session","short_name":"New","url":"./"}],"start_url":"./","theme_color":"#fafafa","user_preferences":{"color_scheme_dark":{"background_color":"#080808","theme_color":"#080808"}}}|webbundle});
+    ("sw.js", {webbundle|// Lite service worker: cache the app shell only. API and event
+// traffic is always network; navigations are network-first so a
+// new server bundle wins, with the cached shell as offline fallback.
+const CACHE = "opencode-web-v1";
+const SHELL = ["/", "/index.html", "/assets/app.js", "/assets/app.css",
+  "/manifest.webmanifest", "/icons/icon.svg"];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(CACHE).then((cache) => cache.addAll(SHELL))
+      .then(() => self.skipWaiting()));
+});
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(
+        keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+      .then(() => self.clients.claim()));
+});
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== "GET" || url.origin !== self.location.origin)
+    return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/"))
+    return; // live data: network only
+  if (event.request.mode === "navigate") {
+    event.respondWith(
+      fetch(event.request).catch(() => caches.match("/index.html")));
+    return;
+  }
+  if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) {
+    event.respondWith(
+      caches.match(event.request).then((hit) => hit || fetch(event.request)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(CACHE).then((cache) => cache.put(event.request, copy));
+          return res;
+        })));
+  }
+});
+|webbundle});
   ]
