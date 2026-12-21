@@ -67,4 +67,33 @@ let () =
   check "backup kept" (List.length backups = 1);
   let again = Codex_clean.run ~config ~cwd () in
   check "idempotent" (again = [ "no legacy codex state found" ]);
+  let event system description =
+    Json.Object
+      [
+        ("system", Json.Array [ Json.String system ]);
+        ( "tools",
+          Json.Array
+            [
+              Json.Object
+                [
+                  ("name", Json.String "read");
+                  ("description", Json.String description);
+                ];
+            ] );
+      ]
+  in
+  check "unchanged hook allowed"
+    (Prompt_guard.validate ~system:[ "sys" ]
+       ~tools:[ ("read", "desc") ] (event "sys" "desc")
+     = Ok ());
+  check "system rewrite rejected"
+    (match
+       Prompt_guard.validate ~system:[ "sys" ]
+         ~tools:[ ("read", "desc") ] (event "changed" "desc")
+     with Error _ -> true | Ok () -> false);
+  check "tool rewrite rejected"
+    (match
+       Prompt_guard.validate ~system:[ "sys" ]
+         ~tools:[ ("read", "desc") ] (event "sys" "changed")
+     with Error _ -> true | Ok () -> false);
   print_endline "test_codexskinonly ok"

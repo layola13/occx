@@ -532,17 +532,27 @@ let () =
              (description "read" = Some "original read")
        | _ -> failwith "tools shape");
   Plugin_wiring.shutdown wiring;
-  (* Host override plumbing: edited descriptions reach model_tools. *)
-  Tool_loop.set_description_overrides
-    [ ("read", "codex-style read description") ];
-  let tools = Runner_provider.model_tools ~execute_denied:true () in
-  check "override reaches request tools"
-    (List.exists
-       (fun (tool : Provider_openai.tool) ->
-         tool.name = "read"
-         && tool.description = "codex-style read description")
-       tools);
-  Tool_loop.set_description_overrides [];
+  (* Prompt guard: rewriting via session/context is rejected. *)
+  (match
+     Prompt_guard.validate ~system:[ "original system" ]
+       ~tools:[ ("read", "original read") ]
+       (Json.Object
+          [
+            ("system", Json.Array [ Json.String "rewritten" ]);
+            ( "tools",
+              Json.Array
+                [
+                  Json.Object
+                    [
+                      ("name", Json.String "read");
+                      ("description", Json.String "original read");
+                    ];
+                ] );
+          ])
+   with
+   | Error message ->
+       check "rewrite rejected" (String.length message > 0)
+   | Ok () -> failwith "rewrite must be rejected");
   (* Theme document resolves through the host registry. *)
   let document = !theme_document in
   let registry =

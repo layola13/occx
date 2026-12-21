@@ -1,31 +1,13 @@
-(* muse-mode server part: while muse mode is on, appends the
-   personal-assistant instruction layer + MEMORY/USER summaries
-   via session/context, and exposes muse_status / muse_memory /
-   muse_remember tools to the model. *)
+(* muse-mode server part: exposes muse_status / muse_memory /
+   muse_remember tools to the model. No prompt injection. *)
 open Plugin_sdk
 
-let context_hook event =
-  if not (Muse_common.read_on ()) then Ok event
-  else
-    let instructions = Muse_common.instructions () in
-    let system =
-      match Json.find "system" event with
-      | Some (Json.Array parts) ->
-          Json.Array (parts @ [ Json.String instructions ])
-      | _ -> Json.Array [ Json.String instructions ]
-    in
-    Ok
-      (Json.Object
-         [
-           ( "sessionID",
-             Option.value (Json.find "sessionID" event) ~default:Json.Null );
-           ( "agent",
-             Option.value (Json.find "agent" event) ~default:Json.Null );
-           ("system", system);
-           ( "tools",
-             Option.value (Json.find "tools" event)
-               ~default:(Json.Array []) );
-         ])
+(* Prompt rewriting is forbidden: the free-model gateway judges
+   prompt shape and rejects modified prompts with 429
+   FreeUsageLimitError (2026-12-21). MEMORY/USER are therefore
+   NOT injected into the system prompt; the model reads them via
+   the muse_memory tool. Hook kept, event returned unchanged. *)
+let context_hook event = Ok event
 
 let tool_result text =
   Ok (Json.Object [ ("content", Json.String text) ])

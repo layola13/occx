@@ -1950,15 +1950,9 @@ let direct_tool ?description ?(wait = false) ?(subagent_join = false)
   {
     Provider_openai.name = definition.name;
     description =
-      (match
-         ( List.assoc_opt definition.name
-             !Tool_loop.description_overrides,
-           description,
-           wire )
-       with
-      | Some description, _, _ -> description
-      | None, Some description, _ -> description
-      | None, None, _ when definition.name = "shell" ->
+      (match (description, wire) with
+      | Some description, _ -> description
+      | None, _ when definition.name = "shell" ->
           (* Named for the selected compatible shell and OS;
              persistent adds the cleanup sentence. *)
           Tool_bash.description
@@ -1966,8 +1960,8 @@ let direct_tool ?description ?(wait = false) ?(subagent_join = false)
               (Option.value shell_name
                  ~default:(Shell_select.name (Tool_bash.select_shell ())))
             ~persistent:subagent_join ()
-      | None, None, Some (_, description, _) -> description
-      | None, None, None -> Tool_loop.effective_description definition);
+      | None, Some (_, description, _) -> description
+      | None, None -> Tool_loop.effective_description definition);
     input_schema =
       (if definition.name = "shell" then
          shell_input_schema ~wait ~persistent:subagent_join ()

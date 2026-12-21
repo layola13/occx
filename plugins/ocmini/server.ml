@@ -1,35 +1,12 @@
-(* ocmini plugin server part: session/context hook that, while
-   the waterfall frontend is on (shared state file written by
-   the tui/frontend parts), appends the dialogue-settings
-   instruction layer to every turn. The settings tools
-   themselves are injected per-turn by the frontend part via
-   the generic frontend context hook, because executing them
-   needs the live frontend session; this server part owns the
-   instruction layer so it also applies to turns driven
-   through serve/attach on the same conversation. *)
+(* ocmini plugin server part: commands only, no prompt injection. *)
 open Plugin_sdk
 
-let context_hook event =
-  if not (Waterfall_actions.read_ocmini_on ()) then Ok event
-  else
-    let system =
-      match Json.find "system" event with
-      | Some (Json.Array parts) ->
-          Json.Array (parts @ [ Json.String Ocmini_tools.instruction ])
-      | _ -> Json.Array [ Json.String Ocmini_tools.instruction ]
-    in
-    Ok
-      (Json.Object
-         [
-           ( "sessionID",
-             Option.value (Json.find "sessionID" event) ~default:Json.Null );
-           ( "agent",
-             Option.value (Json.find "agent" event) ~default:Json.Null );
-           ("system", system);
-           ( "tools",
-             Option.value (Json.find "tools" event)
-               ~default:(Json.Array []) );
-         ])
+(* Prompt rewriting is forbidden: the free-model gateway judges
+   prompt shape and rejects modified prompts with 429
+   FreeUsageLimitError (2026-12-21). The dialogue-settings
+   instruction layer is therefore NOT injected; settings tools
+   are injected by the frontend part. Hook kept, unchanged. *)
+let context_hook event = Ok event
 
 let () =
   serve_server
