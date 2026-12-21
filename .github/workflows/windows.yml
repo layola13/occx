@@ -1,0 +1,45 @@
+name: windows
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Native mingw64 OCaml via opam-repository-mingw (setup-ocaml
+      # picks the mingw variant of 4.14.1 on Windows).
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 4.14.1
+      - run: opam install . --deps-only -y
+      - run: opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
+      - run: ./_build/default/bin/main.exe --version
+      - run: ./_build/default/bin/main.exe --help
+      # Dependencies ship inside the zip (easiest for users: no
+      # winget/choco install, no PATH setup). sqlite3.exe is
+      # required (session DB), zstd.exe optional (compression
+      # falls back to plain). CI fetches both via Chocolatey and
+      # copies the standalone exes next to opencode-fast.exe;
+      # discovery finds them in the executable directory / PATH.
+      - name: Fetch bundled dependencies
+        shell: pwsh
+        run: |
+          choco install sqlite zstandard -y --no-progress
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item _build/default/bin/main.exe stage/opencode-fast.exe
+          Copy-Item _build/default/sqrequest/sqrequest.exe stage/sqrequest.exe
+          $sqlite = (Get-Command sqlite3.exe -ErrorAction SilentlyContinue).Source
+          if (-not $sqlite) { $sqlite = Get-ChildItem C:\ProgramData\chocolatey -Recurse -Filter sqlite3.exe | Select-Object -First 1 -ExpandProperty FullName }
+          Copy-Item $sqlite stage/sqlite3.exe
+          $zstd = (Get-Command zstd.exe -ErrorAction SilentlyContinue).Source
+          if (-not $zstd) { $zstd = Get-ChildItem C:\ProgramData\chocolatey -Recurse -Filter zstd.exe | Select-Object -First 1 -ExpandProperty FullName }
+          if ($zstd) { Copy-Item $zstd stage/zstd.exe }
+          Copy-Item docs/WINDOWS.md stage/README-WINDOWS.md
+          Compress-Archive -Path stage/* -DestinationPath special-opencode-fast-windows-x64.zip
+          Get-ChildItem stage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: special-opencode-fast-windows-x64
+          path: special-opencode-fast-windows-x64.zip

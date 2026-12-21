@@ -22,12 +22,21 @@
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
 #include <caml/threads.h>
-#include <pty.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <pty.h>
 #include <termios.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 /* glibc 2.31 (Ubuntu 20.04 / Debian 11, the original's floor)
    compatibility for binaries built on newer glibc (build host
@@ -232,7 +241,32 @@ static int sq_emit(sq_io *io, const unsigned char *data, size_t len) {
   return 0;
 }
 
-/* --- brotli (libbrotlidec.so.1) --- */
+/* Platform dlopen shim: POSIX dlopen/dlsym/dlclose, Windows
+   LoadLibraryA/GetProcAddress/FreeLibrary with .dll names (searched
+   beside the executable and on PATH). Same fail-loud contract. */
+#ifdef _WIN32
+#define SQ_BROTLI_LIB "libbrotlidec.dll"
+#define SQ_ZSTD_LIB "libzstd.dll"
+static void *sq_dlopen(const char *name) {
+  return (void *)LoadLibraryA(name);
+}
+static void *sq_dlsym(void *lib, const char *name) {
+  return (void *)(uintptr_t)GetProcAddress((HMODULE)lib, name);
+}
+static void sq_dlclose(void *lib) { FreeLibrary((HMODULE)lib); }
+#else
+#define SQ_BROTLI_LIB "libbrotlidec.so.1"
+#define SQ_ZSTD_LIB "libzstd.so.1"
+static void *sq_dlopen(const char *name) {
+  return dlopen(name, RTLD_NOW | RTLD_LOCAL);
+}
+static void *sq_dlsym(void *lib, const char *name) {
+  return dlsym(lib, name);
+}
+static void sq_dlclose(void *lib) { dlclose(lib); }
+#endif
+
+/* --- brotli (libbrotlidec.so.1 / libbrotlidec.dll) --- */
 
 typedef void *(*brotli_create_fn)(void *, void *, void *);
 typedef void (*brotli_destroy_fn)(void *);
@@ -240,24 +274,31 @@ typedef int (*brotli_stream_fn)(void *, size_t *, const unsigned char **,
                                 size_t *, unsigned char **, size_t *);
 
 static void sq_decode_brotli(sq_io *io) {
-  void *lib = dlopen("libbrotlidec.so.1", RTLD_NOW | RTLD_LOCAL);
-  if (!lib)
-    caml_failwith(
-        "sqrequest: brotli content-encoding but libbrotlidec.so.1 "
-        "is not available on this system");
+  void *lib = sq_dlopen(SQ_BROTLI_LIB);
+  if (!lib) {
+    char msg[256];
+    snprintf(msg, sizeof(msg),
+             "sqrequest: brotli content-encoding but %s is not "
+             "available on this system",
+             SQ_BROTLI_LIB);
+    caml_failwith(msg);
+  }
   brotli_create_fn create =
-      (brotli_create_fn)dlsym(lib, "BrotliDecoderCreateInstance");
+      (brotli_create_fn)sq_dlsym(lib, "BrotliDecoderCreateInstance");
   brotli_destroy_fn destroy =
-      (brotli_destroy_fn)dlsym(lib, "BrotliDecoderDestroyInstance");
+      (brotli_destroy_fn)sq_dlsym(lib, "BrotliDecoderDestroyInstance");
   brotli_stream_fn stream =
-      (brotli_stream_fn)dlsym(lib, "BrotliDecoderDecompressStream");
+      (brotli_stream_fn)sq_dlsym(lib, "BrotliDecoderDecompressStream");
   if (!create || !destroy || !stream) {
-    dlclose(lib);
-    caml_failwith("sqrequest: libbrotlidec.so.1 missing decoder symbols");
+    char msg[256];
+    sq_dlclose(lib);
+    snprintf(msg, sizeof(msg), "sqrequest: %s missing decoder symbols",
+             SQ_BROTLI_LIB);
+    caml_failwith(msg);
   }
   void *state = create(NULL, NULL, NULL);
   if (!state) {
-    dlclose(lib);
+    sq_dlclose(lib);
     caml_failwith("sqrequest: BrotliDecoderCreateInstance failed");
   }
   size_t avail_in = 0;
@@ -292,12 +333,12 @@ static void sq_decode_brotli(sq_io *io) {
     }
   }
   destroy(state);
-  dlclose(lib);
+  sq_dlclose(lib);
   if (io->exn != Val_unit) caml_raise(io->exn);
   if (error) caml_failwith(error);
 }
 
-/* --- zstd (libzstd.so.1) --- */
+/* --- zstd (libzstd.so.1 / libzstd.dll) --- */
 
 typedef struct {
   const void *src;
@@ -316,27 +357,34 @@ typedef unsigned (*zstd_iserror_fn)(size_t);
 typedef const char *(*zstd_error_fn)(size_t);
 
 static void sq_decode_zstd(sq_io *io) {
-  void *lib = dlopen("libzstd.so.1", RTLD_NOW | RTLD_LOCAL);
-  if (!lib)
-    caml_failwith(
-        "sqrequest: zstd content-encoding but libzstd.so.1 "
-        "is not available on this system");
+  void *lib = sq_dlopen(SQ_ZSTD_LIB);
+  if (!lib) {
+    char msg[256];
+    snprintf(msg, sizeof(msg),
+             "sqrequest: zstd content-encoding but %s is not "
+             "available on this system",
+             SQ_ZSTD_LIB);
+    caml_failwith(msg);
+  }
   zstd_create_fn create =
-      (zstd_create_fn)dlsym(lib, "ZSTD_createDCtx");
-  zstd_free_fn free_ctx = (zstd_free_fn)dlsym(lib, "ZSTD_freeDCtx");
+      (zstd_create_fn)sq_dlsym(lib, "ZSTD_createDCtx");
+  zstd_free_fn free_ctx = (zstd_free_fn)sq_dlsym(lib, "ZSTD_freeDCtx");
   zstd_stream_fn stream =
-      (zstd_stream_fn)dlsym(lib, "ZSTD_decompressStream");
+      (zstd_stream_fn)sq_dlsym(lib, "ZSTD_decompressStream");
   zstd_iserror_fn is_error =
-      (zstd_iserror_fn)dlsym(lib, "ZSTD_isError");
+      (zstd_iserror_fn)sq_dlsym(lib, "ZSTD_isError");
   zstd_error_fn error_name =
-      (zstd_error_fn)dlsym(lib, "ZSTD_getErrorName");
+      (zstd_error_fn)sq_dlsym(lib, "ZSTD_getErrorName");
   if (!create || !free_ctx || !stream || !is_error) {
-    dlclose(lib);
-    caml_failwith("sqrequest: libzstd.so.1 missing decoder symbols");
+    char msg[256];
+    sq_dlclose(lib);
+    snprintf(msg, sizeof(msg), "sqrequest: %s missing decoder symbols",
+             SQ_ZSTD_LIB);
+    caml_failwith(msg);
   }
   void *ctx = create();
   if (!ctx) {
-    dlclose(lib);
+    sq_dlclose(lib);
     caml_failwith("sqrequest: ZSTD_createDCtx failed");
   }
   int input_eof = 0;
@@ -379,7 +427,7 @@ static void sq_decode_zstd(sq_io *io) {
   }
 done:
   free_ctx(ctx);
-  dlclose(lib);
+  sq_dlclose(lib);
   if (io->exn != Val_unit) caml_raise(io->exn);
   if (error_buf[0]) caml_failwith(error_buf);
 }

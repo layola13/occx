@@ -11,19 +11,24 @@
 #include <caml/unixsupport.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <pty.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #ifndef _WIN32
+#include <pty.h>
+#include <sys/ioctl.h>
 #include <sys/utsname.h>
-#endif
 #include <termios.h>
 #include <unistd.h>
 #include <dlfcn.h>
 
 extern char **environ;
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 /* argv/env are OCaml string arrays (argv includes argv[0]); the
    returned pair is (pid, master_fd). On exec/chdir failure the child
@@ -36,6 +41,20 @@ extern char **environ;
 CAMLprim value ocaml_pty_spawn(value argv, value env, value cwd,
                                value cols, value rows) {
   CAMLparam5(argv, env, cwd, cols, rows);
+#ifdef _WIN32
+  /* No forkpty on Windows. A ConPTY spawn needs two pipes (input
+     and output) while this extern returns a single master fd the
+     OCaml side both reads and writes, so a faithful binding needs
+     an OCaml-side shape change; until then fail loudly with
+     ENOSYS instead of pretending a pipe is a terminal. */
+  (void)argv;
+  (void)env;
+  (void)cwd;
+  (void)cols;
+  (void)rows;
+  unix_error(ENOSYS, "pty_spawn", Nothing);
+  CAMLreturn(Val_unit); /* unreachable: unix_error raises */
+#else
   CAMLlocal1(result);
   int argc = Wosize_val(argv);
   int envc = Wosize_val(env);
@@ -83,16 +102,24 @@ CAMLprim value ocaml_pty_spawn(value argv, value env, value cwd,
   Store_field(result, 0, Val_int(pid));
   Store_field(result, 1, Val_int(master));
   CAMLreturn(result);
+#endif
 }
 
 CAMLprim value ocaml_pty_resize(value fd, value cols, value rows) {
   CAMLparam3(fd, cols, rows);
+#ifdef _WIN32
+  (void)fd;
+  (void)cols;
+  (void)rows;
+  unix_error(ENOSYS, "pty_resize", Nothing);
+#else
   struct winsize ws;
   memset(&ws, 0, sizeof(ws));
   ws.ws_col = (unsigned short)Int_val(cols);
   ws.ws_row = (unsigned short)Int_val(rows);
   if (ioctl(Int_val(fd), TIOCSWINSZ, &ws) != 0)
     unix_error(errno, "pty_resize", Nothing);
+#endif
   CAMLreturn(Val_unit);
 }
 
@@ -254,7 +281,15 @@ int __isoc23_sscanf(const char *str, const char *format, ...) {
    OSC7577_TOKEN so it never reaches children. */
 CAMLprim value ocaml_unsetenv(value name) {
   CAMLparam1(name);
+#ifdef _WIN32
+  /* _putenv_s with an empty value deletes from the CRT environ;
+     SetEnvironmentVariableA deletes from the Win32 environment
+     block CreateProcess children inherit. Do both. */
+  _putenv_s(String_val(name), "");
+  SetEnvironmentVariableA(String_val(name), NULL);
+#else
   unsetenv(String_val(name));
+#endif
   CAMLreturn(Val_unit);
 }
 
@@ -263,8 +298,17 @@ CAMLprim value ocaml_unsetenv(value name) {
 CAMLprim value ocaml_uname_field(value which) {
   CAMLparam1(which);
 #if defined(_WIN32)
-  (void)which;
-  CAMLreturn(caml_copy_string(""));
+  const char *field = "";
+  switch (Int_val(which)) {
+  case 0: field = "Windows_NT"; break;
+  case 1: {
+    const char *arch = getenv("PROCESSOR_ARCHITECTURE");
+    if (arch) field = arch;
+    break;
+  }
+  default: break;
+  }
+  CAMLreturn(caml_copy_string(field));
 #else
   struct utsname uts;
   const char *field = "";

@@ -30,7 +30,13 @@
    relatively or through PATH still finds its sibling; a
    candidate that lost its executable bit in download is
    chmodded and used, and the missing error lists every
-   path searched.
+   path searched. On win32 the candidates are the [.exe]
+   names ([sqrequest.exe], [sqrequest-windows-x64.exe], ...):
+   an extensionless or other-OS sibling never wins over them,
+   PATH splits on [;], backslash argv0/env paths resolve
+   lexically, a bare [OPENCODE_SQREQUEST=sqrequest] also
+   tries [sqrequest.exe], and the fallback directories read
+   USERPROFILE/APPDATA/LOCALAPPDATA (see docs/WINDOWS.md).
 
    Wire contract: sqrequest runs in two modes.
    - Host mode (no arguments): resident, multiplexed.
@@ -75,8 +81,21 @@ let is_regular_file path =
   try (Unix.stat path).Unix.st_kind = Unix.S_REG
   with Unix.Unix_error _ -> false
 
+let is_win32 os_type = os_type = "Win32"
+
+let has_exe_suffix path =
+  let lower = String.lowercase_ascii path in
+  String.length lower >= 4
+  && String.sub lower (String.length lower - 4) 4 = ".exe"
+
+(* Windows only launches executables with their extension
+   (private_executable.ml), and [Unix.access X_OK] there only
+   proves existence, so an extensionless sibling (e.g. a
+   downloaded Linux binary named [sqrequest]) must not shadow
+   [sqrequest.exe] in discovery. *)
 let executable path =
   is_regular_file path
+  && (not (is_win32 Sys.os_type) || has_exe_suffix path)
   &&
   try
     Unix.access path [ Unix.X_OK ];
@@ -102,11 +121,15 @@ let try_make_executable path =
       executable path
     with Unix.Unix_error _ -> false
 
-let path_dirs_of = function
+(* PATH splits on [;] on win32 (a [:] split would shred every
+   drive letter) and on [:] elsewhere. *)
+let path_dirs_for ~os_type = function
   | None -> []
   | Some path ->
-      String.split_on_char ':' path
+      String.split_on_char (if is_win32 os_type then ';' else ':') path
       |> List.map (fun dir -> if dir = "" then "." else dir)
+
+let path_dirs_of path = path_dirs_for ~os_type:Sys.os_type path
 
 (* Release asset names users download side by side without
    renaming (WSL report: sqrequest-linux-x64 next to
@@ -146,7 +169,7 @@ let candidate_names = candidate_names_for ~os_type:Sys.os_type
 (* Generic [sqrequest-*] fallback accepts platform-suffixed
    binaries only, never sidecar files a release download may
    leave next to them (checksums, notes, archives). *)
-let generic_candidate_name name =
+let generic_candidate_name_for ~os_type name =
   let lower = String.lowercase_ascii name in
   let ends suffix =
     String.length lower >= String.length suffix
@@ -155,11 +178,20 @@ let generic_candidate_name name =
          (String.length suffix)
        = suffix
   in
+  (* Win32 filesystems are case-insensitive and only [.exe]
+     names launch, so the generic scan there matches the
+     prefix case-insensitively and requires the extension;
+     POSIX matching is unchanged. *)
+  let prefix = if is_win32 os_type then lower else name in
   String.length name > String.length "sqrequest-"
-  && String.sub name 0 (String.length "sqrequest-") = "sqrequest-"
+  && String.sub prefix 0 (String.length "sqrequest-") = "sqrequest-"
+  && (not (is_win32 os_type) || has_exe_suffix name)
   && not
        (List.exists ends
           [ ".sha256"; ".txt"; ".md"; ".json"; ".tgz"; ".tar.gz"; ".zip" ])
+
+let generic_candidate_name name =
+  generic_candidate_name_for ~os_type:Sys.os_type name
 
 let find_in_dir dir =
   match
@@ -185,8 +217,12 @@ let find_in_dir dir =
 let find_nonexec_in_dir dir =
   let nonexec name =
     let candidate = Filename.concat dir name in
-    if is_regular_file candidate && not (executable candidate) then
-      Some candidate
+    if
+      is_regular_file candidate && not (executable candidate)
+      (* On win32 a non-[.exe] candidate is not a chmod away
+         from running; do not report it as found-but-stuck. *)
+      && (not (is_win32 Sys.os_type) || has_exe_suffix name)
+    then Some candidate
     else None
   in
   match List.find_map nonexec candidate_names with
@@ -206,8 +242,7 @@ let find_in_path () =
 
 (* --- executable directory resolution --- *)
 
-let normalize_absolute path =
-  let parts = String.split_on_char '/' path in
+let collapse_segments parts =
   let rec go acc = function
     | [] -> List.rev acc
     | "" :: rest | "." :: rest -> go acc rest
@@ -215,7 +250,70 @@ let normalize_absolute path =
         match acc with _ :: acc' -> go acc' rest | [] -> go [] rest)
     | part :: rest -> go (part :: acc) rest
   in
-  "/" ^ String.concat "/" (go [] parts)
+  go [] parts
+
+let normalize_absolute path =
+  "/" ^ String.concat "/" (collapse_segments (String.split_on_char '/' path))
+
+(* Win32 lexical path handling, independent of the host
+   [Filename] (which only speaks the host separators): drive
+   and UNC roots are preserved, both separators split, and
+   the result is backslash-joined. *)
+let win32_segments path =
+  String.split_on_char '\\' path
+  |> List.concat_map (String.split_on_char '/')
+
+let win32_join dir name =
+  if dir = "" then name
+  else
+    let last = dir.[String.length dir - 1] in
+    if last = '\\' || last = '/' then dir ^ name else dir ^ "\\" ^ name
+
+let normalize_absolute_win32 path =
+  let is_sep c = c = '\\' || c = '/' in
+  let len = String.length path in
+  let prefix, segments =
+    if len >= 2 && is_sep path.[0] && is_sep path.[1] then
+      match List.filter (fun part -> part <> "") (win32_segments path) with
+      | server :: share :: rest ->
+          ("\\\\" ^ server ^ "\\" ^ share ^ "\\", rest)
+      | _ -> ("\\\\", [])
+    else if
+      len >= 3
+      && ((path.[0] >= 'a' && path.[0] <= 'z')
+         || (path.[0] >= 'A' && path.[0] <= 'Z'))
+      && path.[1] = ':' && is_sep path.[2]
+    then
+      (String.make 1 path.[0] ^ ":\\", win32_segments (String.sub path 3 (len - 3)))
+    else if len >= 1 && is_sep path.[0] then ("\\", win32_segments path)
+    else ("", win32_segments path)
+  in
+  prefix ^ String.concat "\\" (collapse_segments segments)
+
+let normalize_absolute_for ~os_type path =
+  if is_win32 os_type then normalize_absolute_win32 path
+  else normalize_absolute path
+
+(* Lexical dirname for a backslash path: [C:\\occ.exe] ->
+   [C:\\], [.\\occ.exe] -> [.], [bin\\occ.exe] -> [bin]. *)
+let win32_dirname path =
+  let is_sep c = c = '\\' || c = '/' in
+  let rec trim_end i =
+    if i > 0 && is_sep path.[i - 1] then trim_end (i - 1) else i
+  in
+  let stop = trim_end (String.length path) in
+  let rec find_sep i =
+    if i < 0 then None
+    else if is_sep path.[i] then Some i
+    else find_sep (i - 1)
+  in
+  match find_sep (stop - 1) with
+  | None -> "."
+  | Some 0 -> "\\"
+  | Some i
+    when i = 2 && path.[1] = ':' ->
+      String.sub path 0 3
+  | Some i -> String.sub path 0 i
 
 let strip_deleted_suffix path =
   let suffix = " (deleted)" in
@@ -234,8 +332,40 @@ let strip_deleted_suffix path =
    relative names resolve against [cwd]; a bare name resolves
    through PATH (renamed binary invoked as [occ] from PATH).
    [None] when a bare name is not on PATH. *)
-let exe_dir_of ~cwd ~path name =
+let exe_dir_of ?(os_type = Sys.os_type) ~cwd ~path name =
   if name = "" then None
+  else if is_win32 os_type then begin
+    let has_sep = String.contains name '\\' || String.contains name '/' in
+    let len = String.length name in
+    let drive_absolute =
+      len >= 3 && name.[1] = ':'
+      && (name.[2] = '\\' || name.[2] = '/')
+    in
+    let unc = len >= 2 && name.[0] = '\\' && name.[1] = '\\' in
+    if drive_absolute || unc then
+      Some (normalize_absolute_win32 (win32_dirname name))
+    else if has_sep then
+      Some
+        (normalize_absolute_win32
+           (win32_join cwd (win32_dirname name)))
+    else
+      (* Bare name: PATH directories split on [;]; the file
+         may be present with or without its [.exe]. *)
+      path_dirs_for ~os_type path
+      |> List.find_map (fun dir ->
+             let present candidate =
+               is_regular_file (win32_join dir candidate)
+             in
+             if present name || present (name ^ ".exe") then
+               Some
+                 (normalize_absolute_win32
+                    (if
+                       String.length dir >= 3 && dir.[1] = ':'
+                       || (String.length dir >= 1 && dir.[0] = '\\')
+                     then dir
+                     else win32_join cwd dir))
+             else None)
+  end
   else if not (Filename.is_relative name) then
     Some (normalize_absolute (Filename.dirname name))
   else if String.contains name '/' then
@@ -259,18 +389,22 @@ let exe_dir_of ~cwd ~path name =
    Sys.executable_name, and argv0 (covers a wrapper/symlink
    named e.g. [occ] with sqrequest next to the link, and
    platforms where executable_name is just argv0). *)
-let exe_dirs_of ~proc_exe ~executable_name ~argv0 ~cwd ~path =
+let exe_dirs_of_for ~os_type ~proc_exe ~executable_name ~argv0 ~cwd ~path =
   [
     Option.map strip_deleted_suffix proc_exe;
     Some executable_name;
     Some argv0;
   ]
   |> List.filter_map (function
-       | Some name -> exe_dir_of ~cwd ~path name
+       | Some name -> exe_dir_of ~os_type ~cwd ~path name
        | None -> None)
   |> List.fold_left
        (fun acc dir -> if List.mem dir acc then acc else acc @ [ dir ])
        []
+
+let exe_dirs_of ~proc_exe ~executable_name ~argv0 ~cwd ~path =
+  exe_dirs_of_for ~os_type:Sys.os_type ~proc_exe ~executable_name ~argv0
+    ~cwd ~path
 
 let search_dirs () =
   let proc_exe =
@@ -289,10 +423,11 @@ let search_dirs () =
    name is expected to just hit, no renaming, no PATH edit.
    PATH still wins over cwd so a stray binary in a project
    directory never shadows an installed one. *)
-let extra_search_dirs_of ~cwd ~home ~xdg_config ~xdg_cache =
-  let under base parts =
-    List.fold_left Filename.concat base parts
-  in
+let extra_search_dirs_of_for ~os_type ~appdata ~localappdata ~cwd ~home
+    ~xdg_config ~xdg_cache =
+  let win32 = is_win32 os_type in
+  let concat = if win32 then win32_join else Filename.concat in
+  let under base parts = List.fold_left concat base parts in
   let home_dirs =
     match home with
     | None | Some "" -> []
@@ -308,7 +443,7 @@ let extra_search_dirs_of ~cwd ~home ~xdg_config ~xdg_cache =
   in
   let xdg_dirs =
     (match xdg_config with
-     | Some dir when dir <> "" -> [ Filename.concat dir "opencode" ]
+     | Some dir when dir <> "" -> [ concat dir "opencode" ]
      | _ -> [])
     @
     match xdg_cache with
@@ -316,17 +451,47 @@ let extra_search_dirs_of ~cwd ~home ~xdg_config ~xdg_cache =
         [ under dir [ "opencode"; "bin" ] ]
     | _ -> []
   in
-  (cwd :: home_dirs @ xdg_dirs)
-  |> List.map normalize_absolute
+  (* Win32 global roots (global_paths.ml): the config dir
+     under %APPDATA% and the cache bin under %LOCALAPPDATA%
+     are where an installed sqrequest.exe would sit. *)
+  let appdata_dirs =
+    (match appdata with
+     | Some dir when dir <> "" -> [ concat dir "opencode" ]
+     | _ -> [])
+    @
+    match localappdata with
+    | Some dir when dir <> "" ->
+        [
+          under dir [ "opencode"; "cache"; "bin" ];
+          under dir [ "opencode"; "bin" ];
+          concat dir "opencode";
+        ]
+    | _ -> []
+  in
+  (cwd :: home_dirs @ xdg_dirs @ appdata_dirs)
+  |> List.map (normalize_absolute_for ~os_type)
   |> List.fold_left
        (fun acc dir -> if List.mem dir acc then acc else acc @ [ dir ])
        []
 
+let extra_search_dirs_of ~cwd ~home ~xdg_config ~xdg_cache =
+  extra_search_dirs_of_for ~os_type:Sys.os_type ~appdata:None
+    ~localappdata:None ~cwd ~home ~xdg_config ~xdg_cache
+
 let extra_search_dirs () =
-  extra_search_dirs_of ~cwd:(Sys.getcwd ())
-    ~home:(Sys.getenv_opt "HOME")
+  let win32 = is_win32 Sys.os_type in
+  let home =
+    if win32 then
+      match Sys.getenv_opt "USERPROFILE" with
+      | Some value when value <> "" -> Some value
+      | _ -> Sys.getenv_opt "HOME"
+    else Sys.getenv_opt "HOME"
+  in
+  extra_search_dirs_of_for ~os_type:Sys.os_type ~cwd:(Sys.getcwd ()) ~home
     ~xdg_config:(Sys.getenv_opt "XDG_CONFIG_HOME")
     ~xdg_cache:(Sys.getenv_opt "XDG_CACHE_HOME")
+    ~appdata:(if win32 then Sys.getenv_opt "APPDATA" else None)
+    ~localappdata:(if win32 then Sys.getenv_opt "LOCALAPPDATA" else None)
 
 let candidates_of dirs =
   List.concat_map
@@ -338,7 +503,8 @@ let last_searched : string list ref = ref []
 let last_path_dirs : string list ref = ref []
 let last_nonexecutable : string list ref = ref []
 
-let missing_message_of ~searched ~path_dirs ~nonexecutable =
+let missing_message_of_for ~os_type ~searched ~path_dirs ~nonexecutable =
+  let win32 = is_win32 os_type in
   let base =
     "sqrequest not found: free models need the bundled sqrequest \
      program (the free gateway rejects curl with a free usage \
@@ -354,7 +520,8 @@ let missing_message_of ~searched ~path_dirs ~nonexecutable =
     | [] -> ""
     | _ ->
         " Also searched PATH directories for sqrequest candidates: "
-        ^ String.concat ":" path_dirs ^ "."
+        ^ String.concat (if win32 then ";" else ":") path_dirs
+        ^ "."
   in
   let nonexec_part =
     match nonexecutable with
@@ -362,15 +529,28 @@ let missing_message_of ~searched ~path_dirs ~nonexecutable =
     | paths ->
         " Found but not executable: "
         ^ String.concat ", " paths
-        ^ " (run chmod +x on it)."
+        ^ (if win32 then " (check it is a real .exe for this machine)."
+           else " (run chmod +x on it).")
   in
   base ^ searched_part ^ path_part ^ nonexec_part
-  ^ " Download sqrequest-linux-x64 from the same GitHub release \
-     and put it next to the opencode executable or in the \
-     current directory (keeping that name is fine, no rename \
-     or chmod needed), or set \
-     OPENCODE_SQREQUEST=/path/to/sqrequest. \
-     Set OPENCODE_TRANSPORT=curl to force curl anyway."
+  ^ (if win32 then
+       " Download sqrequest-windows-x64.exe from the same GitHub \
+        release and put it next to the opencode executable or \
+        in the current directory (keeping that name is fine, \
+        no rename needed; sqrequest.exe also works), or set \
+        OPENCODE_SQREQUEST=C:\\path\\to\\sqrequest.exe. \
+        Set OPENCODE_TRANSPORT=curl to force curl anyway."
+     else
+       " Download sqrequest-linux-x64 from the same GitHub release \
+        and put it next to the opencode executable or in the \
+        current directory (keeping that name is fine, no rename \
+        or chmod needed), or set \
+        OPENCODE_SQREQUEST=/path/to/sqrequest. \
+        Set OPENCODE_TRANSPORT=curl to force curl anyway.")
+
+let missing_message_of ~searched ~path_dirs ~nonexecutable =
+  missing_message_of_for ~os_type:Sys.os_type ~searched ~path_dirs
+    ~nonexecutable
 
 let missing_message () =
   let searched =
@@ -419,19 +599,41 @@ let find_uncached () =
         (* A bare name (OPENCODE_SQREQUEST=sqrequest-linux-x64)
            resolves through PATH like any command name, not
            only against the current directory. *)
+        let win32 = is_win32 Sys.os_type in
         let resolved =
-          if String.contains path '/' then Some path
+          if
+            String.contains path '/'
+            || (win32 && String.contains path '\\')
+          then Some path
           else
+            (* A bare win32 name also tries its [.exe] form:
+               OPENCODE_SQREQUEST=sqrequest finds sqrequest.exe
+               on PATH. *)
+            let names =
+              if win32 && not (has_exe_suffix path) then
+                [ path; path ^ ".exe" ]
+              else [ path ]
+            in
             match
               List.find_map
                 (fun dir ->
-                  let candidate = Filename.concat dir path in
-                  if is_regular_file candidate then Some candidate
-                  else None)
+                  List.find_map
+                    (fun name ->
+                      let candidate =
+                        if win32 then win32_join dir name
+                        else Filename.concat dir name
+                      in
+                      if is_regular_file candidate then Some candidate
+                      else None)
+                    names)
                 path_dirs
             with
             | Some _ as found -> found
-            | None -> Some path
+            | None ->
+                Some
+                  (if win32 && not (has_exe_suffix path) then
+                     path ^ ".exe"
+                   else path)
         in
         (match resolved with
          | Some path
@@ -501,6 +703,9 @@ let find () =
         Sys.argv.(0);
         Sys.getcwd ();
         Option.value (Sys.getenv_opt "HOME") ~default:"";
+        Option.value (Sys.getenv_opt "USERPROFILE") ~default:"";
+        Option.value (Sys.getenv_opt "APPDATA") ~default:"";
+        Option.value (Sys.getenv_opt "LOCALAPPDATA") ~default:"";
       ]
   in
   Mutex.lock find_cache_mutex;
@@ -539,7 +744,9 @@ let resolve ~curl_path =
               (* Named but absent: still select sqrequest so the
                  spawn failure is loud, never a silent curl
                  request. *)
-              Sqrequest "sqrequest")
+              Sqrequest
+                (if is_win32 Sys.os_type then "sqrequest.exe"
+                 else "sqrequest"))
       | Auto -> (
           match find () with Some path -> Sqrequest path | None -> Curl)
   in

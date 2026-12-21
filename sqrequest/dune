@@ -5,7 +5,17 @@
  (foreign_stubs
   (language c)
   (names sq_stubs)
-  (flags -D_GNU_SOURCE -fPIC)))
+  (flags (:include c_flags.sexp))))
+
+; See lib/dune: Windows/mingw drops -fPIC.
+(rule
+ (targets c_flags.sexp)
+ (enabled_if (= %{os_type} Win32))
+ (action (with-stdout-to c_flags.sexp (echo "(-D_GNU_SOURCE)"))))
+(rule
+ (targets c_flags.sexp)
+ (enabled_if (<> %{os_type} Win32))
+ (action (with-stdout-to c_flags.sexp (echo "(-D_GNU_SOURCE -fPIC)"))))
 
 (test
  (name test_tls3)
