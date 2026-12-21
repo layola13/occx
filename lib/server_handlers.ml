@@ -1007,7 +1007,19 @@ let session_create ctx request =
     | Some (Json.Object _ as loc) -> (
         match Json.find "directory" loc with
         | Some (Json.String directory)
-          when directory = "" || directory.[0] <> '/' ->
+          when directory = ""
+               || (directory.[0] <> '/'
+                   && not
+                        (String.length directory >= 3
+                         && ((directory.[0] >= 'A' && directory.[0] <= 'Z')
+                             || (directory.[0] >= 'a'
+                                 && directory.[0] <= 'z'))
+                         && directory.[1] = ':'
+                         && (directory.[2] = '\\' || directory.[2] = '/'))
+                   && not
+                        (String.length directory >= 2
+                         && directory.[0] = '\\'
+                         && directory.[1] = '\\')) ->
             (* AbsolutePath brand passes decode, then location
                resolution defects: 500 UnknownError (v2.5.1). *)
             Error (defect_error ())
