@@ -67,10 +67,37 @@ Protocol → package: `openai-response` → `@ai-sdk/openai`,
 `openai` → `@ai-sdk/openai-compatible`, `anthropic` →
 `@ai-sdk/anthropic`, `gemini` → `@ai-sdk/google`. Only
 `cxu-*` entries are touched; the rest of your config is
-preserved. Polling key mode advances the pool cursor on
-each sync. `/cxu-unsync` removes all `cxu-*` entries.
+preserved. `/cxu-unsync` removes all `cxu-*` entries.
 Restart opencode-fast (or start a new session) after sync
 for `/model` to pick the entries up.
+
+## Local gateway (per-request rotation)
+
+By default sync points each entry at a loopback gateway
+run by this plugin (`cxu gateway-serve`, auto-started on
+sync, state in `~/.config/opencode/cxu-gateway.json`), so
+the group details take effect **per request**:
+
+- **multi-key rotation**: `polling` advances the persisted
+  cursor every request, `random` picks per request,
+  `single` always the first key; an upstream 401/403/429
+  rotates to the next key in the pool and retries
+- auth injection per group `authType`/protocol; real keys
+  never enter the opencode config (placeholder only)
+- model mapping + advanced cross-provider/group
+  re-dispatch, status-code mapping
+- request limit/interval and group/provider quota checks
+  (429 before going upstream)
+- `cxu-<provider>-auto` entry (≥2 enabled groups):
+  priority bucket first, weighted-random inside it,
+  restricted to groups containing the requested model
+- every request logged (masked key) to
+  `~/.config/opencode/cxu-requests.jsonl`; `/cxu-stats`
+
+`/cxu-gateway off` restores direct baseURLs with
+sync-time key picking. `/cxu-gateway status|start|stop`
+manages the process. Streaming (SSE) is passed through
+chunked.
 
 cxu registers **no hooks** — it never touches the system
 prompt or tool descriptions.
@@ -108,6 +135,15 @@ Restart opencode-fast, then (all namespaced `/cxu-*`):
 /cxu-remove myrelay
 /cxu-export ~/cxu-profile.json
 /cxu-import ~/cxu-profile.json
+/cxu-catalog myrelay            # new-api /api/pricing -> model groups
+/cxu-models myrelay vip add m1 m2
+/cxu-models myrelay vip move m2 default
+/cxu-group-clone myrelay vip vip2
+/cxu-keys myrelay vip remove 2  # by index or masked key
+/cxu-keys myrelay vip rotate    # advance + show next key
+/cxu-keys myrelay vip test      # probe every key
+/cxu-gateway status
+/cxu-stats 20
 /cxu-help
 ```
 
@@ -132,14 +168,12 @@ stored relay definitions/keys.
 
 ## Known limits
 
-Gateway-side fields (status-code mapping, advanced
-cross-channel re-dispatch, request limits, auto-ban,
-tiered-context billing, command blacklist, network
-allowlist, fallback routing, quota accounting) are stored
-and round-tripped faithfully, but opencode has no relay
-gateway layer, so they do not take effect on requests yet.
-What takes effect today: base URL/endpoint override,
-protocol package, picked API key (rotation on sync),
-model list + context limit + model mapping id, Claude
-Code User-Agent header, enabled/disabled, default model
-via `/cxu-use`.
+Still stored/round-tripped only (no gateway enforcement
+yet): auto-ban bookkeeping, tiered-context billing,
+command blacklist, network allowlist, fallback routing,
+quota usage accounting (the quota *check* is enforced;
+usage is not yet accumulated from responses), image-group
+generation endpoints. Everything else above takes effect
+through the local gateway. Catalog import merges like the
+reference UI: keys/quota/priority/weight/keyMode/mappings
+survive a re-import, catalog-managed model lists refresh.

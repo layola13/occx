@@ -5,6 +5,7 @@
 let () =
   let argv = Array.to_list Sys.argv in
   match argv with
+  | _ :: "gateway-serve" :: _ -> Cxu_common.gateway_serve ()
   | _ :: command :: rest ->
       let name =
         if

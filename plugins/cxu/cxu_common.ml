@@ -454,10 +454,181 @@ let assign ~numeric ~bools ~lists ~strings json assignment =
            else set_field key (Json.String value) json)
       else Error ("unknown field: " ^ key)
 
+let parse_pairs value =
+  split_csv value
+  |> List.filter_map (fun pair ->
+         match String.split_on_char ':' pair with
+         | [ a; b ] -> Some (String.trim a, String.trim b)
+         | _ -> None)
+
 let assign_group group assignment =
-  assign ~numeric:group_numeric_fields ~bools:group_bool_fields
-    ~lists:group_list_fields ~strings:group_string_fields group
-    assignment
+  match String.index_opt assignment '=' with
+  | None ->
+      Error ("expected key=value, got: " ^ assignment)
+  | Some index ->
+      let key =
+        field_alias
+          (String.trim (String.sub assignment 0 index))
+      in
+      let value =
+        String.sub assignment (index + 1)
+          (String.length assignment - index - 1)
+      in
+      let bool_value =
+        match String.lowercase_ascii (String.trim value) with
+        | "true" | "yes" | "on" | "1" -> Some true
+        | "false" | "no" | "off" | "0" -> Some false
+        | _ -> None
+      in
+      if String.contains key '.' then
+        (* nested: capabilities.text=true, image.defaultModel=x *)
+        match String.split_on_char '.' key with
+        | [ parent; child ]
+          when parent = "capabilities" || parent = "image" ->
+            let nested =
+              match get parent group with
+              | Some (Json.Object _ as json) -> json
+              | _ -> Json.Object []
+            in
+            let child_value =
+              match bool_value with
+              | Some b -> Json.Bool b
+              | None -> Json.String value
+            in
+            Ok
+              (set_field parent
+                 (set_field child child_value nested)
+                 group)
+        | _ -> Error ("unknown nested field: " ^ key)
+      else if key = "modelMapping" then
+        Ok
+          (set_field key
+             (Json.Array
+                (List.map
+                   (fun (from_, to_) ->
+                     Json.Object
+                       [
+                         ("from", Json.String from_);
+                         ("to", Json.String to_);
+                       ])
+                   (parse_pairs value)))
+             group)
+      else if key = "statusCodeMapping" then
+        Ok
+          (set_field key
+             (Json.Array
+                (List.filter_map
+                   (fun (from_, to_) ->
+                     match
+                       (int_of_string_opt from_, int_of_string_opt to_)
+                     with
+                     | Some from_, Some to_ ->
+                         Some
+                           (Json.Object
+                              [
+                                ("from", num_int from_);
+                                ("to", num_int to_);
+                              ])
+                     | _ -> None)
+                   (parse_pairs value)))
+             group)
+      else if key = "advancedModelMapping" then
+        (* req>provider/group:model,req2>model *)
+        Ok
+          (set_field key
+             (Json.Array
+                (List.filter_map
+                   (fun rule ->
+                     match String.split_on_char '>' rule with
+                     | [ request; target ] -> (
+                         match String.split_on_char ':' target with
+                         | [ target_model ] ->
+                             Some
+                               (Json.Object
+                                  [
+                                    ( "requestModel",
+                                      Json.String
+                                        (String.trim request) );
+                                    ( "targetModel",
+                                      Json.String
+                                        (String.trim target_model)
+                                    );
+                                    ("enabled", Json.Bool true);
+                                  ])
+                         | [ where; target_model ] -> (
+                             match
+                               String.split_on_char '/' where
+                             with
+                             | [ provider; group_name ] ->
+                                 Some
+                                   (Json.Object
+                                      [
+                                        ( "requestModel",
+                                          Json.String
+                                            (String.trim request)
+                                        );
+                                        ( "targetProviderId",
+                                          Json.String
+                                            (String.trim provider)
+                                        );
+                                        ( "targetGroupId",
+                                          Json.String
+                                            (String.trim group_name)
+                                        );
+                                        ( "targetModel",
+                                          Json.String
+                                            (String.trim target_model)
+                                        );
+                                        ("enabled", Json.Bool true);
+                                      ])
+                             | _ -> None)
+                         | _ -> None)
+                     | _ -> None)
+                   (split_csv value)))
+             group)
+      else if key = "tieredContextRatios" then
+        (* min-max:ratio,...  max empty = infinity *)
+        Ok
+          (set_field key
+             (Json.Array
+                (List.filter_map
+                   (fun tier ->
+                     match String.split_on_char ':' tier with
+                     | [ range; ratio ] -> (
+                         match String.split_on_char '-' range with
+                         | [ min_tokens; max_tokens ] -> (
+                             match
+                               ( int_of_string_opt
+                                   (String.trim min_tokens),
+                                 float_of_string_opt
+                                   (String.trim ratio) )
+                             with
+                             | Some min_tokens, Some ratio ->
+                                 Some
+                                   (Json.Object
+                                      [
+                                        ( "minTokens",
+                                          num_int min_tokens );
+                                        ( "maxTokens",
+                                          match
+                                            int_of_string_opt
+                                              (String.trim
+                                                 max_tokens)
+                                          with
+                                          | Some max_tokens ->
+                                              num_int max_tokens
+                                          | None -> Json.Null );
+                                        ("ratio", num_float ratio);
+                                      ])
+                             | _ -> None)
+                         | _ -> None)
+                     | _ -> None)
+                   (split_csv value)))
+             group)
+      else
+        assign ~numeric:group_numeric_fields
+          ~bools:group_bool_fields ~lists:group_list_fields
+          ~strings:group_string_fields group assignment
 
 let assign_provider provider assignment =
   assign ~numeric:provider_numeric_fields
@@ -602,6 +773,121 @@ let fetch_models provider group =
             else Ok models)
     | _ -> Error ("curl failed fetching " ^ url)
 
+
+(* ---- local gateway (per-request key rotation) ----
+
+   Sync points each cxu-* provider at a loopback gateway
+   run by this plugin (sibling [cxu gateway-serve]), so
+   multi-key rotation, model/status mapping, request
+   limits, quota and priority/weight group routing take
+   effect per request, not only at sync time. Real keys
+   stay in cxu.json; the opencode config only carries a
+   placeholder. Disable with /cxu-gateway off (direct
+   baseURL + sync-time key pick, the v1 behaviour). *)
+
+let gateway_state_path () =
+  Filename.concat (config_dir ()) "cxu-gateway.json"
+
+let gateway_log_path () =
+  Filename.concat (config_dir ()) "cxu-gateway.log"
+
+let stats_path () =
+  match Sys.getenv_opt "CXU_STATS" with
+  | Some path when path <> "" -> path
+  | _ -> Filename.concat (config_dir ()) "cxu-requests.jsonl"
+
+let gateway_enabled store =
+  match get "gateway" store with
+  | Some gateway -> get_bool "enabled" gateway <> Some false
+  | None -> true
+
+let gateway_state () =
+  let path = gateway_state_path () in
+  if not (Sys.file_exists path) then None
+  else
+    match Json.parse (read_file path) with
+    | Ok json -> Some json
+    | Error _ -> None
+
+let gateway_port () =
+  match gateway_state () with
+  | Some state -> get_int "port" state
+  | None -> None
+
+let http_get_local port path =
+  try
+    let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.setsockopt_float sock Unix.SO_RCVTIMEO 2.0;
+    Unix.connect sock
+      (Unix.ADDR_INET (Unix.inet_addr_of_string "127.0.0.1", port));
+    let request =
+      "GET " ^ path
+      ^ " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    in
+    ignore (Unix.write sock (Bytes.of_string request) 0
+              (String.length request));
+    let buf = Bytes.create 4096 in
+    let count = Unix.read sock buf 0 4096 in
+    Unix.close sock;
+    Bytes.sub_string buf 0 count
+  with Unix.Unix_error _ -> ""
+
+let gateway_alive () =
+  match gateway_port () with
+  | Some port ->
+      let reply = http_get_local port "/cxu-health" in
+      if String.length reply >= 12
+         && String.sub reply 9 3 = "200"
+      then Some port
+      else None
+  | None -> None
+
+let ensure_gateway () =
+  match gateway_alive () with
+  | Some port -> Ok port
+  | None ->
+      let sibling =
+        Filename.concat
+          (Filename.dirname Sys.executable_name)
+          "cxu"
+      in
+      if not (Sys.file_exists sibling) then
+        Error
+          ("gateway binary not found next to "
+          ^ Sys.executable_name
+          ^ "; run: cxu gateway-serve")
+      else begin
+        mkdir_p (config_dir ());
+        let log_fd =
+          Unix.openfile (gateway_log_path ())
+            [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND ]
+            0o600
+        in
+        let devnull =
+          Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0
+        in
+        ignore
+          (Unix.create_process sibling
+             [| sibling; "gateway-serve" |]
+             devnull log_fd log_fd);
+        Unix.close log_fd;
+        Unix.close devnull;
+        let rec wait tries =
+          match gateway_alive () with
+          | Some port -> Ok port
+          | None ->
+              if tries <= 0 then
+                Error
+                  ("gateway did not start; see "
+                  ^ gateway_log_path ())
+              else begin
+                Unix.sleepf 0.2;
+                wait (tries - 1)
+              end
+        in
+        wait 25
+      end
+
 (* ---- sync into opencode config ---- *)
 
 let npm_of_protocol = function
@@ -708,6 +994,18 @@ let sync store =
       let store = ref store in
       let entries = ref [] in
       let warnings = ref [] in
+      let gateway =
+        if gateway_enabled !store then
+          match ensure_gateway () with
+          | Ok port -> Some port
+          | Error message ->
+              warnings :=
+                ("cxu gateway unavailable (" ^ message
+               ^ "); syncing direct baseURLs, rotation only                   on sync")
+                :: !warnings;
+              None
+        else None
+      in
       List.iter
         (fun provider ->
           List.iter
@@ -726,7 +1024,9 @@ let sync store =
                     :: !warnings
                 else begin
                   let next_store, key =
-                    pick_key !store provider group
+                    match gateway with
+                    | Some _ -> (!store, "cxu-gateway")
+                    | None -> pick_key !store provider group
                   in
                   store := next_store;
                   let protocol =
@@ -734,11 +1034,19 @@ let sync store =
                       "openai-response" group
                   in
                   let base =
-                    group_base_url provider group
-                    ^
-                    match get_string "endpointPathOverride" group with
-                    | Some path when path <> "" -> path
-                    | _ -> ""
+                    match gateway with
+                    | Some port ->
+                        Printf.sprintf
+                          "http://127.0.0.1:%d/cxu/%s/%s" port
+                          (provider_id provider) (group_id group)
+                    | None ->
+                        group_base_url provider group
+                        ^
+                        match
+                          get_string "endpointPathOverride" group
+                        with
+                        | Some path when path <> "" -> path
+                        | _ -> ""
                   in
                   let headers =
                     if
@@ -798,6 +1106,66 @@ let sync store =
               end)
             (groups_of provider))
         (providers_of !store);
+      (* provider-wide auto entry: priority/weight routing
+         across the provider's enabled groups per request *)
+      (match gateway with
+       | Some port ->
+           List.iter
+             (fun provider ->
+               let enabled =
+                 List.filter
+                   (fun group ->
+                     get_string_default "status" "enabled" group
+                     = "enabled"
+                     && get_strings "models" group <> [])
+                   (groups_of provider)
+               in
+               if List.length enabled >= 2 then begin
+                 let models =
+                   List.concat_map
+                     (fun group -> get_strings "models" group)
+                     enabled
+                   |> List.sort_uniq String.compare
+                 in
+                 entries :=
+                   ( "cxu-" ^ provider_id provider ^ "-auto",
+                     Json.Object
+                       [
+                         ( "npm",
+                           Json.String "@ai-sdk/openai-compatible"
+                         );
+                         ( "name",
+                           Json.String
+                             (get_string_default "name" "" provider
+                             ^ " / auto (priority/weight)") );
+                         ( "options",
+                           Json.Object
+                             [
+                               ( "baseURL",
+                                 Json.String
+                                   (Printf.sprintf
+                                      "http://127.0.0.1:%d/cxu/%s/auto"
+                                      port (provider_id provider))
+                               );
+                               ( "apiKey",
+                                 Json.String "cxu-gateway" );
+                             ] );
+                         ( "models",
+                           Json.Object
+                             (List.map
+                                (fun model ->
+                                  ( model,
+                                    Json.Object
+                                      [
+                                        ( "name",
+                                          Json.String model );
+                                      ] ))
+                                models) );
+                       ] )
+                   :: !entries
+               end)
+             (providers_of !store)
+       | None -> ());
       let config =
         set_field "provider"
           (Json.Object (kept @ List.rev !entries))
@@ -837,6 +1205,774 @@ let unsync () =
     | Error error ->
         Error
           (path ^ " parse failed: " ^ Json.error_to_string error)
+
+(* ---- gateway server ---- *)
+
+let gateway_mutex = Mutex.create ()
+let rate_windows : (string, float list) Hashtbl.t =
+  Hashtbl.create 16
+
+let log_request provider group model key status started =
+  let entry =
+    Json.Object
+      [
+        ("at", num_int (now_ms ()));
+        ("provider", Json.String (provider_id provider));
+        ("group", Json.String (group_id group));
+        ("model", Json.String model);
+        ("key", Json.String (mask_key key));
+        ("status", num_int status);
+        ( "ms",
+          num_int
+            (int_of_float
+               ((Unix.gettimeofday () -. started) *. 1000.)) );
+        ( "ratio",
+          num_float
+            (Option.value (get_float "groupRatio" group)
+               ~default:1.0) );
+      ]
+  in
+  Mutex.lock gateway_mutex;
+  (try
+     let oc =
+       open_out_gen
+         [ Open_wronly; Open_creat; Open_append ]
+         0o600 (stats_path ())
+     in
+     output_string oc (Json.to_string entry ^ "\n");
+     close_out oc
+   with Sys_error _ -> ());
+  Mutex.unlock gateway_mutex
+
+let read_until sock marker =
+  let buf = Buffer.create 8192 in
+  let chunk = Bytes.create 4096 in
+  let rec loop () =
+    let text = Buffer.contents buf in
+    match
+      let rec find i =
+        if i + String.length marker > String.length text then None
+        else if String.sub text i (String.length marker) = marker
+        then Some i
+        else find (i + 1)
+      in
+      find 0
+    with
+    | Some index ->
+        ( String.sub text 0 index,
+          String.sub text
+            (index + String.length marker)
+            (String.length text - index - String.length marker) )
+    | None ->
+        let count = Unix.read sock chunk 0 4096 in
+        if count = 0 then (Buffer.contents buf, "")
+        else begin
+          Buffer.add_subbytes buf chunk 0 count;
+          loop ()
+        end
+  in
+  loop ()
+
+let read_exact sock initial count =
+  let buf = Buffer.create (max count 1) in
+  Buffer.add_string buf initial;
+  let chunk = Bytes.create 16384 in
+  while Buffer.length buf < count do
+    let got =
+      Unix.read sock chunk 0
+        (min 16384 (count - Buffer.length buf))
+    in
+    if got = 0 then raise End_of_file;
+    Buffer.add_subbytes buf chunk 0 got
+  done;
+  Buffer.contents buf
+
+let read_chunked sock initial =
+  let pending = ref initial in
+  let buf = Buffer.create 8192 in
+  let fill () =
+    let chunk = Bytes.create 16384 in
+    let got = Unix.read sock chunk 0 16384 in
+    if got = 0 then raise End_of_file;
+    pending := !pending ^ Bytes.sub_string chunk 0 got
+  in
+  let line () =
+    let rec find () =
+      match String.index_opt !pending '\n' with
+      | Some index ->
+          let text = String.sub !pending 0 index in
+          pending :=
+            String.sub !pending (index + 1)
+              (String.length !pending - index - 1);
+          String.trim text
+      | None ->
+          fill ();
+          find ()
+    in
+    find ()
+  in
+  let rec loop () =
+    let size_text = line () in
+    let size =
+      int_of_string_opt
+        ("0x"
+        ^ (match String.split_on_char ';' size_text with
+           | first :: _ -> String.trim first
+           | [] -> "0"))
+      |> Option.value ~default:0
+    in
+    if size > 0 then begin
+      while String.length !pending < size + 2 do
+        fill ()
+      done;
+      Buffer.add_string buf (String.sub !pending 0 size);
+      pending :=
+        String.sub !pending (size + 2)
+          (String.length !pending - size - 2);
+      loop ()
+    end
+  in
+  loop ();
+  Buffer.contents buf
+
+let send_all sock text =
+  let bytes = Bytes.of_string text in
+  let rec loop offset =
+    if offset < Bytes.length bytes then
+      let sent =
+        Unix.write sock bytes offset (Bytes.length bytes - offset)
+      in
+      loop (offset + sent)
+  in
+  loop 0
+
+let send_json sock status body =
+  send_all sock
+    (Printf.sprintf
+       "HTTP/1.1 %d Error\r\nContent-Type: application/json\r\n\
+        Content-Length: %d\r\nConnection: close\r\n\r\n%s"
+       status (String.length body) body)
+
+let error_body message =
+  Json.to_string
+    (Json.Object
+       [
+         ( "error",
+           Json.Object
+             [
+               ("message", Json.String message);
+               ("type", Json.String "cxu_gateway_error");
+             ] );
+       ])
+
+let header_value headers name =
+  List.find_map
+    (fun (key, value) ->
+      if String.lowercase_ascii key = name then Some value
+      else None)
+    headers
+
+let parse_headers lines =
+  List.filter_map
+    (fun line ->
+      match String.index_opt line ':' with
+      | Some index ->
+          Some
+            ( String.trim (String.sub line 0 index),
+              String.trim
+                (String.sub line (index + 1)
+                   (String.length line - index - 1)) )
+      | None -> None)
+    lines
+
+let auth_headers provider group key =
+  let protocol =
+    get_string_default "responseProtocol" "openai" group
+  in
+  let auth_type =
+    match get_string_default "authType" "inherit" group with
+    | "inherit" ->
+        if protocol = "anthropic" then "anthropic"
+        else if protocol = "gemini" then "google_api_key"
+        else "bearer"
+    | other -> other
+  in
+  ignore provider;
+  if key = "" || auth_type = "none" then ([], None)
+  else
+    match auth_type with
+    | "anthropic" ->
+        ( [
+            ("x-api-key", key);
+            ("anthropic-version", "2023-06-01");
+          ],
+          None )
+    | "google_api_key" -> ([ ("x-goog-api-key", key) ], None)
+    | "google_query_key" -> ([], Some key)
+    | _ -> ([ ("Authorization", "Bearer " ^ key) ], None)
+
+let rewrite_model body upstream_model =
+  match Json.parse body with
+  | Ok (Json.Object _ as json) ->
+      Json.to_string
+        (set_field "model" (Json.String upstream_model) json)
+  | _ -> body
+
+let body_model body =
+  match Json.parse body with
+  | Ok json -> get_string_default "model" "" json
+  | Error _ -> ""
+
+(* Resolve advanced mapping (one hop) + plain mapping.
+   Returns provider, group, upstream model. *)
+let resolve_mapping store provider group model =
+  let advanced =
+    match get "advancedModelMapping" group with
+    | Some (Json.Array rules) ->
+        List.find_opt
+          (fun rule ->
+            get_string "requestModel" rule = Some model
+            && get_bool "enabled" rule <> Some false)
+          rules
+    | _ -> None
+  in
+  match advanced with
+  | Some rule ->
+      let target_model =
+        get_string_default "targetModel" model rule
+      in
+      let target_provider =
+        match get_string "targetProviderId" rule with
+        | Some id -> (
+            match find_provider store id with
+            | Some found -> found
+            | None -> provider)
+        | None -> provider
+      in
+      let target_group =
+        match get_string "targetGroupId" rule with
+        | Some id -> (
+            match find_group target_provider id with
+            | Some found -> found
+            | None -> group)
+        | None -> group
+      in
+      (target_provider, target_group, target_model)
+  | None ->
+      let mapped =
+        match get "modelMapping" group with
+        | Some (Json.Array rules) ->
+            List.find_map
+              (fun rule ->
+                if get_string "from" rule = Some model then
+                  get_string "to" rule
+                else None)
+              rules
+        | _ -> None
+      in
+      (provider, group, Option.value mapped ~default:model)
+
+(* Ordered key attempts for one request. Polling advances
+   the persisted cursor once per request; the attempt list
+   starts there so a 401/403/429 rotates to the next key. *)
+let key_attempts provider group =
+  let keys = group_keys provider group in
+  match keys with
+  | [] -> [ "" ]
+  | [ only ] -> [ only ]
+  | _ -> (
+      match get_string_default "keyMode" "polling" group with
+      | "single" -> [ List.hd keys ]
+      | "random" ->
+          Random.self_init ();
+          let start = Random.int (List.length keys) in
+          List.init (List.length keys) (fun i ->
+              List.nth keys ((start + i) mod List.length keys))
+      | _ ->
+          Mutex.lock gateway_mutex;
+          let store = load_store () in
+          let cursor_key = entry_id provider group in
+          let cursors =
+            match get "cursors" store with
+            | Some (Json.Object fields) -> fields
+            | _ -> []
+          in
+          let cursor =
+            match List.assoc_opt cursor_key cursors with
+            | Some (Json.Number text) ->
+                Option.value (int_of_string_opt text) ~default:0
+            | _ -> 0
+          in
+          let store =
+            set_field "cursors"
+              (Json.Object
+                 ((cursor_key, num_int (cursor + 1))
+                 :: List.filter
+                      (fun (name, _) -> name <> cursor_key)
+                      cursors))
+              store
+          in
+          save_store store;
+          Mutex.unlock gateway_mutex;
+          List.init (List.length keys) (fun i ->
+              List.nth keys
+                ((cursor + i) mod List.length keys)))
+
+let rate_limited group =
+  match
+    ( get_int "requestLimit" group,
+      get_int "requestIntervalSeconds" group )
+  with
+  | Some limit, Some interval when limit > 0 && interval > 0 ->
+      let key = group_id group in
+      let now = Unix.gettimeofday () in
+      Mutex.lock gateway_mutex;
+      let recent =
+        Hashtbl.find_opt rate_windows key
+        |> Option.value ~default:[]
+        |> List.filter (fun at -> now -. at < float_of_int interval)
+      in
+      let limited = List.length recent >= limit in
+      if not limited then
+        Hashtbl.replace rate_windows key (now :: recent);
+      Mutex.unlock gateway_mutex;
+      limited
+  | _ -> false
+
+let quota_exceeded json =
+  match get_float "quotaUsd" json with
+  | Some quota ->
+      Option.value (get_float "usedQuotaUsd" json) ~default:0.0
+      >= quota
+  | None -> false
+
+(* One upstream attempt via curl -i; returns status,
+   response headers, and a body reader channel. *)
+let upstream_attempt ~meth ~url ~headers ~body =
+  let args =
+    [ "curl"; "-sS"; "-N"; "-i"; "-m"; "600"; "-X"; meth ]
+    @ List.concat_map
+        (fun (name, value) -> [ "-H"; name ^ ": " ^ value ])
+        headers
+    @ (if body = "" then []
+       else [ "--data-binary"; "@-" ])
+    @ [ url ]
+  in
+  let ic, oc, _ec =
+    Unix.open_process_args_full "curl"
+      (Array.of_list args) (Unix.environment ())
+  in
+  if body <> "" then begin
+    output_string oc body;
+    flush oc
+  end;
+  close_out oc;
+  (* parse header blocks (skip 100-continue) *)
+  let rec read_block () =
+    let status_line = input_line ic in
+    let rec read_headers acc =
+      let line = input_line ic in
+      if line = "" || line = "\r" then List.rev acc
+      else read_headers (String.trim line :: acc)
+    in
+    let header_lines = read_headers [] in
+    let status =
+      match String.split_on_char ' ' (String.trim status_line) with
+      | _ :: code :: _ ->
+          Option.value (int_of_string_opt code) ~default:502
+      | _ -> 502
+    in
+    if status >= 100 && status < 200 && status <> 101 then
+      read_block ()
+    else (status, parse_headers header_lines)
+  in
+  let status, response_headers = read_block () in
+  (status, response_headers, ic)
+
+let forward_request sock ~meth ~path ~query ~headers ~body =
+  let started = Unix.gettimeofday () in
+  let segments =
+    String.split_on_char '/' path
+    |> List.filter (fun part -> part <> "")
+  in
+  match segments with
+  | "cxu" :: provider_name :: group_name :: rest ->
+      let store = load_store () in
+      (match find_provider store provider_name with
+       | None ->
+           send_json sock 404
+             (error_body ("cxu: no provider " ^ provider_name))
+       | Some provider ->
+           let model = body_model body in
+           let group_opt =
+             if group_name = "auto" then begin
+               let enabled =
+                 List.filter
+                   (fun group ->
+                     get_string_default "status" "enabled" group
+                     = "enabled")
+                   (groups_of provider)
+               in
+               let matching =
+                 List.filter
+                   (fun group ->
+                     model = ""
+                     || List.mem model
+                          (get_strings "models" group))
+                   enabled
+               in
+               let pool =
+                 if matching = [] then enabled else matching
+               in
+               match pool with
+               | [] -> None
+               | _ ->
+                   let top_priority =
+                     List.fold_left
+                       (fun acc group ->
+                         max acc
+                           (Option.value
+                              (get_int "priority" group)
+                              ~default:0))
+                       min_int pool
+                   in
+                   let bucket =
+                     List.filter
+                       (fun group ->
+                         Option.value (get_int "priority" group)
+                           ~default:0
+                         = top_priority)
+                       pool
+                   in
+                   let total_weight =
+                     List.fold_left
+                       (fun acc group ->
+                         acc
+                         + max 1
+                             (Option.value
+                                (get_int "weight" group)
+                                ~default:0))
+                       0 bucket
+                   in
+                   Random.self_init ();
+                   let pick = Random.int total_weight in
+                   let rec choose acc = function
+                     | [] -> List.hd bucket
+                     | group :: tail ->
+                         let weight =
+                           max 1
+                             (Option.value
+                                (get_int "weight" group)
+                                ~default:0)
+                         in
+                         if pick < acc + weight then group
+                         else choose (acc + weight) tail
+                   in
+                   Some (choose 0 bucket)
+             end
+             else find_group provider group_name
+           in
+           (match group_opt with
+            | None ->
+                send_json sock 404
+                  (error_body
+                     ("cxu: no group " ^ group_name))
+            | Some group ->
+                if quota_exceeded provider || quota_exceeded group
+                then
+                  send_json sock 429
+                    (error_body "cxu: quota exceeded")
+                else if rate_limited group then
+                  send_json sock 429
+                    (error_body "cxu: request limit reached")
+                else begin
+                  let provider, group, upstream_model =
+                    resolve_mapping store provider group model
+                  in
+                  let body =
+                    if upstream_model <> model && model <> ""
+                    then rewrite_model body upstream_model
+                    else body
+                  in
+                  let rest_path = "/" ^ String.concat "/" rest in
+                  let base = group_base_url provider group in
+                  let rest_path =
+                    if
+                      Filename.check_suffix base "/v1"
+                      && String.length rest_path >= 4
+                      && String.sub rest_path 0 4 = "/v1/"
+                    then
+                      String.sub rest_path 3
+                        (String.length rest_path - 3)
+                    else rest_path
+                  in
+                  let url =
+                    base
+                    ^ (match
+                         get_string "endpointPathOverride" group
+                       with
+                       | Some override when override <> "" ->
+                           override
+                       | _ -> "")
+                    ^ rest_path
+                    ^ (if query = "" then "" else "?" ^ query)
+                  in
+                  let pass_headers =
+                    List.filter
+                      (fun (name, _) ->
+                        let lower = String.lowercase_ascii name in
+                        not
+                          (List.mem lower
+                             [
+                               "host";
+                               "authorization";
+                               "x-api-key";
+                               "x-goog-api-key";
+                               "content-length";
+                               "connection";
+                               "accept-encoding";
+                             ]))
+                      headers
+                  in
+                  let pass_headers =
+                    if
+                      get_bool "claudeCodeHeadersEnabled" group
+                      = Some true
+                    then
+                      ( "User-Agent",
+                        "claude-cli/"
+                        ^ get_string_default "claudeCodeVersion"
+                            "2.0.0" group
+                        ^ " (external, cli)" )
+                      :: List.filter
+                           (fun (name, _) ->
+                             String.lowercase_ascii name
+                             <> "user-agent")
+                           pass_headers
+                    else pass_headers
+                  in
+                  let attempts = key_attempts provider group in
+                  let rec try_keys = function
+                    | [] ->
+                        send_json sock 502
+                          (error_body
+                             "cxu: all keys failed upstream")
+                    | key :: remaining ->
+                        let auth, query_key =
+                          auth_headers provider group key
+                        in
+                        let url =
+                          match query_key with
+                          | Some query_key ->
+                              url
+                              ^ (if String.contains url '?'
+                                 then "&key="
+                                 else "?key=")
+                              ^ query_key
+                          | None -> url
+                        in
+                        (match
+                           try
+                             Ok
+                               (upstream_attempt ~meth ~url
+                                  ~headers:(pass_headers @ auth)
+                                  ~body)
+                           with
+                           | End_of_file -> Error "upstream closed"
+                           | Unix.Unix_error (error, _, _) ->
+                               Error (Unix.error_message error)
+                         with
+                         | Error message ->
+                             if remaining = [] then begin
+                               log_request provider group model key
+                                 502 started;
+                               send_json sock 502
+                                 (error_body
+                                    ("cxu upstream: " ^ message))
+                             end
+                             else try_keys remaining
+                         | Ok (status, response_headers, ic) ->
+                             if
+                               List.mem status [ 401; 403; 429 ]
+                               && remaining <> []
+                             then begin
+                               (* rotate to next key *)
+                               (try close_in ic
+                                with Sys_error _ -> ());
+                               log_request provider group model key
+                                 status started;
+                               try_keys remaining
+                             end
+                             else begin
+                               let status =
+                                 match
+                                   get "statusCodeMapping" group
+                                 with
+                                 | Some (Json.Array rules) ->
+                                     List.find_map
+                                       (fun rule ->
+                                         if
+                                           get_int "from" rule
+                                           = Some status
+                                         then get_int "to" rule
+                                         else None)
+                                       rules
+                                     |> Option.value ~default:status
+                                 | _ -> status
+                               in
+                               let out_headers =
+                                 List.filter
+                                   (fun (name, _) ->
+                                     let lower =
+                                       String.lowercase_ascii name
+                                     in
+                                     not
+                                       (List.mem lower
+                                          [
+                                            "content-length";
+                                            "transfer-encoding";
+                                            "connection";
+                                          ]))
+                                   response_headers
+                               in
+                               send_all sock
+                                 (Printf.sprintf
+                                    "HTTP/1.1 %d Status\r\n%s\
+                                     Transfer-Encoding: chunked\r\n\
+                                     Connection: close\r\n\r\n"
+                                    status
+                                    (String.concat ""
+                                       (List.map
+                                          (fun (name, value) ->
+                                            name ^ ": " ^ value
+                                            ^ "\r\n")
+                                          out_headers)));
+                               let chunk = Bytes.create 16384 in
+                               (try
+                                  while true do
+                                    let count =
+                                      input ic chunk 0 16384
+                                    in
+                                    if count = 0 then
+                                      raise End_of_file;
+                                    send_all sock
+                                      (Printf.sprintf "%x\r\n"
+                                         count);
+                                    ignore
+                                      (Unix.write sock chunk 0
+                                         count);
+                                    send_all sock "\r\n"
+                                  done
+                                with End_of_file -> ());
+                               (try close_in ic
+                                with Sys_error _ -> ());
+                               send_all sock "0\r\n\r\n";
+                               log_request provider group model key
+                                 status started
+                             end)
+                  in
+                  try_keys attempts
+                end))
+  | _ ->
+      send_json sock 404 (error_body "cxu gateway: bad path")
+
+let handle_connection sock =
+  try
+    Unix.setsockopt_float sock Unix.SO_RCVTIMEO 30.0;
+    let head, rest = read_until sock "\r\n\r\n" in
+    let lines = String.split_on_char '\n' head in
+    match lines with
+    | request_line :: header_lines ->
+        let parts =
+          String.split_on_char ' ' (String.trim request_line)
+        in
+        (match parts with
+         | meth :: target :: _ ->
+             let path, query =
+               match String.index_opt target '?' with
+               | Some index ->
+                   ( String.sub target 0 index,
+                     String.sub target (index + 1)
+                       (String.length target - index - 1) )
+               | None -> (target, "")
+             in
+             if path = "/cxu-health" then
+               send_all sock
+                 "HTTP/1.1 200 OK\r\nContent-Type: \
+                  application/json\r\nContent-Length: \
+                  11\r\nConnection: close\r\n\r\n{\"ok\":true}"
+             else begin
+               let headers =
+                 parse_headers
+                   (List.map String.trim header_lines)
+               in
+               let body =
+                 match header_value headers "transfer-encoding" with
+                 | Some value
+                   when String.lowercase_ascii value = "chunked"
+                   ->
+                     read_chunked sock rest
+                 | _ -> (
+                     match header_value headers "content-length" with
+                     | Some value ->
+                         let count =
+                           Option.value
+                             (int_of_string_opt (String.trim value))
+                             ~default:0
+                         in
+                         if count = 0 then ""
+                         else read_exact sock rest count
+                     | None -> "")
+               in
+               forward_request sock ~meth ~path ~query ~headers
+                 ~body
+             end
+         | _ -> send_json sock 400 (error_body "bad request"))
+    | [] -> ()
+  with
+  | End_of_file -> ()
+  | Unix.Unix_error _ -> ()
+  | Sys_error _ -> ()
+
+let gateway_serve () =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  let requested_port =
+    match Sys.getenv_opt "CXU_GATEWAY_PORT" with
+    | Some text ->
+        Option.value (int_of_string_opt text) ~default:0
+    | None -> 0
+  in
+  let sock = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.setsockopt sock Unix.SO_REUSEADDR true;
+  Unix.bind sock
+    (Unix.ADDR_INET
+       (Unix.inet_addr_of_string "127.0.0.1", requested_port));
+  Unix.listen sock 64;
+  let port =
+    match Unix.getsockname sock with
+    | Unix.ADDR_INET (_, port) -> port
+    | _ -> requested_port
+  in
+  mkdir_p (config_dir ());
+  write_file ~perm:0o600 (gateway_state_path ())
+    (Json.to_string_pretty
+       (Json.Object
+          [
+            ("pid", num_int (Unix.getpid ()));
+            ("port", num_int port);
+            ("startedAt", num_int (now_ms ()));
+          ])
+    ^ "\n");
+  Printf.eprintf "cxu gateway listening on 127.0.0.1:%d\n%!" port;
+  while true do
+    let client, _ = Unix.accept sock in
+    ignore
+      (Thread.create
+         (fun () ->
+           handle_connection client;
+           try Unix.close client with Unix.Unix_error _ -> ())
+         ())
+  done
 
 (* ---- display ---- *)
 
@@ -912,6 +2048,12 @@ let help_lines =
     "/cxu-use <provider> <group> <model>";
     "/cxu-remove <provider>";
     "/cxu-export <path> | /cxu-import <path>";
+    "/cxu-gateway [status|start|stop|on|off]  loopback      gateway: per-request key rotation/mapping/limits";
+    "/cxu-models <provider> <group> add|remove <model>...      | move <model> <group>";
+    "/cxu-catalog <provider> [url]  import new-api catalog:      one model group per usable_group";
+    "/cxu-group-clone <provider> <group> <newGroup>";
+    "/cxu-keys <provider> <group> remove <n|masked>... |      rotate | test";
+    "/cxu-stats [n]  request log summary (gateway)";
     "group fields: ratio weight priority quota context \
      protocol protocol_mode credential auth baseUrl endpoint \
      keyMode status kind tag remark requestLimit \
@@ -1298,6 +2440,549 @@ let exec name input =
               ((Printf.sprintf "cxu: imported %d providers"
                   (List.length imported))
               :: warnings)
+    | "cxu-gateway", args -> (
+        match args with
+        | [] | [ "status" ] ->
+            let enabled = gateway_enabled store in
+            Ok
+              [
+                Printf.sprintf "cxu gateway: %s, %s"
+                  (if enabled then "enabled" else "disabled")
+                  (match gateway_alive () with
+                   | Some port ->
+                       Printf.sprintf "running on 127.0.0.1:%d"
+                         port
+                   | None -> "not running");
+              ]
+        | [ "start" ] ->
+            let* port = ensure_gateway () in
+            let* _entries, warnings = sync store in
+            Ok
+              ((Printf.sprintf
+                  "cxu gateway running on 127.0.0.1:%d" port)
+              :: warnings)
+        | [ "stop" ] ->
+            (match gateway_state () with
+             | Some state -> (
+                 match get_int "pid" state with
+                 | Some pid ->
+                     (try Unix.kill pid Sys.sigterm
+                      with Unix.Unix_error _ -> ());
+                     Ok [ "cxu gateway stopped" ]
+                 | None -> Ok [ "cxu gateway not running" ])
+             | None -> Ok [ "cxu gateway not running" ])
+        | [ ("on" | "off") as toggle ] ->
+            let store =
+              set_field "gateway"
+                (Json.Object
+                   [ ("enabled", Json.Bool (toggle = "on")) ])
+                store
+            in
+            save_store store;
+            let* _entries, warnings = sync store in
+            Ok
+              (("cxu gateway " ^ toggle
+               ^ " (config re-synced)")
+              :: warnings)
+        | _ ->
+            Error "usage: /cxu-gateway [status|start|stop|on|off]")
+    | "cxu-models", provider_name :: group_name :: action :: models
+      when models <> [] -> (
+        let* provider = require_provider store provider_name in
+        let* group = require_group provider group_name in
+        let current = get_strings "models" group in
+        match action with
+        | "add" ->
+            let merged =
+              current
+              @ List.filter
+                  (fun model -> not (List.mem model current))
+                  models
+            in
+            let group =
+              set_field "models" (strings_json merged) group
+            in
+            let provider = replace_group provider group in
+            let store = replace_provider store provider in
+            save_store store;
+            let* _entries, warnings = sync store in
+            Ok
+              ((Printf.sprintf "cxu: %s/%s now %d models"
+                  (provider_id provider) (group_id group)
+                  (List.length merged))
+              :: warnings)
+        | "remove" ->
+            let kept =
+              List.filter
+                (fun model -> not (List.mem model models))
+                current
+            in
+            let group =
+              set_field "models" (strings_json kept) group
+            in
+            let provider = replace_group provider group in
+            let store = replace_provider store provider in
+            save_store store;
+            let* _entries, warnings = sync store in
+            Ok
+              ((Printf.sprintf "cxu: %s/%s now %d models"
+                  (provider_id provider) (group_id group)
+                  (List.length kept))
+              :: warnings)
+        | "move" -> (
+            match models with
+            | model :: [ target_name ] ->
+                let* target = require_group provider target_name in
+                let group =
+                  set_field "models"
+                    (strings_json
+                       (List.filter
+                          (fun item -> item <> model)
+                          current))
+                    group
+                in
+                let target_models = get_strings "models" target in
+                let target =
+                  set_field "models"
+                    (strings_json
+                       (if List.mem model target_models then
+                          target_models
+                        else target_models @ [ model ]))
+                    target
+                in
+                let provider = replace_group provider group in
+                let provider = replace_group provider target in
+                let store = replace_provider store provider in
+                save_store store;
+                let* _entries, warnings = sync store in
+                Ok
+                  ((Printf.sprintf "cxu: moved %s %s -> %s"
+                      model (group_id group) (group_id target))
+                  :: warnings)
+            | _ ->
+                Error
+                  "usage: /cxu-models <provider> <group> move \
+                   <model> <targetGroup>")
+        | _ ->
+            Error
+              "usage: /cxu-models <provider> <group> \
+               add|remove <model>... | move <model> <group>")
+    | "cxu-group-clone", [ provider_name; group_name; new_name ] ->
+        let* provider = require_provider store provider_name in
+        let* group = require_group provider group_name in
+        if find_group provider new_name <> None then
+          Error ("group already exists: " ^ new_name)
+        else
+          let clone =
+            group
+            |> set_field "id" (Json.String (slug new_name))
+            |> set_field "name" (Json.String new_name)
+            |> remove_field "catalogGroupName"
+            |> set_field "catalogManaged" (Json.Bool false)
+          in
+          let provider =
+            set_field "groups"
+              (Json.Array (groups_of provider @ [ clone ]))
+              provider
+          in
+          let store = replace_provider store provider in
+          save_store store;
+          let* _entries, warnings = sync store in
+          Ok
+            (("cxu: cloned group " ^ group_id group ^ " -> "
+             ^ slug new_name)
+            :: warnings)
+    | "cxu-catalog", provider_name :: rest ->
+        (* new-api style capability catalog: creates one
+           model group per usable_group, models assigned by
+           enable_groups, ratio from group_ratio. Merge
+           preserves keys/quota/priority/weight/keyMode and
+           user mappings (mergeCatalogGroupDrafts). *)
+        let* provider = require_provider store provider_name in
+        let base = get_string_default "baseUrl" "" provider in
+        let origin =
+          match String.index_opt base '/' with
+          | _ -> (
+              (* scheme://host[:port] *)
+              let rec slash_from index count =
+                if index >= String.length base then
+                  String.length base
+                else if base.[index] = '/' then
+                  if count = 2 then index
+                  else slash_from (index + 1) (count + 1)
+                else slash_from (index + 1) count
+              in
+              String.sub base 0 (slash_from 0 0))
+        in
+        let url =
+          match rest with
+          | [ url ] -> url
+          | _ ->
+              match get_string "capabilityCatalogUrl" provider with
+              | Some url when url <> "" -> url
+              | _ -> origin ^ "/api/pricing"
+        in
+        let key = get_string_default "apiKey" "" provider in
+        let command =
+          "curl -sS -m 20 -H "
+          ^ shell_quote "Accept: application/json"
+          ^ (if key = "" then ""
+             else
+               " -H "
+               ^ shell_quote ("Authorization: Bearer " ^ key))
+          ^ " " ^ shell_quote url ^ " 2>/dev/null"
+        in
+        let ic = Unix.open_process_in command in
+        let body =
+          let buf = Buffer.create 8192 in
+          (try
+             while true do
+               Buffer.add_channel buf ic 8192
+             done
+           with End_of_file -> ());
+          Buffer.contents buf
+        in
+        let status = Unix.close_process_in ic in
+        if status <> Unix.WEXITED 0 then
+          Error ("catalog fetch failed: " ^ url)
+        else
+          let* catalog =
+            match Json.parse body with
+            | Ok json -> Ok json
+            | Error error ->
+                Error
+                  ("catalog is not JSON: "
+                  ^ Json.error_to_string error)
+          in
+          let models =
+            match get "data" catalog with
+            | Some (Json.Array items) -> items
+            | _ -> []
+          in
+          if models = [] then
+            Error ("no catalog models at " ^ url)
+          else
+            let group_ratio =
+              match get "group_ratio" catalog with
+              | Some (Json.Object fields) -> fields
+              | _ -> []
+            in
+            let usable =
+              match get "usable_group" catalog with
+              | Some (Json.Object fields) -> fields
+              | _ -> []
+            in
+            let auto_groups = get_strings "auto_groups" catalog in
+            let group_names =
+              (List.map fst usable
+              @ List.map fst group_ratio @ auto_groups
+              @ List.concat_map
+                  (fun model -> get_strings "enable_groups" model)
+                  models)
+              |> List.sort_uniq String.compare
+            in
+            let protocol_of endpoints =
+              if List.mem "openai-response" endpoints then
+                "openai-response"
+              else if List.mem "openai" endpoints then "openai"
+              else if List.mem "anthropic" endpoints then
+                "anthropic"
+              else if List.mem "gemini" endpoints then "gemini"
+              else "openai-response"
+            in
+            let imported =
+              List.mapi
+                (fun index group_name ->
+                  let group_models =
+                    List.filter
+                      (fun model ->
+                        List.mem group_name
+                          (get_strings "enable_groups" model))
+                      models
+                  in
+                  let endpoints =
+                    List.concat_map
+                      (fun model ->
+                        get_strings "supported_endpoint_types"
+                          model)
+                      group_models
+                    |> List.sort_uniq String.compare
+                  in
+                  let ratio =
+                    match List.assoc_opt group_name group_ratio with
+                    | Some (Json.Number text) ->
+                        Option.value (float_of_string_opt text)
+                          ~default:1.0
+                    | _ -> 1.0
+                  in
+                  let existing =
+                    List.find_opt
+                      (fun group ->
+                        get_string "catalogGroupName" group
+                        = Some group_name
+                        || get_string_default "name" "" group
+                           = group_name)
+                      (groups_of provider)
+                  in
+                  let common_endpoints =
+                    match group_models with
+                    | [] -> []
+                    | first :: rest ->
+                        List.fold_left
+                          (fun acc model ->
+                            List.filter
+                              (fun endpoint ->
+                                List.mem endpoint
+                                  (get_strings
+                                     "supported_endpoint_types"
+                                     model))
+                              acc)
+                          (get_strings "supported_endpoint_types"
+                             first)
+                          rest
+                  in
+                  let fresh =
+                    default_group ~name:group_name
+                      ~protocol:
+                        (protocol_of
+                           (if common_endpoints = [] then endpoints
+                            else common_endpoints))
+                      ~keys:[]
+                    |> set_field "responseProtocolMode"
+                         (Json.String
+                            (if
+                               common_endpoints = []
+                               && group_models <> []
+                             then "model_auto"
+                             else "fixed"))
+                    |> set_field "groupRatio" (num_float ratio)
+                    |> set_field "priority" (num_int (index + 1))
+                    |> set_field "models"
+                         (strings_json
+                            (List.filter_map
+                               (fun model ->
+                                 get_string "model_name" model)
+                               group_models))
+                    |> set_field "supportedEndpointTypes"
+                         (strings_json endpoints)
+                    |> set_field "catalogGroupName"
+                         (Json.String group_name)
+                    |> set_field "catalogManaged" (Json.Bool true)
+                    |> set_field "autoBan" (Json.Bool true)
+                    |> set_field "remark"
+                         (Json.String
+                            (match
+                               List.assoc_opt group_name usable
+                             with
+                             | Some (Json.String text) -> text
+                             | _ -> group_name))
+                  in
+                  match existing with
+                  | None -> fresh
+                  | Some existing ->
+                      (* preserve user-owned fields *)
+                      List.fold_left
+                        (fun acc field ->
+                          match get field existing with
+                          | Some value -> set_field field value acc
+                          | None -> acc)
+                        (set_field "id"
+                           (Json.String (group_id existing))
+                           fresh)
+                        [
+                          "status";
+                          "quotaUsd";
+                          "usedQuotaUsd";
+                          "priority";
+                          "weight";
+                          "keyMode";
+                          "keys";
+                          "credentialMode";
+                          "endpointPathOverride";
+                          "modelMapping";
+                          "advancedModelMapping";
+                          "statusCodeMapping";
+                          "tag";
+                          "requestLimit";
+                          "requestIntervalSeconds";
+                          "contextWindow";
+                          "enableFallback";
+                          "fallbackChannelId";
+                          "fallbackGroupName";
+                          "enableTieredContext";
+                          "tieredContextRatios";
+                          "baseUrl";
+                        ])
+                group_names
+            in
+            let kept =
+              List.filter
+                (fun group ->
+                  get_bool "catalogManaged" group <> Some true
+                  && not
+                       (List.exists
+                          (fun imported_group ->
+                            group_id imported_group
+                            = group_id group)
+                          imported))
+                (groups_of provider)
+            in
+            let provider =
+              provider
+              |> set_field "groups"
+                   (Json.Array (kept @ imported))
+              |> set_field "capabilityCatalogUrl"
+                   (Json.String url)
+              |> set_field "updatedAt" (num_int (now_ms ()))
+            in
+            let store = replace_provider store provider in
+            save_store store;
+            let* _entries, warnings = sync store in
+            Ok
+              ((Printf.sprintf
+                  "cxu: catalog %s -> %d model groups, %d models \
+                   (%s)"
+                  (provider_id provider)
+                  (List.length imported) (List.length models)
+                  (String.concat ", " group_names))
+              :: warnings)
+    | "cxu-stats", rest ->
+        let limit =
+          match rest with
+          | [ count ] ->
+              Option.value (int_of_string_opt count) ~default:20
+          | _ -> 20
+        in
+        let path = stats_path () in
+        if not (Sys.file_exists path) then
+          Ok [ "cxu: no requests logged yet" ]
+        else
+          let lines =
+            read_file path |> String.split_on_char '\n'
+            |> List.filter (fun line -> String.trim line <> "")
+          in
+          let total = List.length lines in
+          let by_group = Hashtbl.create 16 in
+          List.iter
+            (fun line ->
+              match Json.parse line with
+              | Ok json ->
+                  let key =
+                    get_string_default "provider" "?" json
+                    ^ "/"
+                    ^ get_string_default "group" "?" json
+                  in
+                  let count, errors, ms =
+                    Hashtbl.find_opt by_group key
+                    |> Option.value ~default:(0, 0, 0)
+                  in
+                  Hashtbl.replace by_group key
+                    ( count + 1,
+                      errors
+                      + (if
+                           Option.value
+                             (get_int "status" json)
+                             ~default:0
+                           >= 400
+                         then 1
+                         else 0),
+                      ms
+                      + Option.value (get_int "ms" json)
+                          ~default:0 )
+              | Error _ -> ())
+            lines;
+          let summary =
+            Hashtbl.fold
+              (fun key (count, errors, ms) acc ->
+                Printf.sprintf "%s: %d requests, %d errors, \
+                                avg %dms"
+                  key count errors
+                  (if count = 0 then 0 else ms / count)
+                :: acc)
+              by_group []
+            |> List.sort String.compare
+          in
+          let recent =
+            lines
+            |> List.filteri (fun index _ ->
+                   index >= total - limit)
+            |> List.map (fun line ->
+                   match Json.parse line with
+                   | Ok json ->
+                       Printf.sprintf "%s/%s %s key %s -> %d \
+                                       (%dms)"
+                         (get_string_default "provider" "?" json)
+                         (get_string_default "group" "?" json)
+                         (get_string_default "model" "?" json)
+                         (get_string_default "key" "?" json)
+                         (Option.value (get_int "status" json)
+                            ~default:0)
+                         (Option.value (get_int "ms" json)
+                            ~default:0)
+                   | Error _ -> line)
+          in
+          Ok
+            ((Printf.sprintf "cxu requests: %d total" total)
+            :: summary @ ("recent:" :: recent))
+    | "cxu-keys", [ provider_name; group_name; "rotate" ] ->
+        let* provider = require_provider store provider_name in
+        let* group = require_group provider group_name in
+        let attempts = key_attempts provider group in
+        Ok
+          [
+            Printf.sprintf
+              "cxu: %s/%s next key %s (%s, %d in pool)"
+              (provider_id provider) (group_id group)
+              (mask_key (List.hd attempts))
+              (get_string_default "keyMode" "polling" group)
+              (List.length (group_keys provider group));
+          ]
+    | "cxu-keys", provider_name :: group_name :: "remove" :: targets
+      when targets <> [] ->
+        let* provider = require_provider store provider_name in
+        let* group = require_group provider group_name in
+        let keys = get_strings "keys" group in
+        let kept =
+          List.filteri
+            (fun index key ->
+              not
+                (List.mem (string_of_int (index + 1)) targets
+                || List.mem (mask_key key) targets
+                || List.mem key targets))
+            keys
+        in
+        let group =
+          set_field "keys" (strings_json kept) group
+        in
+        let provider = replace_group provider group in
+        let store = replace_provider store provider in
+        save_store store;
+        Ok
+          [
+            Printf.sprintf "cxu: %s/%s key pool now %d keys"
+              (provider_id provider) (group_id group)
+              (List.length kept);
+          ]
+    | "cxu-keys", [ provider_name; group_name; "test" ] ->
+        let* provider = require_provider store provider_name in
+        let* group = require_group provider group_name in
+        let keys = group_keys provider group in
+        Ok
+          (List.map
+             (fun key ->
+               let probe =
+                 set_field "keys" (strings_json [ key ]) group
+                 |> set_field "credentialMode"
+                      (Json.String "group")
+               in
+               match fetch_models provider probe with
+               | Ok models ->
+                   Printf.sprintf "%s ok (%d models)"
+                     (mask_key key) (List.length models)
+               | Error message ->
+                   Printf.sprintf "%s FAIL (%s)" (mask_key key)
+                     message)
+             keys)
     | _ -> Error ("usage:\n" ^ String.concat "\n" help_lines)
   with Failure message -> Error message
 
@@ -1318,5 +3003,10 @@ let command_names =
     ("cxu-remove", "Remove a relay provider");
     ("cxu-export", "Export providers profile JSON");
     ("cxu-import", "Import providers profile JSON");
+    ("cxu-gateway", "Loopback gateway status/start/stop/on/off");
+    ("cxu-models", "Add/remove/move models in a group");
+    ("cxu-catalog", "Import new-api catalog as model groups");
+    ("cxu-group-clone", "Clone a group with all details");
+    ("cxu-stats", "Gateway request statistics");
     ("cxu-help", "cxu command help");
   ]
