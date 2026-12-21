@@ -1,0 +1,545 @@
+(* cxu-lang plugin core: UI language switching for
+   opencode-fast, as an independent plugin.
+
+   Semantics copied from codex-react-ui (freehand branch),
+   apps/web/src/i18n.ts + apps/web/src/locales/*.json:
+
+   - locale options, in cxu order: en English, zh 简体中文,
+     zh-TW 繁體中文, ja 日本語, ko 한국어, vi Tiếng Việt,
+     de Deutsch, fr Français, es Español, pt Português
+   - storage key "codex-ultra.locale"; stored aliases
+     tc / zh-Hant / zh-HK -> zh-TW, cn / zh-Hans -> zh;
+     anything unsupported (or nothing stored) -> en
+   - html lang map: zh -> zh-CN, the rest identity
+   - t(key, values): pack[locale] ?? pack[en] ?? key, then
+     replaceAll "{name}" interpolation; incomplete packs
+     never crash, they fall back to English per key
+   - the locale packs shipped in locales/ are cxu's own
+     translation tables (cn.json renamed zh.json, tc.json
+     renamed zh-TW.json), loaded lazily: only the chosen
+     pack plus en are read.
+
+   The choice persists in ~/.config/opencode/cxu-lang.json.
+   No hooks: the system prompt and tool surface are never
+   touched; this only switches UI copy. Host core strings
+   stay as the host renders them until the host grows a
+   generic locale hook; everything this plugin renders
+   (picker, toasts, sidebar slot, CLI) follows the locale,
+   and other plugins/frontends can read the same store and
+   packs. *)
+
+let storage_key = "codex-ultra.locale"
+
+let locale_options =
+  [
+    ("en", "English");
+    ("zh", "简体中文");
+    ("zh-TW", "繁體中文");
+    ("ja", "日本語");
+    ("ko", "한국어");
+    ("vi", "Tiếng Việt");
+    ("de", "Deutsch");
+    ("fr", "Français");
+    ("es", "Español");
+    ("pt", "Português");
+  ]
+
+let html_lang = function "zh" -> "zh-CN" | code -> code
+
+let label_of code =
+  Option.value (List.assoc_opt code locale_options) ~default:code
+
+let supported code = List.mem_assoc code locale_options
+
+(* cxu readStoredLocale, plus label/region spellings a user
+   may type at /cxu-lang (zh-CN, en-US, 简体中文, ...). *)
+let normalize raw =
+  let text = String.trim raw in
+  let lower = String.lowercase_ascii text in
+  match lower with
+  | "tc" | "zh-hant" | "zh-hk" | "zh-tw" -> Some "zh-TW"
+  | "cn" | "zh-hans" | "zh-cn" | "zh" -> Some "zh"
+  | _ ->
+      if supported text then Some text
+      else
+        match
+          List.find_opt
+            (fun (code, label) ->
+              String.lowercase_ascii code = lower || label = text)
+            locale_options
+        with
+        | Some (code, _) -> Some code
+        | None -> (
+            (* region suffix: en-US -> en, ja-JP -> ja *)
+            match String.index_opt lower '-' with
+            | Some i ->
+                let base = String.sub lower 0 i in
+                if supported base then Some base else None
+            | None -> None)
+
+(* ---- paths ---- *)
+
+let config_dir () =
+  match Sys.getenv_opt "XDG_CONFIG_HOME" with
+  | Some dir when dir <> "" -> Filename.concat dir "opencode"
+  | _ ->
+      Filename.concat
+        (Filename.concat (Sys.getenv "HOME") ".config")
+        "opencode"
+
+let store_path () =
+  match Sys.getenv_opt "CXU_LANG_STORE" with
+  | Some path when path <> "" -> path
+  | _ -> Filename.concat (config_dir ()) "cxu-lang.json"
+
+let locales_dir () =
+  let candidates =
+    (match Sys.getenv_opt "CXU_LANG_LOCALES" with
+     | Some dir when dir <> "" -> [ dir ]
+     | _ -> [])
+    @ [
+        Filename.concat
+          (Filename.dirname Sys.executable_name)
+          "locales";
+        Filename.concat
+          (Filename.concat
+             (Filename.concat (config_dir ()) "plugin")
+             "cxu-lang")
+          "locales";
+        Filename.concat
+          (Filename.concat
+             (Filename.concat ".opencode" "plugin")
+             "cxu-lang")
+          "locales";
+        Filename.concat
+          (Filename.concat "plugins" "cxu-lang")
+          "locales";
+        "locales";
+      ]
+  in
+  List.find_opt
+    (fun dir ->
+      Sys.file_exists (Filename.concat dir "en.json"))
+    candidates
+
+(* ---- small IO / JSON helpers ---- *)
+
+let mkdir_p dir =
+  let rec go path =
+    if path <> "" && path <> "/" && not (Sys.file_exists path)
+    then begin
+      go (Filename.dirname path);
+      try Unix.mkdir path 0o755 with Unix.Unix_error _ -> ()
+    end
+  in
+  go dir
+
+let read_file path =
+  let ic = open_in_bin path in
+  let buf = Buffer.create 4096 in
+  (try
+     while true do
+       Buffer.add_channel buf ic 4096
+     done
+   with End_of_file -> ());
+  close_in ic;
+  Buffer.contents buf
+
+let write_file path text =
+  mkdir_p (Filename.dirname path);
+  let tmp = path ^ ".tmp" in
+  let oc =
+    open_out_gen [ Open_wronly; Open_creat; Open_trunc ] 0o644 tmp
+  in
+  output_string oc text;
+  close_out oc;
+  Unix.rename tmp path
+
+let fields_of = function Json.Object fields -> fields | _ -> []
+
+let get_string name json =
+  match List.assoc_opt name (fields_of json) with
+  | Some (Json.String text) -> Some text
+  | _ -> None
+
+(* ---- stored locale ---- *)
+
+let current_locale () =
+  let stored =
+    try
+      match Json.parse (read_file (store_path ())) with
+      | Ok json -> get_string "locale" json
+      | Error _ -> None
+    with _ -> None
+  in
+  match stored with
+  | Some raw -> Option.value (normalize raw) ~default:"en"
+  | None -> "en"
+
+let set_locale code =
+  let json =
+    Json.Object
+      [
+        ("locale", Json.String code);
+        ("storageKey", Json.String storage_key);
+        ("htmlLang", Json.String (html_lang code));
+      ]
+  in
+  write_file (store_path ()) (Json.to_string json ^ "\n")
+
+(* ---- packs + t() ---- *)
+
+let pack_cache : (string, (string, string) Hashtbl.t) Hashtbl.t =
+  Hashtbl.create 4
+
+let load_pack code =
+  match Hashtbl.find_opt pack_cache code with
+  | Some pack -> pack
+  | None ->
+      let pack = Hashtbl.create 1024 in
+      (match locales_dir () with
+       | Some dir -> (
+           let path = Filename.concat dir (code ^ ".json") in
+           try
+             match Json.parse (read_file path) with
+             | Ok json ->
+                 List.iter
+                   (fun (key, value) ->
+                     match value with
+                     | Json.String text ->
+                         Hashtbl.replace pack key text
+                     | _ -> ())
+                   (fields_of json)
+             | Error _ -> ()
+           with _ -> ())
+       | None -> ());
+      Hashtbl.replace pack_cache code pack;
+      pack
+
+let replace_all text needle replacement =
+  let n = String.length needle and len = String.length text in
+  if n = 0 then text
+  else
+    let buf = Buffer.create len in
+    let rec go i =
+      if i >= len then ()
+      else if i + n <= len && String.sub text i n = needle then begin
+        Buffer.add_string buf replacement;
+        go (i + n)
+      end
+      else begin
+        Buffer.add_char buf text.[i];
+        go (i + 1)
+      end
+    in
+    go 0;
+    Buffer.contents buf
+
+(* cxu t(): pack ?? en ?? key, then {name} interpolation. *)
+let t ?(locale = current_locale ()) ?(values = []) key =
+  let pack = load_pack locale in
+  let template =
+    match Hashtbl.find_opt pack key with
+    | Some text -> text
+    | None -> (
+        match Hashtbl.find_opt (load_pack "en") key with
+        | Some text -> text
+        | None -> key)
+  in
+  List.fold_left
+    (fun current (name, value) ->
+      replace_all current ("{" ^ name ^ "}") value)
+    template values
+
+let pack_stats code =
+  let pack = load_pack code and en = load_pack "en" in
+  let total = Hashtbl.length en in
+  let covered =
+    Hashtbl.fold
+      (fun key _ acc ->
+        if Hashtbl.mem pack key then acc + 1 else acc)
+      en 0
+  in
+  (Hashtbl.length pack, covered, total)
+
+(* ---- plugin's own UI copy, per locale ---- *)
+
+let ui locale key =
+  let table =
+    [
+      ( "en",
+        [
+          ("current", "Current language");
+          ("changed", "Language switched to {label} ({code})");
+          ("choose", "Choose a language: /cxu-lang <code>");
+          ("unknown", "Unknown language: {input}");
+          ("coverage", "Translation coverage");
+          ("keys", "keys");
+          ("missing", "missing keys fall back to English");
+          ("note", "UI copy only; the system prompt is untouched");
+        ] );
+      ( "zh",
+        [
+          ("current", "当前语言");
+          ("changed", "语言已切换为 {label} ({code})");
+          ("choose", "选择语言：/cxu-lang <代码>");
+          ("unknown", "未知语言：{input}");
+          ("coverage", "翻译覆盖率");
+          ("keys", "条");
+          ("missing", "缺失条目自动回退英文");
+          ("note", "只切换界面文案，不改系统提示词");
+        ] );
+      ( "zh-TW",
+        [
+          ("current", "目前語言");
+          ("changed", "語言已切換為 {label} ({code})");
+          ("choose", "選擇語言：/cxu-lang <代碼>");
+          ("unknown", "未知語言：{input}");
+          ("coverage", "翻譯覆蓋率");
+          ("keys", "條");
+          ("missing", "缺失條目自動回退英文");
+          ("note", "只切換介面文案，不改系統提示詞");
+        ] );
+      ( "ja",
+        [
+          ("current", "現在の言語");
+          ("changed", "言語を {label} ({code}) に切り替えました");
+          ("choose", "言語を選択: /cxu-lang <コード>");
+          ("unknown", "不明な言語: {input}");
+          ("coverage", "翻訳カバレッジ");
+          ("keys", "件");
+          ("missing", "不足分は英語にフォールバック");
+          ("note", "UI 文言のみ。システムプロンプトは変更しません");
+        ] );
+      ( "ko",
+        [
+          ("current", "현재 언어");
+          ("changed", "언어가 {label} ({code})(으)로 전환되었습니다");
+          ("choose", "언어 선택: /cxu-lang <코드>");
+          ("unknown", "알 수 없는 언어: {input}");
+          ("coverage", "번역 커버리지");
+          ("keys", "개");
+          ("missing", "누락 항목은 영어로 대체");
+          ("note", "UI 문구만 전환, 시스템 프롬프트는 그대로");
+        ] );
+      ( "vi",
+        [
+          ("current", "Ngôn ngữ hiện tại");
+          ("changed", "Đã chuyển ngôn ngữ sang {label} ({code})");
+          ("choose", "Chọn ngôn ngữ: /cxu-lang <mã>");
+          ("unknown", "Ngôn ngữ không rõ: {input}");
+          ("coverage", "Độ phủ bản dịch");
+          ("keys", "mục");
+          ("missing", "mục thiếu sẽ dùng tiếng Anh");
+          ("note", "Chỉ đổi chữ giao diện, không đổi system prompt");
+        ] );
+      ( "de",
+        [
+          ("current", "Aktuelle Sprache");
+          ("changed", "Sprache gewechselt zu {label} ({code})");
+          ("choose", "Sprache wählen: /cxu-lang <Code>");
+          ("unknown", "Unbekannte Sprache: {input}");
+          ("coverage", "Übersetzungsabdeckung");
+          ("keys", "Einträge");
+          ("missing", "fehlende Einträge fallen auf Englisch zurück");
+          ("note", "Nur UI-Texte; System-Prompt bleibt unverändert");
+        ] );
+      ( "fr",
+        [
+          ("current", "Langue actuelle");
+          ("changed", "Langue basculée vers {label} ({code})");
+          ("choose", "Choisir une langue : /cxu-lang <code>");
+          ("unknown", "Langue inconnue : {input}");
+          ("coverage", "Couverture de traduction");
+          ("keys", "entrées");
+          ("missing", "les entrées manquantes retombent en anglais");
+          ("note", "Textes UI seulement ; system prompt inchangé");
+        ] );
+      ( "es",
+        [
+          ("current", "Idioma actual");
+          ("changed", "Idioma cambiado a {label} ({code})");
+          ("choose", "Elige un idioma: /cxu-lang <código>");
+          ("unknown", "Idioma desconocido: {input}");
+          ("coverage", "Cobertura de traducción");
+          ("keys", "entradas");
+          ("missing", "las entradas faltantes usan inglés");
+          ("note", "Solo textos de UI; system prompt intacto");
+        ] );
+      ( "pt",
+        [
+          ("current", "Idioma atual");
+          ("changed", "Idioma alterado para {label} ({code})");
+          ("choose", "Escolha um idioma: /cxu-lang <código>");
+          ("unknown", "Idioma desconhecido: {input}");
+          ("coverage", "Cobertura de tradução");
+          ("keys", "entradas");
+          ("missing", "entradas ausentes usam inglês");
+          ("note", "Só textos da UI; system prompt intacto");
+        ] );
+    ]
+  in
+  let pack =
+    Option.value (List.assoc_opt locale table)
+      ~default:(List.assoc "en" table)
+  in
+  Option.value (List.assoc_opt key pack) ~default:key
+
+let ui_t locale key values =
+  List.fold_left
+    (fun current (name, value) ->
+      replace_all current ("{" ^ name ^ "}") value)
+    (ui locale key) values
+
+(* ---- commands ---- *)
+
+let command_names =
+  [
+    ("cxu-lang", "UI language: list or switch (/cxu-lang zh)");
+    ("cxu-lang-list", "List UI languages");
+    ("cxu-lang-status", "Current UI language and pack coverage");
+    ("cxu-lang-t", "Translate a cxu i18n key (/cxu-lang-t app.language)");
+    ("cxu-lang-help", "cxu-lang help");
+  ]
+
+let split_words text =
+  String.split_on_char ' ' text
+  |> List.map String.trim
+  |> List.filter (fun word -> word <> "")
+
+let list_lines () =
+  let current = current_locale () in
+  (t ~locale:current "app.language" ^ " · "
+   ^ ui current "choose")
+  :: List.map
+       (fun (code, label) ->
+         Printf.sprintf "%s %s  %s" 
+           (if code = current then "●" else "○")
+           label code)
+       locale_options
+
+let status_lines () =
+  let current = current_locale () in
+  let size, covered, total = pack_stats current in
+  let percent =
+    if total = 0 then 100 else covered * 100 / total
+  in
+  [
+    Printf.sprintf "%s: %s (%s, htmlLang %s)"
+      (ui current "current") (label_of current) current
+      (html_lang current);
+    Printf.sprintf "%s: %d/%d %s (%d%%), pack %d %s; %s"
+      (ui current "coverage") covered total
+      (ui current "keys") percent size (ui current "keys")
+      (ui current "missing");
+    "store: " ^ store_path ();
+    "locales: "
+    ^ Option.value (locales_dir ()) ~default:"(not found)";
+    ui current "note";
+  ]
+
+let help_lines () =
+  let current = current_locale () in
+  [
+    "/cxu-lang [code|label]  "
+    ^ ui current "choose";
+    "/cxu-lang-list | /cxu-lang-status";
+    "/cxu-lang-t <key> [name=value ...]";
+    "codes: "
+    ^ String.concat " "
+        (List.map fst locale_options);
+    ui current "note";
+  ]
+
+(* name=value pairs for /cxu-lang-t: a value may contain
+   spaces (cxu t() values are arbitrary strings, e.g.
+   provider=Deep Key); it runs until the next " name="
+   pair or end of input. *)
+let parse_values text =
+  let len = String.length text in
+  let is_name_char c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_' || c = '-'
+  in
+  (* index of the next " name=" at or after [from] *)
+  let rec next_pair from =
+    if from >= len then None
+    else if text.[from] = ' ' then
+      let rec scan i =
+        if i < len && is_name_char text.[i] then scan (i + 1) else i
+      in
+      let stop = scan (from + 1) in
+      if stop > from + 1 && stop < len && text.[stop] = '=' then
+        Some from
+      else next_pair (from + 1)
+    else next_pair (from + 1)
+  in
+  let rec go start acc =
+    if start >= len then List.rev acc
+    else
+      match String.index_from_opt text start '=' with
+      | None -> List.rev acc
+      | Some eq ->
+          let name = String.trim (String.sub text start (eq - start)) in
+          let value_start = eq + 1 in
+          let value_end, next =
+            match next_pair value_start with
+            | Some space -> (space, space + 1)
+            | None -> (len, len)
+          in
+          let value =
+            String.trim
+              (String.sub text value_start (value_end - value_start))
+          in
+          if name = "" then go next acc
+          else go next ((name, value) :: acc)
+  in
+  go 0 []
+
+let exec name input =
+  let input = String.trim input in
+  match name with
+  | "cxu-lang-list" -> Ok (list_lines ())
+  | "cxu-lang-status" -> Ok (status_lines ())
+  | "cxu-lang-help" -> Ok (help_lines ())
+  | "cxu-lang-t" -> (
+      match split_words input with
+      | [] -> Error "usage: /cxu-lang-t <key> [name=value ...]"
+      | key :: _ ->
+          let rest =
+            let start = String.length key in
+            if start >= String.length input then ""
+            else
+              String.trim
+                (String.sub input start
+                   (String.length input - start))
+          in
+          Ok [ t ~values:(parse_values rest) key ])
+  | "cxu-lang" -> (
+      if input = "" || input = "list" then Ok (list_lines ())
+      else if input = "status" then Ok (status_lines ())
+      else if input = "help" then Ok (help_lines ())
+      else
+        match normalize input with
+        | Some code ->
+            set_locale code;
+            Ok
+              [
+                ui_t code "changed"
+                  [ ("label", label_of code); ("code", code) ];
+                t ~locale:code "app.language" ^ ": "
+                ^ label_of code;
+                ui code "note";
+              ]
+        | None ->
+            Error
+              (ui_t (current_locale ()) "unknown"
+                 [ ("input", input) ]
+              ^ " ("
+              ^ String.concat " " (List.map fst locale_options)
+              ^ ")"))
+  | other -> Error ("Unknown command: " ^ other)
+
+let slot_text () =
+  let current = current_locale () in
+  Printf.sprintf "cxu-lang: %s (/cxu-lang)" (label_of current)

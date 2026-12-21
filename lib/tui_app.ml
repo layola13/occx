@@ -1630,7 +1630,7 @@ let split_status state ~other_id ~live ~running ~queued_count ~now =
     | Some live -> live.Tui_live.permission <> None
     | None -> false
   in
-  if waiting_permission then Some "Waiting for permission"
+  if waiting_permission then Some (I18n.tr "Waiting for permission")
   else if state.form_owner = Some other_id && state.form_prompt <> None
   then Some "Waiting for answer"
   else if running then
@@ -1639,7 +1639,7 @@ let split_status state ~other_id ~live ~running ~queued_count ~now =
       ^ split_elapsed
           (Option.bind live (fun live -> live.Tui_live.started_at))
           now)
-  else if queued_count > 0 then Some "Queued"
+  else if queued_count > 0 then Some (I18n.tr "Queued")
   else None
 
 let split_foreign_running other_id =
@@ -1663,7 +1663,7 @@ let split_pane_of state ~split_dir ~session ~live ~now =
     split_dir;
     other_id;
     other_title =
-      Option.value session.title ~default:"Untitled session";
+      Option.value session.title ~default:(I18n.tr "Untitled session");
     other_lines = split_lines_of ~session ~live ~queued_texts;
     other_running = running;
     other_status =
@@ -1923,7 +1923,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
     | None ->
         Tui_sidebar.create_sidebar
           ~title:
-            (Option.value tui.Tui.session.title ~default:"Untitled session")
+            (Option.value tui.Tui.session.title ~default:(I18n.tr "Untitled session"))
           ?directory:
             (if tui.Tui.directory = "" then None else Some tui.Tui.directory)
           ~theme:tui.Tui.theme ~color_enabled:tui.Tui.color_enabled ()
@@ -3254,7 +3254,7 @@ let tab_menu_actions state =
                   {
                     menu_title =
                       Option.value entry.tab.title
-                        ~default:"Untitled session";
+                        ~default:(I18n.tr "Untitled session");
                     menu_run = true;
                   })
                 closed)
@@ -3533,7 +3533,7 @@ let switch_session state (session : Session.t) =
     update_sidebar state (fun sidebar ->
         {
           sidebar with
-          title = Option.value session.title ~default:"Untitled session";
+          title = Option.value session.title ~default:(I18n.tr "Untitled session");
           title_pending = session.title = None;
         })
   in
@@ -4172,7 +4172,7 @@ let open_dialog state kind =
     | Plugins_list ->
         (* built by open_plugins_dialog below (needs entries) *)
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
-          ~title:"Plugins" ~title_placeholder:"Search" []
+          ~title:(I18n.tr "Plugins") ~title_placeholder:(I18n.tr "Search") []
     | Plugin_dialog ->
         (* built by the caller (open_plugin_dialog) *)
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
@@ -4365,14 +4365,14 @@ let open_dialog state kind =
         (* dialog-timeline.tsx: user messages newest first, title is
            the text with newlines flattened, footer Locale.time *)
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Sessions
-          ~title:"Timeline" ~title_placeholder:"Search timeline"
+          ~title:(I18n.tr "Timeline") ~title_placeholder:(I18n.tr "Search timeline")
           ~size:Tui_dialog.Large ~search_in_title:true ~flat:true
           (user_message_options state)
     | Fork ->
         (* dialog-fork.tsx: Full session first, then user messages
            newest first *)
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Sessions
-          ~title:"Fork session" ~title_placeholder:"Search"
+          ~title:(I18n.tr "Fork session") ~title_placeholder:(I18n.tr "Search")
           ~size:Tui_dialog.Large ~flat:true
           (Tui_dialog.make_item ~value:"" ~title:"Full session" ()
            :: user_message_options state)
@@ -4402,7 +4402,7 @@ let open_dialog state kind =
         let count = List.length queued in
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
           ~title:"Queued prompts"
-          ~title_placeholder:"Search queued prompts" ~search_in_title:true
+          ~title_placeholder:(I18n.tr "Search queued prompts") ~search_in_title:true
           ~flat:true
           ~footer_actions:
             [ ("delete", "ctrl+d"); ("undo", "ctrl+u"); ("steer", "enter") ]
@@ -4417,24 +4417,24 @@ let open_dialog state kind =
         (* routes/session UserMessage onMouseUp delivery=steer:
            DialogSelect, no filter under new designs *)
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
-          ~title:"Pending steer" ~title_placeholder:"Search actions"
+          ~title:"Pending steer" ~title_placeholder:(I18n.tr "Search actions")
           ~search_in_title:true ~flat:true
           [
             Tui_dialog.make_item ~value:"queue" ~title:"Move to queue" ();
-            Tui_dialog.make_item ~value:"cancel" ~title:"Delete" ();
+            Tui_dialog.make_item ~value:"cancel" ~title:(I18n.tr "Delete") ();
           ]
     | Diff_base -> diff_base_dialog state ~status:`Loading []
     | Message_actions ->
         (* dialog-message.tsx: Jump to / Revert / Copy / Fork *)
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
-          ~title:"Message Actions" ~title_placeholder:"Search actions"
+          ~title:"Message Actions" ~title_placeholder:(I18n.tr "Search actions")
           ~search_in_title:true ~flat:true
           [
             Tui_dialog.make_item ~value:"message.jump" ~title:"Jump to"
               ~description:"view message in session" ();
             Tui_dialog.make_item ~value:"session.revert" ~title:"Revert"
               ~description:"undo messages and file changes" ();
-            Tui_dialog.make_item ~value:"message.copy" ~title:"Copy"
+            Tui_dialog.make_item ~value:"message.copy" ~title:(I18n.tr "Copy")
               ~description:"message text to clipboard" ();
             Tui_dialog.make_item ~value:"session.fork" ~title:"Fork"
               ~description:"create a new session" ();
@@ -4822,7 +4822,7 @@ let open_panel state kind =
           ~copied:state.debug_copied state.debug_entries
     | Usage -> Tui_dialogs.usage_panel ~theme ~color_enabled state.usage_lines
     | Usage_model ->
-        Tui_dialogs.make_panel ~theme ~color_enabled ~title:"Usage" []
+        Tui_dialogs.make_panel ~theme ~color_enabled ~title:(I18n.tr "Usage") []
     | Rename ->
         Tui_dialogs.make_panel ~theme ~color_enabled
           ~title:Tui_dialogs.rename_title
@@ -4900,7 +4900,7 @@ let open_panel state kind =
         Tui_dialogs.make_panel ~theme ~color_enabled
           ~title:Tui_screens.btw_title
           ~footer_actions:[ ("submit", "enter") ]
-          [ (if state.rename_text = "" then "Ask anything"
+          [ (if state.rename_text = "" then (I18n.tr "Ask anything")
              else state.rename_text) ]
     | Worktree_name ->
         (* dialog-worktree-name.tsx *)
@@ -4958,7 +4958,7 @@ let open_panel state kind =
            the compaction admission through the caller *)
         let count = List.length (Session.history tui.Tui.session) in
         Tui_dialogs.make_panel ~theme ~color_enabled
-          ~title:"Compact session"
+          ~title:(I18n.tr "Compact session")
           ~footer_actions:[ ("compact", "enter") ]
           [
             Printf.sprintf "%d messages in this session" count;
@@ -4972,7 +4972,7 @@ let open_panel state kind =
            else state.screens.diff_lines)
     | Plugins ->
         (* feature-plugins/system/plugins.tsx *)
-        Tui_dialogs.make_panel ~theme ~color_enabled ~title:"Plugins"
+        Tui_dialogs.make_panel ~theme ~color_enabled ~title:(I18n.tr "Plugins")
           ~footer_actions:
             [
               ("show internal", "ctrl+a");
@@ -5117,7 +5117,7 @@ let open_go_upsell_connect ?title state =
       state with
       go_attempt = None;
       go_connect_title =
-        Option.value title ~default:"Connect an integration";
+        Option.value title ~default:(I18n.tr "Connect an integration");
     }
     Go_upsell_connect
 
@@ -5666,7 +5666,7 @@ let visible_plugin_entries state =
     ~show_internal:state.plugin_show_internal (plugin_entries state)
 
 (* plugins.tsx PluginsDialog: DialogSelect, dialog size large,
-   title Plugins, search placeholder "Search", TUI/Server
+   title Plugins, search placeholder (I18n.tr "Search"), TUI/Server
    categories, failed gutter x + error footer, footerHints
    view error (enter, server error only) + show/hide internal
    (ctrl+a), actions check (ctrl+r) / view error (space, TUI) /
@@ -5762,7 +5762,7 @@ let plugins_dialog state ?filter ?selected () =
   let dialog =
     Tui_dialog.create ~theme:tui.Tui.theme
       ~color_enabled:tui.Tui.color_enabled ~kind:Tui_dialog.Commands
-      ~title:"Plugins" ~title_placeholder:"Search"
+      ~title:(I18n.tr "Plugins") ~title_placeholder:(I18n.tr "Search")
       ~size:Tui_dialog.Large ~new_designs:(new_designs state) ~footer_actions
       ~footer_secondary:(List.length secondary) options
   in
@@ -6023,7 +6023,7 @@ let open_subagents_composer state =
               (fun item -> item)
               [
                 (if cost > 0. then Some (Tui_util.money cost) else None);
-                (if drive_running e.id then Some "Running" else None);
+                (if drive_running e.id then Some (I18n.tr "Running") else None);
               ]
           in
           (match e.gutter with Some g -> g ^ " " | None -> "")
@@ -6999,7 +6999,7 @@ let rec dispatch_command state command =
         | `Handled -> (state, Continue)
         | `Error message ->
             ( show_toast state
-                (Tui_screens.toast_make ~title:"Failed to run command"
+                (Tui_screens.toast_make ~title:(I18n.tr "Failed to run command")
                    ~variant:Tui_screens.Toast_error message),
               Continue )
         | `Text text -> begin
@@ -7675,7 +7675,7 @@ let rec open_connect_method state (choice : Connect.choice) =
       (* Hidden-only form (the OpenCode account server field):
          the original submits the defaults immediately instead
          of showing a form. Parking in Connect_form rendered
-         "Connecting..." and only finished on the next keypress,
+         (I18n.tr "Connecting...") and only finished on the next keypress,
          so the login panel appeared seconds late (or never
          until input). Open the method view now and hand the
          executor the default answers, exactly as
@@ -8406,7 +8406,7 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
               | Some (Error message) ->
                   ( show_toast state
                       (Tui_screens.toast_make
-                         ~title:"Failed to run command"
+                         ~title:(I18n.tr "Failed to run command")
                          ~variant:Tui_screens.Toast_error message),
                     Continue )
               | None when name = "goal" ->
@@ -8436,7 +8436,7 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
                         | Error message ->
                             ( show_toast state
                                 (Tui_screens.toast_make
-                                   ~title:"Failed to run command"
+                                   ~title:(I18n.tr "Failed to run command")
                                    ~variant:Tui_screens.Toast_error
                                    message),
                               Continue ))
@@ -10666,7 +10666,7 @@ let connect_form_dialog state form (field : Auth_login.form_field) =
     let dialog =
       Tui_dialog.create ~theme:tui.Tui.theme
         ~color_enabled:tui.Tui.color_enabled ~kind:Tui_dialog.Commands
-        ~title ~title_placeholder:"Search" options
+        ~title ~title_placeholder:(I18n.tr "Search") options
     in
     {
       dialog with
@@ -11842,7 +11842,7 @@ let form_lines ?color ~width state (view : Form_present.view) =
           (fun field ->
             Tui.truncate 24 (Form_present.field_label field))
           fields
-        @ [ "Submit" ]
+        @ [ (I18n.tr "Submit") ]
       in
       let total =
         List.fold_left (fun acc l -> acc + Tui.text_width l + 2) 0 labels
@@ -11988,7 +11988,7 @@ let form_lines ?color ~width state (view : Form_present.view) =
             let custom_rows =
               if Form_present.has_custom field then
                 option_row (List.length rows)
-                  (if view.text = "" then "Type your own answer"
+                  (if view.text = "" then (I18n.tr "Type your own answer")
                    else view.text)
                   None
                   (match answer with
@@ -12078,7 +12078,7 @@ let form_mouse_step state kind ~x ~y =
                 (fun field ->
                   Tui.truncate 24 (Form_present.field_label field))
                 view.view_fields
-              @ [ "Submit" ]
+              @ [ (I18n.tr "Submit") ]
             in
             let total =
               List.fold_left
@@ -12246,7 +12246,7 @@ let location_missing_lines ?color ~width state directory =
     row ~bg:actions_bg
       [
         ("  ", base);
-        ("Choose directory", base);
+        ((I18n.tr "Choose directory"), base);
         ( String.make
             (max 1 (width - 2 - 16 - String.length "enter confirm" - 2))
             ' ',
@@ -12468,7 +12468,7 @@ let content_lines_inner ?color ~width ~height state =
           else "         esc interrupt"
         in
         let hints =
-          if prompt_width >= 44 then "shift+tab agents  ctrl+p commands"
+          if prompt_width >= 44 then "shift+tab " ^ I18n.tr "agents" ^ "  ctrl+p " ^ I18n.tr "commands"
           else ""
         in
         let gap =
@@ -13295,7 +13295,7 @@ let plugins_panel_lines ~width ~height state =
           else ""
       in
       let lines =
-        "Plugins" :: ""
+        (I18n.tr "Plugins") :: ""
         :: (if entries = [] then [ "No plugins installed" ] else body)
         @ [ ""; hints ]
       in
@@ -13357,7 +13357,7 @@ let terminal_panel_lines ~width ~height state =
 
 let terminal_pane_lines ~width ~height state =
   let title =
-    if state.terminal_title = "" then "Terminal" else state.terminal_title
+    if state.terminal_title = "" then (I18n.tr "Terminal") else state.terminal_title
   in
   let body =
     match state.terminal_failure with
@@ -13384,7 +13384,7 @@ let terminal_pane_lines ~width ~height state =
         pad_line width "")
 
 let fork_pending_lines ~width ~height _state =
-  let lines = [ "Fork session"; ""; "Forking session…" ] in
+  let lines = [ (I18n.tr "Fork session"); ""; "Forking session…" ] in
   List.map (pad_line width) lines
   @ List.init (max 0 (height - List.length lines)) (fun _ ->
         pad_line width "")
@@ -14805,7 +14805,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 ( show_toast state
                     (Tui_screens.toast_make
                        ~variant:Tui_screens.Toast_info
-                       "Copied to clipboard"),
+                       (I18n.tr "Copied to clipboard")),
                   Copy_selection text )
           | None -> (state, Continue)
         else (state, Continue)
@@ -14821,7 +14821,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         else
           ( show_toast state
               (Tui_screens.toast_make ~variant:Tui_screens.Toast_info
-                 "Copied to clipboard"),
+                 (I18n.tr "Copied to clipboard")),
             Copy_selection text )
       else if state.scrollbar_drag <> None then
         match kind with
@@ -15293,8 +15293,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                             ("  yes  ", `Workspace "yes") ]
                       | Alert -> [ ("   ok   ", `Key 'M') ]
                       | Export_options when not (new_designs state) ->
-                          [ ("Copy", `Export "copy");
-                            ("Export", `Export "export") ]
+                          [ ((I18n.tr "Copy"), `Export "copy");
+                            ((I18n.tr "Export"), `Export "export") ]
                       | Btw -> [ ("copy response", `Char 'c');
                                  ("✓ copied", `Char 'c') ]
                       | Goal_panel ->
@@ -15604,7 +15604,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                           && x < sidebar_x + layout.sidebar_width ->
                        Some `Dismiss
                    | _ -> (
-                       match find_row "Connect provider" with
+                       match find_row (I18n.tr "Connect provider") with
                        | Some row
                          when y = row && x >= sidebar_x
                               && x < sidebar_x + layout.sidebar_width ->
@@ -15939,7 +15939,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               ( show_toast state
                   (Tui_screens.toast_make
                      ~variant:Tui_screens.Toast_info
-                     "Copied to clipboard"),
+                     (I18n.tr "Copied to clipboard")),
                 Copy_selection text )
         | _ -> ({ state with text_selection = None }, Continue)
       else if state.live.app.pasting then
@@ -18561,7 +18561,7 @@ let image_of_state state =
   | Some (Btw_prompt, _) ->
       Tui_pixel.prompt_image ~base:(base ())
         ~new_designs:(new_designs state) ~theme ~width ~height
-        ~title:Tui_screens.btw_title ~placeholder:"Ask anything"
+        ~title:Tui_screens.btw_title ~placeholder:(I18n.tr "Ask anything")
         ~value:state.rename_text ~cursor:state.rename_cursor ()
   | Some (Worktree_name, _) ->
       Tui_pixel.prompt_image ~base:(base ())

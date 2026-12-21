@@ -996,7 +996,7 @@ let usage_lines = function
             go
       in
       let row_lines =
-        (if go <> [] && rows <> [] then [ "Console limits" ] else [])
+        (if go <> [] && rows <> [] then [ (I18n.tr "Console limits") ] else [])
         @ List.map
             (fun (name, footer) ->
               match footer with

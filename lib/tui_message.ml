@@ -3887,7 +3887,7 @@ let reasoning_part_lines ?(color = true) ?(theme = Tui_theme.default)
             spinner_line ~color ~theme ~animations ~frame ~fg:header_fg
               (match (minimal && not expanded, title) with
                | true, Some t -> "Thinking: " ^ t
-               | _ -> "Thinking")
+               | _ -> (I18n.tr "Thinking"))
           else
             let toggle = if minimal then if open_ then "- " else "+ " else "" in
             let shown_title = if minimal && not expanded then title else None in
@@ -3977,7 +3977,7 @@ let reasoning_group_lines ?(color = true) ?(theme = Tui_theme.default)
               ~fg:theme.Tui_theme.text_base
               (match latest_title with
                | Some title -> "Thinking: " ^ title
-               | None -> "Thinking");
+               | None -> (I18n.tr "Thinking"));
         ]
       else
         let fg = Tui_theme.tint theme.Tui_theme.background_base warning 0.6 in
@@ -5250,7 +5250,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
          collapsed, status error line *)
       let running = status = "running" in
       let error =
-        if status = "killed" then Some "Command cancelled"
+        if status = "killed" then Some (I18n.tr "Command cancelled")
         else if status = "timeout" then Some "Command timed out"
         else
           match exit with

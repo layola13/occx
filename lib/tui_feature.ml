@@ -468,7 +468,7 @@ let diff_help_groups ~single ~tree ~fullscreen =
            ]
          else [])
       @ [
-          diff_help_row ~all:true [ "diff.close" ] "Close diff viewer";
+          diff_help_row ~all:true [ "diff.close" ] (I18n.tr "Close diff viewer");
         ] );
   ]
 

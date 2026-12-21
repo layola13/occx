@@ -2210,11 +2210,11 @@ let permission_always_lines ~action ~save =
       :: List.map (fun item -> "- " ^ item) save
 
 let permission_option_label = function
-  | "once" -> "Allow once"
+  | "once" -> (I18n.tr "Allow once")
   | "always" -> "Always allow"
   | "reject" -> "Reject"
   | "confirm" -> "Confirm"
-  | _ -> "Cancel"
+  | _ -> (I18n.tr "Cancel")
 
 (* routes/session/permission.ts permissionSemanticLabel *)
 let permission_semantic_label action title =

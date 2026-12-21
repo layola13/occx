@@ -50,7 +50,7 @@ type state = {
 
 (* routes/home.tsx placeholders *)
 let normal_placeholders =
-  [ "Fix a TODO in the codebase"; "What is the tech stack of this project?"; "Fix broken tests" ]
+  [ (I18n.tr "Fix a TODO in the codebase"); (I18n.tr "What is the tech stack of this project?"); (I18n.tr "Fix broken tests") ]
 
 let shell_placeholders = [ "ls -la"; "git status"; "pwd" ]
 
@@ -59,20 +59,21 @@ let placeholder_text state =
   match state.mode with
   | Normal ->
       let examples = Array.of_list normal_placeholders in
-      Printf.sprintf "Ask anything… \"%s\""
+      Printf.sprintf "%s… \"%s\"" (I18n.tr "Ask anything")
         examples.(state.placeholder_index mod Array.length examples)
   | Shell ->
       let examples = Array.of_list shell_placeholders in
-      Printf.sprintf "Run a command… \"%s\""
+      Printf.sprintf "%s… \"%s\"" (I18n.tr "Run a command")
         examples.(state.placeholder_index mod Array.length examples)
 
 (* config/keybind.ts: leader ctrl+x, app.exit ctrl+c/ctrl+d/<leader>q,
    command.palette.show ctrl+p, agent.cycle shift+tab,
    input.submit return, input.newline shift+return/ctrl+j *)
-let footer_hints = "shift+tab agents  ctrl+p commands"
+let footer_hints () =
+  "shift+tab " ^ I18n.tr "agents" ^ "  ctrl+p " ^ I18n.tr "commands"
 
 let shell_footer_hints width =
-  if width < 44 then "esc shell" else "esc exit shell mode"
+  if width < 44 then "esc shell" else "esc " ^ I18n.tr "exit shell mode"
 
 (* util/locale.ts titlecase: uppercase each word-boundary letter *)
 let titlecase s =
@@ -527,7 +528,7 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
         else
           let items, _shortcuts =
             Tui_util.prompt_footer_layout ~width:(max 0 (width - 8))
-              ~core ~extras ~shortcuts:[ "ctrl+p commands" ]
+              ~core ~extras ~shortcuts:[ "ctrl+p " ^ I18n.tr "commands" ]
           in
           if items = [] then None
           else Some (String.concat " \u{00b7} " items)
@@ -542,12 +543,12 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
           if prefix_visible = "" then usage
           else prefix_visible ^ " \u{00b7} " ^ usage
         in
-        if width >= 44 then right ^ "  ctrl+p commands" else right
+        if width >= 44 then right ^ "  ctrl+p " ^ I18n.tr "commands" else right
     | Normal, None ->
         if prefix_visible <> "" then
-          if width >= 44 then prefix_visible ^ "  ctrl+p commands"
+          if width >= 44 then prefix_visible ^ "  ctrl+p " ^ I18n.tr "commands"
           else prefix_visible
-        else if width >= 44 then footer_hints
+        else if width >= 44 then footer_hints ()
         else ""
     | Shell, _ -> shell_footer_hints width
   in
@@ -574,7 +575,7 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
               else
                 "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
                 ^ " "
-                ^ styled ?color state ~fg:theme.text_muted "commands"
+                ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands")
         | None ->
             if prefix <> [] then
               prefix_styled
@@ -582,18 +583,18 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
                 else
                   "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
                   ^ " "
-                  ^ styled ?color state ~fg:theme.text_muted "commands"
+                  ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands")
             else if width < 44 then ""
             else
               styled ?color state ~fg:theme.text_base "shift+tab"
-              ^ " " ^ styled ?color state ~fg:theme.text_muted "agents"
+              ^ " " ^ styled ?color state ~fg:theme.text_muted (I18n.tr "agents")
               ^ "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
-              ^ " " ^ styled ?color state ~fg:theme.text_muted "commands")
+              ^ " " ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands"))
     | Shell ->
         styled ?color state ~fg:theme.text_base "esc"
         ^ " "
         ^ styled ?color state ~fg:theme.text_muted
-            (if width < 44 then "shell" else "exit shell mode")
+            (if width < 44 then "shell" else I18n.tr "exit shell mode")
   in
   (* prompt footer: location left, hints right *)
   let directory = state.directory in
