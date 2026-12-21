@@ -13914,8 +13914,12 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
         ~deadline:(Unix.gettimeofday () +. 30.0)
         ()
     with
-    | Error _ -> None
+    | Error message ->
+        Debug_log.logf "run_remote %s %s error: %s" method_ path message;
+        None
     | Ok collected -> (
+        Debug_log.logf "run_remote %s %s raw_bytes=%d" method_ path
+          (String.length collected.raw);
         match Http_engine.split_head collected.raw with
         | Some (code, _headers, text) -> Some (code, text)
         | None -> None)
