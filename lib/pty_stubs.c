@@ -42,11 +42,10 @@ CAMLprim value ocaml_pty_spawn(value argv, value env, value cwd,
                                value cols, value rows) {
   CAMLparam5(argv, env, cwd, cols, rows);
 #ifdef _WIN32
-  /* No forkpty on Windows. A ConPTY spawn needs two pipes (input
-     and output) while this extern returns a single master fd the
-     OCaml side both reads and writes, so a faithful binding needs
-     an OCaml-side shape change; until then fail loudly with
-     ENOSYS instead of pretending a pipe is a terminal. */
+  /* No forkpty on Windows, and this extern's single master fd
+     cannot express a ConPTY's two pipes; the Windows spawn is
+     ocaml_pty_spawn_conpty below and pty.ml dispatches on
+     Spawn.is_windows.  Fail loudly if this is reached there. */
   (void)argv;
   (void)env;
   (void)cwd;
@@ -108,6 +107,8 @@ CAMLprim value ocaml_pty_spawn(value argv, value env, value cwd,
 CAMLprim value ocaml_pty_resize(value fd, value cols, value rows) {
   CAMLparam3(fd, cols, rows);
 #ifdef _WIN32
+  /* Windows resize goes through ocaml_pty_resize_conpty (the
+     HPCON, not a pipe fd); see below. */
   (void)fd;
   (void)cols;
   (void)rows;
@@ -122,6 +123,468 @@ CAMLprim value ocaml_pty_resize(value fd, value cols, value rows) {
 #endif
   CAMLreturn(Val_unit);
 }
+
+/* --- Windows ConPTY (stage 4) ---
+
+   A pseudoconsole has two pipes, not one master fd: the parent
+   writes keystrokes to the input pipe and reads rendered output
+   from the output pipe, and Resize/Close act on the HPCON.  So
+   the Windows spawn is a separate extern returning
+   (pid, input_fd, output_fd, hpcon, process_handle, job_handle);
+   lib/pty.ml keeps both fds plus the handles in its proc record
+   (on Unix input == output == the forkpty master and the handles
+   are 0).  Handles cross as nativeint; the pipe HANDLEs cross as
+   Unix.file_descr, which is a HANDLE stored as a long in the
+   OCaml win32 Unix library (same convention as spawn_stubs.c).
+
+   CreatePseudoConsole & friends are resolved with GetProcAddress
+   instead of linked directly: they exist only on Windows 10
+   1809+, and a static kernel32 import would stop the whole
+   executable from starting on older Windows.  When they are
+   missing the spawn raises ENOSYS, like the pre-ConPTY stub.
+
+   The child is put in a job object (CREATE_SUSPENDED, assign,
+   resume) with KILL_ON_JOB_CLOSE, so kill terminates the whole
+   process tree the way Unix kill(-pid, SIGHUP) reaches the
+   session, and closing the job handle in close_proc cannot leak
+   a shell's children.  If job creation/assignment fails the
+   spawn still proceeds with job = 0 and kill falls back to
+   TerminateProcess on the shell alone. */
+
+#ifdef _WIN32
+
+typedef void *ocaml_hpcon;
+typedef HRESULT(WINAPI *ocaml_create_pseudo_console_fn)(COORD, HANDLE,
+                                                         HANDLE, DWORD,
+                                                         ocaml_hpcon *);
+typedef HRESULT(WINAPI *ocaml_resize_pseudo_console_fn)(ocaml_hpcon, COORD);
+typedef void(WINAPI *ocaml_close_pseudo_console_fn)(ocaml_hpcon);
+
+#ifndef PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE
+#define PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE 0x00020016
+#endif
+
+static ocaml_create_pseudo_console_fn ocaml_create_pseudo_console;
+static ocaml_resize_pseudo_console_fn ocaml_resize_pseudo_console;
+static ocaml_close_pseudo_console_fn ocaml_close_pseudo_console;
+
+static int ocaml_conpty_load(void) {
+  static int tried = 0;
+  static int available = 0;
+  if (!tried) {
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    tried = 1;
+    if (kernel32) {
+      ocaml_create_pseudo_console =
+          (ocaml_create_pseudo_console_fn)GetProcAddress(
+              kernel32, "CreatePseudoConsole");
+      ocaml_resize_pseudo_console =
+          (ocaml_resize_pseudo_console_fn)GetProcAddress(
+              kernel32, "ResizePseudoConsole");
+      ocaml_close_pseudo_console =
+          (ocaml_close_pseudo_console_fn)GetProcAddress(
+              kernel32, "ClosePseudoConsole");
+      available = ocaml_create_pseudo_console &&
+                  ocaml_resize_pseudo_console &&
+                  ocaml_close_pseudo_console;
+    }
+  }
+  return available;
+}
+
+static int ocaml_conpty_errno(DWORD error) {
+  switch (error) {
+  case ERROR_FILE_NOT_FOUND:
+  case ERROR_PATH_NOT_FOUND:
+    return ENOENT;
+  case ERROR_ACCESS_DENIED:
+    return EACCES;
+  case ERROR_INVALID_PARAMETER:
+    return EINVAL;
+  default:
+    return EIO;
+  }
+}
+
+static COORD ocaml_conpty_size(value cols, value rows) {
+  COORD size;
+  int c = Int_val(cols);
+  int r = Int_val(rows);
+  if (c < 1) c = 1;
+  if (c > 32767) c = 32767;
+  if (r < 1) r = 1;
+  if (r > 32767) r = 32767;
+  size.X = (SHORT)c;
+  size.Y = (SHORT)r;
+  return size;
+}
+
+/* Append one argument to a CreateProcess command line using the
+   standard quoting rules (quote when empty or containing space,
+   tab or quote; backslashes double before a quote or at the
+   closing quote).  Returns the new buffer/length via pointers,
+   or 0 on allocation failure. */
+static int ocaml_conpty_append_arg(char **buf, size_t *len, size_t *cap,
+                                   const char *arg, int first) {
+  size_t arg_len = strlen(arg);
+  int quote = arg_len == 0;
+  for (size_t i = 0; i < arg_len && !quote; i++)
+    if (arg[i] == ' ' || arg[i] == '\t' || arg[i] == '"') quote = 1;
+  size_t need = *len + (first ? 0 : 1) + arg_len * 2 + 3;
+  if (need > *cap) {
+    size_t new_cap = *cap ? *cap : 256;
+    while (new_cap < need) new_cap *= 2;
+    char *grown = realloc(*buf, new_cap);
+    if (!grown) return 0;
+    *buf = grown;
+    *cap = new_cap;
+  }
+  char *out = *buf + *len;
+  if (!first) *out++ = ' ';
+  if (!quote) {
+    memcpy(out, arg, arg_len);
+    out += arg_len;
+  } else {
+    *out++ = '"';
+    size_t backslashes = 0;
+    for (size_t i = 0; i < arg_len; i++) {
+      if (arg[i] == '\\') {
+        backslashes++;
+      } else if (arg[i] == '"') {
+        for (size_t j = 0; j < backslashes * 2 + 1; j++) *out++ = '\\';
+        backslashes = 0;
+        *out++ = '"';
+      } else {
+        for (size_t j = 0; j < backslashes; j++) *out++ = '\\';
+        backslashes = 0;
+        *out++ = arg[i];
+      }
+    }
+    for (size_t j = 0; j < backslashes * 2; j++) *out++ = '\\';
+    *out++ = '"';
+  }
+  *out = '\0';
+  *len = (size_t)(out - *buf);
+  return 1;
+}
+
+CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
+                                      value cols, value rows) {
+  CAMLparam5(argv, env, cwd, cols, rows);
+  CAMLlocal1(result);
+  if (!ocaml_conpty_load()) unix_error(ENOSYS, "pty_spawn_conpty", Nothing);
+
+  int argc = Wosize_val(argv);
+  int envc = Wosize_val(env);
+  if (argc == 0) unix_error(EINVAL, "pty_spawn_conpty", Nothing);
+
+  /* Build the command line and the double-NUL-terminated ANSI
+     environment block before touching any handles, so allocation
+     failure cannot leak a pseudoconsole.  Strings are copied out
+     of the OCaml heap first (no OCaml allocation below until the
+     result tuple, and the copies make that irrelevant anyway). */
+  char *cmdline = NULL;
+  size_t cmdline_len = 0, cmdline_cap = 0;
+  for (int i = 0; i < argc; i++) {
+    if (!ocaml_conpty_append_arg(&cmdline, &cmdline_len, &cmdline_cap,
+                                 String_val(Field(argv, i)), i == 0)) {
+      free(cmdline);
+      caml_failwith("pty spawn conpty: out of memory");
+    }
+  }
+  size_t env_size = 1;
+  for (int i = 0; i < envc; i++)
+    env_size += caml_string_length(Field(env, i)) + 1;
+  char *env_block = malloc(env_size);
+  char *ccwd = strdup(String_val(cwd));
+  if (!env_block || !ccwd) {
+    free(cmdline);
+    free(env_block);
+    free(ccwd);
+    caml_failwith("pty spawn conpty: out of memory");
+  }
+  char *env_out = env_block;
+  for (int i = 0; i < envc; i++) {
+    size_t entry_len = caml_string_length(Field(env, i));
+    memcpy(env_out, String_val(Field(env, i)), entry_len);
+    env_out += entry_len;
+    *env_out++ = '\0';
+  }
+  *env_out = '\0';
+
+  HANDLE input_read = NULL, input_write = NULL;
+  HANDLE output_read = NULL, output_write = NULL;
+  ocaml_hpcon hpcon = NULL;
+  HANDLE job = NULL;
+  LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
+  DWORD error = 0;
+
+  /* NULL security attributes: none of the four ends is
+     inheritable.  The pseudoconsole duplicates its two ends into
+     conhost; our two ends are the parent's alone (the close-on-
+     exec the OCaml side also requests is then a no-op). */
+  if (!CreatePipe(&input_read, &input_write, NULL, 65536) ||
+      !CreatePipe(&output_read, &output_write, NULL, 65536)) {
+    error = GetLastError();
+    goto fail;
+  }
+  {
+    HRESULT hr = ocaml_create_pseudo_console(
+        ocaml_conpty_size(cols, rows), input_read, output_write, 0, &hpcon);
+    if (FAILED(hr)) {
+      error = (DWORD)hr;
+      goto fail;
+    }
+  }
+  /* The pseudoconsole owns its ends now. */
+  CloseHandle(input_read);
+  input_read = NULL;
+  CloseHandle(output_write);
+  output_write = NULL;
+
+  {
+    SIZE_T attrs_size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &attrs_size);
+    attrs = malloc(attrs_size);
+    if (!attrs) {
+      free(cmdline);
+      free(env_block);
+      free(ccwd);
+      CloseHandle(input_write);
+      CloseHandle(output_read);
+      ocaml_close_pseudo_console(hpcon);
+      caml_failwith("pty spawn conpty: out of memory");
+    }
+    if (!InitializeProcThreadAttributeList(attrs, 1, 0, &attrs_size) ||
+        !UpdateProcThreadAttribute(attrs, 0,
+                                   PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                                   hpcon, sizeof(hpcon), NULL, NULL)) {
+      error = GetLastError();
+      goto fail;
+    }
+  }
+
+  job = CreateJobObjectA(NULL, NULL);
+  if (job) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+    memset(&limits, 0, sizeof(limits));
+    limits.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                                 &limits, sizeof(limits))) {
+      CloseHandle(job);
+      job = NULL;
+    }
+  }
+
+  STARTUPINFOEXA startup;
+  PROCESS_INFORMATION process;
+  memset(&startup, 0, sizeof(startup));
+  memset(&process, 0, sizeof(process));
+  startup.StartupInfo.cb = sizeof(startup);
+  startup.lpAttributeList = attrs;
+  /* lpApplicationName NULL: CreateProcess searches the exe
+     directory, current directory, system directories and PATH
+     and appends .exe to a bare name, matching how the OCaml side
+     resolved the command.  A relative path containing a
+     separator is made absolute against the spawn cwd there,
+     since this search does not use lpCurrentDirectory. */
+  if (!CreateProcessA(NULL, cmdline, NULL, NULL, FALSE,
+                      EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
+                      env_block, ccwd[0] != '\0' ? ccwd : NULL,
+                      &startup.StartupInfo, &process)) {
+    error = GetLastError();
+    goto fail;
+  }
+  if (job && !AssignProcessToJobObject(job, process.hProcess)) {
+    CloseHandle(job);
+    job = NULL;
+  }
+  ResumeThread(process.hThread);
+  CloseHandle(process.hThread);
+
+  DeleteProcThreadAttributeList(attrs);
+  free(attrs);
+  free(cmdline);
+  free(env_block);
+  free(ccwd);
+
+  result = caml_alloc_tuple(6);
+  Store_field(result, 0, Val_int((int)process.dwProcessId));
+  Store_field(result, 1, Val_long((intnat)input_write));
+  Store_field(result, 2, Val_long((intnat)output_read));
+  Store_field(result, 3, caml_copy_nativeint((intnat)hpcon));
+  Store_field(result, 4, caml_copy_nativeint((intnat)process.hProcess));
+  Store_field(result, 5, caml_copy_nativeint((intnat)job));
+  CAMLreturn(result);
+
+fail:
+  if (attrs) {
+    DeleteProcThreadAttributeList(attrs);
+    free(attrs);
+  }
+  if (job) CloseHandle(job);
+  if (hpcon) ocaml_close_pseudo_console(hpcon);
+  if (input_read) CloseHandle(input_read);
+  if (input_write) CloseHandle(input_write);
+  if (output_read) CloseHandle(output_read);
+  if (output_write) CloseHandle(output_write);
+  free(cmdline);
+  free(env_block);
+  free(ccwd);
+  unix_error(ocaml_conpty_errno(error), "pty_spawn_conpty", Nothing);
+  CAMLreturn(Val_unit); /* unreachable: unix_error raises */
+}
+
+CAMLprim value ocaml_pty_resize_conpty(value hpcon, value cols, value rows) {
+  CAMLparam3(hpcon, cols, rows);
+  if (!ocaml_conpty_load() || Nativeint_val(hpcon) == 0)
+    unix_error(ENOSYS, "pty_resize_conpty", Nothing);
+  HRESULT hr = ocaml_resize_pseudo_console(
+      (ocaml_hpcon)Nativeint_val(hpcon), ocaml_conpty_size(cols, rows));
+  if (FAILED(hr))
+    unix_error(ocaml_conpty_errno((DWORD)hr), "pty_resize_conpty", Nothing);
+  CAMLreturn(Val_unit);
+}
+
+struct ocaml_conpty_close_request {
+  ocaml_hpcon hpcon;
+  ocaml_close_pseudo_console_fn close_fn;
+};
+
+static DWORD WINAPI ocaml_conpty_close_thread(void *param) {
+  struct ocaml_conpty_close_request *request = param;
+  request->close_fn(request->hpcon);
+  free(request);
+  return 0;
+}
+
+/* ClosePseudoConsole can block until the output pipe is drained
+   (conhost flushes its final frame on close), and the caller is
+   the single-threaded server loop that would do the draining, so
+   the close runs on a detached thread; the output pipe then
+   reaches EOF asynchronously and the OCaml poll drains the final
+   bytes before reporting the exit. */
+CAMLprim value ocaml_pty_close_conpty(value hpcon) {
+  CAMLparam1(hpcon);
+  ocaml_hpcon handle = (ocaml_hpcon)Nativeint_val(hpcon);
+  if (handle && ocaml_conpty_load()) {
+    struct ocaml_conpty_close_request *request = malloc(sizeof(*request));
+    HANDLE thread = NULL;
+    if (request) {
+      request->hpcon = handle;
+      request->close_fn = ocaml_close_pseudo_console;
+      thread = CreateThread(NULL, 0, ocaml_conpty_close_thread, request, 0,
+                            NULL);
+    }
+    if (thread) {
+      CloseHandle(thread);
+    } else {
+      free(request);
+      ocaml_close_pseudo_console(handle);
+    }
+  }
+  CAMLreturn(Val_unit);
+}
+
+/* Non-blocking exit check on the process handle kept from
+   CreateProcess: the pid is not in the OCaml runtime's
+   create_process table, so Unix.waitpid cannot reap it.
+   Returns None while running, Some exit_code once exited. */
+CAMLprim value ocaml_pty_wait_conpty(value process_handle) {
+  CAMLparam1(process_handle);
+  CAMLlocal1(result);
+  HANDLE handle = (HANDLE)Nativeint_val(process_handle);
+  if (!handle) unix_error(EINVAL, "pty_wait_conpty", Nothing);
+  DWORD wait = WaitForSingleObject(handle, 0);
+  if (wait == WAIT_TIMEOUT) {
+    CAMLreturn(Val_none);
+  }
+  if (wait != WAIT_OBJECT_0)
+    unix_error(ocaml_conpty_errno(GetLastError()), "pty_wait_conpty",
+               Nothing);
+  DWORD exit_code = 0;
+  if (!GetExitCodeProcess(handle, &exit_code))
+    unix_error(ocaml_conpty_errno(GetLastError()), "pty_wait_conpty",
+               Nothing);
+  result = caml_alloc(1, 0);
+  Store_field(result, 0, Val_int((int)exit_code));
+  CAMLreturn(result);
+}
+
+/* Terminate the job (whole tree) when there is one, else just
+   the shell process.  Best-effort like Unix.kill in kill_proc:
+   already-exited is not an error. */
+CAMLprim value ocaml_pty_kill_conpty(value process_handle, value job_handle) {
+  CAMLparam2(process_handle, job_handle);
+  HANDLE job = (HANDLE)Nativeint_val(job_handle);
+  HANDLE process = (HANDLE)Nativeint_val(process_handle);
+  if (job) {
+    TerminateJobObject(job, 1);
+  } else if (process) {
+    TerminateProcess(process, 1);
+  }
+  CAMLreturn(Val_unit);
+}
+
+CAMLprim value ocaml_pty_close_handle_conpty(value handle) {
+  CAMLparam1(handle);
+  HANDLE win_handle = (HANDLE)Nativeint_val(handle);
+  if (win_handle) CloseHandle(win_handle);
+  CAMLreturn(Val_unit);
+}
+
+#else /* !_WIN32: ConPTY externs exist so pty.ml links everywhere;
+         they are never called off Windows. */
+
+CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
+                                      value cols, value rows) {
+  CAMLparam5(argv, env, cwd, cols, rows);
+  (void)argv;
+  (void)env;
+  (void)cwd;
+  (void)cols;
+  (void)rows;
+  unix_error(ENOSYS, "pty_spawn_conpty", Nothing);
+  CAMLreturn(Val_unit); /* unreachable: unix_error raises */
+}
+
+CAMLprim value ocaml_pty_resize_conpty(value hpcon, value cols, value rows) {
+  CAMLparam3(hpcon, cols, rows);
+  (void)hpcon;
+  (void)cols;
+  (void)rows;
+  unix_error(ENOSYS, "pty_resize_conpty", Nothing);
+  CAMLreturn(Val_unit); /* unreachable: unix_error raises */
+}
+
+CAMLprim value ocaml_pty_close_conpty(value hpcon) {
+  CAMLparam1(hpcon);
+  (void)hpcon;
+  CAMLreturn(Val_unit);
+}
+
+CAMLprim value ocaml_pty_wait_conpty(value process_handle) {
+  CAMLparam1(process_handle);
+  (void)process_handle;
+  unix_error(ENOSYS, "pty_wait_conpty", Nothing);
+  CAMLreturn(Val_unit); /* unreachable: unix_error raises */
+}
+
+CAMLprim value ocaml_pty_kill_conpty(value process_handle, value job_handle) {
+  CAMLparam2(process_handle, job_handle);
+  (void)process_handle;
+  (void)job_handle;
+  CAMLreturn(Val_unit);
+}
+
+CAMLprim value ocaml_pty_close_handle_conpty(value handle) {
+  CAMLparam1(handle);
+  (void)handle;
+  CAMLreturn(Val_unit);
+}
+
+#endif /* _WIN32 */
 
 /* glibc 2.31 (Ubuntu 20.04 / Debian 11, the original's floor)
    compatibility for binaries built on newer glibc (build host

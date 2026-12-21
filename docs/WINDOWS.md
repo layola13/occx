@@ -144,8 +144,6 @@ readiness poll (Windows `Unix.select` only works on sockets;
 pipes are polled with PeekNamedPipe in `lib/spawn_stubs.c`), and
 `/dev/null` opens go through `Spawn.devnull_path` (`NUL`).
 Shell commands run via `COMSPEC`/`cmd.exe /c` on Windows.
-Still stage 4: ConPTY, PowerShell shell execution,
-process-group kill.
 
 ## Stage 3: TUI Console VT
 
@@ -205,3 +203,31 @@ with a Windows editor, and the free-model `hi` gate in the
 real TUI. `test/test_win_tui.ml` covers the pure console-mode
 transforms, CR/LF decoding, and non-socket select readiness on
 every platform, and runs in the Windows CI workflow.
+
+## Stage 4: ConPTY terminals
+
+PTY sessions (`lib/pty.ml`, both the ordinary and persistent
+registries) spawn through a Windows pseudoconsole instead of
+failing ENOSYS: `lib/pty_stubs.c` creates the input/output
+pipes, calls `CreatePseudoConsole`/`ResizePseudoConsole`/
+`ClosePseudoConsole`, and starts the shell with
+`PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`. The proc record carries
+both pipe fds plus the HPCON/process/job handles (Unix keeps
+the single forkpty master, handles 0). Reads poll pipe
+readiness via `Spawn.select` (PeekNamedPipe) before reading the
+blocking output pipe; exit is reaped with `WaitForSingleObject`
+on the kept process handle (the pid is not in the runtime's
+create_process table), the HPCON is then closed (on a thread,
+since `ClosePseudoConsole` can block until the output pipe is
+drained) and the exit event fires after the final output/EOF.
+Kill terminates the job object the child was assigned to
+(`CREATE_SUSPENDED` + assign + resume, `KILL_ON_JOB_CLOSE`), so
+the whole process tree dies like the Unix session SIGHUP.
+The ConPTY entry points are resolved with `GetProcAddress`, not
+linked: they exist only on Windows 10 1809+, and a static
+import would stop the executable starting on older Windows
+(terminal creation there raises ENOSYS instead). Known limits:
+the input pipe write is blocking (keystroke-sized writes are
+fine; a huge paste to a child that is not reading can block),
+and `.bat`/`.cmd` commands cannot be started directly by
+`CreateProcess` (the default shell is powershell/cmd.exe).
