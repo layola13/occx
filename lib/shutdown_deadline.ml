@@ -120,7 +120,15 @@ let install ?deadline_ms ?log_flush_ms ~on_first () =
   let set_signal signum handler =
     try Sys.signal signum handler with Invalid_argument _ -> Sys.Signal_default
   in
-  let old_term = set_signal Sys.sigterm (Sys.Signal_handle on_signal) in
+  (* Windows: no SIGTERM delivery exists (taskkill/TerminateProcess
+     ends the process outright); the CRT sigterm handler there is
+     invoked by console events shared with spawned children, which
+     killed a run parent twice within 100ms of spawning its
+     standalone server in CI.  Only SIGINT (ctrl-c) is real. *)
+  let old_term =
+    if Spawn.is_windows then Sys.Signal_default
+    else set_signal Sys.sigterm (Sys.Signal_handle on_signal)
+  in
   let old_int = set_signal Sys.sigint (Sys.Signal_handle on_signal) in
   let hangup = Unix.isatty Unix.stdin || Unix.isatty Unix.stdout in
   let old_hup =
@@ -131,7 +139,8 @@ let install ?deadline_ms ?log_flush_ms ~on_first () =
   in
   fun () ->
     if not t.started then begin
-      ignore (set_signal Sys.sigterm old_term);
+      if not Spawn.is_windows then
+        ignore (set_signal Sys.sigterm old_term);
       ignore (set_signal Sys.sigint old_int);
       if hangup then ignore (set_signal Sys.sighup old_hup)
     end
