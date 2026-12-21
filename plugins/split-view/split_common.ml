@@ -63,6 +63,14 @@ let record_action value =
   match value with
   | "left" | "right" | "up" | "down" ->
       write_state { state with on = true; direction = value }
-  | "close" -> write_state { state with on = false }
+  | "pick-left" ->
+      write_state { state with on = true; direction = "left" }
+  | "pick-right" | "pick" ->
+      write_state { state with on = true; direction = "right" }
+  | "pick-up" -> write_state { state with on = true; direction = "up" }
+  | "pick-down" ->
+      write_state { state with on = true; direction = "down" }
+  | "close" | "separate" | "close-live" | "close-other" ->
+      write_state { state with on = false }
   | "toggle" -> write_state { state with on = not state.on }
   | _ -> ()

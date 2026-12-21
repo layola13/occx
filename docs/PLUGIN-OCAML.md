@@ -207,7 +207,19 @@ right` and SGR mouse as `mouse:<button>:<x>:<y>:press|release`.
 Split view additionally supports
 `{"split": "resize-grow"|"resize-shrink"|"scroll-up"|
 "scroll-down"|"scroll-bottom"}`, F6 focus swap, alt+arrows
-resize and alt+PgUp/PgDn other-pane scroll.
+resize and alt+PgUp/PgDn other-pane scroll. The cxu
+(codex-react-ui) pane flow is generic too:
+`{"split": "pick-left"|"pick-right"|"pick-up"|"pick-down",
+"session": "<base session id>"}` opens the host's Search
+conversations picker (full history catalog, sessions already
+in a pane excluded, running first then most recent, 40 rows)
+and opens the chosen session in a new pane on that side of
+the base session, focused; `{"split": "maximize"|"restore"}`
+gives the live pane the whole frame and back (F8 toggles),
+`{"split": "reverse"}` swaps the panes' sides,
+`{"split": "close-live"}` closes the focused pane (the other
+session takes the frame), and `{"split":
+"separate"|"close-other"}` closes the other pane.
 
 Frontend protocol v2 (plugin independence): the hello line may
 declare `sessionId`, `globalSession` and `title`; the host then

@@ -28,6 +28,7 @@ type dialog_kind =
   | Open | Workspaces | Experiments | Stash | Usage_select
   | Timeline | Fork | Message_actions | Diff_source | Diff_base
   | Queued_prompts | Pending_steer | Plugin_dialog | Plugins_list
+  | Split_pick
 
 type panel_kind =
   | Help | Status | Debug | Usage | Rename | Mcp_detail
@@ -152,6 +153,10 @@ type split_pane = {
   renderer_path : string option;
   (* plugin layout renderer executable, from the layout
      request that opened the split *)
+  maximized : bool;
+  (* cxu Maximize pane: the live pane takes the whole frame,
+     the other pane (and its session) stays in the layout
+     until Restore pane *)
 }
 
 (* context/session-tabs.tsx ScrollAnchor: the part/group target
@@ -417,6 +422,11 @@ type state = {
   (* plugin tab context-menu entries: (title, command id) *)
   plugin_menu_items : (string * string) list;
   split : split_pane option;
+  (* pending cxu-style split: direction chosen from the
+     right-click menu, waiting for the Search conversations
+     picker to choose the new pane's session. (direction,
+     base session id, renderer path) *)
+  split_pick : (split_direction * string * string option) option;
   pending_steer_target : string option;
   compaction_queued : (string * int) option;
   location_unavailable : string option;
@@ -1669,6 +1679,10 @@ let split_pane_of state ~split_dir ~session ~live ~now =
       (match state.split with
        | Some pane -> pane.renderer_path
        | None -> None);
+    maximized =
+      (match state.split with
+       | Some pane -> pane.maximized
+       | None -> false);
   }
 
 let split_refresh ?now ?(force = false) state =
@@ -2137,6 +2151,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       tab_menu = None;
       plugin_menu_items = [];
       split = None;
+      split_pick = None;
       pending_steer_target = None;
       compaction_queued = None;
       location_unavailable = None;
@@ -3641,6 +3656,86 @@ let activation_failed state target_id =
       split_refresh ~force:true state
   | _ -> state
 
+(* open_dialog is defined below apply_layout_request; the
+   picker opens through this hook, wired right after
+   open_dialog (same pattern as the pending/claim hooks) *)
+let split_pick_open_hook : (state -> state) ref =
+  ref (fun state -> state)
+
+(* cxu splitPaneWithThread: the base session stays in its
+   pane, the chosen conversation opens in a new pane on the
+   chosen side and takes focus (the live pane). Our layout
+   names the OTHER pane's side, so the direction inverts:
+   split right puts the chosen session right (live) and the
+   base left (other). Already split: the base becomes the
+   other pane and the previous other session leaves the
+   layout (cxu keeps up to 6 panes; ours is two). *)
+let split_pick_apply state chosen_id =
+  match state.split_pick with
+  | None -> (state, Continue)
+  | Some (direction, base_id, renderer_path) ->
+      let state = { state with split_pick = None } in
+      if chosen_id = "" || chosen_id = base_id then (state, Continue)
+      else
+        let other_dir =
+          match direction with
+          | Split_right -> Split_left
+          | Split_left -> Split_right
+          | Split_down -> Split_up
+          | Split_up -> Split_down
+        in
+        let current = (tui state).Tui.session in
+        let pane =
+          if Session.id current = base_id then
+            split_pane_of state ~split_dir:other_dir ~session:current
+              ~live:(Some state.live) ~now:(Unix.gettimeofday ())
+          else
+            (* right-clicked a tab that is not live: the base
+               pane is that session, refreshed from the store *)
+            let title =
+              match
+                List.find_opt
+                  (fun (entry : Tui_dialog.session_entry) ->
+                    entry.id = base_id)
+                  state.sessions
+              with
+              | Some entry -> entry.title
+              | None -> "Untitled session"
+            in
+            {
+              split_dir = other_dir;
+              other_id = base_id;
+              other_title = title;
+              other_lines = [];
+              other_running =
+                drive_running base_id
+                || split_foreign_running base_id;
+              other_status = None;
+              other_frame = 0;
+              other_refreshed_at = 0.;
+              other_reloaded_at = 0.;
+              ratio =
+                (match state.split with
+                 | Some pane -> pane.ratio
+                 | None -> 50);
+              scroll = 0;
+              renderer_path = None;
+              maximized = false;
+            }
+        in
+        let pane =
+          {
+            pane with
+            maximized = false;
+            renderer_path =
+              (match renderer_path with
+               | Some _ as path -> path
+               | None -> pane.renderer_path);
+          }
+        in
+        let state = { state with split = Some pane } in
+        (split_refresh ~force:true state, Activate_session chosen_id)
+
 (* dispatch_result layout request:
    {"split":"left|right|up|down"} opens a second pane holding
    the current session and starts a fresh session in the live
@@ -3660,7 +3755,64 @@ let rec apply_layout_request state (request : Json.t) =
   let split_value = field "split" in
   let renderer_path = field "frontendRenderer" in
   match split_value with
-  | Some "close" -> ({ state with split = None }, Continue)
+  | Some ("close" | "separate" | "close-other") ->
+      ({ state with split = None; split_pick = None }, Continue)
+  | Some "close-live" -> (
+      (* cxu Close pane on the focused pane: the other session
+         takes the whole frame *)
+      match state.split with
+      | None -> (state, Continue)
+      | Some pane ->
+          ( { state with split = None; split_pick = None },
+            Activate_session pane.other_id ))
+  | Some ("maximize" | "restore" as action) -> (
+      match state.split with
+      | None -> (state, Continue)
+      | Some pane ->
+          ( {
+              state with
+              split =
+                Some { pane with maximized = action = "maximize" };
+            },
+            Continue ))
+  | Some "reverse" -> (
+      (* cxu Reverse split: the two panes swap sides *)
+      match state.split with
+      | None -> (state, Continue)
+      | Some pane ->
+          let split_dir =
+            match pane.split_dir with
+            | Split_left -> Split_right
+            | Split_right -> Split_left
+            | Split_up -> Split_down
+            | Split_down -> Split_up
+          in
+          ({ state with split = Some { pane with split_dir } }, Continue))
+  | Some
+      (("pick-left" | "pick-right" | "pick-up" | "pick-down" | "pick")
+       as action) ->
+      (* cxu right-click flow: direction first, then the
+         Search conversations picker chooses the session.
+         The layout request may carry the right-clicked tab's
+         session id as the base pane. *)
+      let direction =
+        match action with
+        | "pick-left" -> Split_left
+        | "pick-up" -> Split_up
+        | "pick-down" -> Split_down
+        | _ -> Split_right
+      in
+      let base_id =
+        match field "session" with
+        | Some id when id <> "" -> id
+        | _ -> Session.id (tui state).Tui.session
+      in
+      ( !split_pick_open_hook
+          {
+            state with
+            split_pick = Some (direction, base_id, renderer_path);
+          },
+        Continue )
   | Some "toggle" -> (
       match state.split with
       | Some _ -> ({ state with split = None }, Continue)
@@ -4187,6 +4339,73 @@ let open_dialog state kind =
             Tui_dialog.make_item ~value:"session.fork" ~title:"Fork"
               ~description:"create a new session" ();
           ]
+    | Split_pick ->
+        (* cxu splitView search menu: Search conversations over
+           the full history catalog, candidates exclude every
+           session already in a pane, running first then most
+           recent, at most 40 rows; the row subtitle is Running
+           or the directory/id *)
+        let in_pane id =
+          id = Session.id tui.Tui.session
+          || (match state.split with
+              | Some pane -> pane.other_id = id
+              | None -> false)
+          || (match state.split_pick with
+              | Some (_, base_id, _) -> base_id = id
+              | None -> false)
+        in
+        let running (entry : Tui_dialog.session_entry) =
+          drive_running entry.id || split_foreign_running entry.id
+        in
+        let candidates =
+          state.sessions
+          |> List.filter
+               (fun (entry : Tui_dialog.session_entry) ->
+                 entry.parent_id = None && not entry.archived
+                 && not (in_pane entry.id))
+          |> List.sort
+               (fun (a : Tui_dialog.session_entry)
+                    (b : Tui_dialog.session_entry) ->
+                 let by_running =
+                   compare (running b) (running a)
+                 in
+                 if by_running <> 0 then by_running
+                 else
+                   let by_updated =
+                     Int64.compare b.updated_ms a.updated_ms
+                   in
+                   if by_updated <> 0 then by_updated
+                   else String.compare b.id a.id)
+          |> List.filteri (fun i _ -> i < 40)
+        in
+        let options =
+          match candidates with
+          | [] ->
+              [
+                Tui_dialog.make_item ~value:""
+                  ~title:"No matching conversations" ();
+              ]
+          | _ ->
+              List.map
+                (fun (entry : Tui_dialog.session_entry) ->
+                  let is_running = running entry in
+                  Tui_dialog.make_item ~value:entry.id
+                    ~title:
+                      ((if is_running then "\u{25cf} " else "\u{25cb} ")
+                      ^ entry.title)
+                    ~description:
+                      (if is_running then "Running"
+                       else if entry.directory <> "" then
+                         entry.directory
+                       else entry.id)
+                    ~search_text:(entry.id ^ " " ^ entry.directory)
+                    ())
+                candidates
+        in
+        Tui_dialog.create ~theme ~color_enabled
+          ~kind:Tui_dialog.Sessions ~title:"Split view"
+          ~title_placeholder:"Search conversations"
+          ~search_in_title:true ~flat:true options
   in
   let dialog = { dialog with Tui_dialog.new_designs = new_designs state } in
   let state =
@@ -4202,6 +4421,9 @@ let open_dialog state kind =
     (* dialog-session-list.tsx: initial resource load *)
     { state with session_search_due = Some (Unix.gettimeofday () +. 0.15) }
   else state
+
+let () =
+  split_pick_open_hook := fun state -> open_dialog state Split_pick
 
 (* dialog-select.tsx preserveSelection: rebuilding a dialog
    after an action (toggle/arm/delete) keeps the filter and the
@@ -7682,6 +7904,7 @@ let select_dialog state kind value =
       ( sync_agent_color
           { state with live = { state.live with app = { app with tui } } },
         Agent_selected value )
+  | Split_pick -> split_pick_apply state value
   | Sessions ->
       let tabs, _ = Tui_sidebar.activate state.tabs value in
       ( { state with tabs; session_to_delete = None },
@@ -13501,8 +13724,8 @@ let render_lines ?color ~width ~height state =
   let base =
     match state.split with
     | Some pane
-      when state.dialog = None && state.panel = None
-           && state.connect_view = None ->
+      when (not pane.maximized) && state.dialog = None
+           && state.panel = None && state.connect_view = None ->
         render_split ?color ~width ~height state pane
     | _ -> render_lines_base ?color ~width ~height state
   in
@@ -13857,6 +14080,16 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       (state, Continue)
   | `Key (`Function 6, []) when state.split <> None ->
       split_focus_other state
+  | `Key (`Function 8, []) when state.split <> None ->
+      apply_layout_request state
+        (Json.Object
+           [
+             ( "split",
+               Json.String
+                 (match state.split with
+                  | Some pane when pane.maximized -> "restore"
+                  | _ -> "maximize") );
+           ])
   | `Key (`Arrow `Right, [ `Meta ]) when state.split <> None ->
       apply_layout_request state
         (Json.Object [ ("split", Json.String "resize-grow") ])
@@ -14284,7 +14517,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       in
       if
         plain_click && state.dialog = None && state.panel = None
-        && state.connect_view = None && split_other_hit state ~x ~y
+        && state.connect_view = None && state.tab_menu = None
+        && split_other_hit state ~x ~y
       then split_focus_other state
       else if plain_click && jump_hit then
         (* session-jump-to-latest onMouseUp=toBottom *)

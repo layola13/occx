@@ -118,11 +118,14 @@ let other_lines json ~width ~height =
     style ~enabled ~fg:(fe_string "muted" colors)
       ~bg:(fe_string "raised" colors)
       (pad width
-         (" " ^ fe_string "otherTitle" json
+         (" "
+         ^ (if fe_bool "otherRunning" json then "\u{25cf} "
+            else "\u{25cb} ")
+         ^ fe_string "otherTitle" json
          ^ (if fe_bool "otherRunning" json then "  " ^ spinner else "")
          ^ if scroll > 0 then
              Printf.sprintf "  ↑%d (alt+pgdn bottom)" scroll
-           else "  (click/F6 focus · alt+←→ resize)"))
+           else "  (click/F6 focus · F8 maximize · alt+←→ resize)"))
   in
   let status_line =
     match Json.find "otherStatus" json with
