@@ -170,8 +170,12 @@ let main () =
   step "pty echo write";
   attachment.Pty.write
     (if Spawn.is_windows then "echo conpty-ok\r\n" else "echo conpty-ok\n");
+  step "pty echo written, waiting";
   wait_until "pty echo" (fun () ->
       Pty.poll registry;
+      diag
+        (Printf.sprintf "pty echo poll received_len=%d"
+           (Buffer.length received));
       contains (Buffer.contents received) "conpty-ok");
   step "pty remove";
   (* Remove kills the still-running shell (SIGHUP session on

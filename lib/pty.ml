@@ -56,6 +56,14 @@ external close_handle_conpty_native : nativeint -> unit
 external unsetenv : string -> unit = "ocaml_unsetenv"
 
 let buffer_limit = 1024 * 1024 * 2
+
+(* OPENCODE_PTY_DEBUG stage markers (CI diagnosis; test_spawn
+   sets it, the shipped binary stays quiet without it). *)
+let pty_debug = lazy (Sys.getenv_opt "OPENCODE_PTY_DEBUG" <> None)
+let debug_log format =
+  if Lazy.force pty_debug then Printf.eprintf ("conpty: " ^^ format ^^ "\n%!")
+  else Printf.ifprintf stderr format
+let debug_poll_count = ref 0
 let exited_limit = 25
 let replay_chunk = 64 * 1024
 
@@ -274,13 +282,19 @@ let close_proc proc =
   end
 
 let write_proc proc data =
+  debug_log "write_proc pid=%d len=%d exit=%s closed=%b" proc.pid
+    (String.length data)
+    (match proc.exit_code with Some c -> string_of_int c | None -> "none")
+    proc.closed;
   if proc.exit_code = None && not proc.closed then
     try
       let bytes = Bytes.of_string data in
       let rec go offset =
         if offset < Bytes.length bytes then
           match Unix.write proc.input bytes offset (Bytes.length bytes - offset) with
-          | n -> go (offset + n)
+          | n ->
+              debug_log "write_proc wrote %d at %d" n offset;
+              go (offset + n)
           | exception Unix.Unix_error (Unix.EAGAIN, _, _) ->
               (* Spawn.select is Unix.select on Unix and pipe-safe
                  on Windows, where Unix.select raises on pipes.
@@ -291,8 +305,9 @@ let write_proc proc data =
               let _, writable, _ = Spawn.select [] [ proc.input ] [] 1.0 in
               if writable <> [] then go offset
       in
-      go 0
-    with _ -> ()
+      go 0;
+      debug_log "write_proc done pid=%d" proc.pid
+    with exn -> debug_log "write_proc exn %s" (Printexc.to_string exn)
 
 let resize_proc proc ~cols ~rows =
   if not proc.closed then
@@ -305,6 +320,11 @@ let resize_proc proc ~cols ~rows =
    before the buffer grows (the original notifies subscribers, then
    retains); [on_exit] fires once with the exit code. *)
 let poll_proc proc ~on_data ~on_exit =
+  incr debug_poll_count;
+  let verbose = !debug_poll_count <= 30 in
+  if verbose then
+    debug_log "poll_proc #%d pid=%d eof=%b closed=%b" !debug_poll_count
+      proc.pid proc.eof proc.closed;
   if not proc.closed then begin
     let chunk = Bytes.create 65536 in
     let rec drain () =
@@ -320,10 +340,14 @@ let poll_proc proc ~on_data ~on_exit =
           | exception _ -> true
         else true
       in
+      if verbose then debug_log "poll drain ready=%b" ready;
       if ready then
         match Unix.read proc.master chunk 0 (Bytes.length chunk) with
-        | 0 -> proc.eof <- true
+        | 0 ->
+            if verbose then debug_log "poll read eof";
+            proc.eof <- true
         | n ->
+            if verbose then debug_log "poll read n=%d" n;
             let data = Bytes.sub_string chunk 0 n in
             let start = proc.cursor in
             proc.cursor <- proc.cursor + n;
@@ -341,6 +365,7 @@ let poll_proc proc ~on_data ~on_exit =
         | exception _ -> proc.eof <- true
     in
     let note_exit code =
+      debug_log "poll note_exit code=%d pid=%d" code proc.pid;
       proc.exit_code <- Some code;
       proc.exit_since <- Unix.gettimeofday ();
       if Spawn.is_windows then begin
@@ -363,8 +388,9 @@ let poll_proc proc ~on_data ~on_exit =
       if Spawn.is_windows then
         match wait_conpty_native proc.process_handle with
         | Some code -> note_exit code
-        | None -> ()
-        | exception _ -> ()
+        | None -> if verbose then debug_log "poll wait running"
+        | exception exn ->
+            debug_log "poll wait exn %s" (Printexc.to_string exn)
       else
         match Unix.waitpid [ Unix.WNOHANG ] proc.pid with
         | 0, _ -> ()
