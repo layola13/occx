@@ -148,6 +148,53 @@ let () =
   (* unknown theme errors *)
   let out = cli "use nope-not-a-theme" in
   check "unknown errors" (contains out "unknown cxu theme");
+  (* system mode resolves by preference *)
+  let out = cli "system dark" in
+  check "system dark" (contains out "system mode -> official-black");
+  let out = cli "system light" in
+  check "system light" (contains out "system mode -> official-light");
+  let cli_json = read_file (Filename.concat config_dir "cli.json") in
+  check "system applied" (contains cli_json "cxu-official-light");
+  (* user-defined theme import/apply/export/delete *)
+  let custom_path = Filename.concat home "my-theme.json" in
+  write_file custom_path
+    "{\"id\":\"my-neon\",\"name\":\"My Neon\",\"description\":\"mine\",\"source\":\"user-defined\",\"dark\":true,\"preview\":{\"primary\":\"#FF00AA\",\"secondary\":\"#00FFCC\",\"background\":\"#101018\"}}\n";
+  let out = cli ("import " ^ Filename.quote custom_path) in
+  check "import custom" (contains out "imported user-defined theme My Neon");
+  check "custom file installed"
+    (Sys.file_exists
+       (Filename.concat config_dir "themes/cxu-my-neon.json"));
+  let doc =
+    read_file (Filename.concat config_dir "themes/cxu-my-neon.json")
+  in
+  check "custom primary in document" (contains doc "#FF00AA");
+  let out = cli "use my-neon" in
+  check "apply custom" (contains out "My Neon");
+  let out = cli "list" in
+  check "custom listed current"
+    (contains out "✓ My Neon (Current)");
+  let export_path = Filename.concat home "exported.json" in
+  let out = cli ("export my-neon " ^ Filename.quote export_path) in
+  check "export custom" (contains out "exported my-neon");
+  check "export roundtrip"
+    (contains (read_file export_path) "\"my-neon\"");
+  let out = cli "delete codex-dark" in
+  check "builtin delete rejected"
+    (contains out "builtin themes cannot be deleted");
+  let out = cli "delete my-neon" in
+  check "delete custom" (contains out "deleted user-defined theme");
+  check "custom file removed"
+    (not
+       (Sys.file_exists
+          (Filename.concat config_dir "themes/cxu-my-neon.json")));
+  let out = cli "use my-neon" in
+  check "deleted custom unknown" (contains out "unknown cxu theme");
+  (* builtin id collision on import is rejected *)
+  write_file custom_path
+    "{\"id\":\"codex-dark\",\"name\":\"Fake\",\"dark\":true,\"preview\":{\"primary\":\"#111111\",\"secondary\":\"#222222\",\"background\":\"#000000\"}}\n";
+  let out = cli ("import " ^ Filename.quote custom_path) in
+  check "builtin collision rejected"
+    (contains out "collides with a builtin");
   (* tui protocol: ready + dispatch carries theme request *)
   let input =
     Filename.concat home "tui-input.txt"

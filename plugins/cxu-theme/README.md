@@ -49,12 +49,28 @@ Active by default once installed. Commands:
 - `/cxu-theme-mode cli|web` — terminal toggle from cxu:
   `cli` = CLI default colours, `web` = follow the cxu theme
 - `/cxu-theme-status`, `/cxu-theme-help`
+- `/cxu-theme-system [dark|light]` (or `/cxu-theme system`) —
+  cxu `theme-provider` system mode: dark preference ->
+  Official Black, light -> Official Light; preference from
+  the argument, `CXU_THEME_SYSTEM`, or `COLORFGBG`
+- `/cxu-theme-import <path>` — import user-defined themes
+  (cxu `ThemePlugin` JSON, object or array: id, name,
+  description, `dark`, `preview.primary/secondary/
+  background`); the palette is derived with the exact
+  `themePaletteFromPlugin` blends, installed as
+  `themes/cxu-<id>.json`, listed/applied like builtins,
+  persisted in the store. Builtin-id collisions rejected
+- `/cxu-theme-export <id|all> <path>` — export ThemePlugin
+  JSON (round-trips through import)
+- `/cxu-theme-delete <id>` — delete a user-defined theme
+  (file removed; restores previous theme if it was
+  current). Builtins cannot be deleted
 
 The standalone `cxu-theme` CLI takes the same commands
 (`cxu-theme list`, `cxu-theme use codex-dark`, ...).
 
 State: `~/.config/opencode/cxu-theme.json` (current theme,
-terminal mode, previous theme).
+terminal mode, previous theme, user-defined themes).
 
 ## Disable / 禁用
 

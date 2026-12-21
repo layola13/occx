@@ -2,7 +2,9 @@
    /cxu-theme* slash commands, for terminal use/testing.
    Usage: cxu-theme [list|show <id>|use <id>|install [id|all]|
                      remove [id|all]|restore|mode cli|web|
-                     status|help|<id>] *)
+                     status|help|system [dark|light]|
+                     import <path>|export <id|all> <path>|
+                     delete <id>|<id>] *)
 let () =
   let argv = Array.to_list Sys.argv in
   let name, rest =
@@ -19,6 +21,7 @@ let () =
               [
                 "list"; "show"; "use"; "install"; "remove";
                 "restore"; "mode"; "status"; "help";
+                "system"; "import"; "export"; "delete";
               ]
           then "cxu-theme-" ^ command
           else "cxu-theme"
