@@ -47,6 +47,12 @@ external console_available : Unix.file_descr -> bool
    [Unix.kill pid 0] shape cannot be used there. *)
 external process_alive : int -> bool = "caml_spawn_process_alive"
 
+(* Real Windows pid for a Spawn.spawn pid (which is the process
+   HANDLE value on Win32, kept so Unix.waitpid works), 0 when
+   the value is not a process handle (external real pid), and
+   the identity on Unix. *)
+external real_pid : int -> int = "caml_spawn_real_pid"
+
 let cwd_mutex = Mutex.create ()
 
 let with_cwd ?(optional = false) cwd f =
@@ -225,6 +231,9 @@ let taskkill_argv ~tree pid =
   else [| "taskkill"; "/pid"; string_of_int pid; "/F" |]
 
 let run_taskkill ~tree pid =
+  (* taskkill needs the real pid; a spawn pid is the process
+     handle value on Windows (see real_pid). *)
+  let pid = match real_pid pid with 0 -> pid | real -> real in
   let devnull = open_devnull [ Unix.O_RDWR ] in
   match
     spawn ~prog:"taskkill" ~argv:(taskkill_argv ~tree pid)

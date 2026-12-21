@@ -356,8 +356,8 @@ let main () =
   in
   let pid = spawn_long () in
   diag
-    (Printf.sprintf "long child pid=%d alive=%b, probe live" pid
-       (Spawn.process_alive pid));
+    (Printf.sprintf "long child pid=%d real_pid=%d alive=%b, probe live"
+       pid (Spawn.real_pid pid) (Spawn.process_alive pid));
   (match Unix.waitpid [ Unix.WNOHANG ] pid with
    | 0, _ -> diag "long child waitpid: running"
    | _, Unix.WEXITED code ->

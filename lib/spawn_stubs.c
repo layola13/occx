@@ -103,8 +103,42 @@ static int record_produces_bytes(const INPUT_RECORD *record) {
    wait answers "still running" without signalling anything;
    ACCESS_DENIED means the process exists but is not ours to
    query, which POSIX reports as alive (EPERM). */
+/* OCaml's Win32 create_process returns the process HANDLE as
+   the "pid" (CRT _spawn P_NOWAIT shape; waitpid/kill consume
+   it as a handle), not dwProcessId: CI long-child pid=612 was
+   running per waitpid while OpenProcess(612) failed with
+   ERROR_INVALID_PARAMETER.  Spawn.spawn keeps returning that
+   value so Unix.waitpid keeps working; anything needing the
+   real pid (taskkill /pid, OpenProcess) converts through
+   GetProcessId here.  A pid that is not a process handle
+   (pidfile/daemon real pid) converts to 0 and callers fall
+   back to treating it as a real pid. */
+CAMLprim value caml_spawn_real_pid(value pid) {
+  DWORD real = GetProcessId((HANDLE)(intnat)Int_val(pid));
+  return Val_int((int)real);
+}
+
 CAMLprim value caml_spawn_process_alive(value pid) {
   DWORD process_id = (DWORD)Int_val(pid);
+  /* Spawn child: pid is the process handle itself. */
+  HANDLE as_handle = (HANDLE)(intnat)Int_val(pid);
+  if (GetProcessId(as_handle) != 0) {
+    DWORD wait = WaitForSingleObject(as_handle, 0);
+    if (getenv("OPENCODE_PTY_DEBUG")) {
+      fprintf(stderr,
+              "spawn: process_alive handle-pid=%lu real=%lu wait=%lu\n",
+              (unsigned long)process_id,
+              (unsigned long)GetProcessId(as_handle),
+              (unsigned long)wait);
+      fflush(stderr);
+    }
+    if (wait == WAIT_TIMEOUT) return Val_true;
+    if (wait == WAIT_OBJECT_0) return Val_false;
+    DWORD exit_code = 0;
+    return Val_bool(GetExitCodeProcess(as_handle, &exit_code) &&
+                    exit_code == STILL_ACTIVE);
+  }
+  /* External real pid (pidfile, daemon protocol). */
   HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
                                FALSE, process_id);
   if (getenv("OPENCODE_PTY_DEBUG")) {
@@ -115,11 +149,6 @@ CAMLprim value caml_spawn_process_alive(value pid) {
   }
   if (!process) return Val_bool(GetLastError() == ERROR_ACCESS_DENIED);
   DWORD wait = WaitForSingleObject(process, 0);
-  if (getenv("OPENCODE_PTY_DEBUG")) {
-    fprintf(stderr, "spawn: process_alive pid=%lu wait=%lu\n",
-            (unsigned long)process_id, (unsigned long)wait);
-    fflush(stderr);
-  }
   int alive;
   if (wait == WAIT_TIMEOUT) {
     alive = 1;
@@ -168,6 +197,8 @@ CAMLprim value caml_spawn_console_available(value fd) {
 
 /* POSIX shape of the probe above (Spawn only calls it on
    Windows, where Unix.kill implements sigkill alone). */
+CAMLprim value caml_spawn_real_pid(value pid) { return pid; }
+
 CAMLprim value caml_spawn_process_alive(value pid) {
   int process_id = Int_val(pid);
   if (process_id <= 0) return Val_false;

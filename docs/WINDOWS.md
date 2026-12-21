@@ -264,7 +264,12 @@ implements only `Sys.sigkill` (`kill pid 0` and `kill pid
 Sys.sigterm` raise `EINVAL` there), so termination goes
 through `Unix.kill pid Sys.sigkill` and `Probe` through an
 `OpenProcess` + zero-timeout-wait stub, never `Unix.kill pid
-0`; `Usr1`/`Tstp` raise
+0`. A `Spawn.spawn` pid on Windows is the process HANDLE
+value (OCaml `create_process` / CRT `_spawn` shape, kept so
+`Unix.waitpid` works), not `dwProcessId`; `taskkill /pid`
+and the probe convert through `GetProcessId`
+(`Spawn.real_pid`), falling back to treating the value as a
+real pid for pidfile/daemon pids. `Usr1`/`Tstp` raise
 `Unix_error EINVAL` instead of terminating the target. A
 negative pid is never forwarded to Win32/taskkill: on
 Windows it means the tree rooted at `-pid`, and `kill_tree`
