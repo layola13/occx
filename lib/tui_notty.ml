@@ -2095,9 +2095,9 @@ let reader_pending reader =
      consumes terminal input at all (esc/mouse sat in the tty
      buffer until the turn ended) *)
   (try
-     (* Spawn.select: Unix.select verbatim on POSIX; on Windows
+     (* Spawn.select: Spawn.select verbatim on POSIX; on Windows
         console stdin readiness via PeekConsoleInput, since
-        Unix.select there only works on sockets *)
+        Spawn.select there only works on sockets *)
      match Spawn.select [ Unix.stdin ] [] [] 0. with
      | [], _, _ -> false
      | _ -> true

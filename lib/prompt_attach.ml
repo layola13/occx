@@ -449,7 +449,7 @@ let run_capture ?(timeout = 2.0) argv =
       let remaining = deadline -. Unix.gettimeofday () in
       if remaining <= 0. then `Timeout
       else
-        match Unix.select [ read_fd ] [] [] remaining with
+        match Spawn.select [ read_fd ] [] [] remaining with
         | [], _, _ -> `Timeout
         | _ -> (
             match Unix.read read_fd chunk 0 (Bytes.length chunk) with

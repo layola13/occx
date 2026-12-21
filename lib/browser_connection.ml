@@ -1075,7 +1075,7 @@ let request t ~session_id ?connection_id ~action_json ?generation
                   end
                   else begin
                     (try
-                       ignore (Unix.select [ pending.wake_r ] [] [] remaining)
+                       ignore (Spawn.select [ pending.wake_r ] [] [] remaining)
                      with Unix.Unix_error (Unix.EINTR, _, _) -> ());
                     wait ()
                   end
@@ -1296,7 +1296,7 @@ let connect_with_timeout sockaddr deadline =
        let remaining = deadline -. Unix.gettimeofday () in
        if remaining <= 0. then
          raise (Unix.Unix_error (Unix.ETIMEDOUT, "connect", ""));
-       let _, writable, _ = Unix.select [] [ fd ] [] remaining in
+       let _, writable, _ = Spawn.select [] [ fd ] [] remaining in
        if writable = [] then
          raise (Unix.Unix_error (Unix.ETIMEDOUT, "connect", ""));
        match Unix.getsockopt_error fd with

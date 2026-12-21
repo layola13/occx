@@ -686,7 +686,7 @@ let port_listening port =
         true
       with
       | Unix.Unix_error (Unix.EINPROGRESS, _, _) -> (
-          match Unix.select [] [ sock ] [] 0.3 with
+          match Spawn.select [] [ sock ] [] 0.3 with
           | _, _ :: _, _ -> (
               match Unix.getsockopt_error sock with
               | None -> true
@@ -883,7 +883,7 @@ let tcp_connectable host port =
           true
         with
         | Unix.Unix_error (Unix.EINPROGRESS, _, _) -> (
-            match Unix.select [] [ sock ] [] 2.0 with
+            match Spawn.select [] [ sock ] [] 2.0 with
             | _, _ :: _, _ -> Unix.getsockopt_error sock = None
             | _ -> false)
         | Unix.Unix_error _ -> false)

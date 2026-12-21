@@ -324,7 +324,7 @@ type callback_request = {
    handler answers through [respond status content_type body]; a
    held-open response (codeFlow) is just a delayed respond call. *)
 let poll_loopback server =
-  match Unix.select [ server.sock ] [] [] 0.0 with
+  match Spawn.select [ server.sock ] [] [] 0.0 with
   | [], _, _ -> None
   | _ -> (
       match Unix.accept ~cloexec:true server.sock with
@@ -371,7 +371,7 @@ let poll_loopback server =
             in
             if complete || Unix.gettimeofday () > deadline then text
             else
-              match Unix.select [ client ] [] [] 0.5 with
+              match Spawn.select [ client ] [] [] 0.5 with
               | [], _, _ -> Buffer.contents buf
               | _ -> (
                   match Unix.read client chunk 0 (Bytes.length chunk) with

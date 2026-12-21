@@ -2444,7 +2444,7 @@ let serve_fd ?password ?(heartbeat = Server_sse.heartbeat_interval)
       @ List.map (fun (conn : log_connection) -> conn.fd) current_logs
     in
     let readable, _, _ =
-      try Unix.select fds [] [] 0.02
+      try Spawn.select fds [] [] 0.02
       with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], [])
     in
     if List.mem fd readable then begin

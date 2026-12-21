@@ -2790,7 +2790,7 @@ let read_request ?password fd =
   let read_more deadline =
     let remaining = deadline -. Unix.gettimeofday () in
     if remaining <= 0. then raise (Unix.Unix_error (Unix.ETIMEDOUT, "read", ""));
-    let readable, _, _ = Unix.select [ fd ] [] [] remaining in
+    let readable, _, _ = Spawn.select [ fd ] [] [] remaining in
     if readable = [] then
       raise (Unix.Unix_error (Unix.ETIMEDOUT, "read", ""));
     let n = Unix.read fd chunk 0 (Bytes.length chunk) in

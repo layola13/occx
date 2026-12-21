@@ -1917,7 +1917,7 @@ let reader_fill reader ~deadline =
     let remaining = deadline -. Unix.gettimeofday () in
     if remaining <= 0.0 then `Timeout
     else
-      match Unix.select [ reader.stream.out ] [] [] remaining with
+      match Spawn.select [ reader.stream.out ] [] [] remaining with
       | [], _, _ -> `Timeout
       | _ -> (
           let chunk = Bytes.create 8192 in
@@ -2673,7 +2673,7 @@ let connect_remote_ex ?(version = "unknown") ?(provider = anonymous_provider)
                           `Connected
                         with
                         | Unix.Unix_error (Unix.EINPROGRESS, _, _) -> (
-                            match Unix.select [] [ sock ] [] 1.0 with
+                            match Spawn.select [] [ sock ] [] 1.0 with
                             | _, _ :: _, _ -> (
                                 match Unix.getsockopt_error sock with
                                 | Some Unix.ECONNREFUSED -> `Refused
@@ -3248,7 +3248,7 @@ let events_stream ~timeout_ms client ~name ?arguments ?cursor ?max_age_ms
                                "MCP server %s stopped sending event stream heartbeats"
                                client.name)))
                   else begin
-                    (match Unix.select [ stream.Mcp.wake_r ] [] [] remaining with
+                    (match Spawn.select [ stream.Mcp.wake_r ] [] [] remaining with
                      | [ _ ], _, _ ->
                          let chunk = Bytes.create 64 in
                          ignore (Unix.read stream.Mcp.wake_r chunk 0 64)

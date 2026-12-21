@@ -325,8 +325,8 @@ let write_proc proc data =
               debug_log "write_proc wrote %d at %d" n offset;
               go (offset + n)
           | exception Unix.Unix_error (Unix.EAGAIN, _, _) ->
-              (* Spawn.select is Unix.select on Unix and pipe-safe
-                 on Windows, where Unix.select raises on pipes.
+              (* Spawn.select is Spawn.select on Unix and pipe-safe
+                 on Windows, where Spawn.select raises on pipes.
                  The Windows input pipe itself is blocking, so a
                  write larger than its buffer to a child that is
                  not reading can block here; keystroke-sized
@@ -361,7 +361,7 @@ let poll_proc proc ~on_data ~on_exit =
   if not proc.closed then begin
     let chunk = Bytes.create 65536 in
     let rec drain () =
-      (* The Windows output pipe is blocking and Unix.select
+      (* The Windows output pipe is blocking and Spawn.select
          raises on pipes, so readiness is PeekNamedPipe via
          Spawn.select: only read when bytes (or EOF) are pending.
          On Unix the master is non-blocking and this is skipped,

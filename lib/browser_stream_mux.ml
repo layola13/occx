@@ -602,7 +602,7 @@ let stream_reader_thread mux stream fd =
         Thread.delay 0.01;
         loop ()
     | _ -> (
-        match Unix.select [ fd ] [] [] 0.1 with
+        match Spawn.select [ fd ] [] [] 0.1 with
         | [], _, _ -> loop ()
         | _ -> (
             match Unix.read fd buffer 0 (Bytes.length buffer) with

@@ -748,7 +748,7 @@ let http_get ~timeout_ms url headers path =
         (try Unix.connect fd (Unix.ADDR_INET (address, port))
          with Unix.Unix_error (Unix.EINPROGRESS, _, _) -> ());
         let timeout = float_of_int timeout_ms /. 1000.0 in
-        let _, writable, _ = Unix.select [] [ fd ] [] timeout in
+        let _, writable, _ = Spawn.select [] [ fd ] [] timeout in
         if writable = [] then begin
           Unix.close fd;
           raise Exit
@@ -783,7 +783,7 @@ let http_get ~timeout_ms url headers path =
         let rec loop () =
           let remaining = deadline -. Unix.gettimeofday () in
           if remaining <= 0.0 then raise Exit;
-          let readable, _, _ = Unix.select [ fd ] [] [] remaining in
+          let readable, _, _ = Spawn.select [ fd ] [] [] remaining in
           if readable = [] then raise Exit;
           let n = Unix.read fd chunk 0 (Bytes.length chunk) in
           if n > 0 then begin
@@ -955,7 +955,7 @@ let default_timing =
   }
 
 let sleep_ms ms =
-  if ms > 0 then ignore (Unix.select [] [] [] (float_of_int ms /. 1000.0))
+  if ms > 0 then ignore (Spawn.select [] [] [] (float_of_int ms /. 1000.0))
 
 let process_running pid =
   (* Reap our own child first: a zombie still answers kill(pid, 0). *)
@@ -1976,7 +1976,7 @@ let run_serve ?env ?channel ?(version = "unknown") ?(should_stop = fun () -> fal
               | _ -> ()
             end
             else begin
-              let readable, _, _ = Unix.select [ fd ] [] [] 0.25 in
+              let readable, _, _ = Spawn.select [ fd ] [] [] 0.25 in
               if readable <> [] then
                 ignore
                   (Http_server.accept_one_async
@@ -2116,7 +2116,7 @@ let start_standalone ?(command = [ "opencode"; "serve" ]) () =
         let buf = Buffer.create 256 in
         let chunk = Bytes.create 1 in
         let rec read_line () =
-          let readable, _, _ = Unix.select [ stdout_read ] [] [] 30.0 in
+          let readable, _, _ = Spawn.select [ stdout_read ] [] [] 30.0 in
           if readable = [] then raise Exit;
           let n = Unix.read stdout_read chunk 0 1 in
           if n = 0 then raise Exit;

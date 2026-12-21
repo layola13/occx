@@ -13665,7 +13665,7 @@ let read_piped_input ?(grace = piped_input_grace_seconds) ~has_message fd =
   let some_of text = match text with "" -> None | text -> Some text in
   if not has_message then some_of (read_fd_all fd)
   else
-    match Unix.select [ fd ] [] [] grace with
+    match Spawn.select [ fd ] [] [] grace with
     | [], _, _ -> None
     | _ -> some_of (read_fd_all fd)
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> None
@@ -26294,7 +26294,7 @@ let mcp_authorize ctx (plan : Mcp_wiring.auth_plan) =
                   Error
                     "OAuth callback listener is not available for this redirect_uri"
               | Some sock -> (
-                  match Unix.select [ sock ] [] [] 300.0 with
+                  match Spawn.select [ sock ] [] [] 300.0 with
                   | [], _, _ -> Error "OAuth authorization timed out"
                   | _ ->
                       let client, _ = Unix.accept ~cloexec:true sock in
@@ -28181,7 +28181,7 @@ let run_capture ?(timeout_s = 300) argv =
                 List.iter Unix.close fds
               end
               else
-                let readable, _, _ = Unix.select fds [] [] (min remaining 1.0) in
+                let readable, _, _ = Spawn.select fds [] [] (min remaining 1.0) in
                 let next =
                   List.filter
                     (fun fd ->
