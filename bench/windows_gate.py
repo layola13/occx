@@ -367,6 +367,16 @@ def main():
         check('free-hi', ok, f'exit={code}')
         print(out[-12000:])
 
+    if FAILED:
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                if name.startswith('opencode-debug-'):
+                    path = os.path.join(dirpath, name)
+                    print('--- debug log', path)
+                    try:
+                        print(open(path, errors='replace').read()[-4000:])
+                    except OSError as e:
+                        print(e)
     print('windows-gate:', 'ALL PASS' if not FAILED else f'FAILED {FAILED}')
     return 1 if FAILED else 0
 
