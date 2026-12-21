@@ -23714,6 +23714,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
                  && not resolved.environment_password
                then print_endline ("server password " ^ resolved.password);
                flush stdout);
+          Debug_log.log "serve stage: printed";
           let producer =
             Server_events.of_context server_ctx (Server_sse.create_bus ())
           in
@@ -23735,6 +23736,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
               (fun ~session_id ~delta ~text ~initial ->
                 Server_events.instructions_updated producer ~session_id
                   ~delta ~text ~initial);
+          Debug_log.log "serve stage: producer";
           let last_check = ref (Unix.gettimeofday ()) in
           let replaced = ref false in
           (* server-process.ts waitForStdinClose: --stdio serves
@@ -23753,6 +23755,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
                 signal_stop := true)
               ()
           in
+          Debug_log.log "serve stage: deadline installed";
           if resolved.mode = Service.Stdio_mode then
             ignore
               (Thread.create
