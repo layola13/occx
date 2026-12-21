@@ -69,4 +69,37 @@ let () =
        (fun line ->
          G.split_on_string "Branches" line |> List.length > 1)
        G.help_lines);
+  check "diff-remote registered"
+    (List.mem_assoc "cxu-git-diff-remote" G.command_names);
+  (* gitDiffToRemote against a real local repo: no upstream,
+     so origin/HEAD fails and diff HEAD is the fallback *)
+  let dir = Filename.temp_file "cxu-git-test" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let sh cmd =
+    let code = Sys.command (Printf.sprintf "cd %s && %s" (Filename.quote dir) cmd) in
+    check ("setup: " ^ cmd) (code = 0)
+  in
+  sh "git init -q && git config user.email t@t && git config user.name t";
+  let oc = open_out (Filename.concat dir "a.txt") in
+  output_string oc "one\n"; close_out oc;
+  sh "git add a.txt && git commit -qm init";
+  let oc = open_out (Filename.concat dir "a.txt") in
+  output_string oc "two\n"; close_out oc;
+  (match G.read_diff_to_remote dir with
+   | Ok (sha, diff) ->
+       check "diff-remote sha" (String.length sha = 40);
+       check "diff-remote fallback diff"
+         (G.split_on_string "+two" diff |> List.length > 1)
+   | Error message -> failwith ("diff-remote: " ^ message));
+  G.cwd_override := Some dir;
+  (match G.exec "cxu-git-diff-remote" "" with
+   | Ok lines ->
+       check "diff-remote exec sha line"
+         (match lines with
+          | first :: _ -> String.length first > 4 && String.sub first 0 4 = "sha "
+          | [] -> false)
+   | Error message -> failwith ("diff-remote exec: " ^ message));
+  G.cwd_override := None;
+  ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote dir)));
   print_endline "test_cxu_gitplugin: ok"

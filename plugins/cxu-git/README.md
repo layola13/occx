@@ -30,9 +30,17 @@ Active by default once installed. In the TUI:
   diff/show/checkout/apply, `a` stage, `u` unstage,
   `A`/`U` stage-all/unstage-all, `f` fetch, `p` pull,
   `P` push, `s` stash-push, `o` stash-pop, `r` refresh,
-  `esc` back). `/opencode` switches back, same session.
+  `esc` back, `d` discard (Changes) / delete branch /
+  drop stash — first `d` shows the panel's confirm text
+  (`Discard changes in <path>? This cannot be undone.` /
+  `Delete branch <name>?` / `Drop stash@{n}? ...`), second
+  `d` on the same row runs it, any other key cancels).
+  `/opencode` switches back, same session.
 - `/cxu-git-changes|history|branches|stash` — panel tabs as text
 - `/cxu-git-diff [path] [--staged]`, `/cxu-git-show <sha>`
+- `/cxu-git-diff-remote` — cxu `gitDiffToRemote`: HEAD sha +
+  `diff <upstream>...HEAD` (upstream falls back to
+  `origin/HEAD`, diff falls back to `diff HEAD`)
 - `/cxu-git-stage|unstage <path...>`, `/cxu-git-stage-all`,
   `/cxu-git-unstage-all`
 - `/cxu-git-commit <message> [--amend]`

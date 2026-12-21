@@ -425,6 +425,44 @@ let read_show dir sha =
       | Ok result -> Ok result.stdout
       | Error _ as error -> error)
 
+(* gitWorkspace.ts gitDiffToRemote: HEAD sha plus
+   diff <upstream>...HEAD, upstream falling back to
+   origin/HEAD, and the diff falling back to diff HEAD when
+   the three-dot form fails (no upstream / no remote). *)
+let read_diff_to_remote dir =
+  match repo_root dir with
+  | Error _ as error -> error
+  | Ok root ->
+      let sha =
+        match
+          git_ok ~dir:root ~allowed:[ 0; 128 ] [ "rev-parse"; "HEAD" ]
+        with
+        | Ok result when result.code = 0 -> trim result.stdout
+        | _ -> ""
+      in
+      let upstream =
+        match
+          git_ok ~dir:root ~allowed:[ 0; 128 ]
+            [ "rev-parse"; "--abbrev-ref"; "@{upstream}" ]
+        with
+        | Ok result
+          when result.code = 0 && trim result.stdout <> "" ->
+            trim result.stdout
+        | _ -> "origin/HEAD"
+      in
+      let diff =
+        match
+          git_ok ~dir:root ~allowed:[ 0; 128 ]
+            [ "diff"; upstream ^ "...HEAD" ]
+        with
+        | Ok result when result.code = 0 -> result.stdout
+        | _ -> (
+            match git_ok ~dir:root ~allowed:[ 0; 128 ] [ "diff"; "HEAD" ] with
+            | Ok result -> result.stdout
+            | Error _ -> "")
+      in
+      Ok (sha, diff)
+
 let patch_lines patch empty_text =
   if trim patch = "" then [ empty_text ]
   else String.split_on_char '\n' patch
@@ -704,6 +742,7 @@ let help_lines =
     "/cxu-git-branches         local + remote branches";
     "/cxu-git-stash            stash entries";
     "/cxu-git-diff [path] [--staged]";
+    "/cxu-git-diff-remote    diff <upstream>...HEAD";
     "/cxu-git-show <sha>       commit diff";
     "/cxu-git-stage <path...>  /cxu-git-unstage <path...>";
     "/cxu-git-stage-all        /cxu-git-unstage-all";
@@ -726,6 +765,7 @@ let command_names =
     ("cxu-git-branches", "Git branches");
     ("cxu-git-stash", "Git stash list");
     ("cxu-git-diff", "Git diff [path] [--staged]");
+    ("cxu-git-diff-remote", "Git diff to upstream (gitDiffToRemote)");
     ("cxu-git-show", "Git show <sha>");
     ("cxu-git-stage", "Stage paths");
     ("cxu-git-unstage", "Unstage paths");
@@ -784,6 +824,13 @@ let exec name input =
                 (if path = None then "Select a changed file."
                  else "No textual diff for this file."))
        | Error _ as error -> error)
+  | "cxu-git-diff-remote" -> (
+      match read_diff_to_remote dir with
+      | Ok (sha, diff) ->
+          Ok
+            ((if sha = "" then [] else [ "sha " ^ sha ])
+            @ patch_lines diff "No diff to remote.")
+      | Error _ as error -> error)
   | "cxu-git-show" -> (
       match args with
       | sha :: _ -> (

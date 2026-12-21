@@ -7,7 +7,9 @@
    toggles the modal panel keyboard (1-4 tabs, j/k select,
    enter diff/show/checkout/apply, a stage, u unstage,
    A stage-all, U unstage-all, f fetch, p pull, P push,
-   s stash-push, o stash-pop, r refresh, esc back),
+   s stash-push, o stash-pop, r refresh, esc back,
+   d discard/delete-branch/drop-stash with the panel's
+   confirm step as a second d press),
    /opencode back. Plain keys are never claimed outside
    modal, so the composer stays live underneath; commit
    message / new branch / stash message go through
@@ -39,6 +41,12 @@ let scroll = ref 0
 let modal = ref false
 let detail : string list option ref = ref None
 let notice_text = ref ""
+
+(* cxu window.confirm equivalent for the destructive panel
+   actions (discard / delete branch / drop stash): first d
+   arms it and shows the panel's confirm text, second d on
+   the same row runs it; any other key disarms. *)
+let pending_confirm : string option ref = ref None
 
 (* selection rows per tab: (label, action payload) *)
 type row = { label : string; section : string; key : string }
@@ -128,6 +136,18 @@ let header_lines () =
          else "");
     ]
 
+(* selected row marker (cxu action.selected row): clamp the
+   selection to the row count so j/k can never run off the
+   end, and mark the selected label. *)
+let marked_labels rows =
+  let count = List.length rows in
+  if count = 0 then selected := 0
+  else selected := max 0 (min (count - 1) !selected);
+  List.mapi
+    (fun i row ->
+      (if i = !selected then "› " else "  ") ^ row.label)
+    rows
+
 let body_lines () =
   match !detail with
   | Some lines -> lines
@@ -141,7 +161,7 @@ let body_lines () =
               (List.filter (fun e -> e.G.staged) status.G.entries)
           in
           let changed_count = List.length rows - staged_count in
-          let labels = List.map (fun row -> row.label) rows in
+          let labels = marked_labels rows in
           let staged_labels, changed_labels =
             let rec split count acc = function
               | [] -> (List.rev acc, [])
@@ -163,15 +183,20 @@ let body_lines () =
             ]
       | History ->
           if rows = [] then [ "No commits found." ]
-          else List.map (fun row -> row.label) rows
+          else marked_labels rows
       | Branches ->
-          [ "New branch: /cxu-git-branch-create <name>" ]
-          @ (if rows = [] then [ "No branches found." ]
-             else List.map (fun row -> row.label) rows)
+          [ "New branch: /cxu-git-branch-create <name> · d delete" ]
+          @ (if rows = []
+             then
+               [
+                 "No branches found. The workspace may not be a \
+                  Git repository.";
+               ]
+             else marked_labels rows)
       | Stash ->
-          [ "Stash: s push · enter apply · o pop" ]
+          [ "Stash: s push · enter apply · o pop · d drop" ]
           @ (if rows = [] then [ "No stash entries." ]
-             else List.map (fun row -> row.label) rows))
+             else marked_labels rows))
 
 let entry_lines ~width (kind, text) =
   let text = String.trim text in
@@ -260,14 +285,15 @@ let render json =
         match !tab with
         | Changes ->
             "1-4 tabs · j/k select · enter diff · a stage · u \
-             unstage · A/U all · f fetch · p pull · P push · r \
-             refresh"
+             unstage · d discard · A/U all · f fetch · p pull · \
+             P push · r refresh"
         | History -> "1-4 tabs · j/k select · enter show · r refresh"
         | Branches ->
-            "1-4 tabs · j/k select · enter checkout · r refresh"
+            "1-4 tabs · j/k select · enter checkout · d delete \
+             · r refresh"
         | Stash ->
             "1-4 tabs · j/k select · enter apply · o pop · s push \
-             · r refresh"
+             · d drop · r refresh"
     else "tab switch tab · ctrl+t panel keys · /opencode exit"
   in
   let footer =
@@ -294,6 +320,7 @@ let render json =
   }
 
 let switch_tab next =
+  pending_confirm := None;
   tab := next;
   selected := 0;
   scroll := 0;
@@ -407,7 +434,59 @@ let on_key key _json =
            match selected_row () with
            | Some row -> run "cxu-git-stash-pop" row.key
            | None -> ())
-       | _ -> ());
+       | "d" -> (
+           (* panel destructive actions, confirm text verbatim:
+              discard (Changes section only), delete branch
+              (not current/remote), drop stash *)
+           match selected_row () with
+           | None -> ()
+           | Some row ->
+               let action =
+                 match !tab with
+                 | Changes when row.section = "changes" ->
+                     Some
+                       ( "discard:" ^ row.key,
+                         Printf.sprintf
+                           "Discard changes in %s? This cannot be \
+                            undone."
+                           row.key,
+                         fun () ->
+                           run "cxu-git-discard" (row.key ^ " confirm") )
+                 | Branches
+                   when row.section = "branch"
+                        && not
+                             (String.length row.label >= 3
+                             && String.sub row.label 0 3 = "●") ->
+                     Some
+                       ( "branch-delete:" ^ row.key,
+                         Printf.sprintf "Delete branch %s?" row.key,
+                         fun () ->
+                           run "cxu-git-branch-delete"
+                             (row.key ^ " confirm") )
+                 | Stash ->
+                     Some
+                       ( "stash-drop:" ^ row.key,
+                         Printf.sprintf
+                           "Drop stash@{%s}? This cannot be undone."
+                           row.key,
+                         fun () ->
+                           run "cxu-git-stash-drop"
+                             (row.key ^ " confirm") )
+                 | _ -> None
+               in
+               (match action with
+                | None -> pending_confirm := None
+                | Some (id, confirm_text, execute) ->
+                    if !pending_confirm = Some id then begin
+                      pending_confirm := None;
+                      execute ()
+                    end
+                    else begin
+                      pending_confirm := Some id;
+                      notice_text :=
+                        confirm_text ^ " Press d again to confirm."
+                    end))
+       | _ -> pending_confirm := None);
       "repaint"
 
 let notice text =
