@@ -316,6 +316,10 @@ def main():
         'XDG_STATE_HOME': os.path.join(root, 'xdg-state'),
         'TMP': root, 'TEMP': root, 'TMPDIR': root,
         'TERM': 'xterm-256color',
+        # Surface standalone-server child stderr: without this a
+        # crashing server child is invisible behind devnull.
+        'OPENCODE_PRINT_LOGS': '1',
+        'OPENCODE_DEBUG_LOG': '1',
     })
     # Bundled deps must be found beside the exe, not via PATH:
     # strip any sqlite3/zstd from PATH on Windows CI.
