@@ -25,6 +25,16 @@ copied from codex-react-ui (freehand branch)
   its id ends in `:free` / `-free`
 - default model preference: `kilo-auto/free`, then any
   `kilo-auto*`, then the first model
+- catalog metadata is carried into the synced model
+  entries: context + output limits (`context_length`,
+  `top_provider.max_completion_tokens`), input modalities
+  (`architecture.input_modalities` / `modality`), and
+  `tool_call` / `reasoning` from `supported_parameters`,
+  with zero cost (x0) — vision/tool models are not
+  flattened to plain text in `/model`
+- fetch uses the reference 10s timeout and reports
+  `KiloCode Free models returned HTTP <status>` on a
+  non-2xx catalog reply
 
 ## 安装 (install)
 
@@ -59,6 +69,9 @@ Slash commands (namespaced `/kilomodel-*`):
   (default none; shown masked, stored 0600)
 - `/kilomodel-remove` — remove the `kilocode` provider entry
   (and a `kilocode/*` default model) from the config
+- `/kilomodel-test [id]` — real probe: `POST <base>/responses`
+  with `hi`, same headers as inference; reports HTTP
+  status, latency and the reply snippet
 - `/kilomodel-help`
 
 After fetch/sync the models are usable from `/model` like any

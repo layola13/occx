@@ -78,10 +78,19 @@ let () =
     \        assert 'Authorization' not in self.headers\n\
     \        body=json.dumps({'data':[\n\
     \          {'id':'paid/pro','name':'Paid'},\n\
-    \          {'id':'kilo-auto/free','name':'Kilo Auto','isFree':True,'context_length':256000},\n\
+    \          {'id':'kilo-auto/free','name':'Kilo Auto','isFree':True,'context_length':256000,'top_provider':{'max_completion_tokens':8192},'architecture':{'modality':'text+image->text','input_modalities':['text','image']},'supported_parameters':['tools','tool_choice','reasoning']},\n\
     \          {'id':'a/b:free'},\n\
     \          {'id':'c/d-free'},\n\
     \          {'id':'kilo-auto/free'}]}).encode()\n\
+    \        self.send_response(200)\n\
+    \        self.send_header('Content-Length',str(len(body)))\n\
+    \        self.end_headers(); self.wfile.write(body)\n\
+    \    def do_POST(self):\n\
+    \        assert self.path.endswith('/responses')\n\
+    \        assert self.headers.get('User-Agent')=='opencode-kilo-provider'\n\
+    \        payload=json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)))\n\
+    \        assert payload['model']=='kilo-auto/free' and payload['input']=='hi'\n\
+    \        body=json.dumps({'output_text':'hello from kilo'}).encode()\n\
     \        self.send_response(200)\n\
     \        self.send_header('Content-Length',str(len(body)))\n\
     \        self.end_headers(); self.wfile.write(body)\n\
@@ -119,6 +128,17 @@ let () =
      check "auth none no apiKey"
        (not (contains config "apiKey"));
      check "context limit" (contains config "256000");
+     check "output limit" (contains config "8192");
+     check "tool_call true"
+       (contains config "\"tool_call\": true");
+     check "reasoning true"
+       (contains config "\"reasoning\": true");
+     check "vision modality" (contains config "\"image\"");
+     check "free cost" (contains config "\"cost\"");
+     check "list caps" (contains out "[tools]");
+     let out = cli "test" in
+     check "probe ok" (contains out "kilomodel test ok");
+     check "probe reply" (contains out "hello from kilo");
      let out = cli "use" in
      check "use default"
        (contains out "kilocode/kilo-auto/free");
