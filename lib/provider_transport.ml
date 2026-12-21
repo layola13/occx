@@ -807,6 +807,7 @@ type pool_host = {
   stdin_w : Unix.file_descr;
   stdout_r : Unix.file_descr;
   err_fd : Unix.file_descr;
+  err_path : string;
   write_mutex : Mutex.t;
   entries : (int, pool_entry) Hashtbl.t;
   entries_mutex : Mutex.t;
@@ -897,6 +898,7 @@ let pool_host_died host =
     (try ignore (Unix.waitpid [] host.pid) with _ -> ());
     let tail = pool_err_tail host in
     (try Unix.close host.err_fd with _ -> ());
+    (try Unix.unlink host.err_path with _ -> ());
     let message =
       if tail = "" then "sqrequest host exited"
       else "sqrequest host exited: " ^ tail
@@ -1003,7 +1005,8 @@ let pool_start path =
   let err_fd =
     Unix.openfile err_path [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o600
   in
-  Unix.unlink err_path;
+  (* Windows cannot unlink an open file; delete on close. *)
+  (try Unix.unlink err_path with _ -> ());
   let pid =
     try Unix.create_process path [| path |] stdin_r stdout_w err_fd
     with exn ->
@@ -1022,6 +1025,7 @@ let pool_start path =
       stdin_w;
       stdout_r;
       err_fd;
+      err_path;
       write_mutex = Mutex.create ();
       entries = Hashtbl.create 16;
       entries_mutex = Mutex.create ();
@@ -1628,7 +1632,7 @@ let send_stream_spawn ?on_info ~engine (request : request) headers ~on_chunk =
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let err_path = Filename.temp_file "opencode-transport-" ".err" in
   let err_fd = Unix.openfile err_path [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o600 in
-  Unix.unlink err_path;
+  (try Unix.unlink err_path with _ -> ());
   Unix.set_close_on_exec body_w;
   Unix.set_close_on_exec out_r;
   Unix.set_close_on_exec err_fd;
@@ -1735,6 +1739,7 @@ let send_stream_spawn ?on_info ~engine (request : request) headers ~on_chunk =
         with _ -> ""
       in
       Unix.close err_fd;
+      (try Unix.unlink err_path with _ -> ());
       (wait_status, stderr_text)
     end
   in
