@@ -1811,7 +1811,12 @@ let race_connect ~host addrs =
     Unix.set_nonblock fd;
     match Unix.connect fd ai_addr with
     | () -> `Connected fd
-    | exception Unix.Unix_error (Unix.EINPROGRESS, _, _) ->
+    | exception
+        Unix.Unix_error
+          ((Unix.EINPROGRESS | Unix.EWOULDBLOCK | Unix.EAGAIN), _, _) ->
+        (* Windows nonblocking connect reports EWOULDBLOCK where
+           POSIX reports EINPROGRESS; both mean the attempt is
+           pending and select-for-writable decides it. *)
         pending := fd :: !pending;
         `Pending
     | exception Unix.Unix_error (err, fn, arg) ->
