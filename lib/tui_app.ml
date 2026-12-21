@@ -418,6 +418,14 @@ type state = {
   (* copy glyph at an assistant answer's end: (message id,
      check expiry) after a click copied its text *)
   copy_icon_copied : (string * float) option;
+  (* cxu Reply-with-quote: (author, quoted text) shown as a
+     card above the composer, folded into the next ordinary
+     prompt as a > quote block at send (Composer.submitComposer) *)
+  reply_target : (string * string) option;
+  (* cxu message context menu over a text selection:
+     (x, y, selected text, hovered index) -- Copy selection /
+     Reply with quote *)
+  reply_menu : (int * int * string * int option) option;
   tab_menu : (int * int * string option * string option * int option) option;
   (* plugin tab context-menu entries: (title, command id) *)
   plugin_menu_items : (string * string) list;
@@ -2148,6 +2156,8 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       live_by_session = [];
       plugin_panel_focused = false;
       copy_icon_copied = None;
+      reply_target = None;
+      reply_menu = None;
       tab_menu = None;
       plugin_menu_items = [];
       split = None;
@@ -2493,6 +2503,7 @@ let transcript_bottom_of state =
         .pv_shown
   in
   composer + prompt_text + 4 + 1 + 1 + 1
+  + (if state.reply_target <> None && not state.find_open then 2 else 0)
 
 (* (total, view, max_offset, offset) in body coordinates (the
    leading pad row included), mirroring transcript_metrics. *)
@@ -3526,6 +3537,8 @@ let switch_session state (session : Session.t) =
       session_to_delete = None;
       rename_target = None;
       tab_menu = None;
+      reply_target = None;
+      reply_menu = None;
       location_unavailable = compute_location_unavailable session;
       workspace_recovery = false;
       screens =
@@ -4443,6 +4456,9 @@ let open_dialog state kind =
               ~description:"undo messages and file changes" ();
             Tui_dialog.make_item ~value:"message.copy" ~title:(I18n.tr "Copy")
               ~description:"message text to clipboard" ();
+            Tui_dialog.make_item ~value:"message.reply"
+              ~title:"Reply with quote"
+              ~description:"quote message in next prompt" ();
             Tui_dialog.make_item ~value:"session.fork" ~title:"Fork"
               ~description:"create a new session" ();
           ]
@@ -5600,6 +5616,54 @@ let revert_settled state ~restored_prompt =
 let message_by_id state message_id =
   Session.history (tui state).Tui.session
   |> List.find_opt (fun message -> Message.id message = message_id)
+
+(* --- Reply with quote (cxu ChatWaterfall replyRow /
+   messageSelection.formatReplyQuote / ReplyTargetCard) --- *)
+
+(* whole-message text, same shape the Copy action uses *)
+let message_reply_text message =
+  match message with
+  | Message.User m -> String.trim m.text
+  | Message.Assistant m ->
+      m.content
+      |> List.filter_map (function
+           | Message.Text t -> Some t.text
+           | _ -> None)
+      |> String.concat "\n" |> String.trim
+  | _ -> ""
+
+let message_reply_author message =
+  match message with
+  | Message.User _ -> "You"
+  | Message.Assistant m -> String.capitalize_ascii m.agent
+  | _ -> "Assistant"
+
+(* empty/whitespace quotes never set a target (cxu dispatch
+   guard); a new quote replaces the old card *)
+let set_reply_target state ~author text =
+  let text = String.trim text in
+  if text = "" then state
+  else { state with reply_target = Some (author, text); reply_menu = None }
+
+let reply_to_message state message =
+  set_reply_target state ~author:(message_reply_author message)
+    (message_reply_text message)
+
+(* formatReplyQuote: every line prefixed "> ", blank line after *)
+let format_reply_quote text =
+  (text |> String.split_on_char '\n'
+   |> List.map (fun line -> "> " ^ line)
+   |> String.concat "\n")
+  ^ "\n\n"
+
+(* fold the card into an outgoing ordinary prompt and clear it;
+   slash/shell submits never reach here, so the card survives
+   them (cxu folds at submitComposer, before onSend) *)
+let fold_reply_target state text =
+  match state.reply_target with
+  | None -> (state, text)
+  | Some (_, quoted) ->
+      ({ state with reply_target = None }, format_reply_quote quoted ^ text)
 
 (* --- terminal pane (component/terminal-pane.tsx) --- *)
 
@@ -7010,6 +7074,11 @@ let rec dispatch_command state command =
                    ~variant:Tui_screens.Toast_error message),
               Continue )
         | `Text text -> begin
+        let state, text =
+          if is_goal_command_text text || String.trim text = "" then
+            (state, text)
+          else fold_reply_target state text
+        in
         let files = state.input.Tui_input.files in
         let state =
           admit_pending ~mentions:state.input.Tui_input.mentions state
@@ -7150,6 +7219,26 @@ let rec dispatch_command state command =
                (Tui_screens.toast_make ~variant:Tui_screens.Toast_success
                   "Message copied to clipboard!"),
              Copy_selection text ))
+  | "messages.reply" ->
+      (* cxu replyRow on the last assistant message *)
+      let history = Session.history (tui state).Tui.session in
+      let last =
+        List.fold_left
+          (fun acc message ->
+            match message with
+            | Message.Assistant _ when message_reply_text message <> "" ->
+                Some message
+            | _ -> acc)
+          None history
+      in
+      (match last with
+       | None ->
+           ( show_toast state
+               (Tui_screens.toast_make ~variant:Tui_screens.Toast_error
+                  "No assistant messages found"),
+             Continue )
+       | Some message -> (reply_to_message state message, Continue))
+  | "messages.reply.clear" -> ({ state with reply_target = None }, Continue)
   | "session.copy.id" ->
       ( show_toast state
           (Tui_screens.toast_make ~variant:Tui_screens.Toast_success
@@ -8071,6 +8160,10 @@ let select_dialog state kind value =
           (state, Command ("session.revert:" ^ target))
       | "message.copy" ->
           (state, Command ("message.copy:" ^ target))
+      | "message.reply" -> (
+          match message_by_id state target with
+          | Some message -> (reply_to_message state message, Continue)
+          | None -> (state, Continue))
       | _ -> (state, Command (value ^ ":" ^ target)))
   | Themes ->
       let state, action = set_theme state value in
@@ -8347,9 +8440,35 @@ let parse_slash_head trimmed =
 
 let submit_prompt ?(files = []) ?(mentions = []) state text =
   let trimmed = String.trim text in
+  (* Reply-with-quote fold: ordinary prompts carry the quote;
+     resolvable slash/plugin commands run bare and keep the
+     card for the next prompt. No model -> warning path in
+     submit_prompt_inner must not eat the card either. *)
+  let command_like =
+    match parse_slash_head trimmed with
+    | None -> false
+    | Some (name, _) ->
+        name = "secret" || name = "goal" || name = "reply"
+        || name = "reply-clear"
+        || Tui_slash.resolve name <> None
+        || List.exists
+             (fun (o : Tui_input.completion_option) ->
+               o.command_id <> None
+               && (o.value = name || List.mem name o.aliases))
+             state.candidates.commands
+  in
+  let state, text =
+    if command_like || trimmed = "" || (tui state).Tui.model = "" then
+      (state, text)
+    else fold_reply_target state text
+  in
+  let trimmed = String.trim text in
   match parse_slash_head trimmed with
   | Some (name, _) when name = "secret" ->
       submit_prompt_inner ~files state text
+  | Some ("reply", _) -> dispatch_command state "messages.reply"
+  | Some ("reply-clear", _) ->
+      dispatch_command state "messages.reply.clear"
   | Some (name, raw_args) -> (
       let args = String.trim raw_args in
       match Tui_slash.resolve name with
@@ -11570,11 +11689,49 @@ let prompt_lines ?color ~width ~height state =
                      else theme.text_base)
                   ~bg visible))
   in
+  (* cxu ReplyTargetCard: "Replying to <author>" + one-line
+     preview + close glyph, above the input inside the prompt
+     box; the quoted text itself folds in only at send *)
+  let reply_card_lines =
+    match state.reply_target with
+    | None -> []
+    | Some (author, quoted) ->
+        let preview =
+          quoted |> String.split_on_char '\n'
+          |> List.map String.trim
+          |> List.filter (fun l -> l <> "")
+          |> String.concat " "
+        in
+        let header = "\u{21a9} Replying to " ^ author in
+        let close = "\u{2715}" in
+        let header_visible =
+          Tui.truncate (max 0 (inner - 2)) header
+        in
+        let header_line =
+          styled ?color state ~fg:border_color ~bg "\u{2503}"
+          ^ styled ?color state ~bg
+              (String.make padding ' '
+              ^ styled ?color state ~fg:theme.text_muted ~bg header_visible
+              ^ String.make
+                  (max 0
+                     (inner - Tui.text_width header_visible
+                     - Tui.text_width close))
+                  ' '
+              ^ styled ?color state ~fg:theme.text_muted ~bg close)
+        in
+        [
+          header_line;
+          line
+            (Tui.truncate inner ("\u{2502} " ^ preview))
+            (styled ?color state ~fg:theme.text_muted ~bg
+               (Tui.truncate inner ("\u{2502} " ^ preview)));
+        ]
+  in
   let metadata_visible = Tui.truncate inner (Tui.metadata_line tui) in
   (* component/prompt: textarea padding rows above/below the input;
      placeholder shows only while the input is empty, typing replaces
      it (textarea placeholder semantics) *)
-  line "" "" :: text_lines
+  reply_card_lines @ (line "" "" :: text_lines)
   @ [
       line "" "";
       line metadata_visible
@@ -13694,6 +13851,65 @@ let overlay_tab_menu ?color ~width ~height:_ state lines =
                           (max 0 (width - left - menu_width))
                           ' '))
 
+(* cxu message context menu (messageMenu.copy / .reply) *)
+let reply_menu_titles = [ "Copy selection"; "Reply with quote" ]
+
+let reply_menu_geometry state =
+  match state.reply_menu with
+  | None -> None
+  | Some (x, y, _, selected) ->
+      let w = width state and h = height state in
+      let menu_width =
+        min w
+          (List.fold_left
+             (fun acc title -> max acc (Tui.text_width title + 2))
+             20 reply_menu_titles)
+      in
+      let menu_height = min (List.length reply_menu_titles) h in
+      let top = max 0 (min (y + 1) (h - menu_height)) in
+      let left = max 0 (min x (w - menu_width)) in
+      Some (left, top, menu_width, menu_height, selected)
+
+let overlay_reply_menu ?color ~width ~height:_ state lines =
+  match reply_menu_geometry state with
+  | None -> lines
+  | Some (left, top, menu_width, menu_height, selected) ->
+      let theme = (tui state).Tui.theme in
+      lines
+      |> List.mapi (fun i line ->
+             let index = i - top in
+             if index < 0 || index >= menu_height then line
+             else
+               match List.nth_opt reply_menu_titles index with
+               | None -> line
+               | Some title ->
+                   let bg =
+                     if selected = Some index then
+                       theme.Tui_theme.background_raised_high
+                     else theme.Tui_theme.background_raised_base
+                   in
+                   let text =
+                     Tui.truncate (max 1 (menu_width - 2)) title
+                   in
+                   let menu_line =
+                     styled ?color state
+                       ~fg:theme.Tui_theme.text_base ~bg
+                       (" " ^ text
+                       ^ String.make
+                           (max 0 (menu_width - 1 - Tui.text_width text))
+                           ' ')
+                   in
+                   let plain = Tui.truncate left line in
+                   let plain =
+                     plain
+                     ^ String.make (max 0 (left - Tui.text_width plain)) ' '
+                   in
+                   plain ^ menu_line
+                   ^ styled ?color state
+                       (String.make
+                          (max 0 (width - left - menu_width))
+                          ' '))
+
 (* Split frame composition is the plugin layout renderer's:
    send size/direction/ratio/scroll, the live pane's lines
    rendered at the size the renderer requested, and the
@@ -13837,6 +14053,7 @@ let render_lines ?color ~width ~height state =
     | _ -> render_lines_base ?color ~width ~height state
   in
   let lines = overlay_tab_menu ?color ~width ~height state base in
+  let lines = overlay_reply_menu ?color ~width ~height state lines in
   if color = Some false then lines
   else
     let layout = layout_of ~width state in
@@ -14023,8 +14240,15 @@ let copy_icon_hit state ~x ~y =
           in
           search 0
         in
-        if not (glyph_at "\u{29c9}" || glyph_at "\u{2713}") then None
-        else
+        let glyph_action =
+          if glyph_at "\u{21a9}" then Some `Reply
+          else if glyph_at "\u{29c9}" || glyph_at "\u{2713}" then
+            Some `Copy
+          else None
+        in
+        match glyph_action with
+        | None -> None
+        | Some glyph_action ->
           let layout = layout_of ~width:w state in
           let strip = if layout.tabs_horizontal then 1 else 0 in
           let _, _, _, offset = transcript_metrics state in
@@ -14066,7 +14290,31 @@ let copy_icon_hit state ~x ~y =
             List.find_opt (fun (_, row) -> row = history_row) rows
           with
           | None -> None
-          | Some (message_id, _) -> message_by_id state message_id
+          | Some (message_id, _) ->
+              Option.map
+                (fun message -> (message, glyph_action))
+                (message_by_id state message_id)
+
+(* ReplyTargetCard close glyph: plain click on the card
+   header's \u{2715} removes the quote (cxu onClose) *)
+let reply_card_close_hit state ~x ~y =
+  if state.reply_target = None then false
+  else
+    let w = width state and h = height state in
+    let lines = render_lines ~color:false ~width:w ~height:h state in
+    match List.nth_opt lines y with
+    | None -> false
+    | Some line ->
+        let contains needle =
+          let n = String.length line and m = String.length needle in
+          let rec search i =
+            i + m <= n
+            && (String.sub line i m = needle || search (i + 1))
+          in
+          search 0
+        in
+        contains "Replying to "
+        && label_at lines "\u{2715}" ~x ~y
 
 (* --- main step --- *)
 
@@ -14631,6 +14879,46 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         (* session-jump-to-latest onMouseUp=toBottom *)
         (transcript_last state, Continue)
       else if goal_click then (open_goal state state.goal_view, Continue)
+      else if state.reply_menu <> None then
+        (* cxu message menu: hover highlights, mouseUp runs,
+           backdrop/right press closes *)
+        match reply_menu_geometry state with
+        | None -> ({ state with reply_menu = None }, Continue)
+        | Some (left, top, menu_width, menu_height, _) -> (
+            let inside =
+              x >= left && x < left + menu_width && y >= top
+              && y < top + menu_height
+            in
+            let index = y - top in
+            match kind with
+            | `Drag ->
+                let selected = if inside then Some index else None in
+                (match state.reply_menu with
+                 | Some (mx, my, text, _) ->
+                     ( {
+                         state with
+                         reply_menu = Some (mx, my, text, selected);
+                       },
+                       Continue )
+                 | None -> (state, Continue))
+            | `Press `Right -> ({ state with reply_menu = None }, Continue)
+            | `Press `Left when not inside ->
+                ({ state with reply_menu = None }, Continue)
+            | `Release when inside && plain_click -> (
+                match state.reply_menu with
+                | Some (_, _, text, _) ->
+                    let state = { state with reply_menu = None } in
+                    if index = 0 then
+                      ( show_toast state
+                          (Tui_screens.toast_make
+                             ~variant:Tui_screens.Toast_info
+                             "Copied to clipboard"),
+                        Copy_selection text )
+                    else
+                      ( set_reply_target state ~author:"Assistant" text,
+                        Continue )
+                | None -> (state, Continue))
+            | _ -> (state, Continue))
       else if state.tab_menu <> None then
         (* TabContextMenu portal: backdrop mouseDown closes,
            hover highlights actionable rows, mouseUp runs *)
@@ -14817,19 +15105,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           | None -> (state, Continue)
         else (state, Continue)
       else if
-        sel_ok && kind = `Press `Right
-        && not (copy_on_select_enabled state)
-        && state.text_selection <> None
+        sel_ok && kind = `Press `Right && state.text_selection <> None
       then
+        (* cxu handleRowContextMenu: selection menu with
+           Copy selection / Reply with quote; snapshot the text
+           now, the row may scroll away before the click *)
         let text =
           selection_copy_text state (Option.get state.text_selection)
         in
-        if text = "" then (state, Continue)
+        if String.trim text = "" then (state, Continue)
         else
-          ( show_toast state
-              (Tui_screens.toast_make ~variant:Tui_screens.Toast_info
-                 (I18n.tr "Copied to clipboard")),
-            Copy_selection text )
+          ({ state with reply_menu = Some (x, y, text, None) }, Continue)
       else if state.scrollbar_drag <> None then
         match kind with
         | `Drag ->
@@ -15682,6 +15968,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  if update_click <> None then None
                  else copy_icon_hit state ~x ~y
                in
+               let reply_close_click =
+                 update_click = None && copy_click = None
+                 && reply_card_close_hit state ~x ~y
+               in
                (* group summary onMouseUp toggle (group-view.tsx
                   disclosure): click an activity / exploration /
                   instructions / Thought summary row to flip it *)
@@ -15698,17 +15988,22 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    |> Option.map fst
                in
                match copy_click with
-               | Some message -> (
-                   let text =
-                     match message with
-                     | Message.Assistant m ->
-                         m.content
-                         |> List.filter_map (function
-                              | Message.Text t -> Some t.text
-                              | _ -> None)
-                         |> String.concat "\n" |> String.trim
-                     | _ -> ""
-                   in
+               | Some (message, `Reply) ->
+                   let text = message_reply_text message in
+                   if text = "" then
+                     ( show_toast state
+                         (Tui_screens.toast_make
+                            ~variant:Tui_screens.Toast_error
+                            "No text content found in last assistant message"),
+                       Continue )
+                   else
+                     ( {
+                         (reply_to_message state message) with
+                         text_selection = None;
+                       },
+                       Continue )
+               | Some (message, `Copy) -> (
+                   let text = message_reply_text message in
                    if text = "" then
                      ( show_toast state
                          (Tui_screens.toast_make
@@ -15723,6 +16018,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          text_selection = None;
                        },
                        Copy_selection text ))
+               | None when reply_close_click ->
+                   ({ state with reply_target = None }, Continue)
                | None -> (
                match thought_click with
                | Some key ->
@@ -15889,12 +16186,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
          | None, None, None -> step_input state (Tui_input.Paste text))
   | `Key _ as event ->
       if
-        state.tab_menu <> None
+        (state.tab_menu <> None || state.reply_menu <> None)
         && (match event with
             | `Key (`Escape, _) -> true
             | `Key (`ASCII 'c', mods) -> Tui_notty.has_mod mods `Ctrl
             | _ -> false)
-      then ({ state with tab_menu = None }, Continue)
+      then ({ state with tab_menu = None; reply_menu = None }, Continue)
       else if
         location_unavailable state <> None
         && state.dialog = None && state.panel = None
@@ -18959,13 +19256,15 @@ let cursor_of_state state =
            (pad + shown + pad + metadata + border) + footer *)
         let block =
           logo + 2 + update_rows + composer + shown + 4 + footer_rows
+          + (if state.reply_target <> None then 2 else 0)
         in
         let avail = max 0 (body_height - 3 - slot_lines) in
         let slack = max 0 (avail - block) in
         let top = min slack (if slack <= 3 then slack else (slack - 2) / 2 + 3) in
         let total = top + block + (slack - top) + slot_lines + 3 in
-        ( strip + top + logo + 2 + update_rows + composer + 1
-          + visible_index,
+        ( strip + top + logo + 2 + update_rows + composer
+          + (if state.reply_target <> None then 2 else 0)
+          + 1 + visible_index,
           max 0 (total - body_height) )
       else
         let composer_top =

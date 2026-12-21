@@ -151,6 +151,7 @@ let definitions =
     { name = "session.message.user.previous"; default = "super+alt+["; description = "Navigate to previous user message" };
     { name = "session.messages_last_user"; default = "alt+end"; description = "Navigate to last user message" };
     { name = "messages.copy"; default = "<leader>y"; description = "Copy message" };
+    { name = "messages.reply"; default = "none"; description = "Reply with quote" };
     { name = "session.undo"; default = "<leader>u"; description = "Undo message" };
     { name = "session.redo"; default = "<leader>r"; description = "Redo message" };
     { name = "session.toggle.thinking"; default = "none"; description = "Toggle thinking blocks visibility" };
