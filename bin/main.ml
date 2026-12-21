@@ -3,6 +3,11 @@ let () =
      child, closed stdout) must surface as EPIPE, not kill
      the process with SIGPIPE (audit test_tool_web rc=141). *)
   (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ());
+  (* Windows CRT text mode translates \n -> \r\n on pipes,
+     corrupting HTTP heads (\r\r\n) and binary bodies. *)
+  (try set_binary_mode_in stdin true with _ -> ());
+  (try set_binary_mode_out stdout true with _ -> ());
+  (try set_binary_mode_out stderr true with _ -> ());
   (* Memory red line (low-spec machines): space_overhead 40
      (upstream 7e2dc3b), automatic compaction only as an emergency
      brake, idle-time compaction from the TUI loop -- see

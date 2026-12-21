@@ -464,7 +464,9 @@ let exit_code status =
    header semantics keep their parsers. *)
 let split_head raw =
   let rec find_header_end i =
-    if i + 4 <= String.length raw && String.sub raw i 4 = "\r\n\r\n" then
+    if i + 6 <= String.length raw && String.sub raw i 6 = "\r\r\n\r\r\n" then
+      Some (i, 6)
+    else if i + 4 <= String.length raw && String.sub raw i 4 = "\r\n\r\n" then
       Some (i, 4)
     else if i + 2 <= String.length raw && String.sub raw i 2 = "\n\n" then
       Some (i, 2)
@@ -534,7 +536,9 @@ type head = {
    [`Interim rest] for 1xx / proxy CONNECT blocks to skip. *)
 let parse_head raw =
   let rec find_end i =
-    if i + 4 <= String.length raw && String.sub raw i 4 = "\r\n\r\n" then
+    if i + 6 <= String.length raw && String.sub raw i 6 = "\r\r\n\r\r\n" then
+      Some (i, 6)
+    else if i + 4 <= String.length raw && String.sub raw i 4 = "\r\n\r\n" then
       Some (i, 4)
     else if i + 2 <= String.length raw && String.sub raw i 2 = "\n\n" then
       Some (i, 2)
