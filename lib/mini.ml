@@ -1853,7 +1853,7 @@ let probe_terminal_colors ?(timeout = 0.15) fd =
           let wait = deadline -. Unix.gettimeofday () in
           if wait <= 0. then (fg, bg)
           else
-            match Unix.select [ fd ] [] [] wait with
+            match Spawn.select [ fd ] [] [] wait with
             | [], _, _ -> (fg, bg)
             | _ ->
                 let got = Unix.read fd chunk 0 (Bytes.length chunk) in
@@ -2147,7 +2147,7 @@ let read_key_timeout fd timeout =
         in
         if wait <= 0. then None
         else
-          (match Unix.select [ fd ] [] [] wait with
+          (match Spawn.select [ fd ] [] [] wait with
            | [], _, _ ->
                if terminal_size () <> start_size then Some Other
                else if input_decoder.pending <> "" then begin
@@ -2170,7 +2170,7 @@ let read_key_timeout fd timeout =
                      feed_decoder input_decoder (Bytes.sub_string buf 0 got);
                    if !input_queue = [] then
                      (* incomplete sequence: brief grace for the rest *)
-                     match Unix.select [ fd ] [] [] 0.025 with
+                     match Spawn.select [ fd ] [] [] 0.025 with
                      | [], _, _ ->
                          input_queue := flush_decoder input_decoder;
                          loop ()
@@ -2217,7 +2217,10 @@ let run ?(options = default_options) session =
           if Unix.isatty Unix.stdin then (Unix.stdin, fun () -> ())
           else
             try
-              let fd = Unix.openfile "/dev/tty" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
+              let fd =
+                Unix.openfile Term_mode.controlling_terminal_path
+                  [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
+              in
               (fd, fun () -> Unix.close fd)
             with Unix.Unix_error _ -> (Unix.stdin, fun () -> ())
         in
@@ -2236,18 +2239,21 @@ let run ?(options = default_options) session =
                let next, _ = submit !state in
                state := next
            | _ -> ());
-          let original = Unix.tcgetattr input_fd in
-          let raw =
-            {
-              original with
-              Unix.c_icanon = false;
-              c_echo = false;
-              c_isig = false;
-              c_ixon = false;
-              c_icrnl = false;
-              c_vmin = 1;
-              c_vtime = 0;
-            }
+          (* Windows: console VT raw mode (Enter is CR, ctrl+c
+             is a byte); POSIX: the exact termios transform. *)
+          let term_mode =
+            Term_mode.create input_fd ~windows:Term_mode.Raw_no_isig
+              (fun original ->
+                {
+                  original with
+                  Unix.c_icanon = false;
+                  c_echo = false;
+                  c_isig = false;
+                  c_ixon = false;
+                  c_icrnl = false;
+                  c_vmin = 1;
+                  c_vtime = 0;
+                })
           in
           let footer_height = ref 0 in
           let parked_row = ref 0 in
@@ -2277,13 +2283,13 @@ let run ?(options = default_options) session =
             footer_height := 0;
             paint_footer ()
           in
-          Unix.tcsetattr input_fd Unix.TCSANOW raw;
+          Term_mode.apply term_mode;
           print_string "\027[?2004h";
           flush stdout;
           let restore () =
             print_string "\027[?2004l";
             flush stdout;
-            Unix.tcsetattr input_fd Unix.TCSANOW original;
+            Term_mode.restore term_mode;
             close_input ()
           in
           (try

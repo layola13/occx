@@ -15156,7 +15156,10 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
           if Unix.isatty Unix.stdin then (Unix.stdin, fun () -> ())
           else
             try
-              let fd = Unix.openfile "/dev/tty" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
+              let fd =
+                Unix.openfile Term_mode.controlling_terminal_path
+                  [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
+              in
               (fd, fun () -> Unix.close fd)
             with Unix.Unix_error _ -> (Unix.stdin, fun () -> ())
         in
@@ -16221,18 +16224,21 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                     };
                 })
           in
-          let original = Unix.tcgetattr input_fd in
-          let raw =
-            {
-              original with
-              Unix.c_icanon = false;
-              c_echo = false;
-              c_isig = false;
-              c_ixon = false;
-              c_icrnl = false;
-              c_vmin = 1;
-              c_vtime = 0;
-            }
+          (* Windows: console VT raw mode (Enter is CR, ctrl+c
+             is a byte); POSIX: the exact termios transform. *)
+          let term_mode =
+            Term_mode.create input_fd ~windows:Term_mode.Raw_no_isig
+              (fun original ->
+                {
+                  original with
+                  Unix.c_icanon = false;
+                  c_echo = false;
+                  c_isig = false;
+                  c_ixon = false;
+                  c_icrnl = false;
+                  c_vmin = 1;
+                  c_vtime = 0;
+                })
           in
           let exit_now = ref false in
           let open_editor () =
@@ -16268,11 +16274,11 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                  close_out oc;
                  print_string "\027[?2004l";
                  flush stdout;
-                 Unix.tcsetattr input_fd Unix.TCSANOW original;
+                 Term_mode.restore term_mode;
                  let code =
                    Sys.command (editor ^ " " ^ Filename.quote file)
                  in
-                 Unix.tcsetattr input_fd Unix.TCSANOW raw;
+                 Term_mode.apply term_mode;
                  print_string "\027[?2004h";
                  flush stdout;
                  if code = 0 then begin
@@ -16311,7 +16317,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                            };
                        })
                with _ ->
-                 (try Unix.tcsetattr input_fd Unix.TCSANOW raw with _ -> ());
+                 (try Term_mode.apply term_mode with _ -> ());
                  print_string "\027[?2004h";
                  flush stdout;
                  Mini_live.engine_update engine (fun state ->
@@ -17397,10 +17403,10 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
             (try clear_mini_program_status () with _ -> ());
             print_string "\027[?1000l\027[?1006l\027[?2004l";
             flush stdout;
-            Unix.tcsetattr input_fd Unix.TCSANOW original;
+            Term_mode.restore term_mode;
             close_input ()
           in
-          Unix.tcsetattr input_fd Unix.TCSANOW raw;
+          Term_mode.apply term_mode;
           print_string "\027[?2004h";
           flush stdout;
           (* one bounded OSC 10/11 probe for plugin frontends;
@@ -20400,15 +20406,21 @@ let auth_prompt_select message options =
 let auth_prompt_secret message =
   Printf.printf "\xe2\x94\x82\n\xe2\x97\x86  %s\n\xe2\x94\x82  > " message;
   flush stdout;
-  let original = Unix.tcgetattr Unix.stdin in
-  let quiet = { original with Unix.c_echo = false } in
-  Unix.tcsetattr Unix.stdin Unix.TCSANOW quiet;
+  (* Windows: console echo off, line input kept (Enter submits
+     the line; strip the CR input_line leaves).  POSIX: the
+     exact echo-off termios.  A non-console stdin on Windows
+     captures nothing and the prompt still reads a line. *)
+  let term_mode =
+    Term_mode.create Unix.stdin ~windows:Term_mode.Echo_off
+      (fun original -> { original with Unix.c_echo = false })
+  in
+  Term_mode.apply term_mode;
   let result =
     match input_line stdin with
-    | line -> Ok line
+    | line -> Ok (Term_mode.strip_line_cr line)
     | exception End_of_file -> Error "Cancelled"
   in
-  Unix.tcsetattr Unix.stdin Unix.TCSANOW original;
+  Term_mode.restore term_mode;
   print_newline ();
   result
 
@@ -21715,13 +21727,14 @@ let export_picker sessions =
     in
     (filtered, lines)
   in
-  let original = Unix.tcgetattr Unix.stdin in
-  let raw =
-    { original with Unix.c_icanon = false; c_echo = false; c_vmin = 1;
-      c_vtime = 0 }
+  let term_mode =
+    Term_mode.create Unix.stdin ~windows:Term_mode.Raw_isig
+      (fun original ->
+        { original with Unix.c_icanon = false; c_echo = false; c_vmin = 1;
+          c_vtime = 0 })
   in
-  Unix.tcsetattr Unix.stdin Unix.TCSANOW raw;
-  let restore () = Unix.tcsetattr Unix.stdin Unix.TCSANOW original in
+  Term_mode.apply term_mode;
+  let restore () = Term_mode.restore term_mode in
   let drawn = ref 0 in
   let draw lines =
     if !drawn > 0 then
@@ -21755,7 +21768,7 @@ let export_picker sessions =
         match Bytes.get buf 0 with
         | '\027' -> (
             (* arrow keys arrive as ESC [ A/B; a bare Escape cancels *)
-            let ready, _, _ = Unix.select [ Unix.stdin ] [] [] 0.05 in
+            let ready, _, _ = Spawn.select [ Unix.stdin ] [] [] 0.05 in
             if ready = [] then begin
               finish
                 [ "┌  Export session"; "│";
@@ -30438,7 +30451,7 @@ let wizard_read_key () =
       (* Esc alone quits; an escape sequence is an arrow etc.
          Sequences arrive in one read on a tty, so a short
          select separates them. *)
-      match Unix.select [ Unix.stdin ] [] [] 0.05 with
+      match Spawn.select [ Unix.stdin ] [] [] 0.05 with
       | [], _, _ -> raise Wizard_quit
       | _ -> (
           match wizard_read_char () with
@@ -30492,22 +30505,24 @@ let wizard_with_raw f =
   if not (Unix.isatty Unix.stdin) then
     Fun.protect ~finally:(fun () -> wizard_write "\027[?25h") f
   else
-    let saved = Unix.tcgetattr Unix.stdin in
-    Unix.tcsetattr Unix.stdin Unix.TCSANOW
-      {
-        saved with
-        Unix.c_icanon = false;
-        c_echo = false;
-        c_isig = false;
-        c_icrnl = false;
-        c_inlcr = false;
-        c_igncr = false;
-        c_ixon = false;
-      };
+    let term_mode =
+      Term_mode.create Unix.stdin ~windows:Term_mode.Raw_no_isig
+        (fun saved ->
+          {
+            saved with
+            Unix.c_icanon = false;
+            c_echo = false;
+            c_isig = false;
+            c_icrnl = false;
+            c_inlcr = false;
+            c_igncr = false;
+            c_ixon = false;
+          })
+    in
+    Term_mode.apply term_mode;
     Fun.protect
       ~finally:(fun () ->
-        (try Unix.tcsetattr Unix.stdin Unix.TCSANOW saved
-         with Unix.Unix_error _ -> ());
+        (try Term_mode.restore term_mode with Unix.Unix_error _ -> ());
         wizard_write "\027[?25h")
       f
 

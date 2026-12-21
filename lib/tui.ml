@@ -731,6 +731,20 @@ let terminal_size () =
         (env_int "LINES" 24)
 
 let read_key fd =
+  (* Windows has no SIGWINCH: poll stdin readiness in slices
+     and surface a timeout as Other so the loop repaints at the
+     new console size.  POSIX keeps the single blocking read. *)
+  let wait_readable () =
+    if Spawn.is_windows then
+      match Spawn.select [ fd ] [] [] 0.25 with
+      | [], _, _ -> `Timeout
+      | _ -> `Ready
+      | exception Unix.Unix_error _ -> `Ready
+    else `Ready
+  in
+  match wait_readable () with
+  | `Timeout -> Other
+  | `Ready ->
   let buf = Bytes.create 1 in
   match Unix.read fd buf 0 1 with
   | 0 -> Ctrl_d
@@ -769,26 +783,27 @@ let run ?agent ?model ?provider ?variant ?directory ?theme ?color_enabled sessio
     lines ()
   end
   else begin
-    let original = Unix.tcgetattr Unix.stdin in
-    let raw =
-      {
-        original with
-        Unix.c_icanon = false;
-        c_echo = false;
-        c_isig = false;
-        c_ixon = false;
-        c_icrnl = false;
-        c_opost = false;
-        c_vmin = 1;
-        c_vtime = 0;
-      }
+    let term_mode =
+      Term_mode.create Unix.stdin ~windows:Term_mode.Raw_no_isig
+        (fun original ->
+          {
+            original with
+            Unix.c_icanon = false;
+            c_echo = false;
+            c_isig = false;
+            c_ixon = false;
+            c_icrnl = false;
+            c_opost = false;
+            c_vmin = 1;
+            c_vtime = 0;
+          })
     in
     let restore () =
-      Unix.tcsetattr Unix.stdin Unix.TCSANOW original;
+      Term_mode.restore term_mode;
       print_string "\027[?1049l\027[?25h";
       flush stdout
     in
-    Unix.tcsetattr Unix.stdin Unix.TCSANOW raw;
+    Term_mode.apply term_mode;
     print_string "\027[?1049h";
     let exit_code = ref 0 in
     (try

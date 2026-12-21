@@ -21,6 +21,7 @@ jobs:
       - run: ./_build/default/bin/main.exe --version
       - run: ./_build/default/bin/main.exe --help
       - run: opam exec -- dune exec test/test_spawn.exe
+      - run: opam exec -- dune exec test/test_win_tui.exe
       # Dependencies ship inside the zip (easiest for users: no
       # winget/choco install, no PATH setup). sqlite3.exe is
       # required (session DB), zstd.exe optional (compression

@@ -44,6 +44,10 @@ static pid_t restore_owner = 0;
 static HANDLE restore_stdin = NULL;
 static DWORD saved_console_mode = 0;
 static int have_console_mode = 0;
+static HANDLE restore_stdout = NULL, restore_stderr = NULL;
+static DWORD saved_stdout_mode = 0, saved_stderr_mode = 0;
+static int have_stdout_mode = 0, have_stderr_mode = 0;
+static UINT saved_cp = 0, saved_out_cp = 0;
 #else
 static struct termios saved_termios;
 static int have_termios = 0;
@@ -62,6 +66,10 @@ static void restore_handler(int sig) {
     }
 #ifdef _WIN32
     if (have_console_mode) SetConsoleMode(restore_stdin, saved_console_mode);
+    if (have_stdout_mode) SetConsoleMode(restore_stdout, saved_stdout_mode);
+    if (have_stderr_mode) SetConsoleMode(restore_stderr, saved_stderr_mode);
+    if (saved_cp) SetConsoleCP(saved_cp);
+    if (saved_out_cp) SetConsoleOutputCP(saved_out_cp);
 #else
     if (have_termios) tcsetattr(STDIN_FILENO, TCSANOW, &saved_termios);
 #endif
@@ -81,6 +89,29 @@ static void restore_handler(int sig) {
   _exit(128 + sig);
 }
 
+#ifdef _WIN32
+/* Console close/logoff/shutdown (and ctrl+break): restore the
+   terminal, then return FALSE so the default handler still
+   terminates the process.  Ctrl+c in raw mode never reaches
+   here (processed input is off; it arrives as the 0x03 byte). */
+static BOOL WINAPI restore_ctrl_handler(DWORD ctrl_type) {
+  (void) ctrl_type;
+  if (restore_active && getpid() == restore_owner) {
+    restore_active = 0;
+    if (restore_len > 0) {
+      int ignored = _write(1, restore_seq, (unsigned int)restore_len);
+      (void)ignored;
+    }
+    if (have_console_mode) SetConsoleMode(restore_stdin, saved_console_mode);
+    if (have_stdout_mode) SetConsoleMode(restore_stdout, saved_stdout_mode);
+    if (have_stderr_mode) SetConsoleMode(restore_stderr, saved_stderr_mode);
+    if (saved_cp) SetConsoleCP(saved_cp);
+    if (saved_out_cp) SetConsoleOutputCP(saved_out_cp);
+  }
+  return FALSE;
+}
+#endif
+
 /* Install once: capture the pre-TUI termios (call before raw mode
    is set) and arm handlers for termination and crash signals. */
 CAMLprim value ocaml_term_restore_install(value seq) {
@@ -95,12 +126,23 @@ CAMLprim value ocaml_term_restore_install(value seq) {
   if (restore_stdin != NULL && restore_stdin != INVALID_HANDLE_VALUE &&
       GetConsoleMode(restore_stdin, &saved_console_mode))
     have_console_mode = 1;
-  /* No SIGHUP/SIGQUIT/SIGBUS on Windows, and console close is not
-     a signal (SetConsoleCtrlHandler would be the equivalent;
-     future work). */
+  restore_stdout = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (restore_stdout != NULL && restore_stdout != INVALID_HANDLE_VALUE &&
+      GetConsoleMode(restore_stdout, &saved_stdout_mode))
+    have_stdout_mode = 1;
+  restore_stderr = GetStdHandle(STD_ERROR_HANDLE);
+  if (restore_stderr != NULL && restore_stderr != INVALID_HANDLE_VALUE &&
+      GetConsoleMode(restore_stderr, &saved_stderr_mode))
+    have_stderr_mode = 1;
+  saved_cp = GetConsoleCP();
+  saved_out_cp = GetConsoleOutputCP();
+  /* No SIGHUP/SIGQUIT/SIGBUS on Windows; console close/logoff/
+     shutdown arrive through SetConsoleCtrlHandler instead
+     (registered below), the SIGHUP counterpart. */
   int sigs[] = {SIGINT, SIGTERM, SIGSEGV, SIGABRT, SIGFPE};
   for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
     signal(sigs[i], restore_handler);
+  SetConsoleCtrlHandler(restore_ctrl_handler, TRUE);
 #else
   if (tcgetattr(STDIN_FILENO, &saved_termios) == 0) have_termios = 1;
   struct sigaction sa;
@@ -119,4 +161,56 @@ CAMLprim value ocaml_term_restore_set_active(value active) {
   CAMLparam1(active);
   restore_active = Bool_val(active) ? 1 : 0;
   CAMLreturn(Val_unit);
+}
+
+/* Console mode / code page access for lib/term_mode.ml
+ * (Windows stage 3).  On Windows the file_descr is the console
+ * HANDLE; GetConsoleMode fails (-1) for pipes/files, which
+ * term_mode treats as "no console to configure".  On POSIX
+ * these are never called (term_mode uses tcgetattr/tcsetattr)
+ * and return -1/false. */
+CAMLprim value ocaml_term_console_get_mode(value fd) {
+#ifdef _WIN32
+  DWORD mode;
+  HANDLE h = (HANDLE) Long_val(fd);
+  if (h == NULL || h == INVALID_HANDLE_VALUE) return Val_int(-1);
+  if (!GetConsoleMode(h, &mode)) return Val_int(-1);
+  return Val_int((int) mode);
+#else
+  (void) fd;
+  return Val_int(-1);
+#endif
+}
+
+CAMLprim value ocaml_term_console_set_mode(value fd, value mode) {
+#ifdef _WIN32
+  HANDLE h = (HANDLE) Long_val(fd);
+  if (h == NULL || h == INVALID_HANDLE_VALUE) return Val_false;
+  return Val_bool(SetConsoleMode(h, (DWORD) Int_val(mode)));
+#else
+  (void) fd;
+  (void) mode;
+  return Val_false;
+#endif
+}
+
+CAMLprim value ocaml_term_console_get_cp(value output) {
+#ifdef _WIN32
+  UINT cp = Bool_val(output) ? GetConsoleOutputCP() : GetConsoleCP();
+  return Val_int((int) cp);
+#else
+  (void) output;
+  return Val_int(-1);
+#endif
+}
+
+CAMLprim value ocaml_term_console_set_cp(value output, value cp) {
+#ifdef _WIN32
+  if (Bool_val(output)) return Val_bool(SetConsoleOutputCP((UINT) Int_val(cp)));
+  return Val_bool(SetConsoleCP((UINT) Int_val(cp)));
+#else
+  (void) output;
+  (void) cp;
+  return Val_false;
+#endif
 }

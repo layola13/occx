@@ -144,5 +144,64 @@ readiness poll (Windows `Unix.select` only works on sockets;
 pipes are polled with PeekNamedPipe in `lib/spawn_stubs.c`), and
 `/dev/null` opens go through `Spawn.devnull_path` (`NUL`).
 Shell commands run via `COMSPEC`/`cmd.exe /c` on Windows.
-Still stage 3/4: TUI Console VT on real hardware, ConPTY,
-PowerShell shell execution, process-group kill.
+Still stage 4: ConPTY, PowerShell shell execution,
+process-group kill.
+
+## Stage 3: TUI Console VT
+
+The interactive TUI (main notty frontend, mini, wizard, session
+selector, secret prompts) starts and interacts on a Windows
+console. Linux/POSIX behaviour is verbatim; everything below is
+gated on `Sys.os_type = "Win32"`.
+
+- Console mode instead of termios: all `tcgetattr`/`tcsetattr`
+  sites go through `lib/term_mode.ml`. POSIX keeps the exact
+  captured-termios transform per surface; Windows sets
+  `ENABLE_VIRTUAL_TERMINAL_INPUT` on stdin (keys arrive as the
+  escape sequences the decoders parse), clears line/echo input
+  for raw surfaces and processed input where signals were off
+  (ctrl+c arrives as the 0x03 byte), sets
+  `ENABLE_VIRTUAL_TERMINAL_PROCESSING` on stdout/stderr, and
+  switches the console code pages to UTF-8. Secret prompts keep
+  line input with echo off. Captured modes/code pages are
+  restored on exit and around external-editor suspend. A
+  non-console stdin (pipe/file) captures nothing and the mode
+  calls are no-ops, so line prompts keep working. The vendored
+  notty console setup (stage 1) composes with this: it saves
+  the mode `Term_mode` applied and restores back to it before
+  `Term_mode` restores the user's original.
+- stdin readiness without `Unix.select` (sockets only on
+  Windows): `Spawn.select` polls pipes with PeekNamedPipe and
+  the console with PeekConsoleInput (`lib/spawn_stubs.c`). A
+  console reader is readable only when a queued record will
+  produce bytes on read (key-down/mouse); key-up, resize, focus
+  and menu records are discarded when they are all that is
+  queued, so a following read never blocks past the caller's
+  timeout. Regular files and `NUL` are always readable, as
+  POSIX select reports them. TUI/mini/wizard/selector stdin
+  waits all go through `Spawn.select`; on POSIX it is
+  `Unix.select` verbatim.
+- Resize by polling (no SIGWINCH): the vendored notty
+  `Winch.add` thread polls the console size, the main reader
+  caps each Windows wait slice at 100ms and re-checks the size
+  (a resize event is delivered with no keypress), mini already
+  re-checked size on its 250ms tick, and vendored
+  `Term.event`/`Term.pending` poll console readiness in slices
+  on Win32 instead of blocking in `Unix.read`.
+- Enter is CR: VT input delivers the return key as CR, which
+  the main decoder maps to submit (`is_return`) and mini to
+  `Enter`; LF (ctrl+j) stays newline. Secret line prompts
+  strip the CR `input_line` leaves on Windows.
+- Controlling terminal: mini opens `CONIN$` instead of
+  `/dev/tty` when stdin is piped.
+- Mouse/quick-edit/window-input console bits are left exactly
+  as the user configured them. Windows Terminal / conpty
+  deliver VT mouse reports as input bytes once the app enables
+  mouse tracking; legacy conhost text selection keeps working.
+
+Not yet verified on real Windows hardware in this slice:
+conhost vs Windows Terminal key/mouse shapes, editor suspend
+with a Windows editor, and the free-model `hi` gate in the
+real TUI. `test/test_win_tui.ml` covers the pure console-mode
+transforms, CR/LF decoding, and non-socket select readiness on
+every platform, and runs in the Windows CI workflow.

@@ -14,6 +14,8 @@ external c_console_setup : Unix.file_descr -> bool -> int
   = "caml_notty_console_setup" [@@noalloc]
 external c_console_restore : unit -> unit
   = "caml_notty_console_restore" [@@noalloc]
+external c_console_input_available : Unix.file_descr -> int
+  = "caml_notty_console_input_available" [@@noalloc]
 
 let is_win32 = Sys.os_type = "Win32"
 
@@ -212,11 +214,21 @@ module Term = struct
   let rec event = function
     | t when Tmachine.dead t.trm -> `End
     | t when t.winched -> t.winched <- false; `Resize (size t)
+    | t when is_win32 ->
+        (* No SIGWINCH to interrupt a blocking read: poll console
+           input readiness in slices so the Winch size-polling
+           thread's resize is delivered without waiting for the
+           next key.  POSIX keeps the blocking read below. *)
+        if Unescape.pending t.input.Input.flt
+           || c_console_input_available (fst t.fds) <> 0
+        then Unix.(try Input.event t.input with Unix_error (EINTR, _, _) -> event t)
+        else begin Thread.delay 0.05; event t end
     | t -> Unix.(try Input.event t.input with Unix_error (EINTR, _, _) -> event t)
 
   let pending t =
     not (Tmachine.dead t.trm) &&
-    (t.winched || Unescape.pending t.input.Input.flt)
+    (t.winched || Unescape.pending t.input.Input.flt
+     || (is_win32 && c_console_input_available (fst t.fds) <> 0))
 
   let fds t = t.fds
 end

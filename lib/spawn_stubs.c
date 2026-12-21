@@ -1,8 +1,17 @@
-/* Pipe readiness for Spawn.select (Windows stage 2).
+/* Readiness for Spawn.select (Windows stage 2/3).
    Unix.select on Windows only works on sockets; anonymous pipes
-   (sqlite3, sqrequest transport) need PeekNamedPipe polling.
+   (sqlite3, sqrequest transport) need PeekNamedPipe polling and
+   the console input handle (TUI stdin) needs PeekConsoleInput.
    On Unix these are fstat/select-zero equivalents and Spawn
-   does not call them in its hot path. */
+   does not call them in its hot path.
+
+   fd kinds returned by caml_spawn_fd_kind:
+     0 = other (socket: Unix.select handles it)
+     1 = pipe (PeekNamedPipe)
+     2 = console (PeekConsoleInput)
+     3 = always ready (regular file / character device such as
+         NUL: a read returns data or EOF immediately, which is
+         what POSIX select reports for them) */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -20,6 +29,22 @@ CAMLprim value caml_spawn_fd_is_pipe(value fd) {
   return Val_bool(GetFileType(h) == FILE_TYPE_PIPE);
 }
 
+CAMLprim value caml_spawn_fd_kind(value fd) {
+  HANDLE h = Spawn_handle_val(fd);
+  DWORD type = GetFileType(h);
+  DWORD mode;
+  if (type == FILE_TYPE_PIPE) return Val_int(1);
+  if (type == FILE_TYPE_DISK) return Val_int(3);
+  if (type == FILE_TYPE_CHAR) {
+    /* A console handle answers GetConsoleMode; NUL and other
+       character devices do not, and reads on them never block
+       waiting for a key. */
+    if (GetConsoleMode(h, &mode)) return Val_int(2);
+    return Val_int(3);
+  }
+  return Val_int(0);
+}
+
 CAMLprim value caml_spawn_pipe_available(value fd) {
   HANDLE h = Spawn_handle_val(fd);
   DWORD available = 0;
@@ -28,6 +53,57 @@ CAMLprim value caml_spawn_pipe_available(value fd) {
   /* Broken pipe: the writer is gone, a read returns EOF, so the
      fd is readable. */
   return Val_bool(GetLastError() == ERROR_BROKEN_PIPE);
+}
+
+/* Does this input record produce bytes on a ReadFile in
+   ENABLE_VIRTUAL_TERMINAL_INPUT mode?  Key-downs do (printable
+   keys as their UTF-8 bytes, Enter as CR, arrows/function keys
+   as escape sequences), except pure modifier/lock keys, which
+   the console never turns into input bytes.  Mouse records do
+   when VT mouse reporting is on.  Key-ups, window-buffer-size
+   (resize is polled by size instead), focus and menu records
+   produce nothing: reporting them readable would make the
+   following Unix.read block past the caller's timeout. */
+static int record_produces_bytes(const INPUT_RECORD *record) {
+  if (record->EventType == MOUSE_EVENT) return 1;
+  if (record->EventType != KEY_EVENT) return 0;
+  if (!record->Event.KeyEvent.bKeyDown) return 0;
+  switch (record->Event.KeyEvent.wVirtualKeyCode) {
+  case VK_SHIFT: case VK_CONTROL: case VK_MENU:
+  case VK_LWIN: case VK_RWIN: case VK_APPS:
+  case VK_CAPITAL: case VK_NUMLOCK: case VK_SCROLL:
+  case VK_LSHIFT: case VK_RSHIFT:
+  case VK_LCONTROL: case VK_RCONTROL:
+  case VK_LMENU: case VK_RMENU:
+    return 0;
+  default:
+    return 1;
+  }
+}
+
+CAMLprim value caml_spawn_console_available(value fd) {
+  HANDLE h = Spawn_handle_val(fd);
+  INPUT_RECORD records[64];
+  DWORD count = 0;
+  DWORD i;
+  if (!PeekConsoleInputW(h, records, 64, &count)) {
+    /* Not a console input handle (or it went away): report
+       readable so the caller's read surfaces EOF/error instead
+       of polling a dead handle forever. */
+    return Val_true;
+  }
+  if (count == 0) return Val_false;
+  for (i = 0; i < count; i++)
+    if (record_produces_bytes(&records[i])) return Val_true;
+  /* Only non-byte records queued (resize/focus/key-up/...):
+     discard exactly the records peeked so the queue does not
+     grow and the handle does not stay signaled; resize itself
+     is observed by polling the console size. */
+  {
+    DWORD read_count = 0;
+    ReadConsoleInputW(h, records, count, &read_count);
+  }
+  return Val_false;
 }
 
 #else
@@ -41,6 +117,14 @@ CAMLprim value caml_spawn_fd_is_pipe(value fd) {
   return Val_bool(S_ISFIFO(st.st_mode));
 }
 
+CAMLprim value caml_spawn_fd_kind(value fd) {
+  struct stat st;
+  if (fstat(Int_val(fd), &st) != 0) return Val_int(0);
+  if (S_ISFIFO(st.st_mode)) return Val_int(1);
+  if (S_ISREG(st.st_mode) || S_ISCHR(st.st_mode)) return Val_int(3);
+  return Val_int(0);
+}
+
 CAMLprim value caml_spawn_pipe_available(value fd) {
   fd_set rfds;
   struct timeval tv;
@@ -49,6 +133,13 @@ CAMLprim value caml_spawn_pipe_available(value fd) {
   tv.tv_sec = 0;
   tv.tv_usec = 0;
   return Val_bool(select(Int_val(fd) + 1, &rfds, NULL, NULL, &tv) > 0);
+}
+
+CAMLprim value caml_spawn_console_available(value fd) {
+  /* POSIX has no console records; a tty is readable exactly
+     when select says so.  Spawn.select does not call this on
+     POSIX (it is Unix.select verbatim there). */
+  return caml_spawn_pipe_available(fd);
 }
 
 #endif

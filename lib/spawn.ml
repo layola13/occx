@@ -14,12 +14,16 @@
      raises [Unix.Unix_error] in the parent instead of exiting
      127 in the child; callers that need the 127 shape catch it.
 
-   Pipe readiness: [Unix.select] on Windows only works on
-   sockets, never on pipes.  [select] below is the pipe-safe
-   replacement for the transport/sqlite paths: on Unix it is
-   [Unix.select] verbatim; on Windows pipe fds are polled with
-   PeekNamedPipe (spawn_stubs.c) in short slices while socket fds
-   go through [Unix.select] with a zero timeout per slice. *)
+   Pipe/console readiness: [Unix.select] on Windows only works
+   on sockets, never on pipes or the console.  [select] below is
+   the pipe-safe replacement for the transport/sqlite paths and
+   the console-safe replacement for TUI stdin (stage 3): on Unix
+   it is [Unix.select] verbatim; on Windows pipe fds are polled
+   with PeekNamedPipe and console fds with PeekConsoleInput
+   (spawn_stubs.c) in short slices while socket fds go through
+   [Unix.select] with a zero timeout per slice.  Regular files
+   and character devices (NUL) are always readable, as POSIX
+   select reports them. *)
 
 let is_windows = Sys.os_type = "Win32"
 
@@ -29,8 +33,14 @@ let open_devnull ?(perm = 0o666) flags = Unix.openfile devnull_path flags perm
 
 external fd_is_pipe : Unix.file_descr -> bool = "caml_spawn_fd_is_pipe"
 
+(* 0 other/socket, 1 pipe, 2 console, 3 always-ready (disk/char) *)
+external fd_kind : Unix.file_descr -> int = "caml_spawn_fd_kind"
+
 external pipe_available : Unix.file_descr -> bool
   = "caml_spawn_pipe_available"
+
+external console_available : Unix.file_descr -> bool
+  = "caml_spawn_console_available"
 
 let cwd_mutex = Mutex.create ()
 
@@ -124,8 +134,12 @@ let fork_child f =
         Unix._exit 0
     | pid -> pid
 
-(* Pipe-safe select.  Returns (readable, writable, exceptional)
-   like [Unix.select]. *)
+(* Pipe/console-safe select.  Returns (readable, writable,
+   exceptional) like [Unix.select].  On Windows a console reader
+   is readable only when a queued input record will produce
+   bytes on read (key-down/mouse; resize/focus/key-up records
+   are discarded by the stub and resize is polled by size), so
+   a caller that then reads never blocks past its timeout. *)
 let select readers writers except timeout =
   if not is_windows then Unix.select readers writers except timeout
   else
@@ -133,26 +147,37 @@ let select readers writers except timeout =
       if timeout < 0. then infinity else Unix.gettimeofday () +. timeout
     in
     let rec loop () =
-      let pipe_readers, other_readers =
-        List.partition fd_is_pipe readers
+      let polled_readers, other_readers =
+        List.partition (fun fd -> fd_kind fd <> 0) readers
       in
-      let ready_pipes = List.filter pipe_available pipe_readers in
+      let ready_polled =
+        List.filter
+          (fun fd ->
+            match fd_kind fd with
+            | 1 -> pipe_available fd
+            | 2 -> console_available fd
+            | _ -> true)
+          polled_readers
+      in
+      let polled_writers, other_writers =
+        List.partition (fun fd -> fd_kind fd <> 0) writers
+      in
+      let other_except =
+        List.filter (fun fd -> fd_kind fd = 0) except
+      in
       let socket_readable, socket_writable, socket_except =
-        if other_readers = [] && writers = [] && except = [] then
-          ([], [], [])
+        if other_readers = [] && other_writers = [] && other_except = []
+        then ([], [], [])
         else
-          try Unix.select other_readers writers except 0.0
+          try Unix.select other_readers other_writers other_except 0.0
           with Unix.Unix_error _ -> ([], [], [])
       in
-      (* Pipe writers have no readiness query without blocking;
-         report them writable (the write itself may block, which
-         matches the pre-existing Windows behaviour of the
-         blocking pipe). *)
-      let pipe_writers, _socket_writers =
-        List.partition fd_is_pipe writers
-      in
-      let writable = pipe_writers @ socket_writable in
-      let readable = ready_pipes @ socket_readable in
+      (* Pipe/console/disk writers have no readiness query
+         without blocking; report them writable (the write
+         itself may block, which matches the pre-existing
+         Windows behaviour of the blocking pipe). *)
+      let writable = polled_writers @ socket_writable in
+      let readable = ready_polled @ socket_readable in
       if readable <> [] || writable <> [] || socket_except <> [] then
         (readable, writable, socket_except)
       else if Unix.gettimeofday () >= deadline then ([], [], [])

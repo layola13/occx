@@ -925,23 +925,24 @@ let prompt_node ~skip_label =
         [proxy] (输入不回显): "
        skip_label);
   flush stderr;
-  let original =
-    try Some (Unix.tcgetattr Unix.stdin) with Unix.Unix_error _ -> None
+  (* Windows: console echo off (line input kept); POSIX: the
+     exact echo-off termios, absent on a non-tty stdin. *)
+  let term_mode =
+    try
+      Some
+        (Term_mode.create Unix.stdin ~windows:Term_mode.Echo_off
+           (fun term -> { term with Unix.c_echo = false }))
+    with Unix.Unix_error _ -> None
   in
-  (match original with
-   | Some term ->
-       (try
-          Unix.tcsetattr Unix.stdin Unix.TCSANOW
-            { term with Unix.c_echo = false }
-        with Unix.Unix_error _ -> ())
+  (match term_mode with
+   | Some mode -> (try Term_mode.apply mode with Unix.Unix_error _ -> ())
    | None -> ());
   let line =
     try Some (input_line stdin) with End_of_file -> None
   in
-  (match original with
-   | Some term ->
-       (try Unix.tcsetattr Unix.stdin Unix.TCSANOW term
-        with Unix.Unix_error _ -> ());
+  (match term_mode with
+   | Some mode ->
+       (try Term_mode.restore mode with Unix.Unix_error _ -> ());
        prerr_newline ()
    | None -> ());
   match line with

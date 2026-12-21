@@ -16,6 +16,10 @@ copied from the installed opam package sources:
   - ANSI capability on a Windows console even without `TERM`
   - console-size polling thread in `Term.Winch.add` instead of
     `SIGWINCH`
+  - `Term.event`/`Term.pending` poll console input readiness
+    (`PeekConsoleInput`, stage 3) in slices instead of blocking
+    in `Unix.read`, so a polled resize is delivered without
+    waiting for the next key
 - `winsize.c` — written for ococ, not upstream code. Upstream's
   `native/winsize.c` includes `<sys/ioctl.h>` unconditionally and
   does not build on Windows/mingw. This stub uses `ioctl(TIOCGWINSZ)`

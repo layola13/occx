@@ -126,6 +126,50 @@ CAMLprim value caml_notty_console_setup(value fd, value nosig)
   return Val_int(1);
 }
 
+/* Is a byte-producing input record queued?  Key-downs (Enter is
+   CR) and mouse records produce VT bytes on ReadFile; key-ups,
+   resize/focus/menu records do not, and reporting them readable
+   would block the following read past a resize.  Non-byte
+   records are discarded when they are all that is queued;
+   resize itself is observed by polling the console size. */
+static int record_produces_bytes(const INPUT_RECORD *record)
+{
+  if (record->EventType == MOUSE_EVENT) return 1;
+  if (record->EventType != KEY_EVENT) return 0;
+  if (!record->Event.KeyEvent.bKeyDown) return 0;
+  switch (record->Event.KeyEvent.wVirtualKeyCode) {
+  case VK_SHIFT: case VK_CONTROL: case VK_MENU:
+  case VK_LWIN: case VK_RWIN: case VK_APPS:
+  case VK_CAPITAL: case VK_NUMLOCK: case VK_SCROLL:
+  case VK_LSHIFT: case VK_RSHIFT:
+  case VK_LCONTROL: case VK_RCONTROL:
+  case VK_LMENU: case VK_RMENU:
+    return 0;
+  default:
+    return 1;
+  }
+}
+
+CAMLprim value caml_notty_console_input_available(value fd)
+{
+  INPUT_RECORD records[64];
+  DWORD count = 0;
+  DWORD i;
+  HANDLE hin;
+  (void)fd;
+  hin = GetStdHandle(STD_INPUT_HANDLE);
+  if (hin == NULL || hin == INVALID_HANDLE_VALUE) return Val_int(1);
+  if (!PeekConsoleInputW(hin, records, 64, &count)) return Val_int(1);
+  if (count == 0) return Val_int(0);
+  for (i = 0; i < count; i++)
+    if (record_produces_bytes(&records[i])) return Val_int(1);
+  {
+    DWORD read_count = 0;
+    ReadConsoleInputW(hin, records, count, &read_count);
+  }
+  return Val_int(0);
+}
+
 CAMLprim value caml_notty_console_restore(value unit)
 {
   (void)unit;
@@ -178,6 +222,12 @@ CAMLprim value caml_notty_console_restore(value unit)
 {
   (void)unit;
   return Val_unit;
+}
+
+CAMLprim value caml_notty_console_input_available(value fd)
+{
+  (void)fd;
+  return Val_int(1);
 }
 
 #endif
