@@ -14976,6 +14976,16 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
           (* terminal default fg/bg probed once after raw mode
              (generic snapshot extra for plugin frontends) *)
           let terminal_colors = ref (None, None) in
+          (* unloaded transcript history for plugin frontends:
+             replay only loads the newest replay-limit messages;
+             the older prefix (frozen per session at first paint,
+             so appended turns never slide it) is served in
+             bounded chunks when a renderer asks with the generic
+             "load-older-history" action (frame or key). *)
+          let older_history_session = ref "" in
+          let older_history_total = ref 0 in
+          let older_history_loaded = ref 0 in
+          let older_history_pending = ref false in
           (* OSC 7501 program status (mini/footer.ts): blocked on
              the permission/form footer, working while a turn
              runs, prompts queue, or a subagent runs. Synced on
@@ -15308,13 +15318,81 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                                       Json.Bool (agent.id = mini.Mini.agent) );
                                   ]))
                     in
+                    let older_fields =
+                      let session_id = mini.Mini.session.Session.id in
+                      if session_id <> !older_history_session then begin
+                        older_history_session := session_id;
+                        older_history_loaded := 0;
+                        older_history_pending := false;
+                        let replayed =
+                          Session.history mini.Mini.session
+                          |> List.filter (fun message ->
+                                 Mini.replayed_type
+                                   (Message.type_name message))
+                          |> List.length
+                        in
+                        older_history_total :=
+                          if not mini.Mini.options.Mini.replay then replayed
+                          else
+                            let limit =
+                              Option.value
+                                mini.Mini.options.Mini.replay_limit
+                                ~default:Mini.default_replay_limit
+                            in
+                            max 0 (replayed - limit)
+                      end;
+                      let chunk_entries =
+                        if not !older_history_pending then []
+                        else begin
+                          older_history_pending := false;
+                          let remaining =
+                            !older_history_total - !older_history_loaded
+                          in
+                          if remaining <= 0 then []
+                          else
+                            let take = min 50 remaining in
+                            let start =
+                              !older_history_total
+                              - !older_history_loaded - take
+                            in
+                            older_history_loaded :=
+                              !older_history_loaded + take;
+                            Session.history mini.Mini.session
+                            |> List.filter (fun message ->
+                                   Mini.replayed_type
+                                     (Message.type_name message))
+                            |> List.filteri (fun i _ ->
+                                   i >= start && i < start + take)
+                            |> List.concat_map
+                                 (Mini.entries_of_message
+                                    mini.Mini.options)
+                            |> List.map (fun entry ->
+                                   let kind, text, detail =
+                                     entry_pair entry
+                                   in
+                                   Json.Object
+                                     [
+                                       ("kind", Json.String kind);
+                                       ("text", Json.String text);
+                                       ("detail", Json.String detail);
+                                     ])
+                        end
+                      in
+                      [
+                        ( "hasOlderHistory",
+                          Json.Bool
+                            (!older_history_loaded
+                             < !older_history_total) );
+                        ("olderEntries", Json.Array chunk_entries);
+                      ]
+                    in
                     Frontend_plugin.frame renderer ~width ~height
                       ~settled:(List.map entry_pair mini.Mini.entries)
                       ~live:
                         (List.map entry_pair
                            (Mini_live.live_entries state))
                       ~state_fields:
-                        [
+                        ([
                           ("input", Json.String mini.Mini.input);
                           ("cursor", Json.Number (string_of_int mini.Mini.cursor));
                           ("model", Json.String mini.Mini.model);
@@ -15501,8 +15579,15 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                                | Mini_live.Form_blocker -> "form"
                                | Mini_live.Prompt_blocker -> "prompt") );
                         ]
+                        @ older_fields)
                 | _ -> None
               in
+              (match renderer_frame with
+               | Some frame
+                 when frame.Frontend_plugin.action
+                      = Some "load-older-history" ->
+                   older_history_pending := true
+               | _ -> ());
               let fallback_entry_lines entries =
                 List.concat_map
                   (fun (entry : Mini.entry) ->
@@ -17065,7 +17150,12 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                 end);
                if not !exit_now then
                  match Mini.read_key_timeout input_fd (Some 0.1) with
-                 | None -> Mini_live.engine_tick engine
+                 | None ->
+                    Mini_live.engine_tick engine;
+                    (* an older-history chunk request riding a
+                       frame needs a paint to deliver the chunk
+                       (idle tick alone does not paint) *)
+                    if !older_history_pending then paint_current ()
                  | Some key ->
                      let renderer_key =
                        match renderer with
@@ -17119,6 +17209,16 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                                    Some ("f" ^ string_of_int n)
                                | Mini.Wheel_up -> Some "wheel-up"
                                | Mini.Wheel_down -> Some "wheel-down"
+                               | Mini.Shift_up -> Some "shift+up"
+                               | Mini.Shift_down -> Some "shift+down"
+                               | Mini.Shift_left -> Some "shift+left"
+                               | Mini.Shift_right -> Some "shift+right"
+                               | Mini.Mouse (button, x, y, pressed) ->
+                                   Some
+                                     (Printf.sprintf "mouse:%d:%d:%d:%s"
+                                        button x y
+                                        (if pressed then "press"
+                                         else "release"))
                                | Mini.Char c -> Some c
                                | _ -> None
                              else None
@@ -17139,6 +17239,8 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                                 (match
                                    Frontend_plugin.key renderer name
                                  with
+                                 | Some "load-older-history" ->
+                                     older_history_pending := true
                                  | Some action
                                    when String.length action > 5
                                         && String.sub action 0 5

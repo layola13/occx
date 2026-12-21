@@ -1310,6 +1310,13 @@ type key =
   | Function_key of int
   | Wheel_up
   | Wheel_down
+  (* SGR mouse: button, x, y (1-based), pressed (M) vs release (m);
+     drag motion carries button+32. Wheel stays Wheel_up/down. *)
+  | Mouse of int * int * int * bool
+  | Shift_up
+  | Shift_down
+  | Shift_left
+  | Shift_right
   | Escape
   | Up
   | Down
@@ -1764,6 +1771,7 @@ let step state key =
       ({ state with mode = Shell }, Continue)
   | Char text -> (insert_at_cursor state text, Continue)
   | Other | Ctrl_f | Ctrl_n | Ctrl_space | Wheel_up | Wheel_down
+  | Mouse _ | Shift_up | Shift_down | Shift_left | Shift_right
   | Function_key _ ->
       (state, Continue)
 
@@ -1934,10 +1942,10 @@ let csi_key params final =
   let ctrl = (modifier - 1) land 4 <> 0 in
   let shift = (modifier - 1) land 1 <> 0 in
   match final with
-  | 'A' -> Up
-  | 'B' -> Down
-  | 'C' -> if ctrl then Word_right else Right
-  | 'D' -> if ctrl then Word_left else Left
+  | 'A' -> if shift then Shift_up else Up
+  | 'B' -> if shift then Shift_down else Down
+  | 'C' -> if ctrl then Word_right else if shift then Shift_right else Right
+  | 'D' -> if ctrl then Word_left else if shift then Shift_left else Left
   | 'H' -> Home
   | 'F' -> End
   | 'Z' -> Shift_tab
@@ -2002,17 +2010,19 @@ let parse_key s =
           let rec scan i =
             if i >= n then None
             else if s.[i] = 'M' || s.[i] = 'm' then
+              let nums =
+                String.split_on_char ';' (String.sub s 3 (i - 3))
+                |> List.map int_of_string_opt
+              in
               let button =
-                match
-                  String.split_on_char ';' (String.sub s 3 (i - 3))
-                with
-                | b :: _ -> int_of_string_opt b
-                | [] -> None
+                match nums with b :: _ -> b | [] -> None
               in
               Some
-                ( (match button with
-                   | Some 64 -> Wheel_up
-                   | Some 65 -> Wheel_down
+                ( (match (button, nums) with
+                   | Some 64, _ -> Wheel_up
+                   | Some 65, _ -> Wheel_down
+                   | Some b, [ _; Some x; Some y ] ->
+                       Mouse (b, x, y, s.[i] = 'M')
                    | _ -> Other),
                   i + 1 )
             else scan (i + 1)

@@ -52,8 +52,18 @@ Parity round 3 (plugindeep-codex) closed the nine items above:
 | Shimmer palette detection | OSC 10/11 probe, palette = probed fg/bg or dim fallback (`terminal_palette.rs:52-58,195-215`, `summary_shimmer.rs:87-97`) | host bounded probe (150ms) after raw mode, `terminalFg`/`terminalBg` snapshot; shimmer/fill/accent derive from probed colors (light-bg accent `#1C64C8`, shade fill), dim when unanswered; late OSC replies swallowed by input decoder |
 | Context-left last-step usage | `last_token_usage.tokens_in_context_window()` (`chatwidget/statusline_state/usage.rs:118`, `token_usage.rs:52-68`) | host `contextUsed` = last assistant step input+cache+output (`Mini.last_context_used`), cumulative kept as `contextUsedTotal`; 12k baseline formula unchanged |
 
+Parity round 4 (par222) closed the pager selection/search items:
+
+| Item | Codex (evidence) | Now |
+|---|---|---|
+| Character selection | v/space character mark, V line mark, o swap ends, shift+arrows start+extend (`select_mode.rs:392-440`) | exact units over (line, codepoint column); caret cell, char/line counts + Ln/Col in status |
+| Vim counts/motions | numeric prefix on next relative motion (`select_mode.rs:5,300-330`); h/l, j/k, w/b/e, 0/^/$, g/G, page/half-page | exact motions incl. count+G/g line jump; word classes word/punct/space across lines |
+| Yank operator | y waits for a motion, yy/Y whole lines incl. count, exclusive h/l/w/b (`select_mode.rs:322-375`, `yank.rs`) | exact; yw keeps trailing space, esc cancels pending/count |
+| Mouse-drag selection | drag extends selection (`transcript_view/input.rs` mouse mode) | host decodes SGR mouse (button/x/y/press-release) + shift-arrows, forwards while modal; press anchors char mark, drag extends, release keeps for y/enter |
+| Search unloaded history | incremental literal search, bounded chunk per frame, oldest loaded entry asks history pager for another page, "Searching earlier history…" (`search.rs:1-5`, `search_footer.rs`) | host serves the pre-replay-window prefix in 50-message chunks via generic `load-older-history` action + `olderEntries`/`hasOlderHistory` snapshot fields; typing with no loaded match and ctrl+p past the oldest match scan chunk by chunk automatically; browse/select at the top load older and keep place |
+
 Still not claimed: syntect-exact grammar/theme colors (tokenizer
-approximation), character-level/vim-count selection and mouse-drag
-selection in the pager, incremental search over unloaded history,
-guardian/network approval wording variants, multi-line string
-highlight state across wrapped exec continuations.
+approximation), table/block/markdown selection scopes, search over
+collapsed tool-output text beyond the rendered lines, guardian/
+network approval wording variants, multi-line string highlight
+state across wrapped exec continuations.

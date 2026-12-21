@@ -33,6 +33,9 @@ type frame = {
   footer : string list;
   cursor_row : int;
   cursor_col : int;
+  (* generic renderer request riding the frame, e.g.
+     "load-older-history" (see Plugin_sdk.fe_frame_action) *)
+  action : string option;
 }
 
 let strings_field fields name =
@@ -202,6 +205,7 @@ let frame renderer ~width ~height ~settled ~live ~state_fields =
           footer = strings_field fields "footer";
           cursor_row = int_field fields "cursorRow";
           cursor_col = int_field fields "cursorCol";
+          action = string_field fields "action";
         }
   | _ -> None
 

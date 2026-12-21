@@ -18,8 +18,10 @@
    (OSC 10/11 via host snapshot; dim when unknown) with
    reasoning-title 3.5s sampling + fade/reveal handoff,
    Ansi256/Ansi16 color downgrade, and the ctrl+t transcript
-   pager (scroll, mouse wheel, / + F3 find with ctrl+n/p,
-   ctrl+space line selection, y/enter copy via host clipboard
+   pager (scroll, mouse wheel/drag, / + F3 find with ctrl+n/p
+   continuing into unloaded older history in bounded chunks,
+   ctrl+space character/line selection with vim counts, word
+   motions and yank operators, y/enter copy via host clipboard
    hook). *)
 open Plugin_sdk
 
@@ -208,7 +210,28 @@ let pager_matches : int list ref = ref []
 let pager_match_index = ref 0
 let pager_saved_offset = ref 0
 let pager_cursor = ref 0 (* absolute line in select mode *)
-let pager_anchor : int option ref = ref None
+let pager_cursor_col = ref 0 (* codepoint column in select mode *)
+let pager_preferred_col = ref 0
+type pager_unit = Char_unit | Line_unit
+
+let pager_unit = ref Char_unit
+(* mark anchor as (line, codepoint column); [pager_unit] decides
+   whether the mark expands to whole lines (V) or stays
+   characterwise (v/space), select_mode.rs SelectionUnit *)
+let pager_anchor : (int * int) option ref = ref None
+let pager_count : int option ref = ref None (* vim numeric prefix *)
+let pager_yank_pending = ref false
+let pager_dragging = ref false
+(* unloaded older history (search.rs): entries the host served
+   in chunks before the loaded replay window, whether more
+   remain, and the in-flight chunk request bookkeeping *)
+let older_settled : (string * string * string) list ref = ref []
+let pager_has_older = ref false
+let pager_awaiting_chunk = ref false
+let pager_pre_load_total = ref 0
+let pager_search_loading = ref false
+let pager_search_exhausted = ref false
+let pager_last_session = ref ""
 let pager_notice = ref ""
 let pager_plain : string list ref = ref []
 let pager_body_height = ref 19
@@ -1795,7 +1818,7 @@ let context_left json =
    Copy goes through the host clipboard hook ("copy:" action). *)
 
 let pager_all_lines ~width live =
-  entries_lines ~width ~running:false !all_settled
+  entries_lines ~width ~running:false (!older_settled @ !all_settled)
   @ !decision_lines_all
   @ entries_lines ~width ~running:true live
 
@@ -1809,6 +1832,17 @@ let contains_ci haystack needle =
       i + n <= h && (String.sub haystack i n = needle || go (i + 1))
     in
     go 0
+
+let find_ci_from haystack needle =
+  let lower = String.lowercase_ascii in
+  let hay = lower haystack and nee = lower needle in
+  let n = String.length nee and h = String.length hay in
+  let rec go i =
+    if i + n > h then None
+    else if String.sub hay i n = nee then Some i
+    else go (i + 1)
+  in
+  if n = 0 then None else go 0
 
 let pager_recompute_matches () =
   pager_matches :=
@@ -1834,25 +1868,82 @@ let pager_jump_match index =
       pager_jump_to_line line
   | None -> ()
 
+(* Ask the host for the next older-history chunk. The reply
+   rides the next frame snapshot ([olderEntries]); search keeps
+   scanning chunk by chunk until a match or exhaustion
+   (search.rs AwaitingHistory), browse/select keep their place
+   by shifting offsets by the prepended line count. *)
+let pager_request_older () =
+  pager_awaiting_chunk := true;
+  pager_pre_load_total := List.length !pager_plain;
+  "load-older-history"
+
 let pager_begin_search () =
   if !pager_mode = Browse || !pager_mode = Select_mode then
     pager_saved_offset := !pager_offset;
   pager_mode := Search_edit;
   pager_notice := "";
+  pager_search_loading := false;
+  pager_search_exhausted := false;
   pager_recompute_matches ()
+
+(* ---------- selection (select_mode.rs) ---------- *)
+
+let pager_line_cps line =
+  match List.nth_opt !pager_plain line with
+  | Some text -> fe_codepoints text
+  | None -> []
+
+let pager_line_len line = List.length (pager_line_cps line)
+
+let pager_clamp_cursor () =
+  let total = List.length !pager_plain in
+  pager_cursor := max 0 (min (max 0 (total - 1)) !pager_cursor);
+  pager_cursor_col :=
+    max 0 (min (max 0 (pager_line_len !pager_cursor - 1)) !pager_cursor_col)
+
+let pager_first_nonblank line =
+  let cps = pager_line_cps line in
+  let rec go i = function
+    | [] -> 0
+    | (_, ch) :: rest -> if ch = " " || ch = "\t" then go (i + 1) rest else i
+  in
+  go 0 cps
 
 let pager_begin_select () =
   let total = List.length !pager_plain in
   let body = max 1 !pager_body_height in
-  let start = max 0 (total - body - !pager_offset) in
-  pager_cursor := max 0 (min (total - 1) (start + body - 1));
-  while
-    !pager_cursor > start
-    && String.trim (List.nth !pager_plain !pager_cursor) = ""
-  do
-    decr pager_cursor
-  done;
+  (* from an accepted Find hit, enter at the match
+     (begin_select_mode match_anchor) *)
+  (match
+     if !pager_mode = Search_read then
+       List.nth_opt !pager_matches !pager_match_index
+     else None
+   with
+   | Some line ->
+       pager_cursor := line;
+       pager_cursor_col :=
+         (match List.nth_opt !pager_plain line with
+          | Some text ->
+              Option.value (find_ci_from text !pager_query) ~default:0
+              |> fun byte ->
+              (* byte offset -> codepoint column *)
+              List.length (fe_codepoints (String.sub text 0 byte))
+          | None -> 0)
+   | None ->
+       let start = max 0 (total - body - !pager_offset) in
+       pager_cursor := max 0 (min (total - 1) (start + body - 1));
+       while
+         !pager_cursor > start
+         && String.trim (List.nth !pager_plain !pager_cursor) = ""
+       do
+         decr pager_cursor
+       done;
+       pager_cursor_col := pager_first_nonblank !pager_cursor);
+  pager_preferred_col := !pager_cursor_col;
   pager_anchor := None;
+  pager_count := None;
+  pager_yank_pending := false;
   pager_mode := Select_mode;
   pager_notice := ""
 
@@ -1866,26 +1957,203 @@ let pager_ensure_cursor_visible () =
     pager_offset :=
       max 0 (total - body - (!pager_cursor - body + 1))
 
-let pager_selected_range () =
+(* normalized (first_line, first_col, last_line, last_col),
+   inclusive both ends *)
+let pager_selected_span () =
   match !pager_anchor with
-  | Some anchor ->
-      (min anchor !pager_cursor, max anchor !pager_cursor)
-  | None -> (!pager_cursor, !pager_cursor)
+  | None -> (!pager_cursor, !pager_cursor_col, !pager_cursor, !pager_cursor_col)
+  | Some (line, col) ->
+      if (line, col) <= (!pager_cursor, !pager_cursor_col) then
+        (line, col, !pager_cursor, !pager_cursor_col)
+      else (!pager_cursor, !pager_cursor_col, line, col)
+
+let pager_selected_range () =
+  let first, _, last, _ = pager_selected_span () in
+  (first, last)
+
+let pager_trim_right text =
+  let rec trim s =
+    if String.length s > 0 && s.[String.length s - 1] = ' ' then
+      trim (String.sub s 0 (String.length s - 1))
+    else s
+  in
+  trim text
+
+let pager_slice_line line first_col last_col =
+  pager_line_cps line
+  |> List.filteri (fun i _ -> i >= first_col && i <= last_col)
+  |> List.map snd |> String.concat ""
 
 let pager_copy_text () =
-  let first, last = pager_selected_range () in
+  let first, first_col, last, last_col = pager_selected_span () in
   let lines =
-    List.filteri (fun i _ -> i >= first && i <= last) !pager_plain
-    |> List.map (fun line ->
-           (* trim trailing pad *)
-           let rec trim s =
-             if String.length s > 0 && s.[String.length s - 1] = ' '
-             then trim (String.sub s 0 (String.length s - 1))
-             else s
-           in
-           trim line)
+    List.init (last - first + 1) (fun i ->
+        let line = first + i in
+        if !pager_unit = Line_unit || !pager_anchor = None then
+          pager_trim_right
+            (Option.value (List.nth_opt !pager_plain line) ~default:"")
+        else
+          let lo = if line = first then first_col else 0 in
+          let hi =
+            if line = last then last_col else pager_line_len line - 1
+          in
+          (* keep a deliberate trailing space inside the line
+             (yw); only the padded tail trims *)
+          let slice = pager_slice_line line lo hi in
+          if line = last && hi < pager_line_len line - 1 then slice
+          else pager_trim_right slice)
   in
-  (String.concat "\n" lines, List.length lines)
+  let count =
+    if !pager_unit = Char_unit && !pager_anchor <> None then
+      List.fold_left
+        (fun acc line -> acc + List.length (fe_codepoints line))
+        0 lines
+    else List.length lines
+  in
+  (String.concat "\n" lines, count)
+
+let pager_copy_notice count =
+  if !pager_unit = Char_unit && !pager_anchor <> None then
+    Printf.sprintf "Copied %d char%s" count (if count = 1 then "" else "s")
+  else
+    Printf.sprintf "Copied %d line%s" count (if count = 1 then "" else "s")
+
+(* motions; [count] is the vim numeric prefix (default 1) *)
+let pager_move_rows delta =
+  pager_cursor := !pager_cursor + delta;
+  pager_clamp_cursor ();
+  pager_cursor_col :=
+    min !pager_preferred_col (max 0 (pager_line_len !pager_cursor - 1));
+  pager_ensure_cursor_visible ()
+
+let pager_move_chars delta =
+  let step dir =
+    if dir > 0 then
+      if !pager_cursor_col < pager_line_len !pager_cursor - 1 then
+        incr pager_cursor_col
+      else if !pager_cursor < List.length !pager_plain - 1 then begin
+        incr pager_cursor;
+        pager_cursor_col := 0
+      end
+    else if !pager_cursor_col > 0 then decr pager_cursor_col
+    else if !pager_cursor > 0 then begin
+      decr pager_cursor;
+      pager_cursor_col := max 0 (pager_line_len !pager_cursor - 1)
+    end
+  in
+  for _ = 1 to abs delta do
+    step delta
+  done;
+  pager_preferred_col := !pager_cursor_col;
+  pager_ensure_cursor_visible ()
+
+type pager_char_class = Space | Word | Punct
+
+let pager_class_at line col =
+  match List.nth_opt (pager_line_cps line) col with
+  | None -> Space
+  | Some (cp, _) ->
+      if cp = 32 || cp = 9 then Space
+      else if
+        (cp >= 48 && cp <= 57)
+        || (cp >= 65 && cp <= 90)
+        || (cp >= 97 && cp <= 122)
+        || cp = 95 || cp >= 128
+      then Word
+      else Punct
+
+(* one codepoint forward/backward across lines; false at ends *)
+let pager_step_pos dir =
+  if dir > 0 then
+    if !pager_cursor_col < pager_line_len !pager_cursor - 1 then begin
+      incr pager_cursor_col;
+      true
+    end
+    else if !pager_cursor < List.length !pager_plain - 1 then begin
+      incr pager_cursor;
+      pager_cursor_col := 0;
+      true
+    end
+    else false
+  else if !pager_cursor_col > 0 then begin
+    decr pager_cursor_col;
+    true
+  end
+  else if !pager_cursor > 0 then begin
+    decr pager_cursor;
+    pager_cursor_col := max 0 (pager_line_len !pager_cursor - 1);
+    true
+  end
+  else false
+
+let pager_word_forward count =
+  for _ = 1 to count do
+    let class0 = pager_class_at !pager_cursor !pager_cursor_col in
+    if class0 <> Space then
+      while
+        pager_class_at !pager_cursor !pager_cursor_col = class0
+        && pager_step_pos 1
+      do
+        ()
+      done;
+    while
+      pager_class_at !pager_cursor !pager_cursor_col = Space
+      && pager_step_pos 1
+    do
+      ()
+    done
+  done;
+  pager_preferred_col := !pager_cursor_col;
+  pager_ensure_cursor_visible ()
+
+let pager_word_backward count =
+  for _ = 1 to count do
+    if pager_step_pos (-1) then begin
+      while
+        pager_class_at !pager_cursor !pager_cursor_col = Space
+        && pager_step_pos (-1)
+      do
+        ()
+      done;
+      let class0 = pager_class_at !pager_cursor !pager_cursor_col in
+      while
+        pager_step_pos (-1)
+        && pager_class_at !pager_cursor !pager_cursor_col = class0
+      do
+        ()
+      done;
+      if pager_class_at !pager_cursor !pager_cursor_col <> class0 then
+        ignore (pager_step_pos 1)
+    end
+  done;
+  pager_preferred_col := !pager_cursor_col;
+  pager_ensure_cursor_visible ()
+
+let pager_word_end count =
+  for _ = 1 to count do
+    if pager_step_pos 1 then begin
+      while
+        pager_class_at !pager_cursor !pager_cursor_col = Space
+        && pager_step_pos 1
+      do
+        ()
+      done;
+      let class0 = pager_class_at !pager_cursor !pager_cursor_col in
+      let rec advance () =
+        let line, col = (!pager_cursor, !pager_cursor_col) in
+        if pager_step_pos 1 then
+          if pager_class_at !pager_cursor !pager_cursor_col = class0 then
+            advance ()
+          else begin
+            pager_cursor := line;
+            pager_cursor_col := col
+          end
+      in
+      advance ()
+    end
+  done;
+  pager_preferred_col := !pager_cursor_col;
+  pager_ensure_cursor_visible ()
 
 let highlight_match ~width plain query =
   let lower_plain = String.lowercase_ascii plain in
@@ -1919,6 +2187,52 @@ let pager_lines ~width ~height json live =
   if !pager_mode = Search_edit || !pager_mode = Search_read then
     pager_recompute_matches ();
   let total = List.length all in
+  (* an older-history chunk just prepended: shift reading
+     positions by the added lines, then let an in-flight search
+     claim the newest match inside the chunk or ask for the
+     next chunk (bounded incremental scan, search.rs) *)
+  if !pager_awaiting_chunk then begin
+    pager_awaiting_chunk := false;
+    let added = max 0 (total - !pager_pre_load_total) in
+    pager_offset := !pager_offset + added;
+    pager_cursor := !pager_cursor + added;
+    pager_anchor :=
+      Option.map (fun (line, col) -> (line + added, col)) !pager_anchor;
+    if !pager_search_loading then begin
+      let in_chunk =
+        List.filter (fun line -> line < added) !pager_matches
+      in
+      match List.rev in_chunk with
+      | newest :: _ ->
+          pager_search_loading := false;
+          pager_jump_match
+            (List.length !pager_matches - List.length in_chunk
+             + (List.length in_chunk - 1));
+          ignore newest
+      | [] ->
+          if !pager_has_older then begin
+            pager_awaiting_chunk := true;
+            pager_pre_load_total := total;
+            fe_frame_action := Some "load-older-history"
+          end
+          else begin
+            pager_search_loading := false;
+            pager_search_exhausted := true
+          end
+    end
+  end;
+  (* typing a query with no loaded match scans earlier history
+     automatically, chunk by chunk *)
+  if
+    !pager_mode = Search_edit && !pager_query <> ""
+    && !pager_matches = [] && !pager_has_older
+    && not !pager_search_loading
+  then begin
+    pager_search_loading := true;
+    pager_awaiting_chunk := true;
+    pager_pre_load_total := total;
+    fe_frame_action := Some "load-older-history"
+  end;
   let max_offset = max 0 (total - body_height) in
   if !pager_offset > max_offset then pager_offset := max_offset;
   if !pager_offset < 0 then pager_offset := 0;
@@ -1929,12 +2243,46 @@ let pager_lines ~width ~height json live =
            let index = start + i in
            let plain = List.nth !pager_plain index in
            if !pager_mode = Select_mode then
-             let first, last = pager_selected_range () in
-             if index >= first && index <= last then
+             let first, first_col, last, last_col =
+               pager_selected_span ()
+             in
+             let marked = !pager_anchor <> None in
+             if marked && index >= first && index <= last then
+               if color_level = No_color then
+                 fe_pad width ("> " ^ fe_truncate (width - 2) plain)
+               else if !pager_unit = Line_unit then
+                 "\027[7m" ^ fe_pad width plain ^ "\027[27m"
+               else
+                 let lo = if index = first then first_col else 0 in
+                 let hi =
+                   if index = last then last_col
+                   else pager_line_len index - 1
+                 in
+                 let before = pager_slice_line index 0 (lo - 1) in
+                 let hit = pager_slice_line index lo hi in
+                 let after =
+                   pager_slice_line index (hi + 1)
+                     (pager_line_len index - 1)
+                 in
+                 fe_pad width
+                   (before ^ "\027[7m" ^ hit ^ "\027[27m" ^ after)
+             else if index = !pager_cursor then
+               (* caret cell when nothing is marked *)
                if color_level = No_color then
                  fe_pad width ("> " ^ fe_truncate (width - 2) plain)
                else
-                 "\027[7m" ^ fe_pad width plain ^ "\027[27m"
+                 let col = !pager_cursor_col in
+                 let before = pager_slice_line index 0 (col - 1) in
+                 let hit =
+                   let cell = pager_slice_line index col col in
+                   if cell = "" then " " else cell
+                 in
+                 let after =
+                   pager_slice_line index (col + 1)
+                     (pager_line_len index - 1)
+                 in
+                 fe_pad width
+                   (before ^ "\027[7m" ^ hit ^ "\027[27m" ^ after)
              else line
            else if
              (!pager_mode = Search_edit || !pager_mode = Search_read)
@@ -1963,7 +2311,11 @@ let pager_lines ~width ~height json live =
   in
   let match_status =
     if !pager_query = "" then "Type to find"
+    else if !pager_search_loading then "Searching earlier history…"
     else if !pager_matches = [] then "No matches"
+    else if !pager_search_exhausted && !pager_match_index = 0 then
+      Printf.sprintf "No more matches · match %d/%d"
+        (!pager_match_index + 1) (List.length !pager_matches)
     else
       Printf.sprintf "match %d/%d" (!pager_match_index + 1)
         (List.length !pager_matches)
@@ -1987,20 +2339,36 @@ let pager_lines ~width ~height json live =
             fe_pad width (dim " esc latest · / find again");
           ] )
     | Select_mode ->
-        let first, last = pager_selected_range () in
+        let _, count = pager_copy_text () in
+        let unit_text =
+          if !pager_anchor = None then "caret"
+          else if !pager_unit = Line_unit then
+            Printf.sprintf "%d line%s" count
+              (if count = 1 then "" else "s")
+          else
+            Printf.sprintf "%d char%s" count
+              (if count = 1 then "" else "s")
+        in
+        let pending =
+          (match !pager_count with
+           | Some n -> dim (Printf.sprintf " · %d" n)
+           | None -> "")
+          ^ if !pager_yank_pending then dim " · y" else ""
+        in
         ( fe_pad width
             (" "
             ^ bold
-                (Printf.sprintf "Select · %d line%s"
-                   (last - first + 1)
-                   (if last = first then "" else "s"))
+                (Printf.sprintf "Select · %s · Ln %d, Col %d" unit_text
+                   (!pager_cursor + 1) (!pager_cursor_col + 1))
+            ^ pending
             ^ if !pager_notice <> "" then dim (" · " ^ !pager_notice)
               else ""),
           [
             fe_pad width
               (dim
-                 " arrows/hjkl move · v/space/V mark · y copy · enter copy & latest");
-            fe_pad width (dim " esc clear · q close");
+                 " hjkl/wbe move · v char · V line · count prefix · yy/Y/y+motion yank");
+            fe_pad width
+              (dim " o swap · n/N find · y copy · enter copy & latest · esc clear");
           ] )
     | Browse ->
         if !pager_notice <> "" then
@@ -2045,6 +2413,21 @@ let render json =
     decision_lines_all := [];
     queued_settled := []
   end;
+  (* older-history chunks prepend; a session switch drops them
+     (and any in-flight search over them) *)
+  let session_id = fe_string "sessionID" json in
+  if session_id <> "" && session_id <> !pager_last_session then begin
+    if !pager_last_session <> "" then begin
+      older_settled := [];
+      pager_search_loading := false;
+      pager_awaiting_chunk := false
+    end;
+    pager_last_session := session_id
+  end;
+  pager_has_older := fe_bool "hasOlderHistory" json;
+  let older_entries = fe_entries_detail "olderEntries" json in
+  if older_entries <> [] then
+    older_settled := older_entries @ !older_settled;
   let settled_entries = fe_entries_detail "settled" json in
   all_settled := !all_settled @ settled_entries;
   let live = fe_entries_detail "live" json in
@@ -2229,7 +2612,99 @@ let () =
         pager_open := false;
         pager_mode := Browse;
         pager_anchor := None;
+        pager_count := None;
+        pager_yank_pending := false;
+        pager_search_loading := false;
         "unmodal"
+      in
+      (* ctrl+p older: step within loaded matches, then keep
+         scanning unloaded older history chunk by chunk *)
+      let search_older () =
+        if !pager_match_index > 0 && !pager_matches <> [] then begin
+          pager_jump_match (!pager_match_index - 1);
+          "repaint"
+        end
+        else if !pager_has_older && not !pager_search_loading then begin
+          pager_search_loading := true;
+          pager_request_older ()
+        end
+        else begin
+          if not !pager_has_older then pager_search_exhausted := true;
+          "repaint"
+        end
+      in
+      let search_newer () =
+        if !pager_matches <> [] then
+          pager_jump_match
+            (min (List.length !pager_matches - 1)
+               (!pager_match_index + 1));
+        "repaint"
+      in
+      let at_top () =
+        let total = List.length !pager_plain in
+        !pager_offset >= max 0 (total - max 1 !pager_body_height)
+      in
+      (* mouse drag selection: press anchors a character mark,
+         drag extends it, release keeps it for y/enter copy *)
+      let mouse_key () =
+        match String.split_on_char ':' key with
+        | [ "mouse"; button; x; y; phase ] -> (
+            match
+              ( int_of_string_opt button,
+                int_of_string_opt x,
+                int_of_string_opt y )
+            with
+            | Some button, Some x, Some y ->
+                let total = List.length !pager_plain in
+                let body = max 1 !pager_body_height in
+                let start = max 0 (total - body - !pager_offset) in
+                let row = y - 2 in
+                if row < 0 || row >= body || total = 0 then
+                  Some "repaint"
+                else
+                  let line = min (total - 1) (start + row) in
+                  (* display column -> codepoint column *)
+                  let col =
+                    let rec go i used = function
+                      | [] -> i
+                      | (cp, _) :: rest ->
+                          if used + fe_cp_width cp > x - 1 then i
+                          else go (i + 1) (used + fe_cp_width cp) rest
+                    in
+                    go 0 0 (pager_line_cps line)
+                  in
+                  let col =
+                    max 0 (min (max 0 (pager_line_len line - 1)) col)
+                  in
+                  if button = 0 && phase = "press" then begin
+                    pager_mode := Select_mode;
+                    pager_cursor := line;
+                    pager_cursor_col := col;
+                    pager_preferred_col := col;
+                    pager_anchor := Some (line, col);
+                    pager_unit := Char_unit;
+                    pager_count := None;
+                    pager_yank_pending := false;
+                    pager_dragging := true;
+                    Some "repaint"
+                  end
+                  else if button = 32 && phase = "press"
+                          && !pager_dragging
+                  then begin
+                    pager_cursor := line;
+                    pager_cursor_col := col;
+                    pager_preferred_col := col;
+                    Some "repaint"
+                  end
+                  else if button = 0 && phase = "release" then begin
+                    pager_dragging := false;
+                    if !pager_anchor = Some (!pager_cursor, !pager_cursor_col)
+                    then pager_anchor := None;
+                    Some "repaint"
+                  end
+                  else Some "repaint"
+            | _ -> Some "repaint")
+        | _ -> None
       in
       if not !pager_open then
         match key with
@@ -2244,211 +2719,425 @@ let () =
             "repaint"
         | _ -> "repaint"
       else
-        match !pager_mode with
-        | Search_edit -> (
-            match key with
-            | "esc" | "ctrl+c" ->
-                pager_mode := Browse;
-                pager_offset := !pager_saved_offset;
-                "repaint"
-            | "enter" ->
-                pager_mode := Search_read;
-                "repaint"
-            | "ctrl+p" ->
-                if !pager_matches <> [] then
-                  pager_jump_match
-                    (max 0 (!pager_match_index - 1));
-                "repaint"
-            | "ctrl+n" ->
-                if !pager_matches <> [] then
-                  pager_jump_match
-                    (min
-                       (List.length !pager_matches - 1)
-                       (!pager_match_index + 1));
-                "repaint"
-            | "backspace" ->
-                let q = !pager_query in
-                if q <> "" then begin
-                  (* drop last codepoint *)
-                  let chars = fe_codepoints q in
-                  pager_query :=
-                    List.filteri
-                      (fun i _ -> i < List.length chars - 1)
-                      chars
-                    |> List.map snd |> String.concat "";
-                  pager_recompute_matches ();
-                  if !pager_matches <> [] then
-                    pager_jump_match
-                      (List.length !pager_matches - 1)
-                end;
-                "repaint"
-            | "up" ->
-                pager_offset := !pager_offset + 1;
-                "repaint"
-            | "down" ->
-                pager_offset := max 0 (!pager_offset - 1);
-                "repaint"
-            | "wheel-up" ->
-                pager_offset := !pager_offset + 3;
-                "repaint"
-            | "wheel-down" ->
-                pager_offset := max 0 (!pager_offset - 3);
-                "repaint"
-            | text when String.length text <= 4
-                        && not (String.contains text '+') ->
-                pager_query := !pager_query ^ text;
-                pager_recompute_matches ();
-                if !pager_matches <> [] then
-                  pager_jump_match (List.length !pager_matches - 1);
-                "repaint"
-            | _ -> "repaint")
-        | Search_read -> (
-            match key with
-            | "esc" ->
-                pager_mode := Browse;
-                pager_offset := 0;
-                "repaint"
-            | "ctrl+p" ->
-                if !pager_matches <> [] then
-                  pager_jump_match
-                    (max 0 (!pager_match_index - 1));
-                "repaint"
-            | "ctrl+n" ->
-                if !pager_matches <> [] then
-                  pager_jump_match
-                    (min
-                       (List.length !pager_matches - 1)
-                       (!pager_match_index + 1));
-                "repaint"
-            | "/" | "f3" | "ctrl+f" ->
-                pager_begin_search ();
-                "repaint"
-            | "ctrl+space" ->
-                pager_begin_select ();
-                "repaint"
-            | "q" | "ctrl+t" -> close_pager ()
-            | "up" | "k" ->
-                pager_offset := !pager_offset + 1;
-                "repaint"
-            | "down" | "j" ->
-                pager_offset := max 0 (!pager_offset - 1);
-                "repaint"
-            | "wheel-up" ->
-                pager_offset := !pager_offset + 3;
-                "repaint"
-            | "wheel-down" ->
-                pager_offset := max 0 (!pager_offset - 3);
-                "repaint"
-            | _ -> "repaint")
-        | Select_mode -> (
-            let total = List.length !pager_plain in
-            let move delta =
-              pager_cursor :=
-                max 0 (min (max 0 (total - 1)) (!pager_cursor + delta));
-              pager_ensure_cursor_visible ()
-            in
-            match key with
-            | "esc" ->
-                if !pager_anchor <> None then begin
-                  pager_anchor := None;
-                  "repaint"
-                end
-                else begin
-                  pager_mode := Browse;
-                  "repaint"
-                end
-            | "q" | "ctrl+t" -> close_pager ()
-            | "up" | "k" ->
-                move (-1);
-                "repaint"
-            | "down" | "j" ->
-                move 1;
-                "repaint"
-            | "pageup" | "ctrl+u" ->
-                move (-page);
-                "repaint"
-            | "pagedown" | "ctrl+d" ->
-                move page;
-                "repaint"
-            | "home" | "g" ->
-                pager_cursor := 0;
-                pager_ensure_cursor_visible ();
-                "repaint"
-            | "end" | "G" ->
-                pager_cursor := max 0 (total - 1);
-                pager_ensure_cursor_visible ();
-                "repaint"
-            | "wheel-up" ->
-                pager_offset := !pager_offset + 3;
-                "repaint"
-            | "wheel-down" ->
-                pager_offset := max 0 (!pager_offset - 3);
-                "repaint"
-            | "v" | "V" | " " ->
-                pager_anchor :=
-                  (match !pager_anchor with
-                   | Some _ -> None
-                   | None -> Some !pager_cursor);
-                "repaint"
-            | "/" | "f3" | "ctrl+f" ->
-                pager_begin_search ();
-                "repaint"
-            | "y" | "ctrl+c" ->
-                let text, count = pager_copy_text () in
-                pager_anchor := None;
-                pager_notice :=
-                  Printf.sprintf "Copied %d line%s" count
-                    (if count = 1 then "" else "s");
-                "copy:" ^ text
-            | "enter" ->
-                let text, count = pager_copy_text () in
-                pager_anchor := None;
-                pager_mode := Browse;
-                pager_offset := 0;
-                pager_notice :=
-                  Printf.sprintf "Copied %d line%s" count
-                    (if count = 1 then "" else "s");
-                "copy:" ^ text
-            | _ -> "repaint")
-        | Browse -> (
-            match key with
-            | "ctrl+t" | "q" | "ctrl+c" | "esc" -> close_pager ()
-            | "/" | "f3" | "ctrl+f" ->
-                pager_begin_search ();
-                "repaint"
-            | "ctrl+space" ->
-                pager_begin_select ();
-                "repaint"
-            | "up" | "k" ->
-                pager_offset := !pager_offset + 1;
-                "repaint"
-            | "down" | "j" ->
-                pager_offset := max 0 (!pager_offset - 1);
-                "repaint"
-            | "pageup" ->
-                pager_offset := !pager_offset + page;
-                "repaint"
-            | "pagedown" | " " ->
-                pager_offset := max 0 (!pager_offset - page);
-                "repaint"
-            | "ctrl+u" ->
-                pager_offset := !pager_offset + ((page + 1) / 2);
-                "repaint"
-            | "ctrl+d" ->
-                pager_offset :=
-                  max 0 (!pager_offset - ((page + 1) / 2));
-                "repaint"
-            | "home" | "g" ->
-                pager_offset := 1_000_000;
-                "repaint"
-            | "end" | "G" ->
-                pager_offset := 0;
-                "repaint"
-            | "wheel-up" ->
-                pager_offset := !pager_offset + 3;
-                "repaint"
-            | "wheel-down" ->
-                pager_offset := max 0 (!pager_offset - 3);
-                "repaint"
-            | _ -> "repaint"))
+        match mouse_key () with
+        | Some action -> action
+        | None -> (
+            match !pager_mode with
+            | Search_edit -> (
+                match key with
+                | "esc" | "ctrl+c" ->
+                    pager_mode := Browse;
+                    pager_offset := !pager_saved_offset;
+                    pager_search_loading := false;
+                    "repaint"
+                | "enter" ->
+                    pager_mode := Search_read;
+                    "repaint"
+                | "ctrl+p" -> search_older ()
+                | "ctrl+n" -> search_newer ()
+                | "backspace" ->
+                    let q = !pager_query in
+                    if q <> "" then begin
+                      let chars = fe_codepoints q in
+                      pager_query :=
+                        List.filteri
+                          (fun i _ -> i < List.length chars - 1)
+                          chars
+                        |> List.map snd |> String.concat "";
+                      pager_search_loading := false;
+                      pager_search_exhausted := false;
+                      pager_recompute_matches ();
+                      if !pager_matches <> [] then
+                        pager_jump_match
+                          (List.length !pager_matches - 1)
+                    end;
+                    "repaint"
+                | "up" ->
+                    pager_offset := !pager_offset + 1;
+                    "repaint"
+                | "down" ->
+                    pager_offset := max 0 (!pager_offset - 1);
+                    "repaint"
+                | "wheel-up" ->
+                    pager_offset := !pager_offset + 3;
+                    "repaint"
+                | "wheel-down" ->
+                    pager_offset := max 0 (!pager_offset - 3);
+                    "repaint"
+                | text
+                  when String.length text <= 4
+                       && not (String.contains text '+') ->
+                    pager_query := !pager_query ^ text;
+                    pager_search_loading := false;
+                    pager_search_exhausted := false;
+                    pager_recompute_matches ();
+                    if !pager_matches <> [] then
+                      pager_jump_match (List.length !pager_matches - 1);
+                    "repaint"
+                | _ -> "repaint")
+            | Search_read -> (
+                match key with
+                | "esc" ->
+                    pager_mode := Browse;
+                    pager_offset := 0;
+                    pager_search_loading := false;
+                    "repaint"
+                | "ctrl+p" -> search_older ()
+                | "ctrl+n" -> search_newer ()
+                | "/" | "f3" | "ctrl+f" ->
+                    pager_begin_search ();
+                    "repaint"
+                | "ctrl+space" ->
+                    pager_begin_select ();
+                    "repaint"
+                | "q" | "ctrl+t" -> close_pager ()
+                | "up" | "k" ->
+                    pager_offset := !pager_offset + 1;
+                    "repaint"
+                | "down" | "j" ->
+                    pager_offset := max 0 (!pager_offset - 1);
+                    "repaint"
+                | "wheel-up" ->
+                    pager_offset := !pager_offset + 3;
+                    "repaint"
+                | "wheel-down" ->
+                    pager_offset := max 0 (!pager_offset - 3);
+                    "repaint"
+                | _ -> "repaint")
+            | Select_mode -> (
+                let total = List.length !pager_plain in
+                (* vim count prefix: digits accumulate, 0 alone
+                   is line-start *)
+                let digit =
+                  if String.length key = 1 && key.[0] >= '0'
+                     && key.[0] <= '9'
+                  then Some (Char.code key.[0] - 48)
+                  else None
+                in
+                match digit with
+                | Some d when d > 0 || !pager_count <> None ->
+                    pager_count :=
+                      Some
+                        (min 9999
+                           ((Option.value !pager_count ~default:0 * 10)
+                            + d));
+                    "repaint"
+                | _ ->
+                    let count =
+                      Option.value !pager_count ~default:1
+                    in
+                    let had_count = !pager_count <> None in
+                    pager_count := None;
+                    let yank = !pager_yank_pending in
+                    pager_yank_pending := false;
+                    (* run a motion; with a pending yank operator
+                       the motion range is copied instead *)
+                    let motion ~linewise ?(exclusive = false) run =
+                      if not yank then begin
+                        run ();
+                        "repaint"
+                      end
+                      else begin
+                        let start_line, start_col =
+                          (!pager_cursor, !pager_cursor_col)
+                        in
+                        run ();
+                        (* vim charwise yank motions h/l/w/b/0 are
+                           exclusive: the far endpoint char is not
+                           yanked (yw = word + trailing space) *)
+                        if
+                          exclusive && not linewise
+                          && (!pager_cursor, !pager_cursor_col)
+                             <> (start_line, start_col)
+                        then
+                          ignore
+                            (pager_step_pos
+                               (if
+                                  (!pager_cursor, !pager_cursor_col)
+                                  > (start_line, start_col)
+                                then -1
+                                else 1));
+                        pager_anchor := Some (start_line, start_col);
+                        pager_unit :=
+                          if linewise then Line_unit else Char_unit;
+                        let text, copied = pager_copy_text () in
+                        pager_notice := pager_copy_notice copied;
+                        pager_anchor := None;
+                        (* yank leaves the caret at the region
+                           start for backward motions *)
+                        if
+                          (!pager_cursor, !pager_cursor_col)
+                          < (start_line, start_col)
+                        then begin
+                          pager_cursor := start_line;
+                          pager_cursor_col := start_col
+                        end;
+                        "copy:" ^ text
+                      end
+                    in
+                    let copy_current () =
+                      let text, copied = pager_copy_text () in
+                      pager_notice := pager_copy_notice copied;
+                      pager_anchor := None;
+                      "copy:" ^ text
+                    in
+                    let toggle_mark unit =
+                      (match !pager_anchor with
+                       | Some _ when !pager_unit = unit ->
+                           pager_anchor := None
+                       | Some _ -> pager_unit := unit
+                       | None ->
+                           pager_anchor :=
+                             Some (!pager_cursor, !pager_cursor_col);
+                           pager_unit := unit);
+                      "repaint"
+                    in
+                    (match key with
+                     | "esc" ->
+                         if yank || had_count then "repaint"
+                         else if !pager_anchor <> None then begin
+                           pager_anchor := None;
+                           "repaint"
+                         end
+                         else begin
+                           pager_mode := Browse;
+                           "repaint"
+                         end
+                     | "q" | "ctrl+t" -> close_pager ()
+                     | "y" ->
+                         if yank then begin
+                           (* yy: count whole lines *)
+                           pager_anchor :=
+                             Some (!pager_cursor, !pager_cursor_col);
+                           pager_unit := Line_unit;
+                           pager_cursor :=
+                             min (max 0 (total - 1))
+                               (!pager_cursor + count - 1);
+                           copy_current ()
+                         end
+                         else if !pager_anchor <> None then
+                           copy_current ()
+                         else begin
+                           pager_yank_pending := true;
+                           pager_count :=
+                             if had_count then Some count else None;
+                           "repaint"
+                         end
+                     | "Y" ->
+                         pager_anchor :=
+                           Some (!pager_cursor, !pager_cursor_col);
+                         pager_unit := Line_unit;
+                         pager_cursor :=
+                           min (max 0 (total - 1))
+                             (!pager_cursor + count - 1);
+                         copy_current ()
+                     | "ctrl+c" -> copy_current ()
+                     | "enter" ->
+                         let action = copy_current () in
+                         pager_mode := Browse;
+                         pager_offset := 0;
+                         action
+                     | "v" | " " -> toggle_mark Char_unit
+                     | "V" -> toggle_mark Line_unit
+                     | "o" ->
+                         (match !pager_anchor with
+                          | Some (line, col) ->
+                              pager_anchor :=
+                                Some (!pager_cursor, !pager_cursor_col);
+                              pager_cursor := line;
+                              pager_cursor_col := col;
+                              pager_preferred_col := col;
+                              pager_ensure_cursor_visible ()
+                          | None -> ());
+                         "repaint"
+                     | "/" | "f3" | "ctrl+f" ->
+                         pager_begin_search ();
+                         "repaint"
+                     | "n" | "N" when !pager_query <> "" ->
+                         pager_recompute_matches ();
+                         let older = key = "n" in
+                         let target =
+                           if older then
+                             List.rev !pager_matches
+                             |> List.find_opt (fun line ->
+                                    line < !pager_cursor)
+                           else
+                             List.find_opt
+                               (fun line -> line > !pager_cursor)
+                               !pager_matches
+                         in
+                         (match target with
+                          | Some line ->
+                              pager_cursor := line;
+                              pager_cursor_col :=
+                                (match
+                                   List.nth_opt !pager_plain line
+                                 with
+                                 | Some text ->
+                                     Option.value
+                                       (find_ci_from text !pager_query)
+                                       ~default:0
+                                     |> fun byte ->
+                                     List.length
+                                       (fe_codepoints
+                                          (String.sub text 0 byte))
+                                 | None -> 0);
+                              pager_preferred_col := !pager_cursor_col;
+                              pager_ensure_cursor_visible ()
+                          | None ->
+                              if older && !pager_has_older then
+                                pager_notice :=
+                                  "older matches in unloaded history (ctrl+p in find)");
+                         "repaint"
+                     | "up" | "k" ->
+                         if !pager_cursor = 0 && !pager_has_older
+                            && not yank
+                         then pager_request_older ()
+                         else
+                           motion ~linewise:true (fun () ->
+                               pager_move_rows (-count))
+                     | "down" | "j" ->
+                         motion ~linewise:true (fun () ->
+                             pager_move_rows count)
+                     | "left" | "h" ->
+                         motion ~linewise:false ~exclusive:true (fun () ->
+                             pager_move_chars (-count))
+                     | "right" | "l" ->
+                         motion ~linewise:false ~exclusive:true (fun () ->
+                             pager_move_chars count)
+                     | "shift+up" | "shift+down" | "shift+left"
+                     | "shift+right" ->
+                         if !pager_anchor = None then begin
+                           pager_anchor :=
+                             Some (!pager_cursor, !pager_cursor_col);
+                           pager_unit := Char_unit
+                         end;
+                         (match key with
+                          | "shift+up" -> pager_move_rows (-count)
+                          | "shift+down" -> pager_move_rows count
+                          | "shift+left" -> pager_move_chars (-count)
+                          | _ -> pager_move_chars count);
+                         "repaint"
+                     | "w" ->
+                         motion ~linewise:false ~exclusive:true (fun () ->
+                             pager_word_forward count)
+                     | "b" ->
+                         motion ~linewise:false ~exclusive:true (fun () ->
+                             pager_word_backward count)
+                     | "e" ->
+                         motion ~linewise:false (fun () ->
+                             pager_word_end count)
+                     | "0" | "home" ->
+                         motion ~linewise:false (fun () ->
+                             pager_cursor_col := 0;
+                             pager_preferred_col := 0)
+                     | "^" ->
+                         motion ~linewise:false (fun () ->
+                             pager_cursor_col :=
+                               pager_first_nonblank !pager_cursor;
+                             pager_preferred_col := !pager_cursor_col)
+                     | "$" | "end" ->
+                         motion ~linewise:false (fun () ->
+                             pager_cursor_col :=
+                               max 0
+                                 (pager_line_len
+                                    (min (total - 1)
+                                       (!pager_cursor + count - 1))
+                                  - 1);
+                             pager_cursor :=
+                               min (max 0 (total - 1))
+                                 (!pager_cursor + count - 1);
+                             pager_preferred_col := !pager_cursor_col;
+                             pager_ensure_cursor_visible ())
+                     | "pageup" | "ctrl+u" ->
+                         motion ~linewise:true (fun () ->
+                             pager_move_rows (-(page * count)))
+                     | "pagedown" | "ctrl+d" ->
+                         motion ~linewise:true (fun () ->
+                             pager_move_rows (page * count))
+                     | "g" ->
+                         if !pager_cursor = 0 && !pager_has_older
+                            && not yank && not had_count
+                         then pager_request_older ()
+                         else
+                           motion ~linewise:true (fun () ->
+                               pager_cursor :=
+                                 if had_count then
+                                   min (max 0 (total - 1)) (count - 1)
+                                 else 0;
+                               pager_cursor_col :=
+                                 pager_first_nonblank !pager_cursor;
+                               pager_preferred_col := !pager_cursor_col;
+                               pager_ensure_cursor_visible ())
+                     | "G" ->
+                         motion ~linewise:true (fun () ->
+                             pager_cursor :=
+                               if had_count then
+                                 min (max 0 (total - 1)) (count - 1)
+                               else max 0 (total - 1);
+                             pager_cursor_col :=
+                               pager_first_nonblank !pager_cursor;
+                             pager_preferred_col := !pager_cursor_col;
+                             pager_ensure_cursor_visible ())
+                     | "wheel-up" ->
+                         pager_offset := !pager_offset + 3;
+                         "repaint"
+                     | "wheel-down" ->
+                         pager_offset := max 0 (!pager_offset - 3);
+                         "repaint"
+                     | _ -> "repaint"))
+            | Browse -> (
+                match key with
+                | "ctrl+t" | "q" | "ctrl+c" | "esc" -> close_pager ()
+                | "/" | "f3" | "ctrl+f" ->
+                    pager_begin_search ();
+                    "repaint"
+                | "ctrl+space" ->
+                    pager_begin_select ();
+                    "repaint"
+                | "up" | "k" ->
+                    if at_top () && !pager_has_older then
+                      pager_request_older ()
+                    else begin
+                      pager_offset := !pager_offset + 1;
+                      "repaint"
+                    end
+                | "down" | "j" ->
+                    pager_offset := max 0 (!pager_offset - 1);
+                    "repaint"
+                | "pageup" ->
+                    if at_top () && !pager_has_older then
+                      pager_request_older ()
+                    else begin
+                      pager_offset := !pager_offset + page;
+                      "repaint"
+                    end
+                | "pagedown" | " " ->
+                    pager_offset := max 0 (!pager_offset - page);
+                    "repaint"
+                | "ctrl+u" ->
+                    pager_offset := !pager_offset + ((page + 1) / 2);
+                    "repaint"
+                | "ctrl+d" ->
+                    pager_offset :=
+                      max 0 (!pager_offset - ((page + 1) / 2));
+                    "repaint"
+                | "home" | "g" ->
+                    pager_offset := 1_000_000;
+                    if !pager_has_older then pager_request_older ()
+                    else "repaint"
+                | "end" | "G" ->
+                    pager_offset := 0;
+                    "repaint"
+                | "wheel-up" ->
+                    if at_top () && !pager_has_older then
+                      pager_request_older ()
+                    else begin
+                      pager_offset := !pager_offset + 3;
+                      "repaint"
+                    end
+                | "wheel-down" ->
+                    pager_offset := max 0 (!pager_offset - 3);
+                    "repaint"
+                | _ -> "repaint")))
     ()

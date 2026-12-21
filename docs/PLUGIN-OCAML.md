@@ -195,7 +195,16 @@ what to do, raw kept, never a bare code) for simplified frontends. See `plugins/
 `frontend` process, `/opencode` returns),
 `plugins/muse-mode/` and `plugins/ocmini/`. Switching between
 plugin frontends from inside one discovers the installed
-renderer by hello name. Split view additionally supports
+renderer by hello name. Unloaded transcript history: replay loads
+only the newest replay-limit messages; frame snapshots carry
+`hasOlderHistory`, and a renderer may ask for the next older chunk
+with the generic `load-older-history` action (key result, or
+`Plugin_sdk.fe_frame_action` set during render) -- the following
+snapshot then carries `olderEntries` (the 50 messages immediately
+before the loaded window, chronological) to prepend. While a
+renderer modal is up the host also forwards `shift+up/down/left/
+right` and SGR mouse as `mouse:<button>:<x>:<y>:press|release`.
+Split view additionally supports
 `{"split": "resize-grow"|"resize-shrink"|"scroll-up"|
 "scroll-down"|"scroll-bottom"}`, F6 focus swap, alt+arrows
 resize and alt+PgUp/PgDn other-pane scroll.

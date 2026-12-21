@@ -959,6 +959,15 @@ let fe_style ~fg ?(bold = false) ?(dim = false) text =
     "\027[" ^ (if bold then "1;" else "") ^ (if dim then "2;" else "")
     ^ "38;2;" ^ fg ^ "m" ^ text ^ "\027[0m"
 
+(* A renderer may ask the host for one generic action with the
+   frame it just painted (currently "load-older-history": the
+   next frame snapshot then carries [olderEntries], the chunk of
+   transcript entries immediately before the loaded window, and
+   [hasOlderHistory] whether more remain; the snapshot always
+   carries [hasOlderHistory]). Set during [render]; cleared by
+   [serve_frontend] after emitting. *)
+let fe_frame_action : string option ref = ref None
+
 type frontend_frame = {
   settled : string list; (* newly settled scrollback lines *)
   live : string list;
@@ -1036,10 +1045,13 @@ let serve_frontend ~name ~exit_slashes ~keys ~render ~on_key
         | Ok json -> (
             match string_field "type" json with
             | Some "frame" ->
+                fe_frame_action := None;
                 let frame = render json in
+                let action = !fe_frame_action in
+                fe_frame_action := None;
                 emit
                   (Json.Object
-                     [
+                     ([
                        ("type", Json.String "frame_result");
                        ("settled", strings frame.settled);
                        ("live", strings frame.live);
@@ -1048,7 +1060,10 @@ let serve_frontend ~name ~exit_slashes ~keys ~render ~on_key
                          Json.Number (string_of_int frame.cursor_row) );
                        ( "cursorCol",
                          Json.Number (string_of_int frame.cursor_col) );
-                     ]);
+                      ]
+                      @ (match action with
+                         | Some action -> [ ("action", Json.String action) ]
+                         | None -> [])));
                 loop ()
             | Some "key" ->
                 let key =
