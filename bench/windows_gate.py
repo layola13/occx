@@ -357,6 +357,22 @@ def main():
     except Exception as e:
         check('serve-stdio', False, f'exception {e!r}')
 
+    # Direct sqrequest probe: isolate transport from serve/drive.
+    sq = os.path.join(os.path.dirname(exe),
+                      'sqrequest.exe' if os.name == 'nt' else 'sqrequest')
+    if os.path.exists(sq):
+        meta = json.dumps({"url": f"http://127.0.0.1:{port}/v1/chat/completions",
+                           "method": "POST",
+                           "headers": {"content-type": "application/json"}})
+        try:
+            r = subprocess.run([sq, '--curl-compat'], cwd=proj, env=env,
+                               input=(meta + '\n{}').encode(),
+                               capture_output=True, timeout=20)
+            print('sqrequest-probe exit', r.returncode,
+                  r.stdout[:500], r.stderr[:500])
+        except Exception as e:
+            print('sqrequest-probe exception', repr(e))
+
     code, out = run_case(exe, ['run', '-m', 'mock/mock-1', 'hi'], proj, env, 60)
     check('run-hi', code == 0 and 'hello from mock' in out
           and not CRASH.search(out), f'exit={code}')
