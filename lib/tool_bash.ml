@@ -1011,16 +1011,42 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
           (try Unix.kill (-pid) signal with _ -> ());
           try Unix.kill pid signal with _ -> ()
         in
-        let background_result timed_out =
-          (* wait/cancel coverage: register the background shell job
-             under its shell ID for this session. *)
-          (match session_id with
-           | Some session_id ->
-               let notice_metadata = ref [] in
-               Background_jobs.watch
-                 (Background_jobs.register ~session_id ~notice_metadata
-                    ~kind:Background_jobs.Shell ~id:shell_id ~persistent
-                    ~command:input.command ~path:output_path
+        (* shell.ts startJob: every non-automation shell registers
+           its job at spawn under its shell ID, with the shell
+           recovery record. Persistent/background shells are
+           backgrounded from start (durable row before the call
+           returns); a non-persistent foreground shell is a
+           foreground job until timeout/ctrl+b backgrounds it.
+           The poll reaps the child only once backgrounded, so it
+           never steals the foreground wait's exit status. *)
+        let shell_job : Background_jobs.job option ref = ref None in
+        let register_shell_job ~backgrounded =
+          match session_id with
+          | Some session_id -> (
+              match Background_jobs.find session_id shell_id with
+              | Some job ->
+                  shell_job := Some job;
+                  if backgrounded then
+                    ignore (Background_jobs.background job)
+              | None ->
+                  let notice_metadata = ref [] in
+                  let job =
+                    Background_jobs.register ~session_id ~notice_metadata
+                      ~kind:Background_jobs.Shell ~id:shell_id ~persistent
+                      ~backgrounded
+                      ?notification_id:
+                        (if backgrounded then
+                           Job_recovery.shell_notification_id shell_id
+                         else None)
+                      ~recovery:
+                        (Job_recovery.shell_recovery_json
+                           {
+                             Job_recovery.shell_session_id = session_id;
+                             shell_id;
+                             command = input.command;
+                             persistent;
+                           })
+                      ~command:input.command ~path:output_path
                     ~cancel:(fun () ->
                       (* setsid group kill; original grace is 3s
                          before SIGKILL, asynchronously so cancel
@@ -1033,6 +1059,10 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
                              kill_group Sys.sigkill)
                            ()))
                     ~poll:(fun () ->
+                      match !shell_job with
+                      | Some job when not job.Background_jobs.backgrounded ->
+                          None
+                      | _ -> begin
                       (match bg_deadline with
                        | Some deadline
                          when (not !bg_timed_out)
@@ -1103,9 +1133,21 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
                           in
                           notice_metadata :=
                             [ ("truncated", Json.Bool truncated) ];
-                          Some (Background_jobs.Completed, text))
-                    ())
-           | None -> ());
+                          Some (Background_jobs.Completed, text)
+                      end)
+                    ()
+                  in
+                  shell_job := Some job;
+                  Background_jobs.watch job)
+          | None -> ()
+        in
+        if not automation then register_shell_job ~backgrounded:background;
+        let background_result timed_out =
+          (* Moving to the background flips the job registered at
+             spawn (assigning its notification id + durable row);
+             automation shells, which never registered, register
+             here as before. *)
+          register_shell_job ~backgrounded:true;
           let wall = Unix.gettimeofday () -. started in
           let text =
             String.concat "\n"
@@ -1199,6 +1241,20 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
           in
           let wait_result = wait () in
           Background_jobs.unregister_blocking shell_id;
+          (* Foreground outcomes settle + consume the job (the
+             result is read inline, no notice/row); backgrounded
+             outcomes keep it for the notice. *)
+          (match (!shell_job, wait_result) with
+           | Some job, `Exited _ ->
+               Background_jobs.settle job Background_jobs.Completed "";
+               Background_jobs.consume job
+           | Some job, `Interrupted ->
+               Background_jobs.settle job Background_jobs.Cancelled "";
+               Background_jobs.consume job
+           | Some job, `Timeout when stops ->
+               Background_jobs.settle job Background_jobs.Completed "";
+               Background_jobs.consume job
+           | _ -> ());
           match wait_result with
           | `Backgrounded -> background_result false
           | `Interrupted ->

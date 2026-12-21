@@ -9075,7 +9075,7 @@ let deliver_media_notice ctx ~session_id ~kind ~id ~state ?notification_id
    tool and restart recovery (Job_recovery.track persists the
    running row before forking). *)
 let track_video ctx ~session_id ~notification_id ~video_id ~path ~model
-    ~target ~resume =
+    ~target ~agent ~resume =
   let env = media_env ctx in
   let db = Option.map Store_wiring.db ctx.wired in
   let recovery =
@@ -9194,49 +9194,91 @@ let track_video ctx ~session_id ~notification_id ~video_id ~path ~model
         | None, None -> Error "no video data")
   in
   (* Per-file authorization re-walk when the recovery carries a
-     target. An already-authorized external resource skips the
-     external_directory assert (the original assertNotDenied has
-     no equivalent here: the leaf authorizer cannot distinguish a
-     deny rule from an ask), the edit assert always runs. *)
-  let authorize ~index:_ ~target:file =
+     target, decided from the target context alone
+     (video-generate.ts track authorization + restart.ts
+     recoverVideoJob): invocation {sessionID, agent =
+     target.agent ?? session.agent ?? default, messageID =
+     target.messageID, callID = target.callID}, resources against
+     target.base, authorized external directories and
+     non-replacing edits only re-check for a deny
+     (assertNotDenied), an unauthorized external directory or a
+     replacing sibling asks. Never the ambient leaf authorizer:
+     by copy time some other call may own it, or none. *)
+  let authorize ~index ~target:file =
     match target with
     | None -> Ok ()
-    | Some target ->
-        let resource =
-          if Tool_read.contains ~root:target.Job_recovery.base_directory file
-          then
-            if file = target.Job_recovery.base_directory then "."
-            else
-              String.sub file
-                (String.length target.Job_recovery.base_directory + 1)
-                (String.length file
-                - String.length target.Job_recovery.base_directory - 1)
-          else file
-        in
-        let external_resource = Filename.dirname file ^ "/*" in
-        let external_check =
-          if
-            Tool_read.contains ~root:target.Job_recovery.base_directory file
-            || List.mem external_resource
-                 target.Job_recovery.authorized_external
-          then Ok ()
-          else
-            Permission.assert_leaf
-              {
-                Permission.action = "external_directory";
-                resources = [ external_resource ];
-                save = Some [ "*" ];
-                metadata = [];
-              }
-        in
-        Result.bind external_check (fun () ->
-            Permission.assert_leaf
-              {
-                Permission.action = "edit";
-                resources = [ resource ];
-                save = Some [ "*" ];
-                metadata = [];
-              })
+    | Some target -> (
+        match Session_store.get ctx.store session_id with
+        | None -> Error "Session not found"
+        | Some session ->
+            let agent_id =
+              match target.Job_recovery.agent with
+              | Some agent_id -> agent_id
+              | None -> (
+                  match agent with
+                  | Some agent_id -> agent_id
+                  | None ->
+                      Option.value session.Session.agent
+                        ~default:(default_agent_id ctx))
+            in
+            let context =
+              Job_recovery.authorize_context ~session_id ~agent:agent_id
+                target
+            in
+            let policy = policy_of (agent_info ctx context.agent) session in
+            let saved = permission_saved_load ctx session in
+            let exists = Sys.file_exists file in
+            let run (request : Job_recovery.authorize_request) =
+              let permission_request =
+                Permission.make_request ~session_id:context.session_id
+                  ~action:request.action ~resources:request.resources
+                  ?save:request.save
+                  ~source:
+                    {
+                      Permission.message_id = context.message_id;
+                      id = context.call_id;
+                    }
+                  ~scope:(project_id_of (session_directory session))
+                  ~tool_name:"generate_video" ()
+              in
+              match
+                Permission.decide
+                  ~managed:
+                    (Managed_policy.statements_of_entries
+                       ctx.config_entries)
+                  ~policy ~saved permission_request
+              with
+              | Permission.Allowed -> Ok ()
+              | Permission.Denied blocked ->
+                  Error (Permission.blocked_message blocked)
+              | Permission.Asking asking -> (
+                  match request.mode with
+                  | Job_recovery.Assert_not_denied -> Ok ()
+                  | Job_recovery.Assert -> (
+                      match Permission.wait_reply asking with
+                      | Permission.Once, _ -> Ok ()
+                      | Permission.Always, _ ->
+                          (match asking.Permission.save with
+                           | Some resources ->
+                               List.iter
+                                 (permission_saved_persist ctx session
+                                    asking.Permission.action)
+                                 resources
+                           | None -> ());
+                          Ok ()
+                      | Permission.Reject, Some feedback -> Error feedback
+                      | Permission.Reject, None ->
+                          Error Permission.permission_rejected_feedback))
+            in
+            let rec run_all = function
+              | [] -> Ok ()
+              | request :: rest -> (
+                  match run request with
+                  | Ok () -> run_all rest
+                  | Error _ as error -> error)
+            in
+            run_all
+              (Job_recovery.authorize_plan target ~index ~file ~exists))
   in
   let deliver (record : Job_recovery.record) ~state ~body ~resume =
     if
@@ -9263,6 +9305,9 @@ let track_video ctx ~session_id ~notification_id ~video_id ~path ~model
    to a cancelled notice. *)
 let sweep_video_recovery ctx =
   let db = Option.map Store_wiring.db ctx.wired in
+  (* Shell recovery rows ride the same store (job.ts durable
+     background rows); attach before any shell can background. *)
+  Job_recovery.attach db;
   Job_recovery.sweep ~db
     {
       Job_recovery.session =
@@ -9276,12 +9321,11 @@ let sweep_video_recovery ctx =
           directory <> ""
           && (try Sys.is_directory directory with _ -> false));
       track =
-        (fun record ~agent:_ ->
+        (fun record ~agent ->
           (* The recovered agent (target.agent ?? session.agent ??
-             default) has no permission-assert context to feed
-             here; the leaf authorizer carries no agent. *)
+             default) feeds the track authorization context. *)
           ignore
-            (track_video ctx
+            (track_video ctx ~agent:(Some agent)
                ~session_id:record.Job_recovery.recovery.session_id
                ~notification_id:record.Job_recovery.notification_id
                ~video_id:record.Job_recovery.recovery.video_id
@@ -9307,6 +9351,85 @@ let sweep_video_recovery ctx =
                   ~resume ~path:record.Job_recovery.recovery.path body
               then `Delivered
               else `Conflict);
+    }
+
+(* Restart sweep for shell rows (restart.ts recoverShellJob):
+   a running row whose shell this process still knows is watched
+   again under its notification id; terminal rows replay their
+   stored outcome and a lost running shell reports cancelled,
+   both without waking the owner. *)
+let sweep_shell_recovery ctx =
+  let db = Option.map Store_wiring.db ctx.wired in
+  Job_recovery.attach db;
+  Job_recovery.sweep_shell ~db
+    {
+      Job_recovery.shell_session_exists =
+        (fun session_id -> Session_store.get ctx.store session_id <> None);
+      reattach =
+        (fun record ->
+          let recovery = record.Job_recovery.shell_recovery in
+          match
+            Background_jobs.find recovery.Job_recovery.shell_session_id
+              recovery.Job_recovery.shell_id
+          with
+          | Some job when job.Background_jobs.backgrounded ->
+              (* Already watched in this process. *)
+              true
+          | _ -> false);
+      deliver_shell =
+        (fun record ~state ~body ->
+          let recovery = record.Job_recovery.shell_recovery in
+          let session_id = recovery.Job_recovery.shell_session_id in
+          match Session_store.get ctx.store session_id with
+          | None -> `Session_gone
+          | Some session ->
+              let notice_id = record.Job_recovery.shell_notification_id in
+              let already =
+                match Session_deep.find_inbox ctx.deep notice_id with
+                | Some item ->
+                    if item.Session_deep.session_id = session_id then
+                      `Delivered
+                    else `Conflict
+                | None ->
+                    if
+                      Session.history session
+                      |> List.exists (fun message ->
+                             Message.id message = notice_id)
+                    then `Delivered
+                    else `Fresh
+              in
+              (match already with
+               | (`Delivered | `Conflict) as outcome -> outcome
+               | `Fresh ->
+                   let command = recovery.Job_recovery.command in
+                   let text =
+                     Printf.sprintf
+                       "<background-result kind=\"shell\" id=\"%s\" state=\"%s\" command=\"%s\">\n%s\n</background-result>"
+                       recovery.Job_recovery.shell_id state command body
+                   in
+                   ignore
+                     (Session_deep.admit ctx.deep ~session_id
+                        ~id:notice_id ~kind:"synthetic"
+                        ~payload:
+                          (Json.Object
+                             [
+                               ("text", Json.String text);
+                               ("description", Json.String command);
+                               ( "metadata",
+                                 Json.Object
+                                   [
+                                     ("source", Json.String "shell");
+                                     ( "shellID",
+                                       Json.String
+                                         recovery.Job_recovery.shell_id );
+                                     ( "jobID",
+                                       Json.String
+                                         recovery.Job_recovery.shell_id );
+                                     ("state", Json.String state);
+                                   ] );
+                             ])
+                        ~delivery:"steer" ~admitted_after:0);
+                   `Delivered));
     }
 
 (* The step message currently settling tools, for codemode-inner
@@ -9978,7 +10101,7 @@ let media_handler_of ctx ~session ~(agent : Agent.info) =
                                       ^ Message.Identifier.ascending ())
                                     ~video_id:id ~path:file
                                     ~model:(Some model_ref)
-                                    ~target:(Some target) ~resume:true);
+                                    ~target:(Some target) ~agent:None ~resume:true);
                                Ok
                                  (let started =
                                     Tool_media.Video.started_output ~id
@@ -13197,7 +13320,9 @@ let () =
             in
             ignore
               (Session_deep.admit ctx.deep ~session_id:job.session_id
-                 ~id:("msg_" ^ Message.Identifier.ascending ())
+                 ~id:
+                   (Option.value job.Background_jobs.notification_id
+                      ~default:("msg_" ^ Message.Identifier.ascending ()))
                  ~kind:"synthetic"
                  ~payload:
                    (Json.Object
@@ -13217,6 +13342,15 @@ let () =
                             @ !(job.notice_metadata)) );
                       ])
                  ~delivery:"steer" ~admitted_after:0);
+            (* Notice admitted: the durable row is complete
+               (job.ts completeBackground). *)
+            (match job.Background_jobs.notification_id with
+             | Some notification_id ->
+                 ignore
+                   (Job_recovery.delete_shell
+                      (Option.map Store_wiring.db ctx.wired)
+                      notification_id)
+             | None -> ());
             wake_for_notice ctx job.session_id);
   notice_wake_hook :=
     Some (fun ctx session_id -> wake_session ctx session_id);
@@ -23703,7 +23837,10 @@ let configure_generate_ops ?(sweep = true) ctx =
        ~user_agent:(user_agent ()) ());
   (* Video recovery sweep after the polling layer starts
      (restart.ts recoverVideoJob), once per process. *)
-  if sweep then sweep_video_recovery ctx
+  if sweep then begin
+    sweep_video_recovery ctx;
+    sweep_shell_recovery ctx
+  end
 
 let () = video_recovery_hook := Some (configure_generate_ops)
 

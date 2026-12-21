@@ -35,8 +35,17 @@ type job = {
   persistent : bool;
   (* Durable background row key (job.notification_id) for jobs
      with a recovery record; the completion notice is admitted
-     under this id. *)
-  notification_id : string option;
+     under this id. Assigned when the job first backgrounds
+     (job.ts create/markBackground), never for a foreground job. *)
+  mutable notification_id : string option;
+  (* job.ts isBackgrounded: a foreground shell registers its job
+     at start (block/backgroundAll/cancel/wait see it) but only a
+     backgrounded job is listed, claimed by wait, or durable. *)
+  mutable backgrounded : bool;
+  (* Recovery record JSON (job/recovery.ts) for durable rows;
+     [None] jobs never persist. *)
+  recovery : Json.t option;
+  mutable watching : bool;
   mutable status : status;
   mutable body : string;
   mutable quiet_cancelled : bool;
@@ -67,8 +76,26 @@ let with_lock f =
   Mutex.lock mutex;
   Fun.protect ~finally:(fun () -> Mutex.unlock mutex) f
 
+(* Durable-row hooks (job.ts persistBackground/completeBackground),
+   installed by Job_recovery.attach: [persist_hook] upserts (or,
+   for a claimed/quiet-cancelled job, deletes) the job's recovery
+   row; [complete_hook] deletes it once the notice is admitted or
+   wait claimed the result inline. *)
+let persist_hook : (job -> unit) option ref = ref None
+let complete_hook : (job -> unit) option ref = ref None
+
+let persist job =
+  if job.backgrounded && job.recovery <> None
+     && job.notification_id <> None
+  then Option.iter (fun hook -> try hook job with _ -> ()) !persist_hook
+
+let complete job =
+  if job.recovery <> None && job.notification_id <> None then
+    Option.iter (fun hook -> try hook job with _ -> ()) !complete_hook
+
 let register ~session_id ~kind ?command ?path ?model ?id
-    ?notification_id ?(persistent = false)
+    ?notification_id ?(persistent = false) ?(backgrounded = true)
+    ?recovery
     ?(cancel = fun () -> ()) ?(poll = fun () -> None)
     ?(notice_metadata = ref []) () =
   with_lock (fun () ->
@@ -88,7 +115,16 @@ let register ~session_id ~kind ?command ?path ?model ?id
           path;
           model;
           persistent;
-          notification_id;
+          notification_id =
+            (match notification_id with
+             | Some _ as id -> id
+             | None ->
+                 if backgrounded && recovery <> None then
+                   Some ("msg_" ^ Message.Identifier.ascending ())
+                 else None);
+          backgrounded;
+          recovery;
+          watching = false;
           status = Running;
           body = "";
           quiet_cancelled = false;
@@ -103,7 +139,10 @@ let register ~session_id ~kind ?command ?path ?model ?id
       jobs := job :: List.filter (fun j -> j.id <> id) !jobs;
       job)
   |> fun job ->
-  notify_updated job;
+  (* Background work is durable before its run starts (job.ts
+     create persistBackground). *)
+  persist job;
+  if job.backgrounded then notify_updated job;
   job
 
 (* Poll and notify outside [mutex]: poll reads/truncates the output
@@ -125,7 +164,10 @@ let refresh job =
               end
               else false)
         in
-        if changed then notify_updated job
+        if changed then begin
+          persist job;
+          if job.backgrounded then notify_updated job
+        end
     | None -> ()
 
 let settle job status body =
@@ -139,18 +181,29 @@ let settle job status body =
         end
         else false)
   in
-  if changed then notify_updated job
+  if changed then begin
+    persist job;
+    if job.backgrounded then notify_updated job
+  end
 
+(* job.list / runningBackground: backgrounded jobs only. A
+   foreground job is reachable by id (find/cancel) but unlisted. *)
 let list session_id =
   let mine =
     with_lock (fun () ->
         List.filter (fun j -> j.session_id = session_id) !jobs)
   in
   List.iter refresh mine;
-  List.rev mine
+  List.rev
+    (List.filter (fun j -> j.backgrounded && not j.quiet_cancelled) mine)
 
 let find session_id id =
-  list session_id |> List.find_opt (fun j -> j.id = id)
+  let mine =
+    with_lock (fun () ->
+        List.filter (fun j -> j.session_id = session_id) !jobs)
+  in
+  List.iter refresh mine;
+  List.find_opt (fun j -> j.id = id) mine
 
 (* Job.cancel quiet (243b76b9): a quiet cancel settles the job
    with no background-result notice and drops it from job.list /
@@ -172,7 +225,8 @@ let cancel ?(quiet = true) session_id id =
             job.status <- Cancelled;
             job.completed_at <- Some (Unix.gettimeofday ());
             job.quiet_cancelled <- quiet);
-        notify_updated job;
+        persist job;
+        if job.backgrounded then notify_updated job;
         Cancelled_now
       end
 
@@ -182,7 +236,13 @@ let claimable session_id =
   |> List.filter (fun j ->
          j.status <> Running && not j.quiet_cancelled && not j.claimed)
 
-let claim job = with_lock (fun () -> job.claimed <- true)
+let claim job =
+  with_lock (fun () -> job.claimed <- true);
+  complete job
+
+(* The call read its result inline: no notice, no durable row
+   (job.ts consume + completeBackground on deliver=false). *)
+let consume job = claim job
 
 (* shell.ts: a settled background shell sends its background-result
    notice without waiting for a wait/list poll. The host installs
@@ -191,30 +251,77 @@ let claim job = with_lock (fun () -> job.claimed <- true)
 let notify_hook : (job -> unit) option ref = ref None
 
 let watch job =
-  ignore
-    (Thread.create
-       (fun () ->
-         let rec loop () =
-           refresh job;
-           let settled =
-             with_lock (fun () ->
-                 if job.status <> Running && not job.claimed
-                    && not job.quiet_cancelled
-                 then begin
-                   job.claimed <- true;
-                   true
-                 end
-                 else false)
+  let start =
+    with_lock (fun () ->
+        if job.watching then false
+        else begin
+          job.watching <- true;
+          true
+        end)
+  in
+  if start then
+    ignore
+      (Thread.create
+         (fun () ->
+           let rec loop () =
+             refresh job;
+             let settled =
+               with_lock (fun () ->
+                   if
+                     job.status <> Running && job.backgrounded
+                     && not job.claimed && not job.quiet_cancelled
+                   then begin
+                     job.claimed <- true;
+                     true
+                   end
+                   else false)
+             in
+             if settled then begin
+               with_lock (fun () -> job.watching <- false);
+               Option.iter
+                 (fun notify -> try notify job with _ -> ())
+                 !notify_hook
+             end
+             else if job.status = Running then begin
+               Thread.delay 0.2;
+               loop ()
+             end
+             else
+               (* Settled in the foreground (or claimed/quiet): the
+                  result was read inline. A later background flip
+                  re-watches (job.ts background on a finished
+                  recoverable job still notifies). *)
+               with_lock (fun () -> job.watching <- false)
            in
-           if settled then
-             Option.iter (fun notify -> try notify job with _ -> ()) !notify_hook
-           else if job.status = Running then begin
-             Thread.delay 0.2;
-             loop ()
-           end
-         in
-         loop ())
-       ())
+           loop ())
+         ())
+
+(* job.ts background/markBackground: flip a foreground job to
+   backgrounded, assigning its notification id and durable row;
+   already-backgrounded is a no-op. *)
+let background job =
+  let flipped =
+    with_lock (fun () ->
+        if job.backgrounded then false
+        else begin
+          job.backgrounded <- true;
+          if job.recovery <> None && job.notification_id = None then
+            job.notification_id <-
+              Some ("msg_" ^ Message.Identifier.ascending ());
+          true
+        end)
+  in
+  if flipped then begin
+    persist job;
+    notify_updated job;
+    watch job
+  end;
+  flipped
+
+let background_by_id session_id id =
+  match find session_id id with
+  | Some job -> background job
+  | None -> false
 
 let clear () = with_lock (fun () -> jobs := [])
 
@@ -229,23 +336,31 @@ let settle_by_id id status body =
             Some job
         | _ -> None)
   in
-  Option.iter notify_updated changed
+  Option.iter
+    (fun job ->
+      persist job;
+      if job.backgrounded then notify_updated job)
+    changed
 
 (* Job.runningBackground: every session's running shell/image/video
    jobs, oldest first, refreshed. *)
 let all_running () =
   let all = with_lock (fun () -> List.rev !jobs) in
   List.iter refresh all;
-  List.filter (fun j -> j.status = Running) all
+  List.filter (fun j -> j.backgrounded && j.status = Running) all
 
 (* jobs.cancelSession: quiet-cancel every running job the session
    owns (session delete / run cleanup send no notice). *)
 let cancel_session session_id =
+  let mine =
+    with_lock (fun () ->
+        List.filter (fun j -> j.session_id = session_id) !jobs)
+  in
   List.iter
     (fun job ->
       if job.status = Running then
         ignore (cancel ~quiet:true session_id job.id))
-    (list session_id)
+    mine
 
 (* jobs.block/backgroundAll: foreground shell and codemode execute
    register as blocking; session.background (ctrl+b) flips every
@@ -278,6 +393,19 @@ let unregister_blocking id =
         List.filter (fun b -> b.b_id <> id) !blocking_entries)
 
 let background_all session_id =
+  (* Registered foreground jobs flip first (their durable row and
+     notice watcher start here); blocking entries below wake the
+     waiters, whose background result then finds the job already
+     backgrounded. *)
+  let foreground =
+    with_lock (fun () ->
+        List.filter
+          (fun j ->
+            j.session_id = session_id && not j.backgrounded
+            && j.status = Running)
+          !jobs)
+  in
+  List.iter (fun job -> ignore (background job)) foreground;
   with_lock (fun () ->
       let mine, rest =
         List.partition
@@ -308,7 +436,7 @@ let background_synthetic_text backgrounded =
 let all_jobs () =
   let all = with_lock (fun () -> List.rev !jobs) in
   List.iter refresh all;
-  List.filter (fun j -> not j.quiet_cancelled) all
+  List.filter (fun j -> j.backgrounded && not j.quiet_cancelled) all
 
 let cancel_any ?(quiet = true) id =
   let all = with_lock (fun () -> List.rev !jobs) in

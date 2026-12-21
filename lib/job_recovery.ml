@@ -583,3 +583,387 @@ let sweep ~db ops =
               deliver_and_ack record ~state:"cancelled"
                 ~body:(body_of_record ~failure:Unexpected record)))
     (pending db)
+
+(* ---------- shell recovery rows (job/recovery.ts Shell +
+   restart.ts recoverShellJob/restartMessage) ----------
+
+   A backgrounded shell job is durable from the moment it
+   backgrounds (persistent codemode shells from start): the row
+   carries {kind:"shell", sessionID, shellID, command,
+   persistent?} until its completion notice is admitted. A
+   restarted server reattaches a still-known shell, replays a
+   terminal row's stored outcome, and reports a running row
+   whose shell is gone as cancelled ("Command cancelled because
+   the server restarted"). Foreground shells have no row until
+   they background, exactly like job.ts markBackground. *)
+
+type shell_recovery = {
+  shell_session_id : string;
+  shell_id : string;
+  command : string;
+  persistent : bool;
+}
+
+let shell_recovery_json (recovery : shell_recovery) =
+  Json.Object
+    ([
+       ("kind", Json.String "shell");
+       ("sessionID", Json.String recovery.shell_session_id);
+       ("shellID", Json.String recovery.shell_id);
+       ("command", Json.String recovery.command);
+     ]
+    @
+    if recovery.persistent then [ ("persistent", Json.Bool true) ]
+    else [])
+
+let shell_recovery_of_json json =
+  match
+    ( string_field json "kind",
+      string_field json "sessionID",
+      string_field json "shellID",
+      string_field json "command" )
+  with
+  | Some "shell", Some shell_session_id, Some shell_id, Some command ->
+      Some
+        {
+          shell_session_id;
+          shell_id;
+          command;
+          persistent =
+            (match Json.find "persistent" json with
+             | Some (Json.Bool true) -> true
+             | _ -> false);
+        }
+  | _ -> None
+
+type shell_record = {
+  shell_notification_id : string;
+  shell_status : status;
+  shell_output : string option;
+  shell_error : string option;
+  shell_recovery : shell_recovery;
+  shell_time_created : int64;
+  shell_time_updated : int64;
+}
+
+let shell_memory : (string, shell_record) Hashtbl.t = Hashtbl.create 16
+
+let shell_upsert_sql (record : shell_record) =
+  "INSERT INTO job (notification_id, id, session_id, child_session_id, \
+   kind, title, status, output, error, recovery, time_created, \
+   time_updated) VALUES ("
+  ^ String.concat ", "
+      [
+        Sqlite_store.sql_text record.shell_notification_id;
+        Sqlite_store.sql_text record.shell_recovery.shell_id;
+        Sqlite_store.sql_text record.shell_recovery.shell_session_id;
+        "NULL";
+        Sqlite_store.sql_text "shell";
+        Sqlite_store.sql_text record.shell_recovery.command;
+        Sqlite_store.sql_text (status_to_string record.shell_status);
+        Sqlite_store.sql_text_opt record.shell_output;
+        Sqlite_store.sql_text_opt record.shell_error;
+        Sqlite_store.sql_text
+          (Json.to_string (shell_recovery_json record.shell_recovery));
+        Sqlite_store.sql_int64 record.shell_time_created;
+        Sqlite_store.sql_int64 record.shell_time_updated;
+      ]
+  ^ ") ON CONFLICT(notification_id) DO UPDATE SET status = \
+     excluded.status, output = excluded.output, error = excluded.error, \
+     recovery = excluded.recovery, time_updated = excluded.time_updated;"
+
+let persist_shell (db : Sqlite_store.t option) (record : shell_record) =
+  match db with
+  | None ->
+      with_memory (fun () ->
+          Hashtbl.replace shell_memory record.shell_notification_id
+            record);
+      true
+  | Some db -> (
+      match Sqlite_store.exec db (shell_upsert_sql record) with
+      | Ok _ -> true
+      | Error _ -> false)
+
+let delete_shell (db : Sqlite_store.t option) notification_id =
+  match db with
+  | None ->
+      with_memory (fun () -> Hashtbl.remove shell_memory notification_id);
+      true
+  | Some _ -> delete db notification_id
+
+let shell_record_of_row row =
+  match row with
+  | [
+      Some notification_id;
+      Some _id;
+      Some _session_id;
+      _child_session_id;
+      Some kind;
+      _title;
+      Some status;
+      output;
+      error;
+      Some recovery_raw;
+      Some time_created;
+      Some time_updated;
+    ] ->
+      if kind <> "shell" then None
+      else (
+        match
+          ( status_of_string status,
+            (match Json.parse recovery_raw with
+             | Ok json -> shell_recovery_of_json json
+             | Error _ -> None),
+            Int64.of_string_opt time_created,
+            Int64.of_string_opt time_updated )
+        with
+        | Some shell_status, Some shell_recovery, Some shell_time_created,
+          Some shell_time_updated ->
+            Some
+              {
+                shell_notification_id = notification_id;
+                shell_status;
+                shell_output = output;
+                shell_error = error;
+                shell_recovery;
+                shell_time_created;
+                shell_time_updated;
+              }
+        | _ -> None)
+  | _ -> None
+
+(* pendingBackground shell rows, oldest first; undecodable rows
+   drop from the result, not the table. *)
+let pending_shell (db : Sqlite_store.t option) =
+  match db with
+  | None ->
+      with_memory (fun () ->
+          Hashtbl.fold (fun _ record acc -> record :: acc) shell_memory [])
+      |> List.sort (fun a b ->
+             match
+               Int64.compare a.shell_time_created b.shell_time_created
+             with
+             | 0 ->
+                 String.compare a.shell_notification_id
+                   b.shell_notification_id
+             | order -> order)
+  | Some db -> (
+      match
+        Sqlite_store.query db
+          [
+            "notification_id";
+            "id";
+            "session_id";
+            "child_session_id";
+            "kind";
+            "title";
+            "status";
+            "output";
+            "error";
+            "recovery";
+            "time_created";
+            "time_updated";
+          ]
+          "FROM job ORDER BY time_created ASC, notification_id ASC"
+      with
+      | Ok rows -> List.filter_map shell_record_of_row rows
+      | Error _ -> [])
+
+(* The durable row of a live backgrounded shell job, written by
+   the Background_jobs persist hook on background/settle/cancel.
+   A claimed (wait read it inline) or quiet-cancelled job deletes
+   its row instead of resurrecting a terminal one. *)
+let persist_shell_job (db : Sqlite_store.t option) (job : Background_jobs.job) =
+  match (job.kind, job.notification_id, job.recovery) with
+  | Background_jobs.Shell, Some notification_id, Some recovery_json -> (
+      match shell_recovery_of_json recovery_json with
+      | None -> ()
+      | Some shell_recovery ->
+          if job.claimed || job.quiet_cancelled then
+            ignore (delete_shell db notification_id)
+          else
+            let shell_status =
+              match job.status with
+              | Background_jobs.Running -> Running
+              | Background_jobs.Completed -> Completed
+              | Background_jobs.Error_status -> Error_status
+              | Background_jobs.Cancelled -> Cancelled
+            in
+            ignore
+              (persist_shell db
+                 {
+                   shell_notification_id = notification_id;
+                   shell_status;
+                   shell_output =
+                     (if shell_status = Completed then Some job.body
+                      else None);
+                   shell_error =
+                     (if shell_status = Error_status then Some job.body
+                      else None);
+                   shell_recovery;
+                   shell_time_created =
+                     Int64.of_float (job.started_at *. 1000.);
+                   shell_time_updated = Message.now_ms ();
+                 }))
+  | _ -> ()
+
+let complete_shell_job (db : Sqlite_store.t option) (job : Background_jobs.job) =
+  match (job.kind, job.notification_id) with
+  | Background_jobs.Shell, Some notification_id ->
+      ignore (delete_shell db notification_id)
+  | _ -> ()
+
+(* Install the durable-row hooks against [db] (memory fallback
+   when [None], rows then live only in this process). Idempotent;
+   the host calls it once the store is wired, before shells run. *)
+let attached_db : Sqlite_store.t option option ref = ref None
+
+let attach (db : Sqlite_store.t option) =
+  attached_db := Some db;
+  Background_jobs.persist_hook := Some (persist_shell_job db);
+  Background_jobs.complete_hook := Some (complete_shell_job db)
+
+(* Reconnect (shell.ts reconnect): the notification id of the
+   shell's existing durable row, if a previous server left one. *)
+let shell_notification_id shell_id =
+  match !attached_db with
+  | None -> None
+  | Some db ->
+      pending_shell db
+      |> List.find_opt (fun record ->
+             record.shell_recovery.shell_id = shell_id)
+      |> Option.map (fun record -> record.shell_notification_id)
+
+(* restartMessage shell body/state. *)
+let shell_body_of_record (record : shell_record) =
+  match record.shell_status with
+  | Running -> "Command cancelled because the server restarted"
+  | Completed -> Option.value record.shell_output ~default:"Command completed"
+  | Error_status -> Option.value record.shell_error ~default:"Command failed"
+  | Cancelled -> "Command cancelled"
+
+let shell_state_of_record (record : shell_record) =
+  match record.shell_status with
+  | Running -> "cancelled"
+  | status -> status_to_string status
+
+type shell_sweep_ops = {
+  shell_session_exists : string -> bool;
+  (* Reattach a running shell still known to the registry under
+     its existing notification id; [false] when it is gone. *)
+  reattach : shell_record -> bool;
+  deliver_shell :
+    shell_record -> state:string -> body:string -> delivery;
+}
+
+let sweep_shell ~(db : Sqlite_store.t option) ops =
+  List.iter
+    (fun record ->
+      let deliver_and_ack () =
+        match
+          ops.deliver_shell record
+            ~state:(shell_state_of_record record)
+            ~body:(shell_body_of_record record)
+        with
+        | `Delivered | `Session_gone ->
+            ignore (delete_shell db record.shell_notification_id)
+        | `Conflict | `Failed -> ()
+      in
+      if not (ops.shell_session_exists record.shell_recovery.shell_session_id)
+      then
+        (* The owner is gone; the notice is owed to nobody. *)
+        ignore (delete_shell db record.shell_notification_id)
+      else
+        match record.shell_status with
+        | Running ->
+            if ops.reattach record then
+              (* Watched again; its row stays until the notice is
+                 admitted. *)
+              ()
+            else deliver_and_ack ()
+        | Completed | Error_status | Cancelled -> deliver_and_ack ())
+    (pending_shell db)
+
+(* ---------- video track authorization plan
+   (video-generate.ts track + restart.ts recoverVideoJob) ----------
+
+   The per-file re-authorization a background video copy runs,
+   decided from the recovery target alone -- never from whatever
+   tool call happens to be in flight when the copy settles. The
+   invocation context is the original generate_video call's
+   {sessionID, agent, messageID, callID} (agent resolved by the
+   caller: target.agent ?? session.agent ?? default), resources
+   resolve against target.base, an already-authorized external
+   directory only re-checks for a deny, and the edit assert asks
+   only when a sibling (index > 0) replaces an existing file. *)
+
+type authorize_mode = Assert | Assert_not_denied
+
+type authorize_request = {
+  mode : authorize_mode;
+  action : string;
+  resources : string list;
+  save : string list option;
+}
+
+type authorize_context = {
+  session_id : string;
+  agent : string;
+  message_id : string;
+  call_id : string;
+  base_directory : string;
+  cwd : string option;
+}
+
+let authorize_context ~session_id ~agent (target : target) =
+  {
+    session_id;
+    agent;
+    message_id = target.message_id;
+    call_id = target.call_id;
+    base_directory = target.base_directory;
+    cwd = target.cwd;
+  }
+
+let authorize_plan (target : target) ~index ~file ~exists =
+  let inside = Tool_read.contains ~root:target.base_directory file in
+  let resource =
+    if inside then
+      if file = target.base_directory then "."
+      else
+        String.sub file
+          (String.length target.base_directory + 1)
+          (String.length file - String.length target.base_directory - 1)
+    else file
+  in
+  let external_resource = Filename.dirname file ^ "/*" in
+  let external_requests =
+    if inside then []
+    else if List.mem external_resource target.authorized_external then
+      [
+        {
+          mode = Assert_not_denied;
+          action = "external_directory";
+          resources = [ external_resource ];
+          save = None;
+        };
+      ]
+    else
+      [
+        {
+          mode = Assert;
+          action = "external_directory";
+          resources = [ external_resource ];
+          save = Some [ external_resource ];
+        };
+      ]
+  in
+  external_requests
+  @ [
+      {
+        mode = (if index > 0 && exists then Assert else Assert_not_denied);
+        action = "edit";
+        resources = [ resource ];
+        save = (if index > 0 && exists then Some [ "*" ] else None);
+      };
+    ]

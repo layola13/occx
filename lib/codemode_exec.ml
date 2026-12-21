@@ -6466,21 +6466,37 @@ let shell_durable_phases ~registry ~authorize ~cwd ?session_id
     Tool_bash.timed_out_message ~command ~timeout ~output ~full_output_path
       ~capped:codemode_timeout
   in
-  (* shell.ts startJob: a persistent codemode shell is a
-     background job from start (id = shellID, title = command,
-     recovery kind shell with the persistent marker), so
-     job.list/wait/cancel and the completion notice see it like
-     a direct background shell. Idempotent: resume/reattach
-     calls this again and must not replace the live job (a
-     second watch thread would double-deliver the notice). *)
-  let ensure_background_job (info : Shell_registry.info) =
+  (* shell.ts startJob: every non-automation codemode shell
+     registers its job at start (id = shellID, title = command,
+     recovery kind shell, persistent marker when persistent).
+     A persistent shell is backgrounded from start, so its
+     durable recovery row exists before the call returns and a
+     restart can reattach/report it; a non-persistent shell is a
+     foreground job (block/backgroundAll/cancel see it, job.list
+     does not) until something backgrounds it. Idempotent:
+     resume/reattach calls this again and must not replace the
+     live job (a second watch thread would double-deliver). *)
+  let ensure_shell_job ~persistent (info : Shell_registry.info) =
     match session_id with
     | Some session_id
       when Background_jobs.find session_id info.id = None ->
         let notice_metadata = ref [] in
         Background_jobs.watch
           (Background_jobs.register ~session_id ~notice_metadata
-             ~kind:Background_jobs.Shell ~id:info.id ~persistent:true
+             ~kind:Background_jobs.Shell ~id:info.id ~persistent
+             ~backgrounded:persistent
+             ?notification_id:
+               (if persistent then
+                  Job_recovery.shell_notification_id info.id
+                else None)
+             ~recovery:
+               (Job_recovery.shell_recovery_json
+                  {
+                    Job_recovery.shell_session_id = session_id;
+                    shell_id = info.id;
+                    command = info.command;
+                    persistent;
+                  })
              ~command:info.command ~path:info.file
              ~cancel:(fun () ->
                ignore (Shell_registry.stop registry info.id "killed");
@@ -6610,8 +6626,8 @@ let shell_durable_phases ~registry ~authorize ~cwd ?session_id
                   (diagnostic "ToolFailure"
                      ("Unable to execute command: " ^ command ^ ": " ^ message))
             | Ok info ->
-                if persistent && not automation then
-                  ensure_background_job info;
+                if not automation then
+                  ensure_shell_job ~persistent info;
                 Ok
                   (Message.Object
                      [
@@ -6656,7 +6672,7 @@ let shell_durable_phases ~registry ~authorize ~cwd ?session_id
                with
                | Some (Message.Bool true), Some info
                  when not automation ->
-                   ensure_background_job info
+                   ensure_shell_job ~persistent:true info
                | _ -> ());
               let rec settle () =
                 match Shell_registry.get registry id with
@@ -6669,6 +6685,21 @@ let shell_durable_phases ~registry ~authorize ~cwd ?session_id
                              that ran it."
                             id))
                 | Some info ->
+                    (* A foreground job backgrounded while the call
+                       waited (session.background) settles as the
+                       background handle, like jobs.block's
+                       backgrounded outcome; its notice follows. *)
+                    let background =
+                      background
+                      || (match session_id with
+                          | Some session_id -> (
+                              match
+                                Background_jobs.find session_id id
+                              with
+                              | Some job -> job.Background_jobs.backgrounded
+                              | None -> false)
+                          | None -> false)
+                    in
                     if background || info.status <> "running" then
                       let json, text, truncated =
                         output_json info ~running:(info.status = "running")
@@ -6687,7 +6718,23 @@ let shell_durable_phases ~registry ~authorize ~cwd ?session_id
                                 ~full_output_path:
                                   (if truncated then Some info.file
                                    else None)))
-                      else Ok json
+                      else begin
+                        (* Foreground result read inline: consume
+                           the job so no notice follows. A
+                           backgrounded/persistent handle keeps its
+                           job and durable row. *)
+                        (match session_id with
+                         | Some session_id when not background -> (
+                             match
+                               Background_jobs.find session_id id
+                             with
+                             | Some job
+                               when not job.Background_jobs.backgrounded ->
+                                 Background_jobs.consume job
+                             | _ -> ())
+                         | _ -> ());
+                        Ok json
+                      end
                     else (
                       Thread.delay 0.01;
                       settle ())
