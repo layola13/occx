@@ -29,6 +29,7 @@ let status_json () =
    \"supported\":true,\"protocolMachine\":true}"
 
 external sq_random_bytes : int -> bytes = "caml_sq_random_bytes"
+external sq_system_ca_pem : unit -> string option = "caml_sq_system_ca_pem"
 
 let random_bytes n =
   try Bytes.to_string (sq_random_bytes n)
@@ -4730,10 +4731,13 @@ let verify_server_chain ~anchors_pem ~host ders =
     | Some pem -> Ok pem
     | None ->
         let rec try_paths = function
-          | [] ->
-              Error
-                "sqrequest: no system CA bundle found (tried \
-                 /etc/ssl/certs/ca-certificates.crt etc.)"
+          | [] -> (
+              match sq_system_ca_pem () with
+              | Some pem -> Ok pem
+              | None ->
+                  Error
+                    "sqrequest: no system CA bundle found (tried \
+                     /etc/ssl/certs/ca-certificates.crt etc.)")
           | path :: rest -> (
               match read_whole_file path with
               | Some pem -> Ok pem

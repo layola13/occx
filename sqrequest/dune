@@ -31,7 +31,7 @@
 (rule
  (targets c_library_flags.sexp)
  (enabled_if (= %{os_type} Win32))
- (action (with-stdout-to c_library_flags.sexp (echo "(-cclib -lbcrypt)"))))
+ (action (with-stdout-to c_library_flags.sexp (echo "(-cclib -lbcrypt -lcrypt32)"))))
 (rule
  (targets c_library_flags.sexp)
  (enabled_if (<> %{os_type} Win32))

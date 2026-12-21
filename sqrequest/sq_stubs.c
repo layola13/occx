@@ -550,3 +550,51 @@ CAMLprim value caml_sq_random_bytes(value n) {
   CAMLreturn(result);
 }
 #endif
+
+/* Windows system CA roots as PEM (no /etc/ssl bundle there):
+   enumerate the ROOT store via crypt32 and base64 each DER.
+   Returns string option; None off Windows / on failure. */
+#ifdef _WIN32
+#include <wincrypt.h>
+CAMLprim value caml_sq_system_ca_pem(value unit) {
+  CAMLparam1(unit); CAMLlocal2(result, pem);
+  (void)unit;
+  HCERTSTORE store = CertOpenSystemStoreA(0, "ROOT");
+  if (!store) CAMLreturn(Val_none);
+  size_t cap = 1 << 20, len = 0;
+  char *buf = malloc(cap);
+  if (!buf) { CertCloseStore(store, 0); CAMLreturn(Val_none); }
+  PCCERT_CONTEXT ctx = NULL;
+  int count = 0;
+  while ((ctx = CertEnumCertificatesInStore(store, ctx)) != NULL) {
+    DWORD b64len = 0;
+    if (!CryptBinaryToStringA(ctx->pbCertEncoded, ctx->cbCertEncoded,
+          CRYPT_STRING_BASE64HEADER, NULL, &b64len)) continue;
+    if (len + b64len + 1 > cap) {
+      while (len + b64len + 1 > cap) cap *= 2;
+      char *next = realloc(buf, cap);
+      if (!next) { free(buf); CertFreeCertificateContext(ctx);
+                    CertCloseStore(store, 0); CAMLreturn(Val_none); }
+      buf = next;
+    }
+    DWORD written = b64len;
+    if (CryptBinaryToStringA(ctx->pbCertEncoded, ctx->cbCertEncoded,
+          CRYPT_STRING_BASE64HEADER, buf + len, &written)) {
+      len += strlen(buf + len);
+      count++;
+    }
+  }
+  CertCloseStore(store, 0);
+  if (count == 0) { free(buf); CAMLreturn(Val_none); }
+  pem = caml_alloc_string(len);
+  memcpy(Bytes_val(pem), buf, len);
+  free(buf);
+  result = caml_alloc(1, 0);
+  Store_field(result, 0, pem);
+  CAMLreturn(result);
+}
+#else
+CAMLprim value caml_sq_system_ca_pem(value unit) {
+  CAMLparam1(unit); (void)unit; CAMLreturn(Val_none);
+}
+#endif

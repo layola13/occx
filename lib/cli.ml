@@ -18374,7 +18374,10 @@ let remote_int json name =
   | _ -> None
 
 let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
+  Debug_log.logf "root_tui: enter stdin_tty=%b stdout_tty=%b"
+    (Unix.isatty Unix.stdin) (Unix.isatty Unix.stdout);
   let ctx = load_context ~defer_plugins:true ~defer_catalog:true () in
+  Debug_log.log "root_tui: context loaded";
   (* Local frontend: run the video recovery sweep the managed
      service boot would have run. A remote --server TUI leaves
      the rows to that server. *)
@@ -19246,10 +19249,13 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
             staying at the catalog-parse high-water mark is the
             cheaper trade on a desktop TUI. *)
        ());
+  Debug_log.log "root_tui: building light data";
+  let light_data = build_data ~light:true () in
+  Debug_log.log "root_tui: entering Tui_wiring.run";
   let code =
     Tui_wiring.run ?model ?provider ?variant ~auto ~directory
       ?initial_prompt
-      ~data:(build_data ~light:true ())
+      ~data:light_data
       ~hooks:
         {
           (Tui_wiring.hooks_of_env env) with
