@@ -23646,6 +23646,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
           Server_gap.add_browser_reserved_port Server_gap.default_state
             bound_port;
           Server_gap.configure ~password:resolved.password ();
+          Debug_log.log "serve stage: configured";
           let url = Service.service_url resolved.hostname bound_port in
           (* server.info: bound url + machine hostname
              (handlers/server.ts ServerInfo). *)
@@ -23681,6 +23682,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
                let loop_url = Service.service_url loopback bound_port in
                loop_url :: List.filter (fun u -> u <> loop_url) urls
              else [ url ]);
+          Debug_log.log "serve stage: urls";
           server_ctx.Server_handlers.hostname <-
             (try Some (Unix.gethostname ()) with _ -> None);
           let info =
@@ -23701,6 +23703,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
              | _ -> ());
             Service.write_info file info
           end;
+          Debug_log.log "serve stage: printing";
           (match resolved.mode with
            | Service.Stdio_mode ->
                print_endline
