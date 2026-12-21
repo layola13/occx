@@ -269,6 +269,9 @@ let kill_tree_windows pid =
   run_taskkill ~tree:true pid || terminate_one_windows pid
 
 let kill pid signal =
+  Debug_log.logf "spawn kill pid=%d signal=%d own=%d stack=%s" pid
+    (signal_number signal) (Unix.getpid ())
+    (Printexc.raw_backtrace_to_string (Printexc.get_callstack 8));
   if not is_windows then Unix.kill pid (signal_number signal)
   else
     match windows_kill_action ~tree:false pid signal with
@@ -290,6 +293,9 @@ let kill pid signal =
    [pid] must be positive -- a group/tree root, never 0 or a
    pre-negated group id. *)
 let kill_tree pid signal =
+  Debug_log.logf "spawn kill_tree pid=%d signal=%d own=%d stack=%s" pid
+    (signal_number signal) (Unix.getpid ())
+    (Printexc.raw_backtrace_to_string (Printexc.get_callstack 8));
   if pid <= 0 then
     raise (Unix.Unix_error (Unix.EINVAL, "kill", string_of_int pid))
   else if not is_windows then begin
