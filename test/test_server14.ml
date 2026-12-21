@@ -115,7 +115,7 @@ let () =
   let types = types_of frames in
   assert_true "inbox delivered order"
     (match types with
-     | "session.execution.started" :: "session.status"
+     | "session.execution.started"
        :: "session.inbox.delivered" :: "session.inbox.delivered"
        :: "session.step.started" :: _ ->
          true
@@ -217,7 +217,6 @@ let () =
     (types_of frames
     = [
         "session.execution.started";
-        "session.status";
         "session.step.started";
         "session.retry.scheduled";
       ]);
@@ -326,11 +325,11 @@ let () =
   log := [];
   let response =
     call "POST" "/api/session/ses_1/synthetic"
-      ~body:{|{"id":"syn_1","text":"note"}|} ()
+      ~body:{|{"id":"msg_syn1","text":"note"}|} ()
   in
   assert_true "synthetic admitted" (response.status = 200);
   assert_true "synthetic enqueued before wake"
-    (List.rev !log = [ "enqueued:ses_1:syn_1"; "wake:ses_1:syn_1" ]);
+    (List.rev !log = [ "enqueued:ses_1:msg_syn1"; "wake:ses_1:msg_syn1" ]);
 
   (* --- artifact server route: receipt round trip --- *)
   let calls = ref [] in

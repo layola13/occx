@@ -127,7 +127,6 @@ let () =
   let expected =
     [
       "session.execution.started";
-      "session.status";
       "session.step.started";
       "session.step.first-token";
       "session.reasoning.started";
@@ -151,8 +150,6 @@ let () =
       "session.step.streamed";
       "session.step.ended";
       "session.execution.succeeded";
-      "session.status";
-      "session.idle";
     ]
   in
   if types <> expected then
@@ -190,7 +187,6 @@ let () =
     (types
     = [
         "session.execution.started";
-        "session.status";
         "session.step.started";
         "session.step.first-token";
         "session.text.started";
@@ -198,8 +194,6 @@ let () =
         "session.text.ended";
         "session.step.failed";
         "session.execution.failed";
-        "session.status";
-        "session.idle";
       ]);
 
   (* --- web bundle from OPENCODE_WEB_DIR (diskAssets) --- *)
