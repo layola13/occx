@@ -1779,6 +1779,9 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
            (par141 dual-serve skill/command/model list). A NUL in
            the directory also throws (fs stat rejects it) instead
            of reporting not-found (par165). *)
+        Debug_log.logf "location check dir=%S is_dir=%b exists=%b" directory
+          (try Sys.is_directory directory with _ -> false)
+          (Sys.file_exists directory);
         if
           String.contains directory '\x00'
           || Sys.file_exists directory
