@@ -1213,7 +1213,7 @@ let socks5_handshake ch ~proxy_url ~target =
    plain-http target via proxy), and extra headers for the
    proxy leg (Proxy-Authorization on the absolute-form leg;
    the CONNECT leg carries it in the CONNECT request itself). *)
-let connect_target url =
+let connect_target_inner url =
   match proxy_for url with
   | None -> (
       match connect url with
@@ -1333,6 +1333,40 @@ let connect_target url =
 (* ---------- pull source: framed response body ---------- *)
 
 type source = { read : Bytes.t -> int -> int -> int }
+
+(* A dead residual proxy (e.g. proxy variables left pointing at
+   a sing-box mixed port that is not running) must fail fast
+   and say so, not surface as a bare "Connection refused" that
+   reads like the model gateway is down. Host:port only, never
+   the proxy URL (it may carry credentials). Startup does not
+   touch proxy configuration; this is error wording only. *)
+let connect_target url =
+  match proxy_for url with
+  | None -> connect_target_inner url
+  | Some { proxy_url; _ } -> (
+      try connect_target_inner url
+      with
+      | Failure message
+        when String.length message >= 9
+             && String.sub message 0 9 = "ERR_PROXY" ->
+          raise (Failure message)
+      | Failure message ->
+          failwith
+            (Printf.sprintf
+               "ERR_PROXY_CONNECT: cannot connect to proxy %s:%d (%s). \
+                Check the proxy environment variables \
+                (http_proxy/https_proxy/all_proxy) or start the \
+                proxy they point at."
+               proxy_url.host proxy_url.port message)
+      | Unix.Unix_error (error, _, _) ->
+          failwith
+            (Printf.sprintf
+               "ERR_PROXY_CONNECT: cannot connect to proxy %s:%d (%s). \
+                Check the proxy environment variables \
+                (http_proxy/https_proxy/all_proxy) or start the \
+                proxy they point at."
+               proxy_url.host proxy_url.port
+               (Unix.error_message error)))
 
 let empty_source = { read = (fun _ _ _ -> 0) }
 
