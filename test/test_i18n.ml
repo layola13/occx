@@ -31,6 +31,9 @@ let () =
   check "zh search" (I18n.tr "Search" = "搜索");
   check "fallback source"
     (I18n.tr "No such UI string" = "No such UI string");
+  check "zh switch session" (I18n.tr "Switch session" = "切换会话");
+  check "zh reverse views" (I18n.tr "Reverse Views" = "左右视图互换");
+  check "zh two columns" (I18n.tr "Two columns" = "两列");
   check "set ja" (I18n.set_locale "ja");
   check "ja settings" (I18n.tr "Settings" = "設定");
   check "set pt" (I18n.set_locale "pt");
@@ -41,7 +44,7 @@ let () =
       check ("coverage " ^ source)
         (List.length translations = 9))
     I18n_catalog.entries;
-  check "catalog size" (List.length I18n_catalog.entries >= 190);
+  check "catalog size" (List.length I18n_catalog.entries >= 228);
   (* cxu keyed packs: fallback + interpolation *)
   check "set zh again" (I18n.set_locale "zh");
   let packs =

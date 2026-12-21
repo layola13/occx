@@ -451,6 +451,51 @@ let help_lines () =
     ui current "note";
   ]
 
+(* name=value pairs for /cxu-lang-t: a value may contain
+   spaces (cxu t() values are arbitrary strings, e.g.
+   provider=Deep Key); it runs until the next " name="
+   pair or end of input. *)
+let parse_values text =
+  let len = String.length text in
+  let is_name_char c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_' || c = '-'
+  in
+  (* index of the next " name=" at or after [from] *)
+  let rec next_pair from =
+    if from >= len then None
+    else if text.[from] = ' ' then
+      let rec scan i =
+        if i < len && is_name_char text.[i] then scan (i + 1) else i
+      in
+      let stop = scan (from + 1) in
+      if stop > from + 1 && stop < len && text.[stop] = '=' then
+        Some from
+      else next_pair (from + 1)
+    else next_pair (from + 1)
+  in
+  let rec go start acc =
+    if start >= len then List.rev acc
+    else
+      match String.index_from_opt text start '=' with
+      | None -> List.rev acc
+      | Some eq ->
+          let name = String.trim (String.sub text start (eq - start)) in
+          let value_start = eq + 1 in
+          let value_end, next =
+            match next_pair value_start with
+            | Some space -> (space, space + 1)
+            | None -> (len, len)
+          in
+          let value =
+            String.trim
+              (String.sub text value_start (value_end - value_start))
+          in
+          if name = "" then go next acc
+          else go next ((name, value) :: acc)
+  in
+  go 0 []
+
 let exec name input =
   let input = String.trim input in
   match name with
@@ -460,20 +505,16 @@ let exec name input =
   | "cxu-lang-t" -> (
       match split_words input with
       | [] -> Error "usage: /cxu-lang-t <key> [name=value ...]"
-      | key :: rest ->
-          let values =
-            List.filter_map
-              (fun word ->
-                match String.index_opt word '=' with
-                | Some i ->
-                    Some
-                      ( String.sub word 0 i,
-                        String.sub word (i + 1)
-                          (String.length word - i - 1) )
-                | None -> None)
-              rest
+      | key :: _ ->
+          let rest =
+            let start = String.length key in
+            if start >= String.length input then ""
+            else
+              String.trim
+                (String.sub input start
+                   (String.length input - start))
           in
-          Ok [ t ~values key ])
+          Ok [ t ~values:(parse_values rest) key ])
   | "cxu-lang" -> (
       if input = "" || input = "list" then Ok (list_lines ())
       else if input = "status" then Ok (status_lines ())

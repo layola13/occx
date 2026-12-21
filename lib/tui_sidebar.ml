@@ -152,10 +152,10 @@ type mcp_server = { name : string; status : mcp_status }
 
 let mcp_status_label = function
   | Connected -> (I18n.tr "Connected")
-  | Pending_mcp -> "Connecting"
-  | Failed -> "Error"
+  | Pending_mcp -> (I18n.tr "Connecting")
+  | Failed -> (I18n.tr "Error")
   | Disabled -> (I18n.tr "Disabled")
-  | Needs_auth -> "Sign in"
+  | Needs_auth -> (I18n.tr "Sign in")
 
 type sidebar = {
   visible : bool;
@@ -1657,9 +1657,9 @@ type composer_tab_id = Subagents | Shell | Jobs | Terminals
    one with an image or a video is Jobs (mixed set by the app). *)
 let composer_tab_label ?(mixed = false) = function
   | Subagents -> (I18n.tr "Subagents")
-  | Shell -> "Shell"
-  | Jobs -> if mixed then "Jobs" else "Scripts"
-  | Terminals -> "Terminals"
+  | Shell -> (I18n.tr "Shell")
+  | Jobs -> if mixed then (I18n.tr "Jobs") else (I18n.tr "Scripts")
+  | Terminals -> (I18n.tr "Terminals")
 
 let composer_tab_order = [ Subagents; Shell; Jobs; Terminals ]
 

@@ -528,7 +528,7 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
         else
           let items, _shortcuts =
             Tui_util.prompt_footer_layout ~width:(max 0 (width - 8))
-              ~core ~extras ~shortcuts:[ "ctrl+p commands" ]
+              ~core ~extras ~shortcuts:[ "ctrl+p " ^ I18n.tr "commands" ]
           in
           if items = [] then None
           else Some (String.concat " \u{00b7} " items)
@@ -543,10 +543,10 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
           if prefix_visible = "" then usage
           else prefix_visible ^ " \u{00b7} " ^ usage
         in
-        if width >= 44 then right ^ "  ctrl+p commands" else right
+        if width >= 44 then right ^ "  ctrl+p " ^ I18n.tr "commands" else right
     | Normal, None ->
         if prefix_visible <> "" then
-          if width >= 44 then prefix_visible ^ "  ctrl+p commands"
+          if width >= 44 then prefix_visible ^ "  ctrl+p " ^ I18n.tr "commands"
           else prefix_visible
         else if width >= 44 then footer_hints ()
         else ""
@@ -575,7 +575,7 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
               else
                 "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
                 ^ " "
-                ^ styled ?color state ~fg:theme.text_muted "commands"
+                ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands")
         | None ->
             if prefix <> [] then
               prefix_styled
@@ -583,18 +583,18 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
                 else
                   "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
                   ^ " "
-                  ^ styled ?color state ~fg:theme.text_muted "commands"
+                  ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands")
             else if width < 44 then ""
             else
               styled ?color state ~fg:theme.text_base "shift+tab"
-              ^ " " ^ styled ?color state ~fg:theme.text_muted "agents"
+              ^ " " ^ styled ?color state ~fg:theme.text_muted (I18n.tr "agents")
               ^ "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
-              ^ " " ^ styled ?color state ~fg:theme.text_muted "commands")
+              ^ " " ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands"))
     | Shell ->
         styled ?color state ~fg:theme.text_base "esc"
         ^ " "
         ^ styled ?color state ~fg:theme.text_muted
-            (if width < 44 then "shell" else "exit shell mode")
+            (if width < 44 then "shell" else I18n.tr "exit shell mode")
   in
   (* prompt footer: location left, hints right *)
   let directory = state.directory in

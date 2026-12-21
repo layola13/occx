@@ -47,27 +47,27 @@ let registry =
   [
     (* app.tsx *)
     cmd ~context:App ~aliases:[ "resume"; "continue"; "session" ] "session.list"
-      "Switch session" (I18n.tr "Session") "sessions";
+      (I18n.tr "Switch session") (I18n.tr "Session") "sessions";
     cmd ~context:App "session.new" (I18n.tr "New session") (I18n.tr "Session") "new";
     cmd ~context:App "session.clear" (I18n.tr "Clear session") (I18n.tr "Session") "clear";
     cmd ~context:App ~aliases:[ "projects"; "project" ] "open.menu"
-      "Open session or project" (I18n.tr "Session") "open";
-    cmd ~context:App ~aliases:[ "model" ] "model.list" (I18n.tr "Switch model") "Agent" "models";
-    cmd ~context:App ~aliases:[ "agent" ] "agent.list" (I18n.tr "Switch agent") "Agent" "agents";
-    cmd ~context:App "usage.show" (I18n.tr "View usage") "Agent" "usage";
-    cmd ~context:App "mcp.list" (I18n.tr "MCP servers") "Agent" "mcps";
+      (I18n.tr "Open session or project") (I18n.tr "Session") "open";
+    cmd ~context:App ~aliases:[ "model" ] "model.list" (I18n.tr "Switch model") (I18n.tr "Agent") "models";
+    cmd ~context:App ~aliases:[ "agent" ] "agent.list" (I18n.tr "Switch agent") (I18n.tr "Agent") "agents";
+    cmd ~context:App "usage.show" (I18n.tr "View usage") (I18n.tr "Agent") "usage";
+    cmd ~context:App "mcp.list" (I18n.tr "MCP servers") (I18n.tr "Agent") "mcps";
     cmd ~context:App ~aliases:[ "thinking"; "effort" ] "variant.list"
-      "Switch model variant" "Agent" "variants";
+      (I18n.tr "Switch model variant") (I18n.tr "Agent") "variants";
     cmd ~context:App ~aliases:[ "login"; "auth" ] "provider.connect"
-      (I18n.tr "Connect an integration") "Integration" "connect";
+      (I18n.tr "Connect an integration") (I18n.tr "Integration") "connect";
     cmd ~context:App ~conditional:true "opencode.highlights"
-      "Show release highlights" (I18n.tr "System") "highlights";
+      (I18n.tr "Show release highlights") (I18n.tr "System") "highlights";
     cmd ~context:App "opencode.settings" (I18n.tr "Open settings") (I18n.tr "System")
       "settings";
     cmd ~context:App "opencode.status" (I18n.tr "View status") (I18n.tr "System") "status";
     cmd ~context:App ~conditional:true "opencode.update"
       (I18n.tr "Update OpenCode") (I18n.tr "System") "update";
-    cmd ~context:App ~aliases:[ "web" ] "server.pair" "Pair device"
+    cmd ~context:App ~aliases:[ "web" ] "server.pair" (I18n.tr "Pair device")
       (I18n.tr "System") "pair";
     cmd ~context:App ~conditional:true "service.restart"
       (I18n.tr "Restart service") (I18n.tr "System") "restart";
@@ -80,15 +80,15 @@ let registry =
       (I18n.tr "System") "exit";
     (* component/prompt/index.tsx *)
     cmd ~context:Prompt ~arguments:true "session.cd"
-      "Change working directory" (I18n.tr "Session") "cd";
-    cmd ~context:Prompt "prompt.editor" "Open editor" (I18n.tr "Session") "editor";
-    cmd ~context:Prompt "prompt.skills" (I18n.tr "Skills") "Prompt" "skills";
+      (I18n.tr "Change working directory") (I18n.tr "Session") "cd";
+    cmd ~context:Prompt "prompt.editor" (I18n.tr "Open editor") (I18n.tr "Session") "editor";
+    cmd ~context:Prompt "prompt.skills" (I18n.tr "Skills") (I18n.tr "Prompt") "skills";
     cmd ~context:Prompt ~description:(I18n.tr "Manage workspaces") "session.move"
       (I18n.tr "Manage workspaces") (I18n.tr "Session") "worktrees";
     (* routes/session/index.tsx, session route only *)
     cmd ~context:Session ~arguments:true "session.rename"
       (I18n.tr "Rename session") (I18n.tr "Session") "rename";
-    cmd ~context:Session "session.timeline" "Jump to message" (I18n.tr "Session")
+    cmd ~context:Session "session.timeline" (I18n.tr "Jump to message") (I18n.tr "Session")
       "timeline";
     cmd ~context:Session "session.find" (I18n.tr "Find in session") (I18n.tr "Session")
       "find";
@@ -103,7 +103,7 @@ let registry =
     cmd ~context:Session "session.export" (I18n.tr "Export session transcript")
       (I18n.tr "Session") "export";
     (* component/session-frame.tsx *)
-    cmd ~context:Session "session.terminal" "New terminal" (I18n.tr "Session")
+    cmd ~context:Session "session.terminal" (I18n.tr "New terminal") (I18n.tr "Session")
       "terminal";
     (* feature-plugins *)
     cmd ~context:Feature ~arguments:true
