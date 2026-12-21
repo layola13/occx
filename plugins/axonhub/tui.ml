@@ -34,16 +34,16 @@ let () =
             ~slash:"axonhub" ~arguments:true
             ~run_mode:(fun _ -> Some "axonhub")
             ~run_layout:(fun _ -> Some (frontend_layout_json ()))
-            (fun input ->
-              Axonhub_common.with_records input
-                Axonhub_common.overview_lines);
+            (fun input -> Axonhub_common.with_records_overview input);
           command ~key:"axonhub.leave" ~title:"Back to opencode"
             ~description:"Return to the original opencode frontend"
             ~slash:"opencode"
             ~run_mode:(fun _ -> Some "opencode")
             (fun _ -> Ok [ "opencode mode" ]);
-          stats_command ~key:"axonhub.stats" ~title:"AxonHub stats"
-            ~slash:"axonhub-stats" Axonhub_common.overview_lines;
+          command ~key:"axonhub.stats" ~title:"AxonHub stats"
+            ~description:"AxonHub stats" ~slash:"axonhub-stats"
+            ~arguments:true
+            (fun input -> Axonhub_common.with_records_overview input);
           stats_command ~key:"axonhub.models" ~title:"AxonHub by model"
             ~slash:"axonhub-models"
             (Axonhub_common.group_lines ~title:"by model"

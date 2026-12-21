@@ -66,6 +66,19 @@ let () =
     (Sys.command
        (Printf.sprintf "sqlite3 %s %s" (Filename.quote db)
           (Filename.quote fixture)));
+  (* extra rows: 3-day-old completed (inside 7d), one failed,
+     one canceled (abort) — success rate must exclude canceled *)
+  let extra =
+    Printf.sprintf
+      "INSERT INTO session_message VALUES        ('msg_old','ses_1','assistant',2,%d,%d,'{\"type\":\"assistant\",\"agent\":\"build\",\"model\":{\"id\":\"old-model\",\"providerID\":\"opencode\"},\"content\":[],\"finish\":\"stop\",\"cost\":0,\"tokens\":{\"input\":10,\"output\":100,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}},\"time\":{\"created\":%d,\"firstToken\":%d,\"completed\":%d}}');        INSERT INTO session_message VALUES        ('msg_fail','ses_1','assistant',3,%d,%d,'{\"type\":\"assistant\",\"agent\":\"build\",\"model\":{\"id\":\"iceman-free\",\"providerID\":\"opencode\"},\"content\":[],\"error\":{\"type\":\"api\",\"message\":\"boom\",\"status\":500},\"cost\":0,\"tokens\":{\"input\":0,\"output\":0,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}},\"time\":{\"created\":%d,\"completed\":%d}}');        INSERT INTO session_message VALUES        ('msg_cancel','ses_1','assistant',4,%d,%d,'{\"type\":\"assistant\",\"agent\":\"build\",\"model\":{\"id\":\"iceman-free\",\"providerID\":\"opencode\"},\"content\":[],\"error\":{\"type\":\"abort\",\"message\":\"user abort\"},\"cost\":0,\"tokens\":{\"input\":0,\"output\":0,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}},\"time\":{\"created\":%d,\"completed\":%d}}');"
+      (now - 259200000) (now - 259200000) (now - 259200000)
+      (now - 259200000 + 100) (now - 259200000 + 1100) now now now
+      (now + 1000) now now now (now + 500)
+  in
+  ignore
+    (Sys.command
+       (Printf.sprintf "sqlite3 %s %s" (Filename.quote db)
+          (Filename.quote extra)));
   let plugin = Filename.concat repo "plugins/axonhub" in
   ignore
     (Sys.command
@@ -82,8 +95,12 @@ let () =
   in
   let ready = dispatch "axonhub.stats" "all" in
   check "slash registered" (contains ready "axonhub-stats");
-  check "overview counts" (contains ready "1 requests");
-  check "success rate" (contains ready "success 100.0%");
+  check "overview counts" (contains ready "4 requests");
+  check "today vs 7d windows" (contains ready "today 3 req"
+                                 && contains ready "7d 4 req");
+  let success = dispatch "axonhub.success" "all" in
+  check "success excludes canceled"
+    (contains success "success 66.7%" && contains success "1 canceled");
   check "calendar" (contains ready "this week");
   let detail = dispatch "axonhub.detail" "#0" in
   check "detail model" (contains detail "iceman-free");
@@ -91,6 +108,8 @@ let () =
   check "credential not raw" (not (contains detail "1234567890"));
   let fastest = dispatch "axonhub.fastest" "" in
   check "fastest confidence" (contains fastest "confidence low");
+  let canceled = dispatch "axonhub.detail" "msg_cancel" in
+  check "detail canceled status" (contains canceled "status canceled");
   let analytics = dispatch "axonhub.analytics" "model" in
-  check "analytics share" (contains analytics "100.0%");
+  check "analytics share" (contains analytics "old-model" && contains analytics "%");
   print_endline "test_axonhubplugin ok"

@@ -414,12 +414,23 @@ let ttft_ms r =
 
 (* axonhub throughput: completion tokens over effective latency
    (latency minus first-token latency) *)
+(* effective latency for throughput: latency minus TTFT,
+   clamped to axonhub's 10ms minimum (MinLatencyMs) *)
+let effective_ms r =
+  match latency_ms r with
+  | None -> None
+  | Some latency ->
+      let effective =
+        match ttft_ms r with
+        | Some ttft -> latency -. ttft
+        | None -> latency
+      in
+      Some (max 10. effective)
+
 let tps r =
-  match (latency_ms r, ttft_ms r) with
-  | Some latency, Some ttft when latency -. ttft > 50. && r.tok_out > 0. ->
-      Some (r.tok_out /. ((latency -. ttft) /. 1000.))
-  | Some latency, None when latency > 50. && r.tok_out > 0. ->
-      Some (r.tok_out /. (latency /. 1000.))
+  match effective_ms r with
+  | Some effective when r.tok_out > 0. ->
+      Some (r.tok_out /. (effective /. 1000.))
   | _ -> None
 
 let cache_hit_percent r =
@@ -532,6 +543,13 @@ type aggregate = {
   latencies : float list;
   ttfts : float list;
   tpss : float list;
+  (* axonhub aggregate throughput: sum(completion tokens) /
+     sum(effective latency) over completed requests only
+     (qb/throughput.go), not the mean of per-request rates *)
+  tps_tokens : float;
+  tps_effective_ms : float;
+  successes : int;
+  canceled : int;
 }
 
 let empty_aggregate =
@@ -549,6 +567,10 @@ let empty_aggregate =
     latencies = [];
     ttfts = [];
     tpss = [];
+    tps_tokens = 0.;
+    tps_effective_ms = 0.;
+    successes = 0;
+    canceled = 0;
   }
 
 let add_record agg r =
@@ -567,6 +589,45 @@ let add_record agg r =
       (match latency_ms r with Some v -> v :: agg.latencies | None -> agg.latencies);
     ttfts = (match ttft_ms r with Some v -> v :: agg.ttfts | None -> agg.ttfts);
     tpss = (match tps r with Some v -> v :: agg.tpss | None -> agg.tpss);
+    tps_tokens =
+      agg.tps_tokens
+      +. (if status r = "completed" && r.tok_out > 0. then r.tok_out
+          else 0.);
+    tps_effective_ms =
+      agg.tps_effective_ms
+      +. (if status r = "completed" && r.tok_out > 0. then
+            match (latency_ms r, ttft_ms r) with
+            | Some latency, Some ttft when ttft >= latency -> 0.
+            | _ -> Option.value (effective_ms r) ~default:0.
+          else 0.);
+    successes = agg.successes + (if status r = "completed" then 1 else 0);
+    canceled = agg.canceled + (if status r = "canceled" then 1 else 0);
+  }
+
+let agg_tps agg =
+  if agg.tps_effective_ms > 0. && agg.tps_tokens > 0. then
+    Some (agg.tps_tokens /. (agg.tps_effective_ms /. 1000.))
+  else None
+
+let merge_aggregate a b =
+  {
+    requests = a.requests + b.requests;
+    failures = a.failures + b.failures;
+    cost = a.cost +. b.cost;
+    tok_in = a.tok_in +. b.tok_in;
+    tok_out = a.tok_out +. b.tok_out;
+    tok_reason = a.tok_reason +. b.tok_reason;
+    cache_read = a.cache_read +. b.cache_read;
+    cache_write = a.cache_write +. b.cache_write;
+    tool_calls = a.tool_calls + b.tool_calls;
+    retries = a.retries + b.retries;
+    latencies = a.latencies @ b.latencies;
+    ttfts = a.ttfts @ b.ttfts;
+    tpss = a.tpss @ b.tpss;
+    tps_tokens = a.tps_tokens +. b.tps_tokens;
+    tps_effective_ms = a.tps_effective_ms +. b.tps_effective_ms;
+    successes = a.successes + b.successes;
+    canceled = a.canceled + b.canceled;
   }
 
 let aggregate records = List.fold_left add_record empty_aggregate records
@@ -606,14 +667,19 @@ let percentile p values =
 
 let fmt_int value =
   let text = Printf.sprintf "%.0f" value in
-  let length = String.length text in
-  let buffer = Buffer.create (length + length / 3) in
+  let sign, digits =
+    if String.length text > 0 && text.[0] = '-' then
+      ("-", String.sub text 1 (String.length text - 1))
+    else ("", text)
+  in
+  let length = String.length digits in
+  let buffer = Buffer.create (length + length / 3 + 1) in
+  Buffer.add_string buffer sign;
   String.iteri
     (fun i char ->
-      if i > 0 && (length - i) mod 3 = 0 && char <> '-' then
-        Buffer.add_char buffer ',';
+      if i > 0 && (length - i) mod 3 = 0 then Buffer.add_char buffer ',';
       Buffer.add_char buffer char)
-    text;
+    digits;
   Buffer.contents buffer
 
 let fmt_tokens value =
@@ -649,8 +715,30 @@ let pad width text =
   if length >= width then text else text ^ String.make (width - length) ' '
 
 let truncate width text =
-  if String.length text <= width then text
-  else String.sub text 0 (max 0 (width - 1)) ^ "…"
+  (* codepoint-safe: never split a UTF-8 sequence *)
+  let rec count i acc =
+    if i >= String.length text then acc
+    else
+      let step =
+        let c = Char.code text.[i] in
+        if c < 0x80 then 1 else if c < 0xE0 then 2
+        else if c < 0xF0 then 3 else 4
+      in
+      count (min (String.length text) (i + step)) (acc + 1)
+  in
+  if count 0 0 <= width then text
+  else
+    let rec take i remaining =
+      if remaining <= 0 || i >= String.length text then i
+      else
+        let step =
+          let c = Char.code text.[i] in
+          if c < 0x80 then 1 else if c < 0xE0 then 2
+          else if c < 0xF0 then 3 else 4
+        in
+        take (min (String.length text) (i + step)) (remaining - 1)
+    in
+    String.sub text 0 (take 0 (max 0 (width - 1))) ^ "…"
 
 let bar ~width ~value ~max_value =
   if max_value <= 0. then String.make width '.'
@@ -677,6 +765,22 @@ let agg_cache_hit agg =
 
 (* ---------- text views (slash toasts + frontend tabs) ---------- *)
 
+let add_days_ms ms days =
+  let tm = Unix.localtime (ms /. 1000.) in
+  fst
+    (Unix.mktime
+       { tm with Unix.tm_mday = tm.Unix.tm_mday + days;
+         tm_hour = 0; tm_min = 0; tm_sec = 0 })
+  *. 1000.
+
+let next_month_ms ms =
+  let tm = Unix.localtime (ms /. 1000.) in
+  fst
+    (Unix.mktime
+       { tm with Unix.tm_mon = tm.Unix.tm_mon + 1; tm_mday = 1;
+         tm_hour = 0; tm_min = 0; tm_sec = 0 })
+  *. 1000.
+
 let calendar_counts records =
   let now = now_ms () in
   let count start finish =
@@ -689,10 +793,10 @@ let calendar_counts records =
   let today = day_start_ms now in
   let week = week_start_ms now in
   let month = month_start_ms now in
-  ( count today (today +. 86400000.),
-    count week (week +. (7. *. 86400000.)),
-    count (week -. (7. *. 86400000.)) week,
-    count month (month +. (32. *. 86400000.)) )
+  ( count today (add_days_ms today 1),
+    count week (add_days_ms week 7),
+    count (add_days_ms week (-7)) week,
+    count month (next_month_ms month) )
 
 let delta_percent current previous =
   if previous = 0 then if current = 0 then "0%" else "+inf%"
@@ -701,10 +805,10 @@ let delta_percent current previous =
       (100. *. float_of_int (current - previous) /. float_of_int previous)
 
 let overview_lines period records =
-  let agg = aggregate records in
+  let agg = aggregate (in_period period records) in
   let today = aggregate (in_period "today" records) in
-  let week = aggregate (in_period "week" records) in
-  let month = aggregate (in_period "month" records) in
+  let week = aggregate (in_period "7d" records) in
+  let month = aggregate (in_period "30d" records) in
   [
     Printf.sprintf "axonhub · %s · %s requests" (period_label period)
       (fmt_int (float_of_int agg.requests));
@@ -723,7 +827,7 @@ let overview_lines period records =
       (fmt_ms (percentile 0.5 agg.latencies))
       (fmt_ms (percentile 0.95 agg.latencies))
       (fmt_ms (mean agg.ttfts))
-      (fmt_opt (Printf.sprintf "%.1f") (mean agg.tpss));
+      (fmt_opt (Printf.sprintf "%.1f") (agg_tps agg));
     Printf.sprintf "today %d req %s · 7d %d req %s · 30d %d req %s"
       today.requests (fmt_cost today.cost) week.requests
       (fmt_cost week.cost) month.requests (fmt_cost month.cost);
@@ -758,7 +862,7 @@ let group_lines ~title ~key period records =
             (pad 10 (fmt_tokens (agg_tokens agg)))
             (pad 9 (fmt_cost agg.cost))
             (pad 9 (fmt_ms (mean agg.ttfts)))
-            (fmt_opt (Printf.sprintf "%.1f") (mean agg.tpss))
+            (fmt_opt (Printf.sprintf "%.1f") (agg_tps agg))
             (bar ~width:16 ~value:(float_of_int agg.requests)
                ~max_value:(float_of_int max_requests)))
         (List.filteri (fun i _ -> i < 15) groups))
@@ -768,10 +872,10 @@ let daily_lines period records =
   let today_start = day_start_ms (now_ms ()) in
   let rows =
     List.init days (fun i ->
-        let start = today_start -. float_of_int (days - 1 - i) *. 86400000. in
+        let start = add_days_ms today_start (-(days - 1 - i)) in
         let day_records =
           List.filter
-            (fun r -> r.created_ms >= start && r.created_ms < start +. 86400000.)
+            (fun r -> r.created_ms >= start && r.created_ms < add_days_ms start 1)
             records
         in
         (start, aggregate day_records))
@@ -779,7 +883,7 @@ let daily_lines period records =
   let max_requests =
     List.fold_left (fun acc (_, agg) -> max acc agg.requests) 0 rows
   in
-  "axonhub daily trend (30d) · req / cached-in / uncached-in / out / cost"
+  Printf.sprintf "axonhub daily trend (%dd) · req / cached-in / uncached-in / out / cost" days
   :: List.map
        (fun (start, agg) ->
          Printf.sprintf "%s %s %s %s %s %s %s" (fmt_day start)
@@ -814,7 +918,7 @@ let detail_lines r =
   [
     Printf.sprintf "request %s" r.id;
     Printf.sprintf "time %s · status %s%s" (fmt_time r.created_ms)
-      (if failed r then "failed" else "success")
+      (status r)
       (if r.finish = "" then "" else " · finish " ^ r.finish);
     Printf.sprintf "channel(provider) %s · model %s%s · agent %s" r.provider
       r.model
@@ -934,7 +1038,7 @@ let export_csv records =
                 r.variant;
                 r.agent;
                 mask_credential r.credential;
-                (if failed r then "failed" else "success");
+                (status r);
                 r.finish;
                 Printf.sprintf "%.0f" r.tok_in;
                 Printf.sprintf "%.0f" r.tok_out;
@@ -965,7 +1069,7 @@ let record_json r =
       ("variant", Json.String r.variant);
       ("agent", Json.String r.agent);
       ("credential", Json.String (mask_credential r.credential));
-      ("status", Json.String (if failed r then "failed" else "success"));
+      ("status", Json.String (status r));
       ("finish", Json.String r.finish);
       ("inputTokens", Json.Number (Printf.sprintf "%.0f" r.tok_in));
       ("outputTokens", Json.Number (Printf.sprintf "%.0f" r.tok_out));
@@ -1041,11 +1145,7 @@ let confidence count median =
 let fastest_lines ~title ~key period records =
   let groups =
     group_by key records
-    |> List.filter (fun (_, agg) -> agg.tpss <> [])
-    |> List.sort (fun (_, a) (_, b) ->
-           compare
-             (Option.value (mean b.tpss) ~default:0.)
-             (Option.value (mean a.tpss) ~default:0.))
+    |> List.filter (fun (_, agg) -> agg_tps agg <> None)
   in
   let counts =
     List.map (fun (_, agg) -> agg.requests) groups |> List.sort compare
@@ -1060,6 +1160,34 @@ let fastest_lines ~title ~key period records =
           /. 2.
         else float_of_int (List.nth counts (n / 2))
   in
+  (* axonhub calculateConfidenceAndSort: confidence tier first,
+     throughput within tier; low-confidence rows are dropped
+     when at least [limit] high/medium rows exist *)
+  let limit = 5 in
+  let scored =
+    List.map
+      (fun ((_, agg) as group) ->
+        let level = confidence agg.requests median in
+        let score =
+          match level with "high" -> 3 | "medium" -> 2 | _ -> 1
+        in
+        (score, group))
+      groups
+  in
+  let kept =
+    let trusted = List.filter (fun (score, _) -> score >= 2) scored in
+    if List.length trusted >= limit then trusted else scored
+  in
+  let groups =
+    kept
+    |> List.sort (fun (score_a, (_, a)) (score_b, (_, b)) ->
+           if score_a <> score_b then compare score_b score_a
+           else
+             compare
+               (Option.value (agg_tps b) ~default:0.)
+               (Option.value (agg_tps a) ~default:0.))
+    |> List.map snd
+  in
   Printf.sprintf "axonhub fastest %s · %s (tok/s, confidence by sample)"
     title (period_label period)
   :: List.mapi
@@ -1067,28 +1195,40 @@ let fastest_lines ~title ~key period records =
          Printf.sprintf "%d. %s %s tok/s · %d req · TTFT %s · confidence %s"
            (i + 1)
            (pad 28 (truncate 28 (if name = "" then "(none)" else name)))
-           (fmt_opt (Printf.sprintf "%.1f") (mean agg.tpss))
+           (fmt_opt (Printf.sprintf "%.1f") (agg_tps agg))
            agg.requests (fmt_ms (mean agg.ttfts))
            (confidence agg.requests median))
-       (List.filteri (fun i _ -> i < 5) groups)
+       (List.filteri (fun i _ -> i < limit) groups)
 
 let success_lines period records =
+  (* axonhub channelSuccessRates: rate over completed+failed
+     executions only (processing/canceled excluded), ordered
+     by total count descending *)
+  let rate agg =
+    let total = agg.successes + agg.failures - agg.canceled in
+    if total <= 0 then (100., total)
+    else
+      ( 100. *. float_of_int agg.successes /. float_of_int total,
+        total )
+  in
   let groups =
     group_by (fun r -> r.provider) records
     |> List.sort (fun (_, a) (_, b) ->
-           compare (success_percent a) (success_percent b))
+           compare (snd (rate b)) (snd (rate a)))
   in
-  Printf.sprintf "axonhub channel success rates · %s (worst first)"
+  Printf.sprintf "axonhub channel success rates · %s (by volume)"
     (period_label period)
   :: List.map
        (fun (name, agg) ->
-         Printf.sprintf "%s success %.1f%% (%d ok / %d failed / %d total)%s"
+         let percent, total = rate agg in
+         Printf.sprintf
+           "%s success %.1f%% (%d ok / %d failed / %d total%s)%s"
            (pad 24 (truncate 24 (if name = "" then "(none)" else name)))
-           (success_percent agg)
-           (agg.requests - agg.failures) agg.failures agg.requests
-           (if success_percent agg < 90. && agg.requests >= 5 then
-              "  WARNING"
-            else ""))
+           percent agg.successes (agg.failures - agg.canceled) total
+           (if agg.canceled > 0 then
+              Printf.sprintf ", %d canceled" agg.canceled
+            else "")
+           (if percent < 90. && total >= 5 then "  WARNING" else ""))
        groups
 
 let hourly_lines records =
@@ -1096,7 +1236,7 @@ let hourly_lines records =
   let hours = Array.make 24 0 in
   List.iter
     (fun r ->
-      if r.created_ms >= today then begin
+      if r.created_ms >= today && r.created_ms < add_days_ms today 1 then begin
         let tm = Unix.localtime (r.created_ms /. 1000.) in
         hours.(tm.Unix.tm_hour) <- hours.(tm.Unix.tm_hour) + 1
       end)
@@ -1114,16 +1254,16 @@ let performance_lines records =
   let today = day_start_ms (now_ms ()) in
   "axonhub performance 30d · tok/s / TTFT / requests"
   :: List.init 30 (fun i ->
-         let start = today -. float_of_int (29 - i) *. 86400000. in
+         let start = add_days_ms today (-(29 - i)) in
          let day =
            List.filter
              (fun r ->
-               r.created_ms >= start && r.created_ms < start +. 86400000.)
+               r.created_ms >= start && r.created_ms < add_days_ms start 1)
              records
          in
          let agg = aggregate day in
          Printf.sprintf "%s %s tok/s · TTFT %s · %d req" (fmt_day start)
-           (pad 7 (fmt_opt (Printf.sprintf "%.1f") (mean agg.tpss)))
+           (pad 7 (fmt_opt (Printf.sprintf "%.1f") (agg_tps agg)))
            (pad 8 (fmt_ms (mean agg.ttfts)))
            agg.requests)
 
@@ -1147,15 +1287,7 @@ let analytics_lines ~dimension period records =
   let rest = List.filteri (fun i _ -> i >= 10) groups in
   let other =
     List.fold_left
-      (fun acc (_, agg) ->
-        {
-          acc with
-          requests = acc.requests + agg.requests;
-          cost = acc.cost +. agg.cost;
-          tok_in = acc.tok_in +. agg.tok_in;
-          tok_out = acc.tok_out +. agg.tok_out;
-          cache_read = acc.cache_read +. agg.cache_read;
-        })
+      (fun acc (_, agg) -> merge_aggregate acc agg)
       empty_aggregate rest
   in
   let rows =
@@ -1189,7 +1321,7 @@ let analytics_lines ~dimension period records =
            (pad 10 (fmt_tokens agg.cache_read))
            (pad 9 (fmt_opt (Printf.sprintf "%.1f") (agg_cache_hit agg)))
            (pad 9 (fmt_ms (mean agg.ttfts)))
-           (fmt_opt (Printf.sprintf "%.1f") (mean agg.tpss)))
+           (fmt_opt (Printf.sprintf "%.1f") (agg_tps agg)))
        rows
 
 let errors_lines period records =
@@ -1213,11 +1345,13 @@ let errors_lines period records =
               /. float_of_int (List.length failed_records))
            (failed_records
             |> List.filter (fun r ->
-                   contains_ci
-                     (r.error_type ^ r.error_status)
-                     (String.sub name 0 (min 12 (String.length name))))
-            |> List.filteri (fun i _ -> i < 3)
+                   r.error_type
+                   ^ (if r.error_status = "" then ""
+                      else " (" ^ r.error_status ^ ")")
+                   = name)
             |> List.map (fun r -> r.provider ^ "/" ^ r.model)
+            |> List.sort_uniq compare
+            |> List.filteri (fun i _ -> i < 3)
             |> String.concat ", "))
        groups
 
@@ -1257,7 +1391,7 @@ let help_text =
   String.concat "\n"
     [
       "axonhub — request statistics & detail (looplj/axonhub style)";
-      "/axonhub                 open dashboard (tabs 1-5, j/k scroll, r refresh, /opencode back)";
+      "/axonhub                 open dashboard (tabs 1-8, j/k scroll, r refresh, /opencode back)";
       "/axonhub-stats [today|7d|30d|all]   overview KPI";
       "/axonhub-models [period]            requests/tokens/cost/TTFT/tok-s by model";
       "/axonhub-channels [period]          by provider (channel)";
@@ -1289,6 +1423,13 @@ let parse_period input =
     :: rest ->
       (period, String.concat " " rest)
   | _ -> ("all", String.concat " " words)
+
+let with_records_overview input =
+  let period, rest = parse_period input in
+  match load () with
+  | Error message -> Ok [ "axonhub: " ^ message ]
+  | Ok records ->
+      Ok [ String.concat "\n" (overview_lines period (filter_text rest records)) ]
 
 let with_records input render =
   let period, rest = parse_period input in

@@ -2,7 +2,7 @@
    looplj/axonhub's dashboard/analytics: Overview KPI, by Model,
    by Channel (provider), Daily series, Requests list with
    detail. Keys: tab/shift+tab switch tab, wheel scrolls,
-   ctrl+t toggles the modal dashboard keyboard (1-5 tabs, j/k
+   ctrl+t toggles the modal dashboard keyboard (1-8 tabs, j/k
    or arrows scroll/select, enter opens request detail, esc
    back, r refresh), /opencode back. Plain keys are never
    claimed outside modal, so the composer stays live underneath:

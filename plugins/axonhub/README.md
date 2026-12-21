@@ -13,8 +13,9 @@ dashboard/analytics, over opencode's own session store
 - **Overview KPI** — total/failed requests, success rate, cost,
   tokens (input/output/reasoning/cache), cache hit %, tool
   calls, retries, latency avg/p50/p95, TTFT, throughput
-  (output tokens over latency minus TTFT, as axonhub computes
-  it), today / 7d / 30d counts.
+  (aggregate: summed output tokens over summed latency minus
+  TTFT, completed requests only, as axonhub computes it),
+  today / 7d / 30d counts.
 - **By model / by channel / by api key / by agent** — requests,
   failure %, tokens, cost, TTFT, tok/s with a volume bar.
   Channel = provider, api key = credential ID (masked; the
@@ -25,7 +26,8 @@ dashboard/analytics, over opencode's own session store
 - **Fastest models/channels** — throughput ranking with
   axonhub's sample-confidence levels (low <100 requests,
   medium/high by median ratio), 30-day throughput/TTFT trend.
-- **Channel success rates** — worst first, warnings under 90%.
+- **Channel success rates** — by volume (axonhub order),
+  rate over completed+failed only, warnings under 90%.
 - **Analytics** — dimension table (model/channel/api key/
   agent/session) with request/token/cost distribution shares
   and an "other" rollup past the top 10, cached vs uncached
