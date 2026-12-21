@@ -73,6 +73,8 @@ let create ?(deadline_ms = deadline_ms) ?(log_flush_ms = log_flush_ms)
 (* First signal: start the countdown thread. Second signal:
    report and exit at once, as the original's onSignal. *)
 let note_signal t signum =
+  Debug_log.logf "shutdown signal %d started=%b pid=%d" signum t.started
+    (Unix.getpid ());
   if t.started then begin
     t.write
       (report
