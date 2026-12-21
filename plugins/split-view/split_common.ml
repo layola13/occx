@@ -70,7 +70,12 @@ let record_action value =
   | "pick-up" -> write_state { state with on = true; direction = "up" }
   | "pick-down" ->
       write_state { state with on = true; direction = "down" }
-  | "close" | "separate" | "close-live" | "close-other" ->
+  | "preset-columns" ->
+      write_state { state with on = true; direction = "right" }
+  | "preset-rows" ->
+      write_state { state with on = true; direction = "down" }
+  | "close" | "separate" | "close-live" | "close-other"
+  | "close-left" | "close-right" ->
       write_state { state with on = false }
   | "toggle" -> write_state { state with on = not state.on }
   | _ -> ()

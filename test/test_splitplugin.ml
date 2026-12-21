@@ -594,6 +594,72 @@ let () =
        check "split down puts base up"
          (pane.split_dir = Tui_app.Split_up)
    | None -> failwith "split missing after tab-base pick");
+  (* --- cxu Close Left/Right View + Two columns/rows --- *)
+  let preset_state () =
+    let state = make_state () in
+    let live_id = Session.id (Tui_app.tui state).Tui.session in
+    Tui_app.set_sessions state
+      [
+        entry live_id "Live" 100L;
+        entry "ses_old" "old" 200L;
+        entry "ses_new" "new" 300L;
+        Tui_dialog.make_session_entry ~id:"ses_arch" ~title:"arch"
+          ~archived:true ~updated_ms:900L ();
+      ]
+  in
+  let state, _ =
+    Tui_app.apply_layout_request (preset_state ())
+      (layout_request "preset-columns")
+  in
+  (match state.Tui_app.split with
+   | Some pane ->
+       check "preset columns peer is most recent" (pane.other_id = "ses_new");
+       check "preset columns other right, equal ratio"
+         (pane.split_dir = Tui_app.Split_right && pane.ratio = 50
+         && not pane.maximized)
+   | None -> failwith "preset columns missing");
+  (* close right: other pane is right, live (left) stays *)
+  let state, action =
+    Tui_app.apply_layout_request state (layout_request "close-right")
+  in
+  check "close-right keeps live" (action = Tui_app.Continue);
+  check "close-right closes split" (state.Tui_app.split = None);
+  (* preset rows, then close-left is a no-op (cxu disables it
+     without a two-pane columns splitView) *)
+  let state, _ =
+    Tui_app.apply_layout_request (preset_state ())
+      (layout_request "preset-rows")
+  in
+  (match state.Tui_app.split with
+   | Some pane ->
+       check "preset rows other down"
+         (pane.split_dir = Tui_app.Split_down)
+   | None -> failwith "preset rows missing");
+  let state, _ =
+    Tui_app.apply_layout_request state (layout_request "close-left")
+  in
+  check "close-left no-op on rows" (state.Tui_app.split <> None);
+  (* re-preset to columns keeps both sessions, resets layout *)
+  let state, _ =
+    Tui_app.apply_layout_request state (layout_request "maximize")
+  in
+  let state, _ =
+    Tui_app.apply_layout_request state
+      (layout_request "preset-columns")
+  in
+  (match state.Tui_app.split with
+   | Some pane ->
+       check "re-preset keeps peer, clears maximized"
+         (pane.other_id = "ses_new" && not pane.maximized
+         && pane.split_dir = Tui_app.Split_right)
+   | None -> failwith "re-preset missing");
+  (* close left: live is left, other (right) takes frame *)
+  let state, action =
+    Tui_app.apply_layout_request state (layout_request "close-left")
+  in
+  check "close-left activates other"
+    (action = Tui_app.Activate_session "ses_new");
+  check "close-left closes split" (state.Tui_app.split = None);
   (* --- independent plugin package --- *)
   (match Tui_plugin_js.load plugin_dir with
    | Error message -> failwith ("tui load: " ^ message)
@@ -625,9 +691,13 @@ let () =
               "Maximize pane";
               "Restore pane";
               "Close pane";
-              "Reverse split";
+              "Reverse Views";
+              "Close Left View";
+              "Close Right View";
+              "Two columns";
+              "Two rows";
               "Focus other pane";
-              "Separate split";
+              "Separate View";
               "Grow main pane";
               "Shrink main pane";
               "Scroll other pane up";

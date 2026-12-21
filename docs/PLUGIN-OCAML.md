@@ -218,8 +218,14 @@ the base session, focused; `{"split": "maximize"|"restore"}`
 gives the live pane the whole frame and back (F8 toggles),
 `{"split": "reverse"}` swaps the panes' sides,
 `{"split": "close-live"}` closes the focused pane (the other
-session takes the frame), and `{"split":
-"separate"|"close-other"}` closes the other pane.
+session takes the frame), `{"split":
+"separate"|"close-other"}` closes the other pane,
+`{"split": "close-left"|"close-right"}` closes that side of a
+columns split (the remaining side takes the frame and focus;
+no-op on a rows layout, as cxu disables it there), and
+`{"split": "preset-columns"|"preset-rows"}` applies the cxu
+two-pane preset (live session first, peer running-first then
+most recent, equal sizes, maximized cleared).
 
 Frontend protocol v2 (plugin independence): the hello line may
 declare `sessionId`, `globalSession` and `title`; the host then

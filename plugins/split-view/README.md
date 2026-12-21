@@ -32,14 +32,19 @@ pane flow:
   carries **Maximize pane** (live pane takes the whole
   frame; **Restore pane** or F8 brings the split back),
   **Close pane** (the other session takes the frame),
-  **Reverse split**, **Focus other pane**, **Separate
-  split**, grow/shrink and other-pane scroll.
+  **Reverse Views**, **Close Left View** / **Close Right
+  View** (the other side keeps the frame and focus; disabled
+  semantics on a rows layout, as in cxu), **Two columns** /
+  **Two rows** presets (live session first, peer running-first
+  then most recent, equal sizes), **Focus other pane**,
+  **Separate View**, grow/shrink and other-pane scroll.
 - Slash commands (namespaced, no clash with built-ins):
   `/splitview` toggles the split on/off,
   `/splitview left|right|up|down` splits with a fresh
   session, `/splitview pick [left|right|up|down]` opens the
   Search conversations picker, and `/splitview
-  maximize|restore|reverse|focus|close-live`; `/opencode`
+  maximize|restore|reverse|close-left|close-right|columns|
+  rows|focus|close-live`; `/opencode`
   switches back to the original single-pane opencode layout
   at any time. F6 swaps pane focus, F8 maximizes/restores,
   alt+arrows resize, alt+PgUp/PgDn scroll the other pane.
@@ -139,12 +144,14 @@ generic plugin context-menu and layout hooks).
 - TUI part (`tui`): registers the `/splitview` and `/opencode` slash commands and
   context-menu entries (`contextMenu` in the plugin ready
   line, cxu order: Split left/right/up/down, Maximize pane,
-  Restore pane, Close pane, Reverse split, Focus other
-  pane, Separate split, ...). Each command answers with a
+  Restore pane, Close pane, Reverse Views, Close Left/Right
+  View, Two columns, Two rows, Focus other pane, Separate
+  View, ...). Each command answers with a
   generic layout request in `dispatch_result`:
   `{"layout": {"split":
   "left|right|up|down|pick-*|maximize|restore|reverse|
-  focus|close|close-live", "session": "<right-clicked tab>",
+  close-left|close-right|preset-columns|preset-rows|focus|
+  close|close-live", "session": "<right-clicked tab>",
   "frontendRenderer": "<plugin>/frontend"}}`, and records
   the split state in `~/.config/opencode/split-view.json`.
   The host owns the Search conversations picker and pane

@@ -3775,8 +3775,108 @@ let rec apply_layout_request state (request : Json.t) =
                 Some { pane with maximized = action = "maximize" };
             },
             Continue ))
+  | Some (("close-left" | "close-right") as action) -> (
+      (* cxu closeSplitSide: Close Left/Right View keeps the
+         other side and focuses it. [split_dir] names the
+         other pane's side, so closing the side the other
+         pane sits on keeps the live session, closing the
+         live side activates the other session. cxu disables
+         these for a rows layout (no two-pane splitView), so
+         a vertical split is a no-op here too. *)
+      match state.split with
+      | None -> (state, Continue)
+      | Some pane -> (
+          match pane.split_dir with
+          | Split_up | Split_down -> (state, Continue)
+          | Split_left | Split_right ->
+              let other_is_left = pane.split_dir = Split_left in
+              let close_other =
+                (action = "close-left") = other_is_left
+              in
+              if close_other then
+                ( { state with split = None; split_pick = None },
+                  Continue )
+              else
+                ( { state with split = None; split_pick = None },
+                  Activate_session pane.other_id )))
+  | Some (("preset-columns" | "preset-rows") as action) -> (
+      (* cxu applyWorkspacePreset columns/rows with count 2:
+         the active session first (left/top, focused), the
+         peer is running-first then most recent; sizes reset
+         to equal and maximized clears (createWorkspaceLayout).
+         Already split: keep both sessions, just re-lay-out
+         with the live session first. *)
+      let split_dir =
+        if action = "preset-columns" then Split_right else Split_down
+      in
+      match state.split with
+      | Some pane ->
+          ( split_refresh ~force:true
+              {
+                state with
+                split =
+                  Some
+                    {
+                      pane with
+                      split_dir;
+                      ratio = 50;
+                      maximized = false;
+                      renderer_path =
+                        (match renderer_path with
+                         | Some _ as path -> path
+                         | None -> pane.renderer_path);
+                    };
+              },
+            Continue )
+      | None -> (
+          let live_id = Session.id (tui state).Tui.session in
+          let running (entry : Tui_dialog.session_entry) =
+            drive_running entry.id || split_foreign_running entry.id
+          in
+          let peer =
+            state.sessions
+            |> List.filter
+                 (fun (entry : Tui_dialog.session_entry) ->
+                   entry.parent_id = None && not entry.archived
+                   && entry.id <> live_id)
+            |> List.sort
+                 (fun (a : Tui_dialog.session_entry)
+                      (b : Tui_dialog.session_entry) ->
+                   let by_running = compare (running b) (running a) in
+                   if by_running <> 0 then by_running
+                   else
+                     let by_updated =
+                       Int64.compare b.updated_ms a.updated_ms
+                     in
+                     if by_updated <> 0 then by_updated
+                     else String.compare b.id a.id)
+            |> (function head :: _ -> Some head | [] -> None)
+          in
+          match peer with
+          | None -> (state, Continue)
+          | Some entry ->
+              let pane =
+                {
+                  split_dir;
+                  other_id = entry.id;
+                  other_title = entry.title;
+                  other_lines = [];
+                  other_running = running entry;
+                  other_status = None;
+                  other_frame = 0;
+                  other_refreshed_at = 0.;
+                  other_reloaded_at = 0.;
+                  ratio = 50;
+                  scroll = 0;
+                  renderer_path;
+                  maximized = false;
+                }
+              in
+              ( split_refresh ~force:true
+                  { state with split = Some pane },
+                Continue )))
   | Some "reverse" -> (
-      (* cxu Reverse split: the two panes swap sides *)
+      (* cxu Reverse Views: the two panes swap sides *)
       match state.split with
       | None -> (state, Continue)
       | Some pane ->
