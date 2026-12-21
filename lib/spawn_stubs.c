@@ -81,6 +81,33 @@ static int record_produces_bytes(const INPUT_RECORD *record) {
   }
 }
 
+/* Existence probe for Spawn.kill Probe.  OCaml's Win32
+   Unix.kill implements only sigkill: kill pid 0 (and sigterm)
+   raise EINVAL there, so the POSIX probe shape cannot go
+   through Unix.kill on Windows.  OpenProcess + a zero-timeout
+   wait answers "still running" without signalling anything;
+   ACCESS_DENIED means the process exists but is not ours to
+   query, which POSIX reports as alive (EPERM). */
+CAMLprim value caml_spawn_process_alive(value pid) {
+  DWORD process_id = (DWORD)Int_val(pid);
+  HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                               FALSE, process_id);
+  if (!process) return Val_bool(GetLastError() == ERROR_ACCESS_DENIED);
+  DWORD wait = WaitForSingleObject(process, 0);
+  int alive;
+  if (wait == WAIT_TIMEOUT) {
+    alive = 1;
+  } else if (wait == WAIT_OBJECT_0) {
+    alive = 0;
+  } else {
+    DWORD exit_code = 0;
+    alive = GetExitCodeProcess(process, &exit_code) &&
+            exit_code == STILL_ACTIVE;
+  }
+  CloseHandle(process);
+  return Val_bool(alive);
+}
+
 CAMLprim value caml_spawn_console_available(value fd) {
   HANDLE h = Spawn_handle_val(fd);
   INPUT_RECORD records[64];
@@ -107,9 +134,19 @@ CAMLprim value caml_spawn_console_available(value fd) {
 }
 
 #else
+#include <errno.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/select.h>
 #include <unistd.h>
+
+/* POSIX shape of the probe above (Spawn only calls it on
+   Windows, where Unix.kill implements sigkill alone). */
+CAMLprim value caml_spawn_process_alive(value pid) {
+  int process_id = Int_val(pid);
+  if (process_id <= 0) return Val_false;
+  return Val_bool(kill(process_id, 0) == 0 || errno == EPERM);
+}
 
 CAMLprim value caml_spawn_fd_is_pipe(value fd) {
   struct stat st;

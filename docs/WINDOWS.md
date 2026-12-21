@@ -259,7 +259,12 @@ original `killGroup`/`killOne`: `kill_tree` runs
 `taskkill /pid <pid> /T /F` for any terminating signal and
 falls back to terminating the root alone; `kill` terminates
 just the process (TerminateProcess, `taskkill /F` fallback);
-`Probe` is the existence check; `Usr1`/`Tstp` raise
+`Probe` is the existence check. OCaml's Win32 `Unix.kill`
+implements only `Sys.sigkill` (`kill pid 0` and `kill pid
+Sys.sigterm` raise `EINVAL` there), so termination goes
+through `Unix.kill pid Sys.sigkill` and `Probe` through an
+`OpenProcess` + zero-timeout-wait stub, never `Unix.kill pid
+0`; `Usr1`/`Tstp` raise
 `Unix_error EINVAL` instead of terminating the target. A
 negative pid is never forwarded to Win32/taskkill: on
 Windows it means the tree rooted at `-pid`, and `kill_tree`

@@ -42,6 +42,11 @@ external pipe_available : Unix.file_descr -> bool
 external console_available : Unix.file_descr -> bool
   = "caml_spawn_console_available"
 
+(* Windows existence probe (OpenProcess + zero-timeout wait in
+   spawn_stubs.c); see the kill section below for why the POSIX
+   [Unix.kill pid 0] shape cannot be used there. *)
+external process_alive : int -> bool = "caml_spawn_process_alive"
+
 let cwd_mutex = Mutex.create ()
 
 let with_cwd ?(optional = false) cwd f =
@@ -150,11 +155,16 @@ let fork_child f =
    Windows mapping (original cross-spawn-spawner killGroup /
    killOne): a terminating signal (Term/Kill/Int/Hup) ends the
    process -- [kill] terminates just it (TerminateProcess via
-   [Unix.kill] with SIGTERM, [taskkill /F] as fallback), and
+   [Unix.kill] with SIGKILL, [taskkill /F] as fallback), and
    [kill_tree] runs [taskkill /pid <pid> /T /F] whatever the
    terminating signal was, falling back to terminating the root
    alone when taskkill fails (already-dead root, no taskkill).
-   [Probe] is the existence check.  Usr1/Tstp have no Windows
+   [Probe] is the existence check: OCaml's Win32 [Unix.kill]
+   implements only [Sys.sigkill] -- [Unix.kill pid 0] and
+   [Unix.kill pid Sys.sigterm] raise EINVAL there -- so the
+   probe goes through [process_alive] (OpenProcess + wait) and
+   single-process termination through [Unix.kill pid
+   Sys.sigkill] (TerminateProcess).  Usr1/Tstp have no Windows
    equivalent and raise [Unix_error (EINVAL, "kill", _)] instead
    of silently terminating the target -- callers already catch
    [Unix_error] around these (session_claim then reports the
@@ -231,9 +241,15 @@ let run_taskkill ~tree pid =
       false
 
 let terminate_one_windows pid =
-  match Unix.kill pid Sys.sigterm with
+  (* Sigkill is the one signal Win32 Unix.kill implements
+     (TerminateProcess); sigterm raises EINVAL there. *)
+  match Unix.kill pid Sys.sigkill with
   | () -> true
   | exception Unix.Unix_error _ -> run_taskkill ~tree:false pid
+
+let probe_windows pid =
+  if pid <> 0 && not (process_alive (abs pid)) then
+    raise (Unix.Unix_error (Unix.ESRCH, "kill", string_of_int pid))
 
 let kill_tree_windows pid =
   run_taskkill ~tree:true pid || terminate_one_windows pid
@@ -242,7 +258,7 @@ let kill pid signal =
   if not is_windows then Unix.kill pid (signal_number signal)
   else
     match windows_kill_action ~tree:false pid signal with
-    | Probe_process -> if pid = 0 then () else Unix.kill (abs pid) 0
+    | Probe_process -> probe_windows pid
     | Terminate_process ->
         if not (terminate_one_windows pid) then
           raise (Unix.Unix_error (Unix.ESRCH, "kill", string_of_int pid))
@@ -268,7 +284,7 @@ let kill_tree pid signal =
   end
   else
     match windows_kill_action ~tree:true pid signal with
-    | Probe_process -> Unix.kill pid 0
+    | Probe_process -> probe_windows pid
     | Terminate_tree | Terminate_process -> ignore (kill_tree_windows pid)
     | Unsupported_signal ->
         raise (Unix.Unix_error (Unix.EINVAL, "kill", string_of_int pid))

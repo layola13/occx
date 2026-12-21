@@ -1,7 +1,17 @@
 open Ocaml_opencode_lib
 
+(* Step markers + a top-level exception report, flushed to
+   stdout: the Windows CI run for this test once failed with
+   exit 1 and no output at all, so every block announces itself
+   before it runs and a failure names the block and exception
+   instead of relying on the runtime's stderr report. *)
+let step name = Printf.printf "test_spawn: %s\n%!" name
+
 let check name condition =
-  if not condition then failwith ("spawn: " ^ name)
+  if not condition then begin
+    Printf.printf "test_spawn: FAIL %s\n%!" name;
+    failwith ("spawn: " ^ name)
+  end
 
 let read_all fd =
   let buf = Buffer.create 256 in
@@ -16,12 +26,16 @@ let read_all fd =
   loop ();
   Buffer.contents buf
 
-let () =
+let main () =
+  Printf.printf "test_spawn: start os_type=%s cwd=%s\n%!" Sys.os_type
+    (Sys.getcwd ());
+  step "devnull";
   (* devnull opens on every platform (NUL on Windows). *)
   let devnull = Spawn.open_devnull [ Unix.O_RDWR ] in
   Unix.close devnull;
   check "devnull path"
     (Spawn.devnull_path = if Spawn.is_windows then "NUL" else "/dev/null");
+  step "echo pipe + select";
   (* Echo through a pipe + pipe-safe select readiness. *)
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let prog, argv =
@@ -45,6 +59,7 @@ let () =
        && (String.sub output i (String.length needle) = needle || go (i + 1))
      in
      go 0);
+  step "select timeout";
   (* Select on an idle pipe times out empty instead of raising
      (Windows Unix.select would raise on a pipe). *)
   let idle_r, idle_w = Unix.pipe ~cloexec:true () in
@@ -52,6 +67,7 @@ let () =
   check "select timeout" (readable = []);
   Unix.close idle_r;
   Unix.close idle_w;
+  step "exec failure";
   (* Exec failure: Unix child exits 127, Windows raises. *)
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   (match
@@ -91,6 +107,7 @@ let () =
     in
     go ()
   in
+  step "pty create";
   let registry = Pty.make_registry ~directory:(Sys.getcwd ()) () in
   let shell = if Spawn.is_windows then "cmd.exe" else "/bin/sh" in
   let info =
@@ -123,15 +140,18 @@ let () =
   check "pty resize"
     (Pty.update registry info.Pty.id ~title:None ~size:(Some (100, 30))
      <> None);
+  step "pty echo write";
   attachment.Pty.write
     (if Spawn.is_windows then "echo conpty-ok\r\n" else "echo conpty-ok\n");
   wait_until "pty echo" (fun () ->
       Pty.poll registry;
       contains (Buffer.contents received) "conpty-ok");
+  step "pty remove";
   (* Remove kills the still-running shell (SIGHUP session on
      Unix, job termination on Windows) and closes the pipes. *)
   check "pty remove" (Pty.remove registry info.Pty.id);
   check "pty removed" (Pty.get registry info.Pty.id = None);
+  step "pty echo exit";
   let echo_info =
     match
       Pty.create registry
@@ -154,6 +174,7 @@ let () =
   check "pty exit code" (echo_info.Pty.exit_code = Some 0);
   ignore (Pty.remove registry echo_info.Pty.id);
   Pty.shutdown registry;
+  step "shell args + candidates";
   (* --- shell selection args (shell/select.ts args) --- *)
   check "pwsh args"
     (Shell_select.args "C:\\Program Files\\PowerShell\\7\\pwsh.exe" "ls"
@@ -168,11 +189,16 @@ let () =
      = [ "-c"; "ls" ]);
   check "win candidates nonempty, no empty shell"
     (let candidates = Shell_select.win () in
+     Printf.printf "test_spawn: win candidates=[%s] SHELL=%s COMSPEC=%s\n%!"
+       (String.concat "; " candidates)
+       (Option.value (Sys.getenv_opt "SHELL") ~default:"<unset>")
+       (Option.value (Sys.getenv_opt "COMSPEC") ~default:"<unset>");
      candidates <> [] && not (List.mem "" candidates));
   check "app alias kind"
     (Which_util.app_execution_alias_kind ~os_type:"Win32" Unix.S_LNK
      && not (Which_util.app_execution_alias_kind ~os_type:"Win32" Unix.S_REG)
      && not (Which_util.app_execution_alias_kind ~os_type:"Unix" Unix.S_LNK));
+  step "kill mapping pure";
   (* --- Windows kill mapping (pure) --- *)
   check "taskkill tree argv"
     (Spawn.taskkill_argv ~tree:true 4242
@@ -217,12 +243,15 @@ let () =
     (match Spawn.kill_tree (-5) Spawn.Term with
      | () -> false
      | exception Unix.Unix_error (Unix.EINVAL, _, _) -> true);
+  step "shell exec";
   (* --- real shell execution through Shell_select --- *)
   let shell =
     if Spawn.is_windows then
       Shell_select.environment ~compatible_only:true ()
     else "/bin/sh"
   in
+  Printf.printf "test_spawn: selected shell=%s name=%s\n%!" shell
+    (Shell_select.name shell);
   check "selected shell name"
     (List.mem (Shell_select.name shell)
        [ "pwsh"; "powershell"; "bash"; "cmd"; "sh"; "zsh" ]);
@@ -246,6 +275,7 @@ let () =
        && (String.sub output i (String.length needle) = needle || go (i + 1))
      in
      go 0);
+  step "kill_tree/probe live child";
   (* --- kill_tree / negative-pid kill / probe on a live child --- *)
   let wait_deadline pid =
     let deadline = Unix.gettimeofday () +. 10.0 in
@@ -276,9 +306,12 @@ let () =
     pid
   in
   let pid = spawn_long () in
+  Printf.printf "test_spawn: long child pid=%d, probe live\n%!" pid;
   Spawn.kill pid Spawn.Probe;
+  step "kill_tree term";
   Spawn.kill_tree pid Spawn.Term;
   check "kill_tree ends child" (wait_deadline pid <> None);
+  step "probe dead child";
   check "probe dead child raises"
     (match Spawn.kill pid Spawn.Probe with
      | () -> false
@@ -301,6 +334,17 @@ let () =
     in
     wait_group ()
   end;
+  step "negative pid kill";
   Spawn.kill (-pid) Spawn.Term;
   check "negative pid kill ends group/tree" (wait_deadline pid <> None);
   print_endline "test_spawn ok"
+
+let () =
+  Printexc.record_backtrace true;
+  match main () with
+  | () -> ()
+  | exception exn ->
+      Printf.printf "test_spawn: EXCEPTION %s\n%s%!"
+        (Printexc.to_string exn)
+        (Printexc.get_backtrace ());
+      exit 1
