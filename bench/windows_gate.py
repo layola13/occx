@@ -217,9 +217,9 @@ def tui_windows(exe, cwd, env):
     # inherits the harness pipes and isatty(stdin) is false, so
     # the TUI takes its non-tty line mode and exits on EOF.
     si.StartupInfo.dwFlags |= 0x00000100  # STARTF_USESTDHANDLES
-    si.StartupInfo.hStdInput = in_read
-    si.StartupInfo.hStdOutput = out_write
-    si.StartupInfo.hStdError = out_write
+    si.StartupInfo.hStdInput = None
+    si.StartupInfo.hStdOutput = None
+    si.StartupInfo.hStdError = None
     si.lpAttributeList = ctypes.cast(attr, ctypes.c_void_p)
     pi = PROCESS_INFORMATION()
     env_block = ''.join(f'{k}={v}\0' for k, v in env.items()) + '\0'
