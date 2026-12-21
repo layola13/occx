@@ -20,7 +20,18 @@ jobs:
       - run: opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
       - run: ./_build/default/bin/main.exe --version
       - run: ./_build/default/bin/main.exe --help
-      - run: opam exec -- dune exec test/test_spawn.exe
+      # test_spawn writes step markers to test_spawn-diag.log as
+      # well as stdout/stderr; cat it on failure so a native
+      # crash in the ConPTY/spawn stubs still names its block.
+      - shell: pwsh
+        run: |
+          opam exec -- dune exec test/test_spawn.exe
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Write-Host "--- test_spawn-diag.log ---"
+            Get-Content test_spawn-diag.log -ErrorAction SilentlyContinue
+            exit $code
+          }
       - run: opam exec -- dune exec test/test_win_tui.exe
       # Dependencies ship inside the zip (easiest for users: no
       # winget/choco install, no PATH setup). sqlite3.exe is

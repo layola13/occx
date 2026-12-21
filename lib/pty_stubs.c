@@ -383,6 +383,16 @@ CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
   memset(&process, 0, sizeof(process));
   startup.StartupInfo.cb = sizeof(startup);
   startup.lpAttributeList = attrs;
+  /* The pseudoconsole supplies the child's std handles; without
+     STARTF_USESTDHANDLES + INVALID_HANDLE_VALUE (the Microsoft
+     ConPTY sample shape) CreateProcess hands the child the
+     parent's std handles instead, so the shell would read the
+     parent's stdin and write to the parent's stdout, bypassing
+     the pseudoconsole entirely. */
+  startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+  startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
+  startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
   /* lpApplicationName NULL: CreateProcess searches the exe
      directory, current directory, system directories and PATH
      and appends .exe to a bare name, matching how the OCaml side

@@ -1,15 +1,34 @@
 open Ocaml_opencode_lib
 
-(* Step markers + a top-level exception report, flushed to
-   stdout: the Windows CI run for this test once failed with
-   exit 1 and no output at all, so every block announces itself
-   before it runs and a failure names the block and exception
-   instead of relying on the runtime's stderr report. *)
-let step name = Printf.printf "test_spawn: %s\n%!" name
+(* Step markers + a top-level exception report: the Windows
+   CI run for this test once failed with exit 1 and no output
+   at all, and the next run died inside the ConPTY block with
+   no exception report either (a native crash, or std handles
+   clobbered by the spawn).  Every block therefore announces
+   itself before it runs on stdout, on raw stderr, and in
+   test_spawn-diag.log (the Windows workflow cats the log on
+   failure), so the last marker survives however the process
+   dies. *)
+let diag message =
+  Printf.printf "test_spawn: %s\n%!" message;
+  (try
+     let bytes = Bytes.of_string ("test_spawn: " ^ message ^ "\n") in
+     ignore (Unix.write Unix.stderr bytes 0 (Bytes.length bytes))
+   with _ -> ());
+  try
+    let channel =
+      open_out_gen [ Open_append; Open_creat; Open_text ] 0o644
+        "test_spawn-diag.log"
+    in
+    output_string channel ("test_spawn: " ^ message ^ "\n");
+    close_out channel
+  with _ -> ()
+
+let step name = diag name
 
 let check name condition =
   if not condition then begin
-    Printf.printf "test_spawn: FAIL %s\n%!" name;
+    diag ("FAIL " ^ name);
     failwith ("spawn: " ^ name)
   end
 
@@ -27,8 +46,8 @@ let read_all fd =
   Buffer.contents buf
 
 let main () =
-  Printf.printf "test_spawn: start os_type=%s cwd=%s\n%!" Sys.os_type
-    (Sys.getcwd ());
+  diag
+    (Printf.sprintf "start os_type=%s cwd=%s" Sys.os_type (Sys.getcwd ()));
   step "devnull";
   (* devnull opens on every platform (NUL on Windows). *)
   let devnull = Spawn.open_devnull [ Unix.O_RDWR ] in
@@ -124,7 +143,11 @@ let main () =
     | Ok info -> info
     | Error message -> failwith ("spawn: pty create " ^ message)
   in
+  diag
+    (Printf.sprintf "pty created pid=%d status=%s command=%s cwd=%s"
+       info.Pty.pid info.Pty.status info.Pty.command info.Pty.cwd);
   check "pty pid" (info.Pty.pid > 0);
+  step "pty attach";
   let received = Buffer.create 256 in
   let attachment =
     match
@@ -135,8 +158,11 @@ let main () =
     | Ok attachment -> attachment
     | Error _ -> failwith "spawn: pty attach"
   in
+  diag
+    (Printf.sprintf "pty attached replay_len=%d" (String.length attachment.Pty.replay));
   Buffer.add_string received attachment.Pty.replay;
   attachment.Pty.activate ();
+  step "pty activate done, resize";
   check "pty resize"
     (Pty.update registry info.Pty.id ~title:None ~size:(Some (100, 30))
      <> None);
@@ -189,10 +215,11 @@ let main () =
      = [ "-c"; "ls" ]);
   check "win candidates nonempty, no empty shell"
     (let candidates = Shell_select.win () in
-     Printf.printf "test_spawn: win candidates=[%s] SHELL=%s COMSPEC=%s\n%!"
-       (String.concat "; " candidates)
-       (Option.value (Sys.getenv_opt "SHELL") ~default:"<unset>")
-       (Option.value (Sys.getenv_opt "COMSPEC") ~default:"<unset>");
+     diag
+       (Printf.sprintf "win candidates=[%s] SHELL=%s COMSPEC=%s"
+          (String.concat "; " candidates)
+          (Option.value (Sys.getenv_opt "SHELL") ~default:"<unset>")
+          (Option.value (Sys.getenv_opt "COMSPEC") ~default:"<unset>"));
      candidates <> [] && not (List.mem "" candidates));
   check "app alias kind"
     (Which_util.app_execution_alias_kind ~os_type:"Win32" Unix.S_LNK
@@ -250,8 +277,9 @@ let main () =
       Shell_select.environment ~compatible_only:true ()
     else "/bin/sh"
   in
-  Printf.printf "test_spawn: selected shell=%s name=%s\n%!" shell
-    (Shell_select.name shell);
+  diag
+    (Printf.sprintf "selected shell=%s name=%s" shell
+       (Shell_select.name shell));
   check "selected shell name"
     (List.mem (Shell_select.name shell)
        [ "pwsh"; "powershell"; "bash"; "cmd"; "sh"; "zsh" ]);
@@ -306,7 +334,7 @@ let main () =
     pid
   in
   let pid = spawn_long () in
-  Printf.printf "test_spawn: long child pid=%d, probe live\n%!" pid;
+  diag (Printf.sprintf "long child pid=%d, probe live" pid);
   Spawn.kill pid Spawn.Probe;
   step "kill_tree term";
   Spawn.kill_tree pid Spawn.Term;
@@ -344,7 +372,7 @@ let () =
   match main () with
   | () -> ()
   | exception exn ->
-      Printf.printf "test_spawn: EXCEPTION %s\n%s%!"
-        (Printexc.to_string exn)
-        (Printexc.get_backtrace ());
+      diag
+        (Printf.sprintf "EXCEPTION %s\n%s" (Printexc.to_string exn)
+           (Printexc.get_backtrace ()));
       exit 1
