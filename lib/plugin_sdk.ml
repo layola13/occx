@@ -636,6 +636,12 @@ type tui_command = {
   (* optional tab context-menu entry title: the host appends it
      to the session tab right-click menu and dispatches this
      command with the tab session id as input *)
+  run_permission : string option -> string option;
+  (* optional permission-mode request for dispatch_result:
+     "prompt" (ask per action) | "autoaccept" (full access:
+     non-required asks auto-approved once; explicit denies
+     and required requests still prompt) -- host applies it
+     to the live session immediately *)
   run_layout : string option -> Json.t option;
   (* optional layout request for dispatch_result:
      {"split": "left"|"right"|"up"|"down"} opens a second
@@ -656,6 +662,7 @@ let default_tui_command ~key =
     slash_arguments = false;
     run = (fun _ -> Ok []);
     run_theme = (fun _ -> None);
+    run_permission = (fun _ -> None);
     context_menu = None;
     run_layout = (fun _ -> None);
     run_mode = (fun _ -> None);
@@ -799,8 +806,13 @@ let serve_tui (plugin : tui_plugin) =
                                | Some layout -> [ ("layout", layout) ]
                                | None -> [])
                               @
-                              match command.run_mode input with
-                              | Some mode -> [ ("mode", Json.String mode) ]
+                              (match command.run_mode input with
+                               | Some mode -> [ ("mode", Json.String mode) ]
+                               | None -> [])
+                              @
+                              match command.run_permission input with
+                              | Some permission ->
+                                  [ ("permission", Json.String permission) ]
                               | None -> []))
                      | Error message ->
                          emit

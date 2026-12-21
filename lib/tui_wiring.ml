@@ -1540,8 +1540,12 @@ type hooks = {
     (Tui_plugin_js.dialog_request -> Json.t) ->
     string ->
     string option ->
-    string list * Json.t option * Json.t option * string option;
-  (* toasts, theme request, layout request, mode request *)
+    string list * Json.t option * Json.t option * string option
+    * string option;
+  (* toasts, theme request, layout request, mode request,
+     permission-mode request ("prompt" | "autoaccept") *)
+  on_permission_mode : string -> unit;
+  (* generic plugin permission-mode request applied live *)
   on_plugin_panel_close : unit -> unit;
   (* slot re-render with the real panel-host input; returns
      fresh claim texts + focus/close/toggle events *)
@@ -1638,7 +1642,8 @@ let default_hooks =
               (Tui_feature.message_copy_text message)
         | None -> false);
     on_plugin_action = (fun _ -> Ok None);
-    on_plugin_command = (fun _ _ _ -> ([], None, None, None));
+    on_plugin_command = (fun _ _ _ -> ([], None, None, None, None));
+    on_permission_mode = (fun _ -> ());
     on_plugin_panel_close = (fun () -> ());
     on_plugin_slots = (fun _ -> ([], []));
     on_diff_source = (fun _ _ -> ([], None));
@@ -3995,7 +4000,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                  | None -> (rest, None)
                in
                let on_dialog = plugin_dialog_answer in
-               let toasts, theme_request, layout_request, mode_request =
+               let ( toasts,
+                     theme_request,
+                     layout_request,
+                     mode_request,
+                     permission_request ) =
                  hooks.on_plugin_command on_dialog id input
                in
                (* Generic plugin layout request (dispatch_result
@@ -4076,6 +4085,19 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                             state := next
                         | None -> ())
                     | _ -> ())
+                | _ -> ());
+               (* Generic plugin permission-mode request
+                  (dispatch_result permission): "autoaccept"
+                  is full access -- non-required asks are
+                  auto-approved once, explicit denies and
+                  required requests still prompt; "prompt"
+                  asks per action. Applies live. *)
+               (match permission_request with
+                | Some ("prompt" | "autoaccept" as permission) ->
+                    hooks.on_permission_mode permission;
+                    state :=
+                      Tui_app.set_auto !state
+                        (permission = "autoaccept")
                 | _ -> ());
                refresh ();
                (match toasts with

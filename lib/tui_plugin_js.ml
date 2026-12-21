@@ -130,6 +130,7 @@ type loaded = {
   mutable pending_theme : Json.t option;
   mutable pending_layout : Json.t option;
   mutable pending_mode : string option;
+  mutable pending_permission : string option;
   toasts : toast list;
   slots : string list; (* "placement:path" claims *)
   mutable slot_texts : (string * string * string) list;
@@ -661,6 +662,7 @@ let load ?(version = "2.6.6") entry =
                        pending_theme = None;
                        pending_layout = None;
                        pending_mode = None;
+                       pending_permission = None;
                        toasts =
                          toasts_of_json
                            (Option.value
@@ -960,6 +962,10 @@ let dispatch ?on_dialog loaded ~id ?input () =
       loaded.pending_mode <-
         (match List.assoc_opt "mode" fields with
          | Some (Json.String mode) -> Some mode
+         | _ -> None);
+      loaded.pending_permission <-
+        (match List.assoc_opt "permission" fields with
+         | Some (Json.String permission) -> Some permission
          | _ -> None);
       let toasts =
         toasts_of_json

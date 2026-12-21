@@ -5357,7 +5357,8 @@ let tui_plugin_dispatch_hook :
     ((Tui_plugin_js.dialog_request -> Json.t) ->
      string ->
      string option ->
-     string list * Json.t option * Json.t option * string option)
+     string list * Json.t option * Json.t option * string option
+     * string option)
     option
     ref =
   ref None
@@ -18359,6 +18360,33 @@ let remote_int json name =
   | _ -> None
 
 let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
+  (* Permission mode (permission.ts): --auto/--yolo wins, else
+     cli.json session.permissions ("prompt" | "autoaccept").
+     A ref so a plugin permission-mode request can switch it
+     mid-conversation; the ask closure below reads it live. *)
+  let auto =
+    ref
+      (auto
+      ||
+      let path =
+        Filename.concat (Global_paths.current ()).config "cli.json"
+      in
+      match
+        (try
+           let ic = open_in_bin path in
+           let text = really_input_string ic (in_channel_length ic) in
+           close_in ic;
+           Json.parse text
+         with _ -> Error { Json.message = ""; offset = 0; line = 0; column = 0 })
+      with
+      | Ok json -> (
+          match Json.find "session" json with
+          | Some session ->
+              Json.find "permissions" session
+              = Some (Json.String "autoaccept")
+          | None -> false)
+      | Error _ -> false)
+  in
   let ctx = load_context ~defer_plugins:true ~defer_catalog:true () in
   (* Local frontend: run the video recovery sweep the managed
      service boot would have run. A remote --server TUI leaves
@@ -18611,7 +18639,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
     (* --auto auto-accepts non-required asks once; required asks
        still go through the permission footer. *)
     let ask request =
-      if auto then
+      if !auto then
         match Permission.auto_reply ~mode:Permission.Autoaccept request with
         | Some reply -> (reply, None)
         | None -> ask request
@@ -19232,7 +19260,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
             cheaper trade on a desktop TUI. *)
        ());
   let code =
-    Tui_wiring.run ?model ?provider ?variant ~auto ~directory
+    Tui_wiring.run ?model ?provider ?variant ~auto:!auto ~directory
       ?initial_prompt
       ~data:(build_data ~light:true ())
       ~hooks:
@@ -19488,6 +19516,8 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
               match !tui_plugin_pending_dialogs_hook with
               | Some present -> present on_dialog
               | None -> false);
+          on_permission_mode =
+            (fun permission -> auto := permission = "autoaccept");
           on_plugin_panel_close =
             (fun () ->
               match !tui_plugin_panel_close_hook with
@@ -19520,7 +19550,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                 (fun () ->
                   match !tui_plugin_dispatch_hook with
                   | Some dispatch -> dispatch on_dialog id input
-                  | None -> ([], None, None, None)));
+                  | None -> ([], None, None, None, None)));
           on_service_restart =
             (fun () ->
               match
@@ -27756,7 +27786,7 @@ let () =
             tui_plugin_hosts None
         in
         match host with
-        | None -> ([], None, None, None)
+        | None -> ([], None, None, None, None)
         | Some loaded -> (
             match
               Tui_plugin_js.dispatch ~on_dialog loaded ~id ?input ()
@@ -27767,8 +27797,9 @@ let () =
                     toasts,
                   loaded.pending_theme,
                   loaded.pending_layout,
-                  loaded.pending_mode )
-            | Error message -> ([ message ], None, None, None)));
+                  loaded.pending_mode,
+                  loaded.pending_permission )
+            | Error message -> ([ message ], None, None, None, None)));
   plugin_action_hook :=
     Some
       (fun ctx command ->
