@@ -901,6 +901,7 @@ let pool_host_died host =
       if tail = "" then "sqrequest host exited"
       else "sqrequest host exited: " ^ tail
     in
+    Debug_log.logf "pool host died pid=%d tail=%S" host.pid tail;
     List.iter
       (fun entry ->
         entry.host_died <- true;
