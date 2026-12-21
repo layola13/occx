@@ -28,15 +28,11 @@ let status_json () =
   "{\"module\":\"tls_server\",\"backend\":\"native-ocaml\",\
    \"supported\":true,\"protocolMachine\":true}"
 
+external sq_random_bytes : int -> bytes = "caml_sq_random_bytes"
+
 let random_bytes n =
-  let ic = open_in_bin "/dev/urandom" in
-  let buf = Bytes.create n in
-  (try really_input ic buf 0 n
-   with e ->
-     close_in_noerr ic;
-     raise (Failure ("tls_server: /dev/urandom: " ^ Printexc.to_string e)));
-  close_in ic;
-  Bytes.to_string buf
+  try Bytes.to_string (sq_random_bytes n)
+  with e -> raise (Failure ("tls_server: random_bytes: " ^ Printexc.to_string e))
 
 (* ---- small helpers ---- *)
 

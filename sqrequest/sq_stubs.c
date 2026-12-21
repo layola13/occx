@@ -511,3 +511,42 @@ CAMLprim value sq_trim_file_text(value unit) {
   return Val_long(0);
 #endif
 }
+
+/* CSPRNG bytes for TLS/WS: BCryptGenRandom on Windows (no
+   /dev/urandom there), /dev/urandom read loop on POSIX. */
+#ifdef _WIN32
+#include <bcrypt.h>
+CAMLprim value caml_sq_random_bytes(value n) {
+  CAMLparam1(n); CAMLlocal1(result);
+  int len = Int_val(n);
+  if (len < 0) caml_failwith("random_bytes: negative length");
+  result = caml_alloc_string(len);
+  if (len > 0 && !BCRYPT_SUCCESS(BCryptGenRandom(
+        NULL, (PUCHAR)Bytes_val(result), (ULONG)len,
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG)))
+    caml_failwith("random_bytes: BCryptGenRandom failed");
+  CAMLreturn(result);
+}
+#else
+#include <errno.h>
+#include <fcntl.h>
+CAMLprim value caml_sq_random_bytes(value n) {
+  CAMLparam1(n); CAMLlocal1(result);
+  int len = Int_val(n);
+  if (len < 0) caml_failwith("random_bytes: negative length");
+  result = caml_alloc_string(len);
+  if (len > 0) {
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) caml_failwith("random_bytes: /dev/urandom unavailable");
+    int off = 0;
+    while (off < len) {
+      ssize_t got = read(fd, Bytes_val(result) + off, len - off);
+      if (got < 0 && errno == EINTR) continue;
+      if (got <= 0) { close(fd); caml_failwith("random_bytes: /dev/urandom read failed"); }
+      off += (int)got;
+    }
+    close(fd);
+  }
+  CAMLreturn(result);
+}
+#endif

@@ -65,12 +65,7 @@ let write_file_atomic path contents =
   Unix.close fd;
   Unix.rename temp path
 
-let random_bytes n =
-  let ic = open_in_bin "/dev/urandom" in
-  let bytes = Bytes.create n in
-  really_input ic bytes 0 n;
-  close_in ic;
-  Bytes.to_string bytes
+let random_bytes n = Bytes.to_string (Spawn.random_bytes n)
 
 let base64url_encode s =
   let alphabet =

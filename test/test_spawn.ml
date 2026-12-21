@@ -67,6 +67,13 @@ let main () =
   Unix.close devnull;
   check "devnull path"
     (Spawn.devnull_path = if Spawn.is_windows then "NUL" else "/dev/null");
+  step "random_bytes";
+  (* CSPRNG works on Windows too (BCryptGenRandom; /dev/urandom
+     does not exist there and crashed bare startup). *)
+  let r1 = Spawn.random_bytes 32 and r2 = Spawn.random_bytes 32 in
+  check "random_bytes length" (Bytes.length r1 = 32);
+  check "random_bytes differs" (r1 <> r2);
+  check "random_bytes zero" (Bytes.length (Spawn.random_bytes 0) = 0);
   step "echo pipe + select";
   (* Echo through a pipe + pipe-safe select readiness. *)
   let out_r, out_w = Unix.pipe ~cloexec:true () in

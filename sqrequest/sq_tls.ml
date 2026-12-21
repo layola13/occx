@@ -31,12 +31,9 @@ exception Tls_error of string
 
 let fail fmt = Printf.ksprintf (fun s -> raise (Tls_error s)) fmt
 
-let random_bytes n =
-  let ic = open_in_bin "/dev/urandom" in
-  let b = Bytes.create n in
-  really_input ic b 0 n;
-  close_in ic;
-  Bytes.to_string b
+external sq_random_bytes : int -> bytes = "caml_sq_random_bytes"
+
+let random_bytes n = Bytes.to_string (sq_random_bytes n)
 
 (* ---------- wire helpers ---------- *)
 

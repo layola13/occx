@@ -828,7 +828,7 @@ let clipboard_commands =
 let command_exists command =
   let name = List.hd (String.split_on_char ' ' command) in
   Sys.command
-    ("command -v " ^ Filename.quote name ^ " >/dev/null 2>&1")
+    ("command -v " ^ Filename.quote name ^ " >" ^ Spawn.devnull_path ^ " 2>&1")
   = 0
 
 (* Original clipboard.ts writes destination "all-available": host
@@ -945,7 +945,7 @@ let open_url url =
   | None -> false
   | Some command ->
       Sys.command
-        (command ^ " " ^ Filename.quote url ^ " >/dev/null 2>&1 &")
+        (command ^ " " ^ Filename.quote url ^ " >" ^ Spawn.devnull_path ^ " 2>&1 &")
       = 0
 
 (* --- Rename submit --- *)

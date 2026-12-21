@@ -251,11 +251,9 @@ let uuid () =
   let bytes = Bytes.create 16 in
   let filled =
     try
-      let ic = open_in_bin "/dev/urandom" in
-      (try really_input ic bytes 0 16 with End_of_file -> ());
-      close_in_noerr ic;
+      Bytes.blit (Spawn.random_bytes 16) 0 bytes 0 16;
       true
-    with Sys_error _ -> false
+    with _ -> false
   in
   if not filled then begin
     let seed =

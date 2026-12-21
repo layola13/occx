@@ -17,11 +17,31 @@
 #endif
 #include <caml/mlvalues.h>
 #include <caml/memory.h>
+#include <caml/alloc.h>
+#include <caml/fail.h>
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #ifdef _WIN32
 #include <windows.h>
+#include <bcrypt.h>
+
+CAMLprim value caml_spawn_random_bytes(value n) {
+  CAMLparam1(n);
+  CAMLlocal1(result);
+  int len = Int_val(n);
+  if (len < 0) caml_failwith("random_bytes: negative length");
+  result = caml_alloc_string(len);
+  if (len > 0) {
+    NTSTATUS status = BCryptGenRandom(
+        NULL, (PUCHAR)Bytes_val(result), (ULONG)len,
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (!BCRYPT_SUCCESS(status))
+      caml_failwith("random_bytes: BCryptGenRandom failed");
+  }
+  CAMLreturn(result);
+}
 
 /* A Win32 Unix.file_descr is a boxed struct filedescr
    { HANDLE handle; enum descr_kind kind; } (win32unix
@@ -194,6 +214,28 @@ CAMLprim value caml_spawn_console_available(value fd) {
 #include <sys/stat.h>
 #include <sys/select.h>
 #include <unistd.h>
+#include <fcntl.h>
+
+CAMLprim value caml_spawn_random_bytes(value n) {
+  CAMLparam1(n);
+  CAMLlocal1(result);
+  int len = Int_val(n);
+  if (len < 0) caml_failwith("random_bytes: negative length");
+  result = caml_alloc_string(len);
+  if (len > 0) {
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) caml_failwith("random_bytes: /dev/urandom unavailable");
+    int off = 0;
+    while (off < len) {
+      ssize_t got = read(fd, Bytes_val(result) + off, len - off);
+      if (got < 0 && errno == EINTR) continue;
+      if (got <= 0) { close(fd); caml_failwith("random_bytes: /dev/urandom read failed"); }
+      off += (int)got;
+    }
+    close(fd);
+  }
+  CAMLreturn(result);
+}
 
 /* POSIX shape of the probe above (Spawn only calls it on
    Windows, where Unix.kill implements sigkill alone). */

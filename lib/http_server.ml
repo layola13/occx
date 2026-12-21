@@ -596,15 +596,7 @@ let error_response tag message =
    person can act on, so its message replaces the generic one. *)
 let defect_ref () =
   let bytes = Bytes.create 4 in
-  (try
-     let fd = Unix.openfile "/dev/urandom" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-     let rec fill offset =
-       if offset < 4 then
-         let n = Unix.read fd bytes offset (4 - offset) in
-         if n > 0 then fill (offset + n)
-     in
-     fill 0;
-     Unix.close fd
+  (try Bytes.blit (Spawn.random_bytes 4) 0 bytes 0 4
    with _ ->
      let seed =
        int_of_float (Unix.gettimeofday () *. 1_000_000.) lxor Unix.getpid ()

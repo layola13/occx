@@ -111,10 +111,9 @@ let which_claude getenv =
                    Unix.access candidate [ Unix.X_OK ]; Some candidate
                  with Unix.Unix_error _ -> None))
 
-let uuid () = let bytes = Bytes.create 16 in let ic =
-    try Some (open_in_bin "/dev/urandom") with Sys_error _ -> None in (match ic with
-   | Some ic ->
-       (try really_input ic bytes 0 16 with End_of_file -> ()); close_in_noerr ic | None ->
+let uuid () = let bytes = Bytes.create 16 in
+  (match (try Some (Spawn.random_bytes 16) with _ -> None) with
+   | Some random -> Bytes.blit random 0 bytes 0 16 | None ->
        for i = 0 to 15 do
          Bytes.set bytes i (Char.chr (Random.int 256)) done); Bytes.set bytes 6
     (Char.chr ((Char.code (Bytes.get bytes 6) land 0x0f) lor 0x40)); Bytes.set bytes 8

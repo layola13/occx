@@ -5,7 +5,8 @@
  (foreign_stubs
   (language c)
   (names sq_stubs)
-  (flags (:include c_flags.sexp))))
+  (flags (:include c_flags.sexp)))
+ (link_flags (:include c_library_flags.sexp)))
 
 ; See lib/dune: Windows/mingw drops -fPIC.
 (rule
@@ -26,3 +27,12 @@
  (name test_emberhang)
  (modules test_emberhang sq_tls bear_tls_server bear_chacha bear_mlkem)
  (libraries unix threads))
+
+(rule
+ (targets c_library_flags.sexp)
+ (enabled_if (= %{os_type} Win32))
+ (action (with-stdout-to c_library_flags.sexp (echo "(-lbcrypt)"))))
+(rule
+ (targets c_library_flags.sexp)
+ (enabled_if (<> %{os_type} Win32))
+ (action (with-stdout-to c_library_flags.sexp (echo "()"))))

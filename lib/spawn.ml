@@ -31,6 +31,11 @@ let devnull_path = if is_windows then "NUL" else "/dev/null"
 
 let open_devnull ?(perm = 0o666) flags = Unix.openfile devnull_path flags perm
 
+(* CSPRNG bytes: BCryptGenRandom on Windows (no /dev/urandom
+   there -- opening it crashed bare startup on real hardware),
+   /dev/urandom read loop on POSIX.  Raises Failure on error. *)
+external random_bytes : int -> bytes = "caml_spawn_random_bytes"
+
 external fd_is_pipe : Unix.file_descr -> bool = "caml_spawn_fd_is_pipe"
 
 (* 0 other/socket, 1 pipe, 2 console, 3 always-ready (disk/char) *)

@@ -575,12 +575,7 @@ let base64_encode text =
   loop 0;
   Buffer.contents buf
 
-let random_bytes count =
-  let ic = open_in_bin "/dev/urandom" in
-  let bytes = Bytes.create count in
-  really_input ic bytes 0 count;
-  close_in ic;
-  Bytes.to_string bytes
+let random_bytes count = Bytes.to_string (Spawn.random_bytes count)
 
 (* state is 32 random bytes, base64url (oauth.ts authorize). *)
 let new_state () = base64url (random_bytes 32)

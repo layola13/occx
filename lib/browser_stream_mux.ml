@@ -858,16 +858,8 @@ let handle_reset mux ~stream_id =
 
 let random_token () =
   let bytes = Bytes.create 8 in
-  (try
-     let fd = Unix.openfile "/dev/urandom" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-     let rec fill offset =
-       if offset < 8 then
-         let count = Unix.read fd bytes offset (8 - offset) in
-         if count > 0 then fill (offset + count)
-     in
-     fill 0;
-     Unix.close fd
-   with Unix.Unix_error _ ->
+  (try Bytes.blit (Spawn.random_bytes 8) 0 bytes 0 8
+   with _ ->
      let seed = int_of_float (Unix.gettimeofday () *. 1_000_000.) in
      for i = 0 to 7 do
        Bytes.set bytes i (Char.chr ((seed lsr (i * 8)) land 0xff))

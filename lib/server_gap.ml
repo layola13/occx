@@ -21,15 +21,7 @@ type machine = {
 (* randomUUID (automation ownerID): version-4 shape from urandom. *)
 let random_uuid () =
   let bytes = Bytes.create 16 in
-  (try
-     let fd = Unix.openfile "/dev/urandom" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-     let rec fill offset =
-       if offset < 16 then
-         let n = Unix.read fd bytes offset (16 - offset) in
-         if n > 0 then fill (offset + n)
-     in
-     fill 0;
-     Unix.close fd
+  (try Bytes.blit (Spawn.random_bytes 16) 0 bytes 0 16
    with _ ->
      let seed =
        int_of_float (Unix.gettimeofday () *. 1_000_000.) lxor Unix.getpid ()
@@ -635,12 +627,7 @@ let string_field payload name =
 
 let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
 
-let random_bytes count =
-  let ic = open_in_bin "/dev/urandom" in
-  let bytes = Bytes.create count in
-  really_input ic bytes 0 count;
-  close_in ic;
-  Bytes.to_string bytes
+let random_bytes count = Bytes.to_string (Spawn.random_bytes count)
 
 (* Home identity (machine/identity.ts): raw 32-byte seed at
    <data>/machine/home-key, created owner-only, never replaced. *)
@@ -2782,14 +2769,7 @@ let browser_ticket_ttl_ms = 30_000
 let browser_max_pending_tickets = 2_048
 
 let browser_random_ticket () =
-  let bytes = Bytes.create 32 in
-  let fd = Unix.openfile "/dev/urandom" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-  let rec fill offset =
-    if offset < 32 then
-      fill (offset + Unix.read fd bytes offset (32 - offset))
-  in
-  fill 0;
-  Unix.close fd;
+  let bytes = Spawn.random_bytes 32 in
   Websocket.base64_encode (Bytes.to_string bytes)
   |> String.map (function '+' -> '-' | '/' -> '_' | c -> c)
   |> fun text ->

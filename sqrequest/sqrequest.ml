@@ -2597,15 +2597,9 @@ let ws_base64 s =
   go 0;
   Buffer.contents buf
 
-let ws_random_bytes n =
-  let fd = Unix.openfile "/dev/urandom" [ Unix.O_RDONLY ] 0 in
-  let buf = Bytes.create n in
-  let rec go off =
-    if off < n then go (off + Unix.read fd buf off (n - off))
-  in
-  go 0;
-  Unix.close fd;
-  Bytes.to_string buf
+external sq_random_bytes : int -> bytes = "caml_sq_random_bytes"
+
+let ws_random_bytes n = Bytes.to_string (sq_random_bytes n)
 
 let ws_send_frame ch opcode payload =
   let mask = ws_random_bytes 4 in

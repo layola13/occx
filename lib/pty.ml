@@ -1660,16 +1660,9 @@ module Persistent = struct
     go path
 
   let random_token () =
-    (* Unix fd, not a channel: the forked daemon child inherits
+    (* C stub, not a channel: the forked daemon child inherits
        channel locks other threads may hold and would deadlock. *)
-    let fd = Unix.openfile "/dev/urandom" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-    let buf = Bytes.create 32 in
-    let rec fill offset =
-      if offset < 32 then
-        fill (offset + Unix.read fd buf offset (32 - offset))
-    in
-    fill 0;
-    Unix.close fd;
+    let buf = Spawn.random_bytes 32 in
     let bytes = Bytes.to_string buf in
     let hex = "0123456789abcdef" in
     String.init 64 (fun i ->

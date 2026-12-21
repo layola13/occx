@@ -546,13 +546,7 @@ let flock_is_stale lock_dir stale_ms =
 
 let flock_token () =
   let bytes =
-    match open_in_bin "/dev/urandom" with
-    | exception Sys_error _ -> None
-    | channel ->
-        Fun.protect
-          ~finally:(fun () -> close_in_noerr channel)
-          (fun () ->
-            try Some (really_input_string channel 16) with _ -> None)
+    try Some (Bytes.to_string (Spawn.random_bytes 16)) with _ -> None
   in
   match bytes with
   | Some bytes ->
@@ -1369,9 +1363,8 @@ let stats_lines_of store =
    a repository. *)
 let diff_files_of_directory directory =
   let command =
-    Printf.sprintf
-      "git -C %s diff --no-color -U12 HEAD 2>/dev/null"
-      (Filename.quote directory)
+    Printf.sprintf "git -C %s diff --no-color -U12 HEAD 2>%s"
+      (Filename.quote directory) Spawn.devnull_path
   in
   match Unix.open_process_in command with
   | exception _ -> []
