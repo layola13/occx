@@ -17,20 +17,42 @@ sessions stay editable and neither freezes at the swap. You
 can start a long turn in one pane, swap, and keep typing in
 the other while watching the first finish.
 
-Open it either way:
+Open it either way, following the cxu (codex-react-ui)
+pane flow:
 
 - Right-click a session tab (or anywhere on the session
-  surface) and choose **Split right / Split left / Split up /
-  Split down** from the context menu. The menu also carries
-  **Focus other pane** and **Close split**.
+  surface) and choose **Split left / Split right / Split up /
+  Split down**. That opens the **Search conversations**
+  picker: the full history catalog, sessions already in a
+  pane excluded, running sessions first (green dot, Running
+  subtitle) then most recent, at most 40 rows, searchable by
+  title/id/directory. The chosen conversation opens in a new
+  pane on that side of the right-clicked session and takes
+  focus; the base session stays in its pane. The same menu
+  carries **Maximize pane** (live pane takes the whole
+  frame; **Restore pane** or F8 brings the split back),
+  **Close pane** (the other session takes the frame),
+  **Reverse Views**, **Close Left View** / **Close Right
+  View** (the other side keeps the frame and focus; disabled
+  semantics on a rows layout, as in cxu), **Two columns** /
+  **Two rows** presets (live session first, peer running-first
+  then most recent, equal sizes), **Focus other pane**,
+  **Separate View**, grow/shrink and other-pane scroll.
 - Slash commands (namespaced, no clash with built-ins):
-  `/splitview` toggles the split on/off, or
-  `/splitview left|right|up|down|focus`; `/opencode` switches
-  back to the original single-pane opencode layout at any
-  time.
+  `/splitview` toggles the split on/off,
+  `/splitview left|right|up|down` splits with a fresh
+  session, `/splitview pick [left|right|up|down]` opens the
+  Search conversations picker, and `/splitview
+  maximize|restore|reverse|close-left|close-right|columns|
+  rows|focus|close-live`; `/opencode`
+  switches back to the original single-pane opencode layout
+  at any time. F6 swaps pane focus, F8 maximizes/restores,
+  alt+arrows resize, alt+PgUp/PgDn scroll the other pane.
 
-Splitting keeps the current session in the other pane and
-starts a fresh session in the live pane. Re-running a split
+Splitting with a direction keeps the current session in the
+other pane and starts a fresh session in the live pane;
+splitting through the picker keeps the base session in its
+pane and focuses the chosen one. Re-running a split
 direction while already split only changes the direction.
 Switching tabs onto the other session swaps the pane the
 same way focus does; drafts, scroll position, and in-flight
@@ -39,6 +61,13 @@ busy, click the other pane to swap immediately (a typed
 `/splitview focus` applies when the live turn settles).
 Dialogs and panels render full-screen over the split, as
 usual.
+
+Known gap vs cxu: cxu keeps a recursive layout tree of up
+to 6 panes with preset layouts (columns/rows/grid) and
+drag-resize handles; this plugin is two panes (picking a
+third conversation replaces the other pane), resize is
+alt+arrows, and the layout is not persisted across
+restarts.
 
 ## Install
 
@@ -68,13 +97,15 @@ cp -r ../split-view ~/.config/opencode/plugin/
 ## Activate
 
 Restart opencode-fast (plugins load at startup), then either
-right-click a session tab and pick a Split entry, or type:
+right-click a session tab, pick a Split entry and choose a
+conversation, or type:
 
 ```
-/splitview        # toggle split on/off
-/splitview right  # or left / up / down
-/splitview focus  # swap pane focus (or click the other pane)
-/opencode         # back to original single-pane opencode
+/splitview            # toggle split on/off
+/splitview right      # or left / up / down (fresh session)
+/splitview pick right # Search conversations picker
+/splitview maximize   # or restore (F8), reverse, focus
+/opencode             # back to original single-pane opencode
 ```
 
 Verify it loaded: `opencode plugin list` shows `split-view`,
@@ -112,11 +143,19 @@ generic plugin context-menu and layout hooks).
 
 - TUI part (`tui`): registers the `/splitview` and `/opencode` slash commands and
   context-menu entries (`contextMenu` in the plugin ready
-  line). Each command answers with a generic layout request
-  in `dispatch_result`: `{"layout": {"split":
-  "left|right|up|down|focus|close", "frontendRenderer":
-  "<plugin>/frontend"}}`, and records the split state in
-  `~/.config/opencode/split-view.json`.
+  line, cxu order: Split left/right/up/down, Maximize pane,
+  Restore pane, Close pane, Reverse Views, Close Left/Right
+  View, Two columns, Two rows, Focus other pane, Separate
+  View, ...). Each command answers with a
+  generic layout request in `dispatch_result`:
+  `{"layout": {"split":
+  "left|right|up|down|pick-*|maximize|restore|reverse|
+  close-left|close-right|preset-columns|preset-rows|focus|
+  close|close-live", "session": "<right-clicked tab>",
+  "frontendRenderer": "<plugin>/frontend"}}`, and records
+  the split state in `~/.config/opencode/split-view.json`.
+  The host owns the Search conversations picker and pane
+  session state; the plugin never touches the prompt.
 - Frontend part (`frontend`): the layout renderer process.
   It owns all split rendering -- pane geometry, separator,
   other-pane header/status, transcript-tail wrapping and

@@ -444,6 +444,222 @@ let () =
   check "menu dispatches plugin command"
     (action
      = Tui_app.Command ("plugin.command:split-view.right\n" ^ session_id));
+  (* --- cxu flow: right-click direction -> Search
+     conversations picker -> chosen session in the new pane,
+     Maximize/Restore pane, Reverse, Close pane --- *)
+  let entry id title updated =
+    Tui_dialog.make_session_entry ~id ~title ~directory:"/tmp/proj"
+      ~updated_ms:updated ()
+  in
+  let state = make_state () in
+  let base_id = Session.id (Tui_app.tui state).Tui.session in
+  let state =
+    Tui_app.set_sessions state
+      [
+        entry base_id "First session" 300L;
+        entry "ses_old" "2026-12-20 old chat" 100L;
+        entry "ses_new" "2026-12-21 new chat" 200L;
+        Tui_dialog.make_session_entry ~id:"ses_child" ~title:"child"
+          ~parent_id:base_id ~updated_ms:400L ();
+        Tui_dialog.make_session_entry ~id:"ses_arch" ~title:"archived"
+          ~archived:true ~updated_ms:500L ();
+      ]
+  in
+  let state, _ =
+    Tui_app.apply_layout_request state (layout_request "pick-right")
+  in
+  check "picker pending" (state.Tui_app.split_pick <> None);
+  let picker_options =
+    match state.Tui_app.dialog with
+    | Some (Tui_app.Split_pick, dialog) ->
+        check "picker placeholder"
+          (dialog.Tui_dialog.title_placeholder
+           = "Search conversations");
+        Tui_dialog.visible_options dialog
+    | _ -> failwith "split picker dialog missing"
+  in
+  check "picker candidates exclude base/child/archived, recent first"
+    (List.map (fun (item : Tui_dialog.item) -> item.value)
+       picker_options
+     = [ "ses_new"; "ses_old" ]);
+  check "picker row subtitle is directory"
+    (List.exists
+       (fun (item : Tui_dialog.item) ->
+         item.description = Some "/tmp/proj")
+       picker_options);
+  (* search filters by title *)
+  let state =
+    match state.Tui_app.dialog with
+    | Some (kind, dialog) ->
+        {
+          state with
+          Tui_app.dialog =
+            Some (kind, { dialog with Tui_dialog.filter = "old chat" });
+        }
+    | None -> state
+  in
+  (match state.Tui_app.dialog with
+   | Some (_, dialog) ->
+       check "picker search filters"
+         (List.map
+            (fun (item : Tui_dialog.item) -> item.value)
+            (Tui_dialog.visible_options dialog)
+          = [ "ses_old" ])
+   | None -> failwith "picker dialog lost");
+  (* choose ses_new: it opens right (live), base stays left *)
+  let state, action =
+    Tui_app.select_dialog state Tui_app.Split_pick "ses_new"
+  in
+  check "pick activates chosen" (action = Tui_app.Activate_session "ses_new");
+  check "pick cleared" (state.Tui_app.split_pick = None);
+  (match state.Tui_app.split with
+   | Some pane ->
+       check "base is other pane" (pane.other_id = base_id);
+       check "split right puts base left"
+         (pane.split_dir = Tui_app.Split_left);
+       check "not maximized" (not pane.maximized)
+   | None -> failwith "split missing after pick");
+  (* wiring activates the chosen session; base becomes other *)
+  let chosen_session = Session.create ~title:"2026-12-21 new chat" "ses_new" in
+  ignore (Session.add_message chosen_session (Message.user "chosen hello"));
+  let state = Tui_app.switch_session state chosen_session in
+  check "chosen live, base other after switch"
+    ((pane_of state).other_id = base_id);
+  (* maximize: live pane whole frame, no separator/other tail *)
+  let state, _ =
+    Tui_app.apply_layout_request state (layout_request "maximize")
+  in
+  (match state.Tui_app.split with
+   | Some pane -> check "maximized" pane.maximized
+   | None -> failwith "split missing after maximize");
+  check "maximized frame hides other pane"
+    (not (contains (frame_of state) "hello from first"));
+  let state, _ =
+    Tui_app.apply_layout_request state (layout_request "restore")
+  in
+  check "restored frame shows other pane"
+    (contains (frame_of state) "hello from first");
+  (* reverse swaps sides *)
+  let state, _ =
+    Tui_app.apply_layout_request state (layout_request "reverse")
+  in
+  (match state.Tui_app.split with
+   | Some pane ->
+       check "reversed direction" (pane.split_dir = Tui_app.Split_right)
+   | None -> failwith "split missing after reverse");
+  (* close pane (live): other session takes the frame *)
+  let state, action =
+    Tui_app.apply_layout_request state (layout_request "close-live")
+  in
+  check "close-live activates other"
+    (action = Tui_app.Activate_session base_id);
+  check "close-live closes split" (state.Tui_app.split = None);
+  (* right-clicked non-live tab is the base pane *)
+  let state = make_state () in
+  let live_id = Session.id (Tui_app.tui state).Tui.session in
+  let state =
+    Tui_app.set_sessions state
+      [
+        entry live_id "Live" 100L;
+        entry "ses_tab" "Tab session" 200L;
+        entry "ses_pick" "Picked" 300L;
+      ]
+  in
+  let request =
+    Json.Object
+      [
+        ("split", Json.String "pick-down");
+        ("session", Json.String "ses_tab");
+        ( "frontendRenderer",
+          Json.String (Filename.concat plugin_dir "frontend") );
+      ]
+  in
+  let state, _ = Tui_app.apply_layout_request state request in
+  (match state.Tui_app.dialog with
+   | Some (_, dialog) ->
+       check "picker excludes right-clicked base"
+         (not
+            (List.exists
+               (fun (item : Tui_dialog.item) -> item.value = "ses_tab")
+               (Tui_dialog.visible_options dialog)))
+   | None -> failwith "picker missing (tab base)");
+  let state, action =
+    Tui_app.select_dialog state Tui_app.Split_pick "ses_pick"
+  in
+  check "tab-base pick activates chosen"
+    (action = Tui_app.Activate_session "ses_pick");
+  (match state.Tui_app.split with
+   | Some pane ->
+       check "tab session is other pane" (pane.other_id = "ses_tab");
+       check "split down puts base up"
+         (pane.split_dir = Tui_app.Split_up)
+   | None -> failwith "split missing after tab-base pick");
+  (* --- cxu Close Left/Right View + Two columns/rows --- *)
+  let preset_state () =
+    let state = make_state () in
+    let live_id = Session.id (Tui_app.tui state).Tui.session in
+    Tui_app.set_sessions state
+      [
+        entry live_id "Live" 100L;
+        entry "ses_old" "old" 200L;
+        entry "ses_new" "new" 300L;
+        Tui_dialog.make_session_entry ~id:"ses_arch" ~title:"arch"
+          ~archived:true ~updated_ms:900L ();
+      ]
+  in
+  let state, _ =
+    Tui_app.apply_layout_request (preset_state ())
+      (layout_request "preset-columns")
+  in
+  (match state.Tui_app.split with
+   | Some pane ->
+       check "preset columns peer is most recent" (pane.other_id = "ses_new");
+       check "preset columns other right, equal ratio"
+         (pane.split_dir = Tui_app.Split_right && pane.ratio = 50
+         && not pane.maximized)
+   | None -> failwith "preset columns missing");
+  (* close right: other pane is right, live (left) stays *)
+  let state, action =
+    Tui_app.apply_layout_request state (layout_request "close-right")
+  in
+  check "close-right keeps live" (action = Tui_app.Continue);
+  check "close-right closes split" (state.Tui_app.split = None);
+  (* preset rows, then close-left is a no-op (cxu disables it
+     without a two-pane columns splitView) *)
+  let state, _ =
+    Tui_app.apply_layout_request (preset_state ())
+      (layout_request "preset-rows")
+  in
+  (match state.Tui_app.split with
+   | Some pane ->
+       check "preset rows other down"
+         (pane.split_dir = Tui_app.Split_down)
+   | None -> failwith "preset rows missing");
+  let state, _ =
+    Tui_app.apply_layout_request state (layout_request "close-left")
+  in
+  check "close-left no-op on rows" (state.Tui_app.split <> None);
+  (* re-preset to columns keeps both sessions, resets layout *)
+  let state, _ =
+    Tui_app.apply_layout_request state (layout_request "maximize")
+  in
+  let state, _ =
+    Tui_app.apply_layout_request state
+      (layout_request "preset-columns")
+  in
+  (match state.Tui_app.split with
+   | Some pane ->
+       check "re-preset keeps peer, clears maximized"
+         (pane.other_id = "ses_new" && not pane.maximized
+         && pane.split_dir = Tui_app.Split_right)
+   | None -> failwith "re-preset missing");
+  (* close left: live is left, other (right) takes frame *)
+  let state, action =
+    Tui_app.apply_layout_request state (layout_request "close-left")
+  in
+  check "close-left activates other"
+    (action = Tui_app.Activate_session "ses_new");
+  check "close-left closes split" (state.Tui_app.split = None);
   (* --- independent plugin package --- *)
   (match Tui_plugin_js.load plugin_dir with
    | Error message -> failwith ("tui load: " ^ message)
@@ -463,15 +679,30 @@ let () =
                  (fun (c : Tui_plugin_js.command) ->
                    c.slash_name = Some "split")
                  loaded.commands));
-       check "context menu entries"
-         (List.exists
-            (fun (c : Tui_plugin_js.command) ->
-              c.context_menu = Some "Split right")
+       check "context menu entries cxu order"
+         (List.filter_map
+            (fun (c : Tui_plugin_js.command) -> c.context_menu)
             loaded.commands
-         && List.exists
-              (fun (c : Tui_plugin_js.command) ->
-                c.context_menu = Some "Split down")
-              loaded.commands);
+          = [
+              "Split left";
+              "Split right";
+              "Split up";
+              "Split down";
+              "Maximize pane";
+              "Restore pane";
+              "Close pane";
+              "Reverse Views";
+              "Close Left View";
+              "Close Right View";
+              "Two columns";
+              "Two rows";
+              "Focus other pane";
+              "Separate View";
+              "Grow main pane";
+              "Shrink main pane";
+              "Scroll other pane up";
+              "Scroll other pane down";
+            ]);
        (match
           Tui_plugin_js.dispatch loaded ~id:"split-view.right"
             ~input:"ses_example" ()
@@ -479,9 +710,11 @@ let () =
         | Ok _ -> (
             match loaded.pending_layout with
             | Some (Json.Object fields) ->
-                check "layout split right"
+                check "layout split right opens picker"
                   (List.assoc_opt "split" fields
-                   = Some (Json.String "right")
+                   = Some (Json.String "pick-right")
+                  && List.assoc_opt "session" fields
+                     = Some (Json.String "ses_example")
                   && List.mem_assoc "frontendRenderer" fields)
             | _ -> failwith "pending_layout missing")
         | Error message -> failwith ("dispatch right: " ^ message));
