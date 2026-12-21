@@ -374,7 +374,7 @@ def main():
                     path = os.path.join(dirpath, name)
                     print('--- debug log', path)
                     try:
-                        print(open(path, errors='replace').read()[-4000:])
+                        print('\n'.join(l for l in open(path, errors='replace').read().splitlines() if 'candidate' not in l)[-6000:])
                     except OSError as e:
                         print(e)
     print('windows-gate:', 'ALL PASS' if not FAILED else f'FAILED {FAILED}')

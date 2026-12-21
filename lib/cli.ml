@@ -23577,6 +23577,7 @@ let () =
 let serve_signal_exit_code = ref 0
 
 let serve_with_events paths (options : Service.serve_options) server_ctx =
+  Debug_log.log "serve stage: enter";
   (* app-assets.ts load(): OPENCODE_WEB_DIR disk bundle registers
      for serveUI and wins over the embedded web bundle
      (lib/web_bundle.ml); without it the embedded UI serves. *)
@@ -23637,6 +23638,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
             in
             attempt ()
           in
+          Debug_log.log "serve stage: listening";
           let bound_port = Http_server.port_of_socket fd in
           Http_server.set_server_port bound_port;
           (* process.ts: the server's own port is reserved against
@@ -23781,8 +23783,10 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
                 !replaced
               end
           in
+          Debug_log.log "serve stage: serve_fd";
           Server_events.serve_fd ~password:resolved.password ~should_stop
             ~ctx:server_ctx producer fd;
+          Debug_log.log "serve stage: serve_fd returned";
           Unix.close fd;
           if resolved.mode = Service.Service_mode then
             (match Service.read_info file with
