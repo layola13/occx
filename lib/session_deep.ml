@@ -942,6 +942,10 @@ let move_payload location =
          | other -> other)
     | None -> fields
 
+(* session.moved subscribers (the browser attachment close),
+   installed by the CLI wiring. *)
+let moved_hook : (string -> unit) ref = ref (fun _ -> ())
+
 (* Apply a move now (idle session or unavailable source): pending
    move items are cancelled first, as in move.ts. *)
 let apply_move state ~session_id location =
@@ -956,7 +960,8 @@ let apply_move state ~session_id location =
       !(state.inbox);
   set_location state session_id location;
   persist_location state session_id location;
-  Session_execution.notify_moved session_id
+  Session_execution.notify_moved session_id;
+  (try !moved_hook session_id with _ -> ())
 
 (* --- revert (session/revert.ts + projector) --- *)
 

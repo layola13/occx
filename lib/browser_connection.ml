@@ -4,8 +4,13 @@
 
    The desktop app holds CDP; this side owns, per session, one attachment
    (attaching -> attached -> revoking), its tab inventory, pending commands
-   dispatched to the desktop over the [control] event channel, and the
-   legacy per-attachment TCP tunnel pool.
+   dispatched to the desktop over the [control] event channel, the
+   legacy per-attachment TCP tunnel pool, and — when the
+   browser_stream_tunnel experiment is on at attach time — the
+   attachment's egress policy (browser_egress.ml) and stream mux
+   (browser_stream_mux.ml). The stream flag and policy are snapped
+   once at attachment start so capabilities, tickets, grants and
+   egress stay coherent, as in connection.ts.
 
    This module deliberately does not depend on the (not yet written)
    browser_rpc.ml: actions, state, commands and outcomes travel as
@@ -284,6 +289,12 @@ type attachment = {
   mutable grant_in_flight : bool;
   mutable deleted : bool;
   handle : handle;
+  (* Snapped once at attachment start (connection.ts): stream tunnel
+     enabled, and the egress policy defined strictly when it is. *)
+  stream_enabled : bool;
+  policy : Browser_egress.policy option;
+  mutable stream : Browser_stream_mux.mux option;
+  mutable stream_attached : bool;
 }
 
 type t = {
@@ -295,6 +306,14 @@ type t = {
   validate_action : Json.t -> bool;
   grant : session_id:string -> connection_id:string -> bool;
   revoke : session_id:string -> connection_id:string -> unit;
+  (* tunnel-host enabled flag, read once per attach. *)
+  stream_enabled : unit -> bool;
+  reserved_local_ports : unit -> int list;
+  pin_store : Browser_egress.pin_store;
+  (* Gateway revokeAttachment on close-attachment (tickets of this
+     attempt die with it). *)
+  on_attachment_closed :
+    session_id:string -> connection_id:string -> attempt:int -> unit;
   sessions : (string, attachment) Hashtbl.t;
   mutable next_attempt : int;
   mutable disposed : bool;
@@ -311,7 +330,9 @@ let default_validate_state json =
 let default_validate_action json =
   match json_string_field "type" json with Some _ -> true | None -> false
 
-let make ~publish ?validate_state ?validate_action ?grant ?revoke () =
+let make ~publish ?validate_state ?validate_action ?grant ?revoke
+    ?stream_enabled ?reserved_local_ports ?pin_store ?on_attachment_closed ()
+    =
   {
     mutex = Mutex.create ();
     publish_mutex = Mutex.create ();
@@ -323,6 +344,14 @@ let make ~publish ?validate_state ?validate_action ?grant ?revoke () =
     grant = Option.value grant ~default:(fun ~session_id:_ ~connection_id:_ -> true);
     revoke =
       Option.value revoke ~default:(fun ~session_id:_ ~connection_id:_ -> ());
+    stream_enabled = Option.value stream_enabled ~default:(fun () -> false);
+    reserved_local_ports =
+      Option.value reserved_local_ports ~default:(fun () -> []);
+    pin_store =
+      Option.value pin_store ~default:(Browser_egress.create_pin_store ());
+    on_attachment_closed =
+      Option.value on_attachment_closed
+        ~default:(fun ~session_id:_ ~connection_id:_ ~attempt:_ -> ());
     sessions = Hashtbl.create 16;
     next_attempt = 1;
     disposed = false;
@@ -330,13 +359,20 @@ let make ~publish ?validate_state ?validate_action ?grant ?revoke () =
 
 (* --- control events (rpc.ts Control) --- *)
 
-let control_attached connection_id =
+let control_attached ?(capabilities = []) connection_id =
   Json.Object
-    [
-      ("type", Json.String "attached");
-      ("connectionID", Json.String connection_id);
-      ("version", Json.Number (string_of_int protocol_version));
-    ]
+    ([
+       ("type", Json.String "attached");
+       ("connectionID", Json.String connection_id);
+       ("version", Json.Number (string_of_int protocol_version));
+     ]
+    @
+    if capabilities = [] then []
+    else
+      [
+        ( "capabilities",
+          Json.Array (List.map (fun name -> Json.String name) capabilities) );
+      ])
 
 let control_command connection_id request_id =
   Json.Object
@@ -443,6 +479,34 @@ let tunnel_op_done_locked tunnel =
     | None -> ([], [])
   else ([], [])
 
+(** connection.ts close-attachment stream side: revoke the attempt's
+    upgrade tickets, then close its mux with the attachment code.
+    Runs outside [t.mutex]; the mux is taken out under it so its
+    on_closed sees no current stream and does not re-detach. *)
+let close_stream t att outcome =
+  let mux =
+    with_lock t.mutex (fun () ->
+        let mux = att.stream in
+        att.stream <- None;
+        mux)
+  in
+  if att.stream_enabled then
+    (try
+       t.on_attachment_closed ~session_id:att.session_id
+         ~connection_id:att.connection_id ~attempt:att.attempt
+     with _ -> ());
+  match mux with
+  | Some mux ->
+      Browser_stream_mux.close
+        ~code:
+          (match outcome with
+          | `Replaced -> Browser_stream_mux.close_attachment_replaced
+          | `Closed -> Browser_stream_mux.close_attachment_closed)
+        ~reason:
+          (match outcome with `Replaced -> "replaced" | `Closed -> "closed")
+        mux
+  | None -> ()
+
 let run_revoke t att =
   with_lock t.sync_mutex (fun () ->
       try t.revoke ~session_id:att.session_id ~connection_id:att.connection_id
@@ -502,6 +566,18 @@ let attach t ~session_id ~connection_id ~version =
     Error (unavailable "Unsupported browser protocol version.")
   else
     let handle = make_handle ~session_id ~connection_id in
+    (* Select experimental streaming + egress policy once at
+       attachment start so disabled releases preserve legacy tunnel
+       behavior and active attachments stay coherent across RPCs. *)
+    let stream_enabled = try t.stream_enabled () with _ -> false in
+    let policy =
+      if stream_enabled then
+        Some
+          (Browser_egress.make_policy
+             ~reserved_local_ports:t.reserved_local_ports
+             ~pin_store:t.pin_store ())
+      else None
+    in
     let att =
       {
         session_id;
@@ -515,6 +591,10 @@ let attach t ~session_id ~connection_id ~version =
         grant_in_flight = true;
         deleted = false;
         handle;
+        stream_enabled;
+        policy;
+        stream = None;
+        stream_attached = false;
       }
     in
     let registered =
@@ -542,6 +622,7 @@ let attach t ~session_id ~connection_id ~version =
         (match old_effects with
         | Some (old, fd_effects) ->
             run_fd_effects fd_effects;
+            close_stream t old `Replaced;
             close_handle old.handle `Replaced
         | None -> ());
         let granted =
@@ -573,7 +654,14 @@ let attach t ~session_id ~connection_id ~version =
                 in
                 (match flipped with
                 | `Attached ->
-                    (try t.publish ~session_id (control_attached connection_id)
+                    (try
+                       t.publish ~session_id
+                         (control_attached
+                            ~capabilities:
+                              (if att.stream_enabled then
+                                 [ Browser_stream_mux.stream_capability ]
+                               else [])
+                            connection_id)
                      with _ -> ())
                 | `Revoke_after_grant | `Superseded -> ());
                 flipped)
@@ -597,6 +685,7 @@ let attach t ~session_id ~connection_id ~version =
         | `Attached -> Ok handle
         | `Grant_failed fd_effects ->
             run_fd_effects fd_effects;
+            close_stream t att `Closed;
             close_handle handle `Closed;
             if not att.deleted then run_revoke t att;
             remove_if_current t att;
@@ -620,6 +709,7 @@ let close_attachment_internal t att =
         (dispose_tunnels_locked att, att.grant_in_flight))
   in
   run_fd_effects fd_effects;
+  close_stream t att `Closed;
   close_handle att.handle `Closed;
   if not grant_in_flight then begin
     if not att.deleted then run_revoke t att;
@@ -676,6 +766,7 @@ let session_deleted t ~session_id =
   | None -> ()
   | Some (att, fd_effects) ->
       run_fd_effects fd_effects;
+      close_stream t att `Closed;
       close_handle att.handle `Closed
 (* An attaching session's grant thread observes [deleted] and removes
    the revoking entry without revoking. *)
@@ -704,6 +795,7 @@ let dispose t =
   List.iter
     (fun (att, was_attached, fd_effects) ->
       run_fd_effects fd_effects;
+      close_stream t att `Closed;
       close_handle att.handle `Closed;
       if was_attached && not att.grant_in_flight then begin
         run_revoke t att;
@@ -758,6 +850,11 @@ let status_of t ~session_id =
 
 let is_attached t ~session_id =
   match status_of t ~session_id with Some Attached -> true | _ -> false
+
+(** machine.ts hasSession: an attachment or a permission sync in
+    flight owns the session's browser rules. *)
+let has_session t ~session_id =
+  with_lock t.mutex (fun () -> Hashtbl.mem t.sessions session_id)
 
 (** machine.ts selectConnection: the attached connection and its tabs, or
     the error a tool call returns while it has none. *)
@@ -860,6 +957,34 @@ let request t ~session_id ?connection_id ~action_json ?generation
   else
     let action_type =
       Option.value (json_string_field "type" action_json) ~default:""
+    in
+    (* connection.ts request: an upload/drop action's paths become the
+       uploaded file names, except on an inspect pass (no files move,
+       the desktop only reports the target). *)
+    let action_json =
+      if
+        (action_type = "files.upload" || action_type = "files.drop")
+        && not inspect
+      then
+        let names =
+          match files with
+          | Json.Array items ->
+              List.filter_map (fun file -> json_string_field "name" file) items
+          | _ -> []
+        in
+        match action_json with
+        | Json.Object fields ->
+            Json.Object
+              (List.map
+                 (fun (name, value) ->
+                   if name = "paths" then
+                     ( name,
+                       Json.Array
+                         (List.map (fun name -> Json.String name) names) )
+                   else (name, value))
+                 fields)
+        | other -> other
+      else action_json
     in
     let started =
       with_lock t.mutex (fun () ->
@@ -1038,6 +1163,97 @@ let submit_result t ~session_id ~connection_id ~request_id outcome_json =
               | None -> false)
           | _ -> false)
 
+(* --- target handle (connection.ts target: inspect / request) --- *)
+
+(** rpc.ts Target: metadata only, never page content. *)
+type target = { resources : string list; key : string }
+
+let target_of_json json =
+  match (Json.find "resources" json, Json.find "key" json) with
+  | Some (Json.Array items), Some (Json.String key) ->
+      let resources =
+        List.fold_right
+          (fun item acc ->
+            match (item, acc) with
+            | Json.String resource, Some resources -> Some (resource :: resources)
+            | _ -> None)
+          items (Some [])
+      in
+      Option.map (fun resources -> { resources; key }) resources
+  | _ -> None
+
+let target_to_json target =
+  Json.Object
+    [
+      ( "resources",
+        Json.Array (List.map (fun resource -> Json.String resource) target.resources)
+      );
+      ("key", Json.String target.key);
+    ]
+
+type target_handle = {
+  connection_id : string;
+  tab : Json.t option;
+  (* Two-phase permission: [inspect] asks the desktop what the action
+     would touch ({resources, key}) without running it; the caller
+     authorizes those resources, then [request] runs the action
+     pinned to that target. connection.ts exposes this on
+     target(); tools.ts execute does not call it in v2.6.6 (its
+     authorize names the operation only), so execute keeps the
+     single-phase path and this handle is the ported API surface. *)
+  inspect : unit -> (target, error) result;
+  request :
+    files:Json.t -> ?target:target -> unit -> (Json.t, error) result;
+}
+
+(** connection.ts target: select the attachment/tab once; requests go
+    to that attachment even if file IO waits — one that closes first
+    runs nothing. *)
+let target t ~session_id ~action_json =
+  match select_target t ~session_id ~action_json with
+  | Error _ as error -> error
+  | Ok (connection_id, tab) ->
+      let generation =
+        match tab with
+        | Some tab -> (
+            match Json.find "generation" tab with
+            | Some value -> Json.as_int value
+            | None -> None)
+        | None -> None
+      in
+      Ok
+        {
+          connection_id;
+          tab;
+          inspect =
+            (fun () ->
+              match
+                request t ~session_id ~connection_id ~action_json ?generation
+                  ~inspect:true ()
+              with
+              | Error _ as error -> error
+              | Ok result -> (
+                  let value =
+                    match Json.find "value" result with
+                    | Some value -> value
+                    | None -> Json.Null
+                  in
+                  match target_of_json value with
+                  | Some target -> Ok target
+                  | None ->
+                      Error
+                        (unavailable
+                           "Browser returned invalid target metadata. Check \
+                            desktop/plugin versions; no action was \
+                            authorized.")));
+          request =
+            (fun ~files ?target () ->
+              request t ~session_id ~connection_id ~action_json ?generation
+                ~files
+                ?target:(Option.map target_to_json target)
+                ());
+        }
+
 (* --- legacy tunnels (tunnel.ts / tunnel-machine.ts) --- *)
 
 (** connection.ts liveAttachment: tunnels belong to the current
@@ -1140,6 +1356,23 @@ let tunnel_open t ~session_id ~connection_id ~host ~port =
         | Ok () ->
             let deadline = Unix.gettimeofday () +. tunnel_connect_timeout_s in
             let connected =
+              match att.policy with
+              | Some policy ->
+                  (* tunnel.ts with a policy: resolve once, enforce
+                     egress on every final IP, connect to the checked
+                     IP. Disposal/close aborts the connect. *)
+                  (match
+                     Browser_egress.resolve_and_connect policy ~host ~port
+                       ~cancelled:(fun () ->
+                         with_lock t.mutex (fun () ->
+                             att.tunnels_disposed || tunnel.evicted))
+                       ~timeout_ms:
+                         (int_of_float (tunnel_connect_timeout_s *. 1000.))
+                       ()
+                   with
+                  | Ok fd -> Ok fd
+                  | Error error -> Error (unavailable error.message))
+              | None ->
               try
                 let addresses =
                   Unix.getaddrinfo host (string_of_int port)
@@ -1395,3 +1628,202 @@ let tunnel_close t ~session_id ~connection_id ~tunnel_id =
       in
       run_fd_effects fd_effects;
       Ok ()
+
+(* --- stream tunnel (connection.ts tunnel.ticket / tunnel.grant /
+   onUpgrade) --- *)
+
+let stream_disabled_error =
+  unavailable "Browser stream tunnel is disabled."
+
+(** tunnel.grant: grant the attachment's policy one preview
+    host/port (+ optional HMR ports). *)
+let tunnel_grant t ~session_id ~connection_id ~host ~port ?(ports = []) () =
+  match live_attachment t ~session_id ~connection_id with
+  | Error _ as error -> error
+  | Ok att -> (
+      match (att.stream_enabled, att.policy) with
+      | true, Some policy -> (
+          match
+            Browser_egress.grant policy ~host ~port ~extra_ports:ports ()
+          with
+          | Ok () -> Ok ()
+          | Error error -> Error (unavailable error.message))
+      | _ -> Error stream_disabled_error)
+
+(** tunnel.ticket pre-check: the live attachment's attempt
+    (generation) when streaming is enabled for it. The caller issues
+    the gateway ticket bound to this attempt; [attach_stream] is the
+    ticket's onUpgrade. *)
+let stream_ticket_attempt t ~session_id ~connection_id =
+  match live_attachment t ~session_id ~connection_id with
+  | Error _ as error -> error
+  | Ok att ->
+      if att.stream_enabled && att.policy <> None then Ok att.attempt
+      else Error stream_disabled_error
+
+(** Whether an upgraded stream owns this attachment's liveness: the
+    HTTP attach request ending must not tear it down (connection.ts
+    attach release). *)
+let stream_attached t ~session_id ~connection_id =
+  with_lock t.mutex (fun () ->
+      match Hashtbl.find_opt t.sessions session_id with
+      | Some att
+        when att.connection_id = connection_id && att.status <> Revoking ->
+          att.stream_attached && att.stream <> None
+      | _ -> false)
+
+(** onUpgrade: bind the upgraded binary socket to the attachment as
+    its stream mux, superseding any previous stream. Returns the mux
+    to feed socket events into, or [None] when the attachment is
+    gone (the caller closes the socket 4001 "attachment closed").
+    When the mux later closes on its own and no replacement took
+    over, the attachment detaches and revokes (attach.closed). *)
+let attach_stream t ~session_id ~connection_id ~attempt ~socket =
+  let att =
+    with_lock t.mutex (fun () ->
+        match Hashtbl.find_opt t.sessions session_id with
+        | Some att
+          when att.connection_id = connection_id && att.attempt = attempt
+               && att.status <> Revoking && att.stream_enabled ->
+            Some att
+        | _ -> None)
+  in
+  match att with
+  | None -> None
+  | Some att -> (
+      match att.policy with
+      | None -> None
+      | Some policy ->
+          let mux_ref = ref None in
+          let mux =
+            Browser_stream_mux.create_server_mux ~socket ~policy
+              ~on_closed:(fun _info ->
+                let should_detach =
+                  with_lock t.mutex (fun () ->
+                      match (!mux_ref, att.stream) with
+                      | Some mux, Some current when current == mux ->
+                          att.stream <- None;
+                          att.status <> Revoking
+                      | _ -> false)
+                in
+                if should_detach then
+                  ignore (detach t ~session_id ~connection_id))
+              ()
+          in
+          mux_ref := Some mux;
+          let previous =
+            with_lock t.mutex (fun () ->
+                if att.status = Revoking then None
+                else begin
+                  let previous = att.stream in
+                  att.stream <- Some mux;
+                  att.stream_attached <- true;
+                  Some previous
+                end)
+          in
+          (match previous with
+          | None ->
+              Browser_stream_mux.close
+                ~code:Browser_stream_mux.close_attachment_closed
+                ~reason:"attachment closed" mux;
+              None
+          | Some previous ->
+              (match previous with
+              | Some previous ->
+                  Browser_stream_mux.close
+                    ~code:Browser_stream_mux.close_attachment_closed
+                    ~reason:"superseded" previous
+              | None -> ());
+              Some mux))
+
+(* --- permission rules (machine.ts ACCESS / isGrant /
+   reconcileBrowserPermissions / selectBrowserRule, connection.ts
+   denial) --- *)
+
+(** The browser tools and their skill, which an attachment allows
+    together. Every agent carries these as deny (appended after its
+    configured rules) so the tools and skill hide until an
+    attachment's session grant allows them. *)
+let access = [ ("browser", "*"); ("skill", "browser") ]
+
+let access_deny_rules : Permission.rule list =
+  List.map
+    (fun (action, resource) ->
+      { Permission.action; resource; effect = Permission.Deny })
+    access
+
+let access_allow_rules : Permission.rule list =
+  List.map
+    (fun (action, resource) ->
+      { Permission.action; resource; effect = Permission.Allow })
+    access
+
+(** One of the allows an attachment grants. A grant holding only the
+    browser allow, as some versions wrote it, is recognised too. *)
+let is_grant_rule (rule : Permission.rule) =
+  rule.effect = Permission.Allow
+  && List.exists
+       (fun (action, resource) ->
+         action = rule.action && resource = rule.resource)
+       access
+
+(** The session's permissions with exactly one set of browser allows
+    ([allow]) or none, every other rule kept in order. [None] when
+    they already are, so a replace writes nothing. *)
+let reconcile_browser_permissions current allow =
+  let rules = Option.value current ~default:[] in
+  let kept = List.filter (fun rule -> not (is_grant_rule rule)) rules in
+  let next = if allow then kept @ access_allow_rules else kept in
+  let unchanged =
+    List.length next = List.length rules
+    && List.for_all2
+         (fun (a : Permission.rule) (b : Permission.rule) ->
+           a.action = b.action && a.resource = b.resource
+           && a.effect = b.effect)
+         next rules
+  in
+  if unchanged then None else Some next
+
+(** The rule that decides [browser] on [operation]: the last rule
+    whose action and resource patterns both match, as core's
+    Permission.evaluate picks it. *)
+let select_browser_rule (rules : Permission.rule list) operation =
+  let ignore_case = Sys.os_type = "Win32" in
+  List.fold_left
+    (fun found (rule : Permission.rule) ->
+      if
+        Permission.wildcard_match ~ignore_case "browser" rule.action
+        && Permission.wildcard_match ~ignore_case operation rule.resource
+      then Some rule
+      else found)
+    None rules
+
+(** The refusal for the first operation the rules deny, or [None]
+    when they deny none. *)
+let denial rules operations =
+  let denied =
+    List.find_map
+      (fun operation ->
+        match select_browser_rule rules operation with
+        | Some rule when rule.Permission.effect = Permission.Deny ->
+            Some (operation, rule)
+        | _ -> None)
+      operations
+  in
+  match denied with
+  | None -> None
+  | Some (_operation, rule) when rule.Permission.resource = "*" ->
+      Some
+        "[browser.denied] Browser tools are denied for this agent by \
+         configuration; no action ran. Do not retry browser tools."
+  | Some ("preview", _) ->
+      Some
+        "[browser.denied] Showing a workspace file in the browser \
+         (permission browser.preview) is denied for this agent by \
+         configuration; no action ran. Do not retry it."
+  | Some (operation, _) ->
+      Some
+        (Printf.sprintf
+           "[browser.denied] browser.%s is denied for this agent by \
+            configuration; no action ran. Do not retry it."
+           operation)

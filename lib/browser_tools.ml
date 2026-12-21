@@ -49,6 +49,45 @@ let refuse_hook :
     (session_id:string -> string list -> string option) option ref =
   ref None
 
+(** Stream tunnel host (tunnel-host.ts Interface): the
+    browser_stream_tunnel flag, server-owned reserved local ports,
+    ticket issue/revoke on the gateway. No hook = no tunnel host,
+    streaming stays disabled and legacy tunnels run policy-free. *)
+let stream_enabled_hook : (unit -> bool) option ref = ref None
+
+let reserved_local_ports_hook : (unit -> int list) option ref = ref None
+
+let issue_ticket_hook :
+    (session_id:string ->
+     connection_id:string ->
+     attempt:int ->
+     protocol:int ->
+     on_upgrade:
+       (Browser_stream_mux.socket -> Browser_stream_mux.mux option) ->
+     (Json.t, string) result)
+    option
+    ref =
+  ref None
+
+let revoke_attachment_hook :
+    (session_id:string -> connection_id:string -> attempt:int -> unit) option
+    ref =
+  ref None
+
+(** Attach pre-check (connection.ts attach): session exists and
+    belongs to this location, else the unavailable wording. *)
+let attach_guard_hook : (session_id:string -> (unit, string) result) option ref
+    =
+  ref None
+
+(** Forget the stored grant owner record (session.deleted: the grant
+    went with the session, no revoke will forget it). *)
+let grant_forget_hook : (session_id:string -> unit) option ref = ref None
+
+(** session.prompt hook: a child copies its parent's grant but not
+    the attachment; revoke it while the child's prompt is admitted. *)
+let prompt_hook : (session_id:string -> unit) option ref = ref None
+
 let connection =
   Browser_connection.make
     ~publish:(fun ~session_id control ->
@@ -70,6 +109,18 @@ let connection =
     ~revoke:(fun ~session_id ~connection_id ->
       match !revoke_hook with
       | Some revoke -> revoke ~session_id ~connection_id
+      | None -> ())
+    ~stream_enabled:(fun () ->
+      match !stream_enabled_hook with
+      | Some enabled -> enabled ()
+      | None -> false)
+    ~reserved_local_ports:(fun () ->
+      match !reserved_local_ports_hook with
+      | Some ports -> ports ()
+      | None -> [])
+    ~on_attachment_closed:(fun ~session_id ~connection_id ~attempt ->
+      match !revoke_attachment_hook with
+      | Some revoke -> revoke ~session_id ~connection_id ~attempt
       | None -> ())
     ()
 
@@ -2172,6 +2223,14 @@ let rpc_call ~method_ ~input =
       match method_ with
       | "attach" -> (
           let* session_id, connection_id = rpc_attachment input in
+          let* () =
+            match !attach_guard_hook with
+            | Some guard -> (
+                match guard ~session_id with
+                | Ok () -> Ok ()
+                | Error message -> Error (unavailable message))
+            | None -> Ok ()
+          in
           let* version =
             match Json.find "version" input with
             | Some value -> (
@@ -2284,13 +2343,109 @@ let rpc_call ~method_ ~input =
           with
           | Ok () -> Ok None
           | Error error -> Error (of_connection_error error))
-      | "tunnel.ticket" | "tunnel.grant" ->
-          (* The stream tunnel lands in a later batch; with its flag
-             off the original refuses both with this wording. *)
-          let* _ = rpc_attachment input in
-          Error (unavailable "Browser stream tunnel is disabled.")
+      | "tunnel.ticket" -> (
+          let* session_id, connection_id = rpc_attachment input in
+          let* protocol =
+            match Json.find "protocol" input with
+            | Some value -> (
+                match Json.as_int value with
+                | Some 1 -> Ok 1
+                | _ -> Error (invalid_input "protocol must be 1"))
+            | None -> Error (invalid_input "missing field protocol")
+          in
+          match
+            Browser_connection.stream_ticket_attempt connection ~session_id
+              ~connection_id
+          with
+          | Error error -> Error (of_connection_error error)
+          | Ok attempt -> (
+              match !issue_ticket_hook with
+              | None ->
+                  Error (unavailable "Browser stream tunnel is disabled.")
+              | Some issue -> (
+                  match
+                    issue ~session_id ~connection_id ~attempt ~protocol
+                      ~on_upgrade:(fun socket ->
+                        Browser_connection.attach_stream connection
+                          ~session_id ~connection_id ~attempt ~socket)
+                  with
+                  | Ok ticket -> Ok (Some ticket)
+                  | Error message -> Error (unavailable message))))
+      | "tunnel.grant" -> (
+          let* session_id, connection_id = rpc_attachment input in
+          let* target =
+            match Json.find "target" input with
+            | None -> Error (invalid_input "missing field target")
+            | Some target -> (
+                match Browser_rpc.tunnel_target_of_json target with
+                | Error message -> Error (invalid_input message)
+                | Ok target -> Ok target)
+          in
+          let* ports =
+            match Json.find "ports" input with
+            | None -> Ok []
+            | Some (Json.Array items) ->
+                let ports = List.map Json.as_int items in
+                if
+                  List.for_all
+                    (function
+                      | Some port -> port >= 1 && port <= 65_535
+                      | None -> false)
+                    ports
+                then Ok (List.filter_map (fun port -> port) ports)
+                else Error (invalid_input "ports must be port numbers")
+            | Some _ -> Error (invalid_input "ports must be an array")
+          in
+          match
+            Browser_connection.tunnel_grant connection ~session_id
+              ~connection_id ~host:target.Browser_rpc.host ~port:target.port
+              ~ports ()
+          with
+          | Ok () -> Ok None
+          | Error error -> Error (of_connection_error error))
       | _ ->
           Error
             (invalid_input
                ("unknown experimental.browser method " ^ method_)))
   | Some _ -> Error (invalid_input "input must be an object")
+
+(* ---------- session lifecycle (connection.ts event/hook wiring) ---------- *)
+
+let rec remove_tree path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error _ -> ()
+  | info -> (
+      match info.Unix.st_kind with
+      | Unix.S_DIR ->
+          (match Sys.readdir path with
+          | entries ->
+              Array.iter
+                (fun entry -> remove_tree (Filename.concat path entry))
+                entries
+          | exception Sys_error _ -> ());
+          (try Unix.rmdir path with Unix.Unix_error _ -> ())
+      | _ -> (try Unix.unlink path with Unix.Unix_error _ -> ()))
+
+(** session.deleted: close the attachment (the grant went with the
+    session, no revoke), forget its owner record, and remove the
+    session's browser exports. *)
+let on_session_deleted session_id =
+  Browser_connection.session_deleted connection ~session_id;
+  (match !grant_forget_hook with
+  | Some forget -> (try forget ~session_id with _ -> ())
+  | None -> ());
+  remove_tree (export_root session_id)
+
+(** session.moved: the attachment belongs to the old location; close
+    and revoke it. *)
+let on_session_moved session_id =
+  Browser_connection.session_moved connection ~session_id
+
+(** session.prompt: child grant revoke (see [prompt_hook]). *)
+let on_prompt session_id =
+  match !prompt_hook with
+  | Some hook -> (try hook ~session_id with _ -> ())
+  | None -> ()
+
+let has_session session_id =
+  Browser_connection.has_session connection ~session_id

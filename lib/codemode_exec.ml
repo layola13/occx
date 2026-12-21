@@ -1513,7 +1513,10 @@ type fetch_handle = {
 }
 
 type host = {
-  entries : tool_entry list;
+  (* Mutable so a later turn can refresh the inventory when the
+     tool set changes under a live session (a browser attaching or
+     detaching registers/unregisters its tools). *)
+  mutable entries : tool_entry list;
   handler : handler;
   (* codemode/tool.ts unlisted resolver: registry tools outside the
      inventory resolve only while this request offers them direct
@@ -2093,6 +2096,10 @@ let shutdown _host = ()
    definitions). Updated per turn by the cli; a tool outside the
    inventory is callable from execute only while offered. *)
 let set_offered host names = host.offered <- names
+
+let set_entries host entries = host.entries <- entries
+
+let entries host = host.entries
 
 (* unlisted(inventory): the path's id (dots to underscores) must be
    a registry tool outside the inventory, addressed by its id or

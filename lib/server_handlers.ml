@@ -3049,11 +3049,36 @@ let session_permission_create ctx request params =
                 Managed_policy.statements_of_json
                   Server_gap.default_state.Server_gap.policies
               in
+              (* plugin-browser permission.evaluate hook: a configured
+                 deny wins over the attachment grant. *)
+              let browser_denied =
+                request.Permission.action = "browser"
+                && Browser_connection.denial
+                     (rules
+                     @ List.filter
+                         (fun rule ->
+                           not (Browser_connection.is_grant_rule rule))
+                         (Permission.rules_of_json
+                            session.Session.permissions))
+                     request.Permission.resources
+                   <> None
+              in
               let effect, pending =
+                if browser_denied then ("deny", request)
+                else
                 match
                   Permission.decide ~managed
                     ~policy:
-                      (Permission.policy_for rules session.Session.permissions)
+                      (* plugin-browser agent transform: ACCESS deny
+                         after the agent's configured rules, before
+                         the session grant. *)
+                      (Permission.from_rules
+                         [
+                           rules;
+                           Browser_connection.access_deny_rules;
+                           Permission.rules_of_json
+                             session.Session.permissions;
+                         ])
                     ~saved request
                 with
                 | Permission.Allowed -> ("allow", request)

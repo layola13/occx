@@ -24,6 +24,14 @@ type connection = {
   mutable last_write : float;
   mutable fragment_opcode : Websocket.opcode option;
   mutable fragment_data : string;
+  (* Binary-socket consumers (browser stream tunnel) distinguish
+     text/binary and observe close/pong; [None] keeps the terminal
+     behavior of [on_message] for both. *)
+  mutable on_binary : (string -> unit) option;
+  mutable on_text : (string -> unit) option;
+  mutable on_close : (int -> string -> unit) option;
+  mutable on_pong : (unit -> unit) option;
+  mutable close_notified : bool;
 }
 
 let queue conn text =
@@ -58,11 +66,32 @@ let make ~fd ~detach ~on_message ~tick ~keepalive =
     last_write = Unix.gettimeofday ();
     fragment_opcode = None;
     fragment_data = "";
+    on_binary = None;
+    on_text = None;
+    on_close = None;
+    on_pong = None;
+    close_notified = false;
   }
 
 let fd conn = conn.fd
 let is_closed conn = conn.closed
 let wants_write conn = conn.out_offset < String.length conn.out
+
+(* ws bufferedAmount: bytes queued but not yet written. *)
+let buffered_amount conn = String.length conn.out - conn.out_offset
+
+let set_on_binary conn handler = conn.on_binary <- Some handler
+let set_on_text conn handler = conn.on_text <- Some handler
+let set_on_close conn handler = conn.on_close <- Some handler
+let set_on_pong conn handler = conn.on_pong <- Some handler
+
+let notify_close conn code reason =
+  if not conn.close_notified then begin
+    conn.close_notified <- true;
+    match conn.on_close with
+    | Some handler -> (try handler code reason with _ -> ())
+    | None -> ()
+  end
 
 let flush conn =
   let remaining = String.length conn.out - conn.out_offset in
@@ -95,18 +124,35 @@ let tick conn =
     flush conn
   end
 
+let deliver conn opcode data =
+  match opcode with
+  | Websocket.Binary -> (
+      match conn.on_binary with
+      | Some handler -> handler data
+      | None -> conn.on_message data)
+  | _ -> (
+      match conn.on_text with
+      | Some handler -> handler data
+      | None -> conn.on_message data)
+
 let handle_frame conn frame =
   let open Websocket in
   match frame.opcode with
   | Ping -> queue conn (pong_frame frame.payload)
-  | Pong -> ()
+  | Pong -> (
+      match conn.on_pong with Some handler -> handler () | None -> ())
   | Close ->
-      queue_close conn
-        (Option.value (close_code frame.payload) ~default:1000)
-        "";
-      conn.closed <- conn.out_offset >= String.length conn.out
+      let code = Option.value (close_code frame.payload) ~default:1000 in
+      let reason =
+        if String.length frame.payload > 2 then
+          String.sub frame.payload 2 (String.length frame.payload - 2)
+        else ""
+      in
+      queue_close conn code "";
+      conn.closed <- conn.out_offset >= String.length conn.out;
+      notify_close conn code reason
   | Text | Binary ->
-      if frame.fin then conn.on_message frame.payload
+      if frame.fin then deliver conn frame.opcode frame.payload
       else begin
         conn.fragment_opcode <- Some frame.opcode;
         conn.fragment_data <- frame.payload
@@ -115,27 +161,39 @@ let handle_frame conn frame =
       conn.fragment_data <- conn.fragment_data ^ frame.payload;
       if frame.fin then begin
         let data = conn.fragment_data in
+        let opcode = Option.value conn.fragment_opcode ~default:Text in
         conn.fragment_opcode <- None;
         conn.fragment_data <- "";
-        conn.on_message data
+        deliver conn opcode data
       end
   | Other _ -> queue_close conn 1002 ""
 
 let readable conn =
   let chunk = Bytes.create 65536 in
   match Unix.read conn.fd chunk 0 (Bytes.length chunk) with
-  | 0 -> conn.closed <- true
+  | 0 ->
+      conn.closed <- true;
+      notify_close conn 1006 ""
   | n -> (
       match Websocket.feed conn.parser (Bytes.sub_string chunk 0 n) with
       | Websocket.Frames frames -> List.iter (handle_frame conn) frames
       | Websocket.Protocol_error _ -> queue_close conn 1002 "")
   | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
   | exception Unix.Unix_error (Unix.EWOULDBLOCK, _, _) -> ()
-  | exception _ -> conn.closed <- true
+  | exception _ ->
+      conn.closed <- true;
+      notify_close conn 1006 ""
 
 let close conn =
+  notify_close conn 1006 "";
   (try conn.detach () with _ -> ());
   try Unix.close conn.fd with _ -> ()
+
+(* ws terminate: drop the socket without a close handshake. The
+   serve loop still owns the fd close. *)
+let terminate conn =
+  conn.closed <- true;
+  try Unix.shutdown conn.fd Unix.SHUTDOWN_ALL with Unix.Unix_error _ -> ()
 
 (* --- connect handlers --- *)
 

@@ -69,11 +69,21 @@ type push_device = {
 (* Browser tunnel gateway (core/experimental/browser-tunnel.ts):
    single-use attachment-bound tickets, 30s TTL, at most 2048
    pending. The binding's on_upgrade receives the binary socket and
-   returns its inbound message handler. *)
+   returns its inbound event handlers. *)
 type browser_socket = {
   send_binary : string -> unit;
   close : int -> string -> unit;
   ping : unit -> unit;
+  buffered_amount : unit -> int;
+  ready_state : unit -> int;
+  terminate : unit -> unit;
+}
+
+type browser_handlers = {
+  on_binary : string -> unit;
+  on_text : string -> unit;
+  on_close : int -> string -> unit;
+  on_pong : unit -> unit;
 }
 
 type browser_binding = {
@@ -83,7 +93,7 @@ type browser_binding = {
   directory : string;
   workspace_id : string option;
   protocol : int;
-  on_upgrade : browser_socket -> (string -> unit);
+  on_upgrade : browser_socket -> browser_handlers;
   expires_at : int;
 }
 
@@ -156,6 +166,9 @@ type state = {
      (string * string option * string option, string) result)
     option;
   browser_tickets : (string, browser_binding) Hashtbl.t;
+  (* Server-owned local ports page traffic must never reach
+     (gateway reservedLocalPorts; the serve bound port registers). *)
+  browser_reserved_ports : (int, unit) Hashtbl.t;
   (* Client-hosted MCP servers attached over mcp.client sockets,
      stacked by name; the most recent live one serves the name
      (core/mcp/index.ts attach). *)
@@ -392,6 +405,7 @@ let make_state ?(password = None) ?(machines_enabled = false)
     push_hook = None;
     automation_prompt = None;
     browser_tickets = Hashtbl.create 16;
+    browser_reserved_ports = Hashtbl.create 4;
     mcp_attached = Hashtbl.create 8;
     automation_owner = random_uuid ();
     automation_leadership = `Unchecked;
@@ -2819,6 +2833,18 @@ let issue_browser_ticket state ~session_id ~connection_id ~generation
            ("path", Json.String "/api/experimental/browser/tunnel");
          ])
 
+(* gateway addReservedLocalPort / removeReservedLocalPort /
+   reservedLocalPorts *)
+let add_browser_reserved_port state port =
+  if port >= 1 && port <= 65_535 then
+    Hashtbl.replace state.browser_reserved_ports port ()
+
+let remove_browser_reserved_port state port =
+  Hashtbl.remove state.browser_reserved_ports port
+
+let browser_reserved_ports state =
+  Hashtbl.fold (fun port () acc -> port :: acc) state.browser_reserved_ports []
+
 let revoke_browser_attachment state ~session_id ~connection_id ~generation =
   Hashtbl.filter_map_inplace
     (fun _ binding ->
@@ -2905,10 +2931,15 @@ let connect_browser_tunnel state ~password request fd =
                 Http_server.write_all fd (Websocket.handshake_response key);
                 let conn_ref = ref None in
                 let pending = ref [] in
+                (* The mux sends from its own threads; the outbound
+                   queue is single-writer. *)
+                let queue_mutex = Mutex.create () in
                 let enqueue frame =
-                  match !conn_ref with
+                  Mutex.lock queue_mutex;
+                  (match !conn_ref with
                   | Some conn -> Pty_socket.queue conn frame
-                  | None -> pending := !pending @ [ frame ]
+                  | None -> pending := !pending @ [ frame ]);
+                  Mutex.unlock queue_mutex
                 in
                 let socket =
                   {
@@ -2917,24 +2948,54 @@ let connect_browser_tunnel state ~password request fd =
                         enqueue (Websocket.binary_frame data));
                     close =
                       (fun code reason ->
-                        match !conn_ref with
+                        Mutex.lock queue_mutex;
+                        (match !conn_ref with
                         | Some conn ->
                             Pty_socket.queue_close conn code reason
                         | None ->
-                            enqueue
-                              (Websocket.close_frame ~reason code));
+                            pending :=
+                              !pending
+                              @ [ Websocket.close_frame ~reason code ]);
+                        Mutex.unlock queue_mutex);
                     ping =
                       (fun () ->
                         enqueue (Websocket.encode_frame Websocket.Ping ""));
+                    buffered_amount =
+                      (fun () ->
+                        match !conn_ref with
+                        | Some conn -> Pty_socket.buffered_amount conn
+                        | None ->
+                            List.fold_left
+                              (fun acc frame -> acc + String.length frame)
+                              0 !pending);
+                    ready_state =
+                      (fun () ->
+                        match !conn_ref with
+                        | Some conn ->
+                            if Pty_socket.is_closed conn then 3 else 1
+                        | None -> 1);
+                    terminate =
+                      (fun () ->
+                        match !conn_ref with
+                        | Some conn -> Pty_socket.terminate conn
+                        | None -> ());
                   }
                 in
-                let on_message = binding.on_upgrade socket in
+                let handlers = binding.on_upgrade socket in
                 let conn =
                   Pty_socket.make ~fd ~detach:(fun () -> ())
-                    ~on_message ~tick:(fun () -> ()) ~keepalive:None
+                    ~on_message:handlers.on_binary ~tick:(fun () -> ())
+                    ~keepalive:None
                 in
+                Pty_socket.set_on_binary conn handlers.on_binary;
+                Pty_socket.set_on_text conn handlers.on_text;
+                Pty_socket.set_on_close conn handlers.on_close;
+                Pty_socket.set_on_pong conn handlers.on_pong;
+                Mutex.lock queue_mutex;
                 conn_ref := Some conn;
                 List.iter (Pty_socket.queue conn) !pending;
+                pending := [];
+                Mutex.unlock queue_mutex;
                 Ok conn))
     | _ -> Error (ws_empty 403)
 

@@ -5056,7 +5056,11 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
   ctx_ref := Some ctx;
   shell_notice_ctx := Some ctx;
   install_console_watch_host ctx;
-  Session_deep.prompt_hook := Console_watch.on_prompt;
+  Session_deep.prompt_hook :=
+    (fun session_id ->
+      Console_watch.on_prompt session_id;
+      Browser_tools.on_prompt session_id);
+  Session_deep.moved_hook := Browser_tools.on_session_moved;
   (* Remote documents reload (config.ts): WellKnown.Event.Updated
      and the 10-minute well-known manifest poll re-resolve the
      well-known documents into entries/catalog/agents; a failed
@@ -5627,8 +5631,22 @@ let agent_info ctx agent_id =
    else first selectable. *)
 let default_agent_id ctx = (Agent.select ctx.agents None).Agent.id
 
+(* plugin-browser agent transform: ACCESS deny appended after every
+   agent's configured rules, so the browser tools and their skill
+   hide until an attachment's session grant (later rules) allows
+   them. A configured agent deny still wins at call time through
+   Browser_connection.denial, not through listing. *)
 let policy_of (agent : Agent.info) (session : Session.t) =
-  Permission.policy_for agent.Agent.permissions session.Session.permissions
+  Permission.from_rules
+    [
+      agent.Agent.permissions;
+      Browser_connection.access_deny_rules;
+      Permission.rules_of_json session.Session.permissions;
+    ]
+
+let agent_policy_of (agent : Agent.info) =
+  Permission.from_rules
+    [ agent.Agent.permissions; Browser_connection.access_deny_rules ]
 
 
 (* System prompt assembly (session/model-request.ts baseTranscript +
@@ -6145,7 +6163,7 @@ let system_parts_for ?directory ?session ctx agent =
     |> Instructions.available
          (match session with
           | Some session -> policy_of agent session
-          | None -> Permission.from_rules [ agent.Agent.permissions ])
+          | None -> agent_policy_of agent)
   in
   (* mcp/instructions.ts: server instructions for servers with a
      reachable tool, first in session/context.ts order. The registry
@@ -6160,7 +6178,7 @@ let system_parts_for ?directory ?session ctx agent =
             ~policy:
               (match session with
                | Some session -> policy_of agent session
-               | None -> Permission.from_rules [ agent.Agent.permissions ])
+               | None -> agent_policy_of agent)
             registry
         with
         | [] -> []
@@ -11359,6 +11377,57 @@ and ensure_codemode ?ask ?saved ctx (session : Session.t) ~agent_id
     codemode_warmup_started := true;
     ignore (Thread.create Codemode_exec.warmup ())
   end;
+  (* tool.ts snapshot: hidden (model policy) and whole-tool
+     permission-denied tools never enter the Code Mode inventory, so
+     the runtime catalog/search cannot offer them. Rebuilt every
+     turn: a browser attaching/detaching (or any gate/permission
+     change) refreshes the cached host's inventory, matching the
+     catalog text the runner rebuilds per request. *)
+  let codemode_entries () =
+    let policy = policy_of (agent_info ctx agent_id) session in
+    let gates = namespace_gates ~session_id:session.Session.id ctx in
+    Codemode_exec.registry_entries ~mode
+      ~input_schemas:Runner_provider.tool_schemas
+      ~output_schemas:Runner_provider.tool_output_schemas
+      ~subagent_join:(flag_of ctx "subagent_join")
+      ~codemode_shell_timeout:(flag_of ctx "codemode_shell_timeout")
+      ~shell_name:
+        (Shell_select.name
+           (Shell_select.resolve_service ctx.config_wire.Config_wire.shell
+              Shell_select.Compat))
+      ~gates
+      ?artifact_description:
+        (if gates.Tool_namespace.artifacts then
+           Some (artifact_description_of ctx)
+         else None)
+      ~image:(media_available ctx "image")
+      ~video:(media_available ctx "video")
+      ~machines:(flag_of ctx "machines")
+      ~decision:(media_models ctx "decision" <> [])
+      ~hidden:
+        (Codemode.model_tools_hidden
+           ?model:
+             (if model.Message.id = "" then None
+              else
+                match
+                  Models_catalog.find_model ctx.catalog model.providerID
+                    model.id
+                with
+                | Some info -> Some (info.id, info.model_id)
+                | None -> Some (model.id, model.id))
+           ~websearch:(websearch_available ctx)
+           ~full_codemode:mode.full ())
+      ~denied_actions:
+        (List.filter
+           (Permission.is_action_denied policy)
+           (List.map
+              (fun (d : Tool_loop.definition) -> d.permission_action)
+              Tool_loop.registry))
+      ()
+  in
+  (match Hashtbl.find_opt codemode_hosts session.id with
+  | Some host -> Codemode_exec.set_entries host (codemode_entries ())
+  | None -> ());
   if not (Hashtbl.mem codemode_hosts session.id) then (
     let generate ~model ~system ~prompt ~output =
       let model =
@@ -11633,50 +11702,8 @@ and ensure_codemode ?ask ?saved ctx (session : Session.t) ~agent_id
             api_response_body = response.body;
           }
     in
-    (* tool.ts snapshot: hidden (model policy) and whole-tool
-       permission-denied tools never enter the Code Mode inventory,
-       so the runtime catalog/search cannot offer them. The host is
-       cached per session, as are its mode/gates. *)
-    let policy = policy_of (agent_info ctx agent_id) session in
     let host =
-      Codemode_exec.spawn ~api:codemode_api
-        ~entries:
-          (Codemode_exec.registry_entries ~mode
-             ~input_schemas:Runner_provider.tool_schemas
-             ~output_schemas:Runner_provider.tool_output_schemas
-             ~subagent_join:(flag_of ctx "subagent_join")
-             ~codemode_shell_timeout:(flag_of ctx "codemode_shell_timeout")
-             ~shell_name:
-               (Shell_select.name
-                  (Shell_select.resolve_service
-                     ctx.config_wire.Config_wire.shell Shell_select.Compat))
-             ~gates:(namespace_gates ~session_id:session.Session.id ctx)
-             ~artifact_description:
-               (artifact_description_of ctx)
-             ~image:(media_available ctx "image")
-             ~video:(media_available ctx "video")
-             ~machines:(flag_of ctx "machines")
-             ~decision:(media_models ctx "decision" <> [])
-             ~hidden:
-               (Codemode.model_tools_hidden
-                  ?model:
-                    (if model.Message.id = "" then None
-                     else
-                       match
-                         Models_catalog.find_model ctx.catalog
-                           model.providerID model.id
-                       with
-                       | Some info -> Some (info.id, info.model_id)
-                       | None -> Some (model.id, model.id))
-                  ~websearch:(websearch_available ctx)
-                  ~full_codemode:mode.full ())
-             ~denied_actions:
-               (List.filter
-                  (Permission.is_action_denied policy)
-                  (List.map
-                     (fun (d : Tool_loop.definition) -> d.permission_action)
-                     Tool_loop.registry))
-             ())
+      Codemode_exec.spawn ~api:codemode_api ~entries:(codemode_entries ())
         ~handler ()
     in
     (* Durable agent()/shell phases and plugin execute hooks enter
@@ -19373,6 +19400,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
               (match result with
                | Ok () ->
                    Console_watch.on_session_deleted session_id;
+                   Browser_tools.on_session_deleted session_id;
                    Goal_wire.notify_deleted session_id;
                    Claude_agent.remove ~getenv:Sys.getenv_opt
                      ~storage:(Claude_agent.default_storage ())
@@ -21643,6 +21671,7 @@ let session_delete_command args =
             (match result with
              | Ok output ->
                  Console_watch.on_session_deleted session_id;
+                 Browser_tools.on_session_deleted session_id;
                  (match ctx.wired with
                   | Some wired ->
                       ignore (Store_wiring.remove_session wired session_id)
@@ -23602,6 +23631,10 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
           in
           let bound_port = Http_server.port_of_socket fd in
           Http_server.set_server_port bound_port;
+          (* process.ts: the server's own port is reserved against
+             browser egress. *)
+          Server_gap.add_browser_reserved_port Server_gap.default_state
+            bound_port;
           Server_gap.configure ~password:resolved.password ();
           let url = Service.service_url resolved.hostname bound_port in
           (* server.info: bound url + machine hostname
@@ -25173,100 +25206,259 @@ let configure_server_hooks ctx ~directory ~mcp_registry =
              ("name", Json.String provider.name);
            ])
        Tool_hooks.Websearch.providers_sorted);
-  (* plugin-browser (opencode.browser): grant/revoke write the
-     ACCESS allow rules into session.permissions (machine.ts
-     reconcileBrowserPermissions); refuse reads config/agent/session
-     rules minus the grant, deny only, never prompts. *)
+  (* plugin-browser (opencode.browser, connection.ts): grant/revoke
+     write the ACCESS allow rules into session.permissions
+     (machine.ts reconcileBrowserPermissions), recording the grant
+     owner in plugin storage first / forgetting it after revoke so a
+     crash's stale grant is reconciled at startup; refuse reads
+     config/agent/session rules minus the grant, deny only, never
+     prompts. *)
+  let browser_storage_namespace =
+    Cli_wire.plugin_storage_namespace "opencode.browser"
+  in
+  let browser_grant_key session_id =
+    browser_storage_namespace ^ "grant:" ^ session_id
+  in
+  let browser_db = Option.map Store_wiring.db ctx.wired in
+  let browser_storage_set key value =
+    match browser_db with
+    | Some db -> Kv.set db key value
+    | None -> ()
+  in
+  let browser_storage_remove key =
+    match browser_db with
+    | Some db -> Kv.remove db key
+    | None -> ()
+  in
+  let browser_owner_json =
+    Json.Object
+      [
+        ("host", Json.String (Unix.gethostname ()));
+        ("pid", Json.Number (string_of_int (Unix.getpid ())));
+        ( "location",
+          Json.Object [ ("directory", Json.String directory) ] );
+      ]
+  in
   let browser_write_permissions session_id allow =
     match Session_store.get ctx.store session_id with
     | None -> false
-    | Some session ->
-        let is_grant rule =
-          Json.find "effect" rule = Some (Json.String "allow")
-          && ((Json.find "action" rule = Some (Json.String "browser")
-               && Json.find "resource" rule = Some (Json.String "*"))
-              || (Json.find "action" rule = Some (Json.String "skill")
-                  && Json.find "resource" rule
-                     = Some (Json.String "browser")))
-        in
+    | Some session -> (
         let current =
           match session.Session.permissions with
-          | Some (Json.Array rules) -> rules
-          | _ -> []
+          | None -> None
+          | Some _ ->
+              Some (Permission.rules_of_json session.Session.permissions)
         in
-        let kept = List.filter (fun rule -> not (is_grant rule)) current in
-        let access =
-          [
-            Json.Object
-              [
-                ("action", Json.String "browser");
-                ("resource", Json.String "*");
-                ("effect", Json.String "allow");
-              ];
-            Json.Object
-              [
-                ("action", Json.String "skill");
-                ("resource", Json.String "browser");
-                ("effect", Json.String "allow");
-              ];
-          ]
-        in
-        session.Session.permissions <-
-          Some (Json.Array (if allow then kept @ access else kept));
-        persist_session ctx session;
-        true
+        match
+          Browser_connection.reconcile_browser_permissions current allow
+        with
+        | None -> true
+        | Some rules ->
+            session.Session.permissions <-
+              Some
+                (Json.Array
+                   (List.map
+                      (fun (rule : Permission.rule) ->
+                        Json.Object
+                          [
+                            ("action", Json.String rule.action);
+                            ("resource", Json.String rule.resource);
+                            ( "effect",
+                              Json.String
+                                (Permission.effect_to_string rule.effect) );
+                          ])
+                      rules));
+            persist_session ctx session;
+            true)
   in
+  (* reconcileStaleGrants: a crash or SIGKILL skips the revokes, so a
+     session keeps its grant with no attachment behind it. Revoke
+     this location's recorded grants except those of a process that
+     still runs (several servers can share one database). Runs
+     before the RPC registers, so no attach here can race it. *)
+  let browser_reconcile_stale_grants () =
+    match browser_db with
+    | None -> ()
+    | Some db ->
+        let prefix = browser_storage_namespace ^ "grant:" in
+        List.iter
+          (fun (entry : Kv.entry) ->
+            let owner =
+              match
+                ( Json.find "host" entry.value,
+                  Json.find "pid" entry.value,
+                  Json.find "location" entry.value )
+              with
+              | Some (Json.String host), Some pid, Some location -> (
+                  match
+                    ( Json.as_int pid,
+                      Json.find "directory" location,
+                      Json.find "workspaceID" location )
+                  with
+                  | Some pid, Some (Json.String owner_directory), workspace ->
+                      Some
+                        ( host,
+                          pid,
+                          owner_directory,
+                          match workspace with
+                          | Some (Json.String id) -> Some id
+                          | _ -> None )
+                  | _ -> None)
+              | _ -> None
+            in
+            match owner with
+            | None -> ()
+            | Some (host, pid, owner_directory, workspace_id) ->
+                let running =
+                  if host <> Unix.gethostname () then true
+                  else
+                    try
+                      Unix.kill pid 0;
+                      true
+                    with Unix.Unix_error (Unix.EPERM, _, _) -> true
+                    | Unix.Unix_error _ -> false
+                in
+                if
+                  owner_directory = directory && workspace_id = None
+                  && not running
+                then begin
+                  let session_id =
+                    String.sub entry.key (String.length prefix)
+                      (String.length entry.key - String.length prefix)
+                  in
+                  ignore (browser_write_permissions session_id false);
+                  browser_storage_remove entry.key
+                end)
+          (Kv.scan_all db prefix)
+  in
+  browser_reconcile_stale_grants ();
   Browser_tools.grant_hook :=
     Some
       (fun ~session_id ~connection_id:_ ->
+        (* The owner is recorded before the grant, so a stored grant
+           always has one. *)
+        browser_storage_set (browser_grant_key session_id)
+          browser_owner_json;
         browser_write_permissions session_id true);
   Browser_tools.revoke_hook :=
     Some
       (fun ~session_id ~connection_id:_ ->
-        ignore (browser_write_permissions session_id false));
+        ignore (browser_write_permissions session_id false);
+        browser_storage_remove (browser_grant_key session_id));
+  Browser_tools.grant_forget_hook :=
+    Some
+      (fun ~session_id ->
+        browser_storage_remove (browser_grant_key session_id));
   Browser_tools.refuse_hook :=
     Some
       (fun ~session_id operations ->
         match Session_store.get ctx.store session_id with
         | None -> Some ("Session not found: " ^ session_id)
         | Some session ->
-            let agent =
-              agent_info ctx
-                (Option.value session.Session.agent ~default:"build")
+            (* rulesFor: the agent's configured rules (an agent core
+               cannot resolve is denied everything), then the
+               session's own rules minus the grant. The ACCESS deny
+               appended for listing is not part of this read. *)
+            let configured =
+              match session.Session.agent with
+              | Some agent_id -> (
+                  match Agent.resolve ctx.agents (Some agent_id) with
+                  | Some agent -> agent.Agent.permissions
+                  | None ->
+                      [
+                        {
+                          Permission.action = "*";
+                          resource = "*";
+                          effect = Permission.Deny;
+                        };
+                      ])
+              | None ->
+                  (agent_info ctx (default_agent_id ctx)).Agent.permissions
             in
             let session_rules =
               Permission.rules_of_json session.Session.permissions
-              |> List.filter (fun (rule : Permission.rule) ->
-                     not
-                       (rule.effect = Permission.Allow
-                        && ((rule.action = "browser" && rule.resource = "*")
-                            || (rule.action = "skill"
-                                && rule.resource = "browser"))))
+              |> List.filter (fun rule ->
+                     not (Browser_connection.is_grant_rule rule))
             in
-            let policy =
-              Permission.from_rules
-                [ agent.Agent.permissions; session_rules ]
-            in
-            List.find_map
-              (fun operation ->
-                if
-                  Permission.evaluate_all policy "browser" [ operation ]
-                  = Permission.Deny
-                then
-                  Some
-                    (if operation = "preview" then
-                       "[browser.denied] Showing a workspace file in the \
-                        browser (permission browser.preview) is denied for \
-                        this agent by configuration; no action ran. Do not \
-                        retry it."
-                     else
-                       Printf.sprintf
-                         "[browser.denied] browser.%s is denied for this \
-                          agent by configuration; no action ran. Do not \
-                          retry it."
-                         operation)
-                else None)
+            Browser_connection.denial (configured @ session_rules)
               operations);
+  Browser_tools.attach_guard_hook :=
+    Some
+      (fun ~session_id ->
+        match Session_store.get ctx.store session_id with
+        | None -> Error "Session not found."
+        | Some session ->
+            if session.Session.location.directory <> directory then
+              Error "Session belongs to another location."
+            else Ok ());
+  Browser_tools.prompt_hook :=
+    Some
+      (fun ~session_id ->
+        (* A child copies its parent's permissions, grant included,
+           but not the attachment: revoke while its prompt is
+           admitted, unless it has an attachment of its own. *)
+        match Session_store.get ctx.store session_id with
+        | Some session
+          when session.Session.parentID <> None
+               && List.exists Browser_connection.is_grant_rule
+                    (Permission.rules_of_json session.Session.permissions)
+               && not (Browser_tools.has_session session_id) ->
+            ignore (browser_write_permissions session_id false)
+        | _ -> ());
+  Browser_tools.stream_enabled_hook :=
+    Some (fun () -> flag_of ctx "browser_stream_tunnel");
+  Browser_tools.reserved_local_ports_hook :=
+    Some
+      (fun () -> Server_gap.browser_reserved_ports Server_gap.default_state);
+  Browser_tools.revoke_attachment_hook :=
+    Some
+      (fun ~session_id ~connection_id ~attempt ->
+        Server_gap.revoke_browser_attachment Server_gap.default_state
+          ~session_id ~connection_id ~generation:attempt);
+  Browser_tools.issue_ticket_hook :=
+    Some
+      (fun ~session_id ~connection_id ~attempt ~protocol:_ ~on_upgrade ->
+        Server_gap.issue_browser_ticket Server_gap.default_state ~session_id
+          ~connection_id ~generation:attempt ~directory
+          ~on_upgrade:(fun socket ->
+            let mux_socket : Browser_stream_mux.socket =
+              {
+                send =
+                  (fun data ->
+                    try
+                      socket.Server_gap.send_binary data;
+                      Ok ()
+                    with exn -> Error (Printexc.to_string exn));
+                buffered_amount = socket.Server_gap.buffered_amount;
+                ready_state = socket.Server_gap.ready_state;
+                ping = socket.Server_gap.ping;
+                close = socket.Server_gap.close;
+                terminate = socket.Server_gap.terminate;
+              }
+            in
+            match on_upgrade mux_socket with
+            | Some mux ->
+                {
+                  Server_gap.on_binary =
+                    Browser_stream_mux.feed_binary mux;
+                  on_text =
+                    (fun _ -> Browser_stream_mux.feed_text mux);
+                  on_close =
+                    (fun code reason ->
+                      Browser_stream_mux.socket_closed mux ~code ~reason);
+                  on_pong = (fun () -> Browser_stream_mux.pong mux);
+                }
+            | None ->
+                socket.Server_gap.close
+                  Browser_stream_mux.close_attachment_closed
+                  "attachment closed";
+                {
+                  Server_gap.on_binary = (fun _ -> ());
+                  on_text = (fun _ -> ());
+                  on_close = (fun _ _ -> ());
+                  on_pong = (fun () -> ());
+                })
+          ());
   Server_gap.rpc_handler_hook :=
     Some
       (fun ~rpc_id ~method_ ~input ->
@@ -25542,7 +25734,8 @@ let serve_command args =
                        in
                        (match result with
                        | Ok () ->
-                           Console_watch.on_session_deleted session_id
+                           Console_watch.on_session_deleted session_id;
+                           Browser_tools.on_session_deleted session_id
                        | Error _ -> ());
                        result)
                      ctx.store
