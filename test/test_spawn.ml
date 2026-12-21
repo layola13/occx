@@ -46,6 +46,7 @@ let read_all fd =
   Buffer.contents buf
 
 let main () =
+  Unix.putenv "OPENCODE_PTY_DEBUG" "1";
   diag
     (Printf.sprintf "start os_type=%s cwd=%s" Sys.os_type (Sys.getcwd ()));
   step "devnull";

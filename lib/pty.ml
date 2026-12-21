@@ -174,9 +174,15 @@ let spawn ~command ~args ~cwd ~env ~cols ~rows =
              | None -> false)
       |> Array.of_list
     in
+    let debug = Sys.getenv_opt "OPENCODE_PTY_DEBUG" <> None in
+    if debug then
+      Printf.eprintf "conpty: ocaml spawn command=%s cwd=%s env=%d\n%!"
+        command cwd (Array.length env);
     let pid, input, master, conpty, process_handle, job_handle =
       spawn_conpty_native argv env cwd cols rows
     in
+    if debug then
+      Printf.eprintf "conpty: ocaml spawn returned pid=%d\n%!" pid;
     (* No set_nonblock: Windows pipes have no non-blocking mode in
        the OCaml Unix library; poll_proc checks readiness with
        Spawn.select (PeekNamedPipe) before reading instead.  The

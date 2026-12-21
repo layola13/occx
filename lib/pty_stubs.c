@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
@@ -192,6 +193,22 @@ static int ocaml_conpty_load(void) {
   return available;
 }
 
+/* Stage markers for CI diagnosis, gated so the shipped binary
+   stays quiet: OPENCODE_PTY_DEBUG=1 (test_spawn sets it). */
+static int ocaml_conpty_debug(void) {
+  const char *value = getenv("OPENCODE_PTY_DEBUG");
+  return value && value[0] && value[0] != '0';
+}
+
+#define OCAML_CONPTY_DEBUG(...)                                            \
+  do {                                                                     \
+    if (ocaml_conpty_debug()) {                                            \
+      fprintf(stderr, "conpty: " __VA_ARGS__);                             \
+      fputc('\n', stderr);                                                 \
+      fflush(stderr);                                                      \
+    }                                                                      \
+  } while (0)
+
 static int ocaml_conpty_errno(DWORD error) {
   switch (error) {
   case ERROR_FILE_NOT_FOUND:
@@ -271,7 +288,10 @@ static int ocaml_conpty_append_arg(char **buf, size_t *len, size_t *cap,
 CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
                                       value cols, value rows) {
   CAMLparam5(argv, env, cwd, cols, rows);
-  CAMLlocal1(result);
+  CAMLlocal4(result, hpcon_value, process_value, job_value);
+  OCAML_CONPTY_DEBUG("spawn entry argc=%d envc=%d cwd=%s",
+                     (int)Wosize_val(argv), (int)Wosize_val(env),
+                     String_val(cwd));
   if (!ocaml_conpty_load()) unix_error(ENOSYS, "pty_spawn_conpty", Nothing);
 
   int argc = Wosize_val(argv);
@@ -323,6 +343,8 @@ CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
      inheritable.  The pseudoconsole duplicates its two ends into
      conhost; our two ends are the parent's alone (the close-on-
      exec the OCaml side also requests is then a no-op). */
+  OCAML_CONPTY_DEBUG("cmdline=%s env_bytes=%u", cmdline,
+                     (unsigned)env_size);
   if (!CreatePipe(&input_read, &input_write, NULL, 65536) ||
       !CreatePipe(&output_read, &output_write, NULL, 65536)) {
     error = GetLastError();
@@ -331,6 +353,8 @@ CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
   {
     HRESULT hr = ocaml_create_pseudo_console(
         ocaml_conpty_size(cols, rows), input_read, output_write, 0, &hpcon);
+    OCAML_CONPTY_DEBUG("CreatePseudoConsole hr=0x%08lx hpcon=%p",
+                       (unsigned long)hr, hpcon);
     if (FAILED(hr)) {
       error = (DWORD)hr;
       goto fail;
@@ -364,6 +388,7 @@ CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
     }
   }
 
+  OCAML_CONPTY_DEBUG("attribute list ok");
   job = CreateJobObjectA(NULL, NULL);
   if (job) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
@@ -399,6 +424,7 @@ CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
      resolved the command.  A relative path containing a
      separator is made absolute against the spawn cwd there,
      since this search does not use lpCurrentDirectory. */
+  OCAML_CONPTY_DEBUG("job=%p, CreateProcessA", job);
   if (!CreateProcessA(NULL, cmdline, NULL, NULL, FALSE,
                       EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
                       env_block, ccwd[0] != '\0' ? ccwd : NULL,
@@ -406,10 +432,13 @@ CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
     error = GetLastError();
     goto fail;
   }
+  OCAML_CONPTY_DEBUG("CreateProcessA pid=%lu process=%p",
+                     (unsigned long)process.dwProcessId, process.hProcess);
   if (job && !AssignProcessToJobObject(job, process.hProcess)) {
     CloseHandle(job);
     job = NULL;
   }
+  OCAML_CONPTY_DEBUG("assign done job=%p, resume", job);
   ResumeThread(process.hThread);
   CloseHandle(process.hThread);
 
@@ -419,16 +448,27 @@ CAMLprim value ocaml_pty_spawn_conpty(value argv, value env, value cwd,
   free(env_block);
   free(ccwd);
 
+  /* Allocate the nativeints into roots before the tuple:
+     Store_field(result, i, caml_copy_nativeint(...)) would
+     compute &Field(result, i) in an unspecified order against
+     an allocation that can move result, writing through a
+     stale address and corrupting the heap. */
+  hpcon_value = caml_copy_nativeint((intnat)hpcon);
+  process_value = caml_copy_nativeint((intnat)process.hProcess);
+  job_value = caml_copy_nativeint((intnat)job);
   result = caml_alloc_tuple(6);
   Store_field(result, 0, Val_int((int)process.dwProcessId));
   Store_field(result, 1, Val_long((intnat)input_write));
   Store_field(result, 2, Val_long((intnat)output_read));
-  Store_field(result, 3, caml_copy_nativeint((intnat)hpcon));
-  Store_field(result, 4, caml_copy_nativeint((intnat)process.hProcess));
-  Store_field(result, 5, caml_copy_nativeint((intnat)job));
+  Store_field(result, 3, hpcon_value);
+  Store_field(result, 4, process_value);
+  Store_field(result, 5, job_value);
+  OCAML_CONPTY_DEBUG("spawn return pid=%lu",
+                     (unsigned long)process.dwProcessId);
   CAMLreturn(result);
 
 fail:
+  OCAML_CONPTY_DEBUG("spawn fail error=%lu", (unsigned long)error);
   if (attrs) {
     DeleteProcThreadAttributeList(attrs);
     free(attrs);
