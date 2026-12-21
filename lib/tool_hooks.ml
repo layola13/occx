@@ -1048,6 +1048,15 @@ module Websearch = struct
   let hosted_provider =
     { id = "opencode"; name = "OpenCode Web Search"; env = "OPENCODE_API_KEY" }
 
+  (* The Claude Agent web-search provider (claude-agent/
+     websearch.ts): offered only while the Claude Agent
+     integration is connected, never made the default by
+     registration alone; the host adds it through
+     [make_service ~providers] and executes it through the local
+     claude subprocess. *)
+  let claude_provider =
+    { id = "claude-agent"; name = "Claude Agent"; env = "" }
+
   (* providers() sorts by name (localeCompare). *)
   let providers_sorted =
     List.sort (fun a b -> String.compare a.name b.name) providers

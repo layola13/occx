@@ -5412,6 +5412,10 @@ let runner_config ?session ?tools ?kind ?output_cap ?verbatim_system
     ?catalog_state_on_change:(snd (catalog_state_for ctx session))
     ?parent_session_id:
       (Option.bind session (fun (session : Session.t) -> session.parentID))
+    ?fork_session_id:
+      (Option.bind session (fun (session : Session.t) ->
+           Option.map (fun (fork : Session.fork) -> fork.sessionID)
+             session.fork))
     ?catalog_state:
       (match (session, ctx.wired) with
        | Some (session : Session.t), Some wired ->
@@ -7217,12 +7221,19 @@ let websearch_service ctx =
     | Some _ -> true
     | None -> Sys.getenv_opt "OPENCODE_API_KEY" <> None
   in
+  (* Claude Agent web search is offered only while its
+     integration is connected (claude-agent/websearch.ts); the
+     selection reload on credential switch is the service cache
+     below, rebuilt per context. *)
+  let claude_connected =
+    Credential.active_entry ctx.credentials Claude_agent.provider_id <> None
+  in
   let providers =
     let all =
-      if hosted then
-        Tool_hooks.Websearch.providers
-        @ [ Tool_hooks.Websearch.hosted_provider ]
-      else Tool_hooks.Websearch.providers
+      Tool_hooks.Websearch.providers
+      @ (if hosted then [ Tool_hooks.Websearch.hosted_provider ] else [])
+      @ (if claude_connected then [ Tool_hooks.Websearch.claude_provider ]
+         else [])
     in
     (* config/plugin/policy.ts: websearch.use / integration.use deny
        removes the provider (every builtin shares its integration). *)
@@ -7238,10 +7249,66 @@ let websearch_service ctx =
   Tool_hooks.Websearch.make_service ~configured ~kv_get ~kv_set ~kv_remove
     ~providers
     ~execute:(fun provider ~query ->
-      Tool_hooks.Websearch.execute_provider_credential websearch_transport
-        ~user_agent:
-          (Printf.sprintf "opencode/%s/%s/cli" app_channel version)
-        ~credential:(credential provider) provider ~query)
+      if provider.id = Claude_agent.provider_id then
+        (* Searches go through the same connection as chats, on
+           the account folder chats used last when it is still in
+           the configured pool. *)
+        let snapshot =
+          List.find_opt
+            (fun (snap : Models_catalog.snapshot) ->
+              snap.provider.id = Claude_agent.provider_id)
+            ctx.catalog
+        in
+        let settings =
+          Option.bind snapshot (fun snap -> snap.provider.settings)
+        in
+        let connection =
+          match snapshot with
+          | Some snapshot ->
+              Claude_agent_proc.connection_env Sys.getenv_opt
+                ~settings:snapshot.provider.settings
+                ~headers:snapshot.provider.headers
+                ~body:snapshot.provider.body
+          | None -> []
+        in
+        let storage = Claude_agent.default_storage () in
+        let last =
+          match storage.get Claude_agent.accounts_last_key with
+          | Some (Json.String dir) -> Some dir
+          | _ -> None
+        in
+        let dirs =
+          Claude_agent_proc.config_dirs Sys.getenv_opt
+            (Option.bind settings (Json.find "configDir"))
+        in
+        let connection =
+          match last with
+          | Some dir when List.mem dir dirs ->
+              ("CLAUDE_CONFIG_DIR", dir)
+              :: List.remove_assoc "CLAUDE_CONFIG_DIR" connection
+          | _ -> connection
+        in
+        (try
+           Ok
+             (List.map
+                (fun (hit : Claude_agent.search_result) ->
+                  {
+                    Tool_web.Websearch.url = hit.url;
+                    title = Some hit.title;
+                    content = hit.content;
+                    published = None;
+                  })
+                (Claude_agent.web_search ~getenv:Sys.getenv_opt ~connection
+                   ~query))
+         with Claude_agent.Failure failure ->
+           Error
+             (Tool_hooks.Websearch.execute_error
+                ?status:failure.status failure.message))
+      else
+        Tool_hooks.Websearch.execute_provider_credential websearch_transport
+          ~user_agent:
+            (Printf.sprintf "opencode/%s/%s/cli" app_channel version)
+          ~credential:(credential provider) provider ~query)
     ()
 
 let websearch_services : (context * Tool_hooks.Websearch.service) list ref =

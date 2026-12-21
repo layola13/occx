@@ -230,6 +230,9 @@ let run_request ~getenv ~storage ~session_id ~history ~tools ~emit =
   Claude_agent.run
     {
       Claude_agent.session_id;
+      source_id = None;
+      config_dirs = [];
+      watch = None;
       model = "opus";
       effort = Some "high";
       max_output_tokens = None;
@@ -326,7 +329,7 @@ let test_pure () =
   let init =
     Claude_agent_proc.initialize_request
       ~system:(Claude_agent_proc.Preset_append "append-text")
-      ~tools:[ lookup_tool ]
+      ~tools:[ lookup_tool ] ()
   in
   let text = Json.to_string init in
   check "init hooks" (contains text {|"hookCallbackIds":["hook_0"]|});

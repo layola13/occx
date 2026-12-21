@@ -143,6 +143,16 @@ let argv ~model ~effort ~include_partial ~session_id ~resume ~persist =
   @ (if persist then [] else [ "--no-session-persistence" ])
   @ [ "--settings"; {|{"disableAllHooks":true}|} ]
 
+(* claude/websearch.ts query options as the SDK spawns them
+   (websearch recording): thinking disabled, two turns at most,
+   the haiku model, WebSearch the only tool, nothing persisted. *)
+let argv_websearch =
+  [ "--output-format"; "stream-json"; "--verbose"; "--input-format";
+    "stream-json"; "--thinking=disabled"; "--max-turns=2"; "--model=haiku";
+    "--allowedTools=WebSearch"; "--tools=WebSearch"; "--setting-sources=";
+    "--strict-mcp-config"; "--permission-mode=dontAsk";
+    "--no-session-persistence"; "--settings"; {|{"disableAllHooks":true}|} ]
+
 type system =
   | Preset_append of string (* claude_code preset + append *)
   | Replace of string list (* utility: opencode's own prompt *)
@@ -168,8 +178,8 @@ type tool_def = {
    callback ids (hook_0 PreToolUse, hook_1 PostToolUse), the
    in-process MCP server manifest, system prompt form, no skills,
    and bare-name tool aliases when tools are offered. *)
-let initialize_request ~system ~tools =
-  let fields = [ ("subtype", Json.String "initialize") ] in let fields = fields @ [
+let initialize_request ?(hooks = true) ~system ~tools () =
+  let fields = [ ("subtype", Json.String "initialize") ] in let fields = if not hooks then fields else fields @ [
         ( "hooks", Json.Object [ ( "PreToolUse", Json.Array [ Json.Object [
                         ( "hookCallbackIds",
                           Json.Array [ Json.String "hook_0" ] ); ]; ] ); ( "PostToolUse",
@@ -282,6 +292,16 @@ let send_user proc ?priority ~uuid content = send proc (Json.Object ([
                [ ("role", Json.String "user"); ("content", content) ] );
            ("parent_tool_use_id", Json.Null);
            ("client_composed", Json.Bool true); ]))
+
+(* The SDK string-prompt user frame (websearch recording): no
+   uuid, empty session_id, the query as one text block. *)
+let send_user_text proc text = send proc (Json.Object [
+      ("type", Json.String "user"); ("session_id", Json.String "");
+      ( "message", Json.Object [ ("role", Json.String "user");
+            ( "content", Json.Array [ Json.Object [
+                    ("type", Json.String "text"); ("text", Json.String text); ]; ] );
+          ] );
+      ("parent_tool_use_id", Json.Null); ("client_composed", Json.Bool true); ])
 
 let poll_exit proc = if proc.exit_status = None then
     match Unix.waitpid [ Unix.WNOHANG ] proc.pid with | 0, _ -> () | _, status ->

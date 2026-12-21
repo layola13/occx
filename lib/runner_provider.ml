@@ -5781,9 +5781,11 @@ let prepare config request =
    (x-opencode-session-id) of the original become fields here:
    primary runs on the session's parked process with tools and
    the claude_code preset system; compaction/generate are
-   throwaway branches with tools and the same preset (forkSession
-   is cut, they replay a checkpoint); title and other utility
-   kinds run tool-less with opencode's own system prompt.
+   throwaway branches forked from the session's transcript with
+   tools and the same preset; title and other utility kinds run
+   tool-less with opencode's own system prompt. A primary call
+   on a forked session snapshots its parent; the configDir pool
+   rotates accounts on a limit refusal.
    Streaming only, as the original's doGenerate throws. *)
 let stream_claude_agent ?on_event config (request : Session_runner.request)
     resolved =
@@ -5847,6 +5849,16 @@ let stream_claude_agent ?on_event config (request : Session_runner.request)
       {
         Claude_agent.session_id =
           (if primary then Some request.session_id else None);
+        source_id =
+          (if primary then config.fork_session_id
+           else if branch then Some request.session_id
+           else None);
+        config_dirs =
+          Claude_agent_proc.config_dirs config.getenv
+            (match resolved.settings with
+             | Some settings -> Json.find "configDir" settings
+             | None -> None);
+        watch = None;
         model = resolved.model.model_id;
         effort = Claude_agent.parse_effort effort;
         max_output_tokens;

@@ -664,3 +664,52 @@ claude-context-caps.ts at v2.6.6):
 Still open after this batch: the subdivided list above minus
 the core/cli line and minus Claude window/pricing (Web bundle,
 not absorbing, plus the per-item gaps named here).
+
+## Batch 14 (par220): Claude rotation / websearch / forkSession
+
+- Accounts rotation (claude/accounts.ts): a chat runs on its own
+  saved folder (accounts/<sessionID>), a side call or new fork
+  on its parent chat's, a new chat on last-account; the pool
+  rotates from there. Converted events are held until a visible
+  frame (stream_event or non-error assistant); only a limit
+  refusal before anything was shown retries unseen on the next
+  folder. Success saves the chat's folder (never for a side
+  call) and last-account; all-refuse keeps both. API key/token
+  connections and single-folder configs never rotate. Session
+  delete also drops accounts/<sessionID>. Not claimed: the
+  chat-process status report following the rotated folder (our
+  catalog/status still refresh from the probe on the first
+  folder; chat live measurement remains open below).
+- forkSession branching (claude/fork.ts + sessions branch/
+  snapshot): changed histories, compaction/generate side calls
+  and new forks copy the source transcript at the deepest safe
+  checkpoint (sync/decide boundary: matching prefix, never
+  between a tool call and its results, trailing user group kept
+  for the new turn) with fresh UUIDs and remapped checkpoints,
+  then resume the copy and send only the new input. Done
+  directly on the transcript files the SDK helpers read
+  (<configDir>/projects/*/<id>.jsonl, prefix verified
+  type/message-equal, copy deleted on mismatch); a missing
+  transcript or boundary replays the history fresh, as the
+  original does when the helper is unavailable. Side-call
+  branches are deleted on release in their own folder; the
+  primary record/process are untouched. The fork source now
+  reaches the runner (session.fork.sessionID was never fed into
+  fork_session_id). Not claimed: holding the source session's
+  lock while copying (our copy reads the settled record/
+  transcript without waiting for a concurrent source turn).
+- Claude web search (claude/websearch.ts + websearch.ts):
+  registered as provider claude-agent / "Claude Agent" only
+  while the integration is connected, never default by
+  registration; executes in a throwaway haiku claude outside
+  the project (WebSearch only, thinking disabled, maxTurns 2,
+  no persistence, relay system prompt, query verbatim), closes
+  on the tool result, summary rides the first result, one
+  minute cap, missing-claude wording verbatim. Searches use
+  the chat connection and the last-account folder when it is
+  still in the configured pool. Not claimed: live
+  re-registration on credential switch inside one context (the
+  websearch service is cached per context, as with the hosted
+  provider).
+- Still open for Claude Agent: chat live context measurement,
+  experimental.defaultVariant, real-account verification.

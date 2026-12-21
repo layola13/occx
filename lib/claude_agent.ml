@@ -8,12 +8,13 @@
    checkpoints,fingerprint}.ts, tools/{pending,result,hooks,
    server,names}.ts). The wire itself lives in Claude_agent_proc.
 
-   MVP cuts (named, not silent): multi-account rotation
-   (claude/accounts.ts), forkSession branching (changed/fork/
-   compaction rebuild fresh with a full checkpoint replay instead
-   of claude/fork.ts), websearch, and the chat live context
-   measurement (probe discovery measures every model; a window
-   that changes mid-session is picked up at the next probe). *)
+   Account rotation (claude/accounts.ts), forkSession branching
+   (claude/fork.ts, done directly on the transcript files the SDK
+   helpers read) and the Claude web-search provider
+   (claude/websearch.ts + websearch.ts) are wired. Remaining cut:
+   the chat live context measurement (probe discovery measures
+   every model; a window that changes mid-session is picked up at
+   the next probe). *)
 
 module Proc = Claude_agent_proc
 
@@ -139,6 +140,76 @@ let remove_transcript getenv session_id config_dir = let dir = match config_dir 
   | exception Sys_error _ -> () | folders -> Array.iter (fun folder -> let file =
             Filename.concat (Filename.concat projects folder) (session_id ^ ".jsonl") in
           try Unix.unlink file with Unix.Unix_error _ -> ()) folders
+
+(* The transcript file for a Claude session in a config folder:
+   <configDir>/projects/*/<sessionID>.jsonl, the layout the SDK
+   session helpers search. *)
+let transcript_path getenv session_id config_dir = let dir = match config_dir with
+    | Some dir -> dir
+    | None -> Filename.concat (Proc.home_of getenv) ".claude" in
+  let projects = Filename.concat dir "projects" in match Sys.readdir projects with
+  | exception Sys_error _ -> None | folders -> Array.to_list folders
+      |> List.find_map (fun folder -> let file =
+            Filename.concat (Filename.concat projects folder) (session_id ^ ".jsonl") in
+          try if (Unix.stat file).Unix.st_size > 0 then Some file else None
+          with Unix.Unix_error _ -> None)
+
+(* claude/fork.ts without the SDK: copy the transcript prefix up
+   to [message_id] into a fresh session file beside the source,
+   with fresh UUIDs (parentUuid remapped through the copy), then
+   verify the copied prefix carries the same type/message pairs
+   before mapping checkpoints onto it. A missing transcript or
+   boundary message is [None] -- the caller replays the history
+   into a fresh session instead, as a branch does when the SDK
+   helper is unavailable. A copy that fails verification is
+   deleted and raises, as the original rethrows. *)
+let fork_transcript ~getenv ~config_dir session_id message_id =
+  match transcript_path getenv session_id config_dir with
+  | None -> None | Some source_path -> let lines =
+        let ic = open_in_bin source_path in Fun.protect
+          ~finally:(fun () -> close_in_noerr ic) (fun () ->
+            let rec go acc = match input_line ic with
+              | line -> go (line :: acc) | exception End_of_file -> List.rev acc in
+            go []) in
+      let entries = List.map (fun line -> match Json.parse line with
+            | Ok json -> Some json | Error _ -> None) lines in
+      let rec find index = function
+        | [] -> None | Some entry :: _ when Proc.string_field "uuid" entry
+              = Some message_id -> Some index | _ :: rest -> find (index + 1) rest in
+      (match find 0 entries with | None -> None | Some end_index ->
+         let prefix = List.filteri (fun index _ -> index <= end_index) entries in
+         let new_session_id = Proc.uuid () in let mapping = ref [] in
+         let remap uuid = match List.assoc_opt uuid !mapping with
+           | Some mapped -> mapped | None -> let mapped = Proc.uuid () in
+               mapping := (uuid, mapped) :: !mapping; mapped in
+         let copied = List.map (fun entry -> match entry with
+               | None -> None | Some (Json.Object fields) -> Some (Json.Object
+                     (List.map (fun (name, value) -> match (name, value) with
+                          | "uuid", Json.String uuid -> (name, Json.String (remap uuid))
+                          | "parentUuid", Json.String parent ->
+                              (name, Json.String (remap parent))
+                          | ("sessionId" | "session_id"), Json.String _ ->
+                              (name, Json.String new_session_id)
+                          | _ -> (name, value)) fields))
+               | Some other -> Some other) prefix in
+         let verified = List.length copied = end_index + 1 && List.for_all2
+             (fun before after -> match (before, after) with
+                | Some before, Some after ->
+                    Proc.string_field "type" before = Proc.string_field "type" after
+                    && Json.find "message" before = Json.find "message" after
+                | None, None -> true | _ -> false) prefix copied in
+         let target_path = Filename.concat (Filename.dirname source_path)
+             (new_session_id ^ ".jsonl") in
+         if not verified then begin
+           (try Unix.unlink target_path with Unix.Unix_error _ -> ());
+           fail "Claude fork did not preserve the requested history boundary" end;
+         let oc = open_out_bin target_path in Fun.protect
+           ~finally:(fun () -> close_out_noerr oc) (fun () ->
+             List.iter2 (fun line entry -> output_string oc
+                 ((match entry with Some json -> Json.to_string json | None -> line)
+                  ^ "\n"))
+               (List.filteri (fun index _ -> index <= end_index) lines) copied);
+         Some (new_session_id, List.rev !mapping))
 
 (* ---------- prompt lowering ---------- *)
 
@@ -346,6 +417,33 @@ let decide (prompt : prompt_message list) record =
           List.filteri (fun index _ -> index >= !matched) all_groups in let kind =
           if List.exists (fun group -> group.role <> "user") missed then Catch_up
           else Continue in (kind, start) end end
+
+(* sync/decide.ts boundary: the deepest checkpoint prefix that
+   still matches the prompt and does not end between a native
+   tool call and its results. Undo can resubmit identical input,
+   so the trailing user group stays for the new turn. *)
+let boundary (prompt : prompt_message list) record =
+  let history = match record with Some record -> record.history | None -> [] in
+  let all_groups = groups prompt in let pending = ref [] in let found = ref None in
+  let rec go index = function
+    | [] -> () | (group : group) :: rest ->
+        if index = List.length all_groups - 1 && group.role = "user" then ()
+        else match List.nth_opt history index with
+          | Some checkpoint when checkpoint.hash = group.hash ->
+              List.iteri (fun message_index (message : prompt_message) ->
+                  if message_index >= group.start && message_index < group.end_ then
+                    List.iter (function
+                      | Tool_call { id; _ } -> pending := id :: !pending
+                      | Tool_result { id; _ } ->
+                          pending := List.filter (fun held -> held <> id) !pending
+                      | _ -> ()) message.parts) prompt;
+              (match checkpoint.claude_message_id with
+               | Some message_id when !pending = [] -> found := Some (message_id,
+                     group.end_, List.filteri (fun i _ -> i <= index) history)
+               | _ -> ());
+              go (index + 1) rest
+          | _ -> () in
+  go 0 all_groups; !found
 
 (* ---------- content blocks (convert-to-claude-message.ts) ---------- *)
 
@@ -852,6 +950,104 @@ let build_checkpoints ~(prompt : prompt_message list) ~previous ~user_id ~reply 
       List.hd (groups [ { role = "assistant"; parts = reply } ]) in
     history @ [ { hash = reply_group.hash; claude_message_id = message_id } ]
 
+(* ---------- web search (claude/websearch.ts) ---------- *)
+
+let websearch_system =
+  "You are a web search relay. Call the WebSearch tool exactly \
+   once, with the user's message as the query, verbatim. Do not \
+   answer from memory and do not call any other tool."
+
+type search_result = { url : string; title : string; content : string option }
+
+(* What Claude Code reports after WebSearch: lists of links, with
+   Claude's notes on them as plain strings. A frame whose
+   tool_use_result does not decode to that shape is not the
+   search result. *)
+let search_results_of_frame frame =
+  if Proc.frame_type frame <> Some "user" then None else
+  match Json.find "tool_use_result" frame with
+  | Some output -> (match Json.find "results" output with
+      | Some (Json.Array items) ->
+          let decode item = match item with
+            | Json.String note -> Some (`Note note)
+            | Json.Object _ -> (match Json.find "content" item with
+                | Some (Json.Array links) ->
+                    let links = List.map (fun link ->
+                        match (Proc.string_field "title" link,
+                               Proc.string_field "url" link) with
+                        | Some title, Some url -> Some { url; title; content = None }
+                        | _ -> None) links in
+                    if List.exists (fun link -> link = None) links then None
+                    else Some (`Links (List.filter_map Fun.id links))
+                | _ -> None)
+            | _ -> None in
+          let decoded = List.map decode items in
+          if List.exists (fun item -> item = None) decoded then None else
+            let decoded = List.filter_map Fun.id decoded in
+            let found = List.concat_map (function
+                | `Links links -> links | `Note _ -> []) decoded in
+            let summary = decoded
+              |> List.filter_map (function
+                   | `Note note -> let note = String.trim note in
+                       if note = "" then None else Some note
+                   | `Links _ -> None)
+              |> String.concat "\n\n" in
+            (match (summary, found) with
+             | "", _ | _, [] -> Some found
+             | summary, first :: rest ->
+                 (* Results have no field for the whole search, so
+                    the summary rides on the first one, which says
+                    so. *)
+                 Some ({ first with
+                         title = Printf.sprintf
+                             "Summary of all results below, written by \
+                              Claude (top source: %s)" first.title;
+                         content = Some summary; } :: rest))
+      | _ -> None)
+  | None -> None
+
+(* One search in a throwaway claude: haiku, WebSearch only,
+   outside the project, nothing persisted. Closing as soon as
+   the results arrive skips Claude's own answer; the model that
+   asked reads the results itself. No limit is set on a search
+   provider upstream, so a stuck claude would hold the tool call
+   forever: one minute caps it. *)
+let web_search ~getenv ~connection ~query =
+  let executable = match Proc.which_claude getenv with
+    | Some executable -> executable
+    | None -> fail "Install Claude Code and run `claude auth login` first" in
+  let connection = Proc.without_default_folder getenv connection in
+  let proc = Proc.spawn ~getenv ~executable
+      ~directory:(Filename.get_temp_dir_name ()) ~connection
+      ~max_output_tokens:None ~args:Proc.argv_websearch in
+  Fun.protect ~finally:(fun () -> Proc.close proc) (fun () ->
+    let deadline = Unix.gettimeofday () +. 60. in
+    let remaining_ms () =
+      max 0 (int_of_float ((deadline -. Unix.gettimeofday ()) *. 1000.)) in
+    let on_reverse _ = Proc.Reply (Json.Object []) in
+    (try ignore (Proc.control proc ~on_reverse
+                   ~timeout_ms:(Some (remaining_ms ()))
+                   (Proc.initialize_request ~hooks:false
+                      ~system:(Proc.Replace [ websearch_system ]) ~tools:[] ()))
+     with Proc.Ended "timeout" ->
+       fail "Claude did not finish the web search within a minute");
+    Proc.send_user_text proc query;
+    let errors = make_error_state () in
+    let rec loop () =
+      let frame = try Proc.next_frame proc ~on_reverse
+            ~timeout_ms:(Some (remaining_ms ()))
+        with Proc.Ended "timeout" ->
+          fail "Claude did not finish the web search within a minute" in
+      (match error_of_frame errors frame with
+       | Some failure -> raise (Failure failure) | None -> ());
+      match search_results_of_frame frame with
+      | Some found -> found
+      | None ->
+          if Proc.frame_type frame = Some "result" then
+            fail "Claude finished without searching the web"
+          else loop () in
+    loop ())
+
 (* ---------- probe / status / catalog ---------- *)
 
 (* Older binaries silently ignore verbatimPrompts and can
@@ -945,7 +1141,7 @@ let probe ~getenv ~executable ~directory ~connection ?(discover_context = true) 
     ~finally:(fun () -> Proc.close proc) (fun () ->
       let on_reverse _ = Proc.Reply (Json.Object []) in let init = try
           Proc.control proc ~on_reverse ~timeout_ms:(Some 30_000)
-            (Proc.initialize_request ~system:(Proc.Replace [ "" ]) ~tools:[])
+            (Proc.initialize_request ~hooks:false ~system:(Proc.Replace [ "" ]) ~tools:[] ())
         with Proc.Ended "timeout" ->
           fail "claude did not start within 30 seconds" in
       let result = probe_of_init init in
@@ -1280,11 +1476,25 @@ let parse_effort = function | None -> None | Some effort ->
 
 let idle_ms = ref (5 * 60_000) let handover_ms = 10_000
 
-type request = { session_id : string option; model : string; effort : string option;
+(* claude/accounts.ts watch: converted events are held until a
+   visible frame (a stream_event, or a non-error assistant
+   message) shows output; a limit refusal before that can retry
+   unseen on the next account. *)
+type watch = { held : Turn.event list ref; shown : bool ref }
+
+type request = { session_id : string option;
+  (* Native fork lineage for a primary call, or the session
+     supplying a compaction/generate snapshot. *)
+  source_id : string option;
+  (* Provider configDir folders, in configured order: the
+     rotation pool. The connection names the first. *)
+  config_dirs : string list;
+  model : string; effort : string option;
   max_output_tokens : int option;
   connection : (string * string) list; system : Proc.system; prompt : prompt_message list;
   tools : Proc.tool_def list; emit : Turn.event -> unit; directory : string;
-  getenv : string -> string option; storage : storage; }
+  getenv : string -> string option; storage : storage;
+  watch : watch option; }
 
 type live = { proc : Proc.t; pending : pending; mutable model : string;
   mutable effort : string option; launch : string; claude_session_id : string;
@@ -1415,7 +1625,7 @@ let open_process (entry : entry) (request : request) =
   let tool_names = List.map (fun (tool : Proc.tool_def) -> tool.name) request.tools in
   let on_reverse = reverse_handler live tool_names in if starting then begin let init = try
         Proc.control live.proc ~on_reverse ~timeout_ms:(Some 60_000)
-          (Proc.initialize_request ~system:request.system ~tools:request.tools) with
+          (Proc.initialize_request ~system:request.system ~tools:request.tools ()) with
       | Proc.Ended "timeout" -> stop_entry entry;
           fail "claude did not start within 60 seconds" | Proc.Ended message ->
           stop_entry entry; fail message in let probe = probe_of_init init in
@@ -1521,7 +1731,18 @@ let read_step (entry : entry) (live : live) (request : request) convert ~reply ~
                    blocks | _ -> ()) | _ -> ())
      | Some "result" -> live.persisted <- true | _ -> ());
     if Proc.frame_type frame = Some "result" then live.turn_running <- false;
-    List.iter request.emit (convert_frame convert frame); let reply_ended =
+    let events = convert_frame convert frame in
+    (match request.watch with
+     | Some watch when not !(watch.shown) ->
+         let visible = Proc.frame_type frame = Some "stream_event"
+           || (Proc.frame_type frame = Some "assistant"
+               && Proc.string_field "error" frame = None) in
+         if visible then begin watch.shown := true;
+           List.iter request.emit !(watch.held); watch.held := [];
+           List.iter request.emit events end
+         else watch.held := !(watch.held) @ events
+     | _ -> List.iter request.emit events);
+    let reply_ended =
       Proc.frame_type frame = Some "stream_event"
       && Json.find "parent_tool_use_id" frame = Some Json.Null &&
       match Json.find "event" frame with
@@ -1588,24 +1809,65 @@ let run_turn (entry : entry) (request : request) ~start ~continuation = let cont
      if not !parked then interrupt_and_drain live tool_names; save_record true; raise exn);
   save_record false
 
+(* sessions.ts branch: fork the source transcript at the deepest
+   safe checkpoint and remap the checkpoint history onto the
+   copy. No safe boundary (or no transcript to fork) is start 0:
+   the caller replays the history into a fresh session. *)
+let branch (entry : entry) (request : request) source =
+  match boundary request.prompt source with
+  | None -> 0 | Some (message_id, start, history) -> (
+      match source with
+      | None -> 0 | Some source -> (
+          match fork_transcript ~getenv:request.getenv
+                  ~config_dir:(List.assoc_opt "CLAUDE_CONFIG_DIR" request.connection)
+                  source.claude_session_id message_id with
+          | None -> 0 | Some (claude_session_id, mapping) ->
+              entry.record <- Some { claude_session_id;
+                  history = List.map (fun (checkpoint : checkpoint) ->
+                      { checkpoint with claude_message_id =
+                          Option.bind checkpoint.claude_message_id
+                            (fun id -> List.assoc_opt id mapping) }) history;
+                  interrupted = false; };
+              start))
+
+(* sessions.ts snapshot: a side call (compaction/generate) or a
+   new fork copies its source session's settled prefix. The
+   source record is read from its live entry when the folder
+   matches, else from storage. *)
+let snapshot (entry : entry) (request : request) =
+  match request.source_id with
+  | None -> 0 | Some source_id ->
+      let config_dir = List.assoc_opt "CLAUDE_CONFIG_DIR" request.connection in
+      let source = match Hashtbl.find_opt entries source_id with
+        | Some source_entry when source_entry.config_dir = config_dir
+            && source_entry.record <> None -> source_entry.record
+        | _ -> record_get request.storage source_id config_dir in
+      branch entry request source
+
 (* sessions.ts prepare: retire an exited or launch-incompatible
    process (a launch change waits for a parked turn to end),
    decide fresh/changed/catch-up/continue, and collect parked
-   tool results. Changed histories rebuild fresh with a full
-   checkpoint replay (forkSession is an MVP cut). *)
+   tool results. A changed history branches from its deepest
+   safe checkpoint; a fresh chat with a fork source snapshots
+   the parent; a side call snapshots its source session. *)
 let prepare (entry : entry) (request : request) = (match entry.process with | Some live ->
        let parked =
          live.waiting <> None && live.turn_running && request.tools <> [] in
        let needs_restart = Proc.ended live.proc
          || (live.launch <> launch_fingerprint request && not parked) in
        if needs_restart then stop_entry entry | None -> ()); match request.session_id with
-  | None -> (0, None) | Some session_id -> let config_dir =
+  | None -> (snapshot entry request, None) | Some session_id -> let config_dir =
         List.assoc_opt "CLAUDE_CONFIG_DIR" request.connection in
       if entry.config_dir <> config_dir then entry.record <- None;
       entry.config_dir <- config_dir; if entry.record = None then
         entry.record <- record_get request.storage session_id config_dir;
       let decision, start = decide request.prompt entry.record in let start =
-        match decision with | Fresh | Changed -> stop_entry entry; entry.record <- None; 0
+        match decision with
+        | Fresh | Changed -> stop_entry entry; let previous = entry.record in
+            entry.record <- None;
+            if decision = Changed then branch entry request previous
+            else if previous = None then snapshot entry request
+            else start
         | Catch_up | Continue -> (
             match (entry.process, entry.record) with | Some _, _ | _, None -> start
             | None, Some record -> if
@@ -1630,8 +1892,12 @@ let prepare (entry : entry) (request : request) = (match entry.process with | So
 
 let release (entry : entry) (request : request) = entry.active <- false;
   entry.last_used <- Unix.gettimeofday (); match request.session_id with | None ->
-      let claude_session_id =
-        Option.map (fun (live : live) -> live.claude_session_id) entry.process in
+      (* A side call's branch is temporary: stop its process and
+         delete the forked transcript, in the folder it ran in. *)
+      let claude_session_id = match entry.record with
+        | Some record -> Some record.claude_session_id
+        | None -> Option.map (fun (live : live) -> live.claude_session_id)
+            entry.process in
       stop_entry entry; Option.iter (fun id ->
           remove_transcript request.getenv id
             (List.assoc_opt "CLAUDE_CONFIG_DIR" request.connection)) claude_session_id
@@ -1639,8 +1905,9 @@ let release (entry : entry) (request : request) = entry.active <- false;
       (* A turn waiting for tool results is still busy; the idle
          timer arms when OpenCode stops running the session. *) ()
 
-(* One opencode step against the session's Claude process. *)
-let run request = ensure_sweeper (); let connection =
+(* One attempt against the session's Claude process, in the
+   account folder the connection names. *)
+let run_once request = ensure_sweeper (); let connection =
     Proc.without_default_folder request.getenv request.connection in
   let request = { request with connection } in let entry, temporary =
     match request.session_id with
@@ -1651,6 +1918,68 @@ let run request = ensure_sweeper (); let connection =
       release entry request; ignore temporary) (fun () ->
       let start, continuation = prepare entry request in
       run_turn entry request ~start ~continuation)
+
+(* claude/accounts.ts: a chat runs on its own account folder,
+   a side call or new fork on its parent chat's, a new chat on
+   the folder that last worked. Only a limit refusal before any
+   output was shown retries on the next folder; a side call
+   never moves its chat. An API key or token logs in the same
+   way whatever the folder, so those requests never rotate. *)
+let accounts_last_key = "last-account"
+let accounts_key session_id = "accounts/" ^ session_id
+
+let run request =
+  if List.length request.config_dirs < 2
+     || List.mem_assoc "ANTHROPIC_API_KEY" request.connection
+     || List.mem_assoc "ANTHROPIC_AUTH_TOKEN" request.connection then
+    run_once request
+  else
+    let read key = match request.storage.get key with
+      | Some (Json.String dir) -> Some dir | _ -> None in
+    let own = Option.bind request.session_id
+        (fun session_id -> read (accounts_key session_id)) in
+    let last = read accounts_last_key in
+    let parent = match (own, request.source_id) with
+      | None, Some source_id -> read (accounts_key source_id) | _ -> None in
+    let from = match own with Some _ -> own
+      | None -> (match parent with Some _ -> parent | None -> last) in
+    let start = match from with
+      | Some dir -> let rec find index = function
+            | [] -> 0 | held :: _ when held = dir -> index
+            | _ :: rest -> find (index + 1) rest in
+          find 0 request.config_dirs
+      | None -> 0 in
+    let dirs = List.filteri (fun index _ -> index >= start) request.config_dirs
+      @ List.filteri (fun index _ -> index < start) request.config_dirs in
+    let rec attempt = function
+      | [] -> () | dir :: rest ->
+          let watch = { held = ref []; shown = ref false } in
+          let connection = ("CLAUDE_CONFIG_DIR", dir)
+            :: List.remove_assoc "CLAUDE_CONFIG_DIR" request.connection in
+          let outcome =
+            try run_once { request with connection; watch = Some watch }; `Ok
+            with Failure failure ->
+              (* Only a limit is worth another account. A retry
+                 after output was shown would repeat that output. *)
+              if not failure.limited || !(watch.shown) || rest = [] then begin
+                List.iter request.emit !(watch.held);
+                raise (Failure failure) end
+              else `Rotate in
+          (match outcome with
+           | `Rotate -> attempt rest
+           | `Ok ->
+               (* A side call never moves its chat, because the
+                  side call's model may have hit a limit of its
+                  own. *)
+               (match request.session_id with
+                | Some session_id when own <> Some dir ->
+                    request.storage.set (accounts_key session_id)
+                      (Json.String dir)
+                | _ -> ());
+               if last <> Some dir then
+                 request.storage.set accounts_last_key (Json.String dir);
+               List.iter request.emit !(watch.held)) in
+    attempt dirs
 
 (* OpenCode stopped running the session: arm the idle timer for
    a process parked on tool results that will not come. *) let idle session_id =
@@ -1687,7 +2016,8 @@ let remove ~getenv ~storage session_id =
     (storage.scan (record_key session_id None ^ ":"));
   (match record_get storage session_id None with
    | Some record -> remove_transcript getenv record.claude_session_id None | None -> ());
-  record_remove storage session_id
+  record_remove storage session_id;
+  storage.remove (accounts_key session_id)
 
 let close_all () =
   Hashtbl.iter (fun _ entry -> stop_entry entry) entries; Hashtbl.clear entries
