@@ -321,40 +321,52 @@ let select readers writers except timeout =
     let deadline =
       if timeout < 0. then infinity else Unix.gettimeofday () +. timeout
     in
+    (* Classify by probing Unix.select itself: GetFileType on a
+       Winsock socket can report FILE_TYPE_PIPE, which made
+       fd_kind call listening/client sockets pipes and
+       PeekNamedPipe never reported them readable, so serve
+       never accepted (CI gate POST hung 30s).  A socket answers
+       a zero-timeout select; a pipe/console/file raises. *)
+    let probe fd =
+      try
+        let r, w, e = Unix.select [ fd ] [ fd ] [ fd ] 0.0 in
+        `Socket (r <> [], w <> [], e <> [])
+      with Unix.Unix_error _ -> `Polled
+    in
     let rec loop () =
-      let polled_readers, other_readers =
-        List.partition (fun fd -> fd_kind fd <> 0) readers
-      in
-      let ready_polled =
-        List.filter
-          (fun fd ->
-            match fd_kind fd with
-            | 1 -> pipe_available fd
-            | 2 -> console_available fd
-            | _ -> true)
-          polled_readers
-      in
-      let polled_writers, other_writers =
-        List.partition (fun fd -> fd_kind fd <> 0) writers
-      in
-      let other_except =
-        List.filter (fun fd -> fd_kind fd = 0) except
-      in
-      let socket_readable, socket_writable, socket_except =
-        if other_readers = [] && other_writers = [] && other_except = []
-        then ([], [], [])
-        else
-          try Unix.select other_readers other_writers other_except 0.0
-          with Unix.Unix_error _ -> ([], [], [])
-      in
-      (* Pipe/console/disk writers have no readiness query
-         without blocking; report them writable (the write
-         itself may block, which matches the pre-existing
-         Windows behaviour of the blocking pipe). *)
-      let writable = polled_writers @ socket_writable in
-      let readable = ready_polled @ socket_readable in
-      if readable <> [] || writable <> [] || socket_except <> [] then
-        (readable, writable, socket_except)
+      let readable = ref [] and writable = ref [] and exceptional = ref [] in
+      List.iter
+        (fun fd ->
+          match probe fd with
+          | `Socket (true, _, _) -> readable := fd :: !readable
+          | `Socket _ -> ()
+          | `Polled ->
+              let ready =
+                match fd_kind fd with
+                | 1 -> pipe_available fd
+                | 2 -> console_available fd
+                | _ -> true
+              in
+              if ready then readable := fd :: !readable)
+        readers;
+      List.iter
+        (fun fd ->
+          match probe fd with
+          | `Socket (_, true, _) -> writable := fd :: !writable
+          | `Socket _ -> ()
+          | `Polled ->
+              (* Pipe/console/disk writers have no readiness query
+                 without blocking; report them writable. *)
+              writable := fd :: !writable)
+        writers;
+      List.iter
+        (fun fd ->
+          match probe fd with
+          | `Socket (_, _, true) -> exceptional := fd :: !exceptional
+          | _ -> ())
+        except;
+      if !readable <> [] || !writable <> [] || !exceptional <> [] then
+        (!readable, !writable, !exceptional)
       else if Unix.gettimeofday () >= deadline then ([], [], [])
       else begin
         Thread.delay 0.005;
