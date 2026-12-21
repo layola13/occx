@@ -3275,7 +3275,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                    (Option.value request.placeholder
                       ~default:"Enter text")
                  ?description:request.description ~hide_list:true
-                 ~buttons:[ "Submit" ] [])
+                 ~buttons:[ (I18n.tr "Submit") ] [])
               with
               Tui_dialog.filter = Option.value request.value ~default:"";
             }
@@ -3298,7 +3298,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
             Tui_dialog.create ~theme ~color_enabled ~size ~centered:request.centered
               ~kind:Tui_dialog.Commands ~title:request.title
               ~title_placeholder:
-                (Option.value request.placeholder ~default:"Search")
+                (Option.value request.placeholder ~default:(I18n.tr "Search"))
               ~skip_filter:(request.search_fn <> None)
               ~footer_actions
               ?current:
@@ -4540,7 +4540,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                     Tui_app.show_toast !state
                       (Tui_screens.toast_make
                          ~variant:Tui_screens.Toast_success
-                         "Copied to clipboard")
+                         (I18n.tr "Copied to clipboard"))
                 end
                 else begin
                   let dir =

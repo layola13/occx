@@ -943,7 +943,7 @@ let image_cache : (string, Notty.image option) Hashtbl.t = Hashtbl.create 16
 
 (* Decoded halfblock image for [uri] fitted into width x height,
    or None when the source cannot be read/decoded (the original
-   then shows "No preview" in the footer). Cached per uri+box. *)
+   then shows (I18n.tr "No preview") in the footer). Cached per uri+box. *)
 let image_of_uri ~theme ~width ~height uri =
   let key =
     Printf.sprintf "%s|%dx%d|%s" uri width height
@@ -975,7 +975,7 @@ let image_of_uri ~theme ~width ~height uri =
 
 (* DialogImagePreview: xlarge, centered, image 100% x
    max(3, terminal_height-8), footer band with the mention label
-   (error-colored "No preview" on failure) and previous/next
+   (error-colored (I18n.tr "No preview") on failure) and previous/next
    primary actions when there is more than one image. *)
 let image_preview_image ?base ?(new_designs = true) ~theme ~width ~height
     ~failed ~index (images : Tui_screens.image_item list) =
@@ -1001,7 +1001,7 @@ let image_preview_image ?base ?(new_designs = true) ~theme ~width ~height
   let label =
     match item with
     | Some item -> Tui_screens.image_footer_label ~failed ~index item
-    | None -> "No preview"
+    | None -> (I18n.tr "No preview")
   in
   let band = theme.dialog_background_raised_high in
   let children =
@@ -1865,7 +1865,7 @@ let status_image ?base ~theme ~width ~height servers =
   in
   let detail (server : Tui_dialogs.mcp_server) =
     match server.status with
-    | "connected" -> "Connected"
+    | "connected" -> (I18n.tr "Connected")
     | "failed" -> Option.value server.error ~default:"failed"
     | "disabled" -> "Disabled in configuration"
     | "needs_auth" ->
@@ -2967,8 +2967,8 @@ let export_options_image ?base ?(new_designs = true) ~theme ~width ~height
       @ (match options.export_format with
          | Export_markdown ->
              [
-               ("Thinking", Some "Options", include_label options.export_thinking);
-               ("Tools", Some "Options", include_label options.export_tools);
+               ((I18n.tr "Thinking"), Some "Options", include_label options.export_thinking);
+               ((I18n.tr "Tools"), Some "Options", include_label options.export_tools);
              ]
          | Export_json ->
              [
@@ -3100,7 +3100,7 @@ let export_options_image ?base ?(new_designs = true) ~theme ~width ~height
     in
     let legacy_footer_image =
       legacy_buttons_row ~theme ~width:inner ~gap:1
-        [ button "copy" "Copy"; button "export" "Export" ]
+        [ button "copy" (I18n.tr "Copy"); button "export" (I18n.tr "Export") ]
     in
     dialog_image ?base ~new_designs ~theme ~width ~height
       ~size:Tui_dialog.Medium ~centered:false
@@ -3136,7 +3136,7 @@ let export_result_image ?base ?(new_designs = true) ~theme ~width ~height
   in
   let legacy_footer_image =
     legacy_buttons_row ~theme ~width:inner ~gap:1
-      [ legacy_button ~theme ~padding:3 ~active:true "Close" ]
+      [ legacy_button ~theme ~padding:3 ~active:true (I18n.tr "Close") ]
   in
   dialog_image ?base ~new_designs ~theme ~width ~height
     ~size:Tui_dialog.Medium ~centered:false
@@ -3625,7 +3625,7 @@ let prompt_image ?base ?(new_designs = true) ?description ?(hints = [])
         I.vcat [ build ~width:inner; fill ~width:inner ~height:1 bg; main ]
   in
   let buttons =
-    buttons_image ~theme ~width:inner ~hints ~active:0 [ "Submit" ]
+    buttons_image ~theme ~width:inner ~hints ~active:0 [ (I18n.tr "Submit") ]
   in
   (* legacy: DialogFooter submit + extra actions, or
      "processing…" while busy *)
@@ -3925,7 +3925,7 @@ let connect_form_text_image ?base ?(new_designs = true) ~(theme : Tui_theme.t) ~
 
 (* StringChoiceField: numbered rows (formfield focused/base),
    description indented 3, custom row with inline textarea or
-   "Type your own answer", Skip row, error below; footer
+   (I18n.tr "Type your own answer"), Skip row, error below; footer
    secondary select/confirm/cancel or submit/back while editing.
    Scrollbox height min(count+descriptions, max(3, h/2-6)). *)
 let connect_string_choice_image ?base ?(new_designs = true) ~(theme : Tui_theme.t) ~width

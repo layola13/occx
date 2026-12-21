@@ -236,7 +236,7 @@ let visible_options (state : state) =
             (fun item ->
               (not (is_setting_option item))
               && not
-                   (item.category = Some "Session"
+                   (item.category = Some (I18n.tr "Session")
                    && String.length item.value > 8
                    && String.sub item.value 0 8 = "session:"))
             enabled
@@ -329,82 +329,82 @@ let default_commands =
     (* order observed in the original palette (home): category
        first-seen order VCS, System, Help, Session, Prompt, Agent,
        Integration; Suggested duplicates model/connect/settings *)
-    cmd "diff.open" "Open diff viewer" "VCS";
-    cmd "stats.open" "Usage statistics" "System";
-    cmd "plugins.list" "Plugins" "System";
-    cmd "opencode.highlights" "Show release highlights" "System";
-    cmd ~suggested:true "opencode.settings" "Open settings" "System";
-    cmd ~shortcut:"ctrl+x s" "opencode.status" "View status" "System";
-    cmd "opencode.update" "Update OpenCode" "System";
-    cmd "server.pair" "Pair device" "System";
-    cmd "service.restart" "Restart service" "System";
-    cmd "location.reload" "Reload configuration" "System";
-    cmd "opencode.debug" "View debug info" "System";
-    cmd "theme.switch" "Switch theme" "System";
-    cmd "docs.open" "Open docs" "Help";
-    cmd ~shortcut:"ctrl+c,ctrl+d,ctrl+x q" "app.exit" "Exit the app" "Help";
-    cmd "app.console" "Toggle console" "Help";
+    cmd "diff.open" (I18n.tr "Open diff viewer") "VCS";
+    cmd "stats.open" (I18n.tr "Usage statistics") (I18n.tr "System");
+    cmd "plugins.list" (I18n.tr "Plugins") (I18n.tr "System");
+    cmd "opencode.highlights" "Show release highlights" (I18n.tr "System");
+    cmd ~suggested:true "opencode.settings" (I18n.tr "Open settings") (I18n.tr "System");
+    cmd ~shortcut:"ctrl+x s" "opencode.status" (I18n.tr "View status") (I18n.tr "System");
+    cmd "opencode.update" (I18n.tr "Update OpenCode") (I18n.tr "System");
+    cmd "server.pair" "Pair device" (I18n.tr "System");
+    cmd "service.restart" (I18n.tr "Restart service") (I18n.tr "System");
+    cmd "location.reload" (I18n.tr "Reload configuration") (I18n.tr "System");
+    cmd "opencode.debug" (I18n.tr "View debug info") (I18n.tr "System");
+    cmd "theme.switch" (I18n.tr "Switch theme") (I18n.tr "System");
+    cmd "docs.open" (I18n.tr "Open docs") (I18n.tr "Help");
+    cmd ~shortcut:"ctrl+c,ctrl+d,ctrl+x q" "app.exit" (I18n.tr "Exit the app") (I18n.tr "Help");
+    cmd "app.console" (I18n.tr "Toggle console") (I18n.tr "Help");
     cmd
       ~description:
         "One-shot answer from the session's context without adding to \
          the conversation"
-      "session.aside" "Ask a side question" "Session";
-    cmd ~shortcut:"ctrl+x e" "prompt.editor" "Open editor" "Session";
-    cmd "session.move" "Manage workspaces" "Session";
-    cmd ~shortcut:"ctrl+x l" "session.list" "Switch session" "Session";
-    cmd ~shortcut:"ctrl+x n" "session.new" "New session" "Session";
-    cmd "session.clear" "Clear session" "Session";
-    cmd ~shortcut:"ctrl+o" "open.menu" "Open session or project" "Session";
-    cmd ~shortcut:"ctrl+x w" "session.tab.close" "Close tab" "Session";
+      "session.aside" (I18n.tr "Ask a side question") (I18n.tr "Session");
+    cmd ~shortcut:"ctrl+x e" "prompt.editor" "Open editor" (I18n.tr "Session");
+    cmd "session.move" (I18n.tr "Manage workspaces") (I18n.tr "Session");
+    cmd ~shortcut:"ctrl+x l" "session.list" "Switch session" (I18n.tr "Session");
+    cmd ~shortcut:"ctrl+x n" "session.new" (I18n.tr "New session") (I18n.tr "Session");
+    cmd "session.clear" (I18n.tr "Clear session") (I18n.tr "Session");
+    cmd ~shortcut:"ctrl+o" "open.menu" "Open session or project" (I18n.tr "Session");
+    cmd ~shortcut:"ctrl+x w" "session.tab.close" (I18n.tr "Close tab") (I18n.tr "Session");
     cmd ~shortcut:"ctrl+shift+t" "session.tab.reopen" "Reopen closed tab"
-      "Session";
+      (I18n.tr "Session");
     cmd ~shortcut:"ctrl+x enter" "prompt.queue" "Queue prompt" "Prompt";
-    cmd "prompt.skills" "Skills" "Prompt";
+    cmd "prompt.skills" (I18n.tr "Skills") "Prompt";
     cmd "prompt.stash" "Stash prompt" "Prompt";
     cmd "prompt.stash.pop" "Stash pop" "Prompt";
     cmd "prompt.stash.list" "Stash list" "Prompt";
-    cmd ~shortcut:"ctrl+x m" ~suggested:true "model.list" "Switch model"
+    cmd ~shortcut:"ctrl+x m" ~suggested:true "model.list" (I18n.tr "Switch model")
       "Agent";
-    cmd ~shortcut:"ctrl+x a" "agent.list" "Switch agent" "Agent";
-    cmd "usage.show" "View usage" "Agent";
-    cmd "mcp.list" "MCP servers" "Agent";
+    cmd ~shortcut:"ctrl+x a" "agent.list" (I18n.tr "Switch agent") "Agent";
+    cmd "usage.show" (I18n.tr "View usage") "Agent";
+    cmd "mcp.list" (I18n.tr "MCP servers") "Agent";
     cmd ~shortcut:"ctrl+t" "variant.cycle" "Variant cycle" "Agent";
-    cmd ~suggested:true "provider.connect" "Connect an integration"
+    cmd ~suggested:true "provider.connect" (I18n.tr "Connect an integration")
       "Integration";
-    cmd "help.show" "Help" "System";
+    cmd "help.show" (I18n.tr "Help") (I18n.tr "System");
     cmd "variant.list" "Switch model variant" "Agent";
     (* routes/session palette commands (session route only,
        filtered out of the home palette) *)
-    cmd "session.rename" "Rename session" "Session";
-    cmd "session.fork" "Fork session" "Session";
-    cmd "session.compact" "Compact session" "Session";
-    cmd "session.undo" "Undo previous message" "Session";
-    cmd "session.redo" "Redo" "Session";
-    cmd "session.copy" "Copy last assistant message" "Session";
-    cmd "session.copy.id" "Copy session ID" "Session";
-    cmd "session.export" "Export session transcript" "Session";
-    cmd "session.media.view" "View media" "Session";
-    cmd "session.queued_prompts" "View queued prompts" "Session";
-    cmd "session.find" "Find in session" "Session";
+    cmd "session.rename" (I18n.tr "Rename session") (I18n.tr "Session");
+    cmd "session.fork" (I18n.tr "Fork session") (I18n.tr "Session");
+    cmd "session.compact" (I18n.tr "Compact session") (I18n.tr "Session");
+    cmd "session.undo" (I18n.tr "Undo previous message") (I18n.tr "Session");
+    cmd "session.redo" (I18n.tr "Redo") (I18n.tr "Session");
+    cmd "session.copy" (I18n.tr "Copy last assistant message") (I18n.tr "Session");
+    cmd "session.copy.id" (I18n.tr "Copy session ID") (I18n.tr "Session");
+    cmd "session.export" (I18n.tr "Export session transcript") (I18n.tr "Session");
+    cmd "session.media.view" "View media" (I18n.tr "Session");
+    cmd "session.queued_prompts" "View queued prompts" (I18n.tr "Session");
+    cmd "session.find" (I18n.tr "Find in session") (I18n.tr "Session");
     (* routes/session globalCommands: session route only, filtered
        out of the home palette by command_palette ~home *)
-    cmd ~palette:false ~shortcut:"pageup" "session.page.up" "Page up" "Session";
-    cmd ~palette:false ~shortcut:"pagedown" "session.page.down" "Page down" "Session";
-    cmd ~palette:false ~shortcut:"ctrl+alt+y" "session.line.up" "Line up" "Session";
-    cmd ~palette:false ~shortcut:"ctrl+alt+e" "session.line.down" "Line down" "Session";
+    cmd ~palette:false ~shortcut:"pageup" "session.page.up" (I18n.tr "Page up") (I18n.tr "Session");
+    cmd ~palette:false ~shortcut:"pagedown" "session.page.down" (I18n.tr "Page down") (I18n.tr "Session");
+    cmd ~palette:false ~shortcut:"ctrl+alt+y" "session.line.up" "Line up" (I18n.tr "Session");
+    cmd ~palette:false ~shortcut:"ctrl+alt+e" "session.line.down" "Line down" (I18n.tr "Session");
     cmd ~palette:false ~shortcut:"ctrl+alt+u" "session.half.page.up" "Half page up"
-      "Session";
+      (I18n.tr "Session");
     cmd ~palette:false ~shortcut:"ctrl+alt+d" "session.half.page.down" "Half page down"
-      "Session";
-    cmd ~palette:false ~shortcut:"ctrl+g" "session.first" "First message" "Session";
-    cmd ~palette:false ~shortcut:"ctrl+alt+g" "session.last" "Last message" "Session";
-    cmd ~palette:false "session.toggle.scrollbar" "Toggle session scrollbar" "Session";
-    cmd ~palette:false "session.toggle.thinking" "Toggle thinking" "Session";
+      (I18n.tr "Session");
+    cmd ~palette:false ~shortcut:"ctrl+g" "session.first" "First message" (I18n.tr "Session");
+    cmd ~palette:false ~shortcut:"ctrl+alt+g" "session.last" "Last message" (I18n.tr "Session");
+    cmd ~palette:false "session.toggle.scrollbar" "Toggle session scrollbar" (I18n.tr "Session");
+    cmd ~palette:false "session.toggle.thinking" "Toggle thinking" (I18n.tr "Session");
     (* palette: undefined in the original: keybind-only *)
     cmd ~palette:false "session.toggle.exploration_grouping"
-      "Show tool calls individually" "Session";
-    cmd "session.verbosity.cycle" "Verbosity: Low" "Session";
-    cmd "session.compaction.toggle" "Toggle compaction summary" "Session";
+      "Show tool calls individually" (I18n.tr "Session");
+    cmd "session.verbosity.cycle" "Verbosity: Low" (I18n.tr "Session");
+    cmd "session.compaction.toggle" "Toggle compaction summary" (I18n.tr "Session");
   ]
 
 let session_only_commands =
@@ -628,19 +628,19 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
           | None -> basename
         in
         let search_footer =
-          (if session.archived then "Archived session" else "Session")
+          (if session.archived then "Archived session" else (I18n.tr "Session"))
           ^ if label = "" then ""
             else " \u{00b7} " ^ truncate_chars 30 label
         in
         [
           make_item ~value:("session:" ^ session.id) ~title:session.title
-            ~category:"Session" ~search_text:(String.trim filter)
+            ~category:(I18n.tr "Session") ~search_text:(String.trim filter)
             ~search_footer ();
         ]
   in
   let dialog =
-    create ?theme ?color_enabled ~kind:Commands ~title:"Commands"
-      ~title_placeholder:"Search commands" ~flat:true
+    create ?theme ?color_enabled ~kind:Commands ~title:(I18n.tr "Commands")
+      ~title_placeholder:(I18n.tr "Search commands") ~flat:true
       ~filter_threshold:0.7 ~search_in_title:true
       ?no_match_view:
         (if session_id <> None && searching then
@@ -720,7 +720,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                ())
     in
     create ?theme ?color_enabled ?current ~kind:Model
-      ~title:"Free models" ~title_placeholder:"Search" ~flat:true
+      ~title:(I18n.tr "Free models") ~title_placeholder:(I18n.tr "Search") ~flat:true
       ~description:"Connect a provider for access to more models"
       ~footer_actions:
         [
@@ -819,12 +819,12 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
     let options =
       List.map
         (fun model ->
-          item_of ~category:"Favorites" ~description:model.provider_name
+          item_of ~category:(I18n.tr "Favorites") ~description:model.provider_name
             model)
         favorites
       @ List.map
           (fun model ->
-            item_of ~category:"Recent" ~description:model.provider_name
+            item_of ~category:(I18n.tr "Recent") ~description:model.provider_name
               model)
           recents
       @ List.map (fun model -> item_of ~category:(category_of model) model)
@@ -1062,12 +1062,12 @@ let session_dialog ?theme ?color_enabled ?current ?(all_projects = false)
       ~title:
         (match (all_projects, project_name) with
          | false, Some name when name <> "" -> "Sessions for " ^ name
-         | _ -> "Sessions")
+         | _ -> (I18n.tr "Sessions"))
       ~title_placeholder:
         (match (all_projects, project_name) with
          | false, Some name when name <> "" ->
              "Search sessions in " ^ name
-         | _ -> "Search sessions")
+         | _ -> (I18n.tr "Search sessions"))
       ~size:Large ~search_in_title:true ~skip_filter:true
       ~empty_view:message ~no_match_view:message
       ~empty_error:message_error

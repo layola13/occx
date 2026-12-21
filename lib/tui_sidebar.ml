@@ -151,10 +151,10 @@ type mcp_status = Connected | Pending_mcp | Failed | Disabled | Needs_auth
 type mcp_server = { name : string; status : mcp_status }
 
 let mcp_status_label = function
-  | Connected -> "Connected"
+  | Connected -> (I18n.tr "Connected")
   | Pending_mcp -> "Connecting"
   | Failed -> "Error"
-  | Disabled -> "Disabled"
+  | Disabled -> (I18n.tr "Disabled")
   | Needs_auth -> "Sign in"
 
 type sidebar = {
@@ -417,7 +417,7 @@ let onboarding_lines ?color ~width ~height s =
     @ [
         blank;
         body_line s.theme.text_base false
-          (pad (max 0 (inner - 8)) "Connect provider" ^ "/connect");
+          (pad (max 0 (inner - 8)) (I18n.tr "Connect provider") ^ "/connect");
         blank;
       ]
 
@@ -681,7 +681,7 @@ let make_tab ?title ?(detail = "") ?unread ?(busy = false) ?attention
     ?(draft = false) session_id =
   { session_id; title; detail; unread; busy; attention; draft }
 
-let tab_title tab = Option.value tab.title ~default:"Untitled session"
+let tab_title tab = Option.value tab.title ~default:(I18n.tr "Untitled session")
 
 (* context/session-tabs.tsx storage: state/<channel>/tui/tabs.json
    {global:{tabs,unread}, cwd:{<directory>:{tabs,unread}}}; tabs
@@ -1387,7 +1387,7 @@ let render_tabs ?color ?hovered ?(frame = 0) ?(width = sidebar_width) ~height st
 (* Horizontal strip (config tabs.layout default "horizontal",
    component/session-tabs.tsx): one row, each tab a padded title
    cell (active raised), then the " + " add button. A fresh
-   session tab reads "New session" until titled. *)
+   session tab reads (I18n.tr "New session") until titled. *)
 (* util/marquee.ts: GAP " \u{00b7} ", cycle = title+gap, offset
    scrolls the loop; offset<=0 or fitting title truncates. *)
 let marquee_gap = " \u{00b7} "
@@ -1656,7 +1656,7 @@ type composer_tab_id = Subagents | Shell | Jobs | Terminals
 (* jobs-tab.tsx: a list of scripts alone keeps the Scripts name;
    one with an image or a video is Jobs (mixed set by the app). *)
 let composer_tab_label ?(mixed = false) = function
-  | Subagents -> "Subagents"
+  | Subagents -> (I18n.tr "Subagents")
   | Shell -> "Shell"
   | Jobs -> if mixed then "Jobs" else "Scripts"
   | Terminals -> "Terminals"

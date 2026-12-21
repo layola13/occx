@@ -46,7 +46,7 @@ let status_lines servers =
            (fun (server : mcp_server) ->
              let detail =
                match server.status with
-               | "connected" -> "Connected"
+               | "connected" -> (I18n.tr "Connected")
                | "failed" -> Option.value server.error ~default:"failed"
                | "disabled" -> "Disabled in configuration"
                | "needs_auth" ->
@@ -178,7 +178,7 @@ let skill_dialog ?theme ?color_enabled load =
     | Loaded _ -> ("No skills available", true)
   in
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
-    ~title:"Skills" ~title_placeholder:"Search"
+    ~title:(I18n.tr "Skills") ~title_placeholder:(I18n.tr "Search")
     ~size:Tui_dialog.Large ~empty_view
     ~no_match_view:"No skills found" ~render_filter options
 
@@ -239,7 +239,7 @@ let mcp_dialog ?theme ?color_enabled ?initial ?(loading = []) (servers : mcp_ser
              ())
   in
   Tui_dialog.create ?theme ?color_enabled ?current:initial
-    ~kind:Tui_dialog.Commands ~title:"MCP servers"
+    ~kind:Tui_dialog.Commands ~title:(I18n.tr "MCP servers")
     ~title_placeholder:"Search MCP servers" ~search_in_title:true
     ~footer_actions:(mcp_footer_actions servers initial) options
 
@@ -305,106 +305,106 @@ let strings values = List.map (fun value -> SString value) values
 (* dialog-config.tsx settings registry, verbatim order *)
 let settings =
   [
-    setting ~title:"Theme" ~category:"Appearance" ~path:[ "theme"; "name" ]
+    setting ~title:"Theme" ~category:(I18n.tr "Appearance") ~path:[ "theme"; "name" ]
       ~description:"Color theme used across the interface"
       ~default:(SString "opencode") ~keywords:[ "color scheme"; "colors" ]
       ~opens_picker:true ();
-    setting ~title:"Color mode" ~category:"Appearance"
+    setting ~title:(I18n.tr "Color mode") ~category:(I18n.tr "Appearance")
       ~path:[ "theme"; "mode" ]
       ~description:"Dark or light variant, or follow the system"
       ~default:(SString "system") ~values:(strings [ "system"; "dark"; "light" ])
       ~keywords:[ "dark mode"; "light mode"; "system theme" ] ();
-    setting ~title:"Animations" ~category:"Appearance" ~path:[ "animations" ]
+    setting ~title:"Animations" ~category:(I18n.tr "Appearance") ~path:[ "animations" ]
       ~description:"Whether spinners and transitions animate"
       ~default:(SBool false) ~values:bool_values ~labels:bool_labels
       ~keywords:[ "motion"; "effects" ] ();
-    setting ~title:"Sidebar" ~category:"Session" ~path:[ "session"; "sidebar" ]
+    setting ~title:"Sidebar" ~category:(I18n.tr "Session") ~path:[ "session"; "sidebar" ]
       ~description:"Whether the sidebar shows when there is room"
       ~default:(SString "auto") ~values:(strings [ "hide"; "auto" ])
       ~keywords:[ "side panel" ] ();
-    setting ~title:"Scrollbar" ~category:"Session"
+    setting ~title:"Scrollbar" ~category:(I18n.tr "Session")
       ~path:[ "session"; "scrollbar" ]
       ~description:"Whether a scrollbar is shown next to the chat"
       ~default:(SBool false) ~values:bool_values ~labels:bool_labels
       ~keywords:[ "scroll bar" ] ();
-    setting ~title:"Scroll on send" ~category:"Session"
+    setting ~title:"Scroll on send" ~category:(I18n.tr "Session")
       ~path:[ "session"; "submit_scroll" ]
       ~description:"Whether sending a prompt jumps to the latest message"
       ~default:(SString "bottom") ~values:(strings [ "bottom"; "keep" ])
       ~labels:[ "jump to latest"; "keep position" ]
       ~keywords:[ "submit"; "scroll position"; "jump to latest"; "follow" ] ();
-    setting ~title:"Thinking" ~category:"Session"
+    setting ~title:(I18n.tr "Thinking") ~category:(I18n.tr "Session")
       ~path:[ "session"; "thinking" ]
       ~description:"Whether model thinking is shown in the chat"
       ~default:(SString "hide") ~values:(strings [ "hide"; "show" ])
       ~keywords:[ "reasoning"; "chain of thought" ] ();
-    setting ~title:"Markdown" ~category:"Session"
+    setting ~title:"Markdown" ~category:(I18n.tr "Session")
       ~path:[ "session"; "markdown" ]
       ~description:"Whether chat markdown is rendered or shown as source"
       ~default:(SString "rendered") ~values:(strings [ "source"; "rendered" ])
       ~keywords:[ "syntax"; "concealment"; "rendering" ] ();
-    setting ~title:"Tool grouping" ~category:"Session"
+    setting ~title:"Tool grouping" ~category:(I18n.tr "Session")
       ~path:[ "session"; "grouping" ]
       ~description:"Whether consecutive reads and searches are grouped"
       ~default:(SString "auto") ~values:(strings [ "none"; "auto" ])
       ~keywords:[ "transcript"; "messages"; "reads"; "searches" ] ();
-    setting ~title:"Verbosity" ~category:"Session"
+    setting ~title:"Verbosity" ~category:(I18n.tr "Session")
       ~path:[ "session"; "verbosity" ]
       ~description:"How much tool activity is shown in the chat"
       ~default:(SString "low") ~values:(strings [ "low"; "medium"; "high" ])
       ~keywords:[ "detail"; "activity"; "summary"; "transcript" ] ();
-    setting ~title:"Transcript images" ~category:"Session"
+    setting ~title:"Transcript images" ~category:(I18n.tr "Session")
       ~path:[ "session"; "image_preview" ]
       ~description:"Whether images are shown in the chat"
       ~default:(SBool false) ~rich_media_default:(SBool true)
       ~values:bool_values ~labels:bool_labels
       ~keywords:[ "attachments"; "images"; "tool output" ] ();
-    setting ~title:"TPS" ~category:"Session" ~path:[ "session"; "tps" ]
+    setting ~title:"TPS" ~category:(I18n.tr "Session") ~path:[ "session"; "tps" ]
       ~description:"Whether tokens per second are shown for responses"
       ~default:(SBool true) ~values:bool_values ~labels:bool_labels
       ~keywords:[ "tokens per second"; "throughput" ] ();
-    setting ~title:"New session location" ~category:"Session"
+    setting ~title:"New session location" ~category:(I18n.tr "Session")
       ~path:[ "session"; "new_location" ]
       ~description:"Directory new sessions start in"
       ~default:(SString "launch") ~values:(strings [ "launch"; "inherit" ])
       ~labels:[ "launch directory"; "active session" ]
       ~keywords:[ "directory"; "cwd"; "inherit" ] ();
-    setting ~title:"Permissions" ~category:"Session"
+    setting ~title:"Permissions" ~category:(I18n.tr "Session")
       ~path:[ "session"; "permissions" ]
       ~description:"Whether permission requests ask you or auto accept"
       ~default:(SString "prompt") ~values:(strings [ "prompt"; "autoaccept" ])
       ~labels:[ "prompt"; "auto accept" ]
       ~keywords:[ "approve"; "accept"; "permission requests" ] ();
-    setting ~title:"Mode" ~category:"Tabs" ~path:[ "tabs"; "mode" ]
+    setting ~title:"Mode" ~category:(I18n.tr "Tabs") ~path:[ "tabs"; "mode" ]
       ~description:"Whether sessions open in tabs" ~default:(SString "auto")
       ~values:(strings [ "off"; "on"; "auto" ]) ();
-    setting ~title:"Scope" ~category:"Tabs" ~path:[ "tabs"; "scope" ]
+    setting ~title:"Scope" ~category:(I18n.tr "Tabs") ~path:[ "tabs"; "scope" ]
       ~description:"Whether tabs are per directory or shared everywhere"
       ~default:(SString "cwd") ~values:(strings [ "cwd"; "global" ])
       ~labels:[ "current directory"; "global" ] ();
-    setting ~title:"Layout" ~category:"Tabs" ~path:[ "tabs"; "layout" ]
+    setting ~title:"Layout" ~category:(I18n.tr "Tabs") ~path:[ "tabs"; "layout" ]
       ~description:"Whether tabs run along the top or down the side"
       ~default:(SString "horizontal")
       ~values:(strings [ "horizontal"; "vertical" ])
       ~keywords:[ "sidebar"; "orientation"; "left" ] ();
-    setting ~title:"Indicators" ~category:"Tabs" ~path:[ "tabs"; "indicators" ]
+    setting ~title:"Indicators" ~category:(I18n.tr "Tabs") ~path:[ "tabs"; "indicators" ]
       ~description:"Whether tabs show status icons or always numbers"
       ~default:(SString "status") ~values:(strings [ "status"; "numbers" ])
       ~labels:[ "status icons"; "always show numbers" ]
       ~keywords:[ "tab numbers"; "number mode"; "status icons" ] ();
-    setting ~title:"Layout" ~category:"Diffs" ~path:[ "diffs"; "view" ]
+    setting ~title:"Layout" ~category:(I18n.tr "Diffs") ~path:[ "diffs"; "view" ]
       ~description:"Whether diffs are side by side or in one column"
       ~default:(SString "auto") ~values:(strings [ "auto"; "split"; "unified" ])
       ~keywords:[ "diff layout"; "split diff"; "unified diff" ] ();
-    setting ~title:"Wrapping" ~category:"Diffs" ~path:[ "diffs"; "wrap" ]
+    setting ~title:"Wrapping" ~category:(I18n.tr "Diffs") ~path:[ "diffs"; "wrap" ]
       ~description:"Whether long lines in diffs wrap"
       ~default:(SString "word") ~values:(strings [ "none"; "word" ])
       ~keywords:[ "diff wrap"; "word wrap"; "line wrap" ] ();
-    setting ~title:"File tree" ~category:"Diffs" ~path:[ "diffs"; "tree" ]
+    setting ~title:(I18n.tr "File tree") ~category:(I18n.tr "Diffs") ~path:[ "diffs"; "tree" ]
       ~description:"Whether a file tree is shown next to diffs"
       ~default:(SBool true) ~values:bool_values ~labels:bool_labels
       ~keywords:[ "diff files" ] ();
-    setting ~title:"Single patch" ~category:"Diffs" ~path:[ "diffs"; "single" ]
+    setting ~title:"Single patch" ~category:(I18n.tr "Diffs") ~path:[ "diffs"; "single" ]
       ~description:"Whether diffs show one file at a time"
       ~default:(SBool false) ~values:bool_values ~labels:bool_labels
       ~keywords:[ "one file"; "selected file" ] ();
@@ -456,34 +456,34 @@ let settings =
         | SNumber value -> Printf.sprintf "%g ms" value
         | _ -> "")
       ~keywords:[ "leader key"; "shortcut timeout" ] ();
-    setting ~title:"Notifications" ~category:"Alerts"
+    setting ~title:(I18n.tr "Notifications") ~category:(I18n.tr "Alerts")
       ~path:[ "attention"; "notifications" ]
       ~description:"Whether to notify when a session needs attention"
       ~default:(SBool false) ~values:bool_values ~labels:bool_labels
       ~keywords:[ "system notifications"; "desktop notifications"; "alerts" ]
       ();
-    setting ~title:"Sounds" ~category:"Alerts" ~path:[ "attention"; "sound" ]
+    setting ~title:"Sounds" ~category:(I18n.tr "Alerts") ~path:[ "attention"; "sound" ]
       ~description:"Whether a sound plays when a session needs attention"
       ~default:(SBool false) ~values:bool_values ~labels:bool_labels
       ~keywords:[ "audio"; "sound effects"; "alerts" ] ();
-    setting ~title:"Volume" ~category:"Alerts" ~path:[ "attention"; "volume" ]
+    setting ~title:"Volume" ~category:(I18n.tr "Alerts") ~path:[ "attention"; "volume" ]
       ~description:"Volume of alert sounds" ~default:(SNumber 0.4) ~step:0.1
       ~min_value:0.0 ~max_value:1.0
       ~format:(function
         | SNumber value -> Printf.sprintf "%d%%" (int_of_float (Float.round (value *. 100.0)))
         | _ -> "")
       ~keywords:[ "sound volume"; "audio volume" ] ();
-    setting ~title:"Release highlights" ~category:"Alerts"
+    setting ~title:"Release highlights" ~category:(I18n.tr "Alerts")
       ~path:[ "highlights" ]
       ~description:"Whether release highlights are shown after an update"
       ~default:(SBool true) ~values:bool_values ~labels:bool_labels
       ~keywords:[ "what's new"; "changelog"; "release notes" ] ();
-    setting ~title:"Window title" ~category:"Terminal"
+    setting ~title:"Window title" ~category:(I18n.tr "Terminal")
       ~path:[ "terminal"; "title" ]
       ~description:"Whether the window title shows the current session"
       ~default:(SBool true) ~values:bool_values ~labels:bool_labels
       ~keywords:[ "terminal title"; "tab title" ] ();
-    setting ~title:"Copy behavior" ~category:"Terminal"
+    setting ~title:"Copy behavior" ~category:(I18n.tr "Terminal")
       ~path:[ "terminal"; "copy" ]
       ~description:"Whether selecting text copies it"
       ~default:(SString "select") ~values:(strings [ "manual"; "select" ])
@@ -620,7 +620,7 @@ let config_dialog ?theme ?color_enabled ?current ?selected_id
   in
   Tui_dialog.create ?theme ?color_enabled
     ?current:(if new_designs then None else current_index)
-    ~kind:Tui_dialog.Commands ~title:"Settings"
+    ~kind:Tui_dialog.Commands ~title:(I18n.tr "Settings")
     ~title_placeholder:"Search settings" ~filter_threshold:0.7
     ~search_in_title:true
     ~footer_actions:
@@ -662,7 +662,7 @@ let usage_no_limits model_name = "No limits apply to " ^ model_name ^ "."
 (* Structured DialogUsage rows (component/usage.tsx): Go windows
    first under "OpenCode Go" (description resets..., footer percent
    used, error-colored when limited), then model rows under
-   "Console limits" when Go exists; a model row's "$X left" footer
+   (I18n.tr "Console limits") when Go exists; a model row's "$X left" footer
    shows only while selected and is error-colored at out/reached.
    Selecting a model row opens DialogUsageModel. *)
 type usage_row = {

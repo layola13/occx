@@ -303,7 +303,7 @@ let clear_root ~sent deliver =
 
 (* OSC 7501 wire form. Field order follows the mini footer reports
    (state, id, kind, app, then title/message). Values keep spaces
-   ("Permission needs input"); the field separators and the escape
+   ((I18n.tr "Permission needs input")); the field separators and the escape
    introducer itself are percent-encoded so a title cannot forge
    fields. *)
 let encode_value value =
@@ -377,7 +377,7 @@ let pending_of ~terminal_results ~focused ~viewed statuses =
       in
       match status.attention with
       | Some Permission ->
-          make (Blocked (Permission, Some "Permission needs input"))
+          make (Blocked (Permission, Some (I18n.tr "Permission needs input")))
       | Some Question ->
           make (Blocked (Question, Some "Input needs response"))
       | None ->
@@ -406,7 +406,7 @@ let mini_pending ~session_id ~title ~view ~running ~queued
   in
   match view with
   | `Permission ->
-      make (Blocked (Permission, Some "Permission needs input"))
+      make (Blocked (Permission, Some (I18n.tr "Permission needs input")))
   | `Form -> make (Blocked (Question, Some "Input needs response"))
   | `Prompt ->
       if running || queued > 0 || subagent_running then make Working

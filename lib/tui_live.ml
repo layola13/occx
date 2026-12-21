@@ -277,7 +277,7 @@ let fail_turn state message =
        Some message)
 
 (* session.interrupt: partial content settles with the original
-   "Step interrupted" error, which the assistant footer renders as
+   (I18n.tr "Step interrupted") error, which the assistant footer renders as
    "· interrupted" (routes/session/index.tsx AssistantFooter). *)
 let interrupt_turn state =
   match state.turn with

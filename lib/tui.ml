@@ -50,7 +50,7 @@ type state = {
 
 (* routes/home.tsx placeholders *)
 let normal_placeholders =
-  [ "Fix a TODO in the codebase"; "What is the tech stack of this project?"; "Fix broken tests" ]
+  [ (I18n.tr "Fix a TODO in the codebase"); (I18n.tr "What is the tech stack of this project?"); (I18n.tr "Fix broken tests") ]
 
 let shell_placeholders = [ "ls -la"; "git status"; "pwd" ]
 
@@ -59,20 +59,21 @@ let placeholder_text state =
   match state.mode with
   | Normal ->
       let examples = Array.of_list normal_placeholders in
-      Printf.sprintf "Ask anything… \"%s\""
+      Printf.sprintf "%s… \"%s\"" (I18n.tr "Ask anything")
         examples.(state.placeholder_index mod Array.length examples)
   | Shell ->
       let examples = Array.of_list shell_placeholders in
-      Printf.sprintf "Run a command… \"%s\""
+      Printf.sprintf "%s… \"%s\"" (I18n.tr "Run a command")
         examples.(state.placeholder_index mod Array.length examples)
 
 (* config/keybind.ts: leader ctrl+x, app.exit ctrl+c/ctrl+d/<leader>q,
    command.palette.show ctrl+p, agent.cycle shift+tab,
    input.submit return, input.newline shift+return/ctrl+j *)
-let footer_hints = "shift+tab agents  ctrl+p commands"
+let footer_hints () =
+  "shift+tab " ^ I18n.tr "agents" ^ "  ctrl+p " ^ I18n.tr "commands"
 
 let shell_footer_hints width =
-  if width < 44 then "esc shell" else "esc exit shell mode"
+  if width < 44 then "esc shell" else "esc " ^ I18n.tr "exit shell mode"
 
 (* util/locale.ts titlecase: uppercase each word-boundary letter *)
 let titlecase s =
@@ -547,7 +548,7 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
         if prefix_visible <> "" then
           if width >= 44 then prefix_visible ^ "  ctrl+p commands"
           else prefix_visible
-        else if width >= 44 then footer_hints
+        else if width >= 44 then footer_hints ()
         else ""
     | Shell, _ -> shell_footer_hints width
   in

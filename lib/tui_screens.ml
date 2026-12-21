@@ -231,7 +231,7 @@ let open_dialog ?theme ?color_enabled ~now_ms ~home ~current_directory
            in
            Tui_dialog.make_item
              ~value:(open_encode_target (Open_session session.session_id))
-             ~title:session.title ~category:"Sessions" ~footer
+             ~title:session.title ~category:(I18n.tr "Sessions") ~footer
              ~search_text:(session.session_id ^ " " ^ session.directory)
              ~current:(Some session.session_id = current_session_id)
              ())
@@ -366,7 +366,7 @@ let workspaces_dialog ?theme ?color_enabled ?(load = Workspaces_loaded)
   in
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
     ~size:Tui_dialog.Xlarge ~flat:true ~title:Worktree.dialog_title
-    ~title_placeholder:"Search"
+    ~title_placeholder:(I18n.tr "Search")
     ~footer_actions:(secondary @ primary)
     ~footer_secondary:(List.length secondary)
     ~empty_view:(String.concat "\n" (workspaces_empty_lines load))
@@ -557,7 +557,7 @@ let update_title = function
   | Update_installing _ -> "Updating OpenCode"
   | Update_available | Update_available_version _ | Update_failed _ ->
       "Update available"
-  | _ -> "Update"
+  | _ -> (I18n.tr "Update")
 
 let update_lines = function
   | Update_checking -> [ "Checking for updates…" ]
@@ -577,7 +577,7 @@ let update_lines = function
 (* buttons(): installing none; Skip always, then Update/Restart *)
 let update_buttons = function
   | Update_installing _ -> []
-  | Update_available | Update_available_version _ -> [ "Skip"; "Update" ]
+  | Update_available | Update_available_version _ -> [ "Skip"; (I18n.tr "Update") ]
   | Update_installed | Update_installed_version _ -> [ "Skip"; "Restart" ]
   | _ -> [ "Skip" ]
 
@@ -722,7 +722,7 @@ let experiments_dialog ?theme ?color_enabled ~config ~flag_enabled () =
              ())
   in
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
-    ~title:experiments_title ~title_placeholder:"Search" items
+    ~title:experiments_title ~title_placeholder:(I18n.tr "Search") items
 
 (* ---------- DialogStash ---------- *)
 
@@ -786,7 +786,7 @@ let stash_dialog ?theme ?color_enabled
   in
   (* dialog-stash.tsx: default placeholder, delete footer action *)
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
-    ~title:stash_title ~title_placeholder:"Search"
+    ~title:stash_title ~title_placeholder:(I18n.tr "Search")
     ~footer_actions:[ ("delete", shortcut) ] items
 
 type stash_delete_step = Stash_arm of string | Stash_delete_now of string
@@ -811,7 +811,7 @@ let image_move ~count index direction =
   if count < 2 then index else (index + direction + count) mod count
 
 let image_footer_label ~failed ~index item =
-  if failed then "No preview"
+  if failed then (I18n.tr "No preview")
   else Option.value item.mention ~default:("Image " ^ string_of_int (index + 1))
 
 let image_panel ?theme ?color_enabled ~failed ~index images =
@@ -821,7 +821,7 @@ let image_panel ?theme ?color_enabled ~failed ~index images =
   let label =
     match item with
     | Some item -> image_footer_label ~failed ~index item
-    | None -> "No preview"
+    | None -> (I18n.tr "No preview")
   in
   let footer =
     if count > 1 then [ ("previous", "←"); ("next", "→") ] else []
@@ -1126,7 +1126,7 @@ let media_keys_groups =
         ("m", "Mute");
         ("l", "Loop");
       ] );
-    ("Navigate", [ ("← →", "Previous or next"); ("p", "Picture-in-picture"); ("esc", "Close") ]);
+    ("Navigate", [ ("← →", "Previous or next"); ("p", "Picture-in-picture"); ("esc", (I18n.tr "Close")) ]);
     ( "View",
       [
         ("+ -", "Zoom");
@@ -1161,7 +1161,7 @@ let shell_height ~terminal_height =
   max 3 (terminal_height * 60 / 100 - 6)
 
 let shell_status_label = function
-  | Shell_running -> "Running"
+  | Shell_running -> (I18n.tr "Running")
   | Shell_timeout -> "Timed out"
   | Shell_killed -> "Killed"
   | Shell_exited None -> "Exited"
