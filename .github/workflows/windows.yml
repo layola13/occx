@@ -1,7 +1,7 @@
 name: windows
 on:
   push:
-    branches: [windows, win-shell]
+    branches: [windows]
   workflow_dispatch:
 jobs:
   build:
@@ -53,6 +53,14 @@ jobs:
           if ($out -match "missing required system dependencies") { throw "bundled sqlite3.exe not discovered" }
           if ($out -match "Unix.fork not implemented") { throw "fork crash on startup path" }
           if ($out -match "Unix.select") { throw "pipe select crash on startup path" }
+          # Free-model hi: reply or free-limit both prove transport;
+          # crash shapes fail. Network/quota variance is not a build failure.
+          $job2 = Start-Job { & $using:PWD/stage/opencode-fast.exe run --model opencode/iceman-free hi 2>&1 }
+          Wait-Job $job2 -Timeout 90 | Out-Null
+          $out2 = Receive-Job $job2 | Out-String
+          Stop-Job $job2 -ErrorAction SilentlyContinue
+          Write-Host $out2
+          if ($out2 -match "Unix.fork not implemented|Unix.select|missing required") { throw "free hi crash shape" }
           Compress-Archive -Path stage/* -DestinationPath special-opencode-fast-windows-x64.zip
           Get-ChildItem stage
       - uses: actions/upload-artifact@v4
