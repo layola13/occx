@@ -1641,7 +1641,9 @@ let normalize_syntax_lang = function
        | "toml" | "ini" | "conf" | "dockerfile" | "makefile" | "make"
        | "lua" | "haskell" | "hs" | "java" | "php" | "swift" | "scala"
        | "r" | "julia" | "elixir" | "erlang" | "perl" | "vim" | "graphql"
-       | "proto" | "protobuf" | "zig" | "nim" | "dart" | "groovy" ->
+       | "proto" | "protobuf" | "zig" | "nim" | "dart" | "groovy"
+       (* parsers-config.ts filetypes with no alias above *)
+       | "hcl" | "clojure" | "nix" | "fsharp" | "agda" ->
            Some raw
        | _ -> None)
 
@@ -1703,6 +1705,26 @@ let syntax_lang_keywords = function
       [ "and"; "break"; "do"; "else"; "elseif"; "end"; "for";
         "function"; "goto"; "if"; "in"; "local"; "not"; "or"; "repeat";
         "return"; "then"; "until"; "while" ]
+  | Some "clojure" ->
+      [ "def"; "defn"; "defmacro"; "let"; "if"; "when"; "cond"; "case";
+        "fn"; "loop"; "recur"; "do"; "quote"; "var"; "try"; "catch";
+        "finally"; "throw"; "ns"; "require"; "import"; "in-ns"; "refer" ]
+  | Some "nix" ->
+      [ "let"; "in"; "if"; "then"; "else"; "with"; "rec"; "inherit";
+        "import"; "assert"; "or" ]
+  | Some "hcl" ->
+      [ "resource"; "data"; "variable"; "output"; "provider"; "module";
+        "terraform"; "locals"; "true"; "false"; "null"; "for"; "in";
+        "if"; "else"; "endif"; "endfor" ]
+  | Some ("fsharp" | "agda") ->
+      [ "let"; "in"; "fun"; "function"; "match"; "with"; "module";
+        "type"; "open"; "namespace"; "member"; "abstract"; "new";
+        "mutable"; "rec"; "and"; "or"; "not"; "if"; "then"; "else";
+        "elif"; "for"; "while"; "do"; "done"; "begin"; "end"; "try";
+        "finally"; "exception"; "raise"; "async"; "await"; "yield";
+        "return"; "val"; "private"; "internal"; "public"; "static";
+        "override"; "inherit"; "data"; "where"; "postulate"; "record";
+        "Set"; "Prop" ]
   | Some ("c" | "cpp" | "java" | "csharp" | "kotlin" | "swift"
          | "scala" | "php" | "dart" | "groovy" | "zig") ->
       syntax_keywords
@@ -1736,7 +1758,7 @@ let rec syntax_line ?lang ~color ~theme line =
     | Some
         ("python" | "bash" | "powershell" | "ruby" | "perl" | "yaml"
         | "toml" | "r" | "julia" | "elixir" | "makefile" | "make"
-        | "dockerfile" | "ini" | "conf" | "vim") ->
+        | "dockerfile" | "ini" | "conf" | "vim" | "hcl" | "nix") ->
         true
     | _ -> false
   in
@@ -1746,13 +1768,16 @@ let rec syntax_line ?lang ~color ~theme line =
         ("javascript" | "typescript" | "java" | "c" | "cpp" | "go"
         | "rust" | "php" | "swift" | "kotlin" | "scala" | "csharp"
         | "scss" | "less" | "jsonc" | "json5" | "dart" | "groovy"
-        | "zig" | "proto" | "protobuf") ->
+        | "zig" | "proto" | "protobuf" | "fsharp" | "hcl") ->
         true
     | _ -> false
   in
   let dash_comment =
-    match lang with Some ("sql" | "lua" | "haskell" | "hs") -> true | _ -> false
+    match lang with
+    | Some ("sql" | "lua" | "haskell" | "hs" | "agda") -> true
+    | _ -> false
   in
+  let semicolon_comment = lang = Some "clojure" in
   let block_comment =
     match lang with
     | Some
@@ -1802,6 +1827,7 @@ let rec syntax_line ?lang ~color ~theme line =
               || lang = Some "bash"))
         || (dash_comment && c = '-' && i + 1 < n && line.[i + 1] = '-'
            && (i + 2 >= n || line.[i + 2] = ' ' || lang = Some "sql"))
+        || (semicolon_comment && c = ';')
         || (lang = Some "html" && c = '<'
            && starts_with "<!--" (String.sub line i (min 4 (n - i))))
       then
@@ -1876,7 +1902,10 @@ let rec syntax_line ?lang ~color ~theme line =
         prev_char := '/';
         go j
       end
-      else if lang = Some "ocaml" && c = '(' && i + 1 < n && line.[i + 1] = '*' then begin
+      else if
+        (lang = Some "ocaml" || lang = Some "fsharp") && c = '('
+        && i + 1 < n && line.[i + 1] = '*'
+      then begin
         let rec stop j =
           if j + 1 >= n then n
           else if line.[j] = '*' && line.[j + 1] = ')' then j + 2
@@ -3930,7 +3959,7 @@ let reasoning_part_lines ?(color = true) ?(theme = Tui_theme.default)
    reasoningContent-gated thoughts are. *)
 let reasoning_group_lines ?(color = true) ?(theme = Tui_theme.default)
     ?(animations = not (Gc_policy.minimal_ui ())) ?(frame = 0) ?message_completed ?message_created
-    ~width parts =
+    ?(expanded = false) ~width parts =
   ignore width;
   let thoughts =
     filter_map_tail
@@ -3980,12 +4009,17 @@ let reasoning_group_lines ?(color = true) ?(theme = Tui_theme.default)
                | None -> (I18n.tr "Thinking"));
         ]
       else
-        let fg = Tui_theme.tint theme.Tui_theme.background_base warning 0.6 in
+        (* group-view.tsx: expanded drops the title and takes the
+           full warning color; collapsed completed is warning 0.6 *)
+        let fg =
+          if expanded then warning
+          else Tui_theme.tint theme.Tui_theme.background_base warning 0.6
+        in
         let label =
           "Thought"
           ^ (match latest_title with
-             | Some title -> ": " ^ title
-             | None -> "")
+             | Some title when not expanded -> ": " ^ title
+             | _ -> "")
           ^ (if List.length thoughts > 1 then
                Printf.sprintf " · %d steps" (List.length thoughts)
              else "")
@@ -5303,8 +5337,9 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
             | None ->
                 [ "   "
                   ^ styled ~color theme.Tui_theme.text_feedback_error.base
+                      (* util/error.ts errorMessage fallback *)
                       ("Error: "
-                      ^ if e.message = "" then "Unknown error" else e.message);
+                      ^ if e.message = "" then "unknown error" else e.message);
                   "" ])
         | _ -> []
       in
@@ -5366,6 +5401,13 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
       in
       append_tail (append_tail error_lines retry_lines) [ footer ]
   | _ -> []
+
+(* util/locale.ts truncateWidth: ellipsis takes the last cell *)
+let truncate_width width s =
+  if width <= 0 then ""
+  else if Tui.text_width s <= width then s
+  else if width = 1 then "…"
+  else Tui_util.take_width s (width - 1) ^ "…"
 
 (* config session.thinking defaults to "hide"
    (routes/session/index.tsx thinkingMode) *)
@@ -5536,12 +5578,12 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
              | "shell" -> trim (collapse_whitespace text)
              | _ -> text
            in
+           (* suffix is unconditional: Locale.truncateWidth of
+              " · " ^ description, even when description is empty *)
            let suffix =
-             if description = "" then ""
-             else
-               Tui.truncate
-                 (max 0 (width - 3 - Tui.text_width heading))
-                 (" · " ^ description)
+             truncate_width
+               (max 0 (width - 3 - Tui.text_width heading))
+               (" · " ^ description)
            in
            let fg =
              match state with
@@ -5554,17 +5596,18 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
              ^ styled ~color theme.Tui_theme.text_muted suffix;
            ]
        | _ ->
-           if text = "" then []
-           else
-             inline_tool_row ~color ~theme
-               ~icon:(if meta "source" = Some "goal" then "◎" else "◈")
-               ~pending:"Notice" ~complete:true text)
+           (* SessionNoticeMessageV2 fallback row renders even
+              with empty text *)
+           inline_tool_row ~color ~theme
+             ~icon:(if meta "source" = Some "goal" then "◎" else "◈")
+             ~pending:"Notice" ~complete:true text)
   | Message.Idle { error; _ } -> (
       match error with
       | Some e ->
           [ "   "
             ^ styled ~color theme.Tui_theme.text_feedback_error.base
-                ("Error: " ^ e.message) ]
+                ("Error: "
+                ^ if e.message = "" then "unknown error" else e.message) ]
       | None -> [])
   | Message.LocationSwitched { location; _ } ->
       (* SessionSwitchMessageV2 location branch: paddingLeft 3,
@@ -5689,7 +5732,9 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
         if foldable then if compaction_expanded then "− " else "+ "
         else
           match status with
-          | Message.Compaction_running _ -> "⋯ "
+          | Message.Compaction_running _ ->
+              (* spinner frames unless animations are off (⋯) *)
+              (if animations then spinner_frame frame else "⋯") ^ " "
           | Message.Compaction_failed _ when failed -> "✗ "
           | _ -> ""
       in
@@ -5748,7 +5793,8 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
       else
         divider :: ""
         :: indent3
-             (markdown_lines ~color ~theme
+             (* CompactionBody conceal follows markdownMode *)
+             (markdown_lines ~color ~theme ~mode:markdown
                 ~width:(max 1 (width - 3)) summary
              |> fun lines ->
              match find with
@@ -5756,6 +5802,95 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
                  paint_find_lines ~color ~theme ~find
                    ~message_id:base.id ~part_id:"message" lines
              | None -> lines)
+
+(* routes/session/index.tsx RevertMessage: staged-revert block
+   after the visible rows -- marginTop 1, left SplitBorder in
+   background.raised, raised panel padded 1/2, reverted user
+   count, changed files (statusLabel A/M/D, FilePath, +add/-del),
+   redo hint. [files] is (file, status, additions, deletions). *)
+let revert_message_lines ?(color = true) ?(theme = Tui_theme.default)
+    ?(redo_key = "ctrl+x r") ~width ~count ~files () =
+  let bg = theme.Tui_theme.background_raised_base in
+  let muted = theme.Tui_theme.text_muted in
+  let inner = max 1 (width - 1 - 4) in
+  let line visible rendered =
+    styled ~color bg "┃"
+    ^ Tui_theme.style ~enabled:color ~bg
+        ("  " ^ rendered
+        ^ String.make (max 0 (inner - Tui.text_width visible)) ' ' ^ "  ")
+  in
+  let blank = line "" "" in
+  let count_text =
+    Printf.sprintf "%d message%s reverted" count
+      (if count = 1 then "" else "s")
+  in
+  let file_lines =
+    match files with
+    | [] -> []
+    | _ ->
+        blank
+        :: (files
+           |> map_tail (fun (file, status, additions, deletions) ->
+                  let label =
+                    match status with
+                    | "added" -> "A"
+                    | "deleted" -> "D"
+                    | _ -> "M"
+                  in
+                  let add_text =
+                    if additions > 0 then
+                      Printf.sprintf "+%d" additions
+                    else ""
+                  in
+                  let del_text =
+                    if deletions > 0 then
+                      Printf.sprintf "-%d" deletions
+                    else ""
+                  in
+                  let max_path =
+                    max 2
+                      (width - 7
+                      - (if additions > 0 then
+                           String.length add_text + 1
+                         else 0)
+                      - if deletions > 0 then String.length del_text + 1
+                        else 0)
+                  in
+                  let path =
+                    Tui_util.truncate_file_path file max_path
+                  in
+                  let visible =
+                    label ^ " " ^ path
+                    ^ (if add_text = "" then "" else " " ^ add_text)
+                    ^ if del_text = "" then "" else " " ^ del_text
+                  in
+                  let rendered =
+                    styled ~color muted label ^ " "
+                    ^ styled ~color theme.Tui_theme.text_base path
+                    ^ (if add_text = "" then ""
+                       else
+                         " "
+                         ^ styled ~color
+                             theme.Tui_theme.diff.text_added add_text)
+                    ^ if del_text = "" then ""
+                      else
+                        " "
+                        ^ styled ~color
+                            theme.Tui_theme.diff.text_removed del_text
+                  in
+                  line visible rendered))
+        @ [ blank ]
+  in
+  let redo_visible = redo_key ^ " or /redo to restore" in
+  "" :: blank
+  :: line count_text (styled ~color muted count_text)
+  :: append_tail file_lines
+       [
+         line redo_visible
+           (styled ~color theme.Tui_theme.text_base redo_key
+           ^ styled ~color muted " or /redo to restore");
+         blank;
+       ]
 
 (* Reasoning group keys in transcript order (group-view.tsx
    disclosure ids): one per consecutive reasoning run, merging
@@ -6472,7 +6607,7 @@ let rec render_node ?(level = 0) ctx node =
               let header =
                 reasoning_group_lines ~color:ctx.rc_color
                   ~theme:ctx.rc_theme ~animations:ctx.rc_animations
-                  ~frame:ctx.rc_frame ?message_completed
+                  ~frame:ctx.rc_frame ?message_completed ~expanded:true
                   ~width:ctx.rc_width parts
                 |> List.map (fun line ->
                        (* swap the collapsed + for the expanded - *)

@@ -1292,13 +1292,80 @@ let grouping_of_tui (tui : Tui.state) =
 let markdown_of_tui (tui : Tui.state) =
   if tui.session_markdown_source then Tui_message.Source else Tui_message.Rendered
 
+(* routes/session/rows.ts reduce(): a staged revert hides from
+   the boundary's place (IDs only when the boundary is not
+   loaded); index.tsx then shows RevertMessage with the reverted
+   user count and revert.files. *)
+let visible_history (tui : Tui.state) =
+  let history = Session.history tui.session in
+  match tui.session.revert with
+  | None -> (history, None)
+  | Some revert ->
+      let rec cut index = function
+        | [] -> None
+        | message :: rest ->
+            if Message.id message = revert.messageID then Some index
+            else cut (index + 1) rest
+      in
+      let visible, reverted =
+        match cut 0 history with
+        | Some index ->
+            ( List.filteri (fun i _ -> i < index) history,
+              List.filteri (fun i _ -> i >= index) history )
+        | None ->
+            ( List.filter
+                (fun message -> Message.id message < revert.messageID)
+                history,
+              List.filter
+                (fun message -> Message.id message >= revert.messageID)
+                history )
+      in
+      let count =
+        List.fold_left
+          (fun acc message ->
+            match message with Message.User _ -> acc + 1 | _ -> acc)
+          0 reverted
+      in
+      let files =
+        Option.value revert.files ~default:[]
+        |> List.filter_map (function
+             | Json.Object fields ->
+                 let string key =
+                   match List.assoc_opt key fields with
+                   | Some (Json.String value) -> value
+                   | _ -> ""
+                 in
+                 let int key =
+                   match List.assoc_opt key fields with
+                   | Some (Json.Number value) ->
+                       int_of_float
+                         (Option.value (float_of_string_opt value)
+                            ~default:0.)
+                   | _ -> 0
+                 in
+                 Some
+                   ( string "file",
+                     string "status",
+                     int "additions",
+                     int "deletions" )
+             | _ -> None)
+      in
+      (visible, Some (count, files))
+
+let revert_lines ~color ~width (tui : Tui.state) revert =
+  match revert with
+  | None -> []
+  | Some (count, files) ->
+      Tui_message.revert_message_lines ~color ~theme:tui.theme ~width
+        ~count ~files ()
+
 let transcript_lines ?color ?diff_view ?diff_wrap ?find ?subagent_costs
     ?model_names ?subagent_running ~width ~height state =
   let width = max 1 width and height = max 1 height in
   let tui = state.app.tui in
   let color = Option.value color ~default:tui.color_enabled in
-  let history = Session.history tui.session in
-  if history = [] && state.phase = Idle then
+  let history, revert = visible_history tui in
+  if history = [] && revert = None && state.phase = Idle then
     (* home: logo + prompt, exactly the shell rendering *)
     Tui.render_lines ~color ~width ~height tui
     |> List.filteri (fun i _ -> i < max 0 (height - 6))
@@ -1315,7 +1382,8 @@ let transcript_lines ?color ?diff_view ?diff_wrap ?find ?subagent_costs
       ?model_names ?subagent_running
       ~frame:(state.frame / 2) ?diff_view ?diff_wrap ~width history
     |> fun history_lines ->
-    List.rev_append (List.rev history_lines)
+    List.rev_append
+      (List.rev (history_lines @ revert_lines ~color ~width tui revert))
       (match live_message state with
        | None -> []
        | Some message ->
@@ -1346,8 +1414,8 @@ let transcript_total ?color ?diff_view ?diff_wrap ?find ?subagent_costs
   let width = max 1 width and height = max 1 height in
   let tui = state.app.tui in
   let color = Option.value color ~default:tui.color_enabled in
-  let history = Session.history tui.session in
-  if history = [] && state.phase = Idle then
+  let history, revert = visible_history tui in
+  if history = [] && revert = None && state.phase = Idle then
     List.length
       (Tui.render_lines ~color ~width ~height tui
       |> List.filteri (fun i _ -> i < max 0 (height - 6)))
@@ -1386,7 +1454,7 @@ let transcript_total ?color ?diff_view ?diff_wrap ?find ?subagent_costs
           in
           List.length lines
     in
-    hist_total + live_len
+    hist_total + List.length (revert_lines ~color ~width tui revert) + live_len
 
 (* Windowed session body: [Tui.pad width ""] :: transcript,
    sliced to [height] by [offset] (None = sticky bottom) and
@@ -1396,7 +1464,7 @@ let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lin
   let width = max 1 width and height = max 0 height in
   let tui = state.app.tui in
   let color = Option.value color ~default:tui.color_enabled in
-  let history = Session.history tui.session in
+  let history, revert = visible_history tui in
   let live =
     match live_message state with
     | None -> []
@@ -1433,7 +1501,7 @@ let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lin
          | Some offset -> Some (max 0 (offset - 1)))
       history
   in
-  let live = live @ pending_lines in
+  let live = revert_lines ~color ~width tui revert @ live @ pending_lines in
   let total = 1 + hist_total + List.length live in
   let max_offset = max 0 (total - height) in
   let offset =
