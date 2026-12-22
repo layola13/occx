@@ -263,6 +263,18 @@ let model_facts (model : Models_catalog.model_info) =
   |> List.filter_map (fun part -> part)
   |> String.concat " · "
 
+(* dialogs/model.rs serves(): every available provider stands
+   in the list, zero-model ones included -- a provider without
+   an integration_id maps to itself, so existence alone answers
+   whether some provider serves an integration *)
+let provider_integrations_of (catalog : Models_catalog.catalog) =
+  List.map
+    (fun (snapshot : Models_catalog.snapshot) ->
+      ( snapshot.provider.id,
+        Option.value snapshot.provider.integration_id
+          ~default:snapshot.provider.id ))
+    catalog
+
 let models_of_catalog ?workspace_name (catalog : Models_catalog.catalog) =
   let preference = Model_preference.load () in
   let favorite_rank provider_id model_id =
@@ -1322,13 +1334,7 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
   in
   {
     models;
-    provider_integrations =
-      List.filter_map
-        (fun (snapshot : Models_catalog.snapshot) ->
-          Option.map
-            (fun integration -> (snapshot.provider.id, integration))
-            snapshot.provider.integration_id)
-        catalog;
+    provider_integrations = provider_integrations_of catalog;
     agents = agent_list;
     agent_colors = agent_colors_of_registry agents;
     sessions;

@@ -310,10 +310,11 @@ type state = {
   connect_view : connect_view option;
   model_integration : string option; (* DialogModel integrationID *)
   provider_integrations : (string * string) list;
-      (* provider id -> integration id (catalog provider
-         integrationID): dialogs/model.rs serves() -- one
-         integration can serve several providers whose ids need
-         not equal the integration id *)
+      (* every available provider id -> its integration id (the
+         provider id itself when it has none): dialogs/model.rs
+         serves() -- one integration can serve several providers
+         whose ids need not equal the integration id, and a
+         serving provider may list no models yet *)
   model_discover_until : float option; (* dialog-model.tsx 10s discovering *)
   session_search_due : float option; (* dialog-session-list.tsx 150ms debounce *)
   (* command-palette.tsx matched resource: remote session.get
@@ -3404,6 +3405,19 @@ let model_serves_integration state integration
   || List.assoc_opt model.provider_id state.provider_integrations
      = Some integration
   || (integration = "opencode" && model.provider_id = "opencode-go")
+
+(* dialogs/model.rs serves(): whether a provider exists for the
+   integration at all, even one listing no models yet -- the
+   discovery window's expiry and the build-time integration
+   filter read provider existence, not the model list. A listed
+   model implies its provider, for states built by hand. *)
+let integration_served state integration =
+  List.exists
+    (fun (provider_id, integration_id) ->
+      provider_id = integration || integration_id = integration
+      || (integration = "opencode" && provider_id = "opencode-go"))
+    state.provider_integrations
+  || List.exists (model_serves_integration state integration) state.models
 
 (* Catalog lands after the first frame (async startup): fill the
    model/provider ids when none was chosen yet and sync the
@@ -6702,30 +6716,34 @@ let open_dialog ?model_favorites_at_open ?model_recent_at_open state kind =
         in
         let connected = models_connected state
         in
-        let filtered =
+        (* dialogs/model.rs build: the integration stands only
+           while the discovery window runs or a provider serves
+           it; a provider-less integration (web search key)
+           drops out entirely -- every model, the plain title,
+           the sections -- while a serving provider with no
+           models yet keeps its empty list *)
+        let integration =
           match state.model_integration with
-          | None -> state.models
-          | Some integration ->
-              List.filter
-                (model_serves_integration state integration)
-                state.models
-        in
-        (* dialog-model.tsx: right after sign-in an empty
-           integration list is Loading models… for 10s; only
-           then does a provider-less integration (web search
-           key) fall back to every model (tick clears it). *)
-        let discovering =
-          state.model_integration <> None && filtered = []
-          && state.model_discover_until <> None
+          | Some id
+            when state.model_discover_until <> None
+                 || integration_served state id ->
+              Some id
+          | _ -> None
         in
         let models =
-          if state.model_integration <> None && filtered = []
-             && not discovering
-          then state.models
-          else filtered
+          match integration with
+          | None -> state.models
+          | Some id ->
+              List.filter (model_serves_integration state id) state.models
+        in
+        (* right after sign-in an empty integration list is
+           Loading models… for the 10s window (tick ends it) *)
+        let discovering =
+          integration <> None && models = []
+          && state.model_discover_until <> None
         in
         let integration_name =
-          match state.model_integration with
+          match integration with
           | None -> None
           | Some id ->
               Option.map
@@ -6735,7 +6753,7 @@ let open_dialog ?model_favorites_at_open ?model_recent_at_open state kind =
                    state.integrations)
         in
         Tui_dialog.model_dialog ~theme ~color_enabled ?current ~connected
-          ?integration_id:state.model_integration ?integration_name
+          ?integration_id:integration ?integration_name
           ?favorites_at_open:model_favorites_at_open
           ?recent_at_open:model_recent_at_open ~discovering
           ~provider_key:
@@ -13215,20 +13233,43 @@ let tick ?now state =
     | _, Some due when now >= due -> { state with session_search_due = None }
     | _ -> state
   in
-  (* dialog-model.tsx discovering window: after 10s a
-     provider-less integration lists every model *)
+  (* dialogs/model.rs discovering window: after 10s a
+     provider-less integration lists every model; a serving
+     provider reloads its own list, empty or not, so the
+     loading row gives way to the empty view *)
   match (state.dialog, state.model_discover_until) with
   | Some (Models, dialog), Some due when now >= due ->
       let state = { state with model_discover_until = None } in
-      let has_models =
+      let served =
         match state.model_integration with
         | None -> true
-        | Some integration ->
-            List.exists
-              (model_serves_integration state integration)
-              state.models
+        | Some integration -> integration_served state integration
       in
-      if has_models then state
+      if served then
+        if not dialog.Tui_dialog.empty_spinner then state
+        else
+          let state =
+            open_dialog
+              ?model_favorites_at_open:
+                dialog.Tui_dialog.model_favorites_at_open
+              ?model_recent_at_open:dialog.Tui_dialog.model_recent_at_open
+              state Models
+          in
+          (match state.dialog with
+           | Some (Models, rebuilt) ->
+               let rebuilt =
+                 {
+                   rebuilt with
+                   Tui_dialog.model_expanded = dialog.model_expanded;
+                 }
+               in
+               {
+                 state with
+                 dialog =
+                   Some
+                     (Models, Tui_dialog.with_filter rebuilt dialog.filter);
+               }
+           | _ -> state)
       else
         let state =
           open_dialog { state with model_integration = None } Models
