@@ -1434,14 +1434,14 @@ let panel_grouped panel =
 (* footer.menu.tsx groupOffset effect: runs while grouped, on
    every selection/items change; ungrouped it leaves the state
    (and its previous selection) untouched. *)
-let sync_panel_group panel =
+let sync_panel_group ?limit panel =
   if not (panel_grouped panel) then panel
   else
     {
       panel with
       panel_group =
         Mini_service.group_follow
-          ~limit:(panel_limit panel.panel_kind)
+          ~limit:(Option.value limit ~default:(panel_limit panel.panel_kind))
           (List.map
              (fun (entry : Mini_service.panel_entry) -> entry.item)
              panel.panel_entries)
@@ -2209,7 +2209,7 @@ let open_panel state kind =
 let () =
   open_settings_panel := fun state -> open_panel state Panel_settings
 
-let refresh_panel state =
+let refresh_panel ?limit state =
   match state.panel with
   | None -> state
   | Some panel ->
@@ -2219,7 +2219,7 @@ let refresh_panel state =
         state with
         panel =
           Some
-            (sync_panel_group
+            (sync_panel_group ?limit
                {
                  panel with
                  panel_entries = entries;
@@ -2477,22 +2477,36 @@ let panel_select state entry =
         Setting_changed key )
   | _ -> (close_panel state, Continue)
 
-(* createSearchablePanelController keyboard + per-panel onKey *)
-let step_panel state panel key =
+(* createSearchablePanelController keyboard + per-panel onKey.
+   footers/panel.rs key(): step/page/reveal all read
+   layout(height, spec.rows).limit, which a short terminal
+   shrinks below the panel's full row count, so the effective
+   limit (and the page step) follow the terminal height. *)
+let step_panel ?height state panel key =
   let count = List.length panel.panel_entries in
+  let limit =
+    match height with
+    | None -> panel_limit panel.panel_kind
+    | Some height ->
+        let _, _, limit =
+          Mini_service.panel_layout ~height
+            ~limit:(panel_limit panel.panel_kind) ()
+        in
+        limit
+  in
+  let menu = { panel.panel_menu with Mini_service.limit } in
   let with_menu menu =
     {
       state with
-      panel = Some (sync_panel_group { panel with panel_menu = menu });
+      panel =
+        Some (sync_panel_group ~limit { panel with panel_menu = menu });
     }
   in
   let move dir =
-    ( with_menu (Mini_service.menu_move panel.panel_menu count dir),
-      Continue )
+    (with_menu (Mini_service.menu_move menu count dir), Continue)
   in
   let reveal index =
-    ( with_menu (Mini_service.menu_reveal panel.panel_menu count index),
-      Continue )
+    (with_menu (Mini_service.menu_reveal menu count index), Continue)
   in
   let set_query query =
     let state =
@@ -2503,26 +2517,20 @@ let step_panel state panel key =
             {
               panel with
               panel_query = query;
-              panel_menu =
-                Mini_service.menu_create
-                  ~limit:(panel_limit panel.panel_kind) ();
+              panel_menu = Mini_service.menu_create ~limit ();
             };
       }
     in
-    (refresh_panel state, Continue)
+    (refresh_panel ~limit state, Continue)
   in
   match key with
   | Mini.Escape | Mini.Ctrl_c -> (close_panel state, Continue)
   | Mini.Up | Mini.Ctrl_p -> move (-1)
   | Mini.Down | Mini.Ctrl_n -> move 1
   | Mini.Page_up ->
-      reveal
-        (panel.panel_menu.selected
-        - max 1 (panel.panel_menu.limit - 1))
+      reveal (panel.panel_menu.selected - max 1 (limit - 1))
   | Mini.Page_down ->
-      reveal
-        (panel.panel_menu.selected
-        + max 1 (panel.panel_menu.limit - 1))
+      reveal (panel.panel_menu.selected + max 1 (limit - 1))
   | Mini.Home -> reveal 0
   | Mini.End -> reveal max_int
   | Mini.Enter -> (
@@ -2544,7 +2552,7 @@ let step_panel state panel key =
           let options =
             Mini_service.apply_setting state.mini.Mini.options key (-1)
           in
-          ( refresh_panel
+          ( refresh_panel ~limit
               {
                 state with
                 mini =
@@ -2616,7 +2624,7 @@ let step_panel state panel key =
       with
       | None -> (state, Continue)
       | Some entry ->
-          ( refresh_panel (cancel_pending state entry.item.value),
+          ( refresh_panel ~limit (cancel_pending state entry.item.value),
             Continue ))
   | Mini.Ctrl_u -> set_query ""
   | Mini.Backspace ->
@@ -2635,7 +2643,7 @@ let step_panel state panel key =
       set_query (panel.panel_query ^ text)
   | _ -> (state, Continue)
 
-let step_key ?(async = false) state key =
+let step_key ?(async = false) ?height state key =
   match footer_view state with
   | Permission_blocker -> step_permission state key
   | Form_blocker ->
@@ -2643,7 +2651,7 @@ let step_key ?(async = false) state key =
       else step_form state key
   | Prompt_blocker -> (
       match state.panel with
-      | Some panel -> step_panel state panel key
+      | Some panel -> step_panel ?height state panel key
       | None -> (
           let delivery =
             if state.leader then Mini_service.Queue
@@ -3306,7 +3314,10 @@ let engine_submit engine ?delivery ?(shell = false) text =
 
 let engine_step_key engine key =
   Mutex.lock engine.mutex;
-  let state, action = step_key ~async:true engine.engine_state key in
+  let _, height = Mini.terminal_size () in
+  let state, action =
+    step_key ~async:true ~height engine.engine_state key
+  in
   let state =
     match action with
     | Permission_reply reply -> (

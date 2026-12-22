@@ -231,18 +231,10 @@ let hunk_starts patch =
 
 (* diff-viewer-image.tsx isDiffImageFile *)
 let is_diff_image_file file =
-  (* /\.(png|jpe?g|webp|gif)$/i: the JS $ also matches before
-     one final line terminator, so "a.png\n" is an image file *)
-  let file =
-    match
-      List.find_opt
-        (fun suffix -> String.ends_with ~suffix file)
-        [ "\r\n"; "\n"; "\r"; "\u{2028}"; "\u{2029}" ]
-    with
-    | Some suffix ->
-        String.sub file 0 (String.length file - String.length suffix)
-    | None -> file
-  in
+  (* /\.(png|jpe?g|webp|gif)$/i: without the m flag the JS $
+     matches only at the very end of input, so a filename ending
+     in a line terminator ("a.png\n", legal on Unix) is NOT an
+     image file; cli-rs viewer.rs ends_with agrees *)
   let lower = String.lowercase_ascii file in
   List.exists
     (fun suffix ->

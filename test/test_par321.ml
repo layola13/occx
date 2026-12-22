@@ -15,8 +15,9 @@
      is text.muted tinted 0.35 toward the pulse background.
    - patch-diff gutter digits read hunk header ends only; body
      rows past the declared counts do not widen the gutter.
-   - isDiffImageFile's JS $ matches before one final line
-     terminator ("a.png\n" is an image).
+   - isDiffImageFile's JS $ (no m flag) matches only at the very
+     end of input, so "a.png\n" is not an image (corrected in
+     par385; cli-rs viewer.rs ends_with agrees).
    - form initial selected is formSelected(first configured
      answer field, its default), even when an external or
      when-hidden field precedes the field tab 0 shows.
@@ -124,12 +125,12 @@ let () =
 
 (* --- diff-viewer-image.tsx isDiffImageFile $ --- *)
 let () =
-  check "image trailing newline"
-    (Tui_feature.is_diff_image_file "a.png\n");
-  check "image trailing crlf"
-    (Tui_feature.is_diff_image_file "a.JPG\r\n");
-  check "image trailing line separator"
-    (Tui_feature.is_diff_image_file "a.webp\u{2028}");
+  check "image trailing newline is not"
+    (not (Tui_feature.is_diff_image_file "a.png\n"));
+  check "image trailing crlf is not"
+    (not (Tui_feature.is_diff_image_file "a.JPG\r\n"));
+  check "image trailing line separator is not"
+    (not (Tui_feature.is_diff_image_file "a.webp\u{2028}"));
   check "image double newline is not"
     (not (Tui_feature.is_diff_image_file "a.png\n\n"));
   check "image separator then newline is not"
