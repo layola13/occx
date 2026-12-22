@@ -211,29 +211,9 @@ let open_decode_target value =
 (* util/session-mention.ts parseSessionID: a raw ses_ id longer
    than 20 chars with no whitespace, or an exact
    @session:ses_<26 alnum> mention. Anything else is a search
-   string, not a session lookup. *)
-let open_parse_session_id text =
-  let trimmed = String.trim text in
-  let is_alnum c =
-    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-    || (c >= '0' && c <= '9')
-  in
-  let mention_prefix = "@session:ses_" in
-  if
-    String.length trimmed = String.length mention_prefix + 26
-    && String.sub trimmed 0 (String.length mention_prefix) = mention_prefix
-    && String.for_all is_alnum
-         (String.sub trimmed (String.length mention_prefix) 26)
-  then Some (String.sub trimmed 9 (String.length trimmed - 9))
-  else if
-    String.length trimmed > 20
-    && String.sub trimmed 0 4 = "ses_"
-    && not
-         (String.exists
-            (fun c -> c = ' ' || c = '\t' || c = '\n' || c = '\r')
-            trimmed)
-  then Some trimmed
-  else None
+   string, not a session lookup. JS trim / \s / UTF-16 length,
+   shared with the command palette. *)
+let open_parse_session_id text = Tui_dialog.parse_session_id text
 
 (* sessions(): dedupe, drop child/archived (matched id exempt),
    attention first then updated desc. Empty filter: recents exclude
@@ -259,7 +239,7 @@ let open_visible_sessions ?current_id ~filter ~matched_id sessions =
            if a.attention <> b.attention then if a.attention then -1 else 1
            else compare b.updated_ms a.updated_ms)
   in
-  if String.trim filter <> "" then list
+  if Fuzzy.trim_js filter <> "" then list
   else
     let candidates =
       List.filter
@@ -3064,14 +3044,17 @@ type error_details = {
   diagnostic_ref : string option;
 }
 
-(* util/error-details.ts *)
+(* util/error-details.ts: empty context / diagnosticRef are
+   falsy and omitted, not blank lines *)
 let error_details_text details =
   [ details.error_title ]
-  @ (match details.context with Some context -> [ context ] | None -> [])
+  @ (match details.context with
+     | Some context when context <> "" -> [ context ]
+     | _ -> [])
   @ [ "Error: " ^ details.error ]
   @ (match details.diagnostic_ref with
-     | Some ref_ -> [ "Reference: " ^ ref_ ]
-     | None -> [])
+     | Some ref_ when ref_ <> "" -> [ "Reference: " ^ ref_ ]
+     | _ -> [])
   |> String.concat "\n"
 
 let error_details_prompt details =
@@ -3080,12 +3063,12 @@ let error_details_prompt details =
     error_details_text details;
   ]
   @ (match details.diagnostic_ref with
-     | Some ref_ ->
+     | Some ref_ when ref_ <> "" ->
          [
            "Find the server log entry matching reference " ^ ref_
            ^ " and inspect its original cause. If the server logs are not accessible from this session, say so and ask for the matching log entry; do not infer the cause from the reference alone.";
          ]
-     | None -> [])
+     | _ -> [])
   @ [
       "Inspect the relevant project and global OpenCode configuration, startup or loading behavior, required environment variables or credentials, dependencies, and logs. Identify the root cause and recommend a fix. Do not expose credentials.";
     ]
@@ -3109,13 +3092,13 @@ let error_panel ?theme ?color_enabled ?(new_designs = true)
   let _, shown = scroll_window ~max_height:error_max_height ~offset body in
   let source_lines =
     match details.source with
-    | Some source -> [ Tui.truncate inner source ]
-    | None -> []
+    | Some source when source <> "" -> [ Tui.truncate inner source ]
+    | _ -> []
   in
   let reference_lines =
     match details.diagnostic_ref with
-    | Some ref_ -> [ "Reference: " ^ ref_ ]
-    | None -> []
+    | Some ref_ when ref_ <> "" -> [ "Reference: " ^ ref_ ]
+    | _ -> []
   in
   let lines = source_lines @ shown @ reference_lines in
   let muted_lines =

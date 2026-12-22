@@ -1018,7 +1018,8 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
      ?? (data.session.get(trimmed) ? trimmed); a local miss runs
      the remote session.get resource, and Searching session…
      shows only while that lookup is loading. *)
-  let trimmed = String.trim filter in
+  (* command-palette.tsx filter().trim() is JS whitespace *)
+  let trimmed = Fuzzy.trim_js filter in
   let session_id =
     match parse_session_id filter with
     | Some _ as id -> id
@@ -1107,7 +1108,7 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
         in
         [
           make_item ~value:("session:" ^ session.id) ~title:session.title
-            ~category:(I18n.tr "Session") ~search_text:(String.trim filter)
+            ~category:(I18n.tr "Session") ~search_text:trimmed
             ~search_footer ();
         ]
   in

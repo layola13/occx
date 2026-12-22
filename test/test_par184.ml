@@ -51,9 +51,9 @@ let () =
     (url "https://opencode.ai/console"
        "/console/device?user_code=ABCD-EFGH&client_id=opencode-cli"
      = "https://opencode.ai/console/device?user_code=ABCD-EFGH&client_id=opencode-cli");
-  check "relative replaces last segment"
+  check "relative resolves under server path (base is server + /)"
     (url "https://opencode.ai/console" "device?user_code=X"
-     = "https://opencode.ai/device?user_code=X");
+     = "https://opencode.ai/console/device?user_code=X");
   check "absolute url verbatim"
     (url "https://opencode.ai/console" "https://example.com/d?x=1"
      = "https://example.com/d?x=1");

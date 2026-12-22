@@ -56,9 +56,9 @@ let () =
   check "connected stale error: disconnect only"
     (Tui_dialogs.mcp_footer_actions [ stale ] (Some "s")
     = [ ("disconnect", "space") ]);
-  check "no focus: first server"
+  check "no focus: connect, no view error (dialogs/mcp.rs focused)"
     (Tui_dialogs.mcp_footer_actions [ failed; gated ] None
-    = [ ("retry", "space"); ("view error", "enter") ]);
+    = [ ("connect", "space") ]);
 
   (* --- MCP status footer colors --- *)
   let dialog =
