@@ -7169,10 +7169,30 @@ let rec dispatch_command state command =
                "Open a session first"),
           Continue )
       else (open_btw_prompt state, Continue)
-  | "prompt.queue" ->
-      (* prompt/index.tsx submit("queue"): shell mode, exit words
-         and slash commands cannot be queued *)
-      let text = String.trim state.input.Tui_input.text in
+  | "prompt.queue" -> (
+      (* prompt/index.tsx prompt.queue: with autocomplete open,
+         only a queueable server command completes first
+         (completeQueueableCommand); any other open popup
+         swallows the queue key *)
+      let state, blocked =
+        match state.input.Tui_input.autocomplete with
+        | None -> (state, false)
+        | Some ac -> (
+            match List.nth_opt ac.Tui_input.options ac.Tui_input.selected with
+            | Some opt
+              when ac.Tui_input.mode = Tui_input.Command
+                   && opt.Tui_input.queueable ->
+                let input, _ = Tui_input.autocomplete_select state.input in
+                (sync_input { state with input }, false)
+            | _ -> (state, true))
+      in
+      if blocked then (state, Continue)
+      else
+      (* submit("queue"): shell mode, exit words and slash
+         commands cannot be queued; the admitted text is the
+         expanded prompt (pasted chips unfolded), untrimmed *)
+      let raw = Tui_input.expanded_text state.input in
+      let text = String.trim raw in
       if text = "" then (state, Continue)
       else if
         state.input.Tui_input.mode = Tui_input.Shell
@@ -7211,8 +7231,8 @@ let rec dispatch_command state command =
             | Some (Ok (Some expanded)) -> `Text expanded
             | Some (Ok None) -> `Handled
             | Some (Error message) -> `Error message
-            | None -> `Text text
-          else `Text text
+            | None -> `Text raw
+          else `Text raw
         in
         (match expanded with
         | `Handled -> (state, Continue)
@@ -7228,15 +7248,23 @@ let rec dispatch_command state command =
           else fold_reply_target state text
         in
         let files = state.input.Tui_input.files in
+        (* history.append(entry) runs for queue too, and
+           resetComposer keeps the history/paste config: the
+           queued prompt stays recallable with up *)
+        let entry = composer_history_entry state in
+        ignore
+          (Prompt_attach.append_history
+             (Platform.Paths.current ()).Platform.Paths.state
+             state.input.Tui_input.history entry);
+        let input =
+          Tui_input.reset_composer
+            (Tui_input.append_history state.input entry)
+        in
         let state =
           admit_pending ~mentions:state.input.Tui_input.mentions state
             ~delivery:Queue ~text ~files
         in
-        let state =
-          { state with
-            input = Tui_input.create ~width:state.input.Tui_input.width ();
-          }
-        in
+        let state = sync_input { state with input } in
         if is_running state then (state, Continue)
         else begin
           (* idle boundary: the queued prompt is picked up at
@@ -7248,7 +7276,7 @@ let rec dispatch_command state command =
           let live = Tui_live.begin_turn state.live text in
           ({ state with live }, Submit text)
         end
-        end)
+        end))
   | "session.tab.close" | "session.tab.reopen" ->
       let key =
         if command = "session.tab.close" then Tui_sidebar.Leader_w
@@ -10446,7 +10474,10 @@ let rec apply_paste_text state text =
                 Tui_input.insert_pasted_chip input ~text:content
                   ~label:("[SVG: " ^ filename ^ "]")
             | Prompt_attach.File_data { uri; filename; path } -> (
-                match Prompt_attach.label_for input.Tui_input.files uri with
+                match
+                Prompt_attach.label_for ~name:filename
+                  input.Tui_input.files uri
+              with
                 | Some label ->
                     Tui_input.insert_file_chip input ~uri
                       ~name:(Some filename) ~path:(Some path) ~label
@@ -10459,7 +10490,10 @@ and apply_clipboard state content =
   match content with
   | Prompt_attach.Image (mime, data) ->
       let uri = "data:" ^ mime ^ ";base64," ^ data in
-      (match Prompt_attach.label_for state.input.Tui_input.files uri with
+      (match
+        Prompt_attach.label_for ~name:"clipboard"
+          state.input.Tui_input.files uri
+      with
        | Some label ->
            let input =
              Tui_input.insert_file_chip state.input ~uri
@@ -10489,12 +10523,37 @@ and step_input state key =
       ({ state with queued }, Continue)
   | _ ->
   let submitted_mentions = state.input.Tui_input.mentions in
+  let history_before = state.input.Tui_input.history in
+  let mode_before = state.input.Tui_input.mode in
   let input, action =
     Tui_input.step_with_candidates state.input (candidates_for state) key
   in
   let state = sync_input { state with input } in
+  (* entering shell mode re-rolls the shell placeholder
+     (setStore("placeholder", randomIndex(shell().length))) *)
+  let state =
+    if mode_before = Tui_input.Normal && input.Tui_input.mode = Tui_input.Shell
+    then
+      let app = state.live.app in
+      let tui =
+        { app.tui with Tui.placeholder_index = app.tui.Tui.placeholder_index + 1 }
+      in
+      { state with live = { state.live with app = { app with tui } } }
+    else state
+  in
   match action with
-  | Tui_input.Continue -> (state, Continue)
+  | Tui_input.Continue ->
+      (* clearPrompt retains a long draft via history.append,
+         which writes prompt-history.jsonl, not just memory *)
+      (if List.length input.Tui_input.history > List.length history_before then
+         match List.rev input.Tui_input.history with
+         | entry :: _ ->
+             ignore
+               (Prompt_attach.append_history
+                  (Platform.Paths.current ()).Platform.Paths.state
+                  history_before entry)
+         | [] -> ());
+      (state, Continue)
   | Tui_input.Exit -> (state, Exit)
   | Tui_input.Open_editor text -> (state, Open_editor text)
   | Tui_input.Run_command name -> dispatch_slash state name
@@ -11894,7 +11953,7 @@ let autocomplete_lines ?color ~width state =
       if ac.options = [] then
         [
           line theme.text_muted false
-            ("  " ^ Tui_input.autocomplete_empty_message ac.mode);
+            ("\u{2503} " ^ Tui_input.autocomplete_empty_message ac.mode);
         ]
       else
         (* autocomplete.tsx scrollbox: height min(10,count), the
@@ -11910,9 +11969,20 @@ let autocomplete_lines ?color ~width state =
                let i = start + offset in
                let selected = i = ac.selected in
                let collapse text =
-                 text |> String.split_on_char ' '
-                 |> List.filter (fun part -> part <> "")
-                 |> String.concat " "
+                 (* description.replace(/\s+/g, " ").trim() *)
+                 let buf = Buffer.create (String.length text) in
+                 let pending_space = ref false in
+                 String.iter
+                   (fun c ->
+                     if c = ' ' || c = '\t' || c = '\n' || c = '\r' then
+                       pending_space := Buffer.length buf > 0
+                     else begin
+                       if !pending_space then Buffer.add_char buf ' ';
+                       pending_space := false;
+                       Buffer.add_char buf c
+                     end)
+                   text;
+                 Buffer.contents buf
                in
                let description =
                  match option.description with
@@ -11921,9 +11991,9 @@ let autocomplete_lines ?color ~width state =
                in
                let kind =
                  match option.kind with
-                 | Tui_input.OSkill -> " skill"
-                 | Tui_input.OAgent -> " agent"
-                 | Tui_input.OReference -> " reference"
+                 | Tui_input.OSkill -> "skill"
+                 | Tui_input.OAgent -> "agent"
+                 | Tui_input.OReference -> "reference"
                  | Tui_input.OFile | Tui_input.OCommand -> ""
                in
                let bg =
@@ -11932,10 +12002,28 @@ let autocomplete_lines ?color ~width state =
                  else bg
                in
                let inner = max 1 (width - 1) in
+               (* kind label right-aligned (flexGrow spacer,
+                  minWidth 2); the display/description truncates
+                  first *)
                let visible =
-                 Tui.truncate inner
-                   ("┃ " ^ option.display
-                    ^ description ^ kind)
+                 if kind = "" then
+                   Tui.truncate inner
+                     ("\u{2503} " ^ option.display ^ description)
+                 else
+                   let room =
+                     max 0 (inner - Tui.text_width kind - 2)
+                   in
+                   let left =
+                     Tui.truncate room
+                       ("\u{2503} " ^ option.display ^ description)
+                   in
+                   left
+                   ^ String.make
+                       (max 2
+                          (inner - Tui.text_width left
+                         - Tui.text_width kind))
+                       ' '
+                   ^ kind
                in
                styled ?color state ~fg:theme.text_base ~bg
                  ~bold:selected visible
@@ -11974,7 +12062,9 @@ let prompt_lines ?color ~width ~height state =
       (* placeholders are passed only by routes/home.tsx; the
          session prompt has none *)
       let placeholder =
-        if is_home state then Tui.placeholder_text tui else ""
+        if is_home state then
+          Tui.placeholder_visible ~terminal_width:state.live.app.width tui
+        else ""
       in
       [
         line
@@ -12034,7 +12124,13 @@ let prompt_lines ?color ~width ~height state =
                (Tui.truncate inner ("\u{2502} " ^ preview)));
         ]
   in
-  let metadata_visible = Tui.truncate inner (Tui.metadata_line tui) in
+  let metadata_layout =
+    Tui.metadata_layout ~width:inner
+      ~terminal_width:state.live.app.width tui
+  in
+  let metadata_visible =
+    Tui.truncate inner (Tui.metadata_layout_text metadata_layout)
+  in
   (* component/prompt: textarea padding rows above/below the input;
      placeholder shows only while the input is empty, typing replaces
      it (textarea placeholder semantics) *)
@@ -12042,8 +12138,8 @@ let prompt_lines ?color ~width ~height state =
   @ [
       line "" "";
       line metadata_visible
-        (if metadata_visible = Tui.metadata_line tui then
-           Tui.metadata_segments ?color tui
+        (if metadata_visible = Tui.metadata_layout_text metadata_layout then
+           Tui.metadata_segments_layout ?color tui metadata_layout
          else
            styled ?color state ~fg:theme.text_muted ~bg metadata_visible);
       styled ?color state ~fg:bg
@@ -12946,8 +13042,17 @@ let content_lines_inner ?color ~width ~height state =
             "         esc again to interrupt"
           else "         esc interrupt"
         in
+        (* footerInput showDetails = interrupt === 0 ||
+           width >= 80: while the interrupt is armed on a
+           narrow terminal the shortcut hints hide *)
         let hints =
-          if prompt_width >= 44 then "shift+tab " ^ I18n.tr "agents" ^ "  ctrl+p " ^ I18n.tr "commands"
+          if
+            prompt_width >= 44
+            && (state.live.interrupt_armed_at = None
+             || state.live.app.width >= 80)
+          then
+            "shift+tab " ^ I18n.tr "agents" ^ "  ctrl+p "
+            ^ I18n.tr "commands"
           else ""
         in
         let gap =

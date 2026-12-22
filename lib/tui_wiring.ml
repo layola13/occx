@@ -506,6 +506,7 @@ let candidates_of ?(files = true) ?(skills = []) ?(references = [])
     ~commands () =
   ignore commands;
   {
+    Tui_input.directory_root = directory;
     (* The @file walk stats the whole tree (seconds on a large
        home directory or a slow WSL mount); the original searches
        files on demand, so the light first-frame build skips it

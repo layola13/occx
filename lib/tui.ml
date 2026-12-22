@@ -66,6 +66,23 @@ let placeholder_text state =
       Printf.sprintf "%s… \"%s\"" (I18n.tr "Run a command")
         examples.(state.placeholder_index mod Array.length examples)
 
+(* placeholderText truncation: width < 44 ? width - 5 :
+   min(75, width - 4) - 5, Locale.takeWidth, trimEnd *)
+let placeholder_visible ~terminal_width state =
+  let width =
+    if terminal_width < 44 then terminal_width - 5
+    else min 75 (terminal_width - 4) - 5
+  in
+  let shown =
+    Tui_util.take_width (placeholder_text state) (max 1 width)
+  in
+  let rec trim_end i =
+    if i > 0 && (shown.[i - 1] = ' ' || shown.[i - 1] = '\t') then
+      trim_end (i - 1)
+    else i
+  in
+  String.sub shown 0 (trim_end (String.length shown))
+
 (* config/keybind.ts: leader ctrl+x, app.exit ctrl+c/ctrl+d/<leader>q,
    command.palette.show ctrl+p, agent.cycle shift+tab,
    input.submit return, input.newline shift+return/ctrl+j *)
@@ -139,6 +156,113 @@ let metadata_line state =
       (match state.variant with
        | None -> base
        | Some variant -> base ^ " · " ^ variant)
+
+(* component/prompt/metadata.tsx promptMetadataLayout: under
+   terminal width 44 the agent and provider drop; candidates
+   shed auto first, then the provider; if none fits the row,
+   the model truncates (min 9 cells, ellipsis) keeping agent,
+   variant. The usage-limit label is not carried yet. *)
+type metadata_layout = {
+  m_agent : string;
+  m_auto : bool;
+  m_model : string;
+  m_provider : string;
+  m_variant : string option;
+}
+
+let metadata_layout_text layout =
+  let parts =
+    (if layout.m_agent <> "" then [ layout.m_agent ] else [])
+    @ (if layout.m_auto then [ "auto" ] else [])
+    @ (if layout.m_model <> "" then
+         (if layout.m_agent <> "" then [ "\u{00b7}" ] else [])
+         @ [ layout.m_model ]
+       else [])
+    @ (if layout.m_model <> "" && layout.m_provider <> "" then
+         [ layout.m_provider ]
+       else [])
+    @ (match layout.m_variant with
+       | Some variant when layout.m_model <> "" -> [ "\u{00b7}"; variant ]
+       | _ -> [])
+  in
+  String.concat " " parts
+
+let metadata_layout ~width ~terminal_width state =
+  match state.mode with
+  | Shell ->
+      {
+        m_agent = "Shell";
+        m_auto = false;
+        m_model = "";
+        m_provider = "";
+        m_variant = None;
+      }
+  | Normal ->
+      let agent = if terminal_width < 44 then "" else agent_label state in
+      let provider =
+        if terminal_width < 44 || state.provider = "" then ""
+        else provider_label state
+      in
+      let model = if state.model = "" then "" else model_label state in
+      let base =
+        {
+          m_agent = agent;
+          m_auto = state.auto;
+          m_model = model;
+          m_provider = provider;
+          m_variant = state.variant;
+        }
+      in
+      let candidates =
+        [
+          base;
+          { base with m_auto = false };
+          { base with m_auto = false; m_provider = "" };
+        ]
+      in
+      match
+        List.find_opt
+          (fun layout ->
+            Tui_util.string_width (metadata_layout_text layout) <= width)
+          candidates
+      with
+      | Some layout -> layout
+      | None ->
+          let prefix = if agent <> "" then agent ^ " \u{00b7} " else "" in
+          let suffix =
+            match state.variant with
+            | Some variant -> " \u{00b7} " ^ variant
+            | None -> ""
+          in
+          let truncated =
+            Tui_util.truncate_width model
+              (max 9
+                 (width - Tui_util.string_width prefix
+                - Tui_util.string_width suffix))
+          in
+          (* .replace(/\s+\u2026$/, "\u2026") *)
+          let truncated =
+            let ellipsis = "\u{2026}" in
+            if String.ends_with ~suffix:ellipsis truncated then
+              let body =
+                String.sub truncated 0
+                  (String.length truncated - String.length ellipsis)
+              in
+              let rec trim i =
+                if
+                  i > 0
+                  && (body.[i - 1] = ' ' || body.[i - 1] = '\t'
+                     || body.[i - 1] = '\n')
+                then trim (i - 1)
+                else i
+              in
+              String.sub body 0 (trim (String.length body)) ^ ellipsis
+            else truncated
+          in
+          { base with m_auto = false; m_provider = ""; m_model = truncated }
+
+let metadata_visible ~width ~terminal_width state =
+  metadata_layout_text (metadata_layout ~width ~terminal_width state)
 
 let create ?(agent = "build") ?(model = "") ?(provider = "")
     ?(model_label = "") ?(provider_label = "") ?variant
@@ -287,7 +411,7 @@ let logo_block ?color ~width ~height state =
 
 (* Prompt box: left border, padding 2 (1 under width 44), input line,
    metadata line, bottom-left ╹. See component/prompt/index.tsx. *)
-let metadata_segments ?color state =
+let metadata_segments_layout ?color state layout =
   let theme = state.theme in
   match state.mode with
   | Shell ->
@@ -296,32 +420,42 @@ let metadata_segments ?color state =
         "Shell"
   | Normal ->
       let agent =
-        styled ?color state ~fg:(agent_color state) (agent_label state)
-        ^ (if state.auto then
-             " " ^ styled ?color state ~fg:theme.text_muted "auto"
+        (if layout.m_agent = "" then ""
+         else styled ?color state ~fg:(agent_color state) layout.m_agent)
+        ^ (if layout.m_auto then
+             (if layout.m_agent = "" then "" else " ")
+             ^ styled ?color state ~fg:theme.text_muted "auto"
            else "")
       in
       let model_part =
-        if state.model = "" then ""
+        if layout.m_model = "" then ""
         else
-          styled ?color state ~fg:theme.text_muted " · "
-          ^ styled ?color state ~fg:theme.text_base (model_label state)
-          ^ (if state.provider = "" then ""
+          (if layout.m_agent = "" then
+             if layout.m_auto then " " else ""
+           else styled ?color state ~fg:theme.text_muted " \u{00b7} ")
+          ^ styled ?color state ~fg:theme.text_base layout.m_model
+          ^ (if layout.m_provider = "" then ""
              else
                " "
-               ^ styled ?color state ~fg:theme.text_muted
-                   (provider_label state))
+               ^ styled ?color state ~fg:theme.text_muted layout.m_provider)
       in
       let variant_part =
-        match state.variant with
+        match layout.m_variant with
         | None -> ""
+        | Some _ when layout.m_model = "" -> ""
         | Some variant ->
-            styled ?color state ~fg:theme.text_muted " · "
-            ^ styled ?color state ~fg:theme.text_feedback_warning.base ~bold:true variant
+            styled ?color state ~fg:theme.text_muted " \u{00b7} "
+            ^ styled ?color state ~fg:theme.text_feedback_warning.base
+                ~bold:true variant
       in
       agent ^ model_part ^ variant_part
 
-let prompt_lines ?color ~width state =
+let metadata_segments ?color state =
+  metadata_segments_layout ?color state
+    (metadata_layout ~width:max_int ~terminal_width:80 state)
+
+let prompt_lines ?color ?terminal_width ~width state =
+  let terminal_width = Option.value terminal_width ~default:width in
   let theme = state.theme in
   let padding = if width < 44 then 1 else 2 in
   let inner = max 0 (width - 1 - padding) in
@@ -342,7 +476,9 @@ let prompt_lines ?color ~width state =
   in
   let text_lines =
     if state.input = "" then
-      let shown_visible = truncate inner (placeholder_text state) in
+      let shown_visible =
+        truncate inner (placeholder_visible ~terminal_width state)
+      in
       [
         line shown_visible
           (styled ?color state ~fg:theme.text_muted ~bg shown_visible);
@@ -355,12 +491,14 @@ let prompt_lines ?color ~width state =
              line visible
                (styled ?color state ~fg:theme.text_base ~bg visible))
   in
-  let metadata_visible = truncate inner (metadata_line state) in
+  let layout = metadata_layout ~width:inner ~terminal_width state in
+  let metadata_visible = truncate inner (metadata_layout_text layout) in
   line "" "" :: text_lines
   @ [
       line "" "";
     line metadata_visible
-      (if metadata_visible = metadata_line state then metadata_segments ?color state
+      (if metadata_visible = metadata_layout_text layout then
+         metadata_segments_layout ?color state layout
        else styled ?color state ~fg:theme.text_muted ~bg metadata_visible);
     styled ?color state ~fg:bg
       ("╹" ^ String.concat "" (List.init (max 0 (width - 1)) (fun _ -> "▀")));
@@ -529,27 +667,33 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true) ~width state =
         in
         if core = [] && extras = [] then None
         else
-          let items, _shortcuts =
+          (* promptFooterLayout: usage and the commands shortcut
+             compete for the row; when neither fits both hide
+             (items = [] still counts as a status row, so the
+             agents hint does not come back) *)
+          let items, shortcuts =
             Tui_util.prompt_footer_layout ~width:(max 0 (width - 8))
               ~core ~extras
               ~shortcuts:
                 (if hints then [ "ctrl+p " ^ I18n.tr "commands" ] else [])
           in
-          if items = [] then None
-          else Some (String.concat " \u{00b7} " items)
+          Some (String.concat " \u{00b7} " items, shortcuts)
   in
   let prefix_visible =
     String.concat " \u{00b7} " (List.map fst prefix)
   in
   let hints_visible =
     match (state.mode, usage) with
-    | Normal, Some usage ->
+    | Normal, Some (usage, shortcuts) ->
         let right =
-          if prefix_visible = "" then usage
-          else prefix_visible ^ " \u{00b7} " ^ usage
+          match (prefix_visible, usage) with
+          | "", usage -> usage
+          | prefix, "" -> prefix
+          | prefix, usage -> prefix ^ " \u{00b7} " ^ usage
         in
-        if hints && width >= 44 then
-          right ^ "  ctrl+p " ^ I18n.tr "commands"
+        if shortcuts && width >= 44 then
+          (if right = "" then "" else right ^ "  ")
+          ^ "ctrl+p " ^ I18n.tr "commands"
         else right
     | Normal, None ->
         if prefix_visible <> "" then
@@ -577,11 +721,17 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true) ~width state =
     match state.mode with
     | Normal -> (
         match usage with
-        | Some usage ->
-            with_prefix (styled ?color state ~fg:theme.text_muted usage)
-            ^ if (not hints) || width < 44 then ""
+        | Some (usage, shortcuts) ->
+            let left =
+              if usage = "" then prefix_styled
               else
-                "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
+                with_prefix (styled ?color state ~fg:theme.text_muted usage)
+            in
+            left
+            ^ if (not shortcuts) || width < 44 then ""
+              else
+                (if left = "" then "" else "  ")
+                ^ styled ?color state ~fg:theme.text_base "ctrl+p"
                 ^ " "
                 ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands")
         | None ->

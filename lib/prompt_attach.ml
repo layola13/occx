@@ -372,8 +372,10 @@ let oversized_video text =
   | None -> check (parse_filepaths pasted)
 
 (* promptAttachmentLabel: [Image N]/[PDF N]/[Video N], N past
-   highest existing; a pasted local video stays file: until sent. *)
-let label_for files uri =
+   highest existing; a pasted local video stays file: until sent.
+   An identical image (same uri and name metadata) reuses its
+   existing label instead of taking a new number. *)
+let label_for ?name files uri =
   let kind =
     if String.length uri >= 11 && String.sub uri 0 11 = "data:image/" then
       Some "Image"
@@ -396,7 +398,17 @@ let label_for files uri =
   in
   match kind with
   | None -> None
-  | Some kind ->
+  | Some kind -> (
+      match
+        if kind = "Image" then
+          List.find_opt
+            (fun (f : Tui_input.file_chip) ->
+              f.uri = uri && f.name = name && f.label <> "")
+            files
+        else None
+      with
+      | Some existing -> Some existing.label
+      | None ->
       let prefix = "[" ^ kind ^ " " in
       let highest =
         List.fold_left
@@ -417,7 +429,7 @@ let label_for files uri =
             else acc)
           0 files
       in
-      Some (Printf.sprintf "[%s %d]" kind (highest + 1))
+      Some (Printf.sprintf "[%s %d]" kind (highest + 1)))
 
 (* --- clipboard read (ctrl+v prompt.paste) --- *)
 

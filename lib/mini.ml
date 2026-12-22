@@ -1388,13 +1388,7 @@ let push_history state text =
    its existing label; otherwise [Image/PDF/Video N] past the
    highest existing number. *)
 let attachment_label state uri name =
-  match
-    List.find_opt
-      (fun (chip : Tui_input.file_chip) -> chip.uri = uri && chip.name = name)
-      state.attachments
-  with
-  | Some chip -> Some chip.label
-  | None -> Prompt_attach.label_for state.attachments uri
+  Prompt_attach.label_for ?name state.attachments uri
 
 let attach_file state ~uri ~name ~path =
   match attachment_label state uri name with
