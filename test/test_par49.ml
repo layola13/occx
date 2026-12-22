@@ -70,7 +70,9 @@ let () =
   let state = type_text state "why sky" in
   let state, action = key enter state in
   check "btw submit command" (action = Tui_app.Command "btw:why sky");
-  check "btw answer panel" (contains "why sky" (lines state));
+  (* btw.tsx: pending spinner first, Answer dialog on landing *)
+  check "btw pending" (state.Tui_app.btw_pending = 1);
+  check "btw no answer panel yet" (state.panel = None);
   (* esc cancels without a command *)
   let state = state_of session in
   let state, _ = Tui_app.dispatch_command state "session.aside" in

@@ -686,6 +686,10 @@ let append_entry ?(redoable = true) state (entry : history_entry) =
     history_index = 0;
     draft = None;
     goal_col = None;
+    (* appendToSessionPrompt is composer.set: input.setText,
+       so the textarea undo/redo stacks do not survive it *)
+    undo = [];
+    redo = [];
     restored =
       (if redoable && entry.text <> "" then
          state.restored @ [ (entry.text, offset) ]
@@ -764,6 +768,10 @@ let remove_restored_at state text at =
       history_index = 0;
       draft = None;
       goal_col = None;
+      (* clearRestoredSessionPrompt is composer.set too:
+         input.setText clears the undo/redo stacks *)
+      undo = [];
+      redo = [];
     }
 
 (* Take back the newest recorded segment with [entry]'s text;

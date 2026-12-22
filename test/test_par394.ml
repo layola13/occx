@@ -43,8 +43,9 @@ let () =
   let state = { state with Tui_app.rename_text = "   " } in
   let state, action = Tui_app.step_term_event state enter in
   check "btw whitespace submits" (action = Tui_app.Command "btw:   ");
-  check "btw whitespace panel"
-    (Option.map fst state.Tui_app.panel = Some Tui_app.Btw);
+  (* btw.tsx: pending first; the Answer dialog opens on landing *)
+  check "btw whitespace pending" (state.Tui_app.btw_pending = 1);
+  check "btw whitespace no panel yet" (state.Tui_app.panel = None);
   check "btw whitespace question kept" (state.Tui_app.btw_question = "   ");
   let state = Tui_app.open_btw_prompt (make_state ()) in
   let state = { state with Tui_app.rename_text = "  hi " } in

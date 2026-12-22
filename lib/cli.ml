@@ -18868,6 +18868,88 @@ let automation_request ~automations_enabled operation ?(query = [])
             in
             Error message)
 
+let generate_for_session ctx ~session_id ~prompt ~payload =
+  (* handlers/session.ts session.generate: the v2.5.1 payload is
+     {prompt} only; excess keys (model/history/system/output/files/
+     skills) are stripped by decode, never read here. Errors map to
+     ServiceUnavailableError with error.message verbatim, so the
+     raw provider message wins over session-error wording. *)
+  ignore payload;
+  match Session_store.get ctx.store session_id with
+  | None -> Error ("Session not found: " ^ session_id)
+  | Some session -> (
+      let agent_id =
+        Option.value session.agent ~default:(default_agent_id ctx)
+      in
+      match Agent.resolve ctx.agents (Some agent_id) with
+      | None -> Error (Printf.sprintf "Agent not found: %S" agent_id)
+      | Some agent ->
+          let model =
+            match session.model with
+            | Some model -> model
+            | None -> (
+                match default_model_ref ctx with
+                | Some model -> model
+                | None ->
+                    { Message.id = ""; providerID = ""; variant = None })
+          in
+          let request : Session_runner.request =
+            {
+              session_id;
+              agent;
+              model;
+              step = 1;
+              attempt = 1;
+              last_step = false;
+              system =
+                system_parts_for
+              ~directory:(session_directory session) ~session ctx agent;
+              history =
+                Compaction.window_history (Session.history session)
+                @ [ Message.user prompt ];
+            }
+          in
+          let text = Buffer.create 256 in
+          let usage = ref None in
+          match
+            Runner_routing.stream
+              ~on_event:(function
+                | Turn.Text_delta { text = delta; _ } ->
+                    Buffer.add_string text delta
+                | Turn.Step_finish { usage = step_usage; _ }
+                | Turn.Finish { usage = step_usage; _ } ->
+                    if step_usage <> None then usage := step_usage
+                | _ -> ())
+              (runner_config ~session ~tools:[] ~kind:"generate" ctx) request
+          with
+          | Error error ->
+              Error
+                (Option.value error.Session_runner.raw_message
+                   ~default:error.Session_runner.error.message)
+          | Ok _ ->
+              let tokens = Turn.tokens_of_usage !usage in
+              let number value = Json.Number (Printf.sprintf "%g" value) in
+              Ok
+                (Json.Object
+                   [
+                     ("text", Json.String (Buffer.contents text));
+                     ( "tokens",
+                       Json.Object
+                         [
+                           ("input", number tokens.input);
+                           ("output", number tokens.output);
+                           ("reasoning", number tokens.reasoning);
+                           ( "cache",
+                             Json.Object
+                               [
+                                 ("read", number tokens.cache_read);
+                                 ("write", number tokens.cache_write);
+                               ] );
+                         ] );
+                     ("cost", Json.Number "0");
+                   ]))
+
+
 let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
   (* Permission mode (permission.ts): --auto/--yolo wins, else
      cli.json session.permissions ("prompt" | "autoaccept").
@@ -20477,6 +20559,38 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                          });
                     true
                 | None -> true
+              else if String.starts_with ~prefix:"btw:" name then begin
+                (* btw.tsx: session.generate with the side-question
+                   instructions, off the UI thread; the result
+                   mailbox opens the Answer dialog / error toast
+                   and settles the pending spinner *)
+                let question =
+                  String.sub name 4 (String.length name - 4)
+                in
+                let session_id = !current_session.Session.id in
+                ignore
+                  (Thread.create
+                     (fun () ->
+                       let result =
+                         try
+                           match
+                             generate_for_session ctx ~session_id
+                               ~prompt:
+                                 (Tui_app.btw_generate_prompt question)
+                               ~payload:Json.Null
+                           with
+                           | Ok (Json.Object fields) -> (
+                               match List.assoc_opt "text" fields with
+                               | Some (Json.String text) -> Ok text
+                               | _ -> Ok "")
+                           | Ok _ -> Ok ""
+                           | Error message -> Error message
+                         with exn -> Error (Printexc.to_string exn)
+                       in
+                       Tui_app.notify_btw_result ~question result)
+                     ());
+                true
+              end
               else true);
         }
       ~transport session
@@ -25660,87 +25774,6 @@ let () =
         | Ok expanded -> Some (Ok expanded)
         | Error ("not_found", _) -> None
         | Error (_, message) -> Some (Error message))
-
-let generate_for_session ctx ~session_id ~prompt ~payload =
-  (* handlers/session.ts session.generate: the v2.5.1 payload is
-     {prompt} only; excess keys (model/history/system/output/files/
-     skills) are stripped by decode, never read here. Errors map to
-     ServiceUnavailableError with error.message verbatim, so the
-     raw provider message wins over session-error wording. *)
-  ignore payload;
-  match Session_store.get ctx.store session_id with
-  | None -> Error ("Session not found: " ^ session_id)
-  | Some session -> (
-      let agent_id =
-        Option.value session.agent ~default:(default_agent_id ctx)
-      in
-      match Agent.resolve ctx.agents (Some agent_id) with
-      | None -> Error (Printf.sprintf "Agent not found: %S" agent_id)
-      | Some agent ->
-          let model =
-            match session.model with
-            | Some model -> model
-            | None -> (
-                match default_model_ref ctx with
-                | Some model -> model
-                | None ->
-                    { Message.id = ""; providerID = ""; variant = None })
-          in
-          let request : Session_runner.request =
-            {
-              session_id;
-              agent;
-              model;
-              step = 1;
-              attempt = 1;
-              last_step = false;
-              system =
-                system_parts_for
-              ~directory:(session_directory session) ~session ctx agent;
-              history =
-                Compaction.window_history (Session.history session)
-                @ [ Message.user prompt ];
-            }
-          in
-          let text = Buffer.create 256 in
-          let usage = ref None in
-          match
-            Runner_routing.stream
-              ~on_event:(function
-                | Turn.Text_delta { text = delta; _ } ->
-                    Buffer.add_string text delta
-                | Turn.Step_finish { usage = step_usage; _ }
-                | Turn.Finish { usage = step_usage; _ } ->
-                    if step_usage <> None then usage := step_usage
-                | _ -> ())
-              (runner_config ~session ~tools:[] ~kind:"generate" ctx) request
-          with
-          | Error error ->
-              Error
-                (Option.value error.Session_runner.raw_message
-                   ~default:error.Session_runner.error.message)
-          | Ok _ ->
-              let tokens = Turn.tokens_of_usage !usage in
-              let number value = Json.Number (Printf.sprintf "%g" value) in
-              Ok
-                (Json.Object
-                   [
-                     ("text", Json.String (Buffer.contents text));
-                     ( "tokens",
-                       Json.Object
-                         [
-                           ("input", number tokens.input);
-                           ("output", number tokens.output);
-                           ("reasoning", number tokens.reasoning);
-                           ( "cache",
-                             Json.Object
-                               [
-                                 ("read", number tokens.cache_read);
-                                 ("write", number tokens.cache_write);
-                               ] );
-                         ] );
-                     ("cost", Json.Number "0");
-                   ]))
 
 (* Automation watch re-authorization + MCP follow source +
    authorizing-agent lookup (automation.ts checkWatch /

@@ -4159,6 +4159,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                       ~finally:(fun () -> Mutex.unlock draw_mutex)
                       (fun () ->
                         state := Tui_app.apply_goal_changed !state;
+                        state := Tui_app.apply_btw_results !state;
                         state := refresh_sidebar_usage !state data;
                         let now = Unix.gettimeofday () in
                         if now -. !last_tick_at >= 0.04 then begin
@@ -5136,6 +5137,9 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
        let apply_goal_changed () =
          let before = !state in
          state := Tui_app.apply_goal_changed !state;
+         (* btw.tsx: a landed side-question answer opens its
+            dialog (or toasts the error) on the same tick *)
+         state := Tui_app.apply_btw_results !state;
          if !state != before then needs_draw := true
        in
        (* Idle CPU: only paint when something changed. The old
@@ -5626,6 +5630,14 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                  ~success:"Configuration reloaded"
                  hooks.on_location_reload;
                true
+             end
+             else if starts "btw:" then begin
+               (* btw.tsx: pending spinner already in state; the
+                  caller runs session.generate off-thread and the
+                  result mailbox opens the Answer dialog -- no
+                  command toast for the side question itself *)
+               draw ~force:true ();
+               hooks.on_command command
              end
              else begin
                (* visible feedback for commands handled by the caller

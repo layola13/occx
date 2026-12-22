@@ -338,6 +338,9 @@ type state = {
   btw_question : string;
   btw_answer : string;
   btw_copied : bool;
+  (* btw.tsx pending: in-flight /btw generates; the footer
+     status slot shows the /btw spinner while > 0 *)
+  btw_pending : int;
   goal_view : Tui_screens.goal_view option;
   execute_view : Tui_screens.execute_view option;
   execute_copied : Tui_screens.execute_copy option;
@@ -862,6 +865,36 @@ let take_goal_changed () =
   goal_changed_mailbox := [];
   Mutex.unlock goal_changed_mutex;
   pending
+
+(* btw.tsx: the generate runs off the UI thread; its result
+   (question, answer-or-error) lands here in completion order
+   and the wiring loop drains it on its tick, opening the
+   Answer dialog or toasting the error (finally pending--). *)
+let btw_result_mutex = Mutex.create ()
+
+let btw_result_mailbox :
+    (string * (string, string) result) list ref =
+  ref []
+
+let notify_btw_result ~question result =
+  Mutex.lock btw_result_mutex;
+  btw_result_mailbox := !btw_result_mailbox @ [ (question, result) ];
+  Mutex.unlock btw_result_mutex
+
+let take_btw_results () =
+  Mutex.lock btw_result_mutex;
+  let pending = !btw_result_mailbox in
+  btw_result_mailbox := [];
+  Mutex.unlock btw_result_mutex;
+  pending
+
+(* btw.tsx instructions + question, joined with a blank line:
+   session.generate exposes the session's tools but runs no
+   tool loop, so a tool call would surface as an empty answer. *)
+let btw_generate_prompt question =
+  "The user is asking a quick side question about the conversation so far. "
+  ^ "Answer directly and concisely in markdown from what you already know. "
+  ^ "Do not call any tools and do not take any actions.\n\n" ^ question
 let debug_fps_is_enabled () = !debug_fps_enabled
 let set_frame_stats ~fps ~frame_ms = debug_fps_stats := (fps, frame_ms)
 
@@ -2505,6 +2538,7 @@ let animation_active state =
   || state.screens.plugin_panel <> None
   || state.screens.plugin_slot_texts <> []
   || Tui_live.is_running state.live
+  || state.btw_pending > 0
   || (state.media_viewer && state.media_playing)
   || (state.pip_item <> None && state.pip_playing)
   (* split pane: the other session working (here or in another
@@ -3162,6 +3196,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       btw_question = "";
       btw_answer = "";
       btw_copied = false;
+      btw_pending = 0;
       goal_view = None;
       execute_view = None;
       execute_copied = None;
@@ -8115,6 +8150,33 @@ let open_btw state ~question ~answer =
     }
     Btw
 
+(* btw.tsx run: pending++ and the generate starts; no dialog
+   until the answer lands (the prompt dialog closes first). *)
+let start_btw state ~question =
+  {
+    (close_dialog state) with
+    btw_question = question;
+    btw_pending = state.btw_pending + 1;
+  }
+
+(* btw.tsx then/catch/finally: the Answer dialog with the
+   trimmed answer, else toast.error; pending-- either way. *)
+let apply_btw_results state =
+  List.fold_left
+    (fun state (question, result) ->
+      let state =
+        { state with btw_pending = max 0 (state.btw_pending - 1) }
+      in
+      match result with
+      | Ok answer ->
+          open_btw state ~question
+            ~answer:(Tui_input.trim_unicode answer)
+      | Error message ->
+          show_toast state
+            (Tui_screens.toast_make ~variant:Tui_screens.Toast_error
+               ~duration_ms:5000 message))
+    state (take_btw_results ())
+
 let open_btw_prompt state =
   open_panel { state with rename_text = ""; rename_cursor = 0 } Btw_prompt
 
@@ -12778,7 +12840,7 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
                   Continue )
               else if args = "" then (open_btw_prompt state, Continue)
               else
-                ( open_btw state ~question:args ~answer:"",
+                ( start_btw state ~question:args,
                   Command ("btw:" ^ args) )
           | "mcp.list" ->
               (* dialogs/mcp.rs show_server(input, details): a named
@@ -13123,6 +13185,13 @@ let tick ?now state =
        Idle tick is the physical identity so the wiring loop can
        skip the frame entirely (no 500ms full redraw at rest). *)
     let live = Tui_live.tick ~now state.live in
+    (* btw.tsx pending spinner steps on the same tick even
+       while the session itself is idle *)
+    let live =
+      if state.btw_pending > 0 && not (Tui_live.is_running state.live)
+      then { live with Tui_live.frame = live.Tui_live.frame + 1 }
+      else live
+    in
     if not (tab_marquee_active state) then
       if live == state.live && state.tab_marquee_offset = 0 then state
       else { state with live; tab_marquee_offset = 0 }
@@ -18381,8 +18450,30 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
             ~width:prompt_width (tui state);
         ]
       in
+      (* btw.tsx: while a side question generates, the
+         prompt.footer.status slot carries its spinner *)
+      let btw_inline =
+        if state.btw_pending <= 0 then ""
+        else
+          let theme = (tui state).Tui.theme in
+          let glyph =
+            if animations_enabled state then
+              List.nth Tui_sidebar.tab_spinner_frames
+                ((((state.live.frame / 2)
+                   mod List.length Tui_sidebar.tab_spinner_frames)
+                  + List.length Tui_sidebar.tab_spinner_frames)
+                 mod List.length Tui_sidebar.tab_spinner_frames)
+            else "⋯"
+          in
+          styled ?color state
+            ~fg:(Tui_theme.hue_get theme.hue.interactive 200)
+            (glyph ^ " /btw")
+      in
       let status_inline =
-        slot_compose_inline state "prompt.footer.status" []
+        String.concat "  "
+          (List.filter (fun text -> text <> "")
+             [ btw_inline;
+               slot_compose_inline state "prompt.footer.status" [] ])
       in
       let file_inline = slot_compose_inline state "prompt.footer.file" [] in
       let inline =
@@ -25952,9 +26043,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                             { state with rename_text = ""; rename_cursor = 0 },
                           Continue )
                       else
-                        ( open_btw
+                        ( start_btw
                             { state with rename_text = ""; rename_cursor = 0 }
-                            ~question ~answer:"",
+                            ~question,
                           Command ("btw:" ^ question) )
                     else if panel_kind = Secret then
                       if state.rename_text = "" then (state, Continue)

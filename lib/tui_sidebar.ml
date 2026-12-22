@@ -2782,14 +2782,18 @@ let composer_entries composer =
   Option.value (List.assoc_opt composer.active_tab composer.entries)
     ~default:[]
 
+(* subagents-tab/shell-tab carry an empty fallback row;
+   jobs-tab's scrollbox has none (the tab unregisters with
+   the last job) and terminals-tab always ends in the
+   + New terminal row, so neither invents an empty label *)
 let composer_empty_text composer =
   match composer.active_tab with
   | Subagents ->
       if composer.subagents_active then " No active subagents"
       else " No inactive subagents"
   | Shell -> " No shell commands"
-  | Jobs -> " No scripts"
-  | Terminals -> " No terminals"
+  | Jobs -> ""
+  | Terminals -> ""
 
 (* Per-tab footer hints (label, shortcut) from the tab components:
    subagents-tab hints (interrupt only while the selected entry
@@ -3075,7 +3079,8 @@ let render_composer ?color ~width composer =
     in
     let entry_lines =
       if entries = [] then
-        [ plain theme.text_muted false (composer_empty_text composer) ]
+        let empty = composer_empty_text composer in
+        if empty = "" then [] else [ plain theme.text_muted false empty ]
       else
         (* scrollbox maxHeight 5, scrollbar hidden; rows pad 1/1,
            so row text ends one cell before the row's right edge,
