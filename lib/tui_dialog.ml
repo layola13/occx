@@ -584,6 +584,9 @@ let default_commands =
     cmd "service.restart" (I18n.tr "Restart service") (I18n.tr "System");
     cmd "location.reload" (I18n.tr "Reload configuration") (I18n.tr "System");
     cmd "opencode.debug" (I18n.tr "View debug info") (I18n.tr "System");
+    (* cli-rs app.rs: automations.list, palette + /automations;
+       the automations dialog itself is not ported yet *)
+    cmd "automations.list" (I18n.tr "Automations") (I18n.tr "System");
     cmd "theme.switch" (I18n.tr "Switch theme") (I18n.tr "System");
     cmd "docs.open" (I18n.tr "Open docs") (I18n.tr "System");
     cmd ~shortcut:"ctrl+c,ctrl+d,ctrl+x q" "app.exit" (I18n.tr "Exit the app")
@@ -595,6 +598,9 @@ let default_commands =
          the conversation"
       "session.aside" (I18n.tr "Ask a side question") (I18n.tr "Session");
     cmd ~shortcut:"ctrl+x e" "prompt.editor" "Open editor" (I18n.tr "Session");
+    (* cli-rs dialogs/working_directory.rs: palette-only, opens
+       the working-directory path menu (not ported yet) *)
+    cmd "workspace.directory" "Working directory" (I18n.tr "Session");
     cmd "session.move" (I18n.tr "Manage workspaces") (I18n.tr "Session");
     cmd ~shortcut:"ctrl+x l" "session.list" "Switch session" (I18n.tr "Session");
     cmd ~shortcut:"ctrl+x n" "session.new" (I18n.tr "New session") (I18n.tr "Session");
@@ -604,6 +610,9 @@ let default_commands =
     cmd ~shortcut:"ctrl+shift+t" "session.tab.reopen" "Reopen closed tab"
       (I18n.tr "Session");
     cmd ~shortcut:"ctrl+x enter" "prompt.queue" "Queue prompt" "Prompt";
+    (* prompt/index.tsx: enabled only while editor context is
+       attached (gated in command_palette) *)
+    cmd "prompt.editor_context.clear" "Remove editor context" "Prompt";
     (* prompt/index.tsx: enabled only with image/media attachments;
        title follows the rich-media experiment *)
     cmd ~shortcut:"ctrl+x i" "prompt.images.view" "View image attachments"
@@ -859,7 +868,8 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(has_stuck_group = false)
     ?(has_session_find = false) ?(sidebar_open = false)
     ?(terminal_open = false) ?(terminal_available = true)
-    ?(has_image_attachments = false) ?(rich_media = false)
+    ?(has_image_attachments = false) ?(has_editor_context = false)
+    ?(rich_media = false)
     ?has_session_media ?(has_pip = false) ?(prompt_shown = true)
     ?(has_prompt_text = true) ?(has_stash = true) ?(has_revert = true)
     ?(has_highlights = true)
@@ -889,6 +899,9 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
            && (item.id <> "session.find" || has_session_find)
            (* prompt/index.tsx: enabled only with attachments *)
            && (item.id <> "prompt.images.view" || has_image_attachments)
+           (* prompt/index.tsx: enabled only with editor context *)
+           && (item.id <> "prompt.editor_context.clear"
+               || has_editor_context)
            (* prompt/editor.rs + stash.rs: editor/skills and the
               stash commands are enabled only while the prompt
               is shown (a permission/form or a read-only child

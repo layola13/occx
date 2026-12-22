@@ -3,6 +3,9 @@
    - packages/tui/src/app.tsx appCommands: sessions/new/clear/open/
      models/agents/usage/mcps/variants/connect/highlights/settings/
      status/update/pair/restart/reload/debug/themes/help/exit.
+   - cli-rs tui/src/app.rs install_keys: automations
+     (automations.list, System; the automations dialog itself is
+     not ported yet, dispatch surfaces as Command for the caller).
    - packages/tui/src/component/prompt/index.tsx: cd/editor/skills/
      worktrees (note plural; no /worktree).
    - packages/tui/src/routes/session/index.tsx baseCommands (session
@@ -59,6 +62,8 @@ let registry =
     cmd ~context:App "session.clear" (I18n.tr "Clear session") (I18n.tr "Session") "clear";
     cmd ~context:App ~aliases:[ "projects"; "project" ] "open.menu"
       (I18n.tr "Open session or project") (I18n.tr "Session") "open";
+    cmd ~context:App "automations.list" (I18n.tr "Automations")
+      (I18n.tr "System") "automations";
     cmd ~context:App ~aliases:[ "model" ] "model.list" (I18n.tr "Switch model") (I18n.tr "Agent") "models";
     cmd ~context:App ~aliases:[ "agent" ] "agent.list" (I18n.tr "Switch agent") (I18n.tr "Agent") "agents";
     cmd ~context:App "usage.show" (I18n.tr "View usage") (I18n.tr "Agent") "usage";
