@@ -168,21 +168,31 @@ let open_no_matches ~session_list_shortcut =
   | Some shortcut -> "No matches · search all sessions with " ^ shortcut
   | None -> "No matches"
 
-(* dialog-open.tsx timeAgo *)
+(* dialogs/open.rs time_ago: minutes is
+   ((now - timestamp) / 60_000).floor() as i64 -- floored, NaN
+   reading 0 and a span past the i64 range saturating, where
+   int_of_float truncated and wrapped a far-past update back to
+   "now" *)
 let open_time_ago ~now_ms timestamp_ms =
-  let minutes = int_of_float ((now_ms -. timestamp_ms) /. 60_000.0) in
-  if minutes < 1 then "now"
-  else if minutes < 60 then string_of_int minutes ^ "m"
+  let minutes_f = Float.floor ((now_ms -. timestamp_ms) /. 60_000.0) in
+  let minutes =
+    if Float.is_nan minutes_f then 0L
+    else if minutes_f >= 9223372036854775808. then Int64.max_int
+    else if minutes_f <= -9223372036854775809. then Int64.min_int
+    else Int64.of_float minutes_f
+  in
+  if minutes < 1L then "now"
+  else if minutes < 60L then Int64.to_string minutes ^ "m"
   else
-    let hours = minutes / 60 in
-    if hours < 24 then string_of_int hours ^ "h"
+    let hours = Int64.div minutes 60L in
+    if hours < 24L then Int64.to_string hours ^ "h"
     else
-      let days = hours / 24 in
-      if days < 30 then string_of_int days ^ "d"
+      let days = Int64.div hours 24L in
+      if days < 30L then Int64.to_string days ^ "d"
       else
-        let months = days / 30 in
-        if months < 12 then string_of_int months ^ "mo"
-        else string_of_int (days / 365) ^ "y"
+        let months = Int64.div days 30L in
+        if months < 12L then Int64.to_string months ^ "mo"
+        else Int64.to_string (Int64.div days 365L) ^ "y"
 
 let open_encode_target = function
   | Open_session id -> "session:" ^ id
@@ -242,7 +252,10 @@ let open_visible_sessions ?current_id ~filter ~matched_id sessions =
            if a.attention <> b.attention then if a.attention then -1 else 1
            else compare b.updated_ms a.updated_ms)
   in
-  if Fuzzy.trim_js filter <> "" then list
+  (* dialogs/open.rs: state.filter.trim() is Rust whitespace, so
+     a lone NEL filter is empty (recents) and a lone U+FEFF
+     filter is a search, the reverse of JS trim *)
+  if Fuzzy.trim_rust filter <> "" then list
   else
     let candidates =
       List.filter
