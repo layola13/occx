@@ -4,8 +4,8 @@
    ui/dialog-select.tsx).
    - manageConnections is a preserveSelection DialogSelect: typing
      keeps the filter (and the search actually filters), clearing
-     it keeps the selected account by value, mouse/wheel moves
-     clear the delete confirm and refresh rename/delete footer
+     it keeps the selected account by value, mouse moves
+     clear the delete confirm (the wheel only scrolls the view) and refresh rename/delete footer
      visibility (onMove), activate/delete keep selection+filter
      (clamped when the row is gone) while rename reopens fresh.
    - connect subview dialogs (accounts/methods/form selects)
@@ -139,13 +139,14 @@ let () =
   check "hover moved to add" (selected_value dialog = "add");
   check "hover cleared deleting" (deleting = None);
   check "hover hid footer actions" (dialog.footer_actions = []);
-  (* wheel down onto alice: footer actions come back *)
+  (* wheel scrolls the view only (ui/select.rs scroll box): the
+     selection stands and onMove does not fire *)
   let state =
     step state (`Mouse (`Press (`Scroll `Down), (40, 20), []))
   in
   let dialog, _ = accounts_dialog_of state in
-  check "wheel moved selection" (selected_value dialog <> "add");
-  check "wheel restored footer" (dialog.footer_actions <> [])
+  check "wheel keeps selection" (selected_value dialog = "add");
+  check "wheel keeps footer" (dialog.footer_actions = [])
 
 (* --- new-designs=false reaches connect subview dialogs --- *)
 let () =
@@ -202,6 +203,7 @@ let () =
       cf_opening = false;
       cf_multi = [];
       cf_filter = "";
+      cf_scroll = None;
     }
   in
   (match Tui_app.connect_form_dialog state form field with

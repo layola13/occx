@@ -169,6 +169,13 @@ type state = {
                            filter effect scrollToSelection(center=true):
                            the selected row stays mid-list (clamped);
                            sync_scroll consumes it into scroll_offset *)
+  selection_memory : (string * string option) option;
+      (* ui/select.rs State.selection: the last row move_index
+         landed on, by value and category. A filter with no match
+         leaves it standing (the selected index stands too), so
+         clearing the filter keeps that row by value under
+         preserveSelection / a focus target instead of clamping
+         the index of a list that showed nothing *)
   description : string option; (* muted line under the title *)
   search_in_title : bool;
   render_filter : bool;
@@ -290,6 +297,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     scroll_offset = 0;
     scroll_reveal = true;
     scroll_center = false;
+    selection_memory = None;
     description;
     search_in_title;
     render_filter;
@@ -2151,6 +2159,15 @@ let strip_suggested value =
          (String.length value - String.length prefix)
   else value
 
+(* ui/select.rs remember_selection / move_index: the landed row
+   is remembered by value and category; landing nowhere (an
+   empty list) leaves the memory standing. *)
+let remember (state : state) =
+  match selected_option state with
+  | Some item ->
+      { state with selection_memory = Some (item.value, item.category) }
+  | None -> state
+
 let move (state : state) delta =
   let count = List.length (visible_options state) in
   if state.locked || count = 0 then state
@@ -2159,7 +2176,8 @@ let move (state : state) delta =
        jumps to the opposite end, not modulo (page keys) *)
     let raw = state.selected + delta in
     let next = if raw < 0 then count - 1 else if raw >= count then 0 else raw in
-    { state with selected = next; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = true }
+    remember
+      { state with selected = next; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = true }
 
 (* dialog-select.tsx moveSection: jump to the first row of the
    next/previous category section, wrapping around; sections are
@@ -2203,7 +2221,8 @@ let move_section (state : state) direction =
         List.nth sections
           (((current_index + direction) mod count + count) mod count)
       in
-      { state with selected = snd next; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = true }
+      remember
+        { state with selected = snd next; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = true }
 
 (* Delete one grapheme cluster, not one code point: combining
    marks / ZWJ emoji / flags must not split (2.6.1 non-ASCII
@@ -2225,11 +2244,21 @@ let with_filter (state : state) filter =
        the first row only when a row matches; with no match the
        selected index stands, so clearing the filter reconciles
        back to it (options_changed) instead of the top *)
-    let selected =
-      if visible_options { state with filter } = [] then state.selected
-      else 0
+    let matched = visible_options { state with filter } <> [] in
+    let selected = if matched then 0 else state.selected in
+    (* a match lands on its first row (remembered); no match
+       keeps the row the filter last showed remembered, so
+       clearing the filter can keep it by value *)
+    let state =
+      if matched then state
+      else
+        match selected_option state with
+        | Some item ->
+            { state with selection_memory = Some (item.value, item.category) }
+        | None -> state
     in
-    { state with filter; selected; navigated = true; move_fired = selected = 0 && visible_options { state with filter } <> []; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
+    remember
+      { state with filter; selected; navigated = true; move_fired = matched; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
   else
     (* ui/select.rs filter_changed(""): options_changed first
        (preserveSelection keeps the row by value), then the
@@ -2266,27 +2295,31 @@ let with_filter (state : state) filter =
       let count = List.length (visible_options { state with filter = "" }) in
       max 0 (min state.selected (max 0 (count - 1)))
     in
-    let find_in_category (previous : item) =
+    let find_in_category (value, category) =
       let options = visible_options { state with filter = "" } in
       let copies =
         List.filter_map
           (fun (index, (item : item)) ->
-            if item.value = previous.value then Some (index, item)
-            else None)
+            if item.value = value then Some (index, item) else None)
           (List.mapi (fun index item -> (index, item)) options)
       in
       match
-        List.find_opt
-          (fun (_, item) -> item.category = previous.category)
-          copies
+        List.find_opt (fun (_, item) -> item.category = category) copies
       with
       | Some (index, _) -> Some index
       | None -> (
           match copies with (index, _) :: _ -> Some index | [] -> None)
     in
+    (* the remembered row: the one the filter shows, or, after a
+       no-match filter showed nothing, the one it last showed *)
+    let previous =
+      match selected_option state with
+      | Some item -> Some (item.value, item.category)
+      | None -> state.selection_memory
+    in
     let preserved =
       if state.preserve_selection || target <> None then
-        match selected_option state with
+        match previous with
         | Some previous -> (
             match find_in_category previous with
             | Some index -> index
@@ -2294,15 +2327,22 @@ let with_filter (state : state) filter =
         | None -> clamped
       else clamped
     in
+    let keep state =
+      if state.preserve_selection || target <> None then remember state
+      else state
+    in
     match target with
     | Some value -> (
         match find_value value with
         | Some index ->
-            { state with filter; selected = index; navigated = false; move_fired = true; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
+            remember
+              { state with filter; selected = index; navigated = false; move_fired = true; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
         | None ->
-            { state with filter; selected = preserved; move_fired = false; scroll_center = false; scroll_reveal = true })
+            keep
+              { state with filter; selected = preserved; move_fired = false; scroll_center = false; scroll_reveal = true })
     | None ->
-        { state with filter; selected = preserved; move_fired = false; scroll_center = false; scroll_reveal = true }
+        keep
+          { state with filter; selected = preserved; move_fired = false; scroll_center = false; scroll_reveal = true }
 
 (* dialog-select.tsx keymap: navigation/submit resolve through
    the dialog.select.* keybind registry; escape/ctrl+c close,
@@ -2326,14 +2366,14 @@ let step_bound bindings key_string (state : state) key =
   else if bound "dialog.select.home" then
     if state.locked then (state, Continue)
     else
-      ({ state with selected = 0; navigated = true; move_fired = visible_options state <> []; scroll_reveal = true; scroll_center = false }, Continue)
+      (remember { state with selected = 0; navigated = true; move_fired = visible_options state <> []; scroll_reveal = true; scroll_center = false }, Continue)
   else if bound "dialog.select.end" then
     (* ui/select.rs dialog.select.end: no row, no move -- the
        selected index stands, as on a no-match filter *)
     let count = List.length (visible_options state) in
     if state.locked || count = 0 then (state, Continue)
     else
-    ({ state with selected = count - 1; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = false }, Continue)
+    (remember { state with selected = count - 1; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = false }, Continue)
   else if bound "dialog.select.submit" then
     if state.locked then (state, Continue)
     else
@@ -2365,13 +2405,13 @@ let step (state : state) key =
   | Page_up -> (move state (-10), Continue)
   | Page_down -> (move state 10, Continue)
   | Home when state.locked -> (state, Continue)
-  | Home -> ({ state with selected = 0; navigated = true; move_fired = visible_options state <> []; scroll_reveal = true; scroll_center = false }, Continue)
+  | Home -> (remember { state with selected = 0; navigated = true; move_fired = visible_options state <> []; scroll_reveal = true; scroll_center = false }, Continue)
   | End when state.locked -> (state, Continue)
   | End ->
       let count = List.length (visible_options state) in
       if count = 0 then (state, Continue)
       else
-        ({ state with selected = count - 1; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = false }, Continue)
+        (remember { state with selected = count - 1; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = false }, Continue)
   | Enter when state.locked -> (state, Continue)
   | Enter -> (
       match selected_option state with
@@ -3192,15 +3232,16 @@ let mouse_step ~width ~height (state : state) kind ~x ~y =
           match option_at ~width ~height state ~x ~y with
           | Some (index, _) ->
               let lay = layout ~width ~height state in
-              ( {
-                  state with
-                  selected = index;
-                  navigated = true;
-                  move_fired = index <> state.selected;
-                  scroll_offset = lay.scroll_offset;
-                  scroll_reveal = false;
-                  scroll_center = false;
-                },
+              ( remember
+                  {
+                    state with
+                    selected = index;
+                    navigated = true;
+                    move_fired = index <> state.selected;
+                    scroll_offset = lay.scroll_offset;
+                    scroll_reveal = false;
+                    scroll_center = false;
+                  },
                 Mouse_continue )
           | None -> (state, Mouse_continue)))
   | Mouse_up -> (
@@ -3210,15 +3251,16 @@ let mouse_step ~width ~height (state : state) kind ~x ~y =
           match option_at ~width ~height state ~x ~y with
           | Some (index, item) when not state.locked ->
               let lay = layout ~width ~height state in
-              ( {
-                  state with
-                  selected = index;
-                  navigated = true;
-                  move_fired = true;
-                  scroll_offset = lay.scroll_offset;
-                  scroll_reveal = false;
-                  scroll_center = false;
-                },
+              ( remember
+                  {
+                    state with
+                    selected = index;
+                    navigated = true;
+                    move_fired = true;
+                    scroll_offset = lay.scroll_offset;
+                    scroll_reveal = false;
+                    scroll_center = false;
+                  },
                 Mouse_select (strip_suggested item.value) )
           | Some _ -> (state, Mouse_continue)
           | None ->

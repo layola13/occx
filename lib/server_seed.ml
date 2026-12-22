@@ -601,7 +601,7 @@ let form_field_json (field : Auth_login.form_field) =
     @ opt_string "placeholder" field.placeholder
     @ opt_field "default" field.default
     @ (match field.options with
-       | [] when field.custom -> [ ("options", Json.Array []) ]
+       | [] when field.has_options -> [ ("options", Json.Array []) ]
        | [] -> []
        | options ->
            [

@@ -1039,6 +1039,8 @@ let to_elicitation_field key property required =
         max_length = opt_int "maxLength";
         default = List.assoc_opt "default" fields;
         options;
+        has_options =
+          List.mem_assoc "oneOf" fields || List.mem_assoc "enum" fields;
         custom = false;
       }
 

@@ -210,6 +210,7 @@ let () =
       cf_opening = false;
       cf_multi = [];
       cf_filter = "";
+      cf_scroll = None;
     }
   in
   let state =

@@ -68,6 +68,12 @@ type connect_form = {
   cf_opening : bool; (* Opening link… transition in flight *)
   cf_multi : string list;
   cf_filter : string; (* DialogSelect search text for select fields *)
+  cf_scroll : (int * string * string list * bool * int) option;
+      (* wheel-scrolled select view offset (ui/select.rs scroll
+         box: the wheel scrolls the view, the selection stands),
+         keyed by the selection/filter/multi/opened it was
+         scrolled under, so keyboard/filter/toggle changes drop
+         it and the layout follows the selection again *)
 }
 
 type connect_view =
@@ -303,6 +309,11 @@ type state = {
   experiments_saving : bool;
   connect_view : connect_view option;
   model_integration : string option; (* DialogModel integrationID *)
+  provider_integrations : (string * string) list;
+      (* provider id -> integration id (catalog provider
+         integrationID): dialogs/model.rs serves() -- one
+         integration can serve several providers whose ids need
+         not equal the integration id *)
   model_discover_until : float option; (* dialog-model.tsx 10s discovering *)
   session_search_due : float option; (* dialog-session-list.tsx 150ms debounce *)
   (* command-palette.tsx matched resource: remote session.get
@@ -2998,6 +3009,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       experiments_saving = false;
       connect_view = None;
       model_integration = None;
+      provider_integrations = [];
       model_discover_until = None;
       session_search_due = None;
       palette_lookup = None;
@@ -3220,6 +3232,20 @@ let candidates_for state =
   }
 let set_commands state commands = { state with commands }
 let set_models state models = { state with models }
+
+let set_provider_integrations state provider_integrations =
+  { state with provider_integrations }
+
+(* dialogs/model.rs serves(): a provider serves an integration
+   when its integration_id names it or its id equals it (the
+   opencode-go provider under the opencode integration is the
+   standing example) *)
+let model_serves_integration state integration
+    (model : Tui_dialog.model_entry) =
+  model.provider_id = integration
+  || List.assoc_opt model.provider_id state.provider_integrations
+     = Some integration
+  || (integration = "opencode" && model.provider_id = "opencode-go")
 
 (* Catalog lands after the first frame (async startup): fill the
    model/provider ids when none was chosen yet and sync the
@@ -6486,10 +6512,7 @@ let open_dialog state kind =
           | None -> state.models
           | Some integration ->
               List.filter
-                (fun (model : Tui_dialog.model_entry) ->
-                  model.provider_id = integration
-                  || (integration = "opencode"
-                     && model.provider_id = "opencode-go"))
+                (model_serves_integration state integration)
                 state.models
         in
         (* dialog-model.tsx: right after sign-in an empty
@@ -11294,7 +11317,7 @@ let connect_form_init form =
   | None -> form
   | Some field ->
       let text =
-        if field.field_type = "string" && field.options <> [] && field.custom
+        if field.field_type = "string" && field.has_options && field.custom
         then Connect.form_custom_initial field
         else Connect.form_text_initial field
       in
@@ -11309,6 +11332,7 @@ let connect_form_init form =
         cf_opening = false;
         cf_multi = Connect.form_multi_initial field;
         cf_filter = "";
+        cf_scroll = None;
       }
 
 let rec open_connect_method state (choice : Connect.choice) =
@@ -11348,6 +11372,7 @@ let rec open_connect_method state (choice : Connect.choice) =
             cf_opening = false;
             cf_multi = [];
             cf_filter = "";
+            cf_scroll = None;
           }
       in
       if connect_form_current_of form <> None then
@@ -12825,10 +12850,7 @@ let tick ?now state =
         | None -> true
         | Some integration ->
             List.exists
-              (fun (model : Tui_dialog.model_entry) ->
-                model.provider_id = integration
-                || (integration = "opencode"
-                   && model.provider_id = "opencode-go"))
+              (model_serves_integration state integration)
               state.models
       in
       if has_models then state
@@ -12838,16 +12860,21 @@ let tick ?now state =
         in
         (match state.dialog with
          | Some (Models, rebuilt) ->
+             (* dialogs/model.rs: the integration-free reopen is
+                a fresh dialog with the filter re-applied
+                (set_filter), so a nonempty filter selects its
+                first match in the full list *)
+             let rebuilt =
+               {
+                 rebuilt with
+                 Tui_dialog.model_expanded = dialog.model_expanded;
+               }
+             in
              {
                state with
                dialog =
                  Some
-                   ( Models,
-                     {
-                       rebuilt with
-                       Tui_dialog.filter = dialog.filter;
-                       model_expanded = dialog.model_expanded;
-                     } );
+                   (Models, Tui_dialog.with_filter rebuilt dialog.filter);
              }
          | _ -> state)
   | _, Some due when now >= due -> { state with model_discover_until = None }
@@ -14663,7 +14690,9 @@ let form_filter_visible_count form (field : Auth_login.form_field) filter =
         @ if field.required then [] else [ Connect.skip_title ]
     | "string" ->
         List.map snd field.options
-        @ (if field.custom then [ Connect.type_your_own_title ] else [])
+        @ (if field.has_options && field.custom
+           then [ Connect.type_your_own_title ]
+           else [])
         @ if field.required then [] else [ Connect.skip_title ]
     | "multiselect" ->
         let invalid =
@@ -14743,7 +14772,7 @@ let step_connect_form state form key =
              && (form.cf_editing
                 || field.field_type = "number"
                 || field.field_type = "integer"
-                || (field.field_type = "string" && field.options = [])) ->
+                || (field.field_type = "string" && not field.has_options)) ->
           (* ui/dialog.tsx ctrl+c clears the focused editor text
              before it closes the dialog *)
           ( set_connect_view state
@@ -14785,7 +14814,8 @@ let step_connect_form state form key =
           else (close_connect state, Continue)
       | _ -> (
           match field.field_type with
-          | "boolean" | "string" when field.options <> [] || field.field_type = "boolean" ->
+          | "boolean" | "string"
+            when field.has_options || field.field_type = "boolean" ->
               let options =
                 if field.field_type = "boolean" then
                   Connect.boolean_options ~default:field.default
@@ -15407,15 +15437,31 @@ let connect_form_dialog state form (field : Auth_login.form_field) =
         ~new_designs:(new_designs state) ~kind:Tui_dialog.Commands
         ~title ~title_placeholder:(I18n.tr "Search") ?current options
     in
-    {
-      dialog with
-      Tui_dialog.selected = form.cf_selected;
-      filter = form.cf_filter;
-    }
+    let dialog =
+      {
+        dialog with
+        Tui_dialog.selected = form.cf_selected;
+        filter = form.cf_filter;
+      }
+    in
+    (* a wheel-scrolled view stands until the selection, filter,
+       checked set, or opened gate it was scrolled under changes *)
+    match form.cf_scroll with
+    | Some (selected, filter, multi, opened, offset)
+      when selected = form.cf_selected && filter = form.cf_filter
+           && multi = form.cf_multi && opened = form.cf_opened ->
+        {
+          dialog with
+          Tui_dialog.scroll_offset = offset;
+          navigated = true;
+          scroll_reveal = false;
+          scroll_center = false;
+        }
+    | _ -> dialog
   in
   match field.field_type with
   | "boolean" | "string"
-    when (field.options <> [] || field.field_type = "boolean")
+    when (field.has_options || field.field_type = "boolean")
          && not (field.custom && field.field_type = "string") ->
       let options =
         if field.field_type = "boolean" then
@@ -15890,9 +15936,11 @@ let step_connect_mouse state view kind ~x ~y =
         Tui_dialog.footer_action_at ~width:w ~height:h dialog ~x ~y
       in
       let state = { state with footer_hover } in
-      (* manageConnections onMove fires for mouse/wheel moves too:
-         the delete confirm clears and rename/delete footer
-         visibility follows the newly selected row. *)
+      (* manageConnections onMove fires for mouse hover/release
+         moves: the delete confirm clears and rename/delete
+         footer visibility follows the newly selected row. The
+         wheel only scrolls the select view (ui/select.rs scroll
+         box), so it neither moves nor fires onMove. *)
       let accounts_view dialog =
         let before =
           Option.map
@@ -15941,7 +15989,9 @@ let step_connect_mouse state view kind ~x ~y =
       in
       match scroll_delta with
       | Some delta ->
-          let dialog = Tui_dialog.move dialog delta in
+          let dialog =
+            Tui_dialog.wheel_step ~width:w ~height:h dialog delta
+          in
           (set_connect_view state (Some (accounts_view dialog)), Continue)
       | None -> (
           match mouse_kind with
@@ -16047,14 +16097,24 @@ let step_connect_mouse state view kind ~x ~y =
               let state = { state with footer_hover } in
               match scroll_delta with
               | Some delta ->
-                  let count = List.length (Tui_dialog.visible_options dialog) in
-                  let selected =
-                    max 0 (min (count - 1) (form.cf_selected + delta))
+                  (* ui/select.rs scroll box: the wheel scrolls
+                     the view, the selection stands *)
+                  let dialog =
+                    Tui_dialog.wheel_step ~width:w ~height:h dialog delta
                   in
                   ( set_connect_view state
                       (Some
                          (Connect_form
-                            { form with cf_selected = selected })),
+                            {
+                              form with
+                              cf_scroll =
+                                Some
+                                  ( form.cf_selected,
+                                    form.cf_filter,
+                                    form.cf_multi,
+                                    form.cf_opened,
+                                    dialog.Tui_dialog.scroll_offset );
+                            })),
                     Continue )
               | None -> (
                   match mouse_kind with
@@ -16065,7 +16125,17 @@ let step_connect_mouse state view kind ~x ~y =
                           mouse_kind ~x ~y
                       in
                       let form =
-                        { form with cf_selected = dialog.selected }
+                        {
+                          form with
+                          cf_selected = dialog.selected;
+                          cf_scroll =
+                            Some
+                              ( dialog.selected,
+                                form.cf_filter,
+                                form.cf_multi,
+                                form.cf_opened,
+                                dialog.Tui_dialog.scroll_offset );
+                        }
                       in
                       let state =
                         set_connect_view state (Some (Connect_form form))
@@ -16080,7 +16150,7 @@ let step_connect_mouse state view kind ~x ~y =
                       | Tui_dialog.Mouse_button _ -> (state, Continue))))
           | None ->
               if
-                field.field_type = "string" && field.options <> []
+                field.field_type = "string" && field.has_options
                 && field.custom
               then
                 (* StringChoiceField numbered rows *)
@@ -28313,7 +28383,7 @@ let connect_view_image state view =
                  ?footer_hovered:state.footer_hover dialog
            | None ->
                if
-                 field.field_type = "string" && field.options <> []
+                 field.field_type = "string" && field.has_options
                  && field.custom
                then
                  let rows =
@@ -28877,7 +28947,7 @@ let cursor_of_state state =
                 || (field.field_type <> "boolean"
                    && field.field_type <> "multiselect"
                    && field.field_type <> "external"
-                   && field.options = []) ->
+                   && not field.has_options) ->
              cursor_at
                ((match field.description with
                  | Some text -> [ wrap text ]

@@ -102,6 +102,7 @@ let () =
       min_items = None;
       max_items = None;
       options = [];
+      has_options = true;
       option_descriptions = [];
       placeholder = Some "Profile name";
       custom = true;

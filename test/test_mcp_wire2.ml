@@ -74,6 +74,7 @@ let () =
                      max_items = None;
                      default = None;
                      options = [];
+                     has_options = false;
                      option_descriptions = [];
                      placeholder = None;
                      custom = false;

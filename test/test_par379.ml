@@ -158,6 +158,7 @@ let form_of ?(selected = 0) ?(filter = "") ?(multi = []) ?(opened = false)
     cf_opening = false;
     cf_multi = multi;
     cf_filter = filter;
+    cf_scroll = None;
   }
 
 let step_form form key =

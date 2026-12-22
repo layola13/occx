@@ -94,6 +94,7 @@ let form_of ?(selected = 0) ?(multi = []) ?(editing = false) ?(text = "")
     cf_opening = false;
     cf_multi = multi;
     cf_filter = "";
+    cf_scroll = None;
   }
 
 let step_form form key =
