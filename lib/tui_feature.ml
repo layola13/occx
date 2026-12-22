@@ -664,6 +664,25 @@ let diff_detail_error ?reported () =
   | Some (name, ref_) ->
       "Base or diff unavailable\001" ^ name ^ "\001" ^ ref_
 
+(* diffs/base_branch.rs short(): strip ONE of refs/heads/ or
+   refs/remotes/ (a local branch literally named
+   "refs/remotes/main" keeps its name; the empty remainder of a
+   bare "refs/heads/" is ""), never both in sequence. *)
+let diff_base_short reference =
+  let strip prefix =
+    if String.starts_with ~prefix reference then
+      Some
+        (String.sub reference (String.length prefix)
+           (String.length reference - String.length prefix))
+    else None
+  in
+  match strip "refs/heads/" with
+  | Some short -> short
+  | None -> (
+      match strip "refs/remotes/" with
+      | Some short -> short
+      | None -> reference)
+
 let diff_detail_reported detail =
   match String.split_on_char '\001' detail with
   | [ "Base or diff unavailable"; name; ref_ ] -> Some (name, ref_)

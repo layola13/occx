@@ -261,16 +261,24 @@ let rows_of view (field : field) =
         configured @ extra
     | _ -> configured
 
-let field_of view key =
-  List.find_opt (fun (field : field) -> field.key = key) view.view_fields
-
 (* form.tsx answer(): an empty multiselect answer on an optional
-   field is stored as undefined (omitted from the reply), not []. *)
+   field is stored as undefined (omitted from the reply), not [].
+   form.tsx answer() looks the key up in the ACTIVE fields
+   (fields().find), so an inactive required twin does not keep
+   the [] and an inactive optional twin does not drop a
+   required field's []. *)
 let set_answer view key value =
   let drop =
-    match (field_of view key, value) with
-    | Some field, Json.Array [] ->
-        field.type_ = "multiselect" && not field.required
+    match value with
+    | Json.Array [] -> (
+        match
+          List.find_opt
+            (fun (field : field) -> field.key = key)
+            (active_fields view)
+        with
+        | Some field ->
+            field.type_ = "multiselect" && not field.required
+        | None -> false)
     | _ -> false
   in
   {

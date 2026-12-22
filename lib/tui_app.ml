@@ -5942,18 +5942,7 @@ let user_message_options state =
    "Remembered until the TUI exits", current strips
    refs/heads|remotes/. *)
 let diff_base_current state name =
-  let strip_ref value =
-    List.fold_left
-      (fun value prefix ->
-        if
-          String.length value > String.length prefix
-          && String.sub value 0 (String.length prefix) = prefix
-        then
-          String.sub value (String.length prefix)
-            (String.length value - String.length prefix)
-        else value)
-      value [ "refs/heads/"; "refs/remotes/" ]
-  in
+  let strip_ref = Tui_feature.diff_base_short in
   (match state.screens.diff_base with
    | Some base -> strip_ref base = name
    | None -> false)
