@@ -89,6 +89,19 @@ let text_width = Tui.text_width
 let truncate = Tui.truncate
 let pad = Tui.pad
 
+(* A grapheme wider than the row (a CJK char in the 1-cell inner
+   width of a narrow overlay sidebar) truncates to "", which
+   would hard-split forever without consuming input; the wide
+   grapheme takes its own row instead (clipped at paint), as
+   opentui's char wrap advances past it. *)
+let take_head width s =
+  match truncate width s with
+  | "" -> (
+      match Tui_util.graphemes s with
+      | grapheme :: _ -> grapheme
+      | [] -> s)
+  | head -> head
+
 let wrap width s =
   if width <= 0 then []
   else
@@ -106,7 +119,7 @@ let wrap width s =
                    if text_width candidate <= width then go acc candidate rest
                    else if text_width word > width then
                      (* hard-split an overlong word *)
-                     let head = truncate width word in
+                     let head = take_head width word in
                      let tail =
                        String.sub word (String.length head)
                          (String.length word - String.length head)
@@ -126,7 +139,7 @@ let wrap_chars width s =
       if rest = "" then List.rev acc
       else if text_width rest <= width then List.rev (rest :: acc)
       else
-        let head = truncate width rest in
+        let head = take_head width rest in
         let tail =
           String.sub rest (String.length head)
             (String.length rest - String.length head)

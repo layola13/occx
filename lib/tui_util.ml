@@ -2746,6 +2746,12 @@ let split_hunk_rows hunk =
     | [] -> rows
     | line :: rest when line = "" || line.[0] = ' ' -> go (rows + 1) rest
     | line :: rest when line.[0] = '\\' -> go rows rest
+    (* a line with no diff prefix (junk inside an untrusted tool
+       patch) renders as a context row in the split view
+       (tui_feature split_diff_lines); counting it as one row
+       also keeps the +/- run below from spinning on it *)
+    | line :: rest when line.[0] <> '+' && line.[0] <> '-' ->
+        go (rows + 1) rest
     | lines ->
         let rec run additions deletions = function
           | line :: rest when line <> "" && line.[0] = '+' ->
