@@ -107,8 +107,8 @@ let options list =
          in
          match compare (rank a) (rank b) with
          | 0 -> (
-             match String.compare a.name b.name with
-             | 0 -> String.compare a.id b.id
+             match Fuzzy.locale_compare a.name b.name with
+             | 0 -> Fuzzy.locale_compare a.id b.id
              | other -> other)
          | other -> other)
 
@@ -211,7 +211,7 @@ let row_of list item =
 let rows ?integration_id list =
   List.map (row_of list) (visible ?integration_id list)
 
-let dialog ?integration_id ?theme ?color_enabled list =
+let dialog ?integration_id ?theme ?color_enabled ?(new_designs = true) list =
   let options =
     List.map
       (fun row ->
@@ -222,8 +222,9 @@ let dialog ?integration_id ?theme ?color_enabled list =
           ~value:row.value ~title:row.title ())
       (rows ?integration_id list)
   in
-  Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
-    ~title:dialog_title ~title_placeholder:"Search"
+  Tui_dialog.create ?theme ?color_enabled ~new_designs
+    ~kind:Tui_dialog.Commands ~title:dialog_title
+    ~title_placeholder:"Search"
     ~empty_view:empty_text ~no_match_view:no_match_text options
 
 (* autoConnect: existing credentials open account management,
@@ -291,8 +292,8 @@ let adding_account members choices =
 let sorted_accounts members =
   List.stable_sort
     (fun a b ->
-      match String.compare a.label b.label with
-      | 0 -> String.compare a.credential_id b.credential_id
+      match Fuzzy.locale_compare a.label b.label with
+      | 0 -> Fuzzy.locale_compare a.credential_id b.credential_id
       | other -> other)
     (accounts members)
 
@@ -364,7 +365,8 @@ let select_method_title integration_name =
    destructive colors; rename/delete footer actions hide per the
    selected row. focusCurrent=false, preserveSelection. *)
 let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
-    ?selected members choices =
+    ?selected ?selected_index ?(filter = "") ?(scroll_offset = 0)
+    ?(rename_shortcut = rename_key) ?(delete_shortcut = delete_key) members choices =
   let integration = List.hd members in
   let adding = adding_account members choices in
   (* manageConnections selected signal starts at "add" or the
@@ -379,15 +381,6 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
            | account :: _ -> account.credential_id
            | [] -> "add")
   in
-  let identity =
-    match
-      List.find_opt
-        (fun account -> account.credential_id = selected)
-        (accounts members)
-    with
-    | Some account -> account.identity
-    | None -> None
-  in
   let options =
     (if adding then
        [
@@ -399,7 +392,7 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
           let confirming = deleting = Some account.credential_id in
           let title =
             if confirming then
-              confirm_delete_title ~delete_shortcut:delete_key account
+              confirm_delete_title ~delete_shortcut account
             else account.label
           in
           let row_bg, row_fg =
@@ -420,29 +413,65 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
             ?row_bg ?row_fg ~value:account.credential_id ~title ())
         (sorted_accounts members)
   in
-  let footer_actions =
-    (if rename_hidden ~selected ~identity then []
-     else [ (rename_action_title, rename_key) ])
-    @
-    if delete_hidden ~selected then []
-    else [ (delete_action_title ~new_designs, delete_key) ]
-  in
   (* focusCurrent=false: selected is the focus, not the current
-     marker (that is the active account's ~current item flag) *)
+     marker (that is the active account's ~current item flag).
+     preserveSelection: the DialogSelect keeps its filter and
+     scroll across option changes, reselects by value, and when
+     the row is gone (deleted) reconciles to the clamped index
+     (dialog-select.tsx + select-controller reconcileSelection).
+     Footer actions follow the row actually selected. *)
   let dialog =
-    Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
-      ~title:integration.name ~title_placeholder:"Search" ~footer_actions
-      ~focus_current:false options
+    Tui_dialog.create ?theme ?color_enabled ~new_designs
+      ~kind:Tui_dialog.Commands ~title:integration.name
+      ~title_placeholder:"Search" ~focus_current:false options
   in
+  let dialog = { dialog with Tui_dialog.filter } in
+  let visible = Tui_dialog.visible_options dialog in
   let rec find index = function
-    | [] -> 0
+    | [] -> None
     | (item : Tui_dialog.item) :: rest ->
-        if item.value = selected then index else find (index + 1) rest
+        if item.value = selected then Some index
+        else find (index + 1) rest
+  in
+  let index =
+    match find 0 visible with
+    | Some index -> index
+    | None ->
+        let count = List.length visible in
+        if count = 0 then 0
+        else
+          max 0
+            (min (count - 1) (Option.value selected_index ~default:0))
+  in
+  let actual =
+    match List.nth_opt visible index with
+    | Some item -> item.Tui_dialog.value
+    | None -> selected
+  in
+  let identity =
+    match
+      List.find_opt
+        (fun account -> account.credential_id = actual)
+        (accounts members)
+    with
+    | Some account -> account.identity
+    | None -> None
+  in
+  (* DialogSelect visibleActions drops actions with no shortcut
+     label (keybind set to "none") *)
+  let footer_actions =
+    (if rename_hidden ~selected:actual ~identity || rename_shortcut = ""
+     then []
+     else [ (rename_action_title, rename_shortcut) ])
+    @
+    if delete_hidden ~selected:actual || delete_shortcut = "" then []
+    else [ (delete_action_title ~new_designs, delete_shortcut) ]
   in
   {
     dialog with
-    Tui_dialog.selected =
-      find 0 (Tui_dialog.visible_options dialog);
+    Tui_dialog.selected = index;
+    footer_actions;
+    scroll_offset;
     navigated = true;
   }
 
@@ -457,8 +486,9 @@ let method_dialog ?theme ?color_enabled ~new_designs integration choices =
           ~title:(method_title choice.method_) ())
       choices
   in
-  Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands ~title
-    ~title_placeholder:"Search" ~render_filter:(not new_designs) options
+  Tui_dialog.create ?theme ?color_enabled ~new_designs
+    ~kind:Tui_dialog.Commands ~title ~title_placeholder:"Search"
+    ~render_filter:(not new_designs) options
 
 type open_action =
   | Open_key of choice
@@ -1104,8 +1134,8 @@ let console_choose_org ~org_id orgs =
       let sorted =
         List.stable_sort
           (fun (a_id, a_name) (b_id, b_name) ->
-            match String.compare a_name b_name with
-            | 0 -> String.compare a_id b_id
+            match Fuzzy.locale_compare a_name b_name with
+            | 0 -> Fuzzy.locale_compare a_id b_id
             | other -> other)
           orgs
       in

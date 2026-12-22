@@ -4055,12 +4055,13 @@ let connect_oauth_code_image ?base ?(new_designs = true) ~(theme : Tui_theme.t) 
 
 (* OAuthAuto paste DialogPrompt: copy-link hint action, waiting
    text, error. *)
-let connect_oauth_paste_image ?base ?(new_designs = true) ~(theme : Tui_theme.t) ~width
-    ~height ~title ~(attempt : Connect.attempt) ?error ~value ~cursor () =
+let connect_oauth_paste_image ?base ?(new_designs = true)
+    ?(copy_key = Connect.copy_key) ~(theme : Tui_theme.t) ~width ~height
+    ~title ~(attempt : Connect.attempt) ?error ~value ~cursor () =
   prompt_image ?base ~new_designs ~fit:true ~(theme : Tui_theme.t)
     ~width ~height ~title ~placeholder:Connect.paste_placeholder
     ~value ~cursor
-    ~hints:[ ("copy link", Connect.copy_key) ]
+    ~hints:(if copy_key = "" then [] else [ ("copy link", copy_key) ])
     ~description:(fun ~width ->
       connect_description_image ~(theme : Tui_theme.t) ~width
         ~instructions:attempt.instructions ?notice:attempt.notice

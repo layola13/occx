@@ -1571,7 +1571,7 @@ type hooks = {
     string option
     * (Tui_dialogs.setting -> Tui_dialogs.setting_value option) option;
   on_mcp_toggle : string -> unit;
-  on_mcp_sign_in : Tui_app.state -> string -> Tui_app.state;
+  on_mcp_sign_in : Tui_app.state -> string -> string -> Tui_app.state;
   on_debug_copy : string -> bool;
   on_rename_submit : string -> string -> (unit, string) result;
   on_session_delete : string -> (unit, string) result;
@@ -1715,7 +1715,7 @@ let default_hooks =
     on_connect_poll = (fun state -> (state, false));
     on_setting_changed = (fun _ _ -> (None, None));
     on_mcp_toggle = (fun _ -> ());
-    on_mcp_sign_in = (fun state _ -> state);
+    on_mcp_sign_in = (fun state _ _ -> state);
     on_debug_copy = (fun text -> Tui_effects.copy_to_clipboard text);
     on_rename_submit = (fun _ _ -> Ok ());
     on_session_delete = (fun _ -> Ok ());
@@ -5022,8 +5022,8 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
              hooks.on_mcp_toggle name;
              state := Tui_app.mcp_settled !state name;
              true
-         | Mcp_sign_in integration ->
-             state := hooks.on_mcp_sign_in !state integration;
+         | Mcp_sign_in (integration, server) ->
+             state := hooks.on_mcp_sign_in !state integration server;
              let next, active = hooks.on_connect_poll !state in
              state := next;
              connect_polling := active;
