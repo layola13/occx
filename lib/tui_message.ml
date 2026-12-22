@@ -1835,15 +1835,20 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                       || String.contains ".!#$%&'*+/=?^_`{|}~-" c)
                     local
                && domain <> ""
-               && List.for_all
-                    (fun label ->
-                      let len = String.length label in
-                      len >= 1 && len <= 63 && alnum label.[0]
-                      && alnum label.[len - 1]
-                      && String.for_all
-                           (fun c -> alnum c || c = '-')
-                           label)
-                    (String.split_on_char '.' domain)
+               && (let labels = String.split_on_char '.' domain in
+                   (* the CommonMark email form needs at least
+                      one dot in the domain: <foo@bar> is
+                      literal text, not an autolink *)
+                   List.length labels >= 2
+                   && List.for_all
+                        (fun label ->
+                          let len = String.length label in
+                          len >= 1 && len <= 63 && alnum label.[0]
+                          && alnum label.[len - 1]
+                          && String.for_all
+                               (fun c -> alnum c || c = '-')
+                               label)
+                        labels)
            | _ -> false)
   in
   (* raw HTML token at [i] (CommonMark): comment / PI /

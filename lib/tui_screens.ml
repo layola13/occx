@@ -9,16 +9,11 @@
 (* ---------- shared text helpers ---------- *)
 
 (* Node path.basename / Rust Flavor::basename: every trailing
-   separator drops, so "/a/b//" reads "b" and "/" reads "" *)
+   separator drops, so "/a/b//" reads "b" and "/" reads ""; the
+   native flavour on Windows also splits on backslashes and
+   drops a drive prefix (Tui_dialog.basename_of_path) *)
 let basename path =
-  let stop = ref (String.length path) in
-  while !stop > 0 && path.[!stop - 1] = '/' do
-    decr stop
-  done;
-  let path = String.sub path 0 !stop in
-  match String.rindex_opt path '/' with
-  | Some index -> String.sub path (index + 1) (String.length path - index - 1)
-  | None -> path
+  Tui_dialog.basename_of_path ~windows:Platform.is_windows path
 
 (* util/locale.ts truncate: JS string length/slice count UTF-16
    code units (an astral character counts 2), the ellipsis counts

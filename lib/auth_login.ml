@@ -328,220 +328,352 @@ let valid_date text =
   month >= 1 && month <= 12 && day >= 1 && day <= days
 
 let form_pattern_match pattern value =
-  (* Translate the JS pattern subset to a matcher over bytes:
-     ^ $ . * + ? {n} {n,} {n,m} [...] [^...] (?:...) (...) | \d \w
-     \s and escaped literals. Returns None for a pattern outside
-     the subset (the caller reports Invalid pattern). *)
-  let plen = String.length pattern in
-  let vlen = String.length value in
+  (* util/form.ts formValidateValue pattern arm: new RegExp(pattern)
+     with no flags, .test(value) (unanchored). The matcher works
+     over codepoints, not bytes, so "." is one character (never a
+     line terminator \n \r U+2028 U+2029), a quantifier binds the
+     whole character ("é+" repeats é, not its last UTF-8 byte),
+     and class ranges span codepoints. Supported: ^ $ . * + ?
+     {n} {n,} {n,m} (lazy ? suffix), [...] [^...] with \d \D \w
+     \W \s \S set items and ranges, (?:...) (...) (?<name>...)
+     groups, | alternation, \b \B ASCII word boundaries, \d \w
+     ASCII and \s the JS whitespace set, \n \r \t \f \v \0,
+     \xHH, \uHHHH and escaped literals. Returns None for a
+     pattern outside the subset or malformed in both clients
+     (lookahead/backreference per cli-rs V18, a quantifier with
+     nothing to repeat or doubled, {n,m} with n > m, a class
+     range out of order, an unterminated group/class/escape):
+     the caller reports Invalid pattern. *)
+  let pat =
+    Tui_util.codepoints pattern |> List.map fst |> Array.of_list
+  in
+  let vals =
+    Tui_util.codepoints value |> List.map fst |> Array.of_list
+  in
+  let plen = Array.length pat in
+  let vlen = Array.length vals in
   let pos = ref 0 in
   let fail = ref false in
-  (* node: matcher list; each matcher is char -> bool, with
-     quantifier bounds; groups/alternation flatten to a choice of
-     sequences, so parse into (sequence list) alternatives. *)
+  let peek () = if !pos < plen then Some pat.(!pos) else None in
+  let peek2 () =
+    if !pos + 1 < plen then Some pat.(!pos + 1) else None
+  in
+  let is_digit cp = cp >= 0x30 && cp <= 0x39 in
+  let is_word cp =
+    is_digit cp
+    || (cp >= 0x41 && cp <= 0x5A)
+    || (cp >= 0x61 && cp <= 0x7A)
+    || cp = 0x5F
+  in
+  let hex_value cp =
+    if is_digit cp then Some (cp - 0x30)
+    else if cp >= 0x61 && cp <= 0x66 then Some (cp - 0x61 + 10)
+    else if cp >= 0x41 && cp <= 0x46 then Some (cp - 0x41 + 10)
+    else None
+  in
+  (* \xHH / \uHHHH when the full hex run is present; otherwise the
+     letter stands for itself (JS Annex B: /\xZZ/ matches "xZZ",
+     /\u{41}/ is u repeated 41 times). *)
+  let hex_escape letter count =
+    let rec read index acc =
+      if index = count then Some acc
+      else if !pos + index < plen then
+        match hex_value pat.(!pos + index) with
+        | Some digit -> read (index + 1) ((acc * 16) + digit)
+        | None -> None
+      else None
+    in
+    match read 0 0 with
+    | Some cp ->
+        pos := !pos + count;
+        cp
+    | None -> letter
+  in
+  (* One escape after the backslash, as a set predicate or a
+     single codepoint. [in_class] turns \b into backspace. *)
+  let escape ~in_class =
+    match peek () with
+    | None ->
+        fail := true;
+        `Cp 0
+    | Some cp ->
+        incr pos;
+        (match cp with
+         | 0x64 -> `Set is_digit (* \d *)
+         | 0x44 -> `Set (fun c -> not (is_digit c))
+         | 0x77 -> `Set is_word (* \w *)
+         | 0x57 -> `Set (fun c -> not (is_word c))
+         | 0x73 -> `Set Tui_util.is_js_whitespace (* \s *)
+         | 0x53 -> `Set (fun c -> not (Tui_util.is_js_whitespace c))
+         | 0x62 when in_class -> `Cp 0x08 (* [\b] backspace *)
+         | 0x6E -> `Cp 0x0A
+         | 0x72 -> `Cp 0x0D
+         | 0x74 -> `Cp 0x09
+         | 0x66 -> `Cp 0x0C
+         | 0x76 -> `Cp 0x0B
+         | 0x30 -> `Cp 0x00
+         | 0x78 -> `Cp (hex_escape cp 2)
+         | 0x75 -> `Cp (hex_escape cp 4)
+         | _ when (not in_class) && cp >= 0x31 && cp <= 0x39 ->
+             (* \1..\9: a backreference in JS, uncompilable in the
+                Rust client (V18); report Invalid pattern *)
+             fail := true;
+             `Cp cp
+         | _ -> `Cp cp)
+  in
   let rec parse_alt () =
     let first = parse_seq () in
-    if !pos < plen && pattern.[!pos] = '|' then (
+    if peek () = Some 0x7C then (
       incr pos;
       first :: parse_alt ())
     else [ first ]
   and parse_seq () =
-    if !pos >= plen || pattern.[!pos] = '|' || pattern.[!pos] = ')' then []
-    else
-      let atom = parse_atom () in
-      let lo, hi = parse_quantifier () in
-      (atom, lo, hi) :: parse_seq ()
+    match peek () with
+    | None | Some 0x7C | Some 0x29 -> []
+    | Some (0x2A | 0x2B | 0x3F) ->
+        (* a quantifier with nothing to repeat *)
+        fail := true;
+        incr pos;
+        parse_seq ()
+    | Some _ ->
+        let atom = parse_atom () in
+        let lo, hi = parse_quantifier () in
+        (atom, lo, hi) :: parse_seq ()
   and parse_quantifier () =
-    if !pos >= plen then (1, 1)
-    else
-      match pattern.[!pos] with
-      | '*' ->
+    let lazy_suffix () =
+      if peek () = Some 0x3F then incr pos
+    in
+    let bounds =
+      match peek () with
+      | Some 0x2A ->
           incr pos;
-          if !pos < plen && pattern.[!pos] = '?' then incr pos;
-          (0, max_int)
-      | '+' ->
+          lazy_suffix ();
+          Some (0, max_int)
+      | Some 0x2B ->
           incr pos;
-          if !pos < plen && pattern.[!pos] = '?' then incr pos;
-          (1, max_int)
-      | '?' ->
+          lazy_suffix ();
+          Some (1, max_int)
+      | Some 0x3F ->
           incr pos;
-          if !pos < plen && pattern.[!pos] = '?' then incr pos;
-          (0, 1)
-      | '{' -> (
+          lazy_suffix ();
+          Some (0, 1)
+      | Some 0x7B -> (
           let start = !pos in
           incr pos;
           let read_int () =
             let n = ref None in
             while
-              !pos < plen && pattern.[!pos] >= '0' && pattern.[!pos] <= '9'
+              match peek () with Some cp -> is_digit cp | None -> false
             do
+              let digit = pat.(!pos) - 0x30 in
               n :=
                 Some
-                  ((Option.value !n ~default:0 * 10)
-                  + (Char.code pattern.[!pos] - Char.code '0'));
+                  (min 1_000_000_000
+                     ((Option.value !n ~default:0 * 10) + digit));
               incr pos
             done;
             !n
           in
           match read_int () with
-          | Some lo when !pos < plen && pattern.[!pos] = '}' ->
+          | Some lo when peek () = Some 0x7D ->
               incr pos;
-              (lo, lo)
-          | Some lo when !pos < plen && pattern.[!pos] = ',' -> (
+              lazy_suffix ();
+              Some (lo, lo)
+          | Some lo when peek () = Some 0x2C -> (
               incr pos;
               match read_int () with
-              | hi when !pos < plen && pattern.[!pos] = '}' ->
+              | hi when peek () = Some 0x7D ->
                   incr pos;
-                  (lo, Option.value hi ~default:max_int)
+                  lazy_suffix ();
+                  let hi = Option.value hi ~default:max_int in
+                  if lo > hi then fail := true;
+                  Some (lo, hi)
               | _ ->
                   pos := start;
-                  (1, 1))
+                  None)
           | _ ->
               pos := start;
-              (1, 1))
-      | _ -> (1, 1)
+              None)
+      | _ -> None
+    in
+    match bounds with
+    | None -> (1, 1)
+    | Some bounds ->
+        (* a second quantifier right after the first (a**, a*+)
+           is malformed in both clients *)
+        (match peek () with
+         | Some (0x2A | 0x2B | 0x3F) -> fail := true
+         | _ -> ());
+        bounds
   and parse_atom () =
-    if !pos >= plen then (
-      fail := true;
-      `Char (fun _ -> false))
-    else
-      match pattern.[!pos] with
-      | '^' ->
-          incr pos;
-          `Anchor_start
-      | '$' ->
-          incr pos;
-          `Anchor_end
-      | '.' ->
-          incr pos;
-          `Char (fun c -> c <> '\n')
-      | '(' ->
-          incr pos;
-          if !pos + 1 < plen && pattern.[!pos] = '?' && pattern.[!pos + 1] = ':'
-          then pos := !pos + 2
-          else if !pos < plen && pattern.[!pos] = '?' then fail := true;
-          let alternatives = parse_alt () in
-          if !pos < plen && pattern.[!pos] = ')' then incr pos
-          else fail := true;
-          `Group alternatives
-      | '[' ->
-          incr pos;
-          let negated =
-            if !pos < plen && pattern.[!pos] = '^' then (
-              incr pos;
-              true)
-            else false
-          in
-          let ranges = ref [] in
-          let first = ref true in
-          while
-            !pos < plen && (pattern.[!pos] <> ']' || !first)
-          do
-            first := false;
-            let lo = class_char () in
-            if
-              !pos + 1 < plen && pattern.[!pos] = '-'
-              && pattern.[!pos + 1] <> ']'
-            then (
-              incr pos;
-              let hi = class_char () in
-              ranges := (lo, hi) :: !ranges)
-            else ranges := (lo, lo) :: !ranges
-          done;
-          if !pos < plen && pattern.[!pos] = ']' then incr pos
-          else fail := true;
-          let ranges = !ranges in
-          `Char
-            (fun c ->
-              let inside =
-                List.exists (fun (lo, hi) -> c >= lo && c <= hi) ranges
-              in
-              if negated then not inside else inside)
-      | '\\' ->
-          incr pos;
-          if !pos >= plen then (
-            fail := true;
-            `Char (fun _ -> false))
-          else
-            let c = pattern.[!pos] in
-            incr pos;
-            (match c with
-             | 'd' -> `Char (fun c -> c >= '0' && c <= '9')
-             | 'D' -> `Char (fun c -> not (c >= '0' && c <= '9'))
-             | 'w' ->
-                 `Char
-                   (fun c ->
-                     (c >= 'a' && c <= 'z')
-                     || (c >= 'A' && c <= 'Z')
-                     || (c >= '0' && c <= '9')
-                     || c = '_')
-             | 'W' ->
-                 `Char
-                   (fun c ->
-                     not
-                       ((c >= 'a' && c <= 'z')
-                       || (c >= 'A' && c <= 'Z')
-                       || (c >= '0' && c <= '9')
-                       || c = '_'))
-             | 's' ->
-                 `Char
-                   (fun c ->
-                     c = ' ' || c = '\t' || c = '\n' || c = '\r'
-                     || c = '\012')
-             | 'S' ->
-                 `Char
-                   (fun c ->
-                     not
-                       (c = ' ' || c = '\t' || c = '\n' || c = '\r'
-                       || c = '\012'))
-             | 'n' -> `Char (fun c -> c = '\n')
-             | 'r' -> `Char (fun c -> c = '\r')
-             | 't' -> `Char (fun c -> c = '\t')
-             | other -> `Char (fun c -> c = other))
-      | c ->
-          incr pos;
-          `Char (fun x -> x = c)
-  and class_char () =
-    if !pos >= plen then (
-      fail := true;
-      '\000')
-    else
-      let c = pattern.[!pos] in
-      incr pos;
-      if c = '\\' && !pos < plen then (
-        let escaped = pattern.[!pos] in
+    match peek () with
+    | None ->
+        fail := true;
+        `Char (fun _ -> false)
+    | Some 0x5E ->
         incr pos;
-        match escaped with 'n' -> '\n' | 'r' -> '\r' | 't' -> '\t' | x -> x)
-      else c
+        `Anchor_start
+    | Some 0x24 ->
+        incr pos;
+        `Anchor_end
+    | Some 0x2E ->
+        incr pos;
+        `Char
+          (fun cp ->
+            cp <> 0x0A && cp <> 0x0D && cp <> 0x2028 && cp <> 0x2029)
+    | Some 0x28 ->
+        incr pos;
+        (match (peek (), peek2 ()) with
+         | Some 0x3F, Some 0x3A -> pos := !pos + 2
+         | Some 0x3F, Some 0x3C ->
+             (* (?<name>...) captures; (?<= / (?<! lookbehind does
+                not compile in the Rust client (V18) *)
+             let name_start = !pos + 2 in
+             let rec scan index =
+               if index < plen && pat.(index) <> 0x3E then scan (index + 1)
+               else index
+             in
+             let name_end = scan name_start in
+             let valid_name =
+               name_end < plen && name_end > name_start
+               && (let first = pat.(name_start) in
+                   is_word first && not (is_digit first))
+               && List.for_all is_word
+                    (List.init (name_end - name_start) (fun i ->
+                         pat.(name_start + i)))
+             in
+             if valid_name then pos := name_end + 1 else fail := true
+         | Some 0x3F, _ -> fail := true
+         | _ -> ());
+        let alternatives = parse_alt () in
+        if peek () = Some 0x29 then incr pos else fail := true;
+        `Group alternatives
+    | Some 0x5B ->
+        incr pos;
+        let negated =
+          if peek () = Some 0x5E then (
+            incr pos;
+            true)
+          else false
+        in
+        let items = ref [] in
+        let first = ref true in
+        while
+          !pos < plen && (pat.(!pos) <> 0x5D || !first)
+        do
+          first := false;
+          let item =
+            if pat.(!pos) = 0x5C then (
+              incr pos;
+              escape ~in_class:true)
+            else
+              let cp = pat.(!pos) in
+              incr pos;
+              `Cp cp
+          in
+          match item with
+          | `Set predicate -> items := predicate :: !items
+          | `Cp lo ->
+              if
+                peek () = Some 0x2D
+                && peek2 () <> Some 0x5D
+                && peek2 () <> None
+              then (
+                incr pos;
+                let hi_item =
+                  if pat.(!pos) = 0x5C then (
+                    incr pos;
+                    escape ~in_class:true)
+                  else
+                    let cp = pat.(!pos) in
+                    incr pos;
+                    `Cp cp
+                in
+                match hi_item with
+                | `Set predicate ->
+                    (* [\d-z] / [a-\d]: the dash is a literal *)
+                    items :=
+                      predicate
+                      :: (fun cp -> cp = 0x2D)
+                      :: (fun cp -> cp = lo)
+                      :: !items
+                | `Cp hi ->
+                    if hi < lo then fail := true;
+                    items :=
+                      (fun cp -> cp >= lo && cp <= hi) :: !items)
+              else items := (fun cp -> cp = lo) :: !items
+        done;
+        if peek () = Some 0x5D then incr pos else fail := true;
+        let items = !items in
+        `Char
+          (fun cp ->
+            let inside = List.exists (fun item -> item cp) items in
+            if negated then not inside else inside)
+    | Some 0x5C ->
+        incr pos;
+        (match peek () with
+         | Some 0x62 ->
+             incr pos;
+             `Boundary true
+         | Some 0x42 ->
+             incr pos;
+             `Boundary false
+         | _ -> (
+             match escape ~in_class:false with
+             | `Set predicate -> `Char predicate
+             | `Cp cp -> `Char (fun c -> c = cp)))
+    | Some cp ->
+        incr pos;
+        `Char (fun c -> c = cp)
   in
   let alternatives = parse_alt () in
   if !fail || !pos <> plen then None
   else
     (* Backtracking match of one alternative sequence against the
        value starting at [start]; JS RegExp.test is unanchored. *)
+    let boundary_at index =
+      let before = index > 0 && is_word vals.(index - 1) in
+      let after = index < vlen && is_word vals.(index) in
+      before <> after
+    in
     let rec match_seq seq index k =
       match seq with
       | [] -> k index
       | (atom, lo, hi) :: rest ->
           let rec repeat count index =
+            let zero_width_holds =
+              match atom with
+              | `Anchor_start -> index = 0
+              | `Anchor_end -> index = vlen
+              | `Boundary want -> boundary_at index = want
+              | `Char _ | `Group _ -> false
+            in
             let can_more =
               count < hi
               &&
               match atom with
-              | `Anchor_start -> index = 0 && count = 0
-              | `Anchor_end -> index = vlen && count = 0
-              | `Char test -> index < vlen && test value.[index]
+              | `Anchor_start | `Anchor_end | `Boundary _ ->
+                  zero_width_holds && count = 0
+              | `Char test -> index < vlen && test vals.(index)
               | `Group _ -> true
             in
             let step () =
               match atom with
-              | `Anchor_start | `Anchor_end -> repeat (count + 1) index
+              | `Anchor_start | `Anchor_end | `Boundary _ ->
+                  (* a zero-width atom repeats in place: ^\{2\}
+                     still matches at the start *)
+                  repeat (max (count + 1) lo) index
               | `Char _ -> repeat (count + 1) (index + 1)
               | `Group alternatives ->
                   List.exists
                     (fun alt ->
                       match_seq alt index (fun next ->
-                          next > index && repeat (count + 1) next))
+                          if next > index then repeat (count + 1) next
+                          else
+                            (* an empty group match can repeat in
+                               place, so it satisfies any lower
+                               bound: (a|) and (?:)\{5\} match "" *)
+                            match_seq rest index k))
                     alternatives
             in
             (count >= lo && match_seq rest index k)

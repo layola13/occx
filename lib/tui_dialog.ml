@@ -387,6 +387,52 @@ let is_unicode_alphanumeric cp =
             || (cp >= 0xFF5B && cp <= 0xFF65)
             || (cp >= 0x1F000 && cp <= 0x1FAFF)))
 
+(* util/path.rs Flavor::basename (Node path.basename): trailing
+   separators drop and the last segment stands; the Windows
+   flavour also splits on backslashes and drops a drive prefix,
+   so "C:\\work\\app\\" reads "app" and "C:" reads "". The
+   palette session label and the open/session screens read
+   directory basenames through it, so a Windows directory does
+   not label its row with the whole path. *)
+let basename_of_path ~windows path =
+  let is_sep c = c = '/' || (windows && c = '\\') in
+  let path =
+    if
+      windows && String.length path >= 2
+      && ((path.[0] >= 'a' && path.[0] <= 'z')
+         || (path.[0] >= 'A' && path.[0] <= 'Z'))
+      && path.[1] = ':'
+    then String.sub path 2 (String.length path - 2)
+    else path
+  in
+  let stop = ref (String.length path) in
+  while !stop > 0 && is_sep path.[!stop - 1] do
+    decr stop
+  done;
+  if !stop = 0 then ""
+  else
+    let rec rindex index =
+      if index < 0 then None
+      else if is_sep path.[index] then Some index
+      else rindex (index - 1)
+    in
+    match rindex (!stop - 1) with
+    | Some index -> String.sub path (index + 1) (!stop - index - 1)
+    | None -> String.sub path 0 !stop
+
+(* Rust str::eq_ignore_ascii_case: ASCII letters fold, every
+   other byte must match exactly (UTF-8 continuation bytes are
+   never ASCII, so bytewise is charwise) *)
+let eq_ignore_ascii_case a b =
+  String.length a = String.length b
+  &&
+  let rec go i =
+    i >= String.length a
+    || (Char.lowercase_ascii a.[i] = Char.lowercase_ascii b.[i]
+       && go (i + 1))
+  in
+  go 0
+
 let visible_options (state : state) =
   let enabled = List.filter (fun item -> not item.disabled) state.options in
   let ordered items =
@@ -589,17 +635,25 @@ let visible_options (state : state) =
                         |> List.filteri (fun i _ -> i <> at)
                         |> String.concat " "
                       in
+                      (* dialogs/model.rs variant_search: the word
+                         matches a variant id eq_ignore_ascii_case
+                         -- ASCII folds, every other character
+                         must match exactly -- and the picked name
+                         is word.to_lowercase() in full Unicode,
+                         so a word like "hİgh" finds the variant
+                         "HİGH" for the list but then names no
+                         variant on Enter, its lowercase having
+                         expanded İ past the id *)
                       let found =
                         search_found rest
                         |> List.filter (fun index ->
                                List.exists
                                  (fun variant ->
-                                   String.lowercase_ascii variant
-                                   = String.lowercase_ascii word)
+                                   eq_ignore_ascii_case variant word)
                                  arr.(index).model_variants)
                       in
                       if found <> [] then
-                        Some (found, String.lowercase_ascii word, rest)
+                        Some (found, Fuzzy.lowercase_string word, rest)
                       else try_word (at + 1) rest_words
                 in
                 try_word 0 words
@@ -706,10 +760,11 @@ let visible_options (state : state) =
           match picked with
           | None -> item
           | Some variant ->
-              (* the variant id as the model spells it *)
+              (* the variant id as the model spells it, found
+                 eq_ignore_ascii_case against the lowercased word *)
               let named =
                 List.find_opt
-                  (fun id -> String.lowercase_ascii id = variant)
+                  (fun id -> eq_ignore_ascii_case id variant)
                   item.model_variants
               in
               { item with picked_variant = named })
@@ -1298,17 +1353,8 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
            back to the canonical basename (basename("") and
            basename("/") are ""); an empty name labels the row
            with the directory basename alone. *)
-        let path_basename path =
-          let stop = ref (String.length path) in
-          while !stop > 0 && path.[!stop - 1] = '/' do
-            decr stop
-          done;
-          if !stop = 0 then ""
-          else
-            match String.rindex_from_opt path (!stop - 1) '/' with
-            | Some index ->
-                String.sub path (index + 1) (!stop - index - 1)
-            | None -> String.sub path 0 !stop
+        let path_basename =
+          basename_of_path ~windows:Platform.is_windows
         in
         let project_name =
           match canonical with
@@ -2881,24 +2927,39 @@ let clamp_detail text width max_lines =
           | Some index -> index
           | None -> -1
       in
-      let split = if space > 0 then space else max 1 (String.length fit) in
+      (* dialog-select.tsx clampDetail: the fallback split is
+         fit.length || 1 in UTF-16 units, so a first character
+         wider than the row still lands whole on its line (a
+         byte split would corrupt it); the line is trimEnd and
+         the rest trimStart, JS whitespace in full -- tabs,
+         NBSP and the Unicode spaces, FEFF included -- not
+         only the ASCII space the split itself looks for *)
+      let split =
+        if space > 0 then space
+        else if fit <> "" then String.length fit
+        else
+          let decode = String.get_utf_8_uchar rest 0 in
+          max 1 (Uchar.utf_decode_length decode)
+      in
+      let trim_js_side ~leading text =
+        let cps = Fuzzy.codepoints text in
+        let rec drop = function
+          | cp :: rest when Fuzzy.is_js_whitespace cp -> drop rest
+          | kept -> kept
+        in
+        let kept =
+          if leading then drop cps else List.rev (drop (List.rev cps))
+        in
+        let buf = Buffer.create (String.length text) in
+        List.iter (Fuzzy.encode_cp buf) kept;
+        Buffer.contents buf
+      in
       let line =
-        let raw = String.sub rest 0 split in
-        let stop = ref (String.length raw) in
-        while !stop > 0 && raw.[!stop - 1] = ' ' do
-          decr stop
-        done;
-        String.sub raw 0 !stop
+        trim_js_side ~leading:false (String.sub rest 0 split)
       in
       let rest =
-        let raw =
-          String.sub rest split (String.length rest - split)
-        in
-        let start = ref 0 in
-        while !start < String.length raw && raw.[!start] = ' ' do
-          incr start
-        done;
-        String.sub raw !start (String.length raw - !start)
+        trim_js_side ~leading:true
+          (String.sub rest split (String.length rest - split))
       in
       go (lines @ [ line ]) rest
   in
