@@ -381,6 +381,7 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
     ?(rename_shortcut = rename_key) ?(delete_shortcut = delete_key) members choices =
   let integration = List.hd members in
   let adding = adding_account members choices in
+  let explicit_selected = selected <> None in
   (* dialogs/integration build_manage: the focus is "add" while
      adding shows, else no focus target, so the select starts on
      its first row -- the first account in sorted row order *)
@@ -430,8 +431,7 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
      preserveSelection: the DialogSelect keeps its filter and
      scroll across option changes, reselects by value, and when
      the row is gone (deleted) reconciles to the clamped index
-     (dialog-select.tsx + select-controller reconcileSelection).
-     Footer actions follow the row actually selected. *)
+     (dialog-select.tsx + select-controller reconcileSelection). *)
   let dialog =
     Tui_dialog.create ?theme ?color_enabled ~new_designs
       ~kind:Tui_dialog.Commands ~title:integration.name
@@ -461,10 +461,27 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
     | Some item -> item.Tui_dialog.value
     | None -> selected
   in
+  (* dialog-integration.tsx manageConnections: the footer
+     actions read the selected signal, which starts at "add" or
+     the first credential in member order -- not the sorted row
+     the select highlights -- and only follows the highlight
+     once a move reports it (the caller then passes ~selected).
+     With no credential at all the signal is undefined, so
+     neither action hides. *)
+  let footer_selected =
+    match selected with
+    | _ when explicit_selected -> actual
+    | _ ->
+        if adding then "add"
+        else
+          match accounts members with
+          | account :: _ -> account.credential_id
+          | [] -> ""
+  in
   let identity =
     match
       List.find_opt
-        (fun account -> account.credential_id = actual)
+        (fun account -> account.credential_id = footer_selected)
         (accounts members)
     with
     | Some account -> account.identity
@@ -473,11 +490,14 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
   (* DialogSelect visibleActions drops actions with no shortcut
      label (keybind set to "none") *)
   let footer_actions =
-    (if rename_hidden ~selected:actual ~identity || rename_shortcut = ""
+    (if
+       rename_hidden ~selected:footer_selected ~identity
+       || rename_shortcut = ""
      then []
      else [ (rename_action_title, rename_shortcut) ])
     @
-    if delete_hidden ~selected:actual || delete_shortcut = "" then []
+    if delete_hidden ~selected:footer_selected || delete_shortcut = ""
+    then []
     else [ (delete_action_title ~new_designs, delete_shortcut) ]
   in
   {

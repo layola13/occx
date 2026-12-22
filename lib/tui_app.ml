@@ -7532,7 +7532,23 @@ let shell_view_of_job (job : Background_jobs.job) =
                 else offset
               in
               let length = fill 0 in
-              ( Some (Bytes.sub_string buffer 0 length),
+              (* core shell output: a character straddling the
+                 page start is dropped whole, not shown as its
+                 trailing continuation bytes *)
+              let first =
+                if start = 0 then 0
+                else
+                  let rec skip i =
+                    if
+                      i < length
+                      && Char.code (Bytes.get buffer i) >= 0x80
+                      && Char.code (Bytes.get buffer i) < 0xc0
+                    then skip (i + 1)
+                    else i
+                  in
+                  skip 0
+              in
+              ( Some (Bytes.sub_string buffer first (length - first)),
                 start > 0,
                 None ))
         with Unix.Unix_error (Unix.ENOENT, _, _) ->
