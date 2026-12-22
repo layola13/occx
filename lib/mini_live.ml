@@ -1199,9 +1199,15 @@ let form_view_lines ~width ~height ~mono (view : Form_present.view) =
                   | Some answer -> answer = value
                   | None -> false
                 in
+                (* footer.form.tsx ordinal: mono folds the
+                   marker into the ordinal (">1." / " 1.", label
+                   one gap after it); the plain non-mono lines
+                   keep the "› " selection marker where the
+                   original paints the focused row background *)
                 let marker index =
-                  if index = view.selected then
-                    if mono then "> " else "› "
+                  if mono then
+                    if index = view.selected then ">" else " "
+                  else if index = view.selected then "› "
                   else "  "
                 in
                 let row_lines =
@@ -1226,7 +1232,8 @@ let form_view_lines ~width ~height ~mono (view : Form_present.view) =
                                 box/picked + description fit the
                                 content column (form.rs) *)
                              let fits =
-                               Mini.text_width ordinal + 2
+                               Mini.text_width ordinal
+                               + (if mono then 1 else 0) + 2
                                + Mini.text_width row_label
                                + (if multiple then 4
                                   else if picked then 2
@@ -1243,7 +1250,8 @@ let form_view_lines ~width ~height ~mono (view : Form_present.view) =
                                  pad_line head;
                                  pad_line
                                    (String.make
-                                      (2 + Mini.text_width ordinal + 1)
+                                      ((if mono then 1 else 2)
+                                      + Mini.text_width ordinal + 1)
                                       ' '
                                    ^ description);
                                ]

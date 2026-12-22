@@ -1871,17 +1871,28 @@ let language_extensions =
 let filetype = function
   | None | Some "" -> Some "none"
   | Some input ->
-      let base =
-        match String.rindex_opt input '/' with
-        | Some i -> String.sub input (i + 1) (String.length input - i - 1)
-        | None -> input
+      (* Node path.extname: trailing separators are ignored, the
+         extension is the last dot of the basename and what
+         follows, and it is "" when the basename has no dot or
+         its only dot leads (".ml", "makefile") -- so the table's
+         bare "makefile" entry only fires for "x.makefile" *)
+      let trimmed =
+        let rec go i =
+          if i > 0 && input.[i - 1] = '/' then go (i - 1) else i
+        in
+        String.sub input 0 (go (String.length input))
       in
-      (* path.extname: last dot, not at position 0 *)
+      let base =
+        match String.rindex_opt trimmed '/' with
+        | Some i ->
+            String.sub trimmed (i + 1) (String.length trimmed - i - 1)
+        | None -> trimmed
+      in
       let ext =
         match String.rindex_opt base '.' with
         | Some i when i > 0 ->
             String.sub base i (String.length base - i)
-        | _ -> base
+        | _ -> ""
       in
       (match List.assoc_opt ext language_extensions with
        | Some ("typescriptreact" | "javascriptreact" | "javascript") ->

@@ -63,6 +63,23 @@ let clamp_pane_width width total =
   let half = max 1 (total / 2) in
   max (min 24 half) (min width (max half (total - content_min_width)))
 
+(* cli-rs frame/layout.rs clamp_sidebar_width + sidebar.rs
+   wide(): the docked sidebar's handle drags between 36 and 72,
+   leaving the session its preferred 64 beside it when the room
+   allows; it docks while the room beside it beats what the
+   default 42 left at 120 columns (room - width > 78), else an
+   explicitly opened sidebar overlays. A drag narrower than
+   half the minimum (18) hides it, and one out from the hidden
+   right edge shows it (frame/mod.rs sidebar_rules collapse). *)
+let sidebar_min_width = 36
+let sidebar_collapse_below = sidebar_min_width / 2
+
+let clamp_sidebar_width width room =
+  max sidebar_min_width
+    (min width (min sidebar_max_width (room - content_preferred_width)))
+
+let sidebar_wide ~room ~width = room - width > 120 - sidebar_width
+
 (* --- text helpers (code-point width, as in tui.ml) --- *)
 
 let text_width = Tui.text_width

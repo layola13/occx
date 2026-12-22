@@ -8,12 +8,14 @@
 
 (* ---------- shared text helpers ---------- *)
 
+(* Node path.basename / Rust Flavor::basename: every trailing
+   separator drops, so "/a/b//" reads "b" and "/" reads "" *)
 let basename path =
-  let path =
-    if String.length path > 1 && path.[String.length path - 1] = '/' then
-      String.sub path 0 (String.length path - 1)
-    else path
-  in
+  let stop = ref (String.length path) in
+  while !stop > 0 && path.[!stop - 1] = '/' do
+    decr stop
+  done;
+  let path = String.sub path 0 !stop in
   match String.rindex_opt path '/' with
   | Some index -> String.sub path (index + 1) (String.length path - index - 1)
   | None -> path
@@ -254,19 +256,33 @@ let open_visible_sessions ?current_id ~filter ~matched_id sessions =
     let limit = max open_recent_limit attention_count in
     List.filteri (fun i _ -> i < limit) candidates
 
+(* dialogs/session_list.rs session_label: the name/basename
+   comparison lowercases Unicode (to_lowercase), so "CAFÉ" over a
+   "café" directory labels with the name alone, as the palette's
+   session row already does *)
 let open_session_label session =
   let base = basename session.directory in
   match session.project_name with
   | Some name
     when Some session.directory <> session.project_canonical
-         && String.lowercase_ascii name <> String.lowercase_ascii base ->
+         && Fuzzy.lowercase_string name <> Fuzzy.lowercase_string base ->
       name ^ " · " ^ base
   | Some name -> name
   | None -> base
 
+(* dialog-open.tsx / dialogs/open.rs: the project and worktree
+   footers are truncateFilePath'd to the row's spare content width
+   (dialogSelectContentWidth of the large dialog capped at
+   terminal - 2), not left for the row clip to cut the tail off *)
+let open_content_width terminal_width =
+  min (Tui_dialog.dialog_width Tui_dialog.Large)
+    (max 0 (terminal_width - 2))
+  - 12
+
 let open_dialog ?theme ?color_enabled ?(gutters = []) ?session_list_shortcut
-    ?current_project_canonical ~now_ms ~home ~current_directory
-    ~current_session_id ~filter ~matched_id sessions projects =
+    ?current_project_canonical ?(terminal_width = 90) ~now_ms ~home
+    ~current_directory ~current_session_id ~filter ~matched_id sessions
+    projects =
   let session_items =
     open_visible_sessions ?current_id:current_session_id ~filter ~matched_id
       sessions
@@ -316,6 +332,12 @@ let open_dialog ?theme ?color_enabled ?(gutters = []) ?session_list_shortcut
            let footer =
              Worktree.abbreviate_home ~home project.canonical
            in
+           (* the git arrow takes its two cells out of the path
+              budget; search still reads the whole footer *)
+           let budget =
+             open_content_width terminal_width - Tui.text_width title
+             - if project.vcs_git then 2 else 0
+           in
            Tui_dialog.make_item
              ~value:
                (open_encode_target
@@ -326,7 +348,9 @@ let open_dialog ?theme ?color_enabled ?(gutters = []) ?session_list_shortcut
                          (if project.vcs_git then project.project_id else None);
                      }))
              ~title ~category:"Projects"
-             ~footer:(footer ^ if project.vcs_git then " →" else "")
+             ~footer:
+               (truncate_file_path budget footer
+               ^ if project.vcs_git then " →" else "")
              ~search_text:(footer ^ " " ^ title)
              (* dialog-open.tsx: the current project row carries a
                 ● gutter (directory or project canonical match),
@@ -354,9 +378,15 @@ let open_dialog ?theme ?color_enabled ?(gutters = []) ?session_list_shortcut
     ~no_match_view:(open_no_matches ~session_list_shortcut)
     ~title_placeholder:open_placeholder (session_items @ project_items)
 
-(* worktreeOptions(): canonical first, then current, deduped *)
-let open_worktrees_dialog ?theme ?color_enabled ~home ~project_name ~canonical
-    ~current_directory directories =
+(* worktreeOptions(): canonical first, then current, deduped.
+   The canonical row's title is projectName: a stored name, else
+   the canonical basename (an empty name falls back too, and a
+   "/" canonical has no name); the header falls back to "Project"
+   only when projectName itself is missing. Footers truncate to
+   the spare width left by the widest title and pad back out to
+   it, so the paths line up. *)
+let open_worktrees_dialog ?theme ?color_enabled ?(terminal_width = 90) ~home
+    ~project_name ~canonical ~current_directory directories =
   let directories =
     canonical :: directories
     |> List.fold_left
@@ -370,28 +400,46 @@ let open_worktrees_dialog ?theme ?color_enabled ~home ~project_name ~canonical
            else if b = current_directory then 1
            else 0)
   in
+  let title_of directory =
+    if directory = canonical then
+      match project_name with
+      | Some name when name <> "" && canonical <> "/" -> name
+      | _ -> basename directory
+    else basename directory
+  in
+  let widest =
+    List.fold_left
+      (fun acc directory -> max acc (Tui.text_width (title_of directory)))
+      0 directories
+  in
+  let budget = max 0 (open_content_width terminal_width - widest) in
   let items =
     directories
     |> List.map (fun directory ->
-           let title =
-             if directory = canonical then
-               Option.value project_name ~default:(basename directory)
-             else basename directory
+           let footer =
+             truncate_file_path budget
+               (Worktree.abbreviate_home ~home directory)
            in
+           let pad = max 0 (budget - Tui.text_width footer) in
            Tui_dialog.make_item
              ~value:
                (open_encode_target
                   (Open_project { directory; project_id = None }))
-             ~title
-             ~footer:(Worktree.abbreviate_home ~home directory)
+             ~title:(title_of directory)
+             ~footer:(footer ^ String.make pad ' ')
              (* worktreeOptions gutter: ● on the current directory *)
              ?gutter:
                (if directory = current_directory then Some "●" else None)
              ())
   in
+  let header_name =
+    match project_name with
+    | Some name when name <> "" && canonical <> "/" -> name
+    | _ -> if canonical = "/" then "Project" else basename canonical
+  in
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
     ~size:Tui_dialog.Large
-    ~title:(Option.value project_name ~default:"Project" ^ " / Worktrees")
+    ~title:(header_name ^ " / Worktrees")
     ~title_placeholder:open_worktrees_placeholder ~section_navigation:true
     ~footer_actions:[ ("new worktree", "ctrl+n") ] ~footer_secondary:1
     ~empty_view:open_empty ~no_match_view:open_no_matching_worktrees items

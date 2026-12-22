@@ -1072,7 +1072,24 @@ let step_view view key =
               select_option_at view field
           | Char_key text
             when has_custom field
-                 && (view.selected = List.length field_rows
+                 && ((view.selected = List.length field_rows
+                      (* form.tsx keymap interceptor: a typed
+                         character starts the custom edit only
+                         when it is a single non-control,
+                         non-line/paragraph-separator character
+                         (/^[^\p{C}\p{Zl}\p{Zp}]$/u); space is
+                         excluded too and arrives as Space_key *)
+                      && (match Tui_util.codepoints text with
+                          | [ (cp, _) ] ->
+                              cp >= 0x20
+                              && not (cp >= 0x7f && cp < 0xa0)
+                              && cp <> 0x2028 && cp <> 0x2029
+                              && not (cp >= 0x200b && cp <= 0x200f)
+                              && not (cp >= 0x202a && cp <= 0x202e)
+                              && not (cp >= 0x2060 && cp <= 0x2064)
+                              && cp <> 0xfeff
+                              && not (cp >= 0xe000 && cp <= 0xf8ff)
+                          | _ -> false))
                      (* paste: a multi-grapheme chunk jumps to the
                         custom row from anywhere (pasteCustom) *)
                      || List.length (Tui_util.graphemes text) > 1) ->

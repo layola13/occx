@@ -477,11 +477,21 @@ type state = {
   tab_window_start : int;
   tab_rail_width : int;
   pane_width : int option;
-  pane_resizing : [ `Tabs | `Pane ] option;
+  (* cli-rs frame/mod.rs sidebar_rules: the sidebar handle's
+     preferred width (None = the default 42), clamped to the
+     room by clamp_sidebar_width at layout time. *)
+  sidebar_custom_width : int option;
+  (* A sidebar handle drag under way: (hidden at the press,
+     hidden now, preferred width at the press). The drag shows
+     or hides the sidebar live past the collapse threshold;
+     the release keeps what shows (frame/resize.rs finish). *)
+  sidebar_resize_drag : (bool * bool * int option) option;
+  pane_resizing : [ `Tabs | `Pane | `Sidebar ] option;
   (* ui/pane-resize.ts: a no-move boundary click arms a 300ms
      window; a second press inside it resets to the default
-     width. [pane_resize_moved] is the drag's moved flag. *)
-  pane_resize_click : ([ `Tabs | `Pane ] * float) option;
+     width. [pane_resize_moved] is the drag's moved flag. The
+     sidebar handle never arms it: its click hides/shows. *)
+  pane_resize_click : ([ `Tabs | `Pane | `Sidebar ] * float) option;
   pane_resize_moved : bool;
   (* per-tab prompt draft, restored on tab switch *)
   tab_drafts : (string * Tui_input.state) list;
@@ -1966,12 +1976,34 @@ let apply_animations state animations =
 let animations_enabled state =
   (tui state).Tui.animations && not (Gc_policy.minimal_ui ())
 
+let sidebar_is_child state =
+  match (tui state).Tui.session.Session.parentID with
+  | Some parent -> parent <> ""
+  | None -> false
+
+(* frame/mod.rs sidebar_width: the preferred width clamped to
+   the room beside the rail. *)
+let sidebar_panel_width_at ~width ~tabs_width state =
+  Tui_sidebar.clamp_sidebar_width
+    (Option.value state.sidebar_custom_width
+       ~default:Tui_sidebar.sidebar_width)
+    (width - tabs_width)
+
+let sidebar_wide_at ~width ~tabs_width state =
+  Tui_sidebar.sidebar_wide ~room:(width - tabs_width)
+    ~width:(sidebar_panel_width_at ~width ~tabs_width state)
+
 let sidebar_shown_at ~width ~tabs_width state =
-  Tui_sidebar.sidebar_shown
-    ~is_child:(match (tui state).Tui.session.Session.parentID with Some p -> p <> "" | None -> false)
-    ~config_hide:(sidebar_config_hide state)
-    ~wide:(width - tabs_width > 120)
-    state.sidebar
+  (* sidebar.rs wanted(): a handle drag under way shows or
+     hides the sidebar as it goes, over the toggle/config *)
+  match state.sidebar_resize_drag with
+  | Some (_, hidden_now, _) ->
+      (not (sidebar_is_child state)) && not hidden_now
+  | None ->
+      Tui_sidebar.sidebar_shown ~is_child:(sidebar_is_child state)
+        ~config_hide:(sidebar_config_hide state)
+        ~wide:(sidebar_wide_at ~width ~tabs_width state)
+        state.sidebar
 
 (* app.tsx copyOnSelectEnabled: terminal.copy config, default
    "select" (win32 "manual"); manual copies on right-click /
@@ -2334,16 +2366,17 @@ let layout_of ~width state =
         right_pane_width_at ~width state
     | _ ->
         if
-          (not home) && width - tabs_width > 120
+          (not home)
+          && sidebar_wide_at ~width ~tabs_width state
           && sidebar_shown_at ~width ~tabs_width state
           (* --mem 32 and below: minimal UI, no sidebar *)
           && not (Gc_policy.minimal_ui ())
-        then Tui_sidebar.sidebar_width
+        then sidebar_panel_width_at ~width ~tabs_width state
         else 0
   in
   let sidebar_overlay =
     (not (right_pane_at ~width state)) && (not home)
-    && width - tabs_width <= 120
+    && (not (sidebar_wide_at ~width ~tabs_width state))
     && sidebar_shown_at ~width ~tabs_width state
     && not (Gc_policy.minimal_ui ())
   in
@@ -2398,11 +2431,18 @@ let update_notification_geometry ?terminal_width ?terminal_height state
 (* Effective sidebar column (x, width) for mouse hit-testing:
    docked after tabs+content, or the narrow overlay at the
    right edge. *)
-let sidebar_geometry ~width layout =
+let sidebar_geometry ~width state layout =
   if layout.sidebar_width > 0 then
     Some (layout.tabs_width + layout.content_width, layout.sidebar_width)
   else if layout.sidebar_overlay then
-    let overlay_width = min Tui_sidebar.sidebar_width (max 0 width) in
+    let overlay_width =
+      min
+        (Tui_sidebar.clamp_sidebar_width
+           (Option.value state.sidebar_custom_width
+              ~default:Tui_sidebar.sidebar_width)
+           (width - layout.tabs_width))
+        (max 0 width)
+    in
     Some (max 0 (width - overlay_width), overlay_width)
   else None
 
@@ -3216,6 +3256,8 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       tab_window_start = 0;
       tab_rail_width = Tui_sidebar.sidebar_width;
       pane_width = None;
+      sidebar_custom_width = None;
+      sidebar_resize_drag = None;
       pane_resizing = None;
       pane_resize_click = None;
       pane_resize_moved = false;
@@ -6428,7 +6470,7 @@ let open_picker_dialog state ~filter =
           ~default:[]
       in
       Tui_screens.open_worktrees_dialog ~theme ~color_enabled
-        ~home:state.screens.home
+        ~terminal_width:(width state) ~home:state.screens.home
         ~project_name:(Option.bind project (fun p -> p.name))
         ~canonical:
           (match project with
@@ -6474,7 +6516,8 @@ let open_picker_dialog state ~filter =
             Some id
         | _ -> state.screens.open_matched_id
       in
-      Tui_screens.open_dialog ~theme ~color_enabled ~gutters:gutter_of
+      Tui_screens.open_dialog ~theme ~color_enabled
+        ~terminal_width:(width state) ~gutters:gutter_of
         ?session_list_shortcut:
           (Tui_dialog.shortcut_label state.screens.keybinds "session.list")
         ?current_project_canonical:
@@ -6493,7 +6536,7 @@ let open_picker_dialog state ~filter =
    selected row by value (preserveSelection once moved, onMove
    fires on the filter jump), clamped to the index when that row
    leaves the recents pool. *)
-let rebuild_open_dialog ?previous_value state =
+let rebuild_open_dialog ?previous_value ?(keep_selection = false) state =
   match state.dialog with
   | Some (Open, dialog) ->
       let rebuilt =
@@ -6505,7 +6548,7 @@ let rebuild_open_dialog ?previous_value state =
       let options = Tui_dialog.visible_options rebuilt in
       let count = List.length options in
       let selected =
-        if dialog.filter <> "" then 0
+        if dialog.filter <> "" && not keep_selection then 0
         else
           match previous_value with
           | Some value -> (
@@ -19713,7 +19756,10 @@ let render_lines_base ?color ~width ~height state =
              dim itself is not reproduced in the string frame;
              the sidebar column replaces the rightmost cells) *)
           let overlay_width =
-            min Tui_sidebar.sidebar_width (max 0 width)
+            min
+              (sidebar_panel_width_at ~width
+                 ~tabs_width:layout.tabs_width state)
+              (max 0 width)
           in
           let overlay =
             Tui_sidebar.render_sidebar ?color ~terminal_height:height
@@ -21251,7 +21297,7 @@ let location_hit state ~x ~y =
   let w = width state and h = height state in
   let layout = layout_of ~width:w state in
   let sidebar_hit =
-    match sidebar_geometry ~width:w layout with
+    match sidebar_geometry ~width:w state layout with
     | None -> false
     | Some (sidebar_x, sidebar_w) ->
         let strip = if layout.tabs_horizontal then 1 else 0 in
@@ -21432,10 +21478,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         else state
       in
       (* automations/mod.rs: dialog size follows the terminal
-         (XLarge from 120 columns), columns recompute *)
+         (XLarge from 120 columns), columns recompute;
+         dialog-open.tsx project/worktree footers re-truncate to
+         the new width, selection kept by value *)
       let state =
         match state.dialog with
         | Some (Automations, _) -> reopen_dialog state Automations
+        | Some (Open, dialog) ->
+            rebuild_open_dialog ~keep_selection:true
+              ?previous_value:
+                (Option.map
+                   (fun (item : Tui_dialog.item) -> item.value)
+                   (Tui_dialog.selected_option dialog))
+              state
         | _ -> (
             match state.panel with
             | Some (Automation_detail, _) ->
@@ -21491,6 +21546,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           tab_preview = None;
           tab_did_drag = false;
           pane_resizing = None;
+          sidebar_resize_drag = None;
           scrollbar_drag = None;
           sidebar_drag = None;
           perm_drag = None;
@@ -22982,30 +23038,85 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       (Tui_sidebar.clamp_pane_width
                          (w - x - 1) available);
                 }
+            | Some `Sidebar -> (
+                (* frame/mod.rs sidebar_rules: width from the
+                   right edge; past half the minimum the drag
+                   hides the sidebar live instead of resizing *)
+                match state.sidebar_resize_drag with
+                | None -> state
+                | Some (start_hidden, _, start_width) ->
+                    let wanted = w - x in
+                    let hidden_now =
+                      wanted < Tui_sidebar.sidebar_collapse_below
+                    in
+                    {
+                      state with
+                      sidebar_resize_drag =
+                        Some (start_hidden, hidden_now, start_width);
+                      sidebar_custom_width =
+                        (if hidden_now then state.sidebar_custom_width
+                         else
+                           Some
+                             (Tui_sidebar.clamp_sidebar_width wanted
+                                (w - layout.tabs_width)));
+                    })
             | None -> state
         in
         let state = { state with pane_resize_moved = moved } in
-        let state =
-          if kind = `Release then
+        if kind = `Release && resizing = Some `Sidebar then
+          (* frame/resize.rs finish, collapse form: a click on
+             the shown handle hides, a click on the hidden edge
+             shows, a drag keeps what shows; hidden by the drag
+             restores the width it had. The show/hide itself is
+             the session-route toggle (config hide/auto), run
+             from the press-time shown state. *)
+          let start_hidden, hidden_now, start_width =
+            Option.value state.sidebar_resize_drag
+              ~default:(false, false, state.sidebar_custom_width)
+          in
+          let final_hidden =
+            if moved then hidden_now else not start_hidden
+          in
+          let state =
             {
               state with
               pane_resizing = None;
               pane_resize_moved = false;
-              pane_resize_click =
-                (if moved then None
-                 else
-                   Option.map
-                     (fun which -> (which, now))
-                     resizing);
+              pane_resize_click = None;
+              sidebar_resize_drag = None;
+              sidebar_custom_width =
+                (if final_hidden then start_width
+                 else if moved then
+                   Some
+                     (Tui_sidebar.clamp_sidebar_width (w - x)
+                        (w - layout.tabs_width))
+                 else state.sidebar_custom_width);
             }
-          else state
-        in
-        if state.terminal_active && moved
-        then
-          let cols, rows = terminal_pane_size state in
-          ( resize_terminal state ~cols:(cols + 2) ~rows,
-            Terminal_resize (cols, rows) )
-        else (state, Continue)
+          in
+          if final_hidden = start_hidden then (state, Continue)
+          else dispatch_command state "session.sidebar.toggle"
+        else
+          let state =
+            if kind = `Release then
+              {
+                state with
+                pane_resizing = None;
+                pane_resize_moved = false;
+                pane_resize_click =
+                  (if moved then None
+                   else
+                     Option.map
+                       (fun which -> (which, now))
+                       resizing);
+              }
+            else state
+          in
+          if state.terminal_active && moved
+          then
+            let cols, rows = terminal_pane_size state in
+            ( resize_terminal state ~cols:(cols + 2) ~rows,
+              Terminal_resize (cols, rows) )
+          else (state, Continue)
       else if
         kind = `Press `Left && state.dialog = None
         && (state.panel = None
@@ -23021,7 +23132,26 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           && panel_presentation_at ~width:w state <> Some "fullscreen"
           && w - layout.tabs_width >= 3
           && x >= w - layout.sidebar_width - 1
-          && x <= w - layout.sidebar_width))
+          && x <= w - layout.sidebar_width)
+         ||
+         (* frame/mod.rs sync_sidebar_edge: the sidebar handle
+            sits on its inner edge while docked and at the
+            screen's right edge while hidden; an overlay has
+            none, and neither do home (session route only), a
+            child session, or a panel/terminal/diff right pane *)
+         ((not (is_home state))
+          && (not (sidebar_is_child state))
+          && state.panel = None
+          && state.screens.plugin_panel = None
+          && (not state.terminal_active)
+          && (not (diff_panel_open state))
+          && (not (Gc_policy.minimal_ui ()))
+          &&
+          if layout.sidebar_width > 0 then
+            x >= w - layout.sidebar_width - 1
+            && x <= w - layout.sidebar_width
+          else if layout.sidebar_overlay then false
+          else x >= w - 2))
       then
         let layout = layout_of ~width:w state in
         let which =
@@ -23030,7 +23160,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             && x >= layout.tabs_width - 1
             && x <= layout.tabs_width
           then `Tabs
-          else `Pane
+          else if right_pane_at ~width:w state then `Pane
+          else `Sidebar
         in
         (* pane-resize.ts onMouseDown: a second press within
            300ms of a no-move boundary click resets to the
@@ -23063,6 +23194,16 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     pane_resize_click = None;
                     pane_resize_moved = false;
                   }
+              | `Sidebar ->
+                  (* unreachable: the sidebar click hides/shows
+                     and never arms the double-click window *)
+                  {
+                    state with
+                    sidebar_custom_width = None;
+                    pane_resizing = None;
+                    pane_resize_click = None;
+                    pane_resize_moved = false;
+                  }
             in
             if state.terminal_active then
               let cols, rows = terminal_pane_size state in
@@ -23074,6 +23215,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 state with
                 pane_resizing = Some which;
                 pane_resize_moved = false;
+                sidebar_resize_drag =
+                  (if which = `Sidebar then
+                     let hidden = layout.sidebar_width = 0 in
+                     Some (hidden, hidden, state.sidebar_custom_width)
+                   else state.sidebar_resize_drag);
               },
               Continue )
       else if
@@ -23284,7 +23430,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         let layout = layout_of ~width:w state in
         let strip = if layout.tabs_horizontal then 1 else 0 in
         let sidebar_to state grab =
-          match sidebar_geometry ~width:w layout with
+          match sidebar_geometry ~width:w state layout with
           | None -> state
           | Some (_sidebar_x, sidebar_w) -> (
               match
@@ -23369,7 +23515,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         (* sidebar scrollbox track press: thumb grab or track jump *)
         (let layout = layout_of ~width:w state in
          let strip = if layout.tabs_horizontal then 1 else 0 in
-         match sidebar_geometry ~width:w layout with
+         match sidebar_geometry ~width:w state layout with
          | None -> false
          | Some (sidebar_x, sidebar_w) -> (
              match
@@ -23390,7 +23536,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         let layout = layout_of ~width:w state in
         let strip = if layout.tabs_horizontal then 1 else 0 in
         let sidebar_x, sidebar_w =
-          Option.get (sidebar_geometry ~width:w layout)
+          Option.get (sidebar_geometry ~width:w state layout)
         in
         ignore sidebar_x;
         let head, body_height, total, _offset, thumb_y, thumb_h =
@@ -24540,7 +24686,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
            | `Press (`Scroll direction) ->
                let layout = layout_of ~width:w state in
                let strip = if layout.tabs_horizontal then 1 else 0 in
-               let sidebar_geom = sidebar_geometry ~width:w layout in
+               let sidebar_geom = sidebar_geometry ~width:w state layout in
                (* sidebar.tsx: the wheel reaches only the
                   scrollbox between the title and the footer,
                   whose rows shrink with a wrapped title or the
@@ -24649,7 +24795,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   details on failed *)
                let sidebar_hit =
                  let layout = layout_of ~width:w state in
-                 match sidebar_geometry ~width:w layout with
+                 match sidebar_geometry ~width:w state layout with
                  | None -> Tui_sidebar.Hit_none
                  | Some (sidebar_x, sidebar_w) ->
                      let strip = if layout.tabs_horizontal then 1 else 0 in
@@ -24721,7 +24867,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   dispatches provider.connect *)
                let onboarding_click =
                  let layout = layout_of ~width:w state in
-                 match sidebar_geometry ~width:w layout with
+                 match sidebar_geometry ~width:w state layout with
                  | None -> None
                  | Some (sidebar_x, sidebar_w)
                    when not state.sidebar.Tui_sidebar.onboarding ->
