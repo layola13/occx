@@ -3315,6 +3315,24 @@ let candidates_for state =
 let set_commands state commands = { state with commands }
 let set_models state models = { state with models }
 
+(* dialogs/model.rs Local::variants reads the catalog entry
+   (model_info), one source: the entry's variant ids, with the
+   assoc table only as a fallback for models the catalog list
+   does not carry. Palette visibility, cycling and the sign-in
+   preset read the same list the picker selects from. *)
+let model_variants_of state provider_id model_id =
+  match
+    List.find_opt
+      (fun (model : Tui_dialog.model_entry) ->
+        model.provider_id = provider_id && model.model_id = model_id)
+      state.models
+  with
+  | Some model when model.variants <> [] -> model.variants
+  | _ ->
+      Option.value
+        (List.assoc_opt (provider_id ^ "/" ^ model_id) state.model_variants)
+        ~default:[]
+
 let set_provider_integrations state provider_integrations =
   { state with provider_integrations }
 
@@ -6299,13 +6317,7 @@ let palette_dialog_of state ?(filter = "") ?remote_session
     ~has_queued_prompts:(queued_for_current state <> [])
     ~tabs_enabled:state.session_tabs_enabled
     ~has_sessions:(state.sessions <> [])
-    ~has_variants:
-      (match
-         List.assoc_opt (tui.Tui.provider ^ "/" ^ tui.Tui.model)
-           state.model_variants
-       with
-       | Some (_ :: _) -> true
-       | _ -> false)
+    ~has_variants:(model_variants_of state tui.Tui.provider tui.Tui.model <> [])
     ~connected:(models_connected state)
     ~sessions:state.sessions ~projects:(palette_projects state) ~filter
     ?remote_session ~searching ()
@@ -7303,6 +7315,110 @@ let apply_palette_lookup state id entry =
         }
       in
       rebuild_palette_dialog state
+  | _ -> state
+
+(* dialogs/model.rs + dialogs/integration/mod.rs subscribe: a
+   catalog/connections refresh rebuilds the open model or
+   connect list in place (ui/select.rs set_options /
+   options_changed). The filter stands; the model list keeps
+   the remembered row by value and category (its current model
+   is set, so options_changed preserves it) and the expanded
+   `+N more` groups, which live as long as the dialog; the
+   connect list has neither preserveSelection nor a current
+   row, so its index only clamps -- within the filtered rows,
+   not the whole list. A connected-state flip reopens the
+   model dialog fresh instead (footer title changes): the
+   filter is re-applied, selecting its first match, or the
+   current row when there is no filter. *)
+let refresh_model_connect_dialog state =
+  match state.dialog with
+  | Some ((Models | Connect) as kind, old) -> (
+      let state = open_dialog state kind in
+      match state.dialog with
+      | Some (kind, rebuilt) ->
+          let rebuilt =
+            {
+              rebuilt with
+              Tui_dialog.filter = old.Tui_dialog.filter;
+              model_expanded = old.Tui_dialog.model_expanded;
+            }
+          in
+          let visible = Tui_dialog.visible_options rebuilt in
+          let count = List.length visible in
+          let clamped =
+            max 0 (min old.Tui_dialog.selected (max 0 (count - 1)))
+          in
+          let provider_title dialog =
+            match dialog.Tui_dialog.footer_actions with
+            | (title, _) :: _ -> Some title
+            | [] -> None
+          in
+          let reopened =
+            kind = Models
+            && (old.Tui_dialog.free_models <> rebuilt.Tui_dialog.free_models
+               || provider_title old <> provider_title rebuilt)
+          in
+          let preserve =
+            kind = Models
+            && (old.Tui_dialog.preserve_selection
+               || old.Tui_dialog.current <> None)
+          in
+          let selected =
+            if reopened then
+              if old.Tui_dialog.filter <> "" then
+                if count > 0 then 0 else old.Tui_dialog.selected
+              else rebuilt.Tui_dialog.selected
+            else if preserve then
+              let previous =
+                match Tui_dialog.selected_option old with
+                | Some item -> Some (item.value, item.category)
+                | None -> old.Tui_dialog.selection_memory
+              in
+              match previous with
+              | Some (value, category) -> (
+                  let copies =
+                    List.filter_map
+                      (fun (index, (item : Tui_dialog.item)) ->
+                        if item.value = value then Some (index, item)
+                        else None)
+                      (List.mapi (fun index item -> (index, item)) visible)
+                  in
+                  match
+                    List.find_opt
+                      (fun (_, item) -> item.Tui_dialog.category = category)
+                      copies
+                  with
+                  | Some (index, _) -> index
+                  | None -> (
+                      match copies with
+                      | (index, _) :: _ -> index
+                      | [] ->
+                          if count = 0 then old.Tui_dialog.selected
+                          else clamped))
+              | None -> clamped
+            else clamped
+          in
+          let dialog =
+            {
+              rebuilt with
+              Tui_dialog.selected;
+              navigated =
+                (if reopened then old.Tui_dialog.filter <> ""
+                 else old.Tui_dialog.navigated);
+              move_fired = false;
+              scroll_offset = old.Tui_dialog.scroll_offset;
+              scroll_reveal = old.Tui_dialog.scroll_reveal;
+              scroll_center = old.Tui_dialog.scroll_center;
+              selection_memory =
+                (if (preserve || reopened) && count > 0 then
+                   match List.nth_opt visible selected with
+                   | Some item -> Some (item.value, item.category)
+                   | None -> old.Tui_dialog.selection_memory
+                 else old.Tui_dialog.selection_memory);
+            }
+          in
+          { state with dialog = Some (kind, dialog) }
+      | _ -> state)
   | _ -> state
 
 let close_dialog state =
@@ -9872,7 +9988,7 @@ let cycle_model state ~favorite direction =
       let entry = List.nth ranked next in
       let value = entry.provider_id ^ "/" ^ entry.model_id in
       let variants =
-        Option.value (List.assoc_opt value state.model_variants) ~default:[]
+        model_variants_of state entry.provider_id entry.model_id
       in
       let variant =
         match
@@ -12287,8 +12403,9 @@ let select_dialog state kind value =
            | None -> (state, Continue))
       | _ -> (state, Continue))
 
-(* dialog-model.tsx openAfterSignIn: google-ai-plan preset selects
-   gemini-helium/high when available, else the model picker
+(* dialogs/model.rs SIGN_IN_DEFAULTS / dialog-model.tsx
+   openAfterSignIn: google-ai-plan preset selects
+   gemini-4-hydrogen/high when available, else the model picker
    filtered to the integration just connected. *)
 let open_after_sign_in state integration_id =
   let preset =
@@ -12296,7 +12413,7 @@ let open_after_sign_in state integration_id =
       List.find_opt
         (fun (model : Tui_dialog.model_entry) ->
           model.provider_id = integration_id
-          && model.model_id = "gemini-helium")
+          && model.model_id = "gemini-4-hydrogen")
         state.models
     else None
   in
@@ -12305,13 +12422,10 @@ let open_after_sign_in state integration_id =
       let state, _ =
         select_dialog
           { state with model_integration = Some integration_id }
-          Models (integration_id ^ "/gemini-helium")
+          Models (integration_id ^ "/gemini-4-hydrogen")
       in
       let variants =
-        Option.value
-          (List.assoc_opt (integration_id ^ "/gemini-helium")
-             state.model_variants)
-          ~default:[]
+        model_variants_of state integration_id "gemini-4-hydrogen"
       in
       (* select_dialog may chain into the variant picker; the
          preset already chose the variant, so close it. *)
@@ -24643,17 +24757,23 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      in
                      go 0 lines
                    in
+                   (* sidebar/footer.tsx + sidebar_footer.rs card:
+                      the dismiss onMouseUp is the ✕ text alone
+                      (sidebar padding 2 + card padding 2 in from
+                      the right edge), and the connect row is the
+                      card body box (past sidebar/card padding,
+                      the icon column and its gap, short of the
+                      card/sidebar right padding) -- clicks on
+                      the surrounding padding hit neither. *)
                    match find_row "Getting started" with
                    | Some row
-                     when y = row
-                          && x >= sidebar_x + sidebar_w - 5
-                          && x < sidebar_x + sidebar_w ->
+                     when y = row && x = sidebar_x + sidebar_w - 5 ->
                        Some `Dismiss
                    | _ -> (
                        match find_row (I18n.tr "Connect provider") with
                        | Some row
-                         when y = row && x >= sidebar_x
-                              && x < sidebar_x + sidebar_w ->
+                         when y = row && x >= sidebar_x + 6
+                              && x < sidebar_x + sidebar_w - 4 ->
                            Some `Connect
                        | _ -> None)
                in

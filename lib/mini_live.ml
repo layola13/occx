@@ -1085,9 +1085,14 @@ let form_view_lines ~width ~height ~mono (view : Form_present.view) =
           else "open URL"
       | _ -> "choose"
   in
+  (* mini footers/form.rs paint(): choices are the configured
+     rows only (ui/form.rs rows). The session form's rows() grows
+     extra rows for multiselect answers outside the options;
+     mini never shows them, so the custom row's ordinal and the
+     compact select hint count configured rows alone. *)
   let choices =
     match field with
-    | Some field -> Form_present.rows_of view field
+    | Some field -> Form_present.rows field
     | None -> []
   in
   let editing =
@@ -1847,6 +1852,38 @@ let rec step_form_view state key =
             },
             Continue )
         else if
+          (* mini commit (footers/mod.rs form_key): a committed
+             multiselect custom answer advances to the next field
+             (a lone multiselect stays for review), and an empty
+             optional result is stored as [] (see pick). The
+             session commit stays on the field and drops []. *)
+          key = Mini.Enter && view.editing
+          && match current with
+             | Some field -> field.type_ = "multiselect"
+             | None -> false
+        then
+          let field = Option.get current in
+          let state, action = step_form_view_step state view key in
+          (match state.form_view with
+           | Some committed
+             when (not committed.editing) && committed.error = "" ->
+               let committed =
+                 match Form_present.answer_of committed field.key with
+                 | Some _ -> committed
+                 | None ->
+                     {
+                       committed with
+                       answers =
+                         (field.key, Json.Array []) :: committed.answers;
+                     }
+               in
+               let committed =
+                 if mini_form_single committed then committed
+                 else Form_present.focus_tab committed (committed.tab + 1)
+               in
+               ({ state with form_view = Some committed }, action)
+           | _ -> (state, action))
+        else if
           (* mini external has no copy key: enter opens, then
              acknowledges (the session form's c copies the URL) *)
           key = Mini.Char "c"
@@ -1901,6 +1938,126 @@ let rec step_form_view state key =
                     error = "" };
             },
             Continue )
+        else if (not view.editing) && not is_textual then
+          (* mini footers/{form,mod}.rs form_key/pick/step over a
+             choice field (or the review): rows are the configured
+             options only -- the session form's extra multiselect
+             rows neither show nor take selection -- moving and
+             picking clear the error, the custom row always opens
+             the edit (a picked custom value is not toggled off),
+             a pick answers without validating (validation runs
+             on tab-forward/submit, label-prefixed), and space /
+             typing / paste pick nothing. Up/down/j/k on the
+             review step over no rows instead of scrolling it;
+             pgup/pgdn scroll the body. *)
+          let stay view = ({ state with form_view = Some view }, Continue) in
+          let pick (field : Form_present.field) selected =
+            let rows = Form_present.rows field in
+            if
+              selected = List.length rows
+              && Form_present.has_custom field
+            then
+              stay
+                {
+                  view with
+                  selected;
+                  editing = true;
+                  text = Form_present.custom_input view field;
+                  error = "";
+                }
+            else
+              match List.nth_opt rows selected with
+              | None -> stay { view with selected; error = "" }
+              | Some (value, _, _) ->
+                  if field.type_ = "multiselect" then
+                    (* mini pick/commit store the selections as
+                       an array even when empty on an optional
+                       field (formAnswer then carries []); the
+                       session form's set_answer drops it to
+                       undefined, so restore the empty array. *)
+                    let toggled =
+                      Form_present.toggle_multi
+                        { view with selected }
+                        field value
+                    in
+                    stay
+                      (match Form_present.answer_of toggled field.key with
+                       | Some _ -> toggled
+                       | None ->
+                           {
+                             toggled with
+                             answers =
+                               (field.key, Json.Array [])
+                               :: toggled.answers;
+                           })
+                  else
+                    let candidate =
+                      Form_present.set_answer
+                        { view with selected }
+                        field.key value
+                    in
+                    if mini_form_single view then
+                      match Form_present.validate candidate with
+                      | Some problem ->
+                          stay
+                            {
+                              candidate with
+                              error =
+                                Form_present.field_label field ^ ": "
+                                ^ problem;
+                            }
+                      | None ->
+                          ( { state with form_view = None },
+                            Form_outcome
+                              (Form_present.Answered
+                                 (Form_present.reply_answers candidate)) )
+                    else
+                      stay
+                        (Form_present.focus_tab candidate (view.tab + 1))
+          in
+          (match (key, current) with
+           | (Mini.Up | Mini.Down | Mini.Char ("j" | "k")), None ->
+               (state, Continue)
+           | (Mini.Up | Mini.Down | Mini.Char ("j" | "k")), Some field
+             when field.type_ <> "external" ->
+               let total =
+                 List.length (Form_present.rows field)
+                 + if Form_present.has_custom field then 1 else 0
+               in
+               if total = 0 then (state, Continue)
+               else
+                 let delta =
+                   match key with Mini.Up | Mini.Char "k" -> -1 | _ -> 1
+                 in
+                 stay
+                   {
+                     view with
+                     selected =
+                       ((view.selected + delta) mod total + total)
+                       mod total;
+                     error = "";
+                   }
+           | Mini.Enter, Some field when field.type_ <> "external" ->
+               pick field view.selected
+           | Mini.Char digit, Some field
+             when field.type_ <> "external"
+                  && String.length digit = 1
+                  && digit.[0] >= '1' && digit.[0] <= '9' ->
+               let index = Char.code digit.[0] - Char.code '1' in
+               let total =
+                 List.length (Form_present.rows field)
+                 + if Form_present.has_custom field then 1 else 0
+               in
+               if index < total then pick field index
+               else (state, Continue)
+           | (Mini.Char text, Some field)
+             when field.type_ <> "external"
+                  && text <> "l" && text <> "h" ->
+               (state, Continue)
+           | Mini.Char text, None when text <> "l" && text <> "h" ->
+               (state, Continue)
+           | Mini.Paste _, _ -> (state, Continue)
+           | _ -> step_form_view_step state view key)
         else step_form_view_step state view key)
 
 and step_form_view_step state view key =

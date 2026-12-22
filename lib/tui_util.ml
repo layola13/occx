@@ -1093,34 +1093,77 @@ let grapheme_width g =
   then 2 (* regional indicator flag *)
   else List.fold_left (fun a cp -> a + cp_width cp) 0 cps
 
+(* strip-ansi (ansi-regex) as the transcript applies it to tool
+   output and error text: CSI and OSC sequences, plus the bare
+   escapes ansi-regex matches -- ESC, any of []()#;? as
+   intermediates, and a final in [\dA-PR-TZcf-nq-uy=><~] -- so a
+   charset designate (ESC ( B), keypad mode (ESC = / ESC >),
+   save/restore cursor (ESC 7 / ESC 8) or reset (ESC c) from a
+   command's output does not paint its ESC and final byte into
+   the row.  The C1 CSI (U+009B) starts the same match.  A bare
+   ESC with no such final (end of text, ESC Q, ESC \) is not a
+   match and stays, as upstream.  Returns the index just past
+   the sequence at [i], or [None] when [i] starts none. *)
+let ansi_escape_end s i =
+  let n = String.length s in
+  let csi_body j =
+    let rec skip j =
+      if j >= n then n
+      else
+        let c = Char.code s.[j] in
+        if c >= 0x40 && c <= 0x7E then j + 1 else skip (j + 1)
+    in
+    skip j
+  in
+  let bare_final c =
+    (c >= '0' && c <= '9')
+    || (c >= 'A' && c <= 'P')
+    || (c >= 'R' && c <= 'T')
+    || c = 'Z'
+    || (c >= 'c' && c <= 'n')
+    || (c >= 'q' && c <= 'u')
+    || c = 'y' || c = '=' || c = '>' || c = '<' || c = '~'
+  in
+  (* intermediates []()#;? then a bare final; the longest
+     intermediate run that still leaves a final wins, matching
+     the regex's backtracking (ESC ( alone is no match) *)
+  let bare j =
+    let rec go j =
+      if j < n && String.contains "[]()#;?" s.[j] then
+        match go (j + 1) with
+        | Some _ as found -> found
+        | None -> if bare_final s.[j] then Some (j + 1) else None
+      else if j < n && bare_final s.[j] then Some (j + 1)
+      else None
+    in
+    go j
+  in
+  if i + 1 < n && s.[i] = '\027' && s.[i + 1] = '[' then
+    Some (csi_body (i + 2))
+  else if i + 1 < n && s.[i] = '\027' && s.[i + 1] = ']' then begin
+    let rec skip j =
+      if j >= n then n
+      else if s.[j] = '\007' then j + 1
+      else if s.[j] = '\027' && j + 1 < n && s.[j + 1] = '\\' then j + 2
+      else skip (j + 1)
+    in
+    Some (skip (i + 2))
+  end
+  else if i < n && s.[i] = '\027' then bare (i + 1)
+  else if
+    i + 1 < n && Char.code s.[i] = 0xC2 && Char.code s.[i + 1] = 0x9B
+  then Some (csi_body (i + 2))
+  else None
+
 let strip_ansi s =
   let buf = Buffer.create (String.length s) in
   let rec go i =
-    if i < String.length s then begin
-      if s.[i] = '\027' && i + 1 < String.length s && s.[i + 1] = '[' then begin
-        let rec skip j =
-          if j < String.length s then
-            let c = Char.code s.[j] in
-            if c >= 0x40 && c <= 0x7E then go (j + 1) else skip (j + 1)
-        in
-        skip (i + 2)
-      end
-      else if s.[i] = '\027' && i + 1 < String.length s && s.[i + 1] = ']' then begin
-        let rec skip j =
-          if j < String.length s then
-            if s.[j] = '\007' then go (j + 1)
-            else if
-              s.[j] = '\027' && j + 1 < String.length s && s.[j + 1] = '\\'
-            then go (j + 2)
-            else skip (j + 1)
-        in
-        skip (i + 2)
-      end
-      else begin
-        Buffer.add_char buf s.[i];
-        go (i + 1)
-      end
-    end
+    if i < String.length s then
+      match ansi_escape_end s i with
+      | Some after -> go after
+      | None ->
+          Buffer.add_char buf s.[i];
+          go (i + 1)
   in
   go 0;
   Buffer.contents buf
@@ -1140,34 +1183,16 @@ let string_width s =
   let special = ref false in
   while !i < n && not !special do
     let c = Char.code s.[!i] in
-    if c = 0x1B && !i + 1 < n && s.[!i + 1] = '[' then begin
-      i := !i + 2;
-      while
-        !i < n
-        && not (Char.code s.[!i] >= 0x40 && Char.code s.[!i] <= 0x7E)
-      do
-        incr i
-      done;
-      if !i < n then incr i
-    end
-    else if c = 0x1B && !i + 1 < n && s.[!i + 1] = ']' then begin
-      i := !i + 2;
-      let closed = ref false in
-      while !i < n && not !closed do
-        if s.[!i] = '\007' then begin
-          incr i;
-          closed := true
-        end
-        else if
-          s.[!i] = '\027' && !i + 1 < n && s.[!i + 1] = '\\'
-        then begin
-          i := !i + 2;
-          closed := true
-        end
-        else incr i
-      done
-    end
-    else if c < 0x80 then begin
+    match
+      if
+        c = 0x1B
+        || (c = 0xC2 && !i + 1 < n && Char.code s.[!i + 1] = 0x9B)
+      then ansi_escape_end s !i
+      else None
+    with
+    | Some after -> i := after
+    | None ->
+        if c < 0x80 then begin
       (* ASCII: cp_width is 1 except NUL/other C0 (bar CR/LF)
          and DEL, which are 0; a lone ESC is a control too. *)
       if
