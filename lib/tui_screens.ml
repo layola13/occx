@@ -3732,7 +3732,13 @@ let model_usage_of (info : Usage_limits.info) model provider =
                {
                  limit_budget = budget;
                  limit_spent = spent;
-                 limit_left = max 0. (budget.limit -. spent);
+                 (* dialogs/usage.rs (limit - spent).max(0.0):
+                    Rust f64::max returns the non-NaN side, so
+                    an infinite limit met by infinite spend
+                    (1e999 in the payload) leaves 0, not NaN *)
+                 limit_left =
+                   (let left = budget.limit -. spent in
+                    if Float.is_nan left then 0. else max 0. left);
                }
              in
              if budget.coverage = "all" then

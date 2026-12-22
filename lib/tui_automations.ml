@@ -386,12 +386,13 @@ let minute_ms = 60_000.
 let hour_ms = 60. *. minute_ms
 let day_ms = 24. *. hour_ms
 
-let trim = String.trim
+(* format.rs/mod.rs trim and split_whitespace are Rust's: the
+   Unicode White_Space set, so a no-break space or a vertical
+   tab separates cron fields and trims an at/cron/output text,
+   where String.trim and a space/tab split left them in. *)
+let trim = Fuzzy.trim_rust
 
-let split_words text =
-  String.split_on_char ' ' text
-  |> List.concat_map (String.split_on_char '\t')
-  |> List.filter (fun word -> word <> "")
+let split_words = Fuzzy.split_rust_whitespace
 
 (* "Every 15 minutes", "Every hour"; a duration it cannot read
    shows as written. *)
@@ -400,10 +401,14 @@ let interval every =
   match split_words every with
   | [ count; unit ] -> (
       let unit = String.lowercase_ascii unit in
+      (* trim_end_matches('s') takes every trailing s, so
+         "hourss" still reads as hours *)
       let unit =
-        if String.length unit > 0 && unit.[String.length unit - 1] = 's' then
-          String.sub unit 0 (String.length unit - 1)
-        else unit
+        let stop = ref (String.length unit) in
+        while !stop > 0 && unit.[!stop - 1] = 's' do
+          decr stop
+        done;
+        String.sub unit 0 !stop
       in
       let unit =
         match unit with
@@ -417,17 +422,13 @@ let interval every =
         | "week" -> Some "week"
         | _ -> None
       in
-      match (unit, float_of_string_opt count) with
+      (* count.parse::<f64>() is the Rust grammar (no hex, no
+         underscores) and {count} is Rust f64 Display: never an
+         exponent, however small or large the count *)
+      match (unit, Connect.parse_form_f64 count) with
       | Some unit, Some 1. -> "Every " ^ unit
       | Some unit, Some count when Float.is_finite count && count > 0. ->
-          (* Rust f64 Display: integral counts print bare. *)
-          let shown =
-            if Float.is_integer count then string_of_int (int_of_float count)
-            else
-              let text = Printf.sprintf "%g" count in
-              text
-          in
-          Printf.sprintf "Every %s %ss" shown unit
+          Printf.sprintf "Every %s %ss" (Connect.form_number_text count) unit
       | _ -> "Every " ^ every)
   | _ -> "Every " ^ every
 
@@ -442,16 +443,32 @@ let ordinal day =
   in
   string_of_int day ^ suffix
 
+(* Rust u32 parse: an optional leading + and digits, capped at
+   u32::MAX -- "+5" reads, "0x5" and "1_0" do not, and a step
+   past the cap refuses the field instead of marking one value *)
+let parse_u32 text =
+  let digits =
+    if String.length text > 0 && text.[0] = '+' then
+      String.sub text 1 (String.length text - 1)
+    else text
+  in
+  if
+    digits = ""
+    || not (String.for_all (fun c -> c >= '0' && c <= '9') digits)
+  then None
+  else
+    let rec go i acc =
+      if i >= String.length digits then Some acc
+      else
+        let acc = (acc * 10) + Char.code digits.[i] - Char.code '0' in
+        if acc > 4_294_967_295 then None else go (i + 1) acc
+    in
+    go 0 0
+
 (* The values a cron field takes from 0 to [max]. *)
 let cron_values field max =
   let set = Array.make (max + 1) false in
-  let parse_int text =
-    if text = "" then None
-    else if
-      String.for_all (fun c -> c >= '0' && c <= '9') text
-    then int_of_string_opt text
-    else None
-  in
+  let parse_int = parse_u32 in
   let rec parts = function
     | [] -> Some ()
     | part :: rest -> (
@@ -603,8 +620,7 @@ let cron_words cron =
               && String.sub month 0 2 = "*/"
             then
               match
-                int_of_string_opt
-                  (String.sub month 2 (String.length month - 2))
+                parse_u32 (String.sub month 2 (String.length month - 2))
               with
               | Some every when every >= 2 && every < 12 -> Some (Some every)
               | _ -> None
@@ -616,7 +632,7 @@ let cron_words cron =
             match day with
             | "*" -> Some None
             | _ -> (
-                match int_of_string_opt day with
+                match parse_u32 day with
                 | Some day when day >= 1 && day <= 31 -> Some (Some day)
                 | _ -> None)
           in
@@ -960,12 +976,10 @@ let order_compare a b =
     let by_next = Float.compare (next a) (next b) in
     if by_next <> 0 then by_next
     else
-      (* locale_compare: case-insensitive name order *)
-      let by_name =
-        String.compare
-          (String.lowercase_ascii a.name)
-          (String.lowercase_ascii b.name)
-      in
+      (* format.rs order: locale_compare on the name, so
+         punctuation ranks in ICU order ("a_b" before "a-b"),
+         not byte order *)
+      let by_name = Fuzzy.locale_compare a.name b.name in
       if by_name <> 0 then by_name else String.compare a.id b.id
 
 type offered = { pause : bool; resume : bool; run : bool; delete : bool }
@@ -981,10 +995,22 @@ let offered row =
     delete = true;
   }
 
+(* Rust str::lines().next(): a \r\n terminator loses its \r, a
+   lone trailing \r stays *)
 let first_line text =
-  match String.split_on_char '\n' text with
-  | first :: _ -> first
-  | [] -> ""
+  match String.index_opt text '\n' with
+  | Some index ->
+      let line = String.sub text 0 index in
+      if
+        String.length line > 0
+        && line.[String.length line - 1] = '\r'
+      then String.sub line 0 (String.length line - 1)
+      else line
+  | None -> text
+
+(* char::is_whitespace over the whole id, not just space/tab *)
+let has_rust_whitespace text =
+  List.exists Fuzzy.is_rust_whitespace (Fuzzy.codepoints text)
 
 let strip_prefix prefix text =
   if
@@ -1007,9 +1033,9 @@ let run_session row =
   in
   match summary with
   | Some id
-    when String.length id > 4
+    when String.length id >= 4
          && String.sub id 0 4 = "ses_"
-         && not (String.exists (fun c -> c = ' ' || c = '\t') id) ->
+         && not (has_rust_whitespace id) ->
       Some id
   | _ -> (
       match row.action with
@@ -1052,14 +1078,19 @@ let output_text row =
   match row.last_output with
   | None -> None
   | Some output ->
+      (* trim_end() is Rust whitespace, a trailing no-break
+         space or vertical tab included *)
       let output =
-        let rec strip_end i =
-          if i > 0 && (output.[i - 1] = '\n' || output.[i - 1] = '\r'
-                       || output.[i - 1] = ' ' || output.[i - 1] = '\t')
-          then strip_end (i - 1)
-          else i
+        let rec drop = function
+          | cp :: rest when Fuzzy.is_rust_whitespace cp -> drop rest
+          | rest -> rest
         in
-        String.sub output 0 (strip_end (String.length output))
+        let kept =
+          Fuzzy.codepoints output |> List.rev |> drop |> List.rev
+        in
+        let buf = Buffer.create (String.length output) in
+        List.iter (Fuzzy.encode_cp buf) kept;
+        Buffer.contents buf
       in
       let first = first_line output in
       let delivered =
@@ -1069,7 +1100,7 @@ let output_text row =
       in
       let rest =
         match delivered with
-        | Some id when not (String.exists (fun c -> c = ' ' || c = '\t') id) -> (
+        | Some id when not (has_rust_whitespace id) -> (
             match String.index_opt output '\n' with
             | Some index ->
                 String.sub output (index + 1)
