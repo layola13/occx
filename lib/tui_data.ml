@@ -383,7 +383,14 @@ let normalize_stash_prompt prompt =
                     | Some (Json.String uri) ->
                         String.length uri >= 5
                         && String.sub uri 0 5 = "file:"
-                        && Json.find "path" file = None
+                        (* !file.path: an empty path is no local path *)
+                        && (match Json.find "path" file with
+                           | None | Some Json.Null
+                           | Some (Json.String "")
+                           | Some (Json.Bool false) -> true
+                           | Some (Json.Number raw) ->
+                               float_of_string_opt raw = Some 0.
+                           | Some _ -> false)
                         &&
                         (match Json.find "mention" file with
                          | Some mention -> (
@@ -396,10 +403,22 @@ let normalize_stash_prompt prompt =
                     | _ -> false
                   in
                   match file with
-                  | Json.Object file_fields
-                    when is_server_file
-                         && not (List.mem_assoc "server" file_fields) ->
-                      Json.Object (file_fields @ [ ("server", Json.String "") ])
+                  | Json.Object file_fields when is_server_file -> (
+                      (* file.server ?? "": a recorded null origin
+                         also becomes "" *)
+                      match List.assoc_opt "server" file_fields with
+                      | None ->
+                          Json.Object
+                            (file_fields @ [ ("server", Json.String "") ])
+                      | Some Json.Null ->
+                          Json.Object
+                            (List.map
+                               (fun (key, value) ->
+                                 if key = "server" then
+                                   (key, Json.String "")
+                                 else (key, value))
+                               file_fields)
+                      | Some _ -> file)
                   | _ -> file)
                 files
             in
@@ -434,7 +453,8 @@ let parse_stash text =
                  | Some (Json.String text), pasted, Some timestamp_ms
                    when (match pasted with
                          | None | Some (Json.Array _) -> true
-                         | _ -> false) ->
+                         | _ -> false)
+                        && Prompt_attach.prompt_files_well_formed prompt ->
                      Some (text, timestamp_ms, normalize_stash_prompt prompt)
                  | _ -> None)
              | _ -> None))
@@ -458,7 +478,11 @@ let serialize_stash entries =
               [
                 ("prompt", entry.prompt);
                 ( "timestamp",
-                  Json.Number (Json.js_number_text entry.timestamp_ms) );
+                  (* JSON.stringify: a non-finite number (a 1e999
+                     timestamp read back) serializes as null *)
+                  if Float.is_finite entry.timestamp_ms then
+                    Json.Number (Json.js_number_text entry.timestamp_ms)
+                  else Json.Null );
               ])
          ^ "\n")
   |> String.concat ""

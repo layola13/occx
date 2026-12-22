@@ -13397,13 +13397,25 @@ and step_input state key =
   let input, action =
     Tui_input.step_with_candidates state.input (candidates_for state) key
   in
-  (match frecency_visit with
-   | Some path ->
-       ignore
-         (Prompt_attach.record_frecency
+  let state =
+    match frecency_visit with
+    | Some path ->
+        (* updateFrecency also bumps the in-memory store, so the
+           next ranking already counts this pick *)
+        let entry =
+          Prompt_attach.record_frecency
             (Platform.Paths.current ()).Platform.Paths.state
-            ~cwd:(Sys.getcwd ()) path)
-   | None -> ());
+            ~cwd:(Sys.getcwd ()) path
+        in
+        let frecency =
+          (entry.frecency_path, entry.frequency, entry.last_open)
+          :: List.filter
+               (fun (path, _, _) -> path <> entry.frecency_path)
+               state.candidates.frecency
+        in
+        { state with candidates = { state.candidates with frecency } }
+    | None -> state
+  in
   let state = sync_input { state with input } in
   (* entering shell mode re-rolls the shell placeholder
      (setStore("placeholder", randomIndex(shell().length))) *)

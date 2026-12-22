@@ -735,8 +735,8 @@ type reference_candidate = {
 
 let candidates_of ?(files = true) ?(skills = []) ?(references = [])
     ?(server_commands = []) ?(goal_enabled = true)
-    ?(automation_enabled = true) ?project_id ~plugin_commands ~directory
-    ~agents ~commands () =
+    ?(automation_enabled = true) ?project_id ?(frecency = [])
+    ~plugin_commands ~directory ~agents ~commands () =
   ignore commands;
   {
     Tui_input.directory_root = directory;
@@ -744,6 +744,7 @@ let candidates_of ?(files = true) ?(skills = []) ?(references = [])
       (match project_id with
        | Some project_id -> directory_recents_list project_id
        | None -> []);
+    frecency;
     (* The @file walk stats the whole tree (seconds on a large
        home directory or a slow WSL mount); the original searches
        files on demand, so the light first-frame build skips it
@@ -1272,6 +1273,17 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
        let result =
          candidates_of ~files:(not light) ~plugin_commands
            ~server_commands ~goal_enabled ~automation_enabled ?project_id
+           (* FrecencyProvider mounts beside prompt history: load
+              state/frecency.jsonl (rewriting the retained lines)
+              so reference-alias ranking sees it *)
+           ~frecency:
+             (Prompt_attach.load_frecency
+                (Platform.Paths.current ()).Platform.Paths.state
+             |> List.map
+                  (fun (entry : Prompt_attach.frecency_entry) ->
+                    ( entry.frecency_path,
+                      entry.frequency,
+                      entry.last_open )))
            ~directory
            ~skills:
              (match skills with

@@ -1348,6 +1348,33 @@ let entry_to_json (entry : Tui_input.history_entry) =
     | Tui_input.Shell -> [ ("mode", Json.String "shell") ]
     | Tui_input.Normal -> [])
 
+(* parsePromptInfo (prompt/history.tsx) only checks text/pasted,
+   then maps files through isServerFile: a files value that is
+   neither absent/null nor an array, a file that is not an object
+   with a string uri, or a mention present without a string text
+   (mention?.text.startsWith) throws, and the history/stash line
+   is dropped whole -- not kept with the bad file filtered out. *)
+let prompt_files_well_formed json =
+  match Json.find "files" json with
+  | None | Some Json.Null -> true
+  | Some (Json.Array items) ->
+      List.for_all
+        (fun item ->
+          match item with
+          | Json.Object _ -> (
+              match Json.find "uri" item with
+              | Some (Json.String _) -> (
+                  match Json.find "mention" item with
+                  | None | Some Json.Null -> true
+                  | Some mention -> (
+                      match Json.find "text" mention with
+                      | Some (Json.String _) -> true
+                      | _ -> false))
+              | _ -> false)
+          | _ -> false)
+        items
+  | Some _ -> false
+
 let entry_of_json json =
   (* parsePromptInfo keeps whatever JSON numbers the file holds;
      a float/exponent offset (1.5, 1e3) must not crash the load *)
@@ -1357,7 +1384,8 @@ let entry_of_json json =
     | _ -> None
   in
   match (Json.find "text" json, Json.find "pasted" json) with
-  | Some (Json.String text), Some (Json.Array pasted_items) ->
+  | Some (Json.String text), Some (Json.Array pasted_items)
+    when prompt_files_well_formed json ->
       let pasted =
         List.filter_map
           (fun item ->
@@ -1594,72 +1622,183 @@ let write_history path entries =
    state/frecency.jsonl; the provider loads it on mount, keeps
    the latest entry per path, sorts by lastOpen descending,
    caps at 1000 and rewrites the retained lines. The ranking
-   factor score*(1+frecency) only ever reads obj.path, which
-   the non-file options never carry, so the file is the
-   observable behavior (shared with the original). *)
+   factor score*(1+frecency) reads obj.path, which only the
+   reference aliases carry among non-file options. *)
 type frecency_entry = {
   frecency_path : string;
   frequency : float;
   last_open : float;
+  (* the line as read, when it was not written by updateFrecency:
+     the provider rewrites JSON.stringify(entry) verbatim, so a
+     non-string path or non-number frequency/lastOpen survives
+     the rewrite in its original shape *)
+  frecency_raw : Json.t option;
 }
 
 let max_frecency_entries = 1000
 let frecency_path state_dir = Filename.concat state_dir "frecency.jsonl"
 
+(* JS Number(value) for a JSON value: null/bool coerce, a string
+   parses (blank is 0), an array joins then parses, an object is
+   NaN, a missing field is undefined -> NaN. *)
+let js_number_of_json = function
+  | None -> Float.nan
+  | Some Json.Null -> 0.
+  | Some (Json.Bool flag) -> if flag then 1. else 0.
+  | Some (Json.Number raw) ->
+      Option.value (float_of_string_opt raw) ~default:Float.nan
+  | Some (Json.String text) ->
+      let text = Tui_input.trim_unicode text in
+      if text = "" then 0.
+      else if text = "Infinity" || text = "+Infinity" then Float.infinity
+      else if text = "-Infinity" then Float.neg_infinity
+      else Option.value (float_of_string_opt text) ~default:Float.nan
+  | Some (Json.Array items) ->
+      let rec join = function
+        | [] -> ""
+        | Json.Null :: rest -> "," ^ join rest
+        | Json.String text :: rest -> text ^ "," ^ join rest
+        | Json.Number raw :: rest ->
+            Json.js_number_text
+              (Option.value (float_of_string_opt raw) ~default:Float.nan)
+            ^ "," ^ join rest
+        | Json.Bool flag :: rest ->
+            (if flag then "true" else "false") ^ "," ^ join rest
+        | Json.Array nested :: rest -> join nested ^ "," ^ join rest
+        | Json.Object _ :: rest -> "[object Object]," ^ join rest
+      in
+      let text = join items in
+      let text =
+        if text = "" then text
+        else String.sub text 0 (String.length text - 1)
+      in
+      if text = "" then 0.
+      else Option.value (float_of_string_opt text) ~default:Float.nan
+  | Some (Json.Object _) -> Float.nan
+
+(* result[entry.path]: the property key String(entry.path), with
+   a missing path (or a scalar line) keying "undefined" *)
+let frecency_key_of_json json =
+  match Json.find "path" json with
+  | None -> "undefined"
+  | Some (Json.String path) -> path
+  | Some Json.Null -> "null"
+  | Some (Json.Bool flag) -> if flag then "true" else "false"
+  | Some (Json.Number raw) ->
+      Json.js_number_text
+        (Option.value (float_of_string_opt raw) ~default:Float.nan)
+  | Some (Json.Array items) ->
+      items
+      |> List.map (function
+           | Json.Null -> ""
+           | Json.String text -> text
+           | Json.Number raw ->
+               Json.js_number_text
+                 (Option.value (float_of_string_opt raw)
+                    ~default:Float.nan)
+           | Json.Bool flag -> if flag then "true" else "false"
+           | Json.Array _ | Json.Object _ -> "[object Object]")
+      |> String.concat ","
+  | Some (Json.Object _) -> "[object Object]"
+
 let parse_frecency text =
-  let latest =
-    String.split_on_char '\n' text
-    |> List.filter (fun line -> line <> "")
-    |> List.filter_map (fun line ->
-           match Json.parse line with
-           | Ok json -> (
-               match Json.find "path" json with
-               | Some (Json.String path) ->
-                   let number key =
-                     match Json.find key json with
-                     | Some (Json.Number value) ->
-                         Option.value (float_of_string_opt value) ~default:0.
-                     | _ -> 0.
-                   in
-                   Some
-                     {
-                       frecency_path = path;
-                       frequency = number "frequency";
-                       last_open = number "lastOpen";
-                     }
-               | _ -> None)
-           | Error _ -> None)
-    |> List.fold_left
-         (fun acc entry ->
-           (* latest per path wins; first-seen order is kept *)
-           if
-             List.exists
-               (fun e -> e.frecency_path = entry.frecency_path)
-               acc
-           then
-             List.map
-               (fun e ->
-                 if e.frecency_path = entry.frecency_path then entry else e)
-               acc
-           else acc @ [ entry ])
-         []
+  let lines =
+    String.split_on_char '\n' text |> List.filter (fun line -> line <> "")
   in
-  latest
-  |> List.stable_sort (fun a b -> compare b.last_open a.last_open)
-  |> List.filteri (fun i _ -> i < max_frecency_entries)
+  let parsed =
+    List.filter_map
+      (fun line ->
+        match Json.parse line with Ok json -> Some json | Error _ -> None)
+      lines
+  in
+  (* a null line throws in the reduce (entry.path), so the whole
+     load fails: the store stays empty and the file is not
+     rewritten, however many valid lines surround it *)
+  if List.mem Json.Null parsed then []
+  else
+    let latest =
+      parsed
+      |> List.filter_map (fun json ->
+             let key = frecency_key_of_json json in
+             (* result["__proto__"] = entry sets the prototype,
+                never an own property: Object.values omits it *)
+             if key = "__proto__" then None
+             else
+               Some
+                 {
+                   frecency_path = key;
+                   frequency =
+                     js_number_of_json (Json.find "frequency" json);
+                   last_open =
+                     js_number_of_json (Json.find "lastOpen" json);
+                   frecency_raw = Some json;
+                 })
+      |> List.fold_left
+           (fun acc entry ->
+             (* latest per path wins; first-seen order is kept,
+                except integer-like keys, which Object.values
+                orders first, ascending *)
+             if
+               List.exists
+                 (fun e -> e.frecency_path = entry.frecency_path)
+                 acc
+             then
+               List.map
+                 (fun e ->
+                   if e.frecency_path = entry.frecency_path then entry
+                   else e)
+                 acc
+             else acc @ [ entry ])
+           []
+    in
+    let array_index key =
+      match int_of_string_opt key with
+      | Some value
+        when value >= 0 && value < 4294967295
+             && string_of_int value = key ->
+          Some value
+      | _ -> None
+    in
+    let ordered =
+      let indexed, rest =
+        List.partition
+          (fun entry -> array_index entry.frecency_path <> None)
+          latest
+      in
+      List.stable_sort
+        (fun a b ->
+          compare
+            (Option.get (array_index a.frecency_path))
+            (Option.get (array_index b.frecency_path)))
+        indexed
+      @ rest
+    in
+    ordered
+    |> List.stable_sort (fun a b ->
+           (* (a, b) => b.lastOpen - a.lastOpen; a NaN comparator
+              result counts as 0, keeping the prior order *)
+           let diff = b.last_open -. a.last_open in
+           if Float.is_nan diff then 0
+           else if diff > 0. then 1
+           else if diff < 0. then -1
+           else 0)
+    |> List.filteri (fun i _ -> i < max_frecency_entries)
 
 let frecency_entry_json entry =
-  let number value =
-    if value = Float.trunc value && Float.abs value < 9.007199254740992e15
-    then Json.Number (Printf.sprintf "%.0f" value)
-    else Json.Number (Printf.sprintf "%g" value)
-  in
-  Json.Object
-    [
-      ("path", Json.String entry.frecency_path);
-      ("frequency", number entry.frequency);
-      ("lastOpen", number entry.last_open);
-    ]
+  match entry.frecency_raw with
+  | Some raw -> raw
+  | None ->
+      let number value =
+        if Float.is_finite value then
+          Json.Number (Json.js_number_text value)
+        else Json.Null
+      in
+      Json.Object
+        [
+          ("path", Json.String entry.frecency_path);
+          ("frequency", number entry.frequency);
+          ("lastOpen", number entry.last_open);
+        ]
 
 let write_frecency state_dir entries =
   try
@@ -1712,15 +1851,59 @@ let record_frecency ?now_ms state_dir ~cwd path =
     Tui_input.normalize_posix_path joined
   in
   let entries = read_frecency state_dir in
-  let frequency =
-    match
-      List.find_opt (fun entry -> entry.frecency_path = absolute) entries
-    with
-    | Some entry -> entry.frequency +. 1.
-    | None -> 1.
+  let existing =
+    List.find_opt (fun entry -> entry.frecency_path = absolute) entries
+  in
+  (* (store.data[path]?.frequency || 0) + 1: a truthy string or
+     array frequency concatenates ("2" + 1 = "21"), a falsy one
+     (0, "", null, missing) counts from 0 *)
+  let frequency, frequency_raw =
+    match existing with
+    | None -> (1., None)
+    | Some entry -> (
+        match Option.bind entry.frecency_raw (Json.find "frequency") with
+        | Some (Json.String text) when text <> "" ->
+            let joined = text ^ "1" in
+            ( js_number_of_json (Some (Json.String joined)),
+              Some (Json.String joined) )
+        | Some (Json.Array _ as raw) ->
+            let joined =
+              frecency_key_of_json
+                (Json.Object [ ("path", raw) ])
+              ^ "1"
+            in
+            ( js_number_of_json (Some (Json.String joined)),
+              Some (Json.String joined) )
+        | Some (Json.Object _) ->
+            ( Float.nan,
+              Some (Json.String "[object Object]1") )
+        | _ ->
+            let base =
+              if entry.frequency = 0. || Float.is_nan entry.frequency
+              then 0.
+              else entry.frequency
+            in
+            (base +. 1., None))
   in
   let entry =
-    { frecency_path = absolute; frequency; last_open = now_ms }
+    {
+      frecency_path = absolute;
+      frequency;
+      last_open = now_ms;
+      frecency_raw =
+        Option.map
+          (fun frequency ->
+            Json.Object
+              [
+                ("path", Json.String absolute);
+                ("frequency", frequency);
+                ( "lastOpen",
+                  if Float.is_finite now_ms then
+                    Json.Number (Json.js_number_text now_ms)
+                  else Json.Null );
+              ])
+          frequency_raw;
+    }
   in
   (try
      let oc =
@@ -1731,14 +1914,24 @@ let record_frecency ?now_ms state_dir ~cwd path =
      output_char oc '\n';
      close_out oc
    with _ -> ());
+  (* the store keeps first-seen key order: an existing path
+     stays in place, a new one appends *)
   let entries =
-    entry
-    :: List.filter (fun e -> e.frecency_path <> absolute) entries
+    if existing = None then entries @ [ entry ]
+    else
+      List.map
+        (fun e -> if e.frecency_path = absolute then entry else e)
+        entries
   in
   if List.length entries > max_frecency_entries then
     write_frecency state_dir
       (entries
-      |> List.stable_sort (fun a b -> compare b.last_open a.last_open)
+      |> List.stable_sort (fun a b ->
+             let diff = b.last_open -. a.last_open in
+             if Float.is_nan diff then 0
+             else if diff > 0. then 1
+             else if diff < 0. then -1
+             else 0)
       |> List.filteri (fun i _ -> i < max_frecency_entries));
   entry
 

@@ -218,6 +218,18 @@ let metadata_layout ~width ~terminal_width state =
         m_provider = "";
         m_variant = None;
       }
+  | Normal when state.agent = "" ->
+      (* metadata.tsx Show gate: (shell || agent) && (agent ||
+         model) -- with no agent resolved yet the whole row is
+         blank (height 1), model/provider/variant included; a
+         narrow terminal only drops the agent label, not the row *)
+      {
+        m_agent = "";
+        m_auto = false;
+        m_model = "";
+        m_provider = "";
+        m_variant = None;
+      }
   | Normal ->
       let agent = if terminal_width < 44 then "" else agent_label state in
       let provider =
@@ -932,9 +944,12 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
       else if left <> None then
         truncate room location_styled ^ "  " ^ hints
       else
+        (* prompt/index.tsx locationLabelDisplay:
+           truncateFilePath(label, locationWidth) keeps the tail
+           (directory[:branch]) instead of cutting the head *)
         styled ?color state
           ~fg:(if location_hovered then theme.text_base else theme.text_muted)
-          (truncate room location)
+          (Tui_util.truncate_file_path location room)
         ^ "  " ^ hints
     else location_styled ^ String.make gap ' ' ^ hints
   end
