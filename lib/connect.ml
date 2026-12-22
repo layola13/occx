@@ -696,7 +696,7 @@ let form_validate_value (field : Auth_login.form_field) value =
              | Json.String text ->
                  if
                    match field.min_length with
-                   | Some min -> String.length text < min
+                   | Some min -> Auth_login.utf16_length text < min
                    | None -> false
                  then
                    Some
@@ -704,7 +704,7 @@ let form_validate_value (field : Auth_login.form_field) value =
                         (Option.get field.min_length))
                  else if
                    match field.max_length with
-                   | Some max -> String.length text > max
+                   | Some max -> Auth_login.utf16_length text > max
                    | None -> false
                  then
                    Some
@@ -764,16 +764,14 @@ let form_validate_value (field : Auth_login.form_field) value =
                    | None -> false
                  then
                    Some
-                     (Printf.sprintf "Must be at least %g"
-                        (Option.get field.minimum))
+                     ("Must be at least " ^ Json.js_number_text (Option.get field.minimum))
                  else if
                    match field.maximum with
                    | Some maximum -> number > maximum
                    | None -> false
                  then
                    Some
-                     (Printf.sprintf "Must be at most %g"
-                        (Option.get field.maximum))
+                     ("Must be at most " ^ Json.js_number_text (Option.get field.maximum))
                  else None)
          | "boolean" -> (
              match value with

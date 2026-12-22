@@ -79,6 +79,9 @@ type permission_footer = {
   child : bool;
   show_view : bool;
   origin : string option;
+  scroll : int;
+  (* permission.tsx EditBody scrollbox offset (wheel / scrollbar
+     drag over the diff or patch body) *)
 }
 
 type state = {
@@ -328,6 +331,7 @@ let request_permission state (request : Permission.request) =
           child = viewed.Session.parentID <> None;
           show_view = false;
           origin = None;
+          scroll = 0;
         };
   }
 
@@ -649,10 +653,13 @@ let permission_stacked ?(fullscreen_key = Some "ctrl+f") ~width state =
    bg with fullscreen / ⇆ select / enter confirm hints. *)
 let permission_lines ?color ?(diff_view = "auto")
     ?(diff_wrap = Tui_message.Wrap_word)
-    ?(fullscreen_key = Some "ctrl+f") ?(waiting = 1) ?height ~width state =
+    ?(fullscreen_key = Some "ctrl+f") ?(waiting = 1) ?height
+    ?scroll_metrics ~width state =
   match state.permission with
   | None -> []
-  | Some ({ request; footer; expanded; origin; show_view; _ } as pending) ->
+  | Some
+      ({ request; footer; expanded; origin; show_view; scroll; _ } as
+       pending) ->
       ignore pending;
       let tui = state.app.tui in
       let color = Option.value color ~default:tui.color_enabled in
@@ -1055,8 +1062,9 @@ let permission_lines ?color ?(diff_view = "auto")
                 if split then split_rows entries
                 else List.concat_map unified_rows entries
               in
-              let cap = if expanded then 200 else 6 in
-              List.filteri (fun i _ -> i < cap) rows
+              (* EditBody scrollbox: every diff row is reachable
+                 by wheel/scrollbar; the assembly windows it *)
+              rows
           | None -> [ row [ ("   No diff provided", muted) ] ]
         else if request.action = "external_directory" then
           if lines = [] then []
@@ -1222,11 +1230,72 @@ let permission_lines ?color ?(diff_view = "auto")
           match height with Some height -> max 5 (height - 2) | None -> max_int
         else 15
       in
-      if List.length all <= cap then all
+      if List.length all <= cap then begin
+        Option.iter
+          (fun metrics ->
+            metrics :=
+              (List.length header, List.length body, List.length body, 0))
+          scroll_metrics;
+        all
+      end
       else
         let tail = [ blank () ] @ actions in
         let room = max 0 (cap - List.length header - List.length tail) in
-        header @ List.filteri (fun i _ -> i < room) body @ tail
+        (* only the edit diff/patch body is a scrollbox upstream;
+           other bodies clip at the top *)
+        let scrollable =
+          request.action = "edit" && footer.stage <> Mini_service.Always
+          && footer.selected <> Mini_service.Always_option
+        in
+        let total = List.length body in
+        let offset =
+          if scrollable then max 0 (min scroll (max 0 (total - room)))
+          else 0
+        in
+        Option.iter
+          (fun metrics ->
+            metrics := (List.length header, room, total, offset))
+          scroll_metrics;
+        let window =
+          body
+          |> List.filteri (fun i _ -> i >= offset && i < offset + room)
+        in
+        let window =
+          if (not scrollable) || room <= 0 || total <= room then window
+          else
+            (* verticalScrollbarOptions: track background.base,
+               thumb scrollbar.base over the body's right cell *)
+            let thumb_h = max 1 (room * room / total) in
+            let thumb_y =
+              offset * (room - thumb_h) / max 1 (total - room)
+            in
+            List.mapi
+              (fun i line ->
+                let cell, fg =
+                  if i >= thumb_y && i < thumb_y + thumb_h then
+                    ("\u{2588}", theme.Tui_theme.scrollbar_base)
+                  else (" ", theme.Tui_theme.background_base)
+                in
+                Tui_sidebar.drop_last_cell line
+                ^ styled ~fg ~bg:theme.Tui_theme.background_base cell)
+              window
+        in
+        header @ window @ tail
+
+let permission_set_scroll state offset =
+  match state.permission with
+  | None -> state
+  | Some pending ->
+      {
+        state with
+        permission =
+          Some { pending with scroll = max 0 offset };
+      }
+
+let permission_scroll_by state delta =
+  match state.permission with
+  | None -> state
+  | Some pending -> permission_set_scroll state (pending.scroll + delta)
 
 (* Option under a click: [x] relative to the box left edge,
    actions row geometry matches permission_lines. *)

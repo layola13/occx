@@ -31,6 +31,18 @@ let field key type_ options =
     custom = false;
     default = None;
     options;
+    hidden = false;
+    format = None;
+    min_length = None;
+    max_length = None;
+    pattern = None;
+    placeholder = None;
+    minimum = None;
+    maximum = None;
+    min_items = None;
+    max_items = None;
+    when_ = [];
+    url = None;
   }
 
 let () =

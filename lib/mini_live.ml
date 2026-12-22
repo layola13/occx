@@ -863,7 +863,8 @@ let form_view_lines ~width (view : Form_present.view) =
     if Form_present.single view then []
     else
       let labels =
-        List.map Form_present.field_label view.view_fields @ [ "Submit" ]
+        List.map Form_present.field_label (Form_present.active_fields view)
+        @ [ "Submit" ]
       in
       [
         pad_line
@@ -883,7 +884,7 @@ let form_view_lines ~width (view : Form_present.view) =
               (Form_present.field_label field
               ^ ": "
               ^ Form_present.display_value view field))
-          view.view_fields
+          (Form_present.active_fields view)
         @ [ pad_line "› Submit" ]
     | Some field ->
         let label =
@@ -893,8 +894,31 @@ let form_view_lines ~width (view : Form_present.view) =
                  [ pad_line ("  " ^ description) ]
              | _ -> [])
         in
-        if Form_present.textual field then
-          label @ [ pad_line ("┃ " ^ view.text) ]
+        if field.type_ = "external" then
+          (* mini/footer.form.tsx external body: URL plus the
+             open/acknowledge state line *)
+          label
+          @ [
+              pad_line ("  " ^ Option.value field.url ~default:"");
+              pad_line
+                (if
+                   Form_present.answer_of view field.key
+                   = Some (Json.Bool true)
+                 then "  ✓ Acknowledged"
+                 else if List.mem field.key view.external_ready then
+                   "  Complete the external action, then press enter to confirm."
+                 else
+                   "  Open or copy the URL, complete the external action, then confirm.");
+            ]
+        else if Form_present.textual field then
+          label
+          @ [
+              pad_line
+                ("┃ "
+                ^
+                if view.text = "" then Form_present.placeholder field
+                else view.text);
+            ]
         else
           let rows = Form_present.rows_of view field in
           let checked value =
@@ -1165,6 +1189,28 @@ let step_form_view state key =
        | None -> (state, Continue)
        | Some view_key -> (
            let view, outcome = Form_present.step_view view view_key in
+           let view =
+             match view.effect with
+             | None -> view
+             | Some (`Open_external url) ->
+                 let key =
+                   match Form_present.external_field view with
+                   | Some field -> field.key
+                   | None -> ""
+                 in
+                 if Tui_effects.open_url url then
+                   Form_present.external_opened view key
+                 else Form_present.external_failed view
+             | Some (`Copy_external url) ->
+                 let key =
+                   match Form_present.external_field view with
+                   | Some field -> field.key
+                   | None -> ""
+                 in
+                 if Tui_effects.copy_to_clipboard url then
+                   Form_present.external_copied view key
+                 else { view with effect = None }
+           in
            match outcome with
            | Some outcome ->
                ({ state with form_view = None }, Form_outcome outcome)

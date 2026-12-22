@@ -555,6 +555,38 @@ let clamp_sidebar_scroll ~body_height s =
 let scroll_sidebar ~body_height ~delta s =
   { s with scroll = clamp_sidebar_scroll ~body_height { s with scroll = s.scroll + delta } }
 
+(* sidebar.tsx scrollbox scrollbar geometry for thumb drag /
+   track press (opentui ScrollBar), mirroring render_sidebar:
+   (body_top, body_height, total, offset, thumb_y, thumb_h),
+   present only while the content overflows *)
+let scrollbar_geometry ~width ~height s =
+  if not s.visible then None
+  else
+    let onboarding = onboarding_lines ~width ~height s in
+    let footer_rows =
+      List.length onboarding
+      + (match s.directory with
+         | None -> 0
+         | Some _ -> if onboarding = [] then 1 else 2)
+    in
+    let tail = if footer_rows = 0 then 1 else footer_rows + 2 in
+    let head = 2 + List.length (wrap_chars (max 1 (width - 8)) s.title) in
+    let body_height = max 0 (height - head - tail) in
+    let total = List.length (content_rows ~width s) in
+    if total <= body_height || body_height <= 0 then None
+    else
+      let offset =
+        max 0 (min s.scroll (total - body_height))
+      in
+      let thumb_h = max 1 (body_height * body_height / total) in
+      let thumb_y =
+        offset * (body_height - thumb_h) / (total - body_height)
+      in
+      Some (head, body_height, total, offset, thumb_y, thumb_h)
+
+let scroll_sidebar_to ~total ~body_height ~offset s =
+  { s with scroll = max 0 (min offset (max 0 (total - body_height))) }
+
 (* sidebar/mcp.tsx + todo.tsx header onMouseDown: only when more
    than 2 rows; the fold persists through storage.store("view"). *)
 let toggle_mcp s =

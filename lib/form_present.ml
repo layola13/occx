@@ -7,6 +7,18 @@
    prompt while notty owned stdin in raw mode, so provider
    selection (websearch) and question forms hung invisibly. *)
 
+(* schema/src/form.ts Field: string/number/integer/boolean/
+   multiselect/external, with the when visibility conditions and
+   the constraint members (format/length/pattern/placeholder,
+   minimum/maximum, min/maxItems) the TUI validates against
+   (util/form.ts formValidateValue) and the core re-validates on
+   reply (core/src/form.ts validateAnswer). *)
+type when_condition = {
+  when_key : string;
+  when_op : string; (* "eq" | "neq" *)
+  when_value : Json.t;
+}
+
 type field = {
   key : string;
   title : string option;
@@ -14,9 +26,48 @@ type field = {
   type_ : string;
   required : bool;
   custom : bool;
-  default : string option;
+  hidden : bool;
+  default : Json.t option;
   options : (string * string * string option) list;
+  format : string option;
+  min_length : int option;
+  max_length : int option;
+  pattern : string option;
+  placeholder : string option;
+  minimum : float option;
+  maximum : float option;
+  min_items : int option;
+  max_items : int option;
+  when_ : when_condition list;
+  url : string option; (* external fields *)
 }
+
+let make_field ?title ?description ?(required = false) ?(custom = false)
+    ?(hidden = false) ?default ?(options = []) ?format ?min_length
+    ?max_length ?pattern ?placeholder ?minimum ?maximum ?min_items
+    ?max_items ?(when_ = []) ?url ~key type_ =
+  {
+    key;
+    title;
+    description;
+    type_;
+    required;
+    custom;
+    hidden;
+    default;
+    options;
+    format;
+    min_length;
+    max_length;
+    pattern;
+    placeholder;
+    minimum;
+    maximum;
+    min_items;
+    max_items;
+    when_;
+    url;
+  }
 
 type outcome =
   | Answered of (string * Json.t) list
@@ -54,6 +105,14 @@ type view = {
   text : string; (* textual / custom input *)
   error : string;
   review_scroll : int; (* Submit review scrollbox offset, rows *)
+  external_ready : string list;
+      (* form.tsx store.externalReady: external keys whose link
+         was opened or copied, so enter confirms instead of
+         reopening *)
+  effect : [ `Open_external of string | `Copy_external of string ] option;
+      (* pending openUrl/clipboard side effect for the surface
+         loop; it reports back through [external_opened] /
+         [external_copied] / [external_failed] *)
 }
 
 type view_key =
@@ -89,22 +148,67 @@ let has_custom (field : field) =
   && (field.type_ = "multiselect"
      || (field.type_ = "string" && field.options <> []))
 
+let answer_of view key = List.assoc_opt key view.answers
+
+(* form.tsx fields memo: external fields always show; an answer
+   field shows only while every when condition holds against the
+   answers of the active fields before it. An unanswered (or
+   inactive, hence unanswerable) referenced field makes the
+   condition false for both ops, so hiding cascades. *)
+let active_fields view =
+  let rec go answers acc = function
+    | [] -> List.rev acc
+    | field :: rest ->
+        if field.type_ = "external" then go answers (field :: acc) rest
+        else
+          let active =
+            List.for_all
+              (fun condition ->
+                match List.assoc_opt condition.when_key answers with
+                | None -> false
+                | Some value ->
+                    let hit =
+                      match value with
+                      | Json.Array items ->
+                          List.exists
+                            (fun item -> Json.equal item condition.when_value)
+                            items
+                      | _ -> Json.equal value condition.when_value
+                    in
+                    if condition.when_op = "eq" then hit else not hit)
+              field.when_
+          in
+          if active then
+            let answers =
+              match answer_of view field.key with
+              | Some value -> (field.key, value) :: answers
+              | None -> answers
+            in
+            go answers (field :: acc) rest
+          else go answers acc rest
+  in
+  go [] [] view.view_fields
+
 (* form.tsx single memo: only a lone boolean or string-with-options
-   field submits directly. A lone multiselect/textual field (e.g. a
-   question with multiple=true) still gets field tabs plus the
-   Submit review tab, so the user confirms once more at the end. *)
+   field submits directly. A lone multiselect/textual/external
+   field still gets field tabs plus the Submit review tab, so the
+   user confirms once more at the end. *)
 let single view =
-  match view.view_fields with
+  match active_fields view with
   | [ field ] ->
       field.type_ = "boolean"
       || (field.type_ = "string" && field.options <> [])
   | _ -> false
 
-let confirm view = view.tab >= List.length view.view_fields
+let confirm view =
+  (not (single view)) && view.tab >= List.length (active_fields view)
 
-let current_field view = List.nth_opt view.view_fields view.tab
+let current_field view = List.nth_opt (active_fields view) view.tab
 
-let answer_of view key = List.assoc_opt key view.answers
+let external_field view =
+  match current_field view with
+  | Some field when field.type_ = "external" -> Some field
+  | _ -> None
 
 let custom_input view (field : field) =
   Option.value (List.assoc_opt field.key view.custom) ~default:""
@@ -174,8 +278,15 @@ let remove_answer view key =
     error = "";
   }
 
+(* util/form.ts formLabel: an untitled external field labels by
+   its URL, any other untitled field by its key *)
 let field_label (field : field) =
-  Option.value field.title ~default:field.key
+  match field.title with
+  | Some title -> title
+  | None ->
+      if field.type_ = "external" then
+        Option.value field.url ~default:field.key
+      else field.key
 
 (* util/form.ts formSelected: array answers select row 0; an
    unmatched string answer on a custom field selects the custom
@@ -206,11 +317,15 @@ let text_for view (field : field) =
         match answer_of view field.key with
         | Some (Json.String value) -> value
         | Some (Json.Number value) -> value
-        | _ -> Option.value field.default ~default:"")
+        | _ -> (
+            match field.default with
+            | Some (Json.String value) -> value
+            | Some (Json.Number value) -> value
+            | _ -> ""))
   else custom_input view field
 
 let focus_tab view tab =
-  let count = List.length view.view_fields in
+  let count = List.length (active_fields view) in
   (* form.tsx tabs(): a single field has one tab, so tab/left/
      right navigation stays on it instead of reaching review *)
   let tab =
@@ -228,27 +343,25 @@ let focus_tab view tab =
       }
 
 let create_view ~title ~fields =
+  (* util/form.ts formInitialValues: answer fields (never
+     external) start from their typed default as-is *)
   let answers =
     List.filter_map
       (fun (field : field) ->
         match field.default with
-        | None -> None
-        | Some default ->
-            if field.type_ = "boolean" then
-              Some (field.key, Json.Bool (default = "true"))
-            else if textual field && field.type_ <> "string" then
-              Some (field.key, Json.Number default)
-            else Some (field.key, Json.String default))
+        | Some default when field.type_ <> "external" ->
+            Some (field.key, default)
+        | _ -> None)
       fields
   in
-  (* util/form.ts formInitialValues custom: a string-options
-     custom field whose default is not a configured option
-     starts with that default in the custom input. *)
+  (* formInitialValues custom: a string-options custom field
+     whose default is not a configured option starts with that
+     default in the custom input. *)
   let custom =
     List.filter_map
       (fun (field : field) ->
         match field.default with
-        | Some default
+        | Some (Json.String default)
           when field.type_ = "string" && field.options <> []
                && field.custom
                && not
@@ -271,12 +384,28 @@ let create_view ~title ~fields =
       text = "";
       error = "";
       review_scroll = 0;
+      external_ready = [];
+      effect = None;
     }
     0
 
-(* util/form.ts formValidateValue, over the field data this
-   presenter carries (length/pattern/format/range constraints
-   are not part of [field]; see form_elicitation). *)
+(* JS string length counts UTF-16 code units; minLength/
+   maxLength compare against that, not UTF-8 bytes. *)
+let utf16_length text =
+  let length = String.length text in
+  let rec loop i units =
+    if i >= length then units
+    else
+      let byte = Char.code text.[i] in
+      if byte < 0x80 then loop (i + 1) (units + 1)
+      else if byte < 0xe0 then loop (i + 2) (units + 1)
+      else if byte < 0xf0 then loop (i + 3) (units + 1)
+      else loop (i + 4) (units + 2)
+  in
+  loop 0 0
+
+(* util/form.ts formValidateValue, wording and check order
+   verbatim, over the full constraint set. *)
 let validate_field view (field : field) =
   match answer_of view field.key with
   | None -> if field.required then Some "Answer required" else None
@@ -293,6 +422,49 @@ let validate_field view (field : field) =
         match value with
         | Json.String text ->
             if
+              match field.min_length with
+              | Some min -> utf16_length text < min
+              | None -> false
+            then
+              Some
+                (Printf.sprintf "Must be at least %d characters"
+                   (Option.get field.min_length))
+            else if
+              match field.max_length with
+              | Some max -> utf16_length text > max
+              | None -> false
+            then
+              Some
+                (Printf.sprintf "Must be at most %d characters"
+                   (Option.get field.max_length))
+            else if
+              match field.pattern with
+              | Some pattern ->
+                  Auth_login.form_pattern_match pattern text <> Some true
+              | None -> false
+            then
+              let pattern = Option.get field.pattern in
+              Some
+                (match Auth_login.form_pattern_match pattern text with
+                 | None -> "Invalid pattern: " ^ pattern
+                 | _ -> "Must match pattern: " ^ pattern)
+            else if
+              field.format = Some "email"
+              && not (Auth_login.valid_email text)
+            then Some "Expected an email address"
+            else if
+              field.format = Some "uri"
+              && not (Auth_login.form_valid_url text)
+            then Some "Expected a URL"
+            else if
+              field.format = Some "date"
+              && not (Auth_login.valid_date text)
+            then Some "Expected a date (YYYY-MM-DD)"
+            else if
+              field.format = Some "date-time"
+              && not (Auth_login.form_valid_date_time text)
+            then Some "Expected a date and time"
+            else if
               field.options <> [] && not field.custom
               && not
                    (List.exists
@@ -312,6 +484,22 @@ let validate_field view (field : field) =
             | Some number ->
                 if field.type_ = "integer" && not (Float.is_integer number)
                 then Some "Expected an integer"
+                else if
+                  match field.minimum with
+                  | Some minimum -> number < minimum
+                  | None -> false
+                then
+                  Some
+                    ("Must be at least "
+                    ^ Json.js_number_text (Option.get field.minimum))
+                else if
+                  match field.maximum with
+                  | Some maximum -> number > maximum
+                  | None -> false
+                then
+                  Some
+                    ("Must be at most "
+                    ^ Json.js_number_text (Option.get field.maximum))
                 else None)
         | _ -> Some "Expected a number"
       else if field.type_ = "boolean" then
@@ -322,6 +510,22 @@ let validate_field view (field : field) =
         match value with
         | Json.Array values ->
             if
+              match field.min_items with
+              | Some min -> List.length values < min
+              | None -> false
+            then
+              Some
+                (Printf.sprintf "Select at least %d"
+                   (Option.get field.min_items))
+            else if
+              match field.max_items with
+              | Some max -> List.length values > max
+              | None -> false
+            then
+              Some
+                (Printf.sprintf "Select at most %d"
+                   (Option.get field.max_items))
+            else if
               (not field.custom)
               && List.exists
                    (fun item ->
@@ -335,26 +539,54 @@ let validate_field view (field : field) =
             else None
         | _ -> Some "Expected selections"
 
+(* form.tsx submit(): an unacknowledged external field errors
+   first, then the first invalid active answer field. Inactive
+   fields are neither required nor answerable, so they never
+   block and never reach the reply. *)
 let validate view =
-  List.find_map
-    (fun (field : field) -> validate_field view field)
-    view.view_fields
+  let fields = active_fields view in
+  match
+    List.find_opt
+      (fun (field : field) ->
+        field.type_ = "external"
+        && answer_of view field.key <> Some (Json.Bool true))
+      fields
+  with
+  | Some field ->
+      Some ("External action must be acknowledged: " ^ field_label field)
+  | None ->
+      List.find_map
+        (fun (field : field) ->
+          if field.type_ = "external" then None
+          else validate_field view field)
+        fields
 
-(* form.tsx answered/completed: a field counts only when its
+(* form.tsx answered/completed over the active fields: external
+   completes on acknowledgement, an answer field only when its
    current answer validates. *)
 let answered_count view =
   List.length
     (List.filter
        (fun (field : field) ->
-         answer_of view field.key <> None
-         && validate_field view field = None)
-       view.view_fields)
+         if field.type_ = "external" then
+           answer_of view field.key = Some (Json.Bool true)
+         else
+           answer_of view field.key <> None
+           && validate_field view field = None)
+       (active_fields view))
+
+(* form.tsx reply(): only active fields' defined answers. *)
+let reply_answers view =
+  List.filter_map
+    (fun (field : field) ->
+      Option.map (fun value -> (field.key, value)) (answer_of view field.key))
+    (active_fields view)
 
 let advance view =
   if single view then
     match validate view with
     | Some error -> ({ view with error }, None)
-    | None -> (view, Some (Answered view.answers))
+    | None -> (view, Some (Answered (reply_answers view)))
   else (focus_tab view (view.tab + 1), None)
 
 let drop_last text =
@@ -523,20 +755,29 @@ let commit_input view =
             | Some number when not (Float.is_finite number) ->
                 Error "Expected a number"
             | Some number ->
-                if
-                  field.type_ = "integer"
-                  && not (Float.is_integer number)
-                then Error "Expected an integer"
-                else
-                  (* the answer is the f64 itself; JS printing
-                     keeps 1e20 / 1e-7 exact where int_of_float
-                     overflowed and string_of_float padded *)
-                  Ok
-                    (set_answer view field.key
-                       (Json.Number (Json.js_number_text number)))
+                (* form.tsx commitInput validates the parsed
+                   value (integer/minimum/maximum) before
+                   answering; the answer is the f64 itself, JS
+                   printing keeps 1e20 / 1e-7 exact *)
+                let candidate =
+                  set_answer view field.key
+                    (Json.Number (Json.js_number_text number))
+                in
+                (match validate_field candidate field with
+                 | Some error -> Error error
+                 | None -> Ok candidate)
           else if is_multi && not is_textual then
             Ok (set_multiselect_custom view field text)
-          else Ok (set_answer view field.key (Json.String text))
+          else
+            (* textual string and custom choice commits validate
+               too (length/pattern/format/options): a failed
+               commit keeps the edit open with the error *)
+            let candidate =
+              set_answer view field.key (Json.String text)
+            in
+            (match validate_field candidate field with
+             | Some error -> Error error
+             | None -> Ok candidate)
         in
         (match committed with
          | Error error -> ({ view with error }, false)
@@ -588,6 +829,43 @@ let select_option_at view (field : field) =
         if field.type_ = "multiselect" then
           (toggle_multi view field value, None)
         else pick view field value
+
+(* form.tsx openExternal/copyExternal/acknowledgeExternal: the
+   surface loop performs the side effect and reports back;
+   ready is set only on success, an open failure surfaces the
+   copy-manually error, a copy failure toasts (surface-side). *)
+let external_opened view key =
+  {
+    view with
+    effect = None;
+    error = "";
+    external_ready =
+      if List.mem key view.external_ready then view.external_ready
+      else key :: view.external_ready;
+  }
+
+let external_copied = external_opened
+
+let external_failed view =
+  {
+    view with
+    effect = None;
+    error =
+      "Could not open the browser. Copy the URL and continue manually.";
+  }
+
+let acknowledge_external view (field : field) =
+  if answer_of view field.key = Some (Json.Bool true) then
+    (focus_tab view (view.tab + 1), None)
+  else if not (List.mem field.key view.external_ready) then
+    ( { view with
+        error = "";
+        effect = Some (`Open_external (Option.value field.url ~default:""));
+      },
+      None )
+  else
+    let view = set_answer view field.key (Json.Bool true) in
+    (focus_tab view (view.tab + 1), None)
 
 let step_view view key =
   let field = current_field view in
@@ -642,7 +920,7 @@ let step_view view key =
           | Enter_key -> (
               match validate view with
               | Some error -> ({ view with error }, None)
-              | None -> (view, Some (Answered view.answers)))
+              | None -> (view, Some (Answered (reply_answers view))))
           | Up_key | Char_key "k" ->
               ( { view with
                   review_scroll = max 0 (view.review_scroll - 1)
@@ -650,6 +928,20 @@ let step_view view key =
                 None )
           | Down_key | Char_key "j" ->
               ({ view with review_scroll = view.review_scroll + 1 }, None)
+          | _ -> (view, None))
+      | Some field when field.type_ = "external" -> (
+          (* form.tsx external key layer: return acknowledges
+             (open link, then I finished, then continue), c
+             copies the link; navigation keys already ran above *)
+          match key with
+          | Enter_key -> acknowledge_external view field
+          | Char_key "c" ->
+              ( { view with
+                  effect =
+                    Some
+                      (`Copy_external (Option.value field.url ~default:""));
+                },
+                None )
           | _ -> (view, None))
       | Some field ->
           let field_rows = rows_of view field in
@@ -742,6 +1034,11 @@ let action_label view =
   else
     match current_field view with
     | None -> "submit"
+    | Some field when field.type_ = "external" ->
+        if answer_of view field.key = Some (Json.Bool true) then
+          "continue"
+        else if List.mem field.key view.external_ready then "I finished"
+        else "open link"
     | Some field ->
         if field.type_ = "multiselect" then
           let other =
@@ -754,9 +1051,37 @@ let action_label view =
         else if single view then "submit"
         else "confirm"
 
-(* form.tsx review row: the validation error replaces the
-   value; an unanswered optional field is "(not answered)". *)
+(* form.tsx placeholder memo for the textual textarea *)
+let placeholder (field : field) =
+  if field.type_ = "string" then
+    match field.placeholder with
+    | Some placeholder -> placeholder
+    | None -> (
+        match field.format with
+        | Some "email" -> "name@example.com"
+        | Some "uri" -> "https://example.com"
+        | Some "date" -> "YYYY-MM-DD"
+        | Some "date-time" -> "YYYY-MM-DDTHH:MM:SSZ"
+        | _ -> "Type your answer")
+  else if field.type_ = "number" || field.type_ = "integer" then
+    match (field.minimum, field.maximum) with
+    | Some minimum, Some maximum ->
+        Json.js_number_text minimum ^ "-" ^ Json.js_number_text maximum
+    | Some minimum, None -> "at least " ^ Json.js_number_text minimum
+    | None, Some maximum -> "at most " ^ Json.js_number_text maximum
+    | None, None -> "Type your answer"
+  else "Type your answer"
+
+(* form.tsx review row: external shows Acknowledged /
+   (acknowledgement required); an answer field's validation
+   error replaces the value, an unanswered optional field is
+   "(not answered)". *)
 let display_value view (field : field) =
+  if field.type_ = "external" then
+    if answer_of view field.key = Some (Json.Bool true) then
+      "Acknowledged"
+    else "(acknowledgement required)"
+  else
   match validate_field view field with
   | Some error -> error
   | None -> (

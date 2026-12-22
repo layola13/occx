@@ -6569,34 +6569,61 @@ let question_cancelled_feedback =
    was cancelled. Continue without an answer; make reasonable assumptions \
    and state them."
 
-type form_field = {
-  key : string;
-  title : string option;
-  description : string option;
-  type_ : string;
-  required : bool;
-  custom : bool;
-  default : string option;
-  options : (string * string * string option) list;
-}
+(* Form.Field (schema/src/form.ts) as the presenter carries it:
+   constraints, when conditions and external fields included, so
+   the TUI validates and hides exactly like form.tsx and the
+   core re-validates the same shape on reply. *)
+type form_field = Form_present.field
 
-let form_field_json field =
+let form_field_json (field : form_field) =
+  let opt_string name = function
+    | Some value -> [ (name, Json.String value) ]
+    | None -> []
+  in
+  let opt_int name = function
+    | Some value -> [ (name, Json.Number (string_of_int value)) ]
+    | None -> []
+  in
+  let opt_float name = function
+    | Some value -> [ (name, Json.Number (Json.js_number_text value)) ]
+    | None -> []
+  in
   Json.Object
-    ([
-       ("key", Json.String field.key);
-       ("type", Json.String field.type_);
-       ("required", Json.Bool field.required);
-       ("custom", Json.Bool field.custom);
-     ]
-    @ (match field.title with
-      | Some title -> [ ("title", Json.String title) ]
-      | None -> [])
-    @ (match field.description with
-      | Some description -> [ ("description", Json.String description) ]
-      | None -> [])
+    ([ ("key", Json.String field.key); ("type", Json.String field.type_) ]
+    @ opt_string "title" field.title
+    @ opt_string "description" field.description
+    @ (if field.required then [ ("required", Json.Bool true) ] else [])
+    @ (if field.hidden then [ ("hidden", Json.Bool true) ] else [])
+    @ (match field.when_ with
+       | [] -> []
+       | conditions ->
+           [
+             ( "when",
+               Json.Array
+                 (List.map
+                    (fun (condition : Form_present.when_condition) ->
+                      Json.Object
+                        [
+                          ("key", Json.String condition.when_key);
+                          ("op", Json.String condition.when_op);
+                          ("value", condition.when_value);
+                        ])
+                    conditions) );
+           ])
+    @ opt_string "format" field.format
+    @ opt_int "minLength" field.min_length
+    @ opt_int "maxLength" field.max_length
+    @ opt_string "pattern" field.pattern
+    @ opt_string "placeholder" field.placeholder
+    @ opt_float "minimum" field.minimum
+    @ opt_float "maximum" field.maximum
+    @ opt_int "minItems" field.min_items
+    @ opt_int "maxItems" field.max_items
     @ (match field.default with
-      | Some default -> [ ("default", Json.String default) ]
-      | None -> [])
+       | Some default -> [ ("default", default) ]
+       | None -> [])
+    @ (if field.custom then [ ("custom", Json.Bool true) ] else [])
+    @ opt_string "url" field.url
     @
     if field.options = [] then []
     else
@@ -6610,11 +6637,7 @@ let form_field_json field =
                       ("value", Json.String value);
                       ("label", Json.String label);
                     ]
-                   @
-                   match description with
-                   | Some description ->
-                       [ ("description", Json.String description) ]
-                   | None -> []))
+                   @ opt_string "description" description))
                field.options) );
       ])
 
@@ -6633,57 +6656,133 @@ let read_terminal_line () =
    comma-separated numbers for multiselect, EOF cancels. *)
 let terminal_form ~title fields =
   Printf.printf "%s\n%!" title;
+  (* inactive when-fields are neither asked nor answered;
+     external fields print their URL and wait for an enter
+     acknowledgement; answers validate against the field
+     constraints and re-ask on error (auth/form.ts) *)
   let rec go acc = function
     | [] -> Form_answered (List.rev acc)
-    | field :: rest ->
-        (match field.title with
-        | Some title -> Printf.printf "%s\n%!" title
-        | None -> ());
-        (match field.description with
-        | Some description -> Printf.printf "%s\n%!" description
-        | None -> ());
-        List.iteri
-          (fun index (_, label, description) ->
-            Printf.printf "  %d. %s%s\n%!" (index + 1) label
-              (match description with
-              | Some description -> " - " ^ description
-              | None -> ""))
-          field.options;
-        if field.custom && field.options <> [] then
-          Printf.printf "  Type your own answer\n%!";
-        Printf.printf "> %!";
-        (match read_terminal_line () with
-        | None -> Form_cancelled None
-        | Some line ->
-            let line = String.trim line in
-            let pick text =
-              match int_of_string_opt text with
-              | Some number
-                when number >= 1 && number <= List.length field.options ->
-                  let value, _, _ = List.nth field.options (number - 1) in
-                  Some value
-              | _ -> None
-            in
-            let answer =
-              if field.type_ = "multiselect" then
-                let values =
-                  String.split_on_char ',' line
-                  |> List.filter_map (fun part ->
-                         let part = String.trim part in
-                         match pick part with
-                         | Some value -> Some value
-                         | None -> if part = "" then None else Some part)
+    | (field : form_field) :: rest ->
+        let view =
+          {
+            (Form_present.create_view ~title ~fields) with
+            Form_present.answers = List.rev acc;
+          }
+        in
+        if
+          not
+            (List.exists
+               (fun (active : form_field) -> active.key = field.key)
+               (Form_present.active_fields view))
+        then go acc rest
+        else if field.type_ = "external" then begin
+          (match field.title with
+           | Some title -> Printf.printf "%s\n%!" title
+           | None -> ());
+          (match field.description with
+           | Some description -> Printf.printf "%s\n%!" description
+           | None -> ());
+          Printf.printf "%s\n%!"
+            (Option.value field.url ~default:"");
+          Printf.printf
+            "Complete the external action, then press enter to confirm.\n> %!";
+          match read_terminal_line () with
+          | None -> Form_cancelled None
+          | Some _ -> go ((field.key, Json.Bool true) :: acc) rest
+        end
+        else
+          let rec ask () =
+            (match field.title with
+             | Some title -> Printf.printf "%s\n%!" title
+             | None -> ());
+            (match field.description with
+             | Some description -> Printf.printf "%s\n%!" description
+             | None -> ());
+            if field.type_ = "boolean" then
+              Printf.printf "  1. Yes\n  2. No\n%!"
+            else
+              List.iteri
+                (fun index (_, label, description) ->
+                  Printf.printf "  %d. %s%s\n%!" (index + 1) label
+                    (match description with
+                     | Some description -> " - " ^ description
+                     | None -> ""))
+                field.options;
+            if field.custom && field.options <> [] then
+              Printf.printf "  Type your own answer\n%!";
+            Printf.printf "> %!";
+            match read_terminal_line () with
+            | None -> Form_cancelled None
+            | Some line ->
+                let line = String.trim line in
+                let pick text =
+                  match int_of_string_opt text with
+                  | Some number
+                    when number >= 1
+                         && number <= List.length field.options ->
+                      let value, _, _ =
+                        List.nth field.options (number - 1)
+                      in
+                      Some value
+                  | _ -> None
                 in
-                Json.Array (List.map (fun value -> Json.String value) values)
-              else
-                match pick line with
-                | Some value -> Json.String value
-                | None ->
+                let answer =
+                  if field.type_ = "multiselect" then
+                    let values =
+                      if line = "" then []
+                      else
+                        String.split_on_char ',' line
+                        |> List.filter_map (fun part ->
+                               let part = String.trim part in
+                               match pick part with
+                               | Some value -> Some value
+                               | None ->
+                                   if part = "" then None else Some part)
+                    in
+                    Json.Array
+                      (List.map (fun value -> Json.String value) values)
+                  else if field.type_ = "boolean" then
+                    match String.lowercase_ascii line with
+                    | "1" | "y" | "yes" | "true" -> Json.Bool true
+                    | "2" | "n" | "no" | "false" -> Json.Bool false
+                    | "" -> (
+                        match field.default with
+                        | Some default -> default
+                        | None -> Json.Bool false)
+                    | _ -> Json.String line
+                  else if
+                    field.type_ = "number" || field.type_ = "integer"
+                  then
                     if line = "" then
-                      Json.String (Option.value field.default ~default:"")
-                    else Json.String line
-            in
-            go ((field.key, answer) :: acc) rest)
+                      Option.value field.default ~default:(Json.String "")
+                    else
+                      match float_of_string_opt line with
+                      | Some number when Float.is_finite number ->
+                          Json.Number (Json.js_number_text number)
+                      | _ -> Json.String line
+                  else
+                    match pick line with
+                    | Some value -> Json.String value
+                    | None ->
+                        if line = "" then
+                          Option.value field.default
+                            ~default:(Json.String "")
+                        else Json.String line
+                in
+                let candidate =
+                  {
+                    view with
+                    Form_present.answers =
+                      (field.key, answer) :: view.answers;
+                  }
+                in
+                (match Form_present.validate_field candidate field with
+                 | Some error ->
+                     Printf.printf "%s\n%!" error;
+                     ask ()
+                 | None -> go ((field.key, answer) :: acc) rest)
+          in
+          ask ()
   in
   go [] fields
 
@@ -6691,10 +6790,10 @@ let terminal_form ~title fields =
    reply / cancel it through the server routes), then settle by
    surface. [timeout_ms] bounds the external wait (websearch
    provider selection: 1 minute). *)
-let form_ask ctx ~session_id ~title ~metadata ~fields ?timeout_ms
-    ?cancel_message () =
+let form_ask_deep deep ~session_id ~title ~metadata ~fields ?form_id
+    ?timeout_ms ?cancel_message () =
   let entry =
-    Session_deep.form_create ctx.deep ~id:None ~session_id ~title
+    Session_deep.form_create deep ~id:form_id ~session_id ~title
       ~metadata:(Some metadata)
       ~fields:(List.map form_field_json fields)
   in
@@ -6705,10 +6804,10 @@ let form_ask ctx ~session_id ~title ~metadata ~fields ?timeout_ms
         (match outcome with
         | Form_answered answer ->
             ignore
-              (Session_deep.form_reply ctx.deep ~id:entry.form_id ~answer)
+              (Session_deep.form_reply deep ~id:entry.form_id ~answer)
         | Form_cancelled message ->
             ignore
-              (Session_deep.form_cancel ctx.deep ~id:entry.form_id ~message));
+              (Session_deep.form_cancel deep ~id:entry.form_id ~message));
         outcome
       in
       if !noninteractive_forms then
@@ -6741,21 +6840,7 @@ let form_ask ctx ~session_id ~title ~metadata ~fields ?timeout_ms
              question forms hung with no dialog shown. *)
           match
             Form_present.present ~session_id:(Some session_id) ~title
-              ~fields:
-                (List.map
-                   (fun (field : form_field) ->
-                     {
-                       Form_present.key = field.key;
-                       title = field.title;
-                       description = field.description;
-                       type_ = field.type_;
-                       required = field.required;
-                       custom = field.custom;
-                       default = field.default;
-                       options = field.options;
-                     })
-                   fields)
-              ~timeout_ms
+              ~fields ~timeout_ms
           with
           | Some (Form_present.Answered answer) ->
               settle (Form_answered answer)
@@ -6772,7 +6857,7 @@ let form_ask ctx ~session_id ~title ~metadata ~fields ?timeout_ms
             timeout_ms
         in
         let rec poll () =
-          match Session_deep.form_get ctx.deep entry.form_id with
+          match Session_deep.form_get deep entry.form_id with
           | Some current -> (
               match Json.find "status" current.state with
               | Some (Json.String "answered") -> (
@@ -6800,26 +6885,71 @@ let form_ask ctx ~session_id ~title ~metadata ~fields ?timeout_ms
         settle (terminal_form ~title fields)
       else settle (Form_cancelled cancel_message))
 
+let form_ask ctx = form_ask_deep ctx.deep
+
+(* MCP elicitation (index.ts): the form registers in the deep
+   state and presents on the attached surface like any Form.ask
+   -- the TUI FormPrompt (external URL fields included), the
+   terminal prompt, or a server client poll. Without this the
+   elicitation only registered and polled, so a TUI user never
+   saw the URL/form request and the tool call hung. *)
+let () =
+  Mcp_wiring.elicitation_present_hook :=
+    Some
+      (fun deep (request : Mcp.form_request) ->
+        let fields =
+          List.map
+            (fun (field : Auth_login.form_field) ->
+              Form_present.make_field ~key:field.key ?title:field.title
+                ?description:field.description ~required:field.required
+                ~custom:field.custom ~hidden:field.hidden
+                ?default:field.default
+                ~options:
+                  (List.map
+                     (fun (value, label) ->
+                       ( value,
+                         label,
+                         List.assoc_opt value field.option_descriptions ))
+                     field.options)
+                ?format:field.format ?min_length:field.min_length
+                ?max_length:field.max_length ?pattern:field.pattern
+                ?placeholder:field.placeholder ?minimum:field.minimum
+                ?maximum:field.maximum ?min_items:field.min_items
+                ?max_items:field.max_items
+                ~when_:
+                  (List.map
+                     (fun (key, op, value) ->
+                       {
+                         Form_present.when_key = key;
+                         when_op = op;
+                         when_value = value;
+                       })
+                     field.when_)
+                ?url:field.url field.field_type)
+            request.fields
+        in
+        match
+          form_ask_deep deep ~session_id:request.session_id
+            ~title:request.title ~metadata:request.metadata ~fields
+            ?form_id:request.id ()
+        with
+        | Form_answered answer -> Mcp.Answered answer
+        | Form_cancelled _ -> Mcp.Not_answered)
+
 let question_ask_of ctx =
   fun (request : Tool_task.Question.form_request) ->
     let fields =
       List.map
         (fun (field : Tool_task.Question.field) ->
-          {
-            key = field.key;
-            title = Some field.title;
-            description = Some field.description;
-            type_ = field.type_;
-            (* question.ts toField: not required, may submit unanswered *)
-            required = false;
-            custom = field.custom;
-            default = None;
-            options =
-              List.map
-                (fun (value, label, description) ->
-                  (value, label, Some description))
-                field.options;
-          })
+          (* question.ts toField: not required, may submit unanswered *)
+          Form_present.make_field ~key:field.key ~title:field.title
+            ~description:field.description ~custom:field.custom
+            ~options:
+              (List.map
+                 (fun (value, label, description) ->
+                   (value, label, Some description))
+                 field.options)
+            field.type_)
         request.fields
     in
     match
@@ -7534,18 +7664,12 @@ let websearch_select_provider ctx ~session_id =
             | _first :: _ -> (
                 let fields =
                   [
-                    {
-                      key = "choice";
-                      title = None;
-                      description =
-                        Some
-                          "Allow OpenCode to search the web for up-to-date \
-                           information?";
-                      type_ = "string";
-                      required = true;
-                      custom = false;
-                      default = None;
-                      options =
+                    Form_present.make_field ~key:"choice"
+                      ~description:
+                        "Allow OpenCode to search the web for up-to-date \
+                         information?"
+                      ~required:true
+                      ~options:
                         [
                           ( "allow",
                             "Allow search via "
@@ -7557,8 +7681,8 @@ let websearch_select_provider ctx ~session_id =
                             None );
                           ("choose", "Choose another provider", None);
                           ("disable", "Disable web search", None);
-                        ];
-                    };
+                        ]
+                      "string";
                   ]
                 in
                 match
@@ -7576,21 +7700,16 @@ let websearch_select_provider ctx ~session_id =
                     | Some (Json.String "choose") -> (
                         let fields =
                           [
-                            {
-                              key = "provider";
-                              title = None;
-                              description =
-                                Some "Choose a provider for web search.";
-                              type_ = "string";
-                              required = true;
-                              custom = false;
-                              default = None;
-                              options =
-                                List.map
-                                  (fun (p : Tool_hooks.Websearch.provider) ->
-                                    (p.id, p.name, None))
-                                  providers;
-                            };
+                            Form_present.make_field ~key:"provider"
+                              ~description:
+                                "Choose a provider for web search."
+                              ~required:true
+                              ~options:
+                                (List.map
+                                   (fun (p : Tool_hooks.Websearch.provider) ->
+                                     (p.id, p.name, None))
+                                   providers)
+                              "string";
                           ]
                         in
                         match
@@ -8353,37 +8472,26 @@ let env_secret_handler_of ctx ~session =
     let ask (request : Tool_hooks.Env_secret.form_request) =
       let fields =
         [
-          {
-            key = "status";
-            title = Some "Status";
-            description =
-              Some
-                (Printf.sprintf
-                   "Choose Done once %s is added in OpenCode Secrets."
-                   request.name);
-            type_ = "string";
-            required = true;
-            custom = false;
-            default = None;
-            options =
+          Form_present.make_field ~key:"status" ~title:"Status"
+            ~description:
+              (Printf.sprintf
+                 "Choose Done once %s is added in OpenCode Secrets."
+                 request.name)
+            ~required:true
+            ~options:
               [
                 ("saved", "Done, it is added", None);
                 ("skipped", "Not now", None);
-              ];
-          };
-          {
-            key = "scope";
-            title = Some "Scope";
-            description = None;
-            type_ = "string";
-            required = false;
-            custom = false;
-            default =
-              Some
-                (Tool_hooks.Env_secret.scope_to_string request.default_scope);
-            options =
-              [ ("project", "Project", None); ("global", "Global", None) ];
-          };
+              ]
+            "string";
+          Form_present.make_field ~key:"scope" ~title:"Scope"
+            ~default:
+              (Json.String
+                 (Tool_hooks.Env_secret.scope_to_string
+                    request.default_scope))
+            ~options:
+              [ ("project", "Project", None); ("global", "Global", None) ]
+            "string";
         ]
       in
       let metadata =
@@ -15553,7 +15661,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                                          ~answer:
                                            (Form_present.display_value view
                                               field))
-                                     view.view_fields) );
+                                     (Form_present.active_fields view)) );
                               ("tab", Json.Number (string_of_int view.tab));
                               ( "selected",
                                 Json.Number (string_of_int view.selected) );

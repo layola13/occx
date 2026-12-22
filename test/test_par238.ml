@@ -16,16 +16,9 @@ let check name cond = if not cond then failwith ("test_par238: " ^ name)
 
 let field ?(custom = true) ?(type_ = "string") ?(required = false)
     ?default key options : Form_present.field =
-  {
-    key;
-    title = Some key;
-    description = Some ("Question " ^ key);
-    type_;
-    required;
-    custom;
-    default;
-    options;
-  }
+  Form_present.make_field ~key ~title:key
+    ~description:("Question " ^ key) ~required ~custom ?default
+    ~options type_
 
 let step view key = Form_present.step_view view key
 let chars view text =

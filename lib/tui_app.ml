@@ -420,6 +420,10 @@ type state = {
   sel_autoscroll : (int * int * float) option;
   scrollbar_drag : int option;
   (* transcript scrollbar thumb drag: grab offset within thumb *)
+  sidebar_drag : int option;
+  (* sidebar scrollbox thumb drag: grab offset within thumb *)
+  perm_drag : int option;
+  (* permission edit-diff scrollbox thumb drag: grab offset *)
   (* ui/dialog.tsx backdrop dismiss flag: captured at mouseDown
      (a live selection, or a press inside the dialog content);
      the matching mouseUp outside must not close the dialog *)
@@ -2960,6 +2964,8 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       sel_clip = None;
       sel_autoscroll = None;
       scrollbar_drag = None;
+      sidebar_drag = None;
+      perm_drag = None;
       dialog_dismiss_blocked = false;
       autocomplete_offset = 0;
       composer_press = None;
@@ -3487,11 +3493,17 @@ let clear_leader state =
    asker itself. *)
 let visible_form state =
   match (state.form_prompt, state.form_owner) with
-  | Some view, Some owner when in_viewed_subtree state owner -> Some view
+  | Some view, Some owner
+    when owner = "global" || in_viewed_subtree state owner ->
+      Some view
   | Some view, None -> Some view
   | _ -> None
 
-let form_visible_for state owner = in_viewed_subtree state owner
+(* routes/session/index.tsx forms(): the "global" owner (MCP
+   elicitation) shows on every session route; a session form
+   shows on its own route and every ancestor's. *)
+let form_visible_for state owner =
+  owner = "global" || in_viewed_subtree state owner
 
 (* The pending permission renders only in its owning session
    (or an ancestor of the requesting child session, matching
@@ -4900,6 +4912,8 @@ let switch_session state (session : Session.t) =
       sel_autoscroll = None;
       mouse_press = None;
       scrollbar_drag = None;
+      sidebar_drag = None;
+      perm_drag = None;
       tab_dragging = None;
       tab_preview = None;
       tab_did_drag = false;
@@ -14769,7 +14783,9 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
   in
   let seg ?(bold = false) text fg = (text, fg, bold) in
   let blank = row [] in
-  let fields = view.view_fields in
+  (* form.tsx fields(): tabs/review/count run over the active
+     fields only (when-hidden fields leave no tab) *)
+  let fields = Form_present.active_fields view in
   let count = List.length fields in
   (* form.rs truncate(label, max): overlong labels keep max-1
      chars, trimmed, plus an ellipsis *)
@@ -14880,8 +14896,14 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
                 seg (truncate_label 40 (Form_present.field_label field) ^ ": ")
                   muted;
                 seg (Form_present.display_value view field)
-                  (if Form_present.validate_field view field <> None then
-                     theme.Tui_theme.text_feedback_error.base
+                  (if field.type_ = "external" then
+                     if
+                       Form_present.answer_of view field.key
+                       = Some (Json.Bool true)
+                     then theme.Tui_theme.text_feedback_success.base
+                     else theme.Tui_theme.text_feedback_error.base
+                   else if Form_present.validate_field view field <> None
+                   then theme.Tui_theme.text_feedback_error.base
                    else if Form_present.answer_of view field.key = None then
                      muted
                    else base);
@@ -14916,12 +14938,60 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
                 ];
             ]
           in
-          if Form_present.textual field then
+          if field.type_ = "external" then
+            (* form.tsx external body: title, description, the
+               URL in the action color, then the state line *)
+            (match field.title with
+             | Some title ->
+                 [ row [ seg "  " base; seg (Tui.truncate (max 1 (width - 4)) title) base ] ]
+             | None -> [])
+            @ (match field.description with
+               | Some description ->
+                   [
+                     row
+                       [
+                         seg "  " muted;
+                         seg (Tui.truncate (max 1 (width - 4)) description) muted;
+                       ];
+                   ]
+               | None -> [])
+            @ [
+                row
+                  [
+                    seg "  " base;
+                    seg
+                      (Tui.truncate (max 1 (width - 4))
+                         (Option.value field.url ~default:""))
+                      theme.Tui_theme.text_action_primary.base;
+                  ];
+                row
+                  [
+                    seg "  " base;
+                    seg
+                      (if
+                         Form_present.answer_of view field.key
+                         = Some (Json.Bool true)
+                       then "\u{2713} Acknowledged"
+                       else if List.mem field.key view.external_ready then
+                         "Complete the external action, then press enter to confirm."
+                       else
+                         "Open or copy the URL, complete the external action, then confirm.")
+                      (if
+                         Form_present.answer_of view field.key
+                         = Some (Json.Bool true)
+                       then theme.Tui_theme.text_feedback_success.base
+                       else muted);
+                  ];
+              ]
+          else if Form_present.textual field then
             heading @ [ blank ]
             @ (if view.text = "" then
                  [
                    row
-                     [ seg "   " base; seg "Type your answer" muted ];
+                     [
+                       seg "   " base;
+                       seg (Form_present.placeholder field) muted;
+                     ];
                  ]
                else
                  (* the textarea keeps pasted newlines as rows *)
@@ -15035,11 +15105,15 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
       (if Form_present.single view then [] else hint "\u{21c6}" "tab")
       @ (if
            (not (Form_present.confirm view)) && not textual
+           && Form_present.external_field view = None
            && not view.editing
          then hint "\u{2191}\u{2193}" "select"
          else [])
       @ (if review_overflows then hint "\u{2191}\u{2193}" "scroll" else [])
       @ hint "enter" (Form_present.action_label view)
+      @ (if Form_present.external_field view <> None then
+           hint "c" "copy"
+         else [])
       @ hint "esc"
           (if view.editing && not textual then "close" else "dismiss")
       @ (match origin with
@@ -15124,14 +15198,15 @@ let form_mouse_step_action state kind ~x ~y =
         let tab_at () =
           if (not has_tabs) || row <> tabs_row then None
           else
+            let active = Form_present.active_fields view in
             let labels =
               List.map
                 (fun field ->
                   truncate_label 24 (Form_present.field_label field))
-                view.view_fields
+                active
               @ [ "Submit" ]
             in
-            let count = List.length view.view_fields in
+            let count = List.length active in
             let total =
               List.fold_left
                 (fun acc l -> acc + Tui.text_width l + 3)
@@ -15196,12 +15271,13 @@ let form_mouse_step_action state kind ~x ~y =
               | Some field -> Form_present.textual field
               | None -> false
             in
-            let count = List.length view.view_fields in
+            let count = List.length (Form_present.active_fields view) in
             let hints =
               (if Form_present.single view then []
                else [ ("tab", "\u{21c6} tab  ") ])
               @ (if
                    (not (Form_present.confirm view)) && not textual
+                   && Form_present.external_field view = None
                    && not view.editing
                  then [ ("select", "\u{2191}\u{2193} select  ") ]
                  else [])
@@ -15210,9 +15286,12 @@ let form_mouse_step_action state kind ~x ~y =
                    && count > max 3 (h - 14)
                  then [ ("scroll", "\u{2191}\u{2193} scroll  ") ]
                  else [])
+              @ [ ( "enter",
+                    "enter " ^ Form_present.action_label view ^ "  " ) ]
+              @ (if Form_present.external_field view <> None then
+                   [ ("copy", "c copy  ") ]
+                 else [])
               @ [
-                  ( "enter",
-                    "enter " ^ Form_present.action_label view ^ "  " );
                   ( "esc",
                     "esc "
                     ^ (if view.editing && not textual then "close"
@@ -15254,18 +15333,53 @@ let form_mouse_step_action state kind ~x ~y =
          | `Release -> (
              match footer_at () with
              | Some "enter" ->
-                 if Form_present.confirm view then
+                 (* form.tsx footer enter: submit on review,
+                    acknowledge on an external field *)
+                 if
+                   Form_present.confirm view
+                   || Form_present.external_field view <> None
+                 then
                    let view, outcome =
                      Form_present.step_view view Form_present.Enter_key
                    in
                    apply view outcome
                  else (state, None, None)
+             | Some "copy" ->
+                 let view, outcome =
+                   Form_present.step_view view (Form_present.Char_key "c")
+                 in
+                 apply view outcome
              | Some "esc" -> (state, Some Form_present.Cancelled, None)
              | Some "view" -> (
                  match state.form_owner with
                  | Some owner -> (state, None, Some (Activate_session owner))
                  | None -> (state, None, None))
              | _ -> (
+                 match
+                   (* external URL row onMouseUp opens the link *)
+                   match Form_present.external_field view with
+                   | Some field
+                     when (not (Form_present.confirm view))
+                          && row
+                             = body_top
+                               + (if field.title <> None then 1 else 0)
+                               + if field.description <> None then 1
+                                 else 0 ->
+                       Some field
+                   | _ -> None
+                 with
+                 | Some field ->
+                     apply
+                       {
+                         view with
+                         error = "";
+                         effect =
+                           Some
+                             (`Open_external
+                                (Option.value field.url ~default:""));
+                       }
+                       None
+                 | None -> (
                  match tab_at () with
                  | Some tab ->
                      apply (Form_present.select_tab view tab) None
@@ -15279,7 +15393,7 @@ let form_mouse_step_action state kind ~x ~y =
                            Form_present.confirm_option view
                          in
                          apply view outcome
-                     | None -> (state, None, None))))
+                     | None -> (state, None, None)))))
          | _ -> (state, None, None))
 
 let form_mouse_step state kind ~x ~y =
@@ -18556,6 +18670,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           tab_did_drag = false;
           pane_resizing = None;
           scrollbar_drag = None;
+          sidebar_drag = None;
+          perm_drag = None;
           sel_autoscroll = None;
           text_selecting = false;
           (* a selection still marked selecting when no button
@@ -18617,7 +18733,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
     when (not hover)
          && (kind = `Drag || kind = `Release)
          && state.mouse_press = None && state.tab_dragging = None
-         && state.scrollbar_drag = None && not state.text_selecting ->
+         && state.scrollbar_drag = None && state.sidebar_drag = None
+         && state.perm_drag = None && not state.text_selecting ->
       (* Motion/release with no press behind it: the release was
          lost outside the window or the terminal reports plain
          movement as button-held. It is hover, never a selection
@@ -20083,6 +20200,199 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         in
         ( scrollbar_to { state with scrollbar_drag = Some grab } grab y,
           Continue )
+      else if state.sidebar_drag <> None || state.perm_drag <> None then
+        (* sidebar / permission-diff scrollbox thumb drags
+           (opentui ScrollBar: drag moves, release ends) *)
+        let layout = layout_of ~width:w state in
+        let strip = if layout.tabs_horizontal then 1 else 0 in
+        let sidebar_to state grab =
+          match sidebar_geometry ~width:w layout with
+          | None -> state
+          | Some (_sidebar_x, sidebar_w) -> (
+              match
+                Tui_sidebar.scrollbar_geometry ~width:sidebar_w
+                  ~height:(h - strip)
+                  { state.sidebar with visible = true }
+              with
+              | None -> state
+              | Some (head, body_height, total, _offset, _thumb_y, thumb_h) ->
+                  let start =
+                    max 0
+                      (min (body_height - thumb_h)
+                         (y - strip - head - grab))
+                  in
+                  let offset =
+                    if body_height - thumb_h <= 0 then total - body_height
+                    else
+                      start * (total - body_height)
+                      / (body_height - thumb_h)
+                  in
+                  {
+                    state with
+                    sidebar =
+                      Tui_sidebar.scroll_sidebar_to ~total ~body_height
+                        ~offset state.sidebar;
+                  })
+        in
+        let perm_to state grab =
+          let pad = if layout.content_width < 44 then 1 else 2 in
+          let inner = max 1 (layout.content_width - (2 * pad)) in
+          let metrics = ref (0, 0, 0, 0) in
+          let box =
+            Tui_live.permission_lines ~color:false
+              ~waiting:(permission_waiting state)
+              ~diff_view:(diff_view_setting state)
+              ~diff_wrap:(diff_wrap_of_setting state)
+              ~fullscreen_key:(permission_fullscreen_key state)
+              ~height:h ~scroll_metrics:metrics ~width:inner
+              (enrich_permission state)
+          in
+          let header_len, room, total, _offset = !metrics in
+          if room <= 0 || total <= room then state
+          else
+            let box_top = h - 1 - List.length box in
+            let thumb_h = max 1 (room * room / total) in
+            let start =
+              max 0 (min (room - thumb_h) (y - box_top - header_len - grab))
+            in
+            let offset =
+              if room - thumb_h <= 0 then total - room
+              else start * (total - room) / (room - thumb_h)
+            in
+            {
+              state with
+              live = Tui_live.permission_set_scroll state.live offset;
+            }
+        in
+        (match kind with
+         | `Drag ->
+             let state =
+               match state.sidebar_drag with
+               | Some grab -> sidebar_to state grab
+               | None -> state
+             in
+             let state =
+               match state.perm_drag with
+               | Some grab -> perm_to state grab
+               | None -> state
+             in
+             (state, Continue)
+         | `Release ->
+             ({ state with sidebar_drag = None; perm_drag = None }, Continue)
+         | _ -> (state, Continue))
+      else if
+        kind = `Press `Left && state.dialog = None && state.panel = None
+        && state.connect_view = None
+        &&
+        (* sidebar scrollbox track press: thumb grab or track jump *)
+        (let layout = layout_of ~width:w state in
+         let strip = if layout.tabs_horizontal then 1 else 0 in
+         match sidebar_geometry ~width:w layout with
+         | None -> false
+         | Some (sidebar_x, sidebar_w) -> (
+             match
+               Tui_sidebar.scrollbar_geometry ~width:sidebar_w
+                 ~height:(h - strip)
+                 { state.sidebar with visible = true }
+             with
+             | None -> false
+             | Some (head, body_height, _total, _offset, _thumb_y, _thumb_h) ->
+                 x = sidebar_x + sidebar_w - 1
+                 && y >= strip + head
+                 && y < strip + head + body_height))
+      then
+        let layout = layout_of ~width:w state in
+        let strip = if layout.tabs_horizontal then 1 else 0 in
+        let sidebar_x, sidebar_w =
+          Option.get (sidebar_geometry ~width:w layout)
+        in
+        ignore sidebar_x;
+        let head, body_height, total, _offset, thumb_y, thumb_h =
+          Option.get
+            (Tui_sidebar.scrollbar_geometry ~width:sidebar_w
+               ~height:(h - strip)
+               { state.sidebar with visible = true })
+        in
+        let row = y - strip - head in
+        let grab =
+          if row >= thumb_y && row < thumb_y + thumb_h then row - thumb_y
+          else thumb_h / 2
+        in
+        let start =
+          max 0 (min (body_height - thumb_h) (row - grab))
+        in
+        let offset =
+          if body_height - thumb_h <= 0 then total - body_height
+          else start * (total - body_height) / (body_height - thumb_h)
+        in
+        ( {
+            state with
+            sidebar_drag = Some grab;
+            sidebar =
+              Tui_sidebar.scroll_sidebar_to ~total ~body_height ~offset
+                state.sidebar;
+          },
+          Continue )
+      else if
+        kind = `Press `Left
+        && awaiting_visible_permission state && not (is_home state)
+        && state.dialog = None && state.panel = None
+        && state.connect_view = None
+        &&
+        (* permission edit-diff scrollbox track press *)
+        (let layout = layout_of ~width:w state in
+         let pad = if layout.content_width < 44 then 1 else 2 in
+         let inner = max 1 (layout.content_width - (2 * pad)) in
+         let metrics = ref (0, 0, 0, 0) in
+         let box =
+           Tui_live.permission_lines ~color:false
+             ~waiting:(permission_waiting state)
+             ~diff_view:(diff_view_setting state)
+             ~diff_wrap:(diff_wrap_of_setting state)
+             ~fullscreen_key:(permission_fullscreen_key state) ~height:h
+             ~scroll_metrics:metrics ~width:inner
+             (enrich_permission state)
+         in
+         let header_len, room, total, _offset = !metrics in
+         let box_top = h - 1 - List.length box in
+         total > room && room > 0
+         && x = layout.tabs_width + pad + inner - 1
+         && y >= box_top + header_len
+         && y < box_top + header_len + room)
+      then
+        let layout = layout_of ~width:w state in
+        let pad = if layout.content_width < 44 then 1 else 2 in
+        let inner = max 1 (layout.content_width - (2 * pad)) in
+        let metrics = ref (0, 0, 0, 0) in
+        let box =
+          Tui_live.permission_lines ~color:false
+            ~waiting:(permission_waiting state)
+            ~diff_view:(diff_view_setting state)
+            ~diff_wrap:(diff_wrap_of_setting state)
+            ~fullscreen_key:(permission_fullscreen_key state) ~height:h
+            ~scroll_metrics:metrics ~width:inner
+            (enrich_permission state)
+        in
+        let header_len, room, total, offset = !metrics in
+        let box_top = h - 1 - List.length box in
+        let thumb_h = max 1 (room * room / total) in
+        let thumb_y = offset * (room - thumb_h) / max 1 (total - room) in
+        let row = y - box_top - header_len in
+        let grab =
+          if row >= thumb_y && row < thumb_y + thumb_h then row - thumb_y
+          else thumb_h / 2
+        in
+        let start = max 0 (min (room - thumb_h) (row - grab)) in
+        let offset =
+          if room - thumb_h <= 0 then total - room
+          else start * (total - room) / (room - thumb_h)
+        in
+        ( {
+            state with
+            perm_drag = Some grab;
+            live = Tui_live.permission_set_scroll state.live offset;
+          },
+          Continue )
       else if
         awaiting_visible_permission state && not (is_home state)
         && state.dialog = None && state.panel = None
@@ -21015,7 +21325,46 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  && x < layout.tabs_width + layout.content_width
                  && y >= strip && y < strip + view
                in
-               if over_sidebar then
+               let over_permission =
+                 (* permission.tsx EditBody scrollbox wheel *)
+                 if
+                   (not (awaiting_visible_permission state))
+                   || is_home state
+                 then false
+                 else
+                   let pad =
+                     if layout.content_width < 44 then 1 else 2
+                   in
+                   let inner =
+                     max 1 (layout.content_width - (2 * pad))
+                   in
+                   let metrics = ref (0, 0, 0, 0) in
+                   let box =
+                     Tui_live.permission_lines ~color:false
+                       ~waiting:(permission_waiting state)
+                       ~diff_view:(diff_view_setting state)
+                       ~diff_wrap:(diff_wrap_of_setting state)
+                       ~fullscreen_key:(permission_fullscreen_key state)
+                       ~height:h ~scroll_metrics:metrics ~width:inner
+                       (enrich_permission state)
+                   in
+                   let header_len, room, total, _offset = !metrics in
+                   let box_top = h - 1 - List.length box in
+                   total > room && room > 0
+                   && x >= layout.tabs_width + pad
+                   && x < layout.tabs_width + pad + inner
+                   && y >= box_top + header_len
+                   && y < box_top + header_len + room
+               in
+               if over_permission then
+                 let state, delta = scroll_step state direction in
+                 ( {
+                     state with
+                     live =
+                       Tui_live.permission_scroll_by state.live delta;
+                   },
+                   Continue )
+               else if over_sidebar then
                  (* sidebar.tsx scrollbox wheel *)
                  let state, delta = scroll_step state direction in
                  let body_height = max 1 (h - strip) in

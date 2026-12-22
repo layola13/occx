@@ -28,16 +28,8 @@ let model id ?(favorite = false) ?favorite_rank ?recent_rank () :
   }
 
 let field key options : Form_present.field =
-  {
-    key;
-    title = Some key;
-    description = None;
-    type_ = "string";
-    required = true;
-    custom = false;
-    default = None;
-    options;
-  }
+  Form_present.make_field ~key ~title:key ~required:true ~options
+    "string"
 
 let () =
   (* --- configDirectories: config first, ancestors root->cwd,
