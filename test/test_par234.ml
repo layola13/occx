@@ -63,14 +63,15 @@ let () =
   check "revert no files no file block"
     (not (contains one "src/main.ml"))
 
-(* --- errorMessage fallback (util/error.ts): lowercase --- *)
+(* --- errors.rs message(): empty message shows the structured
+   error as pretty JSON (par268) --- *)
 let () =
   let idle =
     Message.idle ~error:(error "") "error"
     |> Tui_message.message_lines_flat ~color:false ~width:60
     |> join
   in
-  check "idle error fallback" (contains idle "Error: unknown error");
+  check "idle error fallback" (contains idle "\"type\": \"unknown\"");
   let assistant =
     Message.assistant ~agent:"build"
       ~model:{ Message.providerID = "p"; id = "m"; variant = None }
@@ -78,7 +79,7 @@ let () =
     |> Tui_message.message_lines_flat ~color:false ~width:60
     |> join
   in
-  check "footer error fallback" (contains assistant "Error: unknown error")
+  check "footer error fallback" (contains assistant "\"type\": \"unknown\"")
 
 (* --- SessionNoticeMessageV2: empty synthetic still a row;
    completion suffix is unconditional truncateWidth --- *)
