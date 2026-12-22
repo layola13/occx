@@ -4023,7 +4023,8 @@ let markdown_line_cache =
     ~size_of:(fun entry -> lines_bytes entry.ml_lines)
 
 let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
-    ?(mode = Rendered) ?fg ?(italic = false) ~width text =
+    ?(mode = Rendered) ?fg ?(italic = false) ?(at_eof = true) ~width
+    text =
   let md = theme.Tui_theme.markdown in
   let base_fg = Option.value fg ~default:md.text in
   let width = max 1 width in
@@ -4034,7 +4035,12 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
        | Some c -> Printf.sprintf "%d,%d,%d" c.Tui_theme.r c.g c.b
        | None -> "-")
   in
-  (* CRLF input: the \r is line-ending, not content.  A tab in
+  (* Line endings are \n, \r\n or a lone \r (CommonMark): a
+     CR-only document is lines, not one line with embedded CRs.
+     [at_eof] is false for a container chunk followed by more
+     source, so a trailing backslash there is a hard break, not
+     the literal backslash it is at the very end of the text.
+     A tab in
      the leading whitespace run advances to the next
      multiple-of-4 column (CommonMark tab stops), so "\tcode",
      " \t# head" and "\t- item" are indented code blocks, not a
@@ -4053,17 +4059,25 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     if stop = col then line
     else String.make col ' ' ^ String.sub line stop (len - stop)
   in
+  let text =
+    if not (contains text "\r") then text
+    else
+      let buf = Buffer.create (String.length text) in
+      let len = String.length text in
+      let rec go i =
+        if i < len then
+          if text.[i] = '\r' then (
+            Buffer.add_char buf '\n';
+            go (if i + 1 < len && text.[i + 1] = '\n' then i + 2 else i + 1))
+          else (
+            Buffer.add_char buf text.[i];
+            go (i + 1))
+      in
+      go 0;
+      Buffer.contents buf
+  in
   let lines =
-    map_tail
-      (fun line ->
-        let len = String.length line in
-        let line =
-          if len > 0 && line.[len - 1] = '\r' then
-            String.sub line 0 (len - 1)
-          else line
-        in
-        expand_leading_tabs line)
-      (String.split_on_char '\n' text)
+    map_tail expand_leading_tabs (String.split_on_char '\n' text)
   in
   (* fence state: (marker char, opening run length, info-string
      language); the language selects the syntax grammar, as
@@ -4470,21 +4484,26 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     (len >= 2 && line.[len - 1] = ' ' && line.[len - 2] = ' ')
     || trailing_backslash_odd line
   in
-  let para_segment_text lines =
+  let para_segment_text ~last_is_eof lines =
+    let last_index = List.length lines - 1 in
     lines
-    |> map_tail (fun line ->
+    |> mapi_tail (fun i line ->
            let t = trim line in
            let len = String.length t in
-           (* only a backslash immediately before the newline is
+           (* only a backslash immediately before a newline is
               the hard-break marker: one before trailing spaces
-              (the two-space break) stays literal *)
-           if trailing_backslash_odd line then
-             trim (String.sub t 0 (len - 1))
+              (the two-space break) stays literal, and so does
+              one at the very end of the text, where no newline
+              follows it *)
+           if
+             trailing_backslash_odd line
+             && not (last_is_eof && i = last_index)
+           then trim (String.sub t 0 (len - 1))
            else t)
     |> List.filter (fun t -> t <> "")
     |> String.concat " "
   in
-  let render_paragraph lines =
+  let render_paragraph ~para_at_eof lines =
     (* split at hard breaks, reflow each segment. Rendered
        segments go through the same bounded line cache as single
        lines: a completed paragraph is immutable, and re-running
@@ -4500,10 +4519,24 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             segments (List.rev (line :: cur) :: acc) [] rest
           else segments acc (line :: cur) rest
     in
+    let all_segments = segments [] [] lines in
+    let last_content_segment =
+      let rec go i = function
+        | [] -> -1
+        | segment :: rest ->
+            let later = go (i + 1) rest in
+            if later >= 0 then later else if segment = [] then -1 else i
+      in
+      go 0 all_segments
+    in
     let rendered_segments =
-      map_tail
-        (fun segment ->
-          let text = para_segment_text segment in
+      mapi_tail
+        (fun index segment ->
+          let text =
+            para_segment_text
+              ~last_is_eof:(para_at_eof && index = last_content_segment)
+              segment
+          in
           if text = "" then (text, [])
           else
             let cache_key = key_prefix ^ "para|" ^ text in
@@ -4518,7 +4551,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                   cache_put markdown_line_cache cache_key
                     { ml_theme = theme; ml_lines = rendered; ml_fence = false };
                 (text, rendered))
-        (segments [] [] lines)
+        all_segments
     in
     ( concat_map_tail snd rendered_segments,
       String.concat " "
@@ -4539,6 +4572,126 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
            String.length rest > 0 && (rest.[0] = ' ' || rest.[0] = '\t')
          then String.sub rest 1 (String.length rest - 1)
          else rest)
+  in
+  (* Whether collected container lines end inside an open
+     paragraph -- the only block a lazy (unmarked) continuation
+     line may join (CommonMark).  After a heading, fence, rule,
+     indented code, HTML block, table, reference/footnote
+     definition or setext heading inside a quote or list item,
+     an unmarked line is outside the container, not a new
+     paragraph inside it; inside a nested quote/list it joins
+     only that container's open paragraph. *)
+  let inner_open_para lines =
+    let strip_containers line =
+      let rec go l =
+        match quote_strip l with
+        | Some inner -> go inner
+        | None -> (
+            match list_item l with
+            | Some (_, _, item) -> go item
+            | None -> l)
+      in
+      go line
+    in
+    (* scan state: fence, html terminator, table open, previous
+       block kind, reference-definition state awaiting its
+       continuation, footnote verbatim continuation *)
+    let rec scan fence html table prev_kind prev_stripped ref_state footnote =
+      function
+      | [] -> prev_kind = `Para && fence = None && html = None && not table
+      | line :: rest ->
+          let stripped = strip_containers line in
+          if fence <> None then
+            let fence =
+              match fence with
+              | Some f when fence_close f stripped -> None
+              | other -> other
+            in
+            scan fence html table `Other stripped None false rest
+          else if html <> None then
+            let html =
+              match html with
+              | Some terminator
+                when (terminator = "" && trim line = "")
+                     || html_block_ends terminator stripped ->
+                  None
+              | other -> other
+            in
+            scan fence html table
+              (if trim line = "" then `Blank else `Other)
+              stripped None false rest
+          else if trim line = "" then
+            scan fence html false `Blank stripped ref_state footnote rest
+          else if
+            (match ref_state with
+             | Some state -> ref_def_continuation state stripped
+             | None -> false)
+            || (footnote && leading_spaces line >= 4)
+          then scan fence html false `Other stripped None footnote rest
+          else
+            let is_delimiter =
+              prev_kind = `Para && contains prev_stripped "|"
+              &&
+              match table_delimiter stripped with
+              | Some aligns ->
+                  List.length (split_table_row prev_stripped)
+                  = List.length aligns
+              | None -> false
+            in
+            let table_row =
+              table && fence_open stripped = None
+              && heading_level stripped = None && not (is_hr stripped)
+              && list_item stripped = None
+              && quote_strip stripped = None
+              && html_block_start stripped = None
+            in
+            let kind =
+              if is_delimiter || table_row then `Table
+              else if fence_open stripped <> None then `Other
+              else if
+                html_block_start stripped <> None
+                || html_block_type7 stripped
+              then `Other
+              else if heading_level stripped <> None || is_hr stripped
+              then `Other
+              else if setext_level stripped <> None && prev_kind = `Para
+              then `Other
+              else if is_ref_def stripped then `Other
+              else if trim stripped = "" then `Other
+              else if
+                leading_spaces stripped >= 4
+                && (prev_kind = `Blank || prev_kind = `Code
+                   || prev_kind = `Start)
+              then `Code
+              else if
+                is_para_line stripped || is_para_continuation stripped
+                || is_para_continuation line
+              then `Para
+              else `Other
+            in
+            let fence =
+              match kind with
+              | `Other -> fence_open stripped
+              | _ -> None
+            in
+            let html =
+              match html_block_start stripped with
+              | Some terminator
+                when not (html_block_ends terminator stripped) ->
+                  Some terminator
+              | Some _ -> None
+              | None ->
+                  if html_block_type7 stripped then Some "" else None
+            in
+            scan fence html (kind = `Table) kind stripped
+              (match ref_def_state stripped with
+               | `Invalid -> None
+               | state -> Some state)
+              (ref_def_state stripped = `Footnote
+              || (footnote && leading_spaces line >= 4))
+              rest
+    in
+    scan None None false `Start "" None false lines
   in
   let render_list_item indent kind item =
     let marker =
@@ -4608,7 +4761,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
      "> para" joins the item); only a list whose item itself
      opens a container dedents. *)
   let dedent_chunks ~in_list lines =
-    let nested_threshold prev =
+    let nested_threshold prev_line prev =
       match quote_strip prev with
       | Some inner ->
           if trim inner = "" then None
@@ -4616,8 +4769,24 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
       | None -> (
           match list_item prev with
           | Some (indent, kind, item)
-            when in_list || quote_strip item <> None
-                 || list_item item <> None ->
+            when (in_list || quote_strip item <> None
+                 || list_item item <> None)
+                 (* an ordered item not starting at 1 (or an empty
+                    item) after a paragraph line never opened a
+                    nested list: it is paragraph text, and the
+                    following base-level line continues that
+                    paragraph instead of dedenting out of a list
+                    that does not exist ("- a" / "  3. b" /
+                    "  4. c" is one item paragraph) *)
+                 && not
+                      (is_para_continuation prev
+                      && list_item prev <> None
+                      &&
+                      match prev_line with
+                      | Some before ->
+                          is_para_line before
+                          || is_para_continuation before
+                      | None -> false) ->
               let marker_w =
                 match kind with
                 | `Bullet _ -> 2
@@ -4633,7 +4802,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
        dedents; a blank line suspends it (the blank already
        separates, and splitting there would drop it) until an
        indented continuation resumes the nested block. *)
-    let rec go chunks cur active saw_blank fence html = function
+    let rec go chunks cur active saw_blank fence html prev_line = function
       | [] -> List.rev (List.rev cur :: chunks)
       | (line, explicit) :: tl ->
           let split =
@@ -4647,7 +4816,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
           let active, saw_blank =
             if trim line = "" then (active, true)
             else
-              match nested_threshold line with
+              match nested_threshold prev_line line with
               | Some _ as threshold -> (threshold, false)
               | None -> (
                   match active with
@@ -4682,13 +4851,17 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                               (None, Some "")
                             else (None, None))))
           in
+          let prev_line =
+            if trim line = "" then None else Some line
+          in
           if split then
             go (List.rev cur :: chunks) [ line ] active saw_blank fence
-              html tl
+              html prev_line tl
           else
-            go chunks (line :: cur) active saw_blank fence html tl
+            go chunks (line :: cur) active saw_blank fence html
+              prev_line tl
     in
-    go [] [] None false None None lines
+    go [] [] None false None None None lines
     |> List.filter (fun chunk -> chunk <> [])
   in
   (* A list item holding block content: a loose item's second
@@ -4738,10 +4911,20 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 match fence with
                 | Some f ->
                     let stripped = strip_indent next in
-                    let fence =
-                      if fence_close f stripped then None else Some f
-                    in
-                    collect fence ((stripped, true) :: acc) true tl
+                    if
+                      trim next <> ""
+                      && leading_spaces next < content_indent
+                      && not (fence_close f stripped)
+                    then
+                      (* an unindented line is not fence content of
+                         the item: the container (and its fence)
+                         ends before it *)
+                      (List.rev acc, saw_indented, next :: tl)
+                    else
+                      let fence =
+                        if fence_close f stripped then None else Some f
+                      in
+                      collect fence ((stripped, true) :: acc) true tl
                 | None ->
                     if trim next = "" then
                       let rec peek = function
@@ -4759,15 +4942,13 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                         ((stripped, true) :: acc) true tl
                     else if list_item next <> None then
                       (List.rev acc, saw_indented, next :: tl)
-                    else
-                      let last =
-                        match acc with [] -> item | (l, _) :: _ -> l
-                      in
-                      if
-                        is_para_continuation next
-                        && (is_para_line last || quote_strip last <> None)
-                      then collect None ((next, false) :: acc) saw_indented tl
-                      else (List.rev acc, saw_indented, next :: tl))
+                    else if
+                      is_para_continuation next
+                      && inner_open_para
+                           (item
+                           :: map_tail fst (List.rev acc))
+                    then collect None ((next, false) :: acc) saw_indented tl
+                    else (List.rev acc, saw_indented, next :: tl))
           in
           let collected, saw_indented, remaining =
             collect (fence_open item) [] false rest
@@ -4910,9 +5091,8 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                       collect ((stripped, true) :: inner) tl
                   | None
                     when is_para_continuation next
-                         && (match inner with
-                             | (last, _) :: _ -> trim last <> ""
-                             | [] -> false) ->
+                         && inner_open_para
+                              (map_tail fst (List.rev inner)) ->
                       collect ((next, false) :: inner) tl
                   | None -> (List.rev inner, next :: tl))
               | [] -> (List.rev inner, [])
@@ -4931,16 +5111,38 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             let rendered =
               if inner = [] then [ styled ~color md.block_quote "│ " ]
               else
-                dedent_chunks ~in_list:false inner
+                let chunks = dedent_chunks ~in_list:false inner in
+                let last_chunk = List.length chunks - 1 in
+                chunks
                 |> concat_map_tail (fun chunk ->
                        markdown_lines ~color ~theme ~mode
                          ~fg:md.block_quote ~italic:true
+                         ~at_eof:
+                           (at_eof && remaining = []
+                           && chunk == List.nth chunks last_chunk)
                          ~width:(max 1 (width - 2))
                          (String.concat "\n" chunk))
                 |> map_tail (fun l ->
                        styled ~color md.block_quote "│ " ^ l)
             in
             go None false None (List.rev_append rendered acc) remaining
+        | None
+          when mode = Rendered && setext_level line <> None
+               && last_para <> None && not prev_blank -> (
+            (* a lone "-" under a paragraph is its setext
+               underline, not an empty bullet item interrupting
+               it (empty items cannot interrupt a paragraph) *)
+            match (setext_level line, last_para) with
+            | Some level, Some (para_source, para_count) ->
+                let rec drop k = function
+                  | _ :: tl when k > 0 -> drop (k - 1) tl
+                  | l -> l
+                in
+                let acc = drop para_count acc in
+                go None false None
+                  (List.rev_append (heading_lines level para_source) acc)
+                  rest
+            | _ -> go None false None acc rest)
         | None
           when mode = Rendered && list_block_content line rest <> None ->
             let indent, kind, content_indent, inner, remaining =
@@ -4954,10 +5156,15 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               | `Number label -> label ^ " "
             in
             let rendered =
-              dedent_chunks ~in_list:true inner
+              let chunks = dedent_chunks ~in_list:true inner in
+              let last_chunk = List.length chunks - 1 in
+              chunks
               |> concat_map_tail (fun chunk ->
                      markdown_lines ~color ~theme ~mode ~fg:base_fg
                        ~italic
+                       ~at_eof:
+                         (at_eof && remaining = []
+                         && chunk == List.nth chunks last_chunk)
                        ~width:(max 1 (width - content_indent))
                        (String.concat "\n" chunk))
               |> mapi_tail (fun i l ->
@@ -5035,7 +5242,11 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               | remaining -> (List.rev acc, remaining)
             in
             let para_lines, remaining = collect [ line ] rest in
-            let rendered, para_text = render_paragraph para_lines in
+            let rendered, para_text =
+              render_paragraph
+                ~para_at_eof:(at_eof && remaining = [])
+                para_lines
+            in
             go None false
               (Some (para_text, List.length rendered))
               (List.rev_append rendered acc) remaining
@@ -5092,7 +5303,12 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 | _ ->
                     go_line prev_blank acc line rest)))
   and go_line prev_blank acc line rest =
-    let cache_key = key_prefix ^ (if prev_blank then "b|" else "0|") ^ line in
+    let cache_key =
+      key_prefix
+      ^ (if prev_blank then "b|" else "0|")
+      ^ (if at_eof && rest = [] then "e|" else "m|")
+      ^ line
+    in
     match cache_find markdown_line_cache cache_key with
     | Some entry when entry.ml_theme == theme ->
         (* cached entry's fence flag: a fence opener line renders
@@ -5190,10 +5406,15 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                         else
                           let line =
                             (* hard break: the unescaped trailing
-                               backslash of an odd run is concealed,
-                               escaped pairs stay literal *)
+                               backslash of an odd run before a
+                               newline is concealed, escaped pairs
+                               stay literal, and so does a lone
+                               backslash at the end of the text *)
                             let len = String.length line in
-                            if mode = Rendered && trailing_backslash_odd line
+                            if
+                              mode = Rendered
+                              && trailing_backslash_odd line
+                              && not (at_eof && rest = [])
                             then String.sub line 0 (len - 1)
                             else line
                           in

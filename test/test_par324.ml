@@ -74,8 +74,9 @@ let () =
   check "single backslash hard break" (md "foo\\\nbar" = "foo\nbar");
   (* backslash before a two-space hard break stays literal *)
   check "backslash before two-space break" (md "foo\\  \nbar" = "foo\\\nbar");
-  (* trailing triple backslash at end of text keeps one literal *)
-  check "trailing triple backslash" (md "foo\\\\\\" = "foo\\")
+  (* trailing triple backslash at end of text: an escaped pair
+     plus a literal lone backslash (par348) *)
+  check "trailing triple backslash" (md "foo\\\\\\" = "foo\\\\")
 
 (* --- GFM table cell splitting --- *)
 let () =
