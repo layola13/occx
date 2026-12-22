@@ -679,6 +679,22 @@ let locale_compare a b =
     if case <> 0 then case else String.compare a b
   end
 
+(* Rust str::to_lowercase over the ranges lowercase_cp covers *)
+let lowercase_string s =
+  let buf = Buffer.create (String.length s) in
+  s |> codepoints |> List.concat_map lowercase_cp
+  |> List.iter (encode_cp buf);
+  Buffer.contents buf
+
+(* dialogs/theme_list.rs + dialogs/settings.rs values(): theme
+   names sort_by_key(|name| name.to_lowercase()) -- a stable
+   sort on the lowercased name, so "a-b" precedes "a_b" and
+   equal-fold names keep registry order (not localeCompare). *)
+let sort_lowercase names =
+  List.stable_sort
+    (fun a b -> String.compare (lowercase_string a) (lowercase_string b))
+    names
+
 (* localeCompare with sensitivity "base": only base letters count,
    case and accents ignored. *)
 let locale_compare_base a b =

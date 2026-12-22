@@ -4535,8 +4535,53 @@ let set_toast state toast =
   | Some message ->
       show_toast state
         (Tui_screens.toast_make ~variant:Tui_screens.Toast_info message)
+(* dialogs/mcp.rs toggle finally: the loading mark clears and
+   the list refreshes in place (footer back from "Connecting …"
+   to the settled status, filter/selection preserved), even
+   when the status itself did not change. *)
 let mcp_settled state name =
-  { state with mcp_loading = Tui_effects.mcp_settle state.mcp_loading name }
+  let state =
+    { state with mcp_loading = Tui_effects.mcp_settle state.mcp_loading name }
+  in
+  match state.dialog with
+  | Some (Mcps, dialog) when state.panel = None ->
+      let selected =
+        Option.map
+          (fun (item : Tui_dialog.item) -> item.value)
+          (Tui_dialog.selected_option dialog)
+      in
+      let tui = tui state in
+      let fresh =
+        Tui_dialogs.mcp_dialog ~theme:tui.Tui.theme
+          ~color_enabled:tui.Tui.color_enabled ?initial:selected
+          ~loading:state.mcp_loading
+          ~new_designs:(new_designs state)
+          ~toggle_key:(mcp_toggle_key state) state.mcp_servers
+      in
+      let fresh = { fresh with Tui_dialog.filter = dialog.filter } in
+      let options = Tui_dialog.visible_options fresh in
+      let rec find index = function
+        | [] -> fresh.Tui_dialog.selected
+        | (item : Tui_dialog.item) :: rest ->
+            if Some item.value = selected then index
+            else find (index + 1) rest
+      in
+      {
+        state with
+        dialog =
+          Some
+            ( Mcps,
+              {
+                fresh with
+                Tui_dialog.selected = find 0 options;
+                navigated = dialog.navigated;
+                footer_actions =
+                  Tui_dialogs.mcp_footer_actions
+                    ~toggle_key:(mcp_toggle_key state) state.mcp_servers
+                    selected;
+              } );
+      }
+  | _ -> state
 let set_debug_entries state debug_entries = { state with debug_entries }
 
 (* External JS plugin ui.dialog: caller-built dialog shown while
@@ -5864,6 +5909,7 @@ let open_dialog state kind =
     | Mcps ->
         Tui_dialogs.mcp_dialog ~theme ~color_enabled
           ~loading:state.mcp_loading
+          ~new_designs:(new_designs state)
           ~toggle_key:(mcp_toggle_key state) state.mcp_servers
     | Skills -> Tui_dialogs.skill_dialog ~theme ~color_enabled state.skills
     | Settings ->
@@ -5908,6 +5954,7 @@ let open_dialog state kind =
                    ~current:(name = state.theme_name) ())
         in
         Tui_dialog.create ~theme ~color_enabled ~current:state.theme_name
+          ~new_designs:(new_designs state)
           ~kind:Tui_dialog.Commands ~title:Tui_themes.theme_list_title
           ~title_placeholder:Tui_themes.theme_list_placeholder
           ~search_in_title:true options

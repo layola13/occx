@@ -778,9 +778,9 @@ let setting_change ?theme_names ?(rich_media = false) stored setting
     if setting_id setting = "theme.name" then
       Option.map
         (fun names ->
-          (* dialog-config.tsx values(): localeCompare
-             sensitivity base, as in DialogThemeList *)
-          names |> List.sort Fuzzy.locale_compare_base |> strings)
+          (* dialogs/settings.rs values(): sort_by_key(lowercase),
+             as in the theme list *)
+          names |> Fuzzy.sort_lowercase |> strings)
         theme_names
     else setting.values
   in
