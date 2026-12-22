@@ -3263,6 +3263,51 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               records)
       end
     in
+    (* app.tsx terminal title: the window title follows the route
+       (home / session title) while terminal.title is on (default
+       true); turning it off leaves the last title standing, as
+       the original effect returns early. Sync rides the idle
+       loop and the drive ticker (a generated title lands
+       mid-turn); only a changed title is sent. *)
+    let window_title_sent : string option ref = ref None in
+    let write_window_title escape =
+      Mutex.lock draw_mutex;
+      Fun.protect
+        ~finally:(fun () -> Mutex.unlock draw_mutex)
+        (fun () ->
+          if !window_title_sent <> Some escape then begin
+            window_title_sent := Some escape;
+            Tui_notty.write_stdout escape
+          end)
+    in
+    let sync_window_title () =
+      let st = !state in
+      let enabled =
+        match
+          List.find_opt
+            (fun (setting : Tui_dialogs.setting) ->
+              setting.path = [ "terminal"; "title" ])
+            Tui_dialogs.settings
+        with
+        | Some setting -> (
+            match st.Tui_app.settings_stored setting with
+            | Some (Tui_dialogs.SBool value) -> value
+            | _ -> true)
+        | None -> true
+      in
+      if enabled then
+        write_window_title
+          (Tui_screens.terminal_title_escape
+             (Tui_screens.window_title
+                (if Tui_app.is_home st then `Home
+                 else
+                   `Session (Tui_app.tui st).Tui.session.Session.title)))
+    in
+    (* util/renderer.ts destroyRenderer: the title clears on exit
+       whatever terminal.title says *)
+    let clear_window_title () =
+      write_window_title (Tui_screens.terminal_title_escape "")
+    in
     (* feature-plugins/system/notifications.ts over the poll:
        permission/question appearance and busy->idle transitions
        of the visited sessions become the plugin's events;
@@ -3868,6 +3913,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
         cleaned := true;
         (* clear the OSC 7501 root before releasing the terminal *)
         (try clear_program_status () with _ -> ());
+        (try clear_window_title () with _ -> ());
         Logging.set_sink None;
         Form_present.presenter := None;
         Tui_notty.release_input_reader !reader;
@@ -3997,7 +4043,10 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
          re-report program status from scratch *)
       program_sent := [];
       program_queried := false;
-      program_last_sync := 0.
+      program_last_sync := 0.;
+      (* suspending cleared the title and the other program may
+         have set its own: send ours again on the next sync *)
+      window_title_sent := None
     in
     let next_event () =
       match Tui_notty.reader_event !reader !term with
@@ -4140,7 +4189,8 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                 (try sync_tab_attention () with _ -> ());
                 (try sync_program_status () with _ -> ());
                 (try sync_status_overlays () with _ -> ());
-                (try sync_session_view () with _ -> ())
+                (try sync_session_view () with _ -> ());
+                (try sync_window_title () with _ -> ())
               end
             done)
           ()
@@ -6443,6 +6493,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
          (try sync_program_status () with _ -> ());
          (try sync_status_overlays () with _ -> ());
          (try sync_session_view () with _ -> ());
+         (try sync_window_title () with _ -> ());
          let watch_now = Unix.gettimeofday () in
          if watch_now -. !stash_watch_last >= 0.5 then begin
            stash_watch_last := watch_now;
