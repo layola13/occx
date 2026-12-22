@@ -129,13 +129,17 @@ let rows_of view (field : field) =
         let known =
           List.map (fun (value, _, _) -> value) configured
         in
+        (* ui/form.rs rows(): the extra row is dropped only for
+           the value the custom map actually holds -- an unset
+           custom does not hide an empty-string answer row *)
+        let custom = List.assoc_opt field.key view.custom in
         let extra =
           List.filter_map
             (fun value ->
               match value with
               | Json.String item
                 when (not (List.mem value known))
-                     && item <> custom_input view field ->
+                     && custom <> Some item ->
                   Some (value, item, None)
               | _ -> None)
             values
@@ -302,6 +306,9 @@ let validate_field view (field : field) =
         | Json.Number text -> (
             match float_of_string_opt text with
             | None -> Some "Expected a number"
+            | Some number when not (Float.is_finite number) ->
+                (* ui/form.rs validate: non-finite is not a number *)
+                Some "Expected a number"
             | Some number ->
                 if field.type_ = "integer" && not (Float.is_integer number)
                 then Some "Expected an integer"
@@ -362,9 +369,14 @@ let toggle_multi view (field : field) value =
     | Some (Json.Array values) -> values
     | _ -> []
   in
+  (* ui/form.rs toggle_multiselect removes the first occurrence
+     only: a duplicated default keeps its other copy *)
+  let rec remove_first = function
+    | [] -> []
+    | v :: rest -> if v = value then rest else v :: remove_first rest
+  in
   let values =
-    if List.mem value values then
-      List.filter (fun v -> v <> value) values
+    if List.mem value values then remove_first values
     else values @ [ value ]
   in
   set_answer view field.key (Json.Array values)
@@ -379,10 +391,14 @@ let set_multiselect_custom view (field : field) next =
     | Some (Json.Array values) -> values
     | _ -> []
   in
-  let values =
-    if previous = "" then values
-    else List.filter (fun v -> v <> Json.String previous) values
+  (* ui/form.rs set_multiselect_custom likewise removes the
+     first occurrence of the previous custom value only *)
+  let rec remove_first = function
+    | [] -> []
+    | v :: rest ->
+        if v = Json.String previous then rest else v :: remove_first rest
   in
+  let values = if previous = "" then values else remove_first values in
   let values =
     if next <> "" && not (List.mem (Json.String next) values) then
       values @ [ Json.String next ]
@@ -413,6 +429,71 @@ let custom_picked view (field : field) =
     | Some value -> value = Json.String input
     | None -> false
 
+(* routes/session/form.rs trims with Rust str::trim (Unicode
+   Pattern_White_Space: includes U+0085, excludes U+FEFF), not
+   ASCII-only String.trim and not the JS trim set. *)
+let rust_trim text =
+  let whitespace cp =
+    (cp >= 0x09 && cp <= 0x0d)
+    || cp = 0x20 || cp = 0x85 || cp = 0xa0 || cp = 0x1680
+    || (cp >= 0x2000 && cp <= 0x200a)
+    || cp = 0x2028 || cp = 0x2029 || cp = 0x202f || cp = 0x205f
+    || cp = 0x3000
+  in
+  let cps = Array.of_list (Fuzzy.codepoints text) in
+  let first = ref 0 in
+  while !first < Array.length cps && whitespace cps.(!first) do
+    incr first
+  done;
+  let last = ref (Array.length cps) in
+  while !last > !first && whitespace cps.(!last - 1) do
+    decr last
+  done;
+  let buf = Buffer.create (String.length text) in
+  for i = !first to !last - 1 do
+    Fuzzy.encode_cp buf cps.(i)
+  done;
+  Buffer.contents buf
+
+(* Rust f64 FromStr grammar (form.rs commit_input parse): an
+   optional sign, then inf/infinity/nan (any case) or a decimal
+   with optional fraction/exponent. OCaml float_of_string also
+   takes hex floats and digit underscores, which Rust rejects
+   (parse failure -> NaN -> "Expected a number"). *)
+let parse_rust_float text =
+  let len = String.length text in
+  let digit i = i < len && text.[i] >= '0' && text.[i] <= '9' in
+  let rec digits i = if digit i then digits (i + 1) else i in
+  let start = if len > 0 && (text.[0] = '+' || text.[0] = '-') then 1 else 0 in
+  let rest =
+    String.lowercase_ascii (String.sub text start (len - start))
+  in
+  if rest = "inf" || rest = "infinity" || rest = "nan" then
+    float_of_string_opt text
+  else
+    let i = digits start in
+    let i, int_digits = (i, i > start) in
+    let i, frac_digits =
+      if i < len && text.[i] = '.' then
+        let j = digits (i + 1) in
+        (j, j > i + 1)
+      else (i, false)
+    in
+    if not (int_digits || frac_digits) then None
+    else
+      let i =
+        if i < len && (text.[i] = 'e' || text.[i] = 'E') then
+          let j =
+            if i + 1 < len && (text.[i + 1] = '+' || text.[i + 1] = '-')
+            then i + 2
+            else i + 1
+          in
+          let k = digits j in
+          if k > j then k else -1
+        else i
+      in
+      if i <> len then None else float_of_string_opt text
+
 (* form.tsx commitInput: commit the trimmed textarea text.
    Returns (view, ok); on a validation error the view carries
    the error and the caller stays (tab) or still leaves
@@ -421,7 +502,7 @@ let commit_input view =
   match current_field view with
   | None -> (view, false)
   | Some field ->
-      let text = String.trim view.text in
+      let text = rust_trim view.text in
       let is_textual = textual field in
       let is_multi = field.type_ = "multiselect" in
       if text = "" then
@@ -437,20 +518,22 @@ let commit_input view =
         let committed =
           if is_textual && (field.type_ = "number" || field.type_ = "integer")
           then
-            match float_of_string_opt text with
+            match parse_rust_float text with
             | None -> Error "Expected a number"
+            | Some number when not (Float.is_finite number) ->
+                Error "Expected a number"
             | Some number ->
                 if
                   field.type_ = "integer"
                   && not (Float.is_integer number)
                 then Error "Expected an integer"
                 else
+                  (* the answer is the f64 itself; JS printing
+                     keeps 1e20 / 1e-7 exact where int_of_float
+                     overflowed and string_of_float padded *)
                   Ok
                     (set_answer view field.key
-                       (Json.Number
-                          (if Float.is_integer number then
-                             string_of_int (int_of_float number)
-                           else string_of_float number)))
+                       (Json.Number (Json.js_number_text number)))
           else if is_multi && not is_textual then
             Ok (set_multiselect_custom view field text)
           else Ok (set_answer view field.key (Json.String text))
@@ -646,7 +729,7 @@ let step_view view key =
           | Enter_key ->
               if is_textual then (submit_input view 1, None)
               else if view.editing then
-                let text = String.trim view.text in
+                let text = rust_trim view.text in
                 let view, ok = commit_input view in
                 if (not ok) || field.type_ = "multiselect" || text = ""
                 then (view, None)
@@ -738,6 +821,26 @@ let confirm_option view = step_view view Enter_key
    A confirm tab, or a choice field without custom, takes
    nothing -- a pasted "1" or "j" must never pick/move. *)
 let paste_view view text =
+  (* form.rs on_paste / paste_clipboard: strip ANSI sequences
+     and fold CRLF/CR to LF before the text lands anywhere *)
+  let text =
+    let text = Tui_util.strip_ansi text in
+    let buf = Buffer.create (String.length text) in
+    let rec go i =
+      if i < String.length text then
+        if text.[i] = '\r' then (
+          Buffer.add_char buf '\n';
+          go
+            (if i + 1 < String.length text && text.[i + 1] = '\n'
+             then i + 2
+             else i + 1))
+        else (
+          Buffer.add_char buf text.[i];
+          go (i + 1))
+    in
+    go 0;
+    Buffer.contents buf
+  in
   match current_field view with
   | None -> (view, None)
   | Some field ->
