@@ -4653,6 +4653,17 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
        in
        let stash_watch_last = ref 0. in
        let rec loop () =
+         (* Input priority (first-key lag, gate warmup 372ms vs
+            2ms steady): periodic/startup work at the loop top
+            (stash reload, foreign-session check, resume probe,
+            refresh apply, surface refresh) must not sit between
+            a queued key and its frame.  When input is already
+            pending, skip straight to the event wait; the skipped
+            work runs on the next idle turn. *)
+         let input_pending =
+           try Tui_notty.reader_pending !reader with _ -> false
+         in
+         if not input_pending then begin
          (* OSC 7501 sync + stash watch poll: both ride the idle
             loop cadence (<=1s idle, faster while animating) *)
          (try sync_tab_attention () with _ -> ());
@@ -4752,6 +4763,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
            draw ~force:true ();
            needs_draw := false
          end;
+         end;
          let timeout =
            match Tui_app.diff_base_timeout !state with
            | Some due -> Some (min 0.5 due)
@@ -4827,7 +4839,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
            | other -> other
          in
          match event with
+         | None
+           when (try Tui_notty.reader_pending !reader with _ -> false) ->
+             loop ()
          | None ->
+             let tick_started = Unix.gettimeofday () in
              let before_tick = !state in
              state := Tui_app.tick !state;
              if !state != before_tick then needs_draw := true;
@@ -4903,6 +4919,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              else
                Gc_policy.idle_tick
                  ~idle_for:(Unix.gettimeofday () -. !last_activity);
+             let tick_ms =
+               (Unix.gettimeofday () -. tick_started) *. 1000.
+             in
+             if tick_ms > 30. then
+               Debug_log.logf "slow input tick ms=%.0f" tick_ms;
              loop ()
          | Some event ->
          last_activity := Unix.gettimeofday ();
