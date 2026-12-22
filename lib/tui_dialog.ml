@@ -634,7 +634,13 @@ let visible_options (state : state) =
               { item with picked_variant = named })
         matches
   else
-    visible_scored state.filter state.filter_threshold enabled
+    (* dialog-select.tsx flat() is the grouped flatten of the
+       fuzzy results: a non-flat list regroups the scored rows by
+       category (first-seen in score order), so the selected
+       index, the rendered rows and section jumps all address
+       that order, not the raw score order. Only a flattened
+       list (flat && filtering) keeps score order. *)
+    ordered (visible_scored state.filter state.filter_threshold enabled)
 
 let selected_option (state : state) =
   let options = visible_options state in
@@ -993,6 +999,13 @@ let truncate_middle_chars max text =
       done;
       Buffer.contents buf
 
+(* dialog-select.tsx detailsWidth / ui/select.rs content_width:
+   min(dialogWidth, terminal width) - 12. The panel itself caps
+   at width - 2, but the details cut does not, so on a terminal
+   narrower than the dialog the details keep two more cells. *)
+let details_width ~width (state : state) =
+  max 1 (min (dialog_width state.size) width - 12)
+
 let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(home = false) ?(has_sessions = false) ?(connected = false)
     ?(has_variants = false) ?(has_compaction_fold = false)
@@ -1011,7 +1024,13 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
   let command_options =
     commands
     |> List.filter (fun item ->
-           item.palette && item.id <> "command.palette.show"
+           (* command-palette.tsx: no id, no row; the reachable
+              command list already drops disabled commands and
+              disabled/unfocused layers (keymap useCommands) *)
+           item.palette && item.id <> ""
+           && item.enabled && item.layer_enabled
+           && item.layer_target_active
+           && item.id <> "command.palette.show"
            (* app.tsx variant.list: palette only when the current
               model has variants *)
            && (item.id <> "variant.list" || has_variants)
@@ -3379,7 +3398,7 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
                | Detail_line detail ->
                    [
                      inset_line
-                       (truncate_middle_chars (max 1 (box_width - 12)) detail)
+                       (truncate_middle_chars (details_width ~width state) detail)
                        theme.text_muted false;
                    ]
              in

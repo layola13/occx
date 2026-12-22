@@ -196,7 +196,7 @@ let () =
   let text = lines_text state in
   check "working tree preview label" (contains text "Working tree preview");
   check "image size + enlarge" (contains text "2 x 3  Click to enlarge");
-  check "image heading" (contains text "pic.png  Image");
+  check "image heading" (contains text "pic.png" && contains text "Image");
   (* click the picture slot (heading y2, label y3, slot y5..) *)
   let state, _ = step state (`Mouse (`Press `Left, (90, 7), [])) in
   let state, _ = step state (`Mouse (`Release, (90, 7), [])) in

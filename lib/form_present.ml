@@ -443,6 +443,28 @@ let utf16_length text =
   in
   loop 0 0
 
+(* form.rs truncate(label, max) + tabbed(): labels count
+   chars (codepoints), not graphemes or display width, so a
+   wide-char label keeps max-1 chars and the tabbed threshold
+   sums char counts + 3 per tab. Overlong labels trim trailing
+   whitespace before the ellipsis. *)
+let label_char_count label = List.length (Tui_util.codepoints label)
+
+let truncate_label max label =
+  let chars = Tui_util.codepoints label in
+  if List.length chars <= max then label
+  else
+    let head =
+      List.filteri (fun i _ -> i < max - 1) chars
+    in
+    let rec trim = function
+      | (cp, _) :: rest when Tui_util.is_js_whitespace cp -> trim rest
+      | rest -> rest
+    in
+    (head |> List.rev |> trim |> List.rev |> List.map snd
+   |> String.concat "")
+    ^ "\u{2026}"
+
 (* util/form.ts formValidateValue, wording and check order
    verbatim, over the full constraint set. *)
 let validate_field view (field : field) =
