@@ -698,9 +698,18 @@ let form_valid_url_shape value =
      anywhere; a scheme is required; the special schemes
      (http/https/ws/wss/ftp) need a non-empty host (any run of
      slashes/backslashes, or none, before the authority) with a
-     numeric port <= 65535 when present; other schemes accept an
-     opaque rest, even empty ("a:") or with spaces. ui/form.rs
-     goes through the same WHATWG parser (url crate). *)
+     numeric port <= 65535 when present (leading zeros are just
+     zeros: :00080 is port 80); a domain ending in a number is
+     parsed as IPv4 (999.1.1.1, example.123, 1.2.65536 and
+     0x100000000 reject, 0x7f.1 / 0177.0.0.1 / a trailing dot
+     stay), after percent-decoding (%39%39%39.1.1.1 rejects);
+     a bracketed host must be an IPv6 literal ([foo], [1::2::3],
+     [::ffff:999.1.1.1] reject). file:// takes the same host
+     (empty allowed) but no port; a non-special scheme with //
+     takes an opaque host (forbidden code points and a bad
+     bracket/port reject, an empty host stays); other schemes
+     accept an opaque rest, even empty ("a:") or with spaces.
+     ui/form.rs goes through the same WHATWG parser (url crate). *)
   let normalized =
     let len = String.length value in
     let rec first i =
@@ -731,86 +740,295 @@ let form_valid_url_shape value =
     then scheme_end (i + 1)
     else None
   in
+  let percent_decode text =
+    let buf = Buffer.create (String.length text) in
+    let hex c =
+      if c >= '0' && c <= '9' then Some (Char.code c - 48)
+      else if c >= 'a' && c <= 'f' then Some (Char.code c - 87)
+      else if c >= 'A' && c <= 'F' then Some (Char.code c - 55)
+      else None
+    in
+    let rec go i =
+      if i < String.length text then
+        match
+          if text.[i] = '%' && i + 2 < String.length text then
+            match (hex text.[i + 1], hex text.[i + 2]) with
+            | Some hi, Some lo -> Some ((hi * 16) + lo)
+            | _ -> None
+          else None
+        with
+        | Some byte ->
+            Buffer.add_char buf (Char.chr byte);
+            go (i + 3)
+        | None ->
+            Buffer.add_char buf text.[i];
+            go (i + 1)
+    in
+    go 0;
+    Buffer.contents buf
+  in
+  (* WHATWG IPv4 number: 0x hex, a leading 0 octal, else
+     decimal; a bare prefix is zero, and a value past 2^32-1
+     caps above every limit *)
+  let ipv4_number part =
+    if part = "" then None
+    else
+      let radix, rest =
+        if
+          String.length part >= 2 && part.[0] = '0'
+          && (part.[1] = 'x' || part.[1] = 'X')
+        then (16, String.sub part 2 (String.length part - 2))
+        else if part.[0] = '0' then
+          (8, String.sub part 1 (String.length part - 1))
+        else (10, part)
+      in
+      if rest = "" then Some 0L
+      else
+        let digit c =
+          if c >= '0' && c <= '9' then Char.code c - 48
+          else if c >= 'a' && c <= 'f' then Char.code c - 87
+          else if c >= 'A' && c <= 'F' then Char.code c - 55
+          else -1
+        in
+        let rec go i acc =
+          if i >= String.length rest then Some acc
+          else
+            let value = digit rest.[i] in
+            if value < 0 || value >= radix then None
+            else
+              go (i + 1)
+                (min 4294967296L
+                   (Int64.add
+                      (Int64.mul acc (Int64.of_int radix))
+                      (Int64.of_int value)))
+        in
+        go 0 0L
+  in
+  let domain_ok host =
+    let parts = String.split_on_char '.' (percent_decode host) in
+    let parts =
+      match List.rev parts with
+      | "" :: (_ :: _ as rest) -> List.rev rest
+      | _ -> parts
+    in
+    let last =
+      match List.rev parts with last :: _ -> last | [] -> ""
+    in
+    let ends_in_number =
+      last <> ""
+      && (String.for_all (fun c -> c >= '0' && c <= '9') last
+          || ipv4_number last <> None)
+    in
+    if not ends_in_number then true
+    else if List.length parts > 4 then false
+    else
+      let numbers = List.map ipv4_number parts in
+      if List.exists (fun value -> value = None) numbers then false
+      else
+        let values = List.map (Option.value ~default:0L) numbers in
+        let limit =
+          match List.length values with
+          | 1 -> 4294967296L
+          | 2 -> 16777216L
+          | 3 -> 65536L
+          | _ -> 256L
+        in
+        let rec within = function
+          | [] -> true
+          | [ last ] -> last < limit
+          | value :: rest -> value <= 255L && within rest
+        in
+        within values
+  in
+  let ipv6_ok inside =
+    let hex_group group =
+      let length = String.length group in
+      length >= 1 && length <= 4
+      && String.for_all
+           (fun c ->
+             (c >= '0' && c <= '9')
+             || (c >= 'a' && c <= 'f')
+             || (c >= 'A' && c <= 'F'))
+           group
+    in
+    let groups_of text =
+      if text = "" then Some []
+      else
+        let parts = String.split_on_char ':' text in
+        if List.for_all hex_group parts then Some parts else None
+    in
+    (* an embedded dotted quad counts as two groups *)
+    let inside =
+      if not (String.contains inside '.') then Some inside
+      else
+        match String.rindex_opt inside ':' with
+        | None -> None
+        | Some colon ->
+            let quad =
+              String.sub inside (colon + 1)
+                (String.length inside - colon - 1)
+            in
+            let piece part =
+              part <> ""
+              && String.for_all (fun c -> c >= '0' && c <= '9') part
+              &&
+              let stripped =
+                let rec drop i =
+                  if i < String.length part && part.[i] = '0' then
+                    drop (i + 1)
+                  else String.sub part i (String.length part - i)
+                in
+                drop 0
+              in
+              stripped = ""
+              || (String.length stripped <= 3
+                  && int_of_string stripped <= 255)
+            in
+            (match String.split_on_char '.' quad with
+             | [ a; b; c; d ] when List.for_all piece [ a; b; c; d ] ->
+                 Some (String.sub inside 0 colon ^ ":0:0")
+             | _ -> None)
+    in
+    match inside with
+    | None -> false
+    | Some inside -> (
+        let rec find_double from =
+          if from + 1 >= String.length inside then None
+          else if inside.[from] = ':' && inside.[from + 1] = ':' then
+            Some from
+          else find_double (from + 1)
+        in
+        match find_double 0 with
+        | None -> (
+            match groups_of inside with
+            | Some groups -> List.length groups = 8
+            | None -> false)
+        | Some index ->
+            let left = String.sub inside 0 index in
+            let right =
+              String.sub inside (index + 2)
+                (String.length inside - index - 2)
+            in
+            let rec has_double from =
+              from + 1 < String.length right
+              && ((right.[from] = ':' && right.[from + 1] = ':')
+                  || has_double (from + 1))
+            in
+            if has_double 0 then false
+            else
+              match (groups_of left, groups_of right) with
+              | Some left, Some right ->
+                  List.length left + List.length right <= 7
+              | _ -> false)
+  in
+  let port_ok = function
+    | None | Some "" -> true
+    | Some digits ->
+        String.for_all (fun c -> c >= '0' && c <= '9') digits
+        &&
+        let stripped =
+          let rec drop i =
+            if i < String.length digits && digits.[i] = '0' then
+              drop (i + 1)
+            else String.sub digits i (String.length digits - i)
+          in
+          drop 0
+        in
+        stripped = ""
+        || (String.length stripped <= 5
+            && int_of_string stripped <= 65535)
+  in
+  let authority_ok ~kind authority =
+    let host_port =
+      match String.rindex_opt authority '@' with
+      | Some at ->
+          String.sub authority (at + 1)
+            (String.length authority - at - 1)
+      | None -> authority
+    in
+    let bracketed = String.starts_with ~prefix:"[" host_port in
+    let host, port =
+      if bracketed then
+        match String.index_opt host_port ']' with
+        | Some close ->
+            let host = String.sub host_port 0 (close + 1) in
+            let tail =
+              String.sub host_port (close + 1)
+                (String.length host_port - close - 1)
+            in
+            if tail = "" then (host, None)
+            else if String.starts_with ~prefix:":" tail then
+              (host, Some (String.sub tail 1 (String.length tail - 1)))
+            else (host, Some tail)
+        | None -> (host_port, Some "invalid")
+      else
+        match String.rindex_opt host_port ':' with
+        | Some colon ->
+            ( String.sub host_port 0 colon,
+              Some
+                (String.sub host_port (colon + 1)
+                   (String.length host_port - colon - 1)) )
+        | None -> (host_port, None)
+    in
+    let port_ok =
+      match kind with
+      | `File -> port = None
+      | `Special | `Opaque -> port_ok port
+    in
+    let host_ok =
+      if bracketed then
+        String.length host >= 2
+        && host.[String.length host - 1] = ']'
+        && ipv6_ok (String.sub host 1 (String.length host - 2))
+      else
+        let forbidden =
+          String.exists
+            (fun c ->
+              c <= ' '
+              || List.mem c
+                   [ '<'; '>'; '^'; '`'; '{'; '|'; '}'; '['; ']'; '\\' ])
+            host
+        in
+        match kind with
+        | `Special -> host <> "" && not forbidden && domain_ok host
+        | `File -> host = "" || (not forbidden && domain_ok host)
+        | `Opaque -> not forbidden
+    in
+    host_ok && port_ok
+  in
+  let authority_of rest start stop_chars =
+    let rec stop i =
+      if i < String.length rest && not (List.mem rest.[i] stop_chars)
+      then stop (i + 1)
+      else i
+    in
+    String.sub rest start (stop start - start)
+  in
   match scheme_end 0 with
   | Some index when index > 0 ->
       let scheme =
         String.lowercase_ascii (String.sub normalized 0 index)
       in
-      if
-        not
-          (List.mem scheme [ "http"; "https"; "ws"; "wss"; "ftp" ])
-      then true
-      else
-        let rest =
-          String.sub normalized (index + 1) (len - index - 1)
-        in
+      let rest = String.sub normalized (index + 1) (len - index - 1) in
+      if List.mem scheme [ "http"; "https"; "ws"; "wss"; "ftp" ] then
         let rec skip_slashes i =
           if i < String.length rest && (rest.[i] = '/' || rest.[i] = '\\')
           then skip_slashes (i + 1)
           else i
         in
-        let authority_start = skip_slashes 0 in
-        let authority =
-          let rec stop i =
-            if
-              i < String.length rest
-              && not
-                   (List.mem rest.[i] [ '/'; '\\'; '?'; '#' ])
-            then stop (i + 1)
-            else i
-          in
-          String.sub rest authority_start
-            (stop authority_start - authority_start)
-        in
-        let host_port =
-          match String.rindex_opt authority '@' with
-          | Some at ->
-              String.sub authority (at + 1)
-                (String.length authority - at - 1)
-          | None -> authority
-        in
-        let host, port =
-          if String.starts_with ~prefix:"[" host_port then
-            match String.index_opt host_port ']' with
-            | Some close ->
-                let host = String.sub host_port 0 (close + 1) in
-                let tail =
-                  String.sub host_port (close + 1)
-                    (String.length host_port - close - 1)
-                in
-                if tail = "" then (host, None)
-                else if String.starts_with ~prefix:":" tail then
-                  ( host,
-                    Some
-                      (String.sub tail 1 (String.length tail - 1)) )
-                else (host, Some tail)
-            | None -> (host_port, Some "invalid")
-          else
-            match String.rindex_opt host_port ':' with
-            | Some colon ->
-                ( String.sub host_port 0 colon,
-                  Some
-                    (String.sub host_port (colon + 1)
-                       (String.length host_port - colon - 1)) )
-            | None -> (host_port, None)
-        in
-        host <> "" && host <> "[]"
-        && not
-             (String.exists
-                (fun c ->
-                  c <= ' ' || List.mem c [ '<'; '>'; '^'; '`'; '{'; '|'; '}' ])
-                host)
-        &&
-        (match port with
-         | None | Some "" -> true
-         | Some digits ->
-             String.for_all
-               (fun c -> c >= '0' && c <= '9')
-               digits
-             &&
-             (match int_of_string_opt digits with
-              | Some number -> number <= 65535
-              | None -> false))
+        authority_ok ~kind:`Special
+          (authority_of rest (skip_slashes 0) [ '/'; '\\'; '?'; '#' ])
+      else if scheme = "file" then
+        let slash c = c = '/' || c = '\\' in
+        if
+          String.length rest >= 2 && slash rest.[0] && slash rest.[1]
+        then
+          authority_ok ~kind:`File
+            (authority_of rest 2 [ '/'; '\\'; '?'; '#' ])
+        else true
+      else if String.starts_with ~prefix:"//" rest then
+        authority_ok ~kind:`Opaque (authority_of rest 2 [ '/'; '?'; '#' ])
+      else true
   | _ -> false
 
 (* api-types js.rs parse_url (deviation A10-ascii-hosts): a
