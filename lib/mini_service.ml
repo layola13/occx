@@ -456,13 +456,18 @@ type form_field = {
   min_length : int option;
   max_length : int option;
   pattern : string option;
+  format : string option; (* email|uri|date|date-time *)
+  minimum : float option;
+  maximum : float option;
+  min_items : int option;
+  max_items : int option;
   url : string option;
   conditional : bool;
 }
 
 let form_field ?title ?(required = false) ?default ?options ?(custom = false)
-    ?placeholder ?min_length ?max_length ?pattern ?url ?(conditional = false)
-    ~key field_type =
+    ?placeholder ?min_length ?max_length ?pattern ?format ?minimum ?maximum
+    ?min_items ?max_items ?url ?(conditional = false) ~key field_type =
   {
     key;
     title;
@@ -475,6 +480,11 @@ let form_field ?title ?(required = false) ?default ?options ?(custom = false)
     min_length;
     max_length;
     pattern;
+    format;
+    minimum;
+    maximum;
+    min_items;
+    max_items;
     url;
     conditional;
   }
@@ -566,9 +576,13 @@ let form_create (form : form) =
   let answers =
     List.filter_map
       (fun field ->
-        match field.default with
-        | Some value -> Some (field.key, value)
-        | None -> None)
+        (* util/form.ts formInitialValues: only answer fields
+           (never external) start from their default *)
+        if field.field_type = F_external then None
+        else
+          match field.default with
+          | Some value -> Some (field.key, value)
+          | None -> None)
       form.fields
   in
   let custom_text =
@@ -665,8 +679,32 @@ let form_set_field state form index =
 
 let toggle_multiselect current value =
   let values = match current with Some (Str_list values) -> values | _ -> [] in
-  if List.mem value values then List.filter (fun v -> v <> value) values
-  else values @ [ value ]
+  (* util/form.ts formToggleMultiselect: toSpliced(index, 1)
+     removes the first occurrence only, so a duplicated default
+     keeps its other copy *)
+  let rec remove_first = function
+    | [] -> []
+    | v :: rest -> if v = value then rest else v :: remove_first rest
+  in
+  if List.mem value values then remove_first values else values @ [ value ]
+
+(* util/form.ts formSetMultiselectCustom: replace the previous
+   custom value (first occurrence only; an empty/absent previous
+   removes nothing) with [next], never duplicating it; an empty
+   [next] just removes the previous custom value. *)
+let set_multiselect_custom current previous next =
+  let values = match current with Some (Str_list values) -> values | _ -> [] in
+  let rec remove_first target = function
+    | [] -> []
+    | v :: rest -> if v = target then rest else v :: remove_first target rest
+  in
+  let values =
+    match previous with
+    | Some previous when previous <> "" -> remove_first previous values
+    | _ -> values
+  in
+  if next <> "" && not (List.mem next values) then values @ [ next ]
+  else values
 
 let form_pick state form =
   match form_current form state with
@@ -712,16 +750,15 @@ let form_pick state form =
                  form_set_field next form
                    (if form_single form then state.field else state.field + 1)))
 
-(* util/form.ts formValidateValue (string/required core; numeric and
-   format checks join with the form schema segment). *)
+(* util/form.ts formValidateValue, wording and check order
+   verbatim, over the full constraint set (mini re-exports it
+   from form.shared.ts, so the mini footer validates exactly
+   like the session form). *)
 let form_validate_value field value =
   match value with
   | None -> if field.required then Some "Answer required" else None
   | Some value ->
-      if
-        field.required
-        && (value = Str "" || value = Str_list [])
-      then
+      if field.required && (value = Str "" || value = Str_list []) then
         Some
           (if field.field_type = F_multiselect then
              "Select at least one option"
@@ -731,7 +768,7 @@ let form_validate_value field value =
          | F_string, Str text ->
              if
                match field.min_length with
-               | Some min -> String.length text < min
+               | Some min -> Auth_login.utf16_length text < min
                | None -> false
              then
                Some
@@ -739,24 +776,110 @@ let form_validate_value field value =
                     (Option.get field.min_length))
              else if
                match field.max_length with
-               | Some max -> String.length text > max
+               | Some max -> Auth_login.utf16_length text > max
                | None -> false
              then
                Some
                  (Printf.sprintf "Must be at most %d characters"
                     (Option.get field.max_length))
              else if
+               match field.pattern with
+               | Some pattern ->
+                   Auth_login.form_pattern_match pattern text <> Some true
+               | None -> false
+             then
+               let pattern = Option.get field.pattern in
+               Some
+                 (match Auth_login.form_pattern_match pattern text with
+                  | None -> "Invalid pattern: " ^ pattern
+                  | _ -> "Must match pattern: " ^ pattern)
+             else if
+               field.format = Some "email"
+               && not (Auth_login.valid_email text)
+             then Some "Expected an email address"
+             else if
+               field.format = Some "uri"
+               && not (Auth_login.form_valid_url text)
+             then Some "Expected a URL"
+             else if
+               field.format = Some "date"
+               && not (Auth_login.valid_date text)
+             then Some "Expected a date (YYYY-MM-DD)"
+             else if
+               field.format = Some "date-time"
+               && not (Auth_login.form_valid_date_time text)
+             then Some "Expected a date and time"
+             else if
+               (* field.options is truthy even when empty, so an
+                  empty option list rejects every answer *)
                match field.options with
                | Some options when not field.custom ->
-                   not (List.exists (fun (o : form_option) -> o.value = text) options)
+                   not
+                     (List.exists
+                        (fun (o : form_option) -> o.value = text)
+                        options)
                | _ -> false
              then Some "Select an available option"
              else None
          | F_string, _ -> Some "Expected text"
-         | F_integer, Num number when Float.trunc number <> number ->
-             Some "Expected an integer"
-         | (F_number | F_integer), Num _ -> None
+         | (F_number | F_integer), Num number ->
+             if not (Float.is_finite number) then Some "Expected a number"
+             else if
+               field.field_type = F_integer
+               && not (Float.is_integer number)
+             then Some "Expected an integer"
+             else if
+               match field.minimum with
+               | Some minimum -> number < minimum
+               | None -> false
+             then
+               Some
+                 ("Must be at least "
+                 ^ Json.js_number_text (Option.get field.minimum))
+             else if
+               match field.maximum with
+               | Some maximum -> number > maximum
+               | None -> false
+             then
+               Some
+                 ("Must be at most "
+                 ^ Json.js_number_text (Option.get field.maximum))
+             else None
          | (F_number | F_integer), _ -> Some "Expected a number"
+         | F_boolean, Bool _ -> None
+         | F_boolean, _ -> Some "Expected yes or no"
+         | F_multiselect, Str_list values ->
+             if
+               match field.min_items with
+               | Some min -> List.length values < min
+               | None -> false
+             then
+               Some
+                 (Printf.sprintf "Select at least %d"
+                    (Option.get field.min_items))
+             else if
+               match field.max_items with
+               | Some max -> List.length values > max
+               | None -> false
+             then
+               Some
+                 (Printf.sprintf "Select at most %d"
+                    (Option.get field.max_items))
+             else if
+               (not field.custom)
+               && (match field.options with
+                   | Some options ->
+                       List.exists
+                         (fun item ->
+                           not
+                             (List.exists
+                                (fun (o : form_option) -> o.value = item)
+                                options))
+                         values
+                   | None -> false)
+             then Some "Select only available options"
+             else None
+         | F_multiselect, _ -> Some "Expected selections"
          | _ -> None)
 
 let form_validate form state =
@@ -809,13 +932,14 @@ let form_commit_input state form text =
   | Some field ->
       let input = trim text in
       if field.field_type = F_multiselect then
+        (* form.shared.ts formCommitInput: custom text replaces
+           the previous custom entry (formSetMultiselectCustom),
+           it does not toggle it *)
         let values =
-          if input = "" then
-            match List.assoc_opt field.key state.answers with
-            | Some (Str_list values) -> values
-            | _ -> []
-          else
-            toggle_multiselect (List.assoc_opt field.key state.answers) input
+          set_multiselect_custom
+            (List.assoc_opt field.key state.answers)
+            (List.assoc_opt field.key state.custom_text)
+            input
         in
         (match form_validate_value field (Some (Str_list values)) with
          | Some invalid -> { state with error = invalid; submitting = false }
