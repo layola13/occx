@@ -969,9 +969,9 @@ let form_lines ~width state =
 (* Footer integration: a blocker replaces the prompt footer
    (pickBlockerView); otherwise the prompt footer renders with the
    pending-queue label taking the status slot. *)
-(* Form_present view in the mini footer (form.shared.ts footer
-   form): title, field tabs for multi-field forms, option rows
-   or the textual input, review rows on the Submit tab. *)
+(* Form_present view in the mini footer (mini footers/form.rs):
+   title row with counter, question/option rows or the textual
+   input, review rows on the confirm tab, hints row. *)
 (* mini footers/form.rs unsupported/single over the production
    Form_present fields: mini cannot show empty, unknown-type,
    conditional (when) or pattern-constrained forms, and a lone
@@ -1008,125 +1008,360 @@ let mini_form_single (view : Form_present.view) =
         [ "boolean"; "number"; "integer"; "external"; "string" ]
   | _ -> false
 
-let form_view_lines ~width (view : Form_present.view) =
-  let pad_line line = Mini.pad width (Mini.truncate width line) in
-  let title =
-    (if view.view_title = "" then [] else [ pad_line view.view_title ])
-    @
-    (* mini/footer.form.tsx: metadata.message under the title *)
-    (match view.view_message with
-     | Some message when message <> "" -> [ pad_line message ]
-     | _ -> [])
+(* mini footers/form.rs paint(): title row "◆ <title> <n/total>"
+   ("*" in mono, "Review" on the confirm tab, no counter for a
+   single field or an unsupported form), no field tabs, the
+   question is description-or-label with "(required)" /
+   "(select all that apply)" suffixes, option rows are
+   "<n>. [x] label * description" (description wraps under the
+   label when it does not fit inline), external/review wording
+   is mini's own, and a hints row closes the footer (compact
+   below 56 columns or 12 body rows: enter/esc/pgup items).
+   Plain lines keep a "› " selection marker where the original
+   paints the focused row background, and "┃ " for the answer
+   textarea. The body is rows-1 of min(17, terminal) rows, so
+   compact is width < 56 or terminal height < 13; non-compact
+   pads left 2 with a blank row top/bottom and between blocks. *)
+let form_view_lines ~width ~height ~mono (view : Form_present.view) =
+  let unsupported = mini_form_unsupported view in
+  let single = mini_form_single view in
+  let field = Form_present.current_field view in
+  let confirm = unsupported = None && field = None in
+  let body_height = max 0 (min 17 height - 1) in
+  let compact = width < 56 || body_height < 12 in
+  let blank = Mini.pad width "" in
+  let gap = if compact then [] else [ blank ] in
+  let left = if compact then "" else "  " in
+  let pad_line line = Mini.pad width (Mini.truncate width (left ^ line)) in
+  let join_blocks blocks =
+    let rec go = function
+      | [] -> []
+      | [ block ] -> block
+      | block :: rest -> block @ gap @ go rest
+    in
+    go (List.filter (fun block -> block <> []) blocks)
   in
-  let tabs =
-    if mini_form_single view then []
+  let title_line =
+    let counter =
+      if unsupported <> None || single then None
+      else if confirm then Some "Review"
+      else
+        Some
+          (Printf.sprintf "%d/%d"
+             (min (view.tab + 1) (List.length view.view_fields))
+             (List.length view.view_fields))
+    in
+    let marker = if mono then "*" else "◆" in
+    let suffix =
+      match counter with Some counter -> " " ^ counter | None -> ""
+    in
+    if view.view_title = "" then pad_line (marker ^ suffix)
     else
-      let labels =
-        List.map Form_present.field_label (Form_present.active_fields view)
-        @ [ "Submit" ]
+      let available =
+        max 0
+          (width - Mini.text_width left - Mini.text_width marker - 1
+         - Mini.text_width suffix)
       in
+      let title = Mini.truncate available view.view_title in
+      pad_line
+        (if title = "" then marker ^ suffix
+         else marker ^ " " ^ title ^ suffix)
+  in
+  let acknowledged (field : Form_present.field) =
+    Form_present.answer_of view field.key = Some (Json.Bool true)
+  in
+  (* form.rs action(): what Enter does, for the hint row *)
+  let action =
+    if confirm then "submit"
+    else
+      match field with
+      | Some field when Form_present.textual field || view.editing -> "save"
+      | Some field when field.type_ = "external" ->
+          if acknowledged field then if single then "submit" else "next"
+          else if List.mem field.key view.external_ready then
+            if width < 24 then "done" else "acknowledge"
+          else "open URL"
+      | _ -> "choose"
+  in
+  let choices =
+    match field with
+    | Some field -> Form_present.rows_of view field
+    | None -> []
+  in
+  let editing =
+    unsupported = None && not confirm
+    &&
+    match field with
+    | Some field ->
+        field.type_ <> "external"
+        && (Form_present.textual field || view.editing)
+    | None -> false
+  in
+  let message_block =
+    match view.view_message with
+    | Some message when message <> "" -> [ pad_line message ]
+    | _ -> []
+  in
+  let body_block =
+    match unsupported with
+    | Some reason ->
+        join_blocks
+          [
+            [ pad_line reason ];
+            [ pad_line "This request remains pending until you dismiss it." ];
+          ]
+    | None -> (
+        match field with
+        | None ->
+            (* confirm review: "label: value", external
+               acknowledged/required, empty "(not answered)" *)
+            List.map
+              (fun (field : Form_present.field) ->
+                let value =
+                  if field.type_ = "external" then
+                    if acknowledged field then "acknowledged" else "required"
+                  else
+                    let shown =
+                      match Form_present.answer_of view field.key with
+                      | None -> ""
+                      | Some (Json.Array []) -> ""
+                      | Some (Json.Array values) ->
+                          String.concat ", "
+                            (List.map
+                               (fun value ->
+                                 match
+                                   List.find_opt
+                                     (fun (row_value, _, _) ->
+                                       row_value = value)
+                                     (Form_present.rows field)
+                                 with
+                                 | Some (_, label, _) -> label
+                                 | None -> Form_present.scalar_text value)
+                               values)
+                      | Some value -> (
+                          match
+                            List.find_opt
+                              (fun (row_value, _, _) -> row_value = value)
+                              (Form_present.rows field)
+                          with
+                          | Some (_, label, _) -> label
+                          | None -> Form_present.scalar_text value)
+                    in
+                    if shown = "" then "(not answered)" else shown
+                in
+                pad_line (Form_present.field_label field ^ ": " ^ value))
+              view.view_fields
+        | Some field ->
+            if field.type_ = "external" then
+              join_blocks
+                [
+                  [
+                    pad_line
+                      (match field.description with
+                       | Some description -> description
+                       | None -> Form_present.field_label field);
+                  ];
+                  [ pad_line (Option.value field.url ~default:"") ];
+                  [
+                    pad_line
+                      (if acknowledged field then "Acknowledged"
+                       else if List.mem field.key view.external_ready then
+                         "Press enter to acknowledge completion"
+                       else "Press enter to open the URL");
+                  ];
+                ]
+            else
+              let question =
+                (match field.description with
+                 | Some description -> description
+                 | None -> Form_present.field_label field)
+                ^ (if field.required then " (required)" else "")
+                ^
+                if field.type_ = "multiselect" then
+                  " (select all that apply)"
+                else ""
+              in
+              if editing then [ pad_line question ]
+              else
+                let checked value =
+                  match Form_present.answer_of view field.key with
+                  | Some (Json.Array values) -> List.mem value values
+                  | Some answer -> answer = value
+                  | None -> false
+                in
+                let marker index =
+                  if index = view.selected then
+                    if mono then "> " else "› "
+                  else "  "
+                in
+                let row_lines =
+                  List.concat
+                    (List.mapi
+                       (fun index (value, row_label, description) ->
+                         let multiple = field.type_ = "multiselect" in
+                         let picked = checked value in
+                         let ordinal = string_of_int (index + 1) ^ "." in
+                         let box =
+                           if multiple then
+                             if picked then "[x] " else "[ ] "
+                           else ""
+                         in
+                         let head =
+                           marker index ^ ordinal ^ " " ^ box ^ row_label
+                           ^ if (not multiple) && picked then " *" else ""
+                         in
+                         match description with
+                         | Some description when description <> "" ->
+                             (* inline only when ordinal + label +
+                                box/picked + description fit the
+                                content column (form.rs) *)
+                             let fits =
+                               Mini.text_width ordinal + 2
+                               + Mini.text_width row_label
+                               + (if multiple then 4
+                                  else if picked then 2
+                                  else 0)
+                               + Mini.text_width description
+                               <= width
+                                  - (if compact then 0 else 5)
+                                  - if mono then 0 else 1
+                             in
+                             if fits then
+                               [ pad_line (head ^ " " ^ description) ]
+                             else
+                               [
+                                 pad_line head;
+                                 pad_line
+                                   (String.make
+                                      (2 + Mini.text_width ordinal + 1)
+                                      ' '
+                                   ^ description);
+                               ]
+                         | _ -> [ pad_line head ])
+                       choices)
+                in
+                let custom =
+                  if not (Form_present.has_custom field) then []
+                  else
+                    [
+                      pad_line
+                        (marker (List.length choices)
+                        ^ string_of_int (List.length choices + 1)
+                        ^ ". Type your own answer");
+                    ]
+                in
+                join_blocks [ [ pad_line question ]; row_lines @ custom ])
+  in
+  let error_long =
+    view.error <> ""
+    && (String.contains view.error '\n' || Mini.text_width view.error > width)
+  in
+  let content =
+    join_blocks
       [
-        pad_line
-          (String.concat "  "
-             (List.mapi
-                (fun index label ->
-                  if index = view.tab then "› " ^ label else "  " ^ label)
-                labels));
+        message_block;
+        body_block;
+        (if error_long then
+           List.map pad_line (String.split_on_char '\n' view.error)
+         else []);
       ]
   in
-  let body =
-    match Form_present.current_field view with
-    | None ->
-        List.map
-          (fun (field : Form_present.field) ->
-            pad_line
-              (Form_present.field_label field
-              ^ ": "
-              ^ Form_present.display_value view field))
-          (Form_present.active_fields view)
-        @ [ pad_line "› Submit" ]
-    | Some field ->
-        let label =
-          [ pad_line (Form_present.field_label field) ]
-          @ (match field.description with
-             | Some description when description <> "" ->
-                 [ pad_line ("  " ^ description) ]
-             | _ -> [])
-        in
-        if field.type_ = "external" then
-          (* mini/footer.form.tsx external body: URL plus the
-             open/acknowledge state line *)
-          label
-          @ [
-              pad_line ("  " ^ Option.value field.url ~default:"");
-              pad_line
-                (if
-                   Form_present.answer_of view field.key
-                   = Some (Json.Bool true)
-                 then "  ✓ Acknowledged"
-                 else if List.mem field.key view.external_ready then
-                   "  Complete the external action, then press enter to confirm."
-                 else
-                   "  Open or copy the URL, complete the external action, then confirm.");
-            ]
-        else if Form_present.textual field then
-          label
+  let textarea =
+    if not editing then []
+    else
+      match field with
+      | None -> []
+      | Some field ->
+          (* form.rs placeholder(): a string field's own
+             placeholder or "Type your answer", anything else
+             (number/integer, a multiselect custom edit)
+             "Enter a number" *)
+          let placeholder =
+            if field.type_ = "string" then
+              Option.value field.placeholder ~default:"Type your answer"
+            else "Enter a number"
+          in
+          gap
           @ [
               pad_line
-                ("┃ "
-                ^
-                if view.text = "" then Form_present.placeholder field
-                else view.text);
+                ("┃ " ^ if view.text = "" then placeholder else view.text);
             ]
-        else
-          let rows = Form_present.rows_of view field in
-          let checked value =
-            match Form_present.answer_of view field.key with
-            | Some (Json.Array values) -> List.mem value values
-            | Some answer -> answer = value
-            | None -> false
-          in
-          let row_lines =
-            List.mapi
-              (fun index (value, row_label, description) ->
-                let marker = if index = view.selected then "› " else "  " in
-                let box =
-                  if field.type_ = "multiselect" then
-                    if checked value then "[x] " else "[ ] "
-                  else ""
-                in
-                pad_line
-                  (marker ^ string_of_int (index + 1) ^ ". " ^ box
-                 ^ row_label
-                  ^
-                  match description with
-                  | Some description when description <> "" ->
-                      " - " ^ description
-                  | _ -> ""))
-              rows
-          in
-          let custom =
-            if not (Form_present.has_custom field) then []
-            else
-              let marker =
-                if view.selected = List.length rows then "› " else "  "
-              in
-              if view.editing then [ pad_line ("┃ " ^ view.text) ]
-              else [ pad_line (marker ^ "Type your own answer") ]
-          in
-          label @ row_lines @ custom
   in
-  let error = if view.error = "" then [] else [ pad_line view.error ] in
-  match mini_form_unsupported view with
-  | Some reason ->
-      title
-      @ [
-          pad_line reason;
-          pad_line "This request remains pending until you dismiss it.";
-        ]
-      @ error
-  | None -> title @ tabs @ body @ error
-
+  let hints =
+    if compact then
+      let items =
+        (if unsupported = None then [ "enter " ^ action ] else [])
+        @ [ "esc dismiss" ]
+        @
+        if body_height >= 10 then
+          let select = width >= 56 && choices <> [] && not view.editing in
+          [
+            (if select then "up/down select  tab next  " else "")
+            ^ "pgup/pgdn scroll";
+          ]
+        else []
+      in
+      (* flex-wrap row, column gap 1 *)
+      let limit = max 1 (width - Mini.text_width left) in
+      let rec wrap lines current = function
+        | [] -> List.rev (if current = "" then lines else current :: lines)
+        | item :: rest ->
+            if current = "" then
+              if Mini.text_width item <= limit then wrap lines item rest
+              else
+                let head = Mini.truncate limit item in
+                let tail =
+                  String.sub item (String.length head)
+                    (String.length item - String.length head)
+                  |> String.trim
+                in
+                wrap (head :: lines) "" (if tail = "" then rest else tail :: rest)
+            else if Mini.text_width current + 1 + Mini.text_width item <= limit
+            then wrap lines (current ^ " " ^ item) rest
+            else wrap (current :: lines) "" (item :: rest)
+      in
+      List.map pad_line (wrap [] "" items)
+    else
+      let hint =
+        if unsupported <> None then "esc dismiss"
+        else if confirm then "enter submit   esc dismiss"
+        else if editing then "enter save   esc dismiss"
+        else
+          match field with
+          | Some field when field.type_ = "external" ->
+              "enter " ^ action ^ "   esc dismiss"
+          | _ ->
+              if mono then
+                "up/down select   enter choose   tab next   esc dismiss"
+              else "↑↓ select   enter choose   tab next   esc dismiss"
+      in
+      (* a short error rides the right end of the hint row *)
+      if view.error = "" || error_long then [ pad_line hint ]
+      else
+        let available =
+          width - Mini.text_width left - Mini.text_width hint - 1
+        in
+        if available <= 0 then [ pad_line hint; pad_line view.error ]
+        else
+          let error = Mini.truncate available view.error in
+          [
+            pad_line
+              (hint
+              ^ String.make
+                  (max 1
+                     (width - Mini.text_width left - Mini.text_width hint
+                    - Mini.text_width error))
+                  ' '
+              ^ error);
+          ]
+  in
+  let compact_error =
+    if compact && view.error <> "" && not error_long then
+      [ pad_line view.error ]
+    else []
+  in
+  gap @ [ title_line ] @ gap @ content @ textarea @ compact_error @ hints
+  @ gap
 let blocker_status = function
   | Permission_blocker -> "awaiting permission"
   | Form_blocker -> "awaiting form"
@@ -1285,7 +1520,9 @@ let footer_lines ~width ~height state =
   | Form_blocker ->
       let lines =
         match state.form_view with
-        | Some view -> form_view_lines ~width view
+        | Some view ->
+            form_view_lines ~width ~height
+              ~mono:state.mini.Mini.options.mono view
         | None -> form_lines ~width state
       in
       lines @ [ statusline_with (blocker_status Form_blocker) ]
@@ -1334,14 +1571,26 @@ let footer_cursor ~width ~height state =
           match Form_present.current_field view with
           | Some field
             when Form_present.textual field || view.editing ->
-              let lines = form_view_lines ~width view in
+              let lines =
+                form_view_lines ~width ~height
+                  ~mono:state.mini.Mini.options.mono view
+              in
+              (* the textarea line carries the left padding *)
               let rec find index = function
                 | [] -> None
                 | line :: rest ->
-                    if
-                      String.length line >= 4
-                      && String.sub line 0 4 = "┃ "
-                    then Some (index, 2 + Mini.text_width view.text)
+                    let rec search i =
+                      i + 4 <= String.length line
+                      && (String.sub line i 4 = "┃ " || search (i + 1))
+                    in
+                    let rec at i =
+                      if String.sub line i 4 = "┃ " then i else at (i + 1)
+                    in
+                    if search 0 then
+                      Some
+                        ( index,
+                          Mini.text_width (String.sub line 0 (at 0)) + 2
+                          + Mini.text_width view.text )
                     else find (index + 1) rest
               in
               find 0 lines
