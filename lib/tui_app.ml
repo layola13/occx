@@ -1542,16 +1542,17 @@ let subagent_label _state (entry : Tui_dialog.session_entry) prefix =
         (if drive_running entry.id then Some (I18n.tr "Running") else None);
       ]
   in
-  prefix ^ agent ^ ": " ^ shown_title
-  ^ (match status with
-     | [] -> ""
-     | parts -> "  " ^ String.concat " \u{00b7} " parts)
+  (* subagents-tab.tsx row: title box flexGrow, status text at
+     the right edge -- returned apart from the label *)
+  ( prefix ^ agent ^ ": " ^ shown_title,
+    String.concat " \u{00b7} " status )
 
-(* The unfiltered picker rows (id, label, active). *)
+(* The unfiltered picker rows (id, label, status suffix, active). *)
 let subagent_all_entries state =
   List.map
     (fun ((entry : Tui_dialog.session_entry), prefix) ->
-      (entry.id, subagent_label state entry prefix, subagent_active state entry.id))
+      let label, suffix = subagent_label state entry prefix in
+      (entry.id, label, suffix, subagent_active state entry.id))
     (subagent_family state)
 
 let composer_with_live_jobs state =
@@ -1595,14 +1596,21 @@ let composer_with_live_jobs state =
     in
     let job_entries =
       List.map
-        (fun (started_at, _, kind, title, detail, progress) ->
+        (fun (_, _, kind, title, detail, _) ->
           (if mixed then Printf.sprintf "%-6s " kind else "")
           ^ title
-          ^ (if detail = "" then "" else " " ^ detail)
-          ^ (match progress with
-             | Some progress when progress <> "" -> " " ^ progress
-             | _ -> "")
-          ^ "  " ^ elapsed_of_started started_at)
+          ^ if detail = "" then "" else " " ^ detail)
+        listed
+    in
+    (* jobs-tab.tsx row: progress and elapsed are flexShrink-0
+       texts at the right edge, gap 1 apart *)
+    let job_suffixes =
+      List.map
+        (fun (started_at, _, _, _, _, progress) ->
+          (match progress with
+           | Some progress when progress <> "" -> progress ^ " "
+           | _ -> "")
+          ^ elapsed_of_started started_at)
         listed
     in
     let job_ids = List.map (fun (_, id, _, _, _, _) -> id) listed in
@@ -1635,6 +1643,13 @@ let composer_with_live_jobs state =
       :: (if listed = [] then rest
           else (Tui_sidebar.Jobs, job_ids) :: rest)
     in
+    let entry_suffixes =
+      composer.entry_suffixes
+      |> List.filter (fun (tab, _) -> tab <> Tui_sidebar.Jobs)
+      |> fun rest ->
+      if listed = [] then rest
+      else (Tui_sidebar.Jobs, job_suffixes) :: rest
+    in
     let registered =
       [ Tui_sidebar.Subagents; Tui_sidebar.Shell ]
       @ (if listed = [] then [] else [ Tui_sidebar.Jobs ])
@@ -1657,6 +1672,7 @@ let composer_with_live_jobs state =
         active_tab;
         entries;
         entry_ids;
+        entry_suffixes;
         jobs_mixed = mixed;
         current_entry_id = Some (Session.id (tui state).Tui.session);
         current_terminal_id =
@@ -8950,7 +8966,7 @@ let open_subagents_composer state =
           ~subagents:
             (List.length
                (List.filter
-                  (fun (id, _, active) ->
+                  (fun (id, _, _, active) ->
                     active && id <> Session.id session)
                   all))
           ~shells:(List.length (running_shell_jobs state))
@@ -16976,16 +16992,23 @@ let queued_dock_lines ?color ~width state =
       let label = Printf.sprintf "%d queued" count in
       let inner = max 1 (width - 1 - 4) in
       (* QueuedPromptDock: the " · next" suffix only shows for a
-         non-empty next text *)
+         non-empty next text; the row text truncates with an
+         ellipsis (wrapMode none + truncate), the label span
+         keeping text.base where it survives the cut *)
       let visible =
-        Tui.truncate inner
+        Tui_util.truncate_width
           (if next = "" then label else label ^ " \u{00b7} " ^ next)
+          inner
+      in
+      let label_shown =
+        if Tui.text_width visible <= Tui.text_width label then visible
+        else label
       in
       let rendered =
-        styled ?color state ~fg:theme.Tui_theme.text_base label
+        styled ?color state ~fg:theme.Tui_theme.text_base label_shown
         ^ styled ?color state ~fg:theme.Tui_theme.text_muted
-            (String.sub visible (String.length label)
-               (String.length visible - String.length label))
+            (String.sub visible (String.length label_shown)
+               (String.length visible - String.length label_shown))
       in
       (* QueuedPromptDock: hover deepens the raised background
          (theme.decrease), onMouseUp opens the queued dialog *)
@@ -17009,7 +17032,16 @@ let queued_dock_lines ?color ~width state =
         Tui.pad width "";
       ]
 
-let location_missing_lines ?color ~width state directory =
+(* routes/session/location-missing.tsx SessionLocationUnavailable
+   over permission.tsx SessionQuestion: content gap 1, padding
+   1/3/1/1 (header and body each paddingLeft 1 more, so the
+   directory and the choose line start under the triangle, not
+   under the title), body gap 1 with word wrap; the actions
+   footer padding 1/3/1/2 on the decreased surface, the single
+   option padded 1/1 on the focused action background, hints
+   right -- under terminal width 80 the footer stacks (column,
+   gap 1) instead. *)
+let location_missing_lines ?color ?terminal_width ~width state directory =
   let theme = (tui state).Tui.theme in
   let raised = theme.Tui_theme.background_raised_base in
   let actions_bg = Tui_theme.decrease theme raised 1 in
@@ -17034,37 +17066,90 @@ let location_missing_lines ?color ~width state directory =
       (Tui_util.abbreviate_home ~home:state.screens.home directory)
       72
   in
-  [
-    row [];
-    row
+  (* body text width: border + content/body paddingLeft + the
+     content paddingRight 3 *)
+  let body_width = max 1 (width - 6) in
+  let wrapped fg text =
+    Tui_util.wrap_rows body_width text
+    |> List.map (fun (start, stop) ->
+           row
+             [
+               ("  ", fg);
+               (String.sub text start (stop - start), fg);
+             ])
+  in
+  let narrow =
+    Option.value terminal_width ~default:width < 80
+  in
+  let option_label = I18n.tr "Choose directory" in
+  let option =
+    styled ?color state
+      ~fg:theme.Tui_theme.text_action_primary.focused
+      ~bg:theme.Tui_theme.background_action_primary.focused
+      (" " ^ option_label ^ " ")
+  in
+  let option_visible = Tui.text_width option_label + 2 in
+  let hint_visible = "enter confirm" in
+  let hint =
+    styled ?color state ~fg:base ~bg:actions_bg "enter "
+    ^ styled ?color state ~fg:muted ~bg:actions_bg "confirm"
+  in
+  let actions_row segments visible =
+    styled ?color state
+      ~fg:theme.Tui_theme.background_action_primary.focused
+      ~bg:actions_bg "\u{2503}"
+    ^ String.concat "" segments
+    ^ styled ?color state ~bg:actions_bg
+        (String.make (max 0 (width - visible)) ' ')
+  in
+  let footer =
+    if narrow then
       [
-        ("  ", base);
-        ("\u{25b3} ", theme.Tui_theme.text_feedback_warning.base);
-        ("Session location unavailable", base);
-      ];
-    row [];
-    row [ ("    ", muted); (Tui.truncate (max 1 (width - 5)) shown, muted) ];
-    row [];
-    row
+        row ~bg:actions_bg [];
+        actions_row
+          [ styled ?color state ~bg:actions_bg "  "; option ]
+          (1 + 2 + option_visible);
+        row ~bg:actions_bg [];
+        actions_row
+          [ styled ?color state ~bg:actions_bg "  "; hint ]
+          (1 + 2 + String.length hint_visible);
+        row ~bg:actions_bg [];
+      ]
+    else
+      let gap =
+        max 1
+          (width - 1 - 2 - option_visible
+         - String.length hint_visible - 3)
+      in
       [
-        ( "    ",
-          base );
-        ( Tui.truncate (max 1 (width - 5))
-            "Choose another directory to continue this session.",
-          base );
-      ];
-    row [];
-    row ~bg:actions_bg
-      [
-        ("  ", base);
-        ((I18n.tr "Choose directory"), base);
-        ( String.make
-            (max 1 (width - 2 - 16 - String.length "enter confirm" - 2))
-            ' ',
-          muted );
-        ("enter confirm", muted);
-      ];
-  ]
+        row ~bg:actions_bg [];
+        actions_row
+          [
+            styled ?color state ~bg:actions_bg "  ";
+            option;
+            styled ?color state ~bg:actions_bg (String.make gap ' ');
+            hint;
+          ]
+          (1 + 2 + option_visible + gap + String.length hint_visible);
+        row ~bg:actions_bg [];
+      ]
+  in
+  [ row [] ]
+  @ [
+      row
+        [
+          ("  ", base);
+          ("\u{25b3} ", theme.Tui_theme.text_feedback_warning.base);
+          ( "Session location unavailable",
+            base );
+        ];
+    ]
+  @ [ row [] ]
+  @ wrapped muted shown
+  @ [ row [] ]
+  @ wrapped base "Choose another directory to continue this session."
+  @ [ row [] ]
+  @ footer
 
 let compaction_queued_lines ?color ~width state =
   if not (compaction_queued_visible state) then []
@@ -17689,7 +17774,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
         else if location_unavailable state <> None then
           List.map (Tui.pad width) composer_top
           @ dock @ composer
-          @ location_missing_lines ?color ~width state
+          @ location_missing_lines ?color ~terminal_width ~width state
               (Option.get (location_unavailable state))
           @ [ Tui.pad width "" ]
         else
@@ -21921,9 +22006,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         && location_unavailable state <> None
         && visible_form state = None
         && not (awaiting_visible_permission state)
-        && y = h - 2
+        && y = h - (if state.live.app.width < 80 then 5 else 3)
       then
-        (* location-missing.tsx Choose directory button *)
+        (* location-missing.tsx Choose directory button: the
+           actions row of the SessionQuestion footer, above its
+           paddingBottom (and, narrow, the stacked hints) *)
         ( open_dialog
             {
               state with

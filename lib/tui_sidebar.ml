@@ -2633,6 +2633,12 @@ type composer = {
   chosen : bool;
   entries : (composer_tab_id * string list) list;
   entry_ids : (composer_tab_id * string list) list;
+  (* right-edge row suffixes by tab, parallel to [entries]: the
+     subagents status (cost / Running) and the jobs progress +
+     elapsed sit at the row's right edge in the tab components
+     (flexGrow title box, then the status text), they are not
+     appended after the title *)
+  entry_suffixes : (composer_tab_id * string list) list;
   selected : int;
   (* each tab component owns its selection/scroll store, kept
      while switching tabs inside one composer opening *)
@@ -2644,10 +2650,11 @@ type composer = {
   (* subagents-tab.tsx: the active/inactive filter lives in TUI
      memory (initial active), only ctrl+a changes it, and it
      survives the session route remounting on navigation.
-     [subagent_all] is the unfiltered family (id, label, active);
+     [subagent_all] is the unfiltered family
+     (id, label, status suffix, active);
      the Subagents entries/entry_ids are its filtered view. *)
   subagents_active : bool;
-  subagent_all : (string * string * bool) list;
+  subagent_all : (string * string * string * bool) list;
   (* entry id of the current session, painted with the selected
      (not focused) background in subagents/terminals tabs *)
   current_entry_id : string option;
@@ -2667,7 +2674,7 @@ type composer = {
 let apply_subagent_filter composer =
   let visible =
     List.filter
-      (fun (_, _, active) -> composer.subagents_active = active)
+      (fun (_, _, _, active) -> composer.subagents_active = active)
       composer.subagent_all
   in
   let replace tab values assoc =
@@ -2677,16 +2684,21 @@ let apply_subagent_filter composer =
     composer with
     entries =
       replace Subagents
-        (List.map (fun (_, label, _) -> label) visible)
+        (List.map (fun (_, label, _, _) -> label) visible)
         composer.entries;
     entry_ids =
       replace Subagents
-        (List.map (fun (id, _, _) -> id) visible)
+        (List.map (fun (id, _, _, _) -> id) visible)
         composer.entry_ids;
+    entry_suffixes =
+      replace Subagents
+        (List.map (fun (_, _, suffix, _) -> suffix) visible)
+        composer.entry_suffixes;
   }
 
 let create_composer ?(open_ = false) ?(registered = [ Subagents; Shell ])
-    ?default_tab ?(entries = []) ?(entry_ids = []) ?(subagents_active = true)
+    ?default_tab ?(entries = []) ?(entry_ids = [])
+    ?(entry_suffixes = []) ?(subagents_active = true)
     ?(subagent_all = []) ?current_entry_id ?current_terminal_id
     ?(hint_shortcuts = [])
     ?(theme = Tui_theme.default) ?(color_enabled = true) () =
@@ -2708,6 +2720,7 @@ let create_composer ?(open_ = false) ?(registered = [ Subagents; Shell ])
       jobs_mixed = false;
       entries;
       entry_ids;
+      entry_suffixes;
       selected = 0;
       saved_selected = [];
       scroll = 0;
@@ -2976,13 +2989,27 @@ let render_composer ?color ~width composer =
         (List.assoc_opt composer.active_tab composer.entry_ids)
         ~default:[]
     in
+    let entry_suffixes =
+      Option.value
+        (List.assoc_opt composer.active_tab composer.entry_suffixes)
+        ~default:[]
+    in
     let entry_lines =
       if entries = [] then
         [ plain theme.text_muted false (composer_empty_text composer) ]
       else
         (* scrollbox maxHeight 5, scrollbar hidden; rows pad 1/1,
+           so row text ends one cell before the row's right edge,
            the selected row takes the focused action colors and
-           bold, the current session's row the selected colors *)
+           bold title, the current session's row the selected
+           colors. The status/elapsed suffix sits at the right
+           edge (subagents-tab status text after the flexGrow
+           title box, no gap; jobs-tab progress/elapsed after a
+           gap-1, secondary color, never bold) and the title
+           gives way to it: jobs/terminals rows truncate with an
+           ellipsis, subagents/shell rows hard-clip. A mixed jobs
+           row's kind column is secondary too. *)
+        let text_area = max 0 (inner - 2) in
         entries
         |> List.mapi (fun i entry -> (i, entry))
         |> List.filter (fun (i, _) ->
@@ -2998,25 +3025,71 @@ let render_composer ?color ~width composer =
                  (not selected) && current_id <> None
                  && List.nth_opt entry_ids i = current_id
                in
-               let visible = truncate inner (" " ^ entry) in
-               if selected || current then
-                 let row_bg =
-                   if selected then theme.background_action_primary.focused
-                   else theme.background_action_primary.selected
-                 in
-                 let row_fg =
-                   if selected then theme.text_action_primary.focused
-                   else theme.text_action_primary.selected
-                 in
-                 line
-                   (Tui_theme.style ~enabled ~fg:row_fg ~bg:row_bg
-                      ~bold:selected
-                      (visible
-                      ^ String.make
-                          (max 0 (inner - text_width visible))
-                          ' '))
-                   (String.make inner ' ')
-               else plain theme.text_action_primary.base false visible)
+               let row_bg =
+                 if selected then theme.background_action_primary.focused
+                 else if current then
+                   theme.background_action_primary.selected
+                 else bg
+               in
+               let row_fg =
+                 if selected then theme.text_action_primary.focused
+                 else if current then theme.text_action_primary.selected
+                 else theme.text_action_primary.base
+               in
+               let suffix =
+                 Option.value (List.nth_opt entry_suffixes i) ~default:""
+               in
+               let suffix =
+                 if text_width suffix > text_area then
+                   truncate text_area suffix
+                 else suffix
+               in
+               let gap =
+                 if suffix = "" then 0
+                 else if composer.active_tab = Jobs then 1
+                 else 0
+               in
+               let room =
+                 max 0 (text_area - text_width suffix - gap)
+               in
+               let title =
+                 match composer.active_tab with
+                 | Jobs | Terminals ->
+                     Tui_util.truncate_width entry room
+                 | Subagents | Shell -> truncate room entry
+               in
+               let fill =
+                 max 0
+                   (text_area - text_width title - text_width suffix)
+               in
+               let secondary_fg =
+                 if selected then theme.text_action_primary.focused
+                 else theme.text_muted
+               in
+               let title_styled =
+                 if
+                   composer.active_tab = Jobs && composer.jobs_mixed
+                   && String.length title > 7
+                 then
+                   (* kind column: padEnd(6) plus the row gap *)
+                   Tui_theme.style ~enabled ~fg:secondary_fg ~bg:row_bg
+                     (String.sub title 0 6)
+                   ^ Tui_theme.style ~enabled ~fg:row_fg ~bg:row_bg
+                       ~bold:selected
+                       (String.sub title 6 (String.length title - 6))
+                 else
+                   Tui_theme.style ~enabled ~fg:row_fg ~bg:row_bg
+                     ~bold:selected title
+               in
+               line
+                 (Tui_theme.style ~enabled ~bg:row_bg " "
+                  ^ title_styled
+                  ^ Tui_theme.style ~enabled ~bg:row_bg
+                      (String.make fill ' ')
+                  ^ Tui_theme.style ~enabled ~fg:secondary_fg
+                      ~bg:row_bg suffix
+                  ^ Tui_theme.style ~enabled ~bg:row_bg " ")
+                 (String.make inner ' '))
     in
     let hints =
       composer_hints composer

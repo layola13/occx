@@ -41,9 +41,9 @@ let () =
     Tui_sidebar.create_composer ~open_:true ~color_enabled:false
       ~subagent_all:
         [
-          ("ses_a", "Explore: scan", true);
-          ("ses_b", "General: write", false);
-          ("ses_c", "Explore: more", true);
+          ("ses_a", "Explore: scan", "", true);
+          ("ses_b", "General: write", "", false);
+          ("ses_c", "Explore: more", "", true);
         ]
       ()
   in
@@ -83,7 +83,7 @@ let () =
   let composer =
     Tui_sidebar.create_composer ~open_:true ~color_enabled:false
       ~hint_shortcuts:[ ("composer.subagent.interrupt", "") ]
-      ~subagent_all:[ ("ses_a", "Explore: scan", true) ]
+      ~subagent_all:[ ("ses_a", "Explore: scan", "", true) ]
       ()
   in
   check "hint unbound shortcut empty"

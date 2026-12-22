@@ -155,8 +155,8 @@ let () =
   let all = Tui_app.subagent_all_entries state in
   let label_of id =
     List.find_map
-      (fun (entry_id, label, _) ->
-        if entry_id = id then Some label else None)
+      (fun (entry_id, label, suffix, _) ->
+        if entry_id = id then Some (label ^ suffix) else None)
       all
   in
   check "child row own cost, not subtree"
@@ -227,10 +227,15 @@ let () =
     Option.value (List.assoc_opt Tui_sidebar.Jobs composer.entries)
       ~default:[]
   in
+  (* par354: progress+elapsed are the row's right-edge suffix *)
+  let job_suffixes =
+    Option.value
+      (List.assoc_opt Tui_sidebar.Jobs composer.entry_suffixes)
+      ~default:[]
+  in
   check "jobs row shows progress"
-    (List.exists
-       (fun row -> contains row "clip.mp4" && contains row "50%")
-       job_rows);
+    (List.exists (fun row -> contains row "clip.mp4") job_rows
+    && List.exists (fun row -> contains row "50%") job_suffixes);
   let shell_rows =
     Option.value (List.assoc_opt Tui_sidebar.Shell composer.entries)
       ~default:[]
