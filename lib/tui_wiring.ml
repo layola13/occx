@@ -60,6 +60,8 @@ type data = {
   agents : (string * string option) list;
   primary_agents : string list;
   agent_colors : (string * string option) list;
+  agent_models : (string * Model_ref.t option) list;
+  config_model : Model_ref.t option;
   sessions : Tui_dialog.session_entry list;
   session_all_projects : bool;
   session_pinned : string list;
@@ -96,6 +98,8 @@ let empty_data =
     agents = [];
     primary_agents = [];
     agent_colors = [];
+    agent_models = [];
+    config_model = None;
     sessions = [];
     session_all_projects = false;
     session_pinned = [];
@@ -376,6 +380,12 @@ let agent_colors_of_registry registry =
   Agent.list registry
   |> List.filter_map (fun (agent : Agent.info) ->
          if agent.hidden then None else Some (agent.id, agent.color))
+
+(* context/local.tsx preferredSelection: every agent's configured
+   model (agent.current() may be a hidden primary) *)
+let agent_models_of_registry registry =
+  Agent.list registry
+  |> List.map (fun (agent : Agent.info) -> (agent.id, agent.model))
 
 (* autocomplete.tsx @agent candidates: subagent + all agents
    (!hidden && mode !== "primary"), shown as @id, no description *)
@@ -1275,7 +1285,7 @@ let tabs_scope_of settings_stored =
 let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
     ?(goal_enabled = true) ?(automation_enabled = true)
     ?(plugin_slot_texts = []) ?plugin_panel
-    ?default_model ?goal
+    ?default_model ?config_model ?goal
     ?workspace_name
     ?themes ?theme_name ?theme_mode ?screens
     ?(usage_lines = []) ?usage_view
@@ -1354,6 +1364,8 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
     agents = agent_list;
     primary_agents = primary_agents_of_registry agents;
     agent_colors = agent_colors_of_registry agents;
+    agent_models = agent_models_of_registry agents;
+    config_model;
     sessions;
     session_all_projects =
       load_session_all_projects ~tabs_scope:(tabs_scope_of settings_stored);
@@ -1487,7 +1499,19 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
     match (variant, provider, model) with
     | Some _, _, _ -> variant
     | None, Some provider_id, Some model_id ->
-        Model_preference.resolve_variant (Model_preference.load ())
+        (* context/local.tsx preferredSelection for the opening
+           selection: saved variant, else the opening agent's
+           configured variant, else the config model's *)
+        let agent_id =
+          Option.value agent
+            ~default:
+              (match data.agents with (id, _) :: _ -> id | [] -> "build")
+        in
+        Model_preference.preferred_variant (Model_preference.load ())
+          ~agent_model:
+            (Option.value (List.assoc_opt agent_id data.agent_models)
+               ~default:None)
+          ~config_model:data.config_model
           { Model_preference.provider_id; model_id }
     | None, _, _ -> None
   in
@@ -1633,6 +1657,7 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
     ~commands:data.commands ~models:data.models ~agents:data.agents
     ~primary_agents:data.primary_agents
     ~agent_colors:data.agent_colors
+    ~agent_models:data.agent_models ?config_model:data.config_model
     ~sessions:data.sessions
     ~session_all_projects:data.session_all_projects
     ~session_pinned:data.session_pinned
@@ -1836,6 +1861,9 @@ let refresh_data state data =
     |> fun s -> Tui_app.set_agents s data.agents
     |> fun s -> Tui_app.set_primary_agents s data.primary_agents
     |> fun s -> Tui_app.set_agent_colors s data.agent_colors
+    |> fun s ->
+    Tui_app.set_preferred_models s ~agent_models:data.agent_models
+      ~config_model:data.config_model
     |> fun s -> Tui_app.set_sessions s data.sessions
     |> fun s ->
     Tui_app.set_session_prefs s ~pinned:data.session_pinned

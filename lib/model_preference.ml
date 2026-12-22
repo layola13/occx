@@ -221,8 +221,33 @@ let save ?path pref =
     Unix.rename tmp path
   with _ -> ()
 
+(* context/local.tsx preferredSelection (dialogs/model.rs
+   preferred): the saved per-model variant wins -- an explicit
+   "default" included, which is why it is stored -- else the
+   current agent's configured variant when its model is this one,
+   else the config model variant on the same condition. The
+   result is normalized ("default" reads as no variant); callers
+   with the model's variant list filter to a real variant. *)
+let preferred_variant pref ~agent_model ~config_model model =
+  let configured = function
+    | Some (ref : Model_ref.t)
+      when ref.provider_id = model.provider_id
+           && ref.model_id = model.model_id ->
+        ref.variant
+    | _ -> None
+  in
+  let raw =
+    match List.assoc_opt (key model) pref.variant with
+    | Some _ as saved -> saved
+    | None -> (
+        match configured agent_model with
+        | Some _ as variant -> variant
+        | None -> configured config_model)
+  in
+  normalize_variant raw
+
 let resolve_variant pref model =
-  normalize_variant (List.assoc_opt (key model) pref.variant)
+  preferred_variant pref ~agent_model:None ~config_model:None model
 
 let save_variant ?path model value =
   let pref = load ?path () in

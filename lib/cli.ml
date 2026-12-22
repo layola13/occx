@@ -19769,6 +19769,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
         (Option.map
            (fun (ref : Message.model_ref) -> (ref.providerID, ref.id))
            (default_model_ref ctx))
+      ?config_model:ctx.config.Config.model
       ?goal:
         (match goal_of ctx with
          | Some goal -> (
