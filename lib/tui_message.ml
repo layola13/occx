@@ -3535,8 +3535,11 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
   let html_block_start line =
     let t = trim line in
     (* every HTML block opener starts with '<'; skip the
-       lowercase copy + tag-table scan for plain lines *)
-    if t = "" || t.[0] <> '<' then None
+       lowercase copy + tag-table scan for plain lines. Like the
+       other block openers an HTML block allows at most 3 spaces
+       of indent: 4+ is indented code (after a blank line) or a
+       lazy paragraph continuation, never an HTML block. *)
+    if leading_spaces line > 3 || t = "" || t.[0] <> '<' then None
     else
     let lower = String.lowercase_ascii t in
     (* CommonMark HTML block types 1-6 (type 7, a complete custom
@@ -5524,9 +5527,12 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                  | _ -> 1.
                in
                let limit_present =
+                 (* JS truthiness of input.limit: 0, -0 and NaN are
+                    all falsy, so no end line is printed *)
                  match List.assoc_opt "limit" input with
                  | Some (Message.Int 0) -> false
-                 | Some (Message.Float 0.) -> false
+                 | Some (Message.Float f) when f = 0. || Float.is_nan f ->
+                     false
                  | Some (Message.Bool false) | Some Message.Null | None ->
                      false
                  | Some (Message.String "") -> false
@@ -6437,9 +6443,12 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
                    (String.concat " " (map_tail snd row)))
         in
         let skill_chips =
+          (* UserMessage chips every skill entry; a missing name
+             renders as an empty chip value, not no chip *)
           skills
           |> filter_map_tail (function
-               | Message.Object fields -> json_string fields "name"
+               | Message.Object fields ->
+                   Some (Option.value (json_string fields "name") ~default:"")
                | _ -> None)
           |> map_tail (fun name ->
                  ( " skill  " ^ name ^ " ",
@@ -6466,7 +6475,9 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
                              json_string source "uri"
                          | _ -> Some "attachment")
                    in
-                   Option.map (fun name -> (label, name)) name
+                   (* a uri source without a uri still chips, with
+                      an empty value *)
+                   Some (label, Option.value name ~default:"")
                | _ -> None)
           |> map_tail (fun (label, name) ->
                  ( " " ^ label ^ "  " ^ name ^ " ",
@@ -6751,11 +6762,12 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
         | None, None -> None
       in
       (* rows.ts: footer row only for terminal steps
-         (finish not tool-calls/unknown, or error) or retry *)
+         (finish truthy and not tool-calls/unknown, or error)
+         or retry; an empty finish is falsy, not terminal *)
       let terminal =
         error <> None
         || match finish with
-           | Some ("tool-calls" | "unknown") -> false
+           | Some ("tool-calls" | "unknown" | "") -> false
            | Some _ -> true
            | None -> false
       in
@@ -6772,7 +6784,9 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
   | Message.AgentSelected { agent; previous; _ } ->
       let text =
         match previous with
-        | Some prev when prev <> agent ->
+        (* SessionSwitchMessageV2: previous must be truthy, so an
+           empty previous reads as no previous agent *)
+        | Some prev when prev <> "" && prev <> agent ->
             Printf.sprintf "Switched agent from %s to %s" (titlecase prev)
               (titlecase agent)
         | _ -> "Switched agent to " ^ titlecase agent
@@ -7644,7 +7658,7 @@ let entries_of_messages ~verbosity ?(turn_tokens = Turn_tokens_off) messages =
           let terminal =
             error <> None
             || match finish with
-               | Some ("tool-calls" | "unknown") -> false
+               | Some ("tool-calls" | "unknown" | "") -> false
                | Some _ -> true
                | None -> false
           in
