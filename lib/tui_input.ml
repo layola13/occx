@@ -505,8 +505,11 @@ let apply_history_entry state (entry : history_entry) cursor_at_end =
 (* prompt.history.previous: up first moves within the textarea; only at
    offset 0 does it recall history. On the first visual row but not offset
    0, up jumps to offset 0. *)
-let history_previous state =
-  if state.cursor <> 0 then
+(* input.move.up alone (prompt.history.previous unbound): cursor
+   movement only, no history recall at offset 0. *)
+let move_up_cursor state =
+  if state.cursor = 0 then state
+  else
     let index = visual_row_index state state.cursor in
     if index = 0 then { state with cursor = 0; anchor = None }
     else
@@ -521,14 +524,18 @@ let history_previous state =
         anchor = None;
         goal_col = Some col;
       }
+
+let history_previous state =
+  if state.cursor <> 0 then move_up_cursor state
   else
     match history_move state (-1) with
     | None -> state
     | Some (entry, state) -> apply_history_entry state entry false
 
-let history_next state =
+let move_down_cursor state =
   let len = String.length state.text in
-  if state.cursor <> len then
+  if state.cursor = len then state
+  else
     let rows = visual_rows state in
     let index = visual_row_index state state.cursor in
     if index >= List.length rows - 1 then
@@ -545,6 +552,10 @@ let history_next state =
         anchor = None;
         goal_col = Some col;
       }
+
+let history_next state =
+  let len = String.length state.text in
+  if state.cursor <> len then move_down_cursor state
   else
     match history_move state 1 with
     | None -> state
@@ -1367,8 +1378,10 @@ type key =
   | Newline (* input.newline shift+return/ctrl+return/alt+return/ctrl+j *)
   | Left (* left, ctrl+b *)
   | Right (* right, ctrl+f *)
-  | Up (* prompt.history.previous / input.move.up *)
-  | Down (* prompt.history.next / input.move.down *)
+  | Up (* prompt.history.previous *)
+  | Down (* prompt.history.next *)
+  | Move_up (* input.move.up without history recall *)
+  | Move_down (* input.move.down without history recall *)
   | Select_left
   | Select_right
   | Select_up
@@ -1466,6 +1479,8 @@ let step state key =
              true, Continue)
       | Up -> (history_previous state, Continue)
       | Down -> (history_next state, Continue)
+      | Move_up -> (move_up_cursor state, Continue)
+      | Move_down -> (move_down_cursor state, Continue)
       | Select_up ->
           (* input.select.up is a textarea move only; history
              recall is prompt.history.previous (plain up) *)

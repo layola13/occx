@@ -323,8 +323,12 @@ let split_default default =
   if default = "none" then [] else String.split_on_char ',' default
 
 (* Effective bindings: defaults overridden by the tui config
-   keybinds object (config/keybind.ts + config/index.tsx). *)
-let resolve config =
+   keybinds object (config/keybind.ts + config/index.tsx).
+   config/index.tsx resolve: without terminal suspend (Windows),
+   terminal.suspend is forced to "none" and a default input.undo
+   gains ctrl+z in front (deduplicated); a user input.undo
+   override is left alone. *)
+let resolve ?(terminal_suspend = true) config =
   let overrides =
     match Json.find "keybinds" config with
     | Some (Json.Object fields) -> fields
@@ -333,12 +337,20 @@ let resolve config =
   List.map
     (fun definition ->
       let keys =
-        match List.assoc_opt definition.name overrides with
-        | Some value -> (
-            match keys_of_value value with
-            | Some keys -> keys
-            | None -> split_default definition.default)
-        | None -> split_default definition.default
+        if (not terminal_suspend) && definition.name = "terminal.suspend"
+        then []
+        else
+          match List.assoc_opt definition.name overrides with
+          | Some value -> (
+              match keys_of_value value with
+              | Some keys -> keys
+              | None -> split_default definition.default)
+          | None ->
+              let keys = split_default definition.default in
+              if (not terminal_suspend) && definition.name = "input.undo"
+              then
+                "ctrl+z" :: List.filter (fun key -> key <> "ctrl+z") keys
+              else keys
       in
       (definition.name, keys))
     definitions

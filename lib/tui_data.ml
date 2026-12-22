@@ -1919,7 +1919,10 @@ let screens_of_env ?(plugin_lines = []) ?(plugin_infos = [])
                 | _ -> entry)
               (Tui_feature.plugin_entries_of_infos plugin_infos)));
     stats_input;
-    keybinds = Tui_keybind.resolve config;
+    keybinds =
+      Tui_keybind.resolve
+        ~terminal_suspend:(not Platform.is_windows)
+        config;
     leader_timeout_ms = leader_timeout_of_config config;
     cursor_style =
       (match Tui_effects.get_path config [ "cursor"; "style" ] with
