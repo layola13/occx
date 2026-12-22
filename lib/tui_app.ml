@@ -26571,7 +26571,6 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       (close_dialog { state with rename_text = "" }, Continue)
                 | Tui_dialog.Enter -> (
                     if panel_kind = Open_new_worktree then
-                      let name = String.trim state.rename_text in
                       ( close_dialog
                           {
                             state with
@@ -26583,7 +26582,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                           },
                         Open_new_worktree
                           ( Option.value state.open_view_project ~default:"",
-                            if name = "" then None else Some name ) )
+                            Tui_screens.open_new_worktree_name
+                              state.rename_text ) )
                     else if panel_kind = Worktree_name then
                       (* dialog-worktree-name.tsx onConfirm:
                          slugify(value) || Slug.create();

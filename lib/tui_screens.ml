@@ -466,6 +466,12 @@ let open_worktrees_dialog ?theme ?color_enabled ?(terminal_width = 90) ~home
 let open_new_worktree_title project_name =
   Option.value project_name ~default:"Project" ^ " / New worktree"
 
+(* dialogs/open.rs create_worktree: the name is value.trim()
+   (Rust whitespace) and a blank name sends no name at all, so
+   the server picks a random one *)
+let open_new_worktree_name value =
+  match Fuzzy.trim_rust value with "" -> None | name -> Some name
+
 (* ---------- DialogWorkspaces rendering ---------- *)
 
 type workspace_load =

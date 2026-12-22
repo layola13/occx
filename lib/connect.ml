@@ -2034,9 +2034,13 @@ let oauth_form integration_id method_id =
       Some
         [
           (let default_url =
-             match Sys.getenv_opt "GITLAB_INSTANCE_URL" with
-             | Some url when String.trim url <> "" -> String.trim url
-             | _ -> "https://gitlab.com"
+             (* gitlab.ts resolveDefaultInstanceUrl: the env value
+                verbatim (?? only falls back when unset, so an
+                empty or padded value stands as placeholder and
+                default) *)
+             Option.value
+               (Sys.getenv_opt "GITLAB_INSTANCE_URL")
+               ~default:"https://gitlab.com"
            in
            Auth_login.form_field ~title:"GitLab instance URL"
              ~description:
