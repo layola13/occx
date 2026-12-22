@@ -1,0 +1,25 @@
+#!/bin/sh
+# ocamlopt -cc linker wrapper for the musl-static Android
+# sqrequest build (expert-reviewed mechanism, locally
+# reproduced in ~/workspace/lion-relay/android-link-repro).
+#
+# Decoder archives are appended at the very END of the link
+# line inside --start-group/--end-group, so archive
+# resolution sees the undefined BrotliDecoder*/ZSTD_*
+# symbols from sq_stubs.o.  Putting -lbrotlidec in dune
+# link_flags lands it before sq_stubs.o, and lld's
+# single-pass archive resolution drops the members
+# (undefined symbol in CI; GNU ld rescanned).  No
+# -static/-Bstatic, no direct ld.lld call: clang musl
+# driver with -fuse-ld=lld -static-pie only.  lld emits
+# PT_PHDR for static-pie (GNU ld does not), which musl
+# self-relocation needs on Android; ET_DYN keeps
+# termux-exec happy.
+for a in "$@"; do
+  if [ "$a" = "-c" ]; then exec clang "$@"; fi
+done
+exec clang -fuse-ld=lld -static-pie "$@" \
+  -Wl,--start-group \
+  /usr/lib/libbrotlidec.a /usr/lib/libbrotlicommon.a \
+  /usr/lib/libzstd.a \
+  -Wl,--end-group

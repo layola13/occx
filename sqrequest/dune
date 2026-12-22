@@ -37,7 +37,7 @@
 
 (rule
  (targets link_flags.sexp)
- (deps link_flags.ml (env_var OCC_STATIC))
+ (deps link_flags.ml (env_var OCC_STATIC) (env_var OCC_CC_WRAPPER))
  (action
   (with-stdout-to
    link_flags.sexp

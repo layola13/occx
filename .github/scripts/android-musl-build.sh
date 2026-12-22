@@ -4,11 +4,16 @@ set -e
 # required: it emits PT_PHDR for static-pie, GNU ld does not.
 export CFLAGS=-std=gnu17
 apk add --no-cache ocaml dune opam musl-dev gcc build-base linux-headers curl unzip \
-  sqlite zstd git python3 ca-certificates brotli-dev brotli-static zstd-dev zstd-static lld
+  sqlite zstd git python3 ca-certificates brotli-dev brotli-static zstd-dev zstd-static lld clang
 opam init --bare --disable-sandboxing -y
 opam switch create musl ocaml-base-compiler.4.14.1 -y
 opam install -y dune uutf
 ls /usr/lib/libbrotli* /usr/lib/libzstd* || true
+# sqrequest links through the -cc wrapper (decoder archives
+# appended at link-line end in start-group/end-group).
+chmod +x /work/.github/scripts/android-cc-wrapper.sh
+OCC_CC_WRAPPER=/work/.github/scripts/android-cc-wrapper.sh
+export OCC_CC_WRAPPER
 opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
 file _build/default/bin/main.exe _build/default/sqrequest/sqrequest.exe
 # Static sqlite3 CLI from the amalgamation (only
@@ -49,6 +54,22 @@ for b in stage-musl/opencode/bin/opencode-fast stage-musl/opencode/bin/sqrequest
   if ! readelf -l "$b" | grep -q "PHDR"; then echo "FAIL: $b has no PT_PHDR segment"; exit 1; fi
   if readelf -l "$b" | grep -q INTERP; then echo "FAIL: $b has INTERP"; exit 1; fi
   if readelf -d "$b" 2>/dev/null | grep -q NEEDED; then echo "FAIL: $b has NEEDED"; exit 1; fi
+  # PT_PHDR must lie inside a PT_LOAD (musl finds its own
+  # phdrs through the loaded image; a PHDR outside LOAD
+  # is the "Could not find a PHDR" shape).
+  python3 - "$b" <<'PYEOF'
+import re, subprocess, sys
+out = subprocess.check_output(["readelf", "-lW", sys.argv[1]], text=True)
+phdr = None; loads = []
+for line in out.splitlines():
+    m = re.match(r"\s*(PHDR|LOAD)\s+0x[0-9a-f]+\s+(0x[0-9a-f]+)\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+(0x[0-9a-f]+)", line)
+    if m:
+        if m.group(1) == "PHDR": phdr = (int(m.group(2),16), int(m.group(3),16))
+        else: loads.append((int(m.group(2),16), int(m.group(3),16)))
+if phdr is None or not any(v <= phdr[0] and phdr[0]+phdr[1] <= v+s for v,s in loads):
+    print("FAIL: %s PT_PHDR not inside a LOAD segment" % sys.argv[1]); sys.exit(1)
+print("PHDR-in-LOAD ok:", sys.argv[1])
+PYEOF
 done
 cat > stage-musl/opencode/opencode <<'EOF'
 #!/data/data/com.termux/files/usr/bin/sh
