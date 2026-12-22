@@ -676,6 +676,13 @@ let oversized_video text =
    file: until sent. An identical image (same uri and
    [name, description] metadata) reuses its existing label
    instead of taking a new number. *)
+let contains_bytes haystack needle =
+  let h = String.length haystack and n = String.length needle in
+  let rec go i =
+    i + n <= h && (String.sub haystack i n = needle || go (i + 1))
+  in
+  n = 0 || go 0
+
 let label_for ?name ?description files uri =
   let kind =
     if String.length uri >= 11 && String.sub uri 0 11 = "data:image/" then
@@ -689,7 +696,12 @@ let label_for ?name ?description files uri =
       let lower = String.lowercase_ascii uri in
       String.length lower >= 5
       && String.sub lower 0 5 = "file:"
-      && not (String.contains uri '\n' || String.contains uri '\r')
+      (* /^file:.*\.(mp4|mov|m4v)$/i: "." stops at every JS line
+         terminator, U+2028/U+2029 included *)
+      && not
+           (String.contains uri '\n' || String.contains uri '\r'
+           || contains_bytes uri "\xe2\x80\xa8"
+           || contains_bytes uri "\xe2\x80\xa9")
       && List.exists
            (fun ext ->
              let n = String.length lower and m = String.length ext in
@@ -730,20 +742,16 @@ let label_for ?name ?description files uri =
                 digits <> ""
                 && String.for_all (fun c -> c >= '0' && c <= '9') digits
               then
-                (* u64 in the original; saturate rather than fail *)
-                let value = ref 0 in
-                String.iter
-                  (fun c ->
-                    value :=
-                      min 1000000000
-                        (!value * 10 + (Char.code c - Char.code '0')))
-                  digits;
-                max acc !value
+                (* Number(match[1]): a JS double, so a huge recalled
+                   label counts on from its rounded value *)
+                max acc (float_of_string digits)
               else acc
             else acc)
-          0 files
+          0. files
       in
-      Some (Printf.sprintf "[%s %d]" kind (highest + 1)))
+      Some
+        (Printf.sprintf "[%s %s]" kind
+           (Json.js_number_text (highest +. 1.))))
 
 (* --- clipboard read (ctrl+v prompt.paste) --- *)
 
@@ -1035,7 +1043,8 @@ let data_media_uri uri =
 let is_server_file (f : Tui_input.file_chip) =
   String.length f.uri >= 5
   && String.sub f.uri 0 5 = "file:"
-  && f.path = None
+  (* !file.path: an empty path is no local path *)
+  && (f.path = None || f.path = Some "")
   && not (String.length f.label > 0 && f.label.[0] = '@')
 
 (* history.tsx persistablePrompt: a server's own file keeps the
@@ -1069,9 +1078,11 @@ let persistable_entry ?(server = "") state_dir
             let local =
               if gone then write_kept_media directory mime data
               else
+                (* (gone ? undefined : file.path) ?? writeVideo:
+                   an empty path is falsy and gets a kept copy *)
                 match f.path with
-                | Some _ as path -> path
-                | None -> write_kept_media directory mime data
+                | Some path when path <> "" -> Some path
+                | _ -> write_kept_media directory mime data
             in
             (match local with
              | Some path ->
@@ -1327,8 +1338,9 @@ let entry_of_json json =
                       | _ -> None
                     in
                     let path =
+                      (* !file.path in isServerFile: "" is no path *)
                       match Json.find "path" item with
-                      | Some (Json.String s) -> Some s
+                      | Some (Json.String s) when s <> "" -> Some s
                       | _ -> None
                     in
                     (* parsePromptInfo: a server file keeps where
@@ -1711,7 +1723,8 @@ let kept_uri (f : Tui_input.file_chip) =
     Some f.uri
   else
     match f.path with
-    | None -> Some f.uri
+    (* isKeptAttachment: !!file.path, so "" sends the uri as-is *)
+    | None | Some "" -> Some f.uri
     | Some path -> (
         match read_bounded path max_local_attachment_bytes with
         | None -> None

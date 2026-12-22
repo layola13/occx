@@ -261,7 +261,8 @@ let metadata_layout ~width ~terminal_width state =
                  (width - Tui_util.string_width prefix
                 - Tui_util.string_width suffix))
           in
-          (* .replace(/\s+\u2026$/, "\u2026") *)
+          (* .replace(/\s+\u2026$/, "\u2026"): \s is JS whitespace,
+             NBSP/U+3000/U+FEFF included *)
           let truncated =
             let ellipsis = "\u{2026}" in
             if String.ends_with ~suffix:ellipsis truncated then
@@ -269,15 +270,7 @@ let metadata_layout ~width ~terminal_width state =
                 String.sub truncated 0
                   (String.length truncated - String.length ellipsis)
               in
-              let rec trim i =
-                if
-                  i > 0
-                  && (body.[i - 1] = ' ' || body.[i - 1] = '\t'
-                     || body.[i - 1] = '\n')
-                then trim (i - 1)
-                else i
-              in
-              String.sub body 0 (trim (String.length body)) ^ ellipsis
+              Tui_input.trim_end_unicode body ^ ellipsis
             else truncated
           in
           { base with m_auto = false; m_provider = ""; m_model = truncated }
