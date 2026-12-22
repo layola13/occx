@@ -8,14 +8,15 @@
 let () =
   match Sys.getenv_opt "OCC_STATIC" with
   | Some ("1" | "true" | "yes") ->
-      (* -Bstatic around the decoder libs: lld otherwise
+      (* -Bstatic before the decoder libs: lld otherwise
          resolves -lbrotlidec to the shared object and drops
          it from a static-pie link (undefined BrotliDecoder*
-         in CI), where GNU ld picked the .a. *)
+         in CI), where GNU ld picked the .a.  No trailing
+         -Bdynamic: ocaml appends its own libs after these
+         flags and they must stay static too (NEEDED gate). *)
       print_string
         "(-ccopt -static-pie -ccopt -fuse-ld=lld \
          -ccopt -Wl,-Bstatic \
          -cclib -lbrotlidec -cclib -lbrotlicommon \
-         -cclib -lzstd \
-         -ccopt -Wl,-Bdynamic)"
+         -cclib -lzstd)"
   | _ -> print_string "()"
