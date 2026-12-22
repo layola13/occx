@@ -196,22 +196,6 @@ let js_trim s =
   if lo = 0 && hi = String.length s then s
   else String.sub s lo (hi - lo)
 
-(* Rust str::trim (char::is_whitespace, the Unicode White_Space
-   property): like the JS set but U+0085 trims and U+FEFF does
-   not. The cli-rs tool rows trim their output in Rust
-   (tools/generic.rs shown_output), not through JS. *)
-let is_rust_space_cp cp =
-  (cp >= 0x09 && cp <= 0x0d)
-  || cp = 0x20 || cp = 0x85 || cp = 0xa0 || cp = 0x1680
-  || (cp >= 0x2000 && cp <= 0x200a)
-  || cp = 0x2028 || cp = 0x2029 || cp = 0x202f || cp = 0x205f
-  || cp = 0x3000
-
-let rust_trim s =
-  let lo, hi = trim_bounds is_rust_space_cp s in
-  if lo = 0 && hi = String.length s then s
-  else String.sub s lo (hi - lo)
-
 let js_trim_end s =
   let _, hi = js_trim_bounds s in
   if hi = String.length s then s else String.sub s 0 hi
@@ -8885,12 +8869,14 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            if not (List.mem (tool_details_key part_id) expanded_keys)
            then rows
            else
-             (* generic.rs details: inputs then output, padding
+             (* GenericTool details: inputs then output, padding
                 3 + icon width, key muted / value base; the output
-                is Rust-trimmed, then ANSI-stripped
-                (shown_output: U+0085 trims, U+FEFF does not) *)
+                is stripAnsi(output.trim()) -- JS trim, so U+FEFF
+                edges trim and U+0085 edges stay (cli-rs
+                generic.rs Rust-trims, the reverse; TS is the
+                shipped surface, par444) *)
              let shown_output =
-               Tui_util.strip_ansi (rust_trim output)
+               Tui_util.strip_ansi (js_trim output)
              in
              let detail_rows =
                (map_tail
@@ -11202,13 +11188,13 @@ let tool_toggle_spans ctx level entry lines =
            let height = max 1 (min height (List.length lines)) in
            if failed then [ span (tool_error_key id) 0 height ]
            else
-             (* generic.rs clickable: shows_output is the same
-                Rust-trimmed output the details paint (par356),
-                so a U+FEFF-only output is clickable and a
-                U+0085-only one is not *)
+             (* GenericTool expandable: input entries or the same
+                JS-trimmed, ANSI-stripped output the details
+                paint, so a U+0085-only output is clickable and
+                a U+FEFF-only one is not *)
              let shown_output =
                Tui_util.strip_ansi
-                 (rust_trim (Option.value (tool_output state) ~default:""))
+                 (js_trim (Option.value (tool_output state) ~default:""))
              in
              if input <> [] || shown_output <> "" then
                [ span (tool_details_key id) 0 height ]

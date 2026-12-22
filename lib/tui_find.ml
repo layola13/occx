@@ -65,13 +65,16 @@ let parts_of_messages messages =
               };
             ]
       | Message.Compaction { base; status; _ } ->
-          (* find.rs find_parts: a running compaction's partial
-             summary is not searchable yet; only the completed
-             summary and a non-aborted failure's error are *)
+          (* find.ts findParts: status !== "failed" searches the
+             summary, so a running compaction's partial summary
+             (which CompactionMessage streams on screen) is
+             searchable too; cli-rs find.rs excludes it, but the
+             TS TUI is the shipped surface (par444).  A failure
+             searches its error unless it was cancelled. *)
           let text =
             trim
               (match status with
-               | Message.Compaction_running _ -> ""
+               | Message.Compaction_running { summary } -> summary
                | Message.Compaction_completed { summary; _ } -> summary
                | Message.Compaction_failed { error; _ } ->
                    if error.type_ = "aborted" then "" else error.message)

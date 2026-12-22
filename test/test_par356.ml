@@ -15,11 +15,10 @@
      a label/alt stays literal (par332), and a footnote label
      followed by ( [ or : is a link/definition, not a
      reference.
-   - Generic tool details output is Rust-trimmed before the
-     ANSI strip (cli-rs tools/generic.rs shown_output:
-     output.trim() then strip_ansi_sequences), so U+0085
-     edges trim and U+FEFF edges stay, instead of the JS
-     trim set (the reverse on both). *)
+   - Generic tool details output trim: originally Rust-trim
+     per cli-rs generic.rs; par448 aligned to the TS
+     GenericTool stripAnsi(output.trim()) (JS trim: U+FEFF
+     edges trim, U+0085 edges stay). *)
 
 open Ocaml_opencode_lib
 
@@ -58,7 +57,7 @@ let () =
   check "footnote in emph label"
     (md "[*x[^1]*](/u)" = [ "x^1 (/u)" ])
 
-(* --- generic details output: Rust trim --- *)
+(* --- generic details output: JS trim (par448) --- *)
 let str k v = (k, Message.String v)
 
 let tool name state =
@@ -100,11 +99,11 @@ let () =
   let bom = "\239\187\191" (* U+FEFF *) in
   check "details output plain"
     (contains (details "hello") "output: hello");
-  check "details output NEL trims"
-    (contains (details (nel ^ "hello" ^ nel)) "output: hello");
-  check "details output BOM stays"
-    (contains (details (bom ^ "hello" ^ bom))
-       ("output: " ^ bom ^ "hello" ^ bom));
+  check "details output NEL stays"
+    (contains (details (nel ^ "hello" ^ nel))
+       ("output: " ^ nel ^ "hello" ^ nel));
+  check "details output BOM trims"
+    (contains (details (bom ^ "hello" ^ bom)) "output: hello");
   check "details output spaces trim"
     (contains (details "  hello  ") "output: hello");
   check "details output ansi stripped after trim"

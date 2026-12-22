@@ -21,10 +21,11 @@
    - session.submit_scroll="keep" was stored but ignored:
      submitting (incl. steer/queue admission) keeps the
      reader's place instead of jumping to the latest.
-   - find_parts searched a running compaction's partial
-     summary and kept empty assistant text parts; original
-     searches only completed summaries / non-aborted errors
-     and drops text parts that trim to nothing.
+   - find_parts kept empty assistant text parts; original
+     drops text parts that trim to nothing.  (A running
+     compaction's partial summary was excluded here per
+     cli-rs find.rs; par448 restored the TS find.ts behavior,
+     which searches it -- see test_par448.)
    - centerFind counted the occurrence across the whole
      message, landing on an earlier part's match; it now
      counts inside the match's own part from its anchor.
@@ -222,7 +223,7 @@ let () =
   in
   check "bottom: submit sticks to latest"
     (state.Tui_app.transcript_offset = None);
-  (* --- find_parts: running compaction / empty text excluded --- *)
+  (* --- find_parts: running compaction searched, empty text excluded --- *)
   let messages =
     [
       compaction "c_run"
@@ -236,11 +237,10 @@ let () =
     ]
   in
   let parts = Tui_find.parts_of_messages messages in
-  check "running compaction not searchable"
-    (not
-       (List.exists
-          (fun (part : Tui_find.part) -> part.message_id = "c_run")
-          parts));
+  check "running compaction searchable (TS find.ts, par448)"
+    (List.exists
+       (fun (part : Tui_find.part) -> part.message_id = "c_run")
+       parts);
   check "completed compaction searchable"
     (List.exists
        (fun (part : Tui_find.part) -> part.message_id = "c_done")
