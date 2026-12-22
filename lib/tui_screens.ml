@@ -175,11 +175,39 @@ let open_decode_target value =
     | None -> None
   else None
 
+(* util/session-mention.ts parseSessionID: a raw ses_ id longer
+   than 20 chars with no whitespace, or an exact
+   @session:ses_<26 alnum> mention. Anything else is a search
+   string, not a session lookup. *)
+let open_parse_session_id text =
+  let trimmed = String.trim text in
+  let is_alnum c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+  in
+  let mention_prefix = "@session:ses_" in
+  if
+    String.length trimmed = String.length mention_prefix + 26
+    && String.sub trimmed 0 (String.length mention_prefix) = mention_prefix
+    && String.for_all is_alnum
+         (String.sub trimmed (String.length mention_prefix) 26)
+  then Some (String.sub trimmed 9 (String.length trimmed - 9))
+  else if
+    String.length trimmed > 20
+    && String.sub trimmed 0 4 = "ses_"
+    && not
+         (String.exists
+            (fun c -> c = ' ' || c = '\t' || c = '\n' || c = '\r')
+            trimmed)
+  then Some trimmed
+  else None
+
 (* sessions(): dedupe, drop child/archived (matched id exempt),
    attention first then updated desc. Empty filter: recents exclude
-   open tabs unless attention, capped max(8, attentionCount);
-   typing widens to every session. *)
-let open_visible_sessions ~filter ~matched_id sessions =
+   open tabs unless attention (the current session's own tab never
+   re-enters recents), capped max(8, attentionCount); typing
+   widens to every session. *)
+let open_visible_sessions ?current_id ~filter ~matched_id sessions =
   let seen = ref [] in
   let list =
     sessions
@@ -201,7 +229,11 @@ let open_visible_sessions ~filter ~matched_id sessions =
   if String.trim filter <> "" then list
   else
     let candidates =
-      List.filter (fun session -> (not session.in_tab) || session.attention) list
+      List.filter
+        (fun session ->
+          (not session.in_tab)
+          || (session.attention && Some session.session_id <> current_id))
+        list
     in
     let attention_count =
       List.length (List.filter (fun session -> session.attention) candidates)
@@ -219,22 +251,37 @@ let open_session_label session =
   | Some name -> name
   | None -> base
 
-let open_dialog ?theme ?color_enabled ~now_ms ~home ~current_directory
-    ~current_session_id ~filter ~matched_id sessions projects =
+let open_dialog ?theme ?color_enabled ?(gutters = []) ~now_ms ~home
+    ~current_directory ~current_session_id ~filter ~matched_id sessions
+    projects =
   let session_items =
-    open_visible_sessions ~filter ~matched_id sessions
+    open_visible_sessions ?current_id:current_session_id ~filter ~matched_id
+      sessions
     |> List.map (fun session ->
            let label = open_session_label session in
            let footer =
              (if label = "" then "" else truncate_locale 30 label ^ " · ")
              ^ open_time_ago ~now_ms session.updated_ms
            in
+           (* dialog-session-list.tsx sessionStatusGutter:
+              attention (! permission / ? question, the caller
+              refines the glyph through [gutters]) over the
+              running spinner over the open-tab ▪ *)
+           let gutter =
+             match List.assoc_opt session.session_id gutters with
+             | Some _ as glyph -> glyph
+             | None ->
+                 if session.attention then Some "!"
+                 else if session.running then Some "◐"
+                 else if session.in_tab then Some "▪"
+                 else None
+           in
            Tui_dialog.make_item
              ~value:(open_encode_target (Open_session session.session_id))
              ~title:session.title ~category:(I18n.tr "Sessions") ~footer
              ~search_text:(session.session_id ^ " " ^ session.directory)
              ~current:(Some session.session_id = current_session_id)
-             ())
+             ?gutter ())
   in
   let seen = ref [] in
   let project_items =
@@ -246,8 +293,12 @@ let open_dialog ?theme ?color_enabled ~now_ms ~home ~current_directory
            (seen := project.canonical :: !seen;
             true))
     |> List.map (fun project ->
+           (* util/project.ts projectName: name || basename, an
+              empty stored name falls back too *)
            let title =
-             Option.value project.name ~default:(basename project.canonical)
+             match project.name with
+             | Some name when name <> "" -> name
+             | _ -> basename project.canonical
            in
            let footer =
              Worktree.abbreviate_home ~home project.canonical
@@ -263,8 +314,7 @@ let open_dialog ?theme ?color_enabled ~now_ms ~home ~current_directory
                      }))
              ~title ~category:"Projects"
              ~footer:(footer ^ if project.vcs_git then " →" else "")
-             ~search_text:
-               (footer ^ " " ^ Option.value project.name ~default:"")
+             ~search_text:(footer ^ " " ^ title)
              ~current:(project.canonical = current_directory)
              ())
   in
@@ -333,11 +383,19 @@ let workspaces_empty_lines = function
   | Workspaces_loaded -> [ Worktree.dialog_empty_none ]
 
 let workspaces_dialog ?theme ?color_enabled ?(load = Workspaces_loaded)
-    ?(session_route = true) ~roots ~current_directory ~sessions
-    ~project_id ~home ~to_delete ~removing () =
+    ?(session_route = true) ?(keybinds = []) ~roots ~current_directory
+    ~sessions ~project_id ~home ~to_delete ~removing () =
+  (* dialog-workspaces.tsx actions resolve through the
+     dialog.move_session.* keybind registry, not fixed keys *)
+  let shortcut name default =
+    match Tui_keybind.keys_for keybinds name with
+    | key :: _ -> key
+    | [] -> default
+  in
   let options =
     Worktree.dialog_options ~roots ~current_directory ~sessions ~project_id
-      ~home ~to_delete ~removing ~delete_shortcut:"ctrl+d"
+      ~home ~to_delete ~removing
+      ~delete_shortcut:(shortcut "dialog.move_session.delete" "ctrl+d")
   in
   let items =
     options
@@ -360,10 +418,17 @@ let workspaces_dialog ?theme ?color_enabled ?(load = Workspaces_loaded)
      move(session route)/new/delete/refresh grouped
      secondary(new,refresh) then primary(move,delete);
      empty/noMatch views by load state *)
-  let secondary = [ ("new", "ctrl+a"); ("refresh", "ctrl+r") ] in
+  let secondary =
+    [
+      ("new", shortcut "dialog.move_session.new" "ctrl+a");
+      ("refresh", shortcut "dialog.move_session.refresh" "ctrl+r");
+    ]
+  in
   let primary =
-    (if session_route then [ ("move", "ctrl+m") ] else [])
-    @ [ ("delete", "ctrl+d") ]
+    (if session_route then
+       [ ("move", shortcut "dialog.move_session.move" "ctrl+m") ]
+     else [])
+    @ [ ("delete", shortcut "dialog.move_session.delete" "ctrl+d") ]
   in
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
     ~size:Tui_dialog.Xlarge ~flat:true ~title:Worktree.dialog_title

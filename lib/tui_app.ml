@@ -348,6 +348,9 @@ type state = {
      subview; snapshot restores filter/selection on back *)
   open_view_project : string option;
   open_snapshot : (string * string option) option;
+  (* dialog-open.tsx creation snapshot: cancelCreation restores
+     the worktrees view filter/selection taken at ctrl+n *)
+  open_creation_snapshot : (string * string option) option;
   plugin_selected : int;
   plugin_show_internal : bool;
   plugin_detail : Tui_feature.plugin_entry option;
@@ -2405,6 +2408,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       diff_base_due = None;
       open_view_project = None;
       open_snapshot = None;
+      open_creation_snapshot = None;
       plugin_selected = 0;
       plugin_show_internal = false;
       plugin_detail = None;
@@ -4823,6 +4827,109 @@ let sessions_with_gutters state =
       | None -> { entry with gutter = None })
     state.sessions
 
+(* dialog-open.tsx options(): the session pool is reactive --
+   attention (family permission/question), running (family) and
+   open-tab membership read live tab/session state at build time,
+   and a nonempty filter widens recents to the whole pool. The
+   screens snapshot only carries the recent-50 rows, so enrich
+   them here on every build/rebuild. *)
+let open_picker_dialog state ~filter =
+  let tui = tui state in
+  let theme = tui.Tui.theme and color_enabled = tui.Tui.color_enabled in
+  match state.open_view_project with
+  | Some project_id ->
+      let project =
+        List.find_opt
+          (fun (p : Tui_screens.open_project) -> p.project_id = Some project_id)
+          state.screens.open_projects
+      in
+      let directories =
+        Option.value
+          (List.assoc_opt project_id state.screens.open_worktrees)
+          ~default:[]
+      in
+      Tui_screens.open_worktrees_dialog ~theme ~color_enabled
+        ~home:state.screens.home
+        ~project_name:(Option.bind project (fun p -> p.name))
+        ~canonical:
+          (match project with
+           | Some p -> p.canonical
+           | None -> tui.Tui.directory)
+        ~current_directory:tui.Tui.directory directories
+  | None ->
+      let tab_ids =
+        if state.session_tabs_enabled then
+          state.tabs.Tui_sidebar.tabs
+          |> List.filter (fun (tab : Tui_sidebar.tab) -> not tab.draft)
+          |> List.map (fun (tab : Tui_sidebar.tab) -> tab.session_id)
+        else []
+      in
+      let gutter_of =
+        sessions_with_gutters state
+        |> List.filter_map (fun (entry : Tui_dialog.session_entry) ->
+               Option.map (fun glyph -> (entry.id, glyph)) entry.gutter)
+      in
+      let sessions =
+        state.screens.open_sessions
+        |> List.map (fun (session : Tui_screens.open_session) ->
+               let glyph = List.assoc_opt session.session_id gutter_of in
+               {
+                 session with
+                 Tui_screens.in_tab = List.mem session.session_id tab_ids;
+                 attention =
+                   session.attention || glyph = Some "!" || glyph = Some "?";
+                 running =
+                   session.running || glyph = Some "◐"
+                   || drive_running session.session_id;
+               })
+      in
+      (* matched resource: an exact session id in the filter is
+         exempt from the child/archived drop *)
+      let matched_id =
+        match Tui_screens.open_parse_session_id filter with
+        | Some id
+          when List.exists
+                 (fun (session : Tui_screens.open_session) ->
+                   session.session_id = id)
+                 sessions ->
+            Some id
+        | _ -> state.screens.open_matched_id
+      in
+      Tui_screens.open_dialog ~theme ~color_enabled ~gutters:gutter_of
+        ~now_ms:(Unix.gettimeofday () *. 1000.0)
+        ~home:state.screens.home ~current_directory:tui.Tui.directory
+        ~current_session_id:(Some (Session.id tui.Tui.session))
+        ~filter ~matched_id sessions state.screens.open_projects
+
+(* Typing in DialogOpen rebuilds its options (recents widen to
+   every session); selection/scroll follow the stepped dialog,
+   like rebuild_palette_dialog. *)
+let rebuild_open_dialog state =
+  match state.dialog with
+  | Some (Open, dialog) ->
+      let rebuilt =
+        {
+          (open_picker_dialog state ~filter:dialog.filter) with
+          Tui_dialog.filter = dialog.filter;
+        }
+      in
+      let count = List.length (Tui_dialog.visible_options rebuilt) in
+      {
+        state with
+        dialog =
+          Some
+            ( Open,
+              {
+                rebuilt with
+                Tui_dialog.filter = dialog.filter;
+                selected = max 0 (min dialog.selected (max 0 (count - 1)));
+                navigated = dialog.navigated;
+                scroll_offset = dialog.scroll_offset;
+                scroll_reveal = dialog.scroll_reveal;
+              } );
+      }
+  | _ -> state
+
 let open_dialog state kind =
   let tui = tui state in
   let theme = tui.Tui.theme and color_enabled = tui.Tui.color_enabled in
@@ -4914,38 +5021,10 @@ let open_dialog state kind =
           ~new_designs:(new_designs state)
           ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
           ~theme_name:state.theme_name ~stored:state.settings_stored ()
-    | Open -> (
-        match state.open_view_project with
-        | Some project_id ->
-            let project =
-              List.find_opt
-                (fun (p : Tui_screens.open_project) ->
-                  p.project_id = Some project_id)
-                state.screens.open_projects
-            in
-            let directories =
-              Option.value
-                (List.assoc_opt project_id state.screens.open_worktrees)
-                ~default:[]
-            in
-            Tui_screens.open_worktrees_dialog ~theme ~color_enabled
-              ~home:state.screens.home
-              ~project_name:(Option.bind project (fun p -> p.name))
-              ~canonical:
-                (match project with
-                 | Some p -> p.canonical
-                 | None -> tui.Tui.directory)
-              ~current_directory:tui.Tui.directory directories
-        | None ->
-            Tui_screens.open_dialog ~theme ~color_enabled
-              ~now_ms:(Unix.gettimeofday () *. 1000.0)
-              ~home:state.screens.home
-              ~current_directory:tui.Tui.directory
-              ~current_session_id:(Some (Session.id tui.Tui.session))
-              ~filter:"" ~matched_id:state.screens.open_matched_id
-              state.screens.open_sessions state.screens.open_projects)
+    | Open -> open_picker_dialog state ~filter:""
     | Workspaces ->
         Tui_screens.workspaces_dialog ~theme ~color_enabled
+          ~keybinds:state.screens.keybinds
           ~load:state.screens.workspace_load
           ~roots:state.screens.workspace_roots
           ~current_directory:state.screens.workspace_current_directory
@@ -17552,7 +17631,15 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
              let dialog, _ =
                Tui_dialog.step dialog (Tui_dialog.Char text)
              in
-             ({ state with dialog = Some (kind, dialog); panel = None; footer_hover = None }, Continue)
+             let state =
+               { state with dialog = Some (kind, dialog); panel = None; footer_hover = None }
+             in
+             (* dialog-open.tsx onFilter: pasting widens recents
+                to the whole session pool, like typing *)
+             let state =
+               if kind = Open then rebuild_open_dialog state else state
+             in
+             (state, Continue)
          | None, None, None when state.find_open ->
              let text =
                String.map
@@ -17839,10 +17926,47 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       Continue )
                 | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
                     if panel_kind = Open_new_worktree then
-                      (* cancelCreation: back to the worktrees view *)
-                      ( open_dialog
-                          { state with rename_text = ""; rename_cursor = 0 }
-                          Open,
+                      (* cancelCreation: back to the worktrees view,
+                         restoring the ctrl+n filter/selection *)
+                      let snapshot = state.open_creation_snapshot in
+                      let state =
+                        {
+                          state with
+                          rename_text = "";
+                          rename_cursor = 0;
+                          open_creation_snapshot = None;
+                        }
+                      in
+                      let rebuilt =
+                        open_picker_dialog state
+                          ~filter:
+                            (match snapshot with
+                             | Some (filter, _) -> filter
+                             | None -> "")
+                      in
+                      let rebuilt =
+                        match snapshot with
+                        | Some (filter, selected) ->
+                            let rebuilt =
+                              { rebuilt with Tui_dialog.filter }
+                            in
+                            let options =
+                              Tui_dialog.visible_options rebuilt
+                            in
+                            let rec find i = function
+                              | [] -> rebuilt.Tui_dialog.selected
+                              | (o : Tui_dialog.item) :: rest ->
+                                  if Some o.value = selected then i
+                                  else find (i + 1) rest
+                            in
+                            {
+                              rebuilt with
+                              Tui_dialog.selected = find 0 options;
+                              navigated = true;
+                            }
+                        | None -> rebuilt
+                      in
+                      ( { state with dialog = Some (Open, rebuilt); panel = None },
                         Continue )
                     else
                       (close_dialog { state with rename_text = "" }, Continue)
@@ -17856,6 +17980,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                             rename_cursor = 0;
                             open_view_project = None;
                             open_snapshot = None;
+                            open_creation_snapshot = None;
                           },
                         Open_new_worktree
                           ( Option.value state.open_view_project ~default:"",
@@ -19327,12 +19452,25 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                && (Tui_notty.dialog_key_of_event event = Tui_dialog.Left
                    || Tui_notty.dialog_key_of_event event
                       = Tui_dialog.Escape) ->
-            (* left / onCancel: back to projects, restore snapshot *)
+            (* left / onCancel: back to projects, restore snapshot;
+               the restored filter rebuilds the options so a typed
+               search keeps its widened session pool *)
             let snapshot = state.open_snapshot in
             let state =
-              open_dialog
-                { state with open_view_project = None; open_snapshot = None }
-                Open
+              { state with open_view_project = None; open_snapshot = None }
+            in
+            let state =
+              {
+                state with
+                dialog =
+                  Some
+                    ( Open,
+                      open_picker_dialog state
+                        ~filter:
+                          (match snapshot with
+                           | Some (filter, _) -> filter
+                           | None -> "") );
+              }
             in
             let state =
               match (snapshot, state.dialog) with
@@ -19359,12 +19497,23 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               | _ -> state
             in
             (state, Continue)
-        | Some (Open, _dialog)
+        | Some (Open, dialog)
           when state.open_view_project <> None
                && Tui_notty.is_ctrl 'n' event ->
-            (* ctrl+n: new worktree prompt *)
+            (* ctrl+n: new worktree prompt; newWorktree snapshots
+               the worktrees view for cancelCreation *)
             ( open_panel
-                { state with rename_text = ""; rename_cursor = 0 }
+                {
+                  state with
+                  rename_text = "";
+                  rename_cursor = 0;
+                  open_creation_snapshot =
+                    Some
+                      ( dialog.Tui_dialog.filter,
+                        Option.map
+                          (fun (item : Tui_dialog.item) -> item.value)
+                          (Tui_dialog.selected_option dialog) );
+                }
                 Open_new_worktree,
               Continue )
         | Some (Mcps, dialog)
@@ -19762,7 +19911,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     kind dialog
                 in
                 let state =
-                  if kind = Palette
+                  if kind = Open
+                     && dialog.filter <> _dialog_filter_before
+                  then rebuild_open_dialog state
+                  else if kind = Palette
                      && dialog.filter <> _dialog_filter_before
                   then rebuild_palette_dialog state
                   else if kind = Plugins_list then

@@ -66,7 +66,10 @@ let project_name_of ?project_info ~project_id ~directory () =
 
 let open_sessions_of_store ?(directory = Sys.getcwd ()) ?current_id
     ?(tabs = []) ?(attention = []) ?project_info store =
-  Session_store.list store ~parent:Session_store.Root ~limit:50 ()
+  (* dialog-open.tsx session.list {limit:50, order:desc,
+     parentID:null, archived:false} *)
+  Session_store.list store ~parent:Session_store.Root ~archived:false
+    ~limit:50 ()
   |> List.map (fun (session : Session.t) ->
          let directory =
            if session.location.directory = "" then directory
@@ -78,8 +81,9 @@ let open_sessions_of_store ?(directory = Sys.getcwd ()) ?current_id
          in
          {
            Tui_screens.session_id = session.id;
-           title =
-             Option.value session.title ~default:"Untitled session";
+           (* withTimestampedFallback(session), not a generic
+              untitled label *)
+           title = Session.with_timestamped_fallback session;
            directory;
            project_name;
            project_canonical;
@@ -118,7 +122,12 @@ let open_projects_of ?project_info ~directory sessions =
                   | Some name when name <> "" -> Some name
                   | _ -> Some (Filename.basename canonical)),
                  canonical )
-           | None -> (Some (Filename.basename dir), dir)
+           | None ->
+               (* no project row yet: canonical is still the main
+                  checkout, not the (possibly linked-worktree or
+                  subdirectory) session directory itself *)
+               let canonical = Project_id.canonical dir in
+               (Some (Filename.basename canonical), canonical)
          in
          {
            Tui_screens.project_id = Some project_id;
@@ -129,12 +138,12 @@ let open_projects_of ?project_info ~directory sessions =
 
 let open_matched_id_of_filter store filter =
   (* parseSessionID + session.get; only an exact id match counts *)
-  let id = String.trim filter in
-  if String.length id > 4 && String.sub id 0 4 = "ses_" then
-    match Session_store.get store id with
-    | Some session when session.id = id -> Some id
-    | _ -> None
-  else None
+  match Tui_screens.open_parse_session_id filter with
+  | Some id -> (
+      match Session_store.get store id with
+      | Some session when session.id = id -> Some id
+      | _ -> None)
+  | None -> None
 
 (* ---------- DialogPair ---------- *)
 
