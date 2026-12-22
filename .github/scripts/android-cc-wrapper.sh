@@ -12,9 +12,13 @@
 # (undefined symbol in CI; GNU ld rescanned).  No
 # -static/-Bstatic, no direct ld.lld call: clang musl
 # driver with -fuse-ld=lld -static-pie only.  lld emits
-# PT_PHDR for static-pie (GNU ld does not), which musl
-# self-relocation needs on Android; ET_DYN keeps
-# termux-exec happy.
+# PT_PHDR for static-pie (GNU ld does not), which bionic
+# linker64 requires on Play Termux; ET_DYN keeps it happy.
+# -z norelro: bionic applies relocations then mprotects
+# GNU_RELRO read-only, and musl's rcrt1 entry re-applies
+# relocations by writing through them -- with RELRO pages
+# locked that first write segfaulted on a real phone
+# (docker direct-exec gate passed).  See bin/link_flags.ml.
 for a in "$@"; do
   if [ "$a" = "-c" ]; then exec clang "$@"; fi
 done
@@ -24,14 +28,14 @@ echo "android-cc-wrapper: $*" >&2
 # the build script compiles brotli dec+common from source
 # into $SQ_DECODER_ARCHIVE.  Fall back to system archives.
 if [ -n "${SQ_DECODER_ARCHIVE:-}" ]; then
-  exec clang -fuse-ld=lld -static-pie "$@" \
+  exec clang -fuse-ld=lld -static-pie -Wl,-z,norelro "$@" \
     -Wl,--start-group \
     -Wl,--whole-archive \
     "$SQ_DECODER_ARCHIVE" /usr/lib/libzstd.a \
     -Wl,--no-whole-archive \
     -Wl,--end-group
 fi
-exec clang -fuse-ld=lld -static-pie "$@" \
+exec clang -fuse-ld=lld -static-pie -Wl,-z,norelro "$@" \
   -Wl,--start-group \
   -Wl,--whole-archive \
   /usr/lib/libbrotlidec.a /usr/lib/libbrotlicommon.a \

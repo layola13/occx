@@ -23,19 +23,38 @@ let () =
   let flags = ref [] in
   if enabled "OCC_NO_PIE" then flags := "-ccopt -no-pie" :: !flags;
   (* OCC_STATIC=1: musl-static arm64 formal Android build
-     (Alpine CI).  Must be static-pie (ET_DYN) WITH a PT_PHDR
-     segment; both other shapes failed on a real Play Termux
-     phone while the docker gate passed:
-     - GNU ld static-pie has no PT_PHDR, so musl
-       self-relocation aborted: "Could not find a PHDR:
-       broken executable?" (Android supplies no AT_PHDR).
-     - Static ET_EXEC is rejected by termux-exec:
-       "unexpected e_type: 2" (Android only accepts PIE).
+     (Alpine CI).  Play Termux cannot execve files in the app
+     data directory (SELinux W^X, targetSdk >= 29); termux-exec
+     rewrites every exec to /system/bin/linker64 <elf>, so the
+     binary is loaded by bionic's linker, not the kernel.
+     Three shapes failed on a real Play Termux phone while the
+     docker gate (direct kernel exec) passed:
+     - GNU ld static-pie has no PT_PHDR: bionic aborts
+       "Could not find a PHDR: broken executable?".
+     - Static ET_EXEC: bionic rejects "unexpected e_type: 2"
+       (Android only accepts PIE).
+     - lld static-pie WITH PT_PHDR segfaulted at startup:
+       bionic applies the RELATIVE relocations itself and then
+       mprotects the GNU_RELRO segment read-only; musl's rcrt1
+       entry re-applies relocations by writing through them
+       (63k targets inside RELRO pages in this binary), so the
+       first write faults.  -z norelro removes the segment so
+       the pages stay writable and musl's re-relocation is
+       idempotent (= base + addend).  Reproduced locally with a
+       bionic-like loader simulation (reloc + RELRO mprotect):
+       RELRO build segfaults, norelro runs.
+     --no-export-dynamic also drops ocamlopt's -Wl,-E exports
+     (~161k dynsyms / 6.8 MB dynstr here; the app never uses
+     Dynlink, and -E + static-pie is a known broken-TLS shape).
      lld emits PT_PHDR for static-pie (GNU ld does not), so
-     link with -fuse-ld=lld; the CI gate asserts Type DYN
-     and a PHDR segment on every bundled binary. *)
+     link with -fuse-ld=lld; the CI gate asserts Type DYN,
+     PT_PHDR in LOAD, and no GNU_RELRO on every bundled
+     binary, and runs each through a linker64 simulation. *)
   if enabled "OCC_STATIC" then
-    flags := "-ccopt -static-pie -ccopt -fuse-ld=lld" :: !flags;
+    flags :=
+      "-ccopt -static-pie -ccopt -fuse-ld=lld \
+       -ccopt -Wl,-z,norelro -ccopt -Wl,--no-export-dynamic"
+      :: !flags;
   if enabled "OCC_NO_EXPORT_DYNAMIC" then
     flags :=
       "-ccopt -Wl,--no-export-dynamic -ccopt -Wl,--no-as-needed \

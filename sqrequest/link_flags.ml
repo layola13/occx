@@ -1,7 +1,10 @@
 (* OCC_STATIC=1: musl-static arm64 Android build (Alpine CI),
-   static-pie + lld like bin/link_flags.ml (ET_DYN for
-   termux-exec, PT_PHDR from lld for musl self-relocation;
-   see the two real-device failures recorded there), plus
+   static-pie + lld + -z norelro like bin/link_flags.ml
+   (ET_DYN + PT_PHDR for bionic linker64 under Play Termux,
+   norelro so musl's entry re-relocation does not write into
+   RELRO pages bionic already mprotected read-only -- the
+   startup segfault; see the real-device failures recorded
+   there), plus
    brotli/zstd decoder libraries linked directly
    (SQ_STATIC_DECODE in sq_stubs.c; a static binary cannot
    dlopen them on Android).
@@ -19,5 +22,6 @@ let () =
   | Some ("1" | "true" | "yes"), Some wrapper ->
       Printf.printf "(-cc %s)" wrapper
   | Some ("1" | "true" | "yes"), None ->
-      print_string "(-ccopt -static-pie -ccopt -fuse-ld=lld)"
+      print_string
+        "(-ccopt -static-pie -ccopt -fuse-ld=lld -ccopt -Wl,-z,norelro)"
   | _ -> print_string "()"

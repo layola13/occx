@@ -62,19 +62,40 @@ extra-keys = [['ESC','/','-','HOME','UP','END','PGUP'],['TAB','CTRL','ALT','LEFT
 
 CI (`.github/workflows/android.yml`, job `musl-static`)
 builds in Alpine arm64: OCaml 4.14.1 + `OCC_STATIC=1`
-static-pie linked with lld, static sqlite3 CLI from the
-amalgamation, static zstd CLI, CA bundle copied in. The
-job fails if any bundled binary is not ET_DYN, lacks a
-PT_PHDR segment, or has an ELF INTERP or NEEDED entry.
-Both assertions are real-device lessons: the first
-static-pie build (GNU ld, no PT_PHDR) passed the docker
-gate but aborted on a real Play Termux phone with musl
-"Could not find a PHDR: broken executable?" — musl
-static-pie self-relocates from AT_PHDR, which Android
-does not supply for that layout. The ET_EXEC retry was
-then rejected by termux-exec ("unexpected e_type: 2";
-Android only accepts PIE). lld emits PT_PHDR for
-static-pie, satisfying both. Gate:
+static-pie linked with lld and `-z norelro`, static
+sqlite3 CLI from the amalgamation, static zstd CLI, CA
+bundle copied in. The job fails if any bundled binary is
+not ET_DYN, lacks a PT_PHDR segment, or has an ELF INTERP,
+NEEDED entry, or GNU_RELRO segment, and it runs every
+bundled binary through a bionic linker64 launch simulation
+(`.github/scripts/bionic-linker-sim.c`).
+
+Play Termux cannot execve files in the app data directory
+(SELinux W^X, targetSdk >= 29); termux-exec rewrites execs
+to `/system/bin/linker64 <elf>`, so bionic's linker loads
+our binaries, not the kernel. Three real-device failures,
+all passing the docker direct-exec gate first:
+1. GNU ld static-pie (no PT_PHDR): bionic aborts "Could
+   not find a PHDR: broken executable?".
+2. Static ET_EXEC: bionic rejects "unexpected e_type: 2"
+   (Android only accepts PIE).
+3. lld static-pie with PT_PHDR: segfault at startup.
+   Bionic applies RELATIVE relocations itself and then
+   mprotects GNU_RELRO read-only; musl's rcrt1 entry
+   re-applies relocations by writing through them, and the
+   first write into a locked RELRO page faults (63k such
+   targets in opencode-fast). `-z norelro` on every bundled
+   binary removes the segment; musl's re-relocation is
+   then idempotent. Reproduced locally with the linker
+   simulation: RELRO build segfaults, norelro runs.
+
+Child processes get the same treatment in
+`Platform.Process.spawn`: on Termux, spawns of app-data
+files are rewritten to linker64 explicitly (our musl
+process has no termux-exec preload, so direct execve would
+be SELinux-denied) — static musl helpers with the bionic
+preload stripped, bionic Termux tools (sh/git) and scripts
+with `LD_PRELOAD=libtermux-exec.so` ensured. Gate:
 native arm64 runner + `termux/termux-docker:aarch64`, same
 real-test gate as Windows (serve-stdio, mock hi, shell tool
 round, PTY TUI render + input-echo + focus flood + hi

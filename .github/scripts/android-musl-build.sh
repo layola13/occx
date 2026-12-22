@@ -32,12 +32,12 @@ file _build/default/bin/main.exe _build/default/sqrequest/sqrequest.exe
 # required runtime dep; must not need pkg).
 curl -fsSL -o /tmp/sqlite.zip https://sqlite.org/2025/sqlite-amalgamation-3500400.zip
 cd /tmp && unzip -q sqlite.zip && cd sqlite-amalgamation-3500400
-gcc -O2 -static-pie -fuse-ld=lld -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
+gcc -O2 -static-pie -fuse-ld=lld -Wl,-z,norelro -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
   -o /work/sqlite3-static shell.c sqlite3.c -lm
 cd /work
 # Static zstd CLI (optional dep, bundled anyway).
 curl -fsSL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz | tar xz -C /tmp
-make -C /tmp/zstd-1.5.7/programs -j4 LDFLAGS="-static-pie -fuse-ld=lld" zstd
+make -C /tmp/zstd-1.5.7/programs -j4 LDFLAGS="-static-pie -fuse-ld=lld -Wl,-z,norelro" zstd
 cp /tmp/zstd-1.5.7/programs/zstd /work/zstd-static
 file sqlite3-static zstd-static
 mkdir -p stage-musl/opencode/bin
@@ -66,6 +66,12 @@ for b in stage-musl/opencode/bin/opencode-fast stage-musl/opencode/bin/sqrequest
   if ! readelf -l "$b" | grep -q "PHDR"; then echo "FAIL: $b has no PT_PHDR segment"; exit 1; fi
   if readelf -l "$b" | grep -q INTERP; then echo "FAIL: $b has INTERP"; exit 1; fi
   if readelf -d "$b" 2>/dev/null | grep -q NEEDED; then echo "FAIL: $b has NEEDED"; exit 1; fi
+  # No GNU_RELRO: Play Termux launches via bionic linker64,
+  # which applies relocations then mprotects RELRO read-only;
+  # musl rcrt1 re-applies relocations by writing through
+  # them and segfaults on the locked pages (real phone;
+  # docker direct-exec gate passed).  -z norelro everywhere.
+  if readelf -l "$b" | grep -q GNU_RELRO; then echo "FAIL: $b has GNU_RELRO (linker64+musl segfault)"; exit 1; fi
   # PT_PHDR must lie inside a PT_LOAD (musl finds its own
   # phdrs through the loaded image; a PHDR outside LOAD
   # is the "Could not find a PHDR" shape).
@@ -83,6 +89,26 @@ if phdr is None or not any(v <= phdr[0] and phdr[0]+phdr[1] <= v+s for v,s in lo
 print("PHDR-in-LOAD ok:", sys.argv[1])
 PYEOF
 done
+# linker64 launch simulation gate: Play Termux loads these
+# via bionic linker64 (reloc + RELRO mprotect + auxv), not
+# kernel exec.  Run every bundled binary through the
+# simulator; a RELRO build segfaults here exactly as on the
+# phone.  sqrequest with no args prints usage/error and
+# exits nonzero, so only require it to start (not 139/134).
+gcc -O1 -o /tmp/bionic-linker-sim /work/.github/scripts/bionic-linker-sim.c
+stage-musl/opencode/bin/opencode-fast --version
+/tmp/bionic-linker-sim stage-musl/opencode/bin/opencode-fast --version
+/tmp/bionic-linker-sim stage-musl/opencode/bin/sqlite3 --version
+/tmp/bionic-linker-sim stage-musl/opencode/bin/zstd --version
+set +e
+/tmp/bionic-linker-sim stage-musl/opencode/bin/sqrequest </dev/null
+sq_rc=$?
+set -e
+echo "sqrequest via linker-sim exit=$sq_rc"
+if [ "$sq_rc" = 139 ] || [ "$sq_rc" = 134 ]; then
+  echo "FAIL: sqrequest crashed under linker64 simulation"; exit 1
+fi
+echo "linker64 simulation gate: all four binaries start"
 cat > stage-musl/opencode/opencode <<'EOF'
 #!/data/data/com.termux/files/usr/bin/sh
 # Zero-dependency launcher: bundled bin/ first on PATH
