@@ -15107,6 +15107,38 @@ let render_lines ?color ~width ~height state =
    the transcript at each offset covering the selected content
    rows and stitching the viewport slices. On-screen selections
    (including diff/dialog surfaces) read the current frame. *)
+(* prompt/paste.ts clipboardText: a copy that carries a paste
+   label puts the pasted text on the clipboard, labels matched
+   in the order the pastes sit in the composer. *)
+let expand_pasted_labels state text =
+  let pasted =
+    List.sort
+      (fun (a : Tui_input.pasted) b -> compare a.start b.start)
+      state.input.pasted
+  in
+  let find_from cursor label =
+    let n = String.length text and m = String.length label in
+    let rec go i =
+      if i + m > n then None
+      else if String.sub text i m = label then Some i
+      else go (i + 1)
+    in
+    if m = 0 then None else go cursor
+  in
+  let buf = Buffer.create (String.length text) in
+  let cursor = ref 0 in
+  List.iter
+    (fun (paste : Tui_input.pasted) ->
+      match find_from !cursor paste.label with
+      | None -> ()
+      | Some at ->
+          Buffer.add_substring buf text !cursor (at - !cursor);
+          Buffer.add_string buf paste.text;
+          cursor := at + String.length paste.label)
+    pasted;
+  Buffer.add_substring buf text !cursor (String.length text - !cursor);
+  Buffer.contents buf
+
 let selection_copy_text state selection =
   let w = width state and h = height state in
   let layout = layout_of ~width:w state in
@@ -15117,15 +15149,16 @@ let selection_copy_text state selection =
         (layout.tabs_width, layout.tabs_width + layout.content_width)
   in
   let (x1, y1), (x2, y2) = selection_bounds selection in
-  if
-    state.dialog <> None || state.panel <> None
-    || (y1 >= 0 && y2 < h)
-  then
-    selection_text ~clip_lo ~clip_hi
-      (render_lines ~color:false ~width:w ~height:h state)
-      selection
-  else
-    let total, view, _, offset = transcript_metrics state in
+  let raw =
+    if
+      state.dialog <> None || state.panel <> None
+      || (y1 >= 0 && y2 < h)
+    then
+      selection_text ~clip_lo ~clip_hi
+        (render_lines ~color:false ~width:w ~height:h state)
+        selection
+    else begin
+      let total, view, _, offset = transcript_metrics state in
     let strip = if layout.tabs_horizontal then 1 else 0 in
     let row_of y = max 0 (min (total - 1) (offset + y - strip)) in
     let r1 = row_of y1 and r2 = row_of y2 in
@@ -15148,8 +15181,11 @@ let selection_copy_text state selection =
       end
     in
     stitch r1;
-    selection_text ~clip_lo ~clip_hi (Array.to_list rows)
-      ((x1, 0), (x2, r2 - r1))
+      selection_text ~clip_lo ~clip_hi (Array.to_list rows)
+        ((x1, 0), (x2, r2 - r1))
+    end
+  in
+  expand_pasted_labels state raw
 
 (* Cell-exact notty image: every panel and select dialog renders
    through Tui_pixel (dialog columns, button row, toast box,
@@ -15621,7 +15657,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               in
               if bytes = "" then (state, Continue)
               else (state, Terminal_input bytes)))
-  | `Mouse (kind, (x, y), _) ->
+  | `Mouse (kind, (x, y), mods) ->
       (* Mouse layer (dialog-select onMouseMove/Down/Up, dialog.tsx
          backdrop/esc/footer hover+click, toast hover/activate).
          notty reports Press/Drag/Release; Drag is the hover-move. *)
@@ -15745,6 +15781,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         | Some (px, py) -> abs (x - px) <= 2 && abs (y - py) <= 1
         | None -> false
       in
+      let press_cell = state.mouse_press in
       (* the press anchor dies with the release; leaving it set
          made later hover motion look like a selection drag *)
       let state =
@@ -15767,9 +15804,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           let total, view, max_offset, offset =
             transcript_metrics state
           in
-          if total <= view then None
-          else
-            let strip = if layout.tabs_horizontal then 1 else 0 in
+          (* verticalScrollbarOptions visible=showScrollbar: the
+             track shows even when the rows fit (full-height
+             thumb); a track press then moves nothing *)
+          let strip = if layout.tabs_horizontal then 1 else 0 in
             let start, thumb =
               Tui_pixel.scrollbar_geometry ~height:view ~total ~view
                 ~offset
@@ -15930,6 +15968,44 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         if kind = `Drag && state.mouse_press = None then
           { state with latest_hovered = jump_hit }
         else state
+      in
+      (* routes/session UserMessage onMouseUp: a plain click on a
+         user message body opens DialogMessage (steer rows keep
+         their Pending steer dialog above; a click on a link or
+         ending a selection opens nothing here) *)
+      let user_click =
+        if
+          plain_click && state.dialog = None && state.panel = None
+          && state.connect_view = None && state.text_selection = None
+          && not (is_home state)
+        then
+          let layout = layout_of ~width:w state in
+          let strip = if layout.tabs_horizontal then 1 else 0 in
+          let _, view, _, offset = transcript_metrics state in
+          if
+            x < layout.tabs_width
+            || x >= layout.tabs_width + layout.content_width
+            || y < strip || y >= strip + view
+            || Tui_notty.link_at_lines
+                 (render_lines ~color:false ~width:w ~height:h state)
+                 ~x ~y
+               <> None
+          then None
+          else
+            let history_row = offset + (y - strip) - 1 in
+            match
+              List.find_opt
+                (fun (_, start, height) ->
+                  height > 1 && history_row >= start
+                  && history_row < start + height - 1)
+                (message_row_starts_of state)
+            with
+            | Some (id, _, _) -> (
+                match message_by_id state id with
+                | Some (Message.User _) -> Some id
+                | _ -> None)
+            | None -> None
+        else None
       in
       let goal_click =
         plain_click && state.dialog = None && state.panel = None
@@ -16187,14 +16263,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       else if
         sel_ok && kind = `Press `Right && state.text_selection <> None
       then
-        (* cxu handleRowContextMenu: selection menu with
-           Copy selection / Reply with quote; snapshot the text
-           now, the row may scroll away before the click *)
         let text =
           selection_copy_text state (Option.get state.text_selection)
         in
         if String.trim text = "" then (state, Continue)
         else
+          (* cxu handleRowContextMenu: selection menu with
+             Copy selection / Reply with quote; snapshot the text
+             now, the row may scroll away before the click.
+             NOTE parity gap: upstream manual mode right-click
+             copies directly (app.tsx onMouseDown); the shipped
+             cxu menu supersedes it in both modes here. *)
           ({ state with reply_menu = Some (x, y, text, None) }, Continue)
       else if state.scrollbar_drag <> None then
         match kind with
@@ -16936,17 +17015,26 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
        | None, None -> (
            match kind with
            | `Press (`Scroll direction) ->
-               let state, delta = scroll_step state direction in
                let layout = layout_of ~width:w state in
+               let strip = if layout.tabs_horizontal then 1 else 0 in
                let sidebar_geom = sidebar_geometry ~width:w layout in
-               if
-                 (match sidebar_geom with
-                  | Some (sidebar_x, sidebar_w) ->
-                      x >= sidebar_x && x < sidebar_x + sidebar_w
-                  | None -> false)
-               then
+               let over_sidebar =
+                 match sidebar_geom with
+                 | Some (sidebar_x, sidebar_w) ->
+                     x >= sidebar_x && x < sidebar_x + sidebar_w
+                     && y >= strip
+                 | None -> false
+               in
+               let _, view, _, _ = transcript_metrics state in
+               let over_transcript =
+                 (not (is_home state))
+                 && x >= layout.tabs_width
+                 && x < layout.tabs_width + layout.content_width
+                 && y >= strip && y < strip + view
+               in
+               if over_sidebar then
                  (* sidebar.tsx scrollbox wheel *)
-                 let strip = if layout.tabs_horizontal then 1 else 0 in
+                 let state, delta = scroll_step state direction in
                  let body_height = max 1 (h - strip) in
                  ( {
                      state with
@@ -16956,10 +17044,15 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          ~delta state.sidebar;
                    },
                    Continue )
-               else
+               else if over_transcript then
                  (* transcript scrollbox wheel: independent scroll
-                    state, unsticks from the bottom *)
+                    state, unsticks from the bottom. The wheel over
+                    the composer/footer/tab strip/home reaches no
+                    scrollbox upstream and moves nothing (and must
+                    not bank fractional scroll remainder). *)
+                 let state, delta = scroll_step state direction in
                  (move_transcript state delta, Continue)
+               else (state, Continue)
            | _ when plain_click -> (
                (* sidebar/mcp.tsx + todo.tsx: header onMouseDown
                   folds (>2 rows, persisted view), MCP row
@@ -17214,6 +17307,13 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    in
                    (state, Continue)
                | None -> (
+               match user_click with
+               | Some message_id ->
+                   ( open_dialog
+                       { state with message_target = Some message_id }
+                       Message_actions,
+                     Continue )
+               | None -> (
                match update_click with
                | Some notification ->
                    if notification.remote then
@@ -17224,9 +17324,22 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                (* clickedLink: plain left click on a URL opens it
                   (app.tsx onMouseUp, before copy-on-select) *)
                match
-                 Tui_notty.link_at_lines
-                   (render_lines ~color:false ~width:w ~height:h state)
-                   ~x ~y
+                 (* ui/link.tsx plainClick: press and release on
+                    the same cell, no ctrl/alt/shift (modified
+                    clicks belong to the terminal), and no live
+                    selection text *)
+                 if
+                   state.text_selection <> None
+                   || List.exists
+                        (fun m ->
+                          m = `Ctrl || m = `Meta || m = `Shift)
+                        mods
+                   || press_cell <> Some (x, y)
+                 then None
+                 else
+                   Tui_notty.link_at_lines
+                     (render_lines ~color:false ~width:w ~height:h state)
+                     ~x ~y
                with
                | Some url -> (state, Open_url url)
                | None -> (
@@ -17251,7 +17364,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                        (match action with
                         | Some label -> (state, Toast_action label)
                         | None -> (state, Continue))
-                   | _ -> (state, Continue))))))))
+                   | _ -> (state, Continue)))))))))
            | _ -> (
            (* toast hover pauses, click activates (ui/toast.tsx) *)
            match Tui_pixel.toast_box ~theme ~width:w state.toast_queue with
@@ -17410,31 +17523,58 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             Continue )
         else (state, Continue)
       else if
-        (* util/selection.ts handleSelectionKey: Ctrl+C copies in
-           manual mode, clears in select mode; Escape clears *)
-        state.text_selection <> None
-        &&
-        match event with
-        | `Key (`ASCII 'c', mods) -> Tui_notty.has_mod mods `Ctrl
-        | `Key (`Escape, _) -> true
-        | _ -> false
+        (* util/selection.ts handleSelectionKey (intercept before
+           app bindings): Ctrl+C copies in manual mode or for an
+           editor selection, and is forwarded (exit/interrupt)
+           in select mode or when the selection is empty; Escape
+           clears and is consumed only with selection text; any
+           other key clears a non-editor selection and runs. *)
+        state.text_selection <> None && not state.live.app.pasting
       then
+        let text =
+          selection_copy_text state (Option.get state.text_selection)
+        in
+        let editing = Tui_input.selected_text state.input <> "" in
+        let cleared =
+          { state with text_selection = None; sel_autoscroll = None }
+        in
         match event with
-        | `Key (`ASCII 'c', _)
-          when not (copy_on_select_enabled state) ->
-            let text =
-              selection_copy_text state
-                (Option.get state.text_selection)
-            in
-            if text = "" then
-              ({ state with text_selection = None }, Continue)
-            else
-              ( show_toast state
-                  (Tui_screens.toast_make
-                     ~variant:Tui_screens.Toast_info
-                     (I18n.tr "Copied to clipboard")),
-                Copy_selection text )
-        | _ -> ({ state with text_selection = None }, Continue)
+        | `Key (`ASCII 'c', mods)
+          when Tui_notty.has_mod mods `Ctrl
+               && text <> ""
+               && (editing || not (copy_on_select_enabled state)) ->
+            ( show_toast state
+                (Tui_screens.toast_make
+                   ~variant:Tui_screens.Toast_info
+                   (I18n.tr "Copied to clipboard")),
+              Copy_selection text )
+        | `Key (`Escape, _) when text <> "" -> (cleared, Continue)
+        | _ when editing -> (
+            (* the composer selection owns the key; a Ctrl+C above
+               already copied, other keys edit/extend it *)
+            match event with
+            | `Key (`ASCII 'c', mods)
+              when Tui_notty.has_mod mods `Ctrl ->
+                step_term_event ~now cleared event
+            | _ -> step_term_event ~now state event)
+        | _ -> step_term_event ~now cleared event
+      else if
+        (* editor selection with no mouse selection: Ctrl+C copies
+           it in both copy modes (selection.ts editing), paste
+           labels expanded (prompt/paste.ts clipboardText) *)
+        (match event with
+         | `Key (`ASCII 'c', mods) -> Tui_notty.has_mod mods `Ctrl
+         | _ -> false)
+        && state.dialog = None && state.panel = None
+        && state.connect_view = None && not state.terminal_active
+        && Tui_input.selected_text state.input <> ""
+      then
+        ( show_toast state
+            (Tui_screens.toast_make ~variant:Tui_screens.Toast_info
+               (I18n.tr "Copied to clipboard")),
+          Copy_selection
+            (expand_pasted_labels state
+               (Tui_input.selected_text state.input)) )
       else if state.live.app.pasting then
         (* bracketed paste: literal text, no keybinding meaning *)
         let text =
@@ -20303,19 +20443,20 @@ let image_of_state state =
             base_lines { state with toast_queue = Tui_screens.toast_empty }
           in
           let base =
-            if not state.screens.session_scrollbar then base
+            if
+              (not state.screens.session_scrollbar) || is_home state
+            then base
             else
               (* config session.scrollbar: transcript scrollbar at
                  the content column's right edge (paddingLeft 1,
                  viewport paddingRight 1), thumb bottom-anchored
-                 like the sticky scrollbox *)
+                 like the sticky scrollbox; visible even when the
+                 rows fit, as verticalScrollbarOptions visible *)
               let layout = layout_of ~width state in
               let total, view, _max_offset, offset =
                 transcript_metrics state
               in
-              if total <= view then base
-              else
-                Tui_pixel.overlay
+              Tui_pixel.overlay
                   ~x:(layout.tabs_width + layout.content_width - 1)
                   ~y:(if layout.tabs_horizontal then 1 else 0)
                   (Tui_pixel.scrollbar_image ~theme ~height:view ~total
