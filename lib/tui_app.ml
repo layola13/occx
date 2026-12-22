@@ -233,6 +233,11 @@ type state = {
          listed agent -- the cycle landing and the agent
          dialog's current row both read that distinction *)
   agent_colors : (string * string option) list;
+  (* context/local.tsx preferredSelection inputs: each agent's
+     configured model (with variant) and the config model, the
+     variant fallbacks behind the saved per-model preference *)
+  agent_models : (string * Model_ref.t option) list;
+  config_model : Model_ref.t option;
   sessions : Tui_dialog.session_entry list;
   session_all_projects : bool;
   session_pinned : string list;
@@ -3036,7 +3041,8 @@ let sync_input state =
 let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
     ?(candidates = Tui_input.no_candidates)
     ?(commands = Tui_dialog.default_commands) ?(models = []) ?(agents = [])
-    ?primary_agents ?(agent_colors = [])
+    ?primary_agents ?(agent_colors = []) ?(agent_models = [])
+    ?config_model
     ?(sessions = []) ?(session_all_projects = false)
     ?(session_pinned = []) ?(session_tabs_enabled = true) ?(integrations = []) ?(variants = []) ?variant_current
     ?(model_variants = [])
@@ -3126,6 +3132,8 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       primary_agents =
         Option.value primary_agents ~default:(List.map fst agents);
       agent_colors;
+      agent_models;
+      config_model;
       sessions;
       session_all_projects;
       session_pinned;
@@ -3504,12 +3512,33 @@ let set_agents state agents = { state with agents }
 
 let set_primary_agents state primary_agents = { state with primary_agents }
 
+let set_preferred_models state ~agent_models ~config_model =
+  { state with agent_models; config_model }
+
 (* local.rs agent(): the selected agent while it is primary
    (hidden included), else the first listed agent *)
 let current_agent_id state =
   let selected = (tui state).Tui.agent in
   if List.mem selected state.primary_agents then Some selected
   else match state.agents with (id, _) :: _ -> Some id | [] -> None
+
+(* context/local.tsx preferredSelection: saved per-model variant,
+   else the current agent's configured variant for this model,
+   else the config model's, normalized and kept only when the
+   model really has that variant *)
+let preferred_variant state ~provider_id ~model_id ~variants =
+  let agent_model =
+    match current_agent_id state with
+    | Some id -> Option.value (List.assoc_opt id state.agent_models) ~default:None
+    | None -> None
+  in
+  match
+    Model_preference.preferred_variant (Model_preference.load ())
+      ~agent_model ~config_model:state.config_model
+      { Model_preference.provider_id; model_id }
+  with
+  | Some variant when List.mem variant variants -> Some variant
+  | _ -> None
 
 (* Catalog projections for contextUsage: per-model limit.context
    and cost-tier cache support, synced on data refresh so the
@@ -10277,15 +10306,8 @@ let cycle_model state ~favorite direction =
         model_variants_of state entry.provider_id entry.model_id
       in
       let variant =
-        match
-          Model_preference.resolve_variant (Model_preference.load ())
-            {
-              Model_preference.provider_id = entry.provider_id;
-              model_id = entry.model_id;
-            }
-        with
-        | Some v when List.mem v variants -> Some v
-        | _ -> None
+        preferred_variant state ~provider_id:entry.provider_id
+          ~model_id:entry.model_id ~variants
       in
       let app = state.live.app in
       let tui =
@@ -12299,10 +12321,11 @@ let select_dialog state kind value =
         | None -> None
       in
       (* dialog-model.tsx select(): set the model, then cur =
-         variant.current() (the saved per-model preference); cur in
-         list clears, a non-empty list replaces with DialogVariant
-         (Select variant: Default first, then named variants), an
-         empty list clears. *)
+         variant.current() (preferredSelection: saved per-model
+         preference, else the agent/config configured variant);
+         cur in list clears, a non-empty list replaces with
+         DialogVariant (Select variant: Default first, then named
+         variants), an empty list clears. *)
       let variant =
         match picked with
         | Some _ as picked -> picked
@@ -12316,12 +12339,8 @@ let select_dialog state kind value =
           | Some v when List.mem v variants -> Some v
           | _ -> None
         else
-          match
-            Model_preference.resolve_variant (Model_preference.load ())
-              { Model_preference.provider_id = provider; model_id = model }
-          with
-          | Some v when List.mem v variants -> Some v
-          | _ -> None
+          preferred_variant state ~provider_id:provider ~model_id:model
+            ~variants
       in
       let app = state.live.app in
       let tui =
