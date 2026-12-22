@@ -3505,17 +3505,16 @@ let select_image ?base ?(new_designs = true) ?(frame = 0)
                     (text ~fg ~bg:input_bg ~width:inner shown_text));
                 ])))
   in
-  let first_current_index =
+  (* ui/select.rs option_line: every copy in the first copy's
+     category is marked current, copies elsewhere are not *)
+  let first_current_category =
     match state.current with
     | None -> None
     | Some value ->
-        let rec find index = function
-          | [] -> None
-          | (item : Tui_dialog.item) :: rest ->
-              if item.value = value then Some index
-              else find (index + 1) rest
-        in
-        find 0 (Tui_dialog.visible_options state)
+        List.find_map
+          (fun (item : Tui_dialog.item) ->
+            if item.value = value then Some item.category else None)
+          (Tui_dialog.visible_options state)
   in
   let row_images index (item : Tui_dialog.item) =
     let active = (not state.locked) && index = state.selected in
@@ -3523,7 +3522,8 @@ let select_image ?base ?(new_designs = true) ?(frame = 0)
       item.current
       || (match state.current with
           | Some value ->
-              value = item.value && first_current_index = Some index
+              value = item.value
+              && first_current_category = Some item.category
           | None -> false)
     in
     (* ui/select.rs option_row: an option's own bg/fg apply only
