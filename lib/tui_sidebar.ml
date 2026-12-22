@@ -239,10 +239,10 @@ let styled ?color (s : sidebar) =
 
 (* One sidebar line: paddingLeft 2, content, right padding to width,
    all on background.raised.base. [visible] is the plain text. *)
-let sidebar_line ?color ?(dim = false) ?(strike_from = -1) ~width s fg bold
-    visible =
+let sidebar_line ?color ?(dim = false) ?(strike_from = -1) ?inner ~width s fg
+    bold visible =
   let bg = s.theme.background_raised_base in
-  let inner = max 0 (width - 4) in
+  let inner = max 0 (Option.value inner ~default:(width - 4)) in
   let visible = truncate inner visible in
   (* todo-item.tsx: STRIKETHROUGH covers the content only, not the
      marker; [strike_from] is its column offset in [visible] *)
@@ -266,9 +266,9 @@ let sidebar_blank ?color ~width s =
 (* A section header of mixed spans (sidebar_mcp.rs section():
    the fold arrow in text.base, the title bold, a collapsed
    suffix in text.muted), on the raised background *)
-let sidebar_header ?color ~width s segments =
+let sidebar_header ?color ?inner ~width s segments =
   let bg = s.theme.background_raised_base in
-  let inner = max 0 (width - 4) in
+  let inner = max 0 (Option.value inner ~default:(width - 4)) in
   let visible =
     truncate inner (String.concat "" (List.map (fun (text, _, _) -> text) segments))
   in
@@ -284,34 +284,43 @@ let sidebar_header ?color ~width s segments =
   ^ styled ?color s ~bg
       (String.make (max 0 (width - 2 - text_width visible)) ' ')
 
+(* routes/session/sidebar.tsx: the scrollbox content box carries
+   paddingRight 1 inside the sidebar padding 2/2, so builtin
+   section rows paint in width-5, not the footer's width-4. *)
 let context_section ?color ~width s =
   (* sidebar_context.rs view(): spend rows only for a finite
      positive cost *)
   if s.tokens = None && not (Float.is_finite s.cost && s.cost > 0.) then []
   else
     let muted = s.theme.text_muted in
-    [ sidebar_line ?color ~width s s.theme.text_base true "Context" ]
+    [
+      sidebar_line ?color ~inner:(width - 5) ~width s s.theme.text_base
+        true "Context";
+    ]
     @ (match s.tokens with
        | None -> []
        | Some tokens ->
-           [ sidebar_line ?color ~width s muted false
+           [ sidebar_line ?color ~inner:(width - 5) ~width s muted false
                (group_thousands tokens ^ " tokens") ]
            @ (match s.percent with
               | None -> []
               | Some percent ->
-                  [ sidebar_line ?color ~width s muted false
+                  [ sidebar_line ?color ~inner:(width - 5) ~width s muted false
                       (string_of_int percent ^ "% used") ])
            @ (match s.cached_percent with
               | None -> []
               | Some cached ->
-                  [ sidebar_line ?color ~width s muted false
+                  [ sidebar_line ?color ~inner:(width - 5) ~width s muted false
                       (if s.cold_start then "cold start \u{00b7} 0% cached"
                        else cached ^ "% cached") ]))
     @ (if Float.is_finite s.cost && s.cost > 0. then
-         [ sidebar_line ?color ~width s muted false (money s.cost ^ " spent") ]
+         [
+           sidebar_line ?color ~inner:(width - 5) ~width s muted false
+             (money s.cost ^ " spent");
+         ]
          @ (if Float.is_finite s.subagent_cost && s.subagent_cost > 0. then
               [
-                sidebar_line ?color ~width s muted false
+                sidebar_line ?color ~inner:(width - 5) ~width s muted false
                   (money s.subagent_cost ^ " subagents");
               ]
             else [])
@@ -325,8 +334,9 @@ let limit_section ?color ~width s =
         else s.theme.text_muted
       in
       [
-        sidebar_line ?color ~width s s.theme.text_base true "Limit";
-        sidebar_line ?color ~width s fg false
+        sidebar_line ?color ~inner:(width - 5) ~width s
+          s.theme.text_base true "Limit";
+        sidebar_line ?color ~inner:(width - 5) ~width s fg false
           (Tui_util.format_dollars left ^ " remaining");
       ]
   | _ -> []
@@ -375,7 +385,7 @@ let mcp_section ?color ~width s =
               | Disabled | Pending_mcp -> s.theme.text_muted
             in
             let label = mcp_status_label m.status in
-            let inner = max 0 (width - 4) in
+            let inner = max 0 (width - 5) in
             let name_width = max 0 (inner - 2 - 1 - text_width label) in
             let name = truncate name_width m.name in
             let gap = max 1 (inner - 2 - text_width name - text_width label) in
@@ -391,10 +401,15 @@ let mcp_section ?color ~width s =
                      s.theme.text_feedback_error.base
                    else s.theme.text_muted)
                 ~bg label
-            ^ styled ?color s ~bg "  ")
+            ^ styled ?color s ~bg
+                (String.make
+                   (max 0
+                      (width - 4 - text_width name - gap
+                     - text_width label))
+                   ' '))
           list
     in
-    sidebar_header ?color ~width s header :: rows
+    sidebar_header ?color ~inner:(width - 5) ~width s header :: rows
 
 let todo_section ?color ~width s =
   let list = s.todos in
@@ -431,12 +446,12 @@ let todo_section ?color ~width s =
               | Cancelled -> s.theme.text_faint
               | Pending | Completed -> s.theme.text_muted
             in
-            (* marker + space take 4 of the width-4 inner row;
+            (* marker + space take 4 of the width-5 inner row;
                wrapping wider would truncate content away *)
-            let inner = max 0 (width - 4 - 4) in
+            let inner = max 0 (width - 5 - 4) in
             wrap inner t.content
             |> List.mapi (fun i line ->
-                   sidebar_line ?color ~width s fg false
+                   sidebar_line ?color ~inner:(width - 5) ~width s fg false
                      ~strike_from:
                        (if t.status = Cancelled then 4 else -1)
                      ((if i = 0 then todo_marker t.status ^ " "
@@ -444,7 +459,7 @@ let todo_section ?color ~width s =
                       ^ line)))
           list
     in
-    sidebar_header ?color ~width s header :: rows
+    sidebar_header ?color ~inner:(width - 5) ~width s header :: rows
 
 (* sidebar_footer.rs card gate reads the terminal height
    (info.size.1 >= 22), not the body rows under the tab strip *)
@@ -2314,6 +2329,9 @@ type composer = {
   (* entry id of the current session, painted with the selected
      (not focused) background in subagents/terminals tabs *)
   current_entry_id : string option;
+  (* visible terminal id, painted with the selected background
+     in the terminals tab (terminals-tab.tsx current) *)
+  current_terminal_id : string option;
   (* resolved keybind shortcuts for the footer hints, by command
      id; missing ids fall back to the keybind.ts defaults *)
   hint_shortcuts : (string * string) list;
@@ -2347,7 +2365,8 @@ let apply_subagent_filter composer =
 
 let create_composer ?(open_ = false) ?(registered = [ Subagents; Shell ])
     ?default_tab ?(entries = []) ?(entry_ids = []) ?(subagents_active = true)
-    ?(subagent_all = []) ?current_entry_id ?(hint_shortcuts = [])
+    ?(subagent_all = []) ?current_entry_id ?current_terminal_id
+    ?(hint_shortcuts = [])
     ?(theme = Tui_theme.default) ?(color_enabled = true) () =
   let registered =
     List.filter (fun id -> List.mem id registered) composer_tab_order
@@ -2373,6 +2392,7 @@ let create_composer ?(open_ = false) ?(registered = [ Subagents; Shell ])
       subagents_active;
       subagent_all;
       current_entry_id;
+      current_terminal_id;
       hint_shortcuts;
       theme;
       color_enabled;
@@ -2451,11 +2471,17 @@ type composer_action =
    selection leaves the viewport. *)
 let composer_clamp composer =
   let count = List.length (composer_entries composer) in
-  let selected = min composer.selected (max 0 (count - 1)) in
+  (* terminals-tab.tsx selection may be undefined (-1): no row is
+     preselected when no terminal is visible *)
+  let selected =
+    if composer.selected < 0 then -1
+    else min composer.selected (max 0 (count - 1))
+  in
   let scroll =
     let max_scroll = max 0 (count - 5) in
     let scroll = min (max 0 composer.scroll) max_scroll in
-    if selected < scroll then selected
+    if selected < 0 then scroll
+    else if selected < scroll then selected
     else if selected >= scroll + 5 then min max_scroll (selected - 4)
     else scroll
   in
@@ -2536,8 +2562,10 @@ let step_composer composer key =
           let count = List.length (composer_entries composer) in
           if count = 0 then (composer, Composer_continue)
           else
+            (* up from no selection lands on "+ New terminal" *)
             ( composer_move composer
-                ((composer.selected + count - 1) mod count),
+                (if composer.selected < 0 then count - 1
+                 else (composer.selected + count - 1) mod count),
               Composer_continue )
         else if composer.selected = 0 then
           ({ composer with open_ = false }, Close_composer)
@@ -2548,10 +2576,13 @@ let step_composer composer key =
         let count = List.length (composer_entries composer) in
         if count = 0 then (composer, Composer_continue)
         else
-          ( composer_move composer ((composer.selected + 1) mod count),
+          ( composer_move composer
+              (if composer.selected < 0 then 0
+               else (composer.selected + 1) mod count),
             Composer_continue )
     | Return ->
-        if composer_entries composer = [] then (composer, Composer_continue)
+        if composer_entries composer = [] || composer.selected < 0 then
+          (composer, Composer_continue)
         else
           (composer, Select_entry (composer.active_tab, composer.selected))
     | Ctrl_d ->
@@ -2636,10 +2667,14 @@ let render_composer ?color ~width composer =
                i >= composer.scroll && i < composer.scroll + 5)
         |> List.map (fun (i, entry) ->
                let selected = i = composer.selected in
+               let current_id =
+                 if composer.active_tab = Terminals then
+                   composer.current_terminal_id
+                 else composer.current_entry_id
+               in
                let current =
-                 (not selected)
-                 && composer.current_entry_id <> None
-                 && List.nth_opt entry_ids i = composer.current_entry_id
+                 (not selected) && current_id <> None
+                 && List.nth_opt entry_ids i = current_id
                in
                let visible = truncate inner (" " ^ entry) in
                if selected || current then

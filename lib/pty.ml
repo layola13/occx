@@ -694,6 +694,57 @@ let get registry id =
   poll registry;
   Option.map (fun session -> session.info) (find_session registry id)
 
+(* PersistentPtyInfo.foregroundProcess: the tty foreground
+   process group leader's comm, for the terminals tab label
+   (foregroundProcess ?? title). *)
+let foreground_process_of registry id =
+  match find_session registry id with
+  | None -> None
+  | Some session ->
+      if session.info.status <> "running" then None
+      else
+        let read path =
+          try
+            let ic = open_in_bin path in
+            let buffer = Buffer.create 256 in
+            let chunk = Bytes.create 256 in
+            let rec go () =
+              match input ic chunk 0 (Bytes.length chunk) with
+              | 0 -> ()
+              | n ->
+                  Buffer.add_subbytes buffer chunk 0 n;
+                  go ()
+            in
+            (try go () with _ -> ());
+            close_in ic;
+            Some (Buffer.contents buffer)
+          with _ -> None
+        in
+        (match read (Printf.sprintf "/proc/%d/stat" session.proc.pid) with
+         | None -> None
+         | Some stat -> (
+             match String.rindex_opt stat ')' with
+             | None -> None
+             | Some close_paren ->
+                 let rest =
+                   String.sub stat (close_paren + 2)
+                     (String.length stat - close_paren - 2)
+                   |> String.split_on_char ' '
+                 in
+                 (match rest with
+                  | _ :: _ :: _ :: _ :: _ :: tpgid :: _ -> (
+                      match int_of_string_opt tpgid with
+                      | Some group when group > 0 -> (
+                          match
+                            read (Printf.sprintf "/proc/%d/comm" group)
+                          with
+                          | Some comm ->
+                              let comm = String.trim comm in
+                              if comm = "" then None else Some comm
+                          | None -> None)
+                      | _ -> None)
+                  | _ -> None)))
+
 type create_input = {
   command : string option;
   args : string list;

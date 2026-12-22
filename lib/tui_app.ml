@@ -338,6 +338,9 @@ type state = {
   diff_hunk : (int * int * int) option;
   diff_view : string;
   diff_help : bool;
+  (* file-tree scrollbox offset / help dialog scroll offset *)
+  diff_tree_scroll : int;
+  diff_help_scroll : int;
   diff_g_pending : bool;
   (* single-patch last file marked reviewed: mark_reviewed is a
      no-op on it until another file is selected (exhaustedFileIndex) *)
@@ -885,6 +888,19 @@ let scroll_step ?(now = Unix.gettimeofday ()) state direction =
 
 let is_running state = Tui_live.is_running state.live
 
+let is_home state =
+  Session.history (tui state).Tui.session = []
+  && not (is_running state)
+  &&
+  match
+    List.find_opt
+      (fun (tab : Tui_sidebar.tab) ->
+        tab.session_id = state.tabs.Tui_sidebar.active)
+      state.tabs.Tui_sidebar.tabs
+  with
+  | Some tab -> tab.draft || tab.title = None
+  | None -> true
+
 (* Concurrent-drive registry: session id -> (owner thread,
    interrupt flag, claim depth). Leaf lock: registry helpers
    never call out, so any lock order (state -> registry,
@@ -901,6 +917,10 @@ let with_registry_lock f =
 
 let drive_running session_id =
   with_registry_lock (fun () -> Hashtbl.mem drive_registry session_id)
+
+let drive_running_ids () =
+  with_registry_lock (fun () ->
+      Hashtbl.fold (fun id _ acc -> id :: acc) drive_registry [])
 
 (* component/session-tabs.tsx detail(): sessionTabDetail of
    the project name (util/project.ts projectName) and, in a
@@ -1059,18 +1079,57 @@ let tab_detail_of state (tab : Tui_sidebar.tab) =
 let tab_status_of state (tab : Tui_sidebar.tab) =
   let session = (tui state).Tui.session in
   let current = session.Session.id in
+  (* context/session-tabs.tsx status(): attention and busy read
+     the whole family of the tab's root, not just the root row --
+     a subagent's permission/form ask or drive lights its root
+     tab, and a queued (non-synthetic pending) prompt counts as
+     busy. Unread stays root-only below. *)
+  let root_of id =
+    let rec go seen id =
+      if List.mem id seen then id
+      else
+        let parent =
+          if id = current then session.Session.parentID
+          else
+            match
+              List.find_opt
+                (fun (entry : Tui_dialog.session_entry) -> entry.id = id)
+                state.sessions
+            with
+            | Some entry -> entry.parent_id
+            | None -> None
+        in
+        match parent with Some parent -> go (id :: seen) parent | None -> id
+    in
+    go [] id
+  in
+  let tab_root = root_of tab.session_id in
+  let in_family id = root_of id = tab_root in
   let busy =
-    (tab.session_id = current && is_running state)
-    || drive_running tab.session_id
+    (in_family current && is_running state)
+    || List.exists in_family (drive_running_ids ())
     || Session_claim.foreign_active tab.session_id
+    || List.exists
+         (fun (entry : pending_prompt) ->
+           in_family entry.pending_session_id)
+         state.queued
   in
   let attention =
     if
-      state.permission_owner = Some tab.session_id
-      && state.live.Tui_live.permission <> None
+      (match state.permission_owner with
+       | Some owner ->
+           in_family owner && state.live.Tui_live.permission <> None
+       | None -> false)
+      || List.exists
+           (fun (request : Permission.request) ->
+             in_family request.session_id)
+           (Permission.pending_requests ())
     then Some Tui_sidebar.Attention_permission
     else if
-      state.form_owner = Some tab.session_id && state.form_prompt <> None
+      (match state.form_owner with
+       | Some owner -> in_family owner
+       | None -> false)
+      && state.form_prompt <> None
     then Some Tui_sidebar.Attention_question
     else None
   in
@@ -1488,30 +1547,39 @@ let composer_with_live_jobs state =
         listed
     in
     let job_ids = List.map (fun (_, id, _, _, _, _) -> id) listed in
+    (* terminals-tab.tsx: the session's terminals plus the
+       "+ New terminal" row; registered whenever terminals are
+       available in a session (composer/index.tsx) *)
+    let terminal_entries =
+      List.map snd state.terminal_entries @ [ "+ New terminal" ]
+    in
+    let terminal_ids = List.map fst state.terminal_entries @ [ "" ] in
     let entries =
       composer.entries
       |> List.filter (fun (tab, _) ->
-             tab <> Tui_sidebar.Shell && tab <> Tui_sidebar.Jobs)
+             tab <> Tui_sidebar.Shell && tab <> Tui_sidebar.Jobs
+             && tab <> Tui_sidebar.Terminals)
       |> fun rest ->
       (Tui_sidebar.Shell, shell_entries)
+      :: (Tui_sidebar.Terminals, terminal_entries)
       :: (if listed = [] then rest
           else (Tui_sidebar.Jobs, job_entries) :: rest)
     in
     let entry_ids =
       composer.entry_ids
       |> List.filter (fun (tab, _) ->
-             tab <> Tui_sidebar.Shell && tab <> Tui_sidebar.Jobs)
+             tab <> Tui_sidebar.Shell && tab <> Tui_sidebar.Jobs
+             && tab <> Tui_sidebar.Terminals)
       |> fun rest ->
       (Tui_sidebar.Shell, List.map (fun (j : Background_jobs.job) -> j.id) shells)
+      :: (Tui_sidebar.Terminals, terminal_ids)
       :: (if listed = [] then rest
           else (Tui_sidebar.Jobs, job_ids) :: rest)
     in
     let registered =
       [ Tui_sidebar.Subagents; Tui_sidebar.Shell ]
       @ (if listed = [] then [] else [ Tui_sidebar.Jobs ])
-      @ (if List.mem Tui_sidebar.Terminals composer.registered then
-           [ Tui_sidebar.Terminals ]
-         else [])
+      @ (if is_home state then [] else [ Tui_sidebar.Terminals ])
     in
     let active_tab =
       if List.mem composer.active_tab registered then composer.active_tab
@@ -1532,6 +1600,8 @@ let composer_with_live_jobs state =
         entry_ids;
         jobs_mixed = mixed;
         current_entry_id = Some (Session.id (tui state).Tui.session);
+        current_terminal_id =
+          (if state.terminal_active then state.terminal_id else None);
         hint_shortcuts =
           List.map
             (fun id ->
@@ -1915,18 +1985,6 @@ let extend_span ~clip_lo ~clip_hi lines behavior anchor x y =
   | Some ((tx1, ty1), (tx2, ty2)) ->
       (earlier (ax1, ay1) (tx1, ty1), later (ax2, ay2) (tx2, ty2))
 
-let is_home state =
-  Session.history (tui state).Tui.session = []
-  && not (is_running state)
-  &&
-  match
-    List.find_opt
-      (fun (tab : Tui_sidebar.tab) ->
-        tab.session_id = state.tabs.Tui_sidebar.active)
-      state.tabs.Tui_sidebar.tabs
-  with
-  | Some tab -> tab.draft || tab.title = None
-  | None -> true
 
 
 (* config/index.tsx: tabs.layout defaults "horizontal";
@@ -2850,6 +2908,8 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
          | Some (Tui_dialogs.SString "unified") -> "unified"
          | _ -> "split");
       diff_help = false;
+      diff_tree_scroll = 0;
+      diff_help_scroll = 0;
       diff_g_pending = false;
       diff_exhausted = None;
       diff_base_status = `Idle;
@@ -2971,6 +3031,14 @@ let set_candidates state candidates = { state with candidates }
    feature-plugin commands vanish while their plugin is
    deactivated). Server (queueable) and external plugin commands
    are not gated here. *)
+(* feature-plugins/system/diff-viewer.tsx plugin id is
+   opencode.diffs; the singular spelling shipped in ococ's
+   builtin list for a while, so a config disabling either
+   spelling deactivates the viewer *)
+let diff_plugin_disabled state =
+  List.mem "opencode.diffs" state.plugin_disabled
+  || List.mem "opencode.diff" state.plugin_disabled
+
 let candidates_for state =
   let home = is_home state in
   let gated name =
@@ -2978,7 +3046,7 @@ let candidates_for state =
     | "find" -> state.screens.experiments_flag_enabled "session-find"
     | "redo" -> (tui state).Tui.session.Session.revert <> None
     | "highlights" -> state.screens.highlights_items <> []
-    | "diff" -> not (List.mem "opencode.diff" state.plugin_disabled)
+    | "diff" -> not (diff_plugin_disabled state)
     | "stats" -> not (List.mem "opencode.stats" state.plugin_disabled)
     | "btw" -> not (List.mem "opencode.btw" state.plugin_disabled)
     | "plugins" ->
@@ -5434,7 +5502,14 @@ let diff_base_current state name =
    | Some base -> strip_ref base = name
    | None -> false)
   || (state.screens.diff_base = None
-      && state.screens.diff_source_detail = Some ("vs " ^ name))
+      && (state.screens.diff_source_detail = Some ("vs " ^ name)
+          ||
+          match state.screens.diff_source_detail with
+          | Some detail -> (
+              match Tui_feature.diff_detail_reported detail with
+              | Some (_, ref_) -> strip_ref ref_ = name
+              | None -> false)
+          | None -> false))
 
 let diff_base_items state names =
   List.map
@@ -5581,7 +5656,7 @@ let palette_dialog_of state ?(filter = "") ?remote_session
       |> List.filter (fun (c : Tui_dialog.command) ->
              match c.id with
              | "diff.open" ->
-                 not (List.mem "opencode.diff" state.plugin_disabled)
+                 not (diff_plugin_disabled state)
              | "stats.open" ->
                  not (List.mem "opencode.stats" state.plugin_disabled)
              | "session.aside" ->
@@ -6064,7 +6139,11 @@ let open_dialog state kind =
                 when String.length detail > 3
                      && String.sub detail 0 3 = "vs " ->
                   String.sub detail 3 (String.length detail - 3)
-              | _ -> "Choose…")
+              | Some detail -> (
+                  match Tui_feature.diff_detail_reported detail with
+                  | Some (name, _) -> name
+                  | None -> "Choose…")
+              | None -> "Choose…")
         in
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
           ~title:"Diff source" ~title_placeholder:"Diff source"
@@ -6538,6 +6617,8 @@ let open_panel state kind =
             state with
             diff_expanded = Tui_feature.all_expanded_directories tree;
             diff_help = false;
+            diff_tree_scroll = 0;
+            diff_help_scroll = 0;
             diff_g_pending = false;
             diff_scroll = 0;
             diff_selected = None;
@@ -6555,6 +6636,7 @@ let open_panel state kind =
             terminal_failure = None;
             screens = { state.screens with plugin_panel = None };
             plugin_panel_focused = false;
+            sidebar = { state.sidebar with open_ = false };
           }
     | Diff -> refresh_diff_previews state
     | Stats
@@ -6801,6 +6883,8 @@ let reopen_diff_panel state =
     diff_hunk = state.diff_hunk;
     diff_view = state.diff_view;
     diff_help = state.diff_help;
+    diff_tree_scroll = state.diff_tree_scroll;
+    diff_help_scroll = state.diff_help_scroll;
     diff_exhausted = state.diff_exhausted;
     diff_docked = state.diff_docked;
     diff_focused = state.diff_focused;
@@ -7470,6 +7554,7 @@ let open_terminal_pane ?id state ~title ~cols ~rows =
     diff_menu = None;
     screens = { state.screens with plugin_panel = None };
     plugin_panel_focused = false;
+    sidebar = { state.sidebar with open_ = false };
   }
 
 let close_terminal_pane state =
@@ -7843,6 +7928,55 @@ let admit_pending ?(mentions = []) state ~delivery ~text ~files =
 (* Command dispatch: commands this layer can perform itself
    (dialogs, sidebar, composer, theme, exit, editor) are done;
    everything else is returned for the caller, as Tui_live does. *)
+(* session-frame.tsx terminal.select: focus returns to the
+   session and the composer opens on the terminals tab, which
+   preselects the visible terminal (or nothing when the right
+   pane shows something else). A fullscreen panel closes first;
+   a docked panel stays, unfocused. *)
+let open_terminals_composer state =
+  let docked_diff = diff_docked_at ~width:(width state) state in
+  let state =
+    if diff_panel_open state && not docked_diff then close_dialog state
+    else { state with dialog = None }
+  in
+  let visible =
+    if
+      state.terminal_active && (not docked_diff)
+      && state.screens.plugin_panel = None
+    then state.terminal_id
+    else None
+  in
+  let selected =
+    match visible with
+    | Some id ->
+        let rec find i = function
+          | [] -> -1
+          | (entry_id, _) :: _ when entry_id = id -> i
+          | _ :: rest -> find (i + 1) rest
+        in
+        find 0 state.terminal_entries
+    | None -> -1
+  in
+  let composer =
+    {
+      state.composer with
+      open_ = true;
+      active_tab = Tui_sidebar.Terminals;
+      selected;
+      scroll = (if selected >= 5 then selected - 4 else 0);
+    }
+  in
+  let state =
+    {
+      state with
+      composer;
+      terminal_focused = false;
+      diff_focused = false;
+      plugin_panel_focused = false;
+    }
+  in
+  { state with composer = composer_with_live_jobs state }
+
 (* session.child.first: open the composer on the subagents tab
    with the current root's descendant sessions (family tree from
    the sessions snapshot); pressing again closes it outside a
@@ -8654,7 +8788,7 @@ and dispatch_command state command =
   | "diff.open" ->
       (* deactivated feature plugin: its command/slot is gone;
          diffs open(): already open in this session closes *)
-      if List.mem "opencode.diff" state.plugin_disabled then
+      if diff_plugin_disabled state then
         (state, Continue)
       else if diff_panel_open state && not (is_home state) then
         (close_dialog state, Continue)
@@ -8680,23 +8814,13 @@ and dispatch_command state command =
       else
         ( { state with panel = None; dialog = None },
           Command "terminal.toggle" )
-  | "terminal.close" -> (close_terminal_pane state, Continue)
-  | "terminal.select" ->
-      (* session-frame terminal.select: show the terminal list;
-         terminals-tab.tsx preselects the visible terminal,
-         or nothing (-1) when none is shown *)
-      let selected =
-        match state.terminal_id with
-        | Some id ->
-            let rec find i = function
-              | [] -> -1
-              | (entry_id, _) :: _ when entry_id = id -> i
-              | _ :: rest -> find (i + 1) rest
-            in
-            find 0 state.terminal_entries
-        | None -> -1
-      in
-      (open_panel { state with screen_scroll = selected } Terminal, Continue)
+  | "terminal.close" ->
+      (* session-frame: enabled only while the terminal is the
+         right pane; otherwise the binding does nothing and must
+         not close a diff/plugin panel in its place *)
+      if state.terminal_active then (close_terminal_pane state, Continue)
+      else (state, Continue)
+  | "terminal.select" -> (open_terminals_composer state, Continue)
   | "terminal.suspend" -> (state, Command "terminal.suspend")
   | "session.media.view" -> open_session_media state
   | "prompt.images.view" -> open_prompt_images state
@@ -9212,8 +9336,13 @@ and dispatch_command state command =
          session still never shows it (sidebarVisible). *)
       let layout = layout state in
       let had_panel = state.screens.plugin_panel <> None in
+      (* rightPane(): the sidebar is shown only when no panel,
+         terminal, or diff viewer holds the right pane; the
+         layout's sidebar_width field also carries the pane
+         width, so it alone does not mean the sidebar shows *)
       let shown =
-        (not had_panel)
+        (not had_panel) && (not state.terminal_active)
+        && (not (diff_panel_open state))
         && (layout.sidebar_width > 0 || layout.sidebar_overlay)
       in
       let next = if shown then "hide" else "auto" in
@@ -9236,6 +9365,21 @@ and dispatch_command state command =
               open_ = not shown;
             };
         }
+      in
+      (* showing the sidebar deselects the terminal it replaces
+         (toggleSidebar selectTerminal null); hiding it leaves
+         the pane alone *)
+      let state =
+        if shown then state
+        else
+          {
+            state with
+            terminal_active = false;
+            terminal_focused = false;
+            terminal_id = None;
+            terminal_screen = None;
+            terminal_failure = None;
+          }
       in
       ( close_dialog state,
         if had_panel then
@@ -9267,10 +9411,10 @@ and dispatch_command state command =
       if state.dialog <> None then (state, Continue)
       else if state.screens.plugin_panel <> None then
         ({ state with plugin_panel_focused = true }, Continue)
-      else if state.terminal_active then
-        ({ state with terminal_focused = true }, Continue)
       else if diff_docked_at ~width:(width state) state then
         ({ state with diff_focused = true }, Continue)
+      else if state.terminal_active then
+        ({ state with terminal_focused = true }, Continue)
       else (state, Continue)
   | "session.child.first" -> open_subagents_composer state
   | "session.background" -> (state, Background)
@@ -16106,6 +16250,48 @@ let diff_body ~width state =
          else None);
       body
 
+(* diff-viewer-file-tree.tsx scrollSelectedIntoView: selecting a
+   file scrolls the tree window to its row (the help footer row
+   is not a tree row) *)
+let reveal_diff_tree state =
+  match state.diff_selected with
+  | None -> state
+  | Some file_index ->
+      let tree =
+        Tui_feature.build_file_tree state.screens.diff_files
+      in
+      let rows =
+        Tui_feature.flatten_file_tree ~expanded:state.diff_expanded tree
+      in
+      let rec find i = function
+        | [] -> None
+        | (row : Tui_feature.tree_row) :: _
+          when row.row_file_index = Some file_index ->
+            Some i
+        | _ :: rest -> find (i + 1) rest
+      in
+      (match find 0 rows with
+       | None -> state
+       | Some index ->
+           let docked = diff_docked_at ~width:(width state) state in
+           let header_rows = if docked then 2 else 1 in
+           let compact =
+             diff_is_compact ~width:(diff_view_width state) state
+           in
+           let footer_rows =
+             if not compact then 0 else if docked then 2 else 1
+           in
+           let visible =
+             max 1 (height state - header_rows - footer_rows - 1)
+           in
+           let scroll = state.diff_tree_scroll in
+           let scroll =
+             if index < scroll then index
+             else if index >= scroll + visible then index - visible + 1
+             else scroll
+           in
+           { state with diff_tree_scroll = max 0 scroll })
+
 (* diff-viewer.tsx toggleFileReviewed (viewer.rs
    toggle_reviewed): toggling another file from its menu must
    not navigate away from the current file -- the reading
@@ -16178,9 +16364,10 @@ let toggle_diff_reviewed state index =
           else (index, None)
         in
         let tree = Tui_feature.build_file_tree files in
-        {
-          state with
-          diff_selected = Some next;
+        reveal_diff_tree
+          {
+            state with
+            diff_selected = Some next;
           diff_exhausted = exhausted;
           diff_hunk = None;
           diff_expanded =
@@ -16193,7 +16380,7 @@ let toggle_diff_reviewed state index =
                match List.assoc_opt next anchors with
                | Some line -> clamp_scroll (if line > 0 then line - 1 else 0)
                | None -> state.diff_scroll);
-        }
+          }
 
 (* DiffViewerHelpDialog: grouped Review/Scroll/View rows,
    shortcut column width 17 + gap 2, unbound when no binding. *)
@@ -16242,7 +16429,13 @@ let diff_help_lines ~width ~height state =
   let shown =
     Tui_feature.diff_help_height ~terminal_height:height groups
   in
-  let body = List.filteri (fun i _ -> i < shown) body in
+  (* the help dialog's scrollbox: offset clamps to the body *)
+  let scroll =
+    max 0 (min state.diff_help_scroll (max 0 (List.length body - shown)))
+  in
+  let body =
+    List.filteri (fun i _ -> i >= scroll && i < scroll + shown) body
+  in
   ("Diff shortcuts  esc close" :: "" :: body)
   |> List.map (pad_line width)
   |> fun lines ->
@@ -16287,7 +16480,7 @@ let diff_panel_lines ~width ~height state =
            | None -> "")
       in
       let right =
-        if show_tree then count
+        if show_tree then count ^ "  "
         else if compact then count ^ " "
         else count ^ " ?"
       in
@@ -16343,40 +16536,90 @@ let diff_panel_lines ~width ~height state =
           if show_tree then Tui_feature.diff_file_tree_width width else 0
         in
         let body, _, _ = diff_body ~width state in
-        let tree_lines =
+        let view_height =
+          max 1 (height - header_rows - List.length footer)
+        in
+        (* diff-viewer-file-tree.tsx rows: rails indent, marker,
+           truncated name, status char at the right edge; the
+           help shortcut is the tree column's footer row, and
+           the row window follows diff_tree_scroll *)
+        let tree_rows =
           if not show_tree then []
           else
             let tree = Tui_feature.build_file_tree files in
-            Tui_feature.flatten_file_tree
-              ~expanded:state.diff_expanded tree
-            |> List.map (fun (row : Tui_feature.tree_row) ->
-                   let indent = String.make (row.row_depth * 2) ' ' in
+            Tui_feature.flatten_file_tree ~expanded:state.diff_expanded
+              tree
+        in
+        let tree_visible = max 0 (view_height - 1) in
+        let tree_scroll =
+          max 0
+            (min state.diff_tree_scroll
+               (max 0 (List.length tree_rows - tree_visible)))
+        in
+        let tree_lines =
+          tree_rows
+          |> List.filteri (fun i _ ->
+                 i >= tree_scroll && i < tree_scroll + tree_visible)
+          |> List.map (fun (row : Tui_feature.tree_row) ->
+                 let content_width = max 0 (tree_width - 4 - 1 - 1) in
+                 let indent =
+                   String.concat ""
+                     (List.init
+                        (max 0
+                           (min row.row_depth
+                              ((content_width - 3) / 2)))
+                        (fun _ -> "│ "))
+                 in
+                 let marker =
                    match row.row_kind with
                    | `Directory ->
-                       indent
-                       ^ (if List.mem row.row_id state.diff_expanded
-                          then "▾ "
-                          else "▸ ")
-                       ^ row.row_name
+                       if List.mem row.row_id state.diff_expanded then
+                         "▾ "
+                       else "▸ "
+                   | `File -> "≡ "
+                 in
+                 let name_width =
+                   content_width - Tui.text_width indent
+                   - Tui.text_width marker
+                 in
+                 let name =
+                   match row.row_kind with
+                   | `Directory ->
+                       Tui_feature.truncate_directory_chain row.row_name
+                         name_width
                    | `File ->
-                       let selected =
-                         row.row_file_index = state.diff_selected
-                       in
-                       let counts =
-                         match row.row_file_index with
-                         | Some index -> (
-                             match List.nth_opt files index with
-                             | Some file ->
-                                 Printf.sprintf " +%d -%d"
-                                   file.additions file.deletions
-                             | None -> "")
-                         | None -> ""
-                       in
-                       (if selected then "┃ " else "  ")
-                       ^ indent ^ row.row_name ^ counts)
+                       Tui_feature.truncate_file_path row.row_name
+                         name_width
+                 in
+                 let reviewed =
+                   match row.row_file_index with
+                   | Some index -> (
+                       match List.nth_opt files index with
+                       | Some file ->
+                           List.mem file.file state.diff_reviewed
+                       | None -> false)
+                   | None -> false
+                 in
+                 let status =
+                   Tui_feature.tree_row_status files row ~reviewed
+                 in
+                 let left = "  " ^ indent ^ marker ^ name in
+                 let gap =
+                   max 1
+                     (tree_width - 2 - Tui.text_width left
+                      - Tui.text_width status)
+                 in
+                 left ^ String.make gap ' ' ^ status ^ "  ")
         in
-        let view_height =
-          max 1 (height - header_rows - List.length footer)
+        let tree_help =
+          let first =
+            match
+              Tui_keybind.keys_for state.screens.keybinds "diff.help"
+            with
+            | key :: _ -> key
+            | [] -> ""
+          in
+          if first = "" then "" else "  " ^ first ^ " help"
         in
         let max_scroll = max 0 (List.length body - view_height) in
         let scroll = max 0 (min state.diff_scroll max_scroll) in
@@ -16398,8 +16641,10 @@ let diff_panel_lines ~width ~height state =
                let tree_part =
                  if show_tree then
                    pad_line tree_width
-                     (Option.value (List.nth_opt tree_lines i)
-                        ~default:"")
+                     (if i = view_height - 1 then tree_help
+                      else
+                        Option.value (List.nth_opt tree_lines i)
+                          ~default:"")
                  else ""
                in
                tree_part
@@ -17717,7 +17962,12 @@ type diff_mouse_hit =
   | Diff_image of int
   | Diff_header_source
   | Diff_header_help
+  | Diff_footer_left
   | Diff_wheel
+  | Diff_tree_wheel
+  | Diff_help_wheel
+  | Diff_help_close
+  | Diff_noop
 
 let diff_mouse_hit state kind x y =
   if not (diff_panel_open state) || state.dialog <> None then None
@@ -17743,6 +17993,18 @@ let diff_mouse_hit state kind x y =
     let tree_w =
       if show_tree then Tui_feature.diff_file_tree_width pane_w else 0
     in
+    let tree_rows =
+      if not show_tree then []
+      else
+        Tui_feature.flatten_file_tree ~expanded:state.diff_expanded
+          (Tui_feature.build_file_tree files)
+    in
+    let tree_visible = max 0 (view_height - 1) in
+    let tree_scroll =
+      max 0
+        (min state.diff_tree_scroll
+           (max 0 (List.length tree_rows - tree_visible)))
+    in
     let body, file_anchors, _ = diff_body ~width:pane_w state in
     let max_scroll = max 0 (List.length body - view_height) in
     let scroll = max 0 (min state.diff_scroll max_scroll) in
@@ -17754,32 +18016,52 @@ let diff_mouse_hit state kind x y =
       | None -> false
     in
     let in_pane = x >= pane_x && x < pane_x + pane_w in
+    let count_width =
+      let reviewed =
+        List.length
+          (List.filter
+             (fun (f : Tui_feature.diff_file) ->
+               List.mem f.file state.diff_reviewed)
+             files)
+      in
+      String.length
+        (Printf.sprintf "%d/%d" reviewed (List.length files))
+    in
     match state.diff_menu with
-    | Some (_, menu_x, menu_y) ->
-        let left = max 0 (min menu_x (max 0 (w - 19))) in
-        let top = max 0 (min menu_y (max 0 (h - 1))) in
-        if x >= left && x < left + 19 && y = top then
-          Some Diff_menu_row
-        else Some Diff_menu_outside
+    | Some (_, menu_x, menu_y) -> (
+        (* the menu overlay takes mouse-down/up; the wheel does
+           not dismiss it or scroll the patches behind it *)
+        match kind with
+        | `Press (`Scroll _) -> Some Diff_noop
+        | _ ->
+            let menu_w = min 19 w in
+            let left = max 0 (min menu_x (max 0 (w - menu_w))) in
+            let top = max 0 (min menu_y (max 0 (h - 1))) in
+            if x >= left && x < left + menu_w && y = top then
+              Some Diff_menu_row
+            else Some Diff_menu_outside)
     | None -> (
         match kind with
-        | `Press (`Scroll _) when in_pane -> Some Diff_wheel
+        | `Press (`Scroll _) when in_pane ->
+            if state.diff_help then Some Diff_help_wheel
+            else if y < body_y || y >= body_y + view_height then
+              (* header/footer are not scrollboxes *)
+              Some Diff_noop
+            else if x < pane_x + tree_w then Some Diff_tree_wheel
+            else Some Diff_wheel
         | `Press `Right when in_pane && y >= body_y
-                             && y < body_y + view_height -> (
+                             && y < body_y + view_height
+                             && not state.diff_help -> (
             let row = y - body_y in
             if x < pane_x + tree_w then
-              let tree = Tui_feature.build_file_tree files in
-              match
-                List.nth_opt
-                  (Tui_feature.flatten_file_tree
-                     ~expanded:state.diff_expanded tree)
-                  row
-              with
-              | Some tree_row -> (
-                  match tree_row.Tui_feature.row_file_index with
-                  | Some index -> Some (Diff_heading index)
-                  | None -> None)
-              | None -> None
+              if row >= tree_visible then None
+              else
+                match List.nth_opt tree_rows (tree_scroll + row) with
+                | Some tree_row -> (
+                    match tree_row.Tui_feature.row_file_index with
+                    | Some index -> Some (Diff_heading index)
+                    | None -> None)
+                | None -> None
             else
               let line = scroll + row in
               List.find_map
@@ -17788,28 +18070,49 @@ let diff_mouse_hit state kind x y =
                   else None)
                 file_anchors)
         | `Release when plain_click && in_pane -> (
-            if y = strip + header_rows - 1 && not show_tree then
-              if x >= pane_x + pane_w - 2 && not compact then
+            if state.diff_help then Some Diff_help_close
+            else if y = strip + header_rows - 1 then
+              (* source switch fills the header left of the count
+                 (and the help "?" when there is no tree/footer) *)
+              if show_tree then
+                if x < pane_x + tree_w - count_width - 3 then
+                  Some Diff_header_source
+                else None
+              else if (not compact) && x >= pane_x + pane_w - 2 then
                 Some Diff_header_help
-              else if x < pane_x + pane_w / 2 then
-                Some Diff_header_source
+              else if
+                x
+                < pane_x + pane_w - count_width
+                  - (if compact then 2 else 4)
+              then Some Diff_header_source
               else None
+            else if compact && y = h - 1 then
+              (* compact footer: focus prompt / close left, help
+                 "see all" right *)
+              let help_width =
+                (match
+                   Tui_keybind.keys_for state.screens.keybinds
+                     "diff.help"
+                 with
+                 | key :: _ -> String.length key
+                 | [] -> 0)
+                + 9
+              in
+              if x >= pane_x + pane_w - help_width then
+                Some Diff_header_help
+              else Some Diff_footer_left
             else if y < body_y || y >= body_y + view_height then None
             else
               let row = y - body_y in
               if x < pane_x + tree_w then
-                let tree = Tui_feature.build_file_tree files in
-                match
-                  List.nth_opt
-                    (Tui_feature.flatten_file_tree
-                       ~expanded:state.diff_expanded tree)
-                    row
-                with
-                | Some tree_row -> (
-                    match tree_row.Tui_feature.row_file_index with
-                    | Some index -> Some (Diff_tree_file index)
-                    | None -> Some (Diff_tree_dir tree_row.row_id))
-                | None -> None
+                if row = view_height - 1 then Some Diff_header_help
+                else
+                  match List.nth_opt tree_rows (tree_scroll + row) with
+                  | Some tree_row -> (
+                      match tree_row.Tui_feature.row_file_index with
+                      | Some index -> Some (Diff_tree_file index)
+                      | None -> Some (Diff_tree_dir tree_row.row_id))
+                  | None -> None
               else
                 let line = scroll + row in
                 let image_h =
@@ -17830,8 +18133,7 @@ let diff_mouse_hit state kind x y =
                                with
                                | Some
                                    (Tui_feature.Diff_preview_ready _)
-                                 ->
-                                   true
+                                 -> true
                                | _ -> false)
                            && line >= anchor + 3
                            && line <= anchor + 3 + image_h + 1 ->
@@ -18584,13 +18886,16 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             | None -> state.diff_scroll
           in
           ( open_panel
-              {
-                state with
-                diff_focused = true;
-                diff_selected = Some index;
-                diff_exhausted = None;
-                diff_scroll = (if state.diff_single then 0 else scroll);
-              }
+              (reveal_diff_tree
+                 {
+                   state with
+                   diff_focused = true;
+                   diff_selected = Some index;
+                   diff_exhausted = None;
+                   diff_scroll =
+                     (if state.diff_single then 0 else scroll);
+                   diff_hunk = None;
+                 })
               Diff,
             Continue )
       | Some (Diff_tree_dir id) ->
@@ -18639,7 +18944,56 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           | None -> (state, Continue))
       | Some Diff_header_source -> (open_dialog state Diff_source, Continue)
       | Some Diff_header_help ->
-          (open_panel { state with diff_help = true } Diff, Continue)
+          ( open_panel
+              { state with diff_help = true; diff_help_scroll = 0 }
+              Diff,
+            Continue )
+      | Some Diff_footer_left ->
+          (* compact footer left: docked focuses the prompt,
+             fullscreen closes the viewer *)
+          if diff_docked_at ~width:(width state) state then
+            ({ state with diff_focused = false }, Continue)
+          else (close_dialog state, Continue)
+      | Some Diff_help_close ->
+          (open_panel { state with diff_help = false } Diff, Continue)
+      | Some Diff_noop -> (state, Continue)
+      | Some Diff_tree_wheel -> (
+          match kind with
+          | `Press (`Scroll direction) ->
+              let state, delta = scroll_step ~now state direction in
+              let rows =
+                Tui_feature.flatten_file_tree
+                  ~expanded:state.diff_expanded
+                  (Tui_feature.build_file_tree
+                     state.screens.diff_files)
+              in
+              let visible = max 0 (height state - 2) in
+              ( open_panel
+                  {
+                    state with
+                    diff_focused = true;
+                    diff_tree_scroll =
+                      max 0
+                        (min
+                           (max 0 (List.length rows - visible))
+                           (state.diff_tree_scroll + delta));
+                  }
+                  Diff,
+                Continue )
+          | _ -> (state, Continue))
+      | Some Diff_help_wheel -> (
+          match kind with
+          | `Press (`Scroll direction) ->
+              let state, delta = scroll_step ~now state direction in
+              ( open_panel
+                  {
+                    state with
+                    diff_help_scroll =
+                      max 0 (state.diff_help_scroll + delta);
+                  }
+                  Diff,
+                Continue )
+          | _ -> (state, Continue))
       | Some Diff_wheel -> (
           match kind with
           | `Press (`Scroll direction) ->
@@ -22526,19 +22880,41 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 let scroll_to_file index =
                   match List.assoc_opt index file_anchors with
                   | Some line ->
-                      {
-                        state with
-                        diff_selected = Some index;
-                        diff_exhausted = None;
-                        diff_scroll =
-                          clamp_scroll (if line > 0 then line - 1 else 0);
-                        diff_hunk = None;
-                        diff_expanded =
-                          List.sort_uniq compare
-                            (state.diff_expanded
-                            @ Tui_feature.file_parent_directories tree index);
-                      }
-                  | None -> { state with diff_selected = Some index }
+                      reveal_diff_tree
+                        {
+                          state with
+                          diff_selected = Some index;
+                          diff_exhausted = None;
+                          diff_scroll =
+                            clamp_scroll
+                              (if line > 0 then line - 1 else 0);
+                          diff_hunk = None;
+                          diff_expanded =
+                            List.sort_uniq compare
+                              (state.diff_expanded
+                              @ Tui_feature.file_parent_directories tree
+                                  index);
+                        }
+                  | None ->
+                      reveal_diff_tree
+                        { state with diff_selected = Some index }
+                in
+                (* selectPatchFile in single-patch: select, reveal
+                   in the tree, scroll the one patch to its top *)
+                let select_single index =
+                  reveal_diff_tree
+                    {
+                      state with
+                      diff_selected = Some index;
+                      diff_exhausted = None;
+                      diff_scroll = 0;
+                      diff_hunk = None;
+                      diff_expanded =
+                        List.sort_uniq compare
+                          (state.diff_expanded
+                          @ Tui_feature.file_parent_directories tree
+                              index);
+                    }
                 in
                 let clear_selection state =
                   {
@@ -22564,6 +22940,70 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                         | None -> (state, Continue))
                     | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
                         ({ state with diff_menu = None }, Continue)
+                    | _ -> (state, Continue))
+                | _ when state.diff_help -> (
+                    (* DiffViewerHelpDialog is a dialog over the
+                       viewer: esc/ctrl+c close it only, the dialog
+                       layer takes the other keys, and its scrollbox
+                       scrolls with the diff scroll bindings *)
+                    let compact =
+                      diff_is_compact ~width:(diff_view_width state)
+                        state
+                    in
+                    let groups =
+                      Tui_feature.diff_help_groups
+                        ~single:state.diff_single ~tree:(not compact)
+                        ~fullscreen:(not (is_home state))
+                    in
+                    let shown =
+                      Tui_feature.diff_help_height
+                        ~terminal_height:(height state) groups
+                    in
+                    let content =
+                      List.fold_left
+                        (fun acc (_, rows) ->
+                          acc + List.length rows + 2)
+                        (-1) groups
+                    in
+                    let max_help_scroll = max 0 (content - shown) in
+                    let scroll_by delta =
+                      reopen
+                        {
+                          state with
+                          diff_help_scroll =
+                            max 0
+                              (min max_help_scroll
+                                 (state.diff_help_scroll + delta));
+                        }
+                    in
+                    match key with
+                    | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
+                        ( reopen
+                            { state with diff_help = false },
+                          Continue )
+                    | _ when bound state "diff.down" event ->
+                        (scroll_by 1, Continue)
+                    | _ when bound state "diff.up" event ->
+                        (scroll_by (-1), Continue)
+                    | _ when bound state "diff.page.down" event ->
+                        (scroll_by shown, Continue)
+                    | _ when bound state "diff.page.up" event ->
+                        (scroll_by (-shown), Continue)
+                    | _ when bound state "diff.half_page.down" event ->
+                        (scroll_by (max 1 (shown / 2)), Continue)
+                    | _ when bound state "diff.half_page.up" event ->
+                        (scroll_by (-max 1 (shown / 2)), Continue)
+                    | _ when bound state "diff.first" event ->
+                        ( reopen
+                            { state with diff_help_scroll = 0 },
+                          Continue )
+                    | _ when bound state "diff.last" event ->
+                        ( reopen
+                            {
+                              state with
+                              diff_help_scroll = max_help_scroll;
+                            },
+                          Continue )
                     | _ -> (state, Continue))
                 | _
                   when bound state "leader" event
@@ -22603,25 +23043,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                              dispatch_command state command
                          | None -> (state, Continue))
                      | None -> (state, Continue))
-                | Tui_dialog.Escape when state.diff_help ->
-                    (* DiffViewerHelpDialog is a dialog over the
-                       viewer: esc/ctrl+c close it only, and the
-                       dialog layer takes the other keys *)
-                    (reopen { state with diff_help = false }, Continue)
                 | _
                   when bound state "diff.close" event
-                       && not state.diff_g_pending
-                       && not state.diff_help ->
+                       && not state.diff_g_pending ->
                     (close_dialog state, Continue)
-                | Tui_dialog.Ctrl_c ->
-                    if state.diff_help then
-                      (reopen { state with diff_help = false }, Continue)
-                    else (close_dialog state, Continue)
+                | Tui_dialog.Ctrl_c -> (close_dialog state, Continue)
                 | _ when bound state "diff.help" event ->
-                    if state.diff_help then (state, Continue)
-                    else
-                      (reopen { state with diff_help = true }, Continue)
-                | _ when state.diff_help -> (state, Continue)
+                    ( reopen
+                        {
+                          state with
+                          diff_help = true;
+                          diff_help_scroll = 0;
+                        },
+                      Continue )
                 | _
                   when (bound state "diff.next_file" event
                         || bound state "diff.previous_file" event)
@@ -22638,15 +23072,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      | None -> (state, Continue)
                      | Some index ->
                          if state.diff_single then
-                           ( reopen
-                               {
-                                 state with
-                                 diff_selected = Some index;
-                                 diff_exhausted = None;
-                                 diff_scroll = 0;
-                                 diff_hunk = None;
-                               },
-                             Continue )
+                           (reopen (select_single index), Continue)
                          else (reopen (scroll_to_file index), Continue))
                 | _ when bound state "diff.down" event ->
                     ( reopen
@@ -22735,9 +23161,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      | Some (file_index, hunk_index, line) ->
                          let scroll = clamp_scroll (max 0 (line - 2)) in
                          ( reopen
-                             {
-                               state with
-                               diff_selected = Some file_index;
+                             (reveal_diff_tree
+                                {
+                                  state with
+                                  diff_selected = Some file_index;
                                diff_exhausted = None;
                                diff_scroll = scroll;
                                diff_hunk =
@@ -22747,7 +23174,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                                    (state.diff_expanded
                                    @ Tui_feature.file_parent_directories tree
                                        file_index);
-                             },
+                                }),
                            Continue ))
                 | _ when bound state "diff.next_file" event
                          || bound state "diff.previous_file" event ->
@@ -22761,15 +23188,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      | None -> (state, Continue)
                      | Some index ->
                          if state.diff_single then
-                           ( reopen
-                               {
-                                 state with
-                                 diff_selected = Some index;
-                                 diff_exhausted = None;
-                                 diff_scroll = 0;
-                                 diff_hunk = None;
-                               },
-                             Continue )
+                           (reopen (select_single index), Continue)
                          else (reopen (scroll_to_file index), Continue))
                 | _ when bound state "diff.mark_reviewed" event -> (
                     match current_file with
@@ -22792,19 +23211,69 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                         Continue )
                 | _ when bound state "diff.single_patch" event ->
                     if state.diff_single then
+                      (* leaving single-patch scrolls the all-files
+                         list to the file that was shown *)
+                      let file_index =
+                        match diff_visible_files state with
+                        | index :: _ -> Some index
+                        | [] -> current_file
+                      in
+                      let all_state =
+                        { state with diff_single = false; diff_hunk = None }
+                      in
+                      let all_body, all_anchors, _ =
+                        diff_body ~width:(diff_view_width state)
+                          all_state
+                      in
+                      let all_max =
+                        max 0 (List.length all_body - view)
+                      in
+                      let scroll =
+                        match
+                          Option.bind file_index (fun index ->
+                              List.assoc_opt index all_anchors)
+                        with
+                        | Some line ->
+                            max 0
+                              (min all_max
+                                 (if line > 0 then line - 1 else 0))
+                        | None -> state.diff_scroll
+                      in
                       ( reopen
-                          { state with diff_single = false; diff_hunk = None },
+                          (reveal_diff_tree
+                             {
+                               all_state with
+                               diff_selected = file_index;
+                               diff_exhausted = None;
+                               diff_scroll = scroll;
+                               diff_expanded =
+                                 (match file_index with
+                                  | Some index ->
+                                      List.sort_uniq compare
+                                        (state.diff_expanded
+                                        @ Tui_feature
+                                          .file_parent_directories tree
+                                            index)
+                                  | None -> state.diff_expanded);
+                             }),
                         Continue )
                     else
                       ( reopen
-                          {
-                            state with
-                            diff_single = true;
-                            diff_selected = current_file;
-                            diff_exhausted = None;
-                            diff_scroll = 0;
-                            diff_hunk = None;
-                          },
+                          (match current_file with
+                           | Some index ->
+                               {
+                                 (select_single index) with
+                                 diff_single = true;
+                               }
+                           | None ->
+                               {
+                                 state with
+                                 diff_single = true;
+                                 diff_selected = None;
+                                 diff_exhausted = None;
+                                 diff_scroll = 0;
+                                 diff_hunk = None;
+                               }),
                         Continue )
                 | _ when bound state "diff.switch_source" event ->
                     (open_dialog state Diff_source, Continue)
@@ -23673,10 +24142,37 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               && not (awaiting_visible_permission state)
               && visible_form state = None
             then
+              let composer_before = composer_with_live_jobs state in
               let composer, action =
-                Tui_sidebar.step_composer
-                  (composer_with_live_jobs state)
+                Tui_sidebar.step_composer composer_before
                   (composer_key_of_event state event)
+              in
+              (* terminals-tab.tsx effect: activating the tab
+                 preselects the visible terminal, or nothing *)
+              let composer =
+                if
+                  composer.active_tab = Tui_sidebar.Terminals
+                  && composer_before.active_tab <> Tui_sidebar.Terminals
+                then
+                  let selected =
+                    match composer.current_terminal_id with
+                    | Some id ->
+                        let rec find i = function
+                          | [] -> -1
+                          | (entry_id, _) :: _ when entry_id = id -> i
+                          | _ :: rest -> find (i + 1) rest
+                        in
+                        find 0 state.terminal_entries
+                    | None -> -1
+                  in
+                  Tui_sidebar.composer_clamp
+                    {
+                      composer with
+                      selected;
+                      scroll =
+                        (if selected >= 5 then selected - 4 else 0);
+                    }
+                else composer
               in
               let state = { state with composer } in
               (match action with
@@ -23696,6 +24192,20 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    with
                    | Some job_id -> (open_shell_output state job_id, Continue)
                    | None -> (state, Continue))
+               | Tui_sidebar.Select_entry (Tui_sidebar.Terminals, index) -> (
+                   (* terminals-tab.tsx select: close the composer,
+                      then select the terminal or create a new one *)
+                   let state =
+                     {
+                       state with
+                       composer =
+                         { state.composer with open_ = false };
+                     }
+                   in
+                   match List.nth_opt state.terminal_entries index with
+                   | Some (id, _) ->
+                       (state, Command ("session.terminal:" ^ id))
+                   | None -> (state, Command "session.terminal"))
                | Tui_sidebar.Select_entry (tab, index) ->
                    (state, Composer_select (tab, index))
                | Tui_sidebar.Interrupt_entry (tab, index) ->

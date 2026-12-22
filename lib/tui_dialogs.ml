@@ -252,8 +252,10 @@ type skill = { id : string; skill_name : string; description : string option }
 
 type skill_load = Loading | Loaded of skill list | Failed of string
 
-(* dialog-skill.tsx description.replace(/\\s+/g, " ").trim():
-   JS \\s is space, tab, LF, VT, FF, CR and the Unicode spaces *)
+(* dialogs/skill.rs description split_whitespace().join(" "):
+   Rust char::is_whitespace -- space, tab, LF, VT, FF, CR, NEL
+   (U+0085) and the Unicode spaces, but not U+FEFF (JS \\s had
+   it the other way round) *)
 let collapse_ws text =
   let buffer = Buffer.create (String.length text) in
   let pending_space = ref false in
@@ -277,7 +279,7 @@ let collapse_ws text =
       "\xe2\x80\xaf";
       "\xe2\x81\x9f";
       "\xe3\x80\x80";
-      "\xef\xbb\xbf";
+      "\xc2\x85";
     ]
   in
   let rec go i =
@@ -326,9 +328,12 @@ let skill_dialog ?theme ?color_enabled load =
   let options =
     match load with
     | Loaded skills ->
+        (* dialogs/skill.rs pads titles to the widest name in
+           characters (format {:<width$}), not UTF-16 units *)
+        let char_length text = List.length (Fuzzy.codepoints text) in
         let max_width =
           List.fold_left
-            (fun acc skill -> max acc (utf16_length skill.skill_name))
+            (fun acc skill -> max acc (char_length skill.skill_name))
             0 skills
         in
         skills
@@ -336,7 +341,7 @@ let skill_dialog ?theme ?color_enabled load =
                let title =
                  skill.skill_name
                  ^ String.make
-                     (max_width - utf16_length skill.skill_name)
+                     (max_width - char_length skill.skill_name)
                      ' '
                in
                let description =

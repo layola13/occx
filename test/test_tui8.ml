@@ -162,7 +162,7 @@ let () =
     close_out oc
   in
   write "a.txt" "one\n";
-  sh "git add . && git commit -qm base && git checkout -qb feature";
+  sh "git add . && git commit -qm base && git checkout -qb feature main";
   write "a.txt" "two\n";
   sh "git commit -qam change";
   write "a.txt" "three\n";
