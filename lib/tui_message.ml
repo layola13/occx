@@ -1423,23 +1423,73 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
      when left-flanking unless followed by punctuation -- so
      _a_b_ emphasizes "a_b" (the middle '_' neither opens nor
      closes) and __a__b stays literal.  Start/end of the text
-     count as whitespace; non-ASCII bytes count as alphanumeric. *)
+     count as whitespace.  Whitespace and punctuation are the
+     CommonMark Unicode notions (Zs plus tab/LF/VT/FF/CR; the
+     P/S categories), so a CJK full stop or a guillemet beside
+     _a_ is punctuation and a NBSP beside it is whitespace --
+     decoding the neighbouring codepoint, not its last byte. *)
+  let class_of_cp cp =
+    if
+      (cp >= 0x09 && cp <= 0x0d)
+      || cp = 0x20 || cp = 0xa0 || cp = 0x1680
+      || (cp >= 0x2000 && cp <= 0x200a)
+      || cp = 0x202f || cp = 0x205f || cp = 0x3000
+    then `Space
+    else if
+      (cp < 0x80 && is_punct (Char.chr cp))
+      || (cp >= 0xa1 && cp <= 0xa9)
+      || cp = 0xab || cp = 0xac || cp = 0xae
+      || (cp >= 0xb0 && cp <= 0xb1)
+      || cp = 0xb4 || (cp >= 0xb6 && cp <= 0xb8)
+      || cp = 0xbb || cp = 0xbf || cp = 0xd7 || cp = 0xf7
+      || cp = 0x37e || cp = 0x387 || cp = 0x589
+      || (cp >= 0x5be && cp <= 0x5c7)
+      || (cp >= 0x60c && cp <= 0x61f)
+      || (cp >= 0x66a && cp <= 0x66d)
+      || (cp >= 0x2010 && cp <= 0x2027)
+      || (cp >= 0x2030 && cp <= 0x205e)
+      || (cp >= 0x207a && cp <= 0x207c)
+      || (cp >= 0x208a && cp <= 0x208c)
+      || (cp >= 0x20a0 && cp <= 0x20bf)
+      || (cp >= 0x2100 && cp <= 0x214f)
+      || (cp >= 0x2190 && cp <= 0x2bff)
+      || (cp >= 0x3001 && cp <= 0x303f)
+      || (cp >= 0xfe10 && cp <= 0xfe1f)
+      || (cp >= 0xfe30 && cp <= 0xfe52)
+      || (cp >= 0xfe54 && cp <= 0xfe61)
+      || cp = 0xfe68 || (cp >= 0xfe6a && cp <= 0xfe6b)
+      || (cp >= 0xff01 && cp <= 0xff0f)
+      || (cp >= 0xff1a && cp <= 0xff20)
+      || (cp >= 0xff3b && cp <= 0xff40)
+      || (cp >= 0xff5b && cp <= 0xff65)
+    then `Punct
+    else `Other
+  in
+  (* class of the character starting at [i] *)
   let char_class i =
     if i < 0 || i >= n then `Space
+    else class_of_cp (fst (decode_cp text i))
+  in
+  (* class of the character ending at [i] *)
+  let prev_class i =
+    if i <= 0 then `Space
     else
-      let c = text.[i] in
-      if is_space c || c = '\n' || c = '\r' then `Space
-      else if is_punct c then `Punct
-      else `Other
+      let start = ref (i - 1) in
+      while
+        !start > 0 && Char.code text.[!start] land 0xc0 = 0x80
+      do
+        decr start
+      done;
+      class_of_cp (fst (decode_cp text !start))
   in
   let left_flanking i len =
     match char_class (i + len) with
     | `Space -> false
-    | `Punct -> char_class (i - 1) <> `Other
+    | `Punct -> prev_class i <> `Other
     | `Other -> true
   in
   let right_flanking i len =
-    match char_class (i - 1) with
+    match prev_class i with
     | `Space -> false
     | `Punct -> char_class (i + len) <> `Other
     | `Other -> true
@@ -1447,7 +1497,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
   let can_open c i len =
     left_flanking i len
     && (c = '*'
-       || (not (right_flanking i len)) || char_class (i - 1) = `Punct)
+       || (not (right_flanking i len)) || prev_class i = `Punct)
   in
   let can_close c i len =
     right_flanking i len
@@ -1479,7 +1529,9 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
        a hyphen) *)
     if
       String.exists
-        (fun c -> Char.code c <= 0x20 || Char.code c = 0x7f)
+        (fun c ->
+          Char.code c <= 0x20 || Char.code c = 0x7f || c = '<'
+          || c = '>')
         inner
     then false
     else
@@ -2145,8 +2197,51 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
       end
       else trimming := false
     done;
-    if starts "www." && not (contains (String.sub text (i+4) (max 0 (!j-i-4))) ".") then None
-    else if !j>i+4 then Some !j else None in
+    (* GFM extended autolink: www./scheme:// must be followed by
+       a valid domain -- segments of alphanumerics, underscores
+       and hyphens separated by periods, at least one period, and
+       no underscores in the last two segments (so http://x and
+       www.ex_ample.com stay plain text, while a port or path
+       after the domain rides along) *)
+    let domain_start =
+      if starts "www." then i
+      else
+        let rec find_colon k =
+          if k >= !j then !j
+          else if text.[k] = ':' then min !j (k + 3)
+          else find_colon (k + 1)
+        in
+        find_colon i
+    in
+    let domain_end =
+      let rec go k =
+        if
+          k < !j
+          && (is_alnum text.[k]
+             || text.[k] = '.' || text.[k] = '-' || text.[k] = '_')
+        then go (k + 1)
+        else k
+      in
+      go domain_start
+    in
+    let segments =
+      String.split_on_char '.'
+        (String.sub text domain_start (domain_end - domain_start))
+    in
+    let valid_domain =
+      List.length segments >= 2
+      && List.for_all (fun segment -> segment <> "") segments
+      &&
+      let rec last_two = function
+        | [ a; b ] -> [ a; b ]
+        | _ :: rest -> last_two rest
+        | [] -> []
+      in
+      List.for_all
+        (fun segment -> not (contains segment "_"))
+        (last_two segments)
+    in
+    if valid_domain && !j > i + 4 then Some !j else None in
   (* --- tokenize into atoms and emphasis delimiter runs --- *)
   let plain_atom s =
     INAtom (s, fun ctx -> span_ctx ctx s)
@@ -10102,7 +10197,48 @@ let tool_toggle_spans ctx level entry lines =
            if failed && not running then whole (tool_error_key id)
            else []
        | "generic" ->
-           if failed then whole (tool_error_key id)
+           (* Only the InlineTool row itself is clickable
+              (GenericTool's onClick); the expanded details box
+              below it is not, so the span covers the summary
+              row -- plus the expanded error, which sits inside
+              the row component -- and not the whole entry. *)
+           let args =
+             Json.js_entries input
+             |> filter_map_tail (fun (key, value) ->
+                    match value with
+                    | Message.String s -> Some (key ^ "=" ^ s)
+                    | Message.Int i -> Some (key ^ "=" ^ string_of_int i)
+                    | Message.Float f ->
+                        Some (key ^ "=" ^ Json.js_number_text f)
+                    | Message.Bool b -> Some (key ^ "=" ^ string_of_bool b)
+                    | _ -> None)
+           in
+           let summary =
+             name
+             ^ (if args = [] then ""
+                else
+                  " ["
+                  ^ collapse_whitespace (String.concat ", " args)
+                  ^ "]")
+           in
+           let row_height text =
+             if ctx.rc_width <= 5 then 1
+             else List.length (wrap (ctx.rc_width - 5) text)
+           in
+           let height =
+             row_height summary
+             +
+             if
+               failed
+               && List.mem (tool_error_key id) ctx.rc_expanded_groups
+             then
+               row_height
+                 (Tui_util.strip_ansi
+                    (Option.value inline_error ~default:""))
+             else 0
+           in
+           let height = max 1 (min height (List.length lines)) in
+           if failed then [ span (tool_error_key id) 0 height ]
            else
              (* generic.rs clickable: shows_output is the same
                 Rust-trimmed output the details paint (par356),
@@ -10113,7 +10249,7 @@ let tool_toggle_spans ctx level entry lines =
                  (rust_trim (Option.value (tool_output state) ~default:""))
              in
              if input <> [] || shown_output <> "" then
-               whole (tool_details_key id)
+               [ span (tool_details_key id) 0 height ]
              else []
        | "write" -> if status <> "completed" && failed then whole (tool_error_key id) else []
        | "todowrite" ->
