@@ -173,6 +173,7 @@ let () =
             custom = true;
             default = None;
             options = [ ("red", "Red", None) ];
+            has_options = true;
             hidden = false;
             format = None;
             min_length = None;
