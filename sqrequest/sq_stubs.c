@@ -260,7 +260,7 @@ static void *sq_dlsym(void *lib, const char *name) {
 static void sq_dlclose(void *lib) { FreeLibrary((HMODULE)lib); }
 #elif defined(SQ_STATIC_DECODE)
 /* musl-static Android: decoders linked directly (-lbrotlidec
-   -lbrotlicommon -lzstd, see link_flags.ml); a static PIE
+   -lbrotlicommon -lzstd, see link_flags.ml); a static binary
    cannot dlopen bionic/musl shared libraries on Android. */
 #define SQ_BROTLI_LIB "libbrotlidec (static)"
 #define SQ_ZSTD_LIB "libzstd (static)"

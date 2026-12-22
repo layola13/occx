@@ -6,7 +6,9 @@ name: android-termux
 # NEEDED), patchelf its interpreter to Termux's glibc loader,
 # wrapper clears bionic LD_PRELOAD, install into $PREFIX/bin.
 # Route 1 (formal): musl-static arm64 built in Alpine CI
-# (OCC_STATIC=1, static PIE).  Routes 2 (NDK cross) and 3
+# (OCC_STATIC=1, static ET_EXEC; static-pie aborts on real
+# Android, musl self-relocation needs AT_PHDR the kernel
+# does not supply).  Routes 2 (NDK cross) and 3
 # (Termux-native build) are not used.
 on:
   push:
@@ -177,7 +179,9 @@ jobs:
             adb shell run-as com.termux sh -c 'mkdir -p files/home/opencode-test && tar xzf /data/local/tmp/opencode-fast-android-termux-arm64.tar.gz -C files/home/opencode-test && cd files/home/opencode-test/opencode && ./install.sh && opencode --version'
   musl-static:
     # Formal Android package: Alpine arm64 native build, static
-    # PIE, everything bundled (sqlite3/zstd static CLIs, CA
+    # ET_EXEC (not static-pie: real Play Termux aborted with
+    # musl "Could not find a PHDR", Android gives no AT_PHDR),
+    # everything bundled (sqlite3/zstd static CLIs, CA
     # bundle, brotli/zstd decoders linked into sqrequest).
     # Target: Google Play Termux, zero pkg install, no
     # glibc-repo/F-Droid warning path.  Extract-and-run from
@@ -205,12 +209,12 @@ jobs:
               # required runtime dep; must not need pkg).
               curl -fsSL -o /tmp/sqlite.zip https://sqlite.org/2025/sqlite-amalgamation-3500400.zip
               cd /tmp && unzip -q sqlite.zip && cd sqlite-amalgamation-3500400
-              gcc -O2 -static-pie -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
+              gcc -O2 -static -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
                 -o /work/sqlite3-static shell.c sqlite3.c -lm
               cd /work
               # Static zstd CLI (optional dep, bundled anyway).
               curl -fsSL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz | tar xz -C /tmp
-              make -C /tmp/zstd-1.5.7/programs -j4 LDFLAGS=-static-pie zstd
+              make -C /tmp/zstd-1.5.7/programs -j4 LDFLAGS=-static zstd
               cp /tmp/zstd-1.5.7/programs/zstd /work/zstd-static
               file sqlite3-static zstd-static
               mkdir -p stage-musl/opencode/bin
@@ -225,7 +229,14 @@ jobs:
                     stage-musl/opencode/bin/zstd || true
               for b in stage-musl/opencode/bin/opencode-fast stage-musl/opencode/bin/sqrequest stage-musl/opencode/bin/sqlite3 stage-musl/opencode/bin/zstd; do
                 file "$b"
-                # Static PIE: no INTERP, no NEEDED.
+                readelf -h "$b" | grep Type
+                readelf -l "$b" | grep -E 'PHDR|LOAD' || true
+                # Static ET_EXEC only: static-pie (ET_DYN) needs
+                # AT_PHDR for musl self-relocation and aborts on
+                # real Android ("Could not find a PHDR") even
+                # though the docker gate runs it.  No INTERP,
+                # no NEEDED either.
+                if ! readelf -h "$b" | grep -q 'Type:[[:space:]]*EXEC'; then echo "FAIL: $b is not ET_EXEC"; exit 1; fi
                 if readelf -l "$b" | grep -q INTERP; then echo "FAIL: $b has INTERP"; exit 1; fi
                 if readelf -d "$b" 2>/dev/null | grep -q NEEDED; then echo "FAIL: $b has NEEDED"; exit 1; fi
               done

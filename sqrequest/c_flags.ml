@@ -2,7 +2,7 @@
    - Win32: no -fPIC (mingw).
    - OCC_STATIC=1 (musl-static Android): SQ_STATIC_DECODE
      links brotli/zstd decoders directly instead of dlopen,
-     which a static PIE cannot do for bionic/musl .so files
+     which a static binary cannot do for bionic/musl .so files
      on Android. *)
 let () =
   let win32 = Sys.os_type = "Win32" in

@@ -6,7 +6,7 @@ keyboard; tablets just get a bigger terminal. No APK for now.
 ## Install: one command, zero pkg (Google Play Termux OK)
 
 Normal users should not need F-Droid Termux or any risk
-warning. The formal package is musl static-PIE with
+warning. The formal package is musl static (ET_EXEC) with
 everything bundled (opencode-fast, sqrequest, sqlite3,
 zstd, CA bundle; brotli/zstd decoders linked into
 sqrequest). No glibc-repo, no glibc-runner, no patchelf,
@@ -62,9 +62,15 @@ extra-keys = [['ESC','/','-','HOME','UP','END','PGUP'],['TAB','CTRL','ALT','LEFT
 
 CI (`.github/workflows/android.yml`, job `musl-static`)
 builds in Alpine arm64: OCaml 4.14.1 + `OCC_STATIC=1`
-static PIE, static sqlite3 CLI from the amalgamation,
+static ET_EXEC, static sqlite3 CLI from the amalgamation,
 static zstd CLI, CA bundle copied in. The job fails if any
-bundled binary has an ELF INTERP or NEEDED entry. Gate:
+bundled binary is not ET_EXEC or has an ELF INTERP or
+NEEDED entry. ET_EXEC is deliberate: the earlier static-pie
+build passed the docker gate but aborted on a real Play
+Termux phone with musl "Could not find a PHDR: broken
+executable?" — musl static-pie self-relocates from AT_PHDR,
+which the Android kernel does not supply for that layout
+(no PT_PHDR segment). ET_EXEC needs neither. Gate:
 native arm64 runner + `termux/termux-docker:aarch64`, same
 real-test gate as Windows (serve-stdio, mock hi, shell tool
 round, PTY TUI render + input-echo + focus flood + hi
