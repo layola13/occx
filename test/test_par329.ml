@@ -36,12 +36,12 @@ let () =
     (shown ~is_child:false ~config_hide:false ~wide:true closed);
   check "root open narrow shown"
     (shown ~is_child:false ~config_hide:true ~wide:false opened);
-  check "child auto wide hidden"
-    (not (shown ~is_child:true ~config_hide:false ~wide:true closed));
-  check "child open wide hidden"
-    (not (shown ~is_child:true ~config_hide:false ~wide:true opened));
-  check "child open narrow hidden"
-    (not (shown ~is_child:true ~config_hide:true ~wide:false opened))
+  check "child auto wide shown (sidebar.rs wanted)"
+    (shown ~is_child:true ~config_hide:false ~wide:true closed);
+  check "child open wide shown"
+    (shown ~is_child:true ~config_hide:false ~wide:true opened);
+  check "child open narrow shown (overlay)"
+    (shown ~is_child:true ~config_hide:true ~wide:false opened)
 
 (* --- sidebar title wraps at 35 cells (width 42) --- *)
 let () =

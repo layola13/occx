@@ -264,13 +264,14 @@ let create_sidebar ?(visible = true) ?(open_ = false) ?(animations = true)
     color_enabled;
   }
 
-(* component/session-frame.tsx sidebarVisible(): a child
-   session (parentID set) never shows the sidebar, even after
-   an explicit toggle-on; otherwise an explicit open always
-   shows it (the narrow overlay form), and the auto setting
-   shows it only when wide (width - tabs > 120). *)
-let sidebar_shown ~is_child ~config_hide ~wide s =
-  (not is_child) && (s.open_ || ((not config_hide) && wide))
+(* routes/session/sidebar.rs wanted(): a child view keeps the
+   sidebar where the root would show it, with its own numbers
+   (frame/mod.rs sidebar_state: "a subagent's too, which shows
+   its own sidebar"), so [is_child] does not gate visibility;
+   an explicit open always shows it (the narrow overlay form),
+   and the auto setting shows it only when wide. *)
+let sidebar_shown ~is_child:_ ~config_hide ~wide s =
+  s.open_ || ((not config_hide) && wide)
 
 (* util/connected-provider.ts hasConnectedProvider (sidebar
    footer onboarding gate): any integration connection, or a

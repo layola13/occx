@@ -141,8 +141,8 @@ let () =
   let shown = Tui_sidebar.sidebar_shown in
   let base = Tui_sidebar.create_sidebar () in
   let opened = Tui_sidebar.create_sidebar ~open_:true () in
-  check "sidebar child never shows"
-    (not (shown ~is_child:true ~config_hide:false ~wide:true opened));
+  check "sidebar child keeps sidebar (sidebar.rs wanted)"
+    (shown ~is_child:true ~config_hide:false ~wide:true opened);
   check "sidebar explicit open shows narrow"
     (shown ~is_child:false ~config_hide:true ~wide:false opened);
   check "sidebar auto wide shows"
