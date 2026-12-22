@@ -927,26 +927,71 @@ let image_bytes_of_uri uri =
     match String.index_opt uri ',' with
     | Some i ->
         let meta = String.sub uri 0 i in
+        let payload = String.sub uri (i + 1) (String.length uri - i - 1) in
         if
           String.length meta >= 7
           && String.sub meta (String.length meta - 7) 7 = ";base64"
-        then
-          Image_resize.base64_decode
-            (String.sub uri (i + 1) (String.length uri - i - 1))
-        else None
+        then Image_resize.base64_decode payload
+        else
+          (* a plain data URI carries percent-encoded bytes *)
+          Some
+            (Option.value (Tui_screens.media_percent_decode_opt payload)
+               ~default:payload)
     | None -> None
   else if starts "media:" || starts "http://" || starts "https://" then None
   else
     let path =
-      if starts "file://" then String.sub uri 7 (String.length uri - 7)
-      else uri
+      if starts "file:" then
+        (* fileURLToPath: a host names another machine, a
+           malformed escape fails *)
+        match Tui_screens.media_file_url_parts uri with
+        | Some ("", pathname) -> Tui_screens.media_percent_decode_opt pathname
+        | _ -> None
+      else Some uri
     in
-    try
-      let ic = open_in_bin path in
-      let bytes = really_input_string ic (in_channel_length ic) in
-      close_in ic;
-      Some bytes
-    with _ -> None
+    match path with
+    | None -> None
+    | Some path -> (
+        try
+          let ic = open_in_bin path in
+          let bytes = really_input_string ic (in_channel_length ic) in
+          close_in ic;
+          Some bytes
+        with _ -> None)
+
+(* component/media/file.ts resolveImageSource, in-process: the
+   item's own file when it exists (a draft's path, or the file a
+   sent attachment was read from), else its data: URI; a file:
+   URI reads that file. A path that is gone falls back to the
+   URI's bytes instead of failing. *)
+let media_image_source (item : Tui_screens.media_item) =
+  let exists path = try Sys.file_exists path with _ -> false in
+  let local =
+    match item.path with
+    | Some path when exists path -> Some path
+    | _ ->
+        let uri =
+          let lower = String.lowercase_ascii item.uri in
+          if String.length lower >= 5 && String.sub lower 0 5 = "file:" then
+            Some item.uri
+          else item.source
+        in
+        (match Option.bind uri Tui_screens.media_file_url_parts with
+         | Some ("", pathname) -> (
+             match Tui_screens.media_percent_decode_opt pathname with
+             | Some path when exists path -> Some path
+             | _ -> None)
+         | _ -> None)
+  in
+  match local with
+  | Some _ as found -> found
+  | None ->
+      let lower = String.lowercase_ascii item.uri in
+      if
+        (String.length lower >= 5 && String.sub lower 0 5 = "data:")
+        || (String.length lower >= 5 && String.sub lower 0 5 = "file:")
+      then Some item.uri
+      else None
 
 let image_cache : (string, Notty.image option) Hashtbl.t = Hashtbl.create 16
 
@@ -981,6 +1026,11 @@ let image_of_uri ~theme ~width ~height uri =
       if Hashtbl.length image_cache >= 32 then Hashtbl.clear image_cache;
       Hashtbl.replace image_cache key result;
       result
+
+let image_of_item ~theme ~width ~height item =
+  match media_image_source item with
+  | Some source -> image_of_uri ~theme ~width ~height source
+  | None -> None
 
 (* DialogImagePreview: xlarge, centered, image 100% x
    max(3, terminal_height-8), footer band with the mention label
@@ -1195,12 +1245,15 @@ let media_transport_row ~(theme : Tui_theme.t) ~bg ~width ~gap ~playing ~positio
   in
   let gap_img = fill ~width:gap ~height:1 bg in
   let control on s =
-    seg (if on then theme.text_formfield.selected else theme.text_muted) s
+    seg
+      (if on then theme.text_formfield.selected
+       else theme.text_action_secondary.base)
+      s
   in
   row ~bg ~width
     (I.hcat
        ([
-          seg theme.text_base play;
+          seg theme.text_action_primary.base play;
           gap_img;
           seg theme.text_base elapsed;
           gap_img;
@@ -1300,10 +1353,7 @@ let media_viewer_image ?(new_designs = true) ~(theme : Tui_theme.t) ~width ~heig
         | Some _ as failure -> failure
         | None ->
             if item.kind = Tui_screens.Media_image then
-              match
-                image_of_uri ~theme ~width ~height:stage_h
-                  (Option.value item.path ~default:item.uri)
-              with
+              match image_of_item ~theme ~width ~height:stage_h item with
               | Some _ -> None
               | None -> Some [ "Couldn't load this image" ]
             else None)
@@ -1312,10 +1362,7 @@ let media_viewer_image ?(new_designs = true) ~(theme : Tui_theme.t) ~width ~heig
     match (item, failure) with
     | _, Some lines -> media_failure_box ~theme ~bg ~width ~height:stage_h lines
     | Some item, None when item.kind = Tui_screens.Media_image -> (
-        match
-          image_of_uri ~theme ~width ~height:stage_h
-            (Option.value item.path ~default:item.uri)
-        with
+        match image_of_item ~theme ~width ~height:stage_h item with
         | Some img -> exact ~bg ~width ~height:stage_h img
         | None -> fill ~width ~height:stage_h bg)
     | Some _, None ->
@@ -1350,14 +1397,22 @@ let media_viewer_image ?(new_designs = true) ~(theme : Tui_theme.t) ~width ~heig
       | None -> stage
       | Some item ->
           let dims =
-            match image_bytes_of_uri (Option.value item.path ~default:item.uri) with
+            match
+              Option.bind (media_image_source item) image_bytes_of_uri
+            with
             | Some bytes -> Image_resize.dimensions bytes
             | None -> None
           in
           let rows =
             [
               ("Name", Tui_util.truncate_middle name 40);
-              ("Type", if item.mime = "" then "file" else item.mime);
+              ( "Type",
+                if item.mime = "" then
+                  match item.kind with
+                  | Tui_screens.Media_image -> "image"
+                  | Tui_screens.Media_video -> "video"
+                  | Tui_screens.Media_other -> "other"
+                else item.mime );
               ( "Resolution",
                 match dims with
                 | Some (w, h) -> Printf.sprintf "%d×%d" w h
@@ -1369,12 +1424,32 @@ let media_viewer_image ?(new_designs = true) ~(theme : Tui_theme.t) ~width ~heig
                      if duration > 0. then
                        Tui_screens.media_format_duration duration
                      else "…" );
+                   ("Frame rate", "…");
                    ( "Sound",
                      if muted then "muted"
-                     else Printf.sprintf "%d%%" (int_of_float (volume *. 100.)) );
+                     else
+                       Printf.sprintf "%d%%"
+                         (int_of_float (Float.round (volume *. 100.))) );
                    ("Quality", "full size");
                  ]
                else [])
+            @ (match item.path with
+               | Some path -> (
+                   match
+                     try Some (Unix.stat path).Unix.st_size with _ -> None
+                   with
+                   | Some bytes when bytes > 0 ->
+                       [
+                         ( "Size",
+                           if bytes >= 1_000_000 then
+                             Printf.sprintf "%.1f MB"
+                               (float_of_int bytes /. 1e6)
+                           else
+                             Printf.sprintf "%d KB"
+                               ((bytes + 999) / 1000) );
+                       ]
+                   | _ -> [])
+               | None -> [])
             @ [
                 ("Protocol", "blocks");
                 ( "Zoom",
@@ -1471,8 +1546,7 @@ let media_viewer_image ?(new_designs = true) ~(theme : Tui_theme.t) ~width ~heig
               match entry.kind with
               | Tui_screens.Media_image -> (
                   match
-                    image_of_uri ~theme ~width:inner_w ~height:2
-                      (Option.value entry.path ~default:entry.uri)
+                    image_of_item ~theme ~width:inner_w ~height:2 entry
                   with
                   | Some img -> exact ~bg ~width:inner_w ~height:2 img
                   | None -> fill ~width:inner_w ~height:2 bg)
@@ -1660,9 +1734,9 @@ let media_pip_image ~(theme : Tui_theme.t) ~width ~height ~item ~playing ~positi
              ~width:(max 0 (name_w - min name_w (Tui.text_width name)))
              ~height:1 title_bg;
            fill ~width:1 ~height:1 title_bg;
-           text ~fg:theme.text_muted ~bg:title_bg ~width:1 "⤢";
+           text ~fg:theme.text_action_secondary.base ~bg:title_bg ~width:1 "⤢";
            fill ~width:1 ~height:1 title_bg;
-           text ~fg:theme.text_muted ~bg:title_bg ~width:1 "✕";
+           text ~fg:theme.text_action_secondary.base ~bg:title_bg ~width:1 "✕";
            fill ~width:1 ~height:1 title_bg;
          ])
   in

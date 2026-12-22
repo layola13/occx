@@ -951,12 +951,34 @@ type media_item = {
 let media_make ?name ?path ?source ?mention ~id ~kind ~mime uri =
   { media_id = id; kind; mime; uri; name; path; source; mention }
 
-(* model.ts MEDIA_EXTENSIONS: note .bmp/.svg/.avif are absent *)
-let media_mime_of_name name =
-  let lower = String.lowercase_ascii name in
-  List.find_map
-    (fun (ext, mime) ->
-      if Filename.check_suffix lower ext then Some mime else None)
+(* model.ts pathFlavor: a server's paths follow its own OS,
+   judged from one of its absolute paths (drive or UNC = win32) *)
+let media_path_flavor directory =
+  let n = String.length directory in
+  let drive =
+    n >= 3
+    && ((directory.[0] >= 'a' && directory.[0] <= 'z')
+       || (directory.[0] >= 'A' && directory.[0] <= 'Z'))
+    && directory.[1] = ':'
+    && (directory.[2] = '\\' || directory.[2] = '/')
+  in
+  let unc = n >= 2 && directory.[0] = '\\' && directory.[1] = '\\' in
+  if drive || unc then Codemode_path.Win32 else Codemode_path.Posix
+
+(* model.ts mediaMime: MEDIA_EXTENSIONS by extname (a dotfile
+   like ".png" has no extension; note .bmp/.svg/.avif absent).
+   The default flavor is this host's path module. *)
+let media_mime_of_name ?flavor name =
+  let flavor =
+    Option.value flavor
+      ~default:
+        (if Sys.os_type = "Win32" then Codemode_path.Win32
+         else Codemode_path.Posix)
+  in
+  let ext =
+    String.lowercase_ascii (Codemode_path.extname flavor name)
+  in
+  List.assoc_opt ext
     [
       (".gif", "image/gif");
       (".jpeg", "image/jpeg");
@@ -967,6 +989,18 @@ let media_mime_of_name name =
       (".mov", "video/quicktime");
       (".m4v", "video/x-m4v");
     ]
+
+(* client mediaHashFromUri: only media:<64 lowercase hex> is a ref *)
+let media_hash_of_uri uri =
+  if
+    String.length uri = 6 + 64
+    && String.sub uri 0 6 = "media:"
+    && String.for_all
+         (fun c ->
+           (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+         (String.sub uri 6 64)
+  then Some (String.sub uri 6 64)
+  else None
 
 (* model.ts mediaKind: mime wins; a missing/generic mime sniffs the
    name's extension; any other concrete mime is "other" *)
@@ -997,24 +1031,11 @@ let media_is_playable item =
            | Some mime -> [ mime ]
            | None -> []))
 
+(* model.ts mediaName's basename: a backslash separates only in
+   a Windows path (pathFlavor of the name itself); trailing
+   separators drop, as Node's basename does *)
 let media_basename name =
-  (* a backslash separates only in a Windows path (model.ts
-     mediaName via pathFlavor) *)
-  let windows =
-    String.length name >= 3
-    && ((name.[1] = ':' && (name.[2] = '\\' || name.[2] = '/'))
-       || (String.length name >= 2 && name.[0] = '\\' && name.[1] = '\\'))
-  in
-  let sep = if windows then '\\' else '/' in
-  match String.rindex_opt name sep with
-  | Some i when windows || true ->
-      let base = String.sub name (i + 1) (String.length name - i - 1) in
-      if windows then
-        match String.rindex_opt base '/' with
-        | Some j -> String.sub base (j + 1) (String.length base - j - 1)
-        | None -> base
-      else base
-  | _ -> name
+  Codemode_path.basename (media_path_flavor name) name
 
 let media_name item =
   match item.name with
@@ -1053,67 +1074,724 @@ let media_percent_decode text =
   go 0;
   Buffer.contents buffer
 
+(* model.ts decode(): decodeURIComponent, which rejects a
+   malformed escape or invalid UTF-8 instead of passing it by *)
+let media_percent_decode_opt text =
+  let hex c =
+    if c >= '0' && c <= '9' then Some (Char.code c - Char.code '0')
+    else if c >= 'a' && c <= 'f' then Some (Char.code c - Char.code 'a' + 10)
+    else if c >= 'A' && c <= 'F' then Some (Char.code c - Char.code 'A' + 10)
+    else None
+  in
+  let buffer = Buffer.create (String.length text) in
+  let rec go i =
+    if i >= String.length text then Some (Buffer.contents buffer)
+    else if text.[i] = '%' then
+      if i + 2 < String.length text then
+        match (hex text.[i + 1], hex text.[i + 2]) with
+        | Some hi, Some lo ->
+            Buffer.add_char buffer (Char.chr ((hi * 16) + lo));
+            go (i + 3)
+        | _ -> None
+      else None
+    else begin
+      Buffer.add_char buffer text.[i];
+      go (i + 1)
+    end
+  in
+  match go 0 with
+  | None -> None
+  | Some bytes ->
+      (* decodeURIComponent also rejects invalid UTF-8 *)
+      let n = String.length bytes in
+      let rec valid i =
+        if i >= n then true
+        else
+          let c = Char.code bytes.[i] in
+          let len, min =
+            if c < 0x80 then (1, 0)
+            else if c >= 0xC2 && c <= 0xDF then (2, 0x80)
+            else if c >= 0xE0 && c <= 0xEF then (3, 0x800)
+            else if c >= 0xF0 && c <= 0xF4 then (4, 0x10000)
+            else (0, 0)
+          in
+          if len = 0 || i + len > n then false
+          else
+            let rec cont j acc =
+              if j = len then acc
+              else
+                let cc = Char.code bytes.[i + j] in
+                if cc < 0x80 || cc > 0xBF then -1
+                else cont (j + 1) ((acc lsl 6) lor (cc land 0x3F))
+            in
+            let cp = cont 1 (c land (0x7F lsr len)) in
+            cp >= min && cp <= 0x10FFFF
+            && not (cp >= 0xD800 && cp <= 0xDFFF)
+            && valid (i + len)
+      in
+      if valid 0 then Some bytes else None
+
+(* A file: URL as URL.parse reads it: (host, pathname), the
+   pathname absolute with dot segments resolved and backslashes
+   as separators (a special scheme), localhost as no host, and
+   query/fragment dropped. None when it is not a file: URL. *)
+let media_file_url_parts url =
+  let lower = String.lowercase_ascii url in
+  if not (String.length lower >= 5 && String.sub lower 0 5 = "file:") then
+    None
+  else
+    let rest = String.sub url 5 (String.length url - 5) in
+    let rest =
+      let cut =
+        [ String.index_opt rest '#'; String.index_opt rest '?' ]
+        |> List.filter_map Fun.id
+        |> List.fold_left min (String.length rest)
+      in
+      String.sub rest 0 cut
+    in
+    let rest = String.map (fun c -> if c = '\\' then '/' else c) rest in
+    let host, pathname =
+      if String.length rest >= 2 && String.sub rest 0 2 = "//" then
+        let after = String.sub rest 2 (String.length rest - 2) in
+        let authority, path =
+          match String.index_opt after '/' with
+          | Some i ->
+              ( String.sub after 0 i,
+                String.sub after i (String.length after - i) )
+          | None -> (after, "/")
+        in
+        let host = String.lowercase_ascii authority in
+        ((if host = "localhost" then "" else host), path)
+      else ("", if rest = "" then "/" else rest)
+    in
+    if
+      String.contains host '@'
+      || (String.contains host ':' && not (String.length host > 0 && host.[0] = '['))
+    then None
+    else
+      let pathname =
+        if pathname <> "" && pathname.[0] = '/' then pathname
+        else "/" ^ pathname
+      in
+      (* dot segments, including their %2e spellings *)
+      let is_dot segment =
+        let lower = String.lowercase_ascii segment in
+        lower = "." || lower = "%2e"
+      in
+      let is_dotdot segment =
+        let lower = String.lowercase_ascii segment in
+        lower = ".." || lower = ".%2e" || lower = "%2e." || lower = "%2e%2e"
+      in
+      let segments = String.split_on_char '/' pathname in
+      let stack, trailing =
+        List.fold_left
+          (fun (stack, _) segment ->
+            if is_dot segment then (stack, true)
+            else if is_dotdot segment then
+              ( (match stack with _ :: rest -> rest | [] -> []),
+                true )
+            else if segment = "" then (stack, true)
+            else (segment :: stack, false))
+          ([], false) segments
+      in
+      let pathname =
+        "/" ^ String.concat "/" (List.rev stack)
+        ^ if trailing && stack <> [] then "/" else ""
+      in
+      let pathname =
+        (* a bare drive letter gains its slash: file:///c: is /c:/ *)
+        if
+          String.length pathname = 3
+          && pathname.[0] = '/'
+          && ((pathname.[1] >= 'a' && pathname.[1] <= 'z')
+             || (pathname.[1] >= 'A' && pathname.[1] <= 'Z'))
+          && (pathname.[2] = ':' || pathname.[2] = '|')
+        then pathname ^ "/"
+        else pathname
+      in
+      (* a windows drive letter may be spelled C| *)
+      let pathname =
+        if
+          String.length pathname >= 3
+          && pathname.[0] = '/'
+          && ((pathname.[1] >= 'a' && pathname.[1] <= 'z')
+             || (pathname.[1] >= 'A' && pathname.[1] <= 'Z'))
+          && pathname.[2] = '|'
+        then
+          String.sub pathname 0 2 ^ ":"
+          ^ String.sub pathname 3 (String.length pathname - 3)
+        else pathname
+      in
+      Some (host, pathname)
+
+(* model.ts fileURL: the file:// URL of a POSIX or Windows
+   server path; % and (on POSIX) backslash are escaped first,
+   then the URL path encode set *)
+let media_file_url file =
+  let windows = media_path_flavor file = Codemode_path.Win32 in
+  let buffer = Buffer.create (String.length file + 8) in
+  Buffer.add_string buffer "file://";
+  if
+    file = ""
+    || (file.[0] <> '/'
+       && not (windows && String.length file >= 2 && file.[1] = '\\'))
+  then Buffer.add_char buffer '/';
+  String.iter
+    (fun c ->
+      let code = Char.code c in
+      if c = '%' then Buffer.add_string buffer "%25"
+      else if c = '\\' then
+        Buffer.add_string buffer (if windows then "/" else "%5C")
+      else if
+        code <= 0x20 || code >= 0x7F
+        || List.mem c [ '"'; '#'; '<'; '>'; '?'; '^'; '`'; '{'; '}' ]
+      then Buffer.add_string buffer (Printf.sprintf "%%%02X" code)
+      else Buffer.add_char buffer c)
+    file;
+  Buffer.contents buffer
+
 (* model.ts mediaPath: local path, else the file: URL's path
-   (uri first, then source); Windows drive/UNC keep backslashes *)
+   (uri first, then source); a Windows drive or UNC host keeps
+   its backslashes; a malformed escape stays raw *)
 let media_path item =
   match item.path with
   | Some _ as path -> path
   | None ->
+      let lower = String.lowercase_ascii item.uri in
       let url =
-        let lower = String.lowercase_ascii item.uri in
         if String.length lower >= 5 && String.sub lower 0 5 = "file:" then
           Some item.uri
         else item.source
       in
-      (match url with
+      (match Option.bind url media_file_url_parts with
        | None -> None
-       | Some url ->
-           let lower = String.lowercase_ascii url in
-           if not (String.length lower >= 5 && String.sub lower 0 5 = "file:")
-           then None
-           else
-             let rest = String.sub url 5 (String.length url - 5) in
-             let host, pathname =
-               if String.length rest >= 2 && String.sub rest 0 2 = "//" then
-                 let after = String.sub rest 2 (String.length rest - 2) in
-                 match String.index_opt after '/' with
-                 | Some i ->
-                     ( String.sub after 0 i,
-                       String.sub after i (String.length after - i) )
-                 | None -> (after, "")
-               else ("", rest)
-             in
-             let pathname = media_percent_decode pathname in
-             if host <> "" then
-               Some
-                 ("\\\\" ^ host
-                 ^ String.map (fun c -> if c = '/' then '\\' else c) pathname)
-             else if
-               String.length pathname >= 3
-               && pathname.[0] = '/'
-               && ((pathname.[1] >= 'a' && pathname.[1] <= 'z')
-                  || (pathname.[1] >= 'A' && pathname.[1] <= 'Z'))
-               && pathname.[2] = ':'
-             then
-               Some
-                 (String.map
-                    (fun c -> if c = '/' then '\\' else c)
-                    (String.sub pathname 1 (String.length pathname - 1)))
-             else Some pathname)
+       | Some (host, pathname) ->
+           let pathname =
+             Option.value (media_percent_decode_opt pathname)
+               ~default:pathname
+           in
+           let backslashed =
+             String.map (fun c -> if c = '/' then '\\' else c) pathname
+           in
+           if host <> "" then Some ("\\\\" ^ host ^ backslashed)
+           else if
+             String.length pathname >= 4
+             && pathname.[0] = '/'
+             && ((pathname.[1] >= 'a' && pathname.[1] <= 'z')
+                || (pathname.[1] >= 'A' && pathname.[1] <= 'Z'))
+             && pathname.[2] = ':' && pathname.[3] = '/'
+           then
+             Some
+               (String.map
+                  (fun c -> if c = '/' then '\\' else c)
+                  (String.sub pathname 1 (String.length pathname - 1)))
+           else Some pathname)
 
-(* model.ts mediaSource/mediaFileKey: a file spelling names the
-   file (drive letter upper-cased), other URIs name their content *)
-let media_source_key item =
-  match media_path item with
-  | Some path ->
+(* model.ts mediaFileKey: mediaPath spelled one way for every
+   spelling of the file (a Windows drive upper-cased) *)
+let media_file_key item =
+  Option.map
+    (fun path ->
       if
         String.length path >= 2
         && path.[1] = ':'
         && path.[0] >= 'a' && path.[0] <= 'z'
-      then String.make 1 (Char.uppercase_ascii path.[0])
-           ^ String.sub path 1 (String.length path - 1)
-      else path
+      then
+        String.make 1 (Char.uppercase_ascii path.[0])
+        ^ String.sub path 1 (String.length path - 1)
+      else path)
+    (media_path item)
+
+(* model.ts mediaSource: a file: URL, or the source a copy was
+   read from, names the file whatever local path the item also
+   carries; other URIs name their content *)
+let media_source_key item =
+  match media_file_key { item with path = None } with
+  | Some key -> key
   | None -> item.uri
+
+(* model.ts locationPath: the /-separated path of a server file
+   inside [directory]; on a POSIX server a backslash is part of
+   a name *)
+let media_location_path ~file ~directory =
+  let flavor = media_path_flavor directory in
+  let relative =
+    Codemode_path.relative flavor ~base:directory directory file
+  in
+  let sep = Codemode_path.sep flavor in
+  if
+    relative = "" || relative = ".."
+    || (String.length relative > 3
+       && String.sub relative 0 3 = ".." ^ sep)
+    || Codemode_path.is_absolute flavor relative
+  then None
+  else
+    Some
+      (if sep = "/" then relative
+       else String.map (fun c -> if c = '\\' then '/' else c) relative)
+
+(* model.ts mentionedVideos: the playable videos a reply's text
+   names, deduplicated first-mention-first, as server paths in
+   the flavor of [directory]. A span in backticks, quotes or a
+   link target may hold spaces; a link's label is skipped; a
+   quote inside a word opens no span. Only lines naming a
+   playable extension are tokenized. *)
+let media_mentioned_videos ~directory ?home text =
+  let flavor = media_path_flavor directory in
+  (* UTF-8 codepoints with byte offsets; invalid bytes stand
+     alone, as a lone surrogate would *)
+  let decode_utf8 text =
+    let n = String.length text in
+    let rec go i acc =
+      if i >= n then Array.of_list (List.rev acc)
+      else
+        let c = Char.code text.[i] in
+        let len =
+          if c < 0x80 then 1
+          else if c >= 0xC2 && c <= 0xDF then 2
+          else if c >= 0xE0 && c <= 0xEF then 3
+          else if c >= 0xF0 && c <= 0xF4 then 4
+          else 1
+        in
+        if len = 1 || i + len > n then go (i + 1) ((c, i, 1) :: acc)
+        else
+          let rec cont j acc_cp =
+            if j = len then acc_cp
+            else
+              let cc = Char.code text.[i + j] in
+              if cc < 0x80 || cc > 0xBF then -1
+              else cont (j + 1) ((acc_cp lsl 6) lor (cc land 0x3F))
+          in
+          let cp = cont 1 (c land (0x7F lsr len)) in
+          if cp < 0 then go (i + 1) ((c, i, 1) :: acc)
+          else go (i + len) ((cp, i, len) :: acc)
+    in
+    go 0 []
+  in
+  let is_space cp =
+    List.mem cp
+      [
+        0x09; 0x0A; 0x0B; 0x0C; 0x0D; 0x20; 0xA0; 0x1680; 0x2000; 0x2001;
+        0x2002; 0x2003; 0x2004; 0x2005; 0x2006; 0x2007; 0x2008; 0x2009;
+        0x200A; 0x2028; 0x2029; 0x202F; 0x205F; 0x3000; 0xFEFF;
+      ]
+  in
+  (* \p{L} / \p{N}, approximated outside ASCII *)
+  let is_letter_digit cp =
+    (cp >= 0x30 && cp <= 0x39)
+    || (cp >= 0x41 && cp <= 0x5A)
+    || (cp >= 0x61 && cp <= 0x7A)
+    || (cp >= 0xAA && cp <> 0xD7 && cp <> 0xF7
+       && not (cp >= 0xA1 && cp <= 0xBF && cp <> 0xAA && cp <> 0xB5 && cp <> 0xBA)
+       && not (cp >= 0x2000 && cp <= 0x206F)
+       && not (cp >= 0x3000 && cp <= 0x303F)
+       && not (cp >= 0xFE30 && cp <= 0xFE6F)
+       && not (cp >= 0xFF01 && cp <= 0xFF0F)
+       && not (cp >= 0xFF1A && cp <= 0xFF20)
+       && not (cp >= 0xFF3B && cp <= 0xFF40)
+       && not (cp >= 0xFF5B && cp <= 0xFF65))
+  in
+  let trim text =
+    let points = decode_utf8 text in
+    let count = Array.length points in
+    let first = ref 0 and last = ref (count - 1) in
+    while !first < count && is_space (let cp, _, _ = points.(!first) in cp) do
+      incr first
+    done;
+    while !last >= !first && is_space (let cp, _, _ = points.(!last) in cp) do
+      decr last
+    done;
+    if !first > !last then ""
+    else
+      let _, start, _ = points.(!first) in
+      let _, stop, len = points.(!last) in
+      String.sub text start (stop + len - start)
+  in
+  (* word(): sentence punctuation and emphasis stars drop, and a
+     key=value flag names its value; a lone * stays a glob *)
+  let word text =
+    let points = decode_utf8 text in
+    let count = Array.length points in
+    let cp_at i = let cp, _, _ = points.(i) in cp in
+    let byte_start i = let _, start, _ = points.(i) in start in
+    let byte_end i = let _, start, len = points.(i) in start + len in
+    let slice first last =
+      if first > last then ""
+      else String.sub text (byte_start first) (byte_end last - byte_start first)
+    in
+    let punct cp =
+      List.mem cp
+        [
+          0x2E; 0x2C; 0x3B; 0x3A; 0x21; 0x3F; 0x3002; 0x3001; 0xFF0C;
+          0xFF0E; 0xFF1B; 0xFF1A; 0xFF01; 0xFF1F; 0x2026;
+        ]
+    in
+    let last = ref (count - 1) in
+    while !last >= 0 && punct (cp_at !last) do
+      decr last
+    done;
+    while !last >= 0 && cp_at !last = 0x2A do
+      decr last
+    done;
+    let first = ref 0 in
+    if !last >= 0 && cp_at 0 = 0x2A then begin
+      let stars = ref 0 in
+      while !stars <= !last && cp_at !stars = 0x2A do
+        incr stars
+      done;
+      if
+        !stars <= !last
+        && not (List.mem (cp_at !stars) [ 0x2A; 0x2F; 0x2E; 0x5C ])
+      then first := !stars
+    end;
+    let bare = slice !first !last in
+    (* ^[\w-]+= *)
+    match String.index_opt bare '=' with
+    | Some i
+      when i > 0
+           && String.for_all
+                (fun c ->
+                  (c >= 'a' && c <= 'z')
+                  || (c >= 'A' && c <= 'Z')
+                  || (c >= '0' && c <= '9')
+                  || c = '_' || c = '-')
+                (String.sub bare 0 i) ->
+        String.sub bare (i + 1) (String.length bare - i - 1)
+    | _ -> bare
+  in
+  (* One MENTION match at codepoint [i] of [line]: the end index
+     and groups 1-6 (spans, link targets, word). With
+     [word_only], only the WORD alternative, as a span's words
+     are read. *)
+  let match_at ~word_only line points i =
+    let count = Array.length points in
+    let cp_at j = if j < count then let cp, _, _ = points.(j) in cp else -1 in
+    let slice first last =
+      if first > last then ""
+      else
+        let _, start, _ = points.(first) in
+        let _, stop, len = points.(last) in
+        String.sub line start (stop + len - start)
+    in
+    let groups = Array.make 7 None in
+    let word_match () =
+      let word_char cp =
+        not
+          (is_space cp
+          || List.mem cp [ 0x60; 0x22; 0x27; 0x28; 0x29; 0x5B; 0x5D; 0x3C; 0x3E ])
+      in
+      let units_from start =
+        let rec go j units =
+          if j < count && word_char (cp_at j) then go (j + 1) (units + 1)
+          else if j < count && cp_at j = 0x28 then
+            let rec inner k =
+              if k < count && word_char (cp_at k) then inner (k + 1) else k
+            in
+            let k = inner (j + 1) in
+            if k < count && cp_at k = 0x29 then go (k + 1) (units + 1)
+            else (j, units)
+          else (j, units)
+        in
+        go start 0
+      in
+      (* \(? units \)?, the opening paren tried first *)
+      let attempt start =
+        let stop, units = units_from start in
+        if units = 0 then None
+        else
+          Some
+            (if stop < count && cp_at stop = 0x29 then stop + 1 else stop)
+      in
+      let result =
+        if i < count && cp_at i = 0x28 then
+          match attempt (i + 1) with
+          | Some _ as found -> found
+          | None -> attempt i
+        else attempt i
+      in
+      match result with
+      | None -> None
+      | Some stop ->
+          (* group 6 is the units alone, without outer parens *)
+          let start =
+            if i < count && cp_at i = 0x28 && snd (units_from (i + 1)) > 0
+            then i + 1
+            else i
+          in
+          let units_end, _ = units_from start in
+          groups.(6) <- Some (slice start (units_end - 1));
+          Some (stop, groups)
+    in
+    if word_only then word_match ()
+    else if i < count && cp_at i = 0x60 then
+      (* `span` *)
+      let rec find j =
+        if j >= count then None
+        else if cp_at j = 0x60 then
+          if j > i + 1 then begin
+            groups.(1) <- Some (slice (i + 1) (j - 1));
+            Some (j + 1, groups)
+          end
+          else None
+        else find (j + 1)
+      in
+      match find (i + 1) with Some _ as found -> found | None -> word_match ()
+    else if i < count && (cp_at i = 0x22 || cp_at i = 0x27) then
+      let quote = cp_at i in
+      let before_ok =
+        i = 0 || not (is_letter_digit (cp_at (i - 1)) || cp_at (i - 1) = 0x5F)
+      in
+      let rec find j =
+        if j >= count then None
+        else if cp_at j = quote then
+          if
+            j > i + 1 && before_ok
+            && (j + 1 >= count
+               || not (is_letter_digit (cp_at (j + 1)) || cp_at (j + 1) = 0x5F))
+          then begin
+            groups.(if quote = 0x22 then 2 else 3) <- Some (slice (i + 1) (j - 1));
+            Some (j + 1, groups)
+          end
+          else None
+        else find (j + 1)
+      in
+      match find (i + 1) with Some _ as found -> found | None -> word_match ()
+    else if i < count && cp_at i = 0x5B then
+      (* [label](target) *)
+      let rec label j =
+        if j >= count then None
+        else if cp_at j = 0x5D then Some j
+        else if cp_at j = 0x5B then None
+        else label (j + 1)
+      in
+      let link =
+        match label (i + 1) with
+        | Some close when close + 1 < count && cp_at (close + 1) = 0x28 ->
+            let start = close + 2 in
+            let angle =
+              if start < count && cp_at start = 0x3C then
+                let rec find j =
+                  if j >= count then None
+                  else if cp_at j = 0x3E then
+                    if j > start + 1 && j + 1 < count && cp_at (j + 1) = 0x29
+                    then Some (j + 2, slice (start + 1) (j - 1))
+                    else None
+                  else if cp_at j = 0x3C then None
+                  else find (j + 1)
+                in
+                find (start + 1)
+              else None
+            in
+            (match angle with
+             | Some (stop, target) ->
+                 groups.(4) <- Some target;
+                 Some (stop, groups)
+             | None ->
+                 (* [^()]* ( \( [^()]* \) [^()]* )* then \) *)
+                 let rec plain j =
+                   if j < count && cp_at j <> 0x28 && cp_at j <> 0x29 then
+                     plain (j + 1)
+                   else j
+                 in
+                 let rec iterations j =
+                   if j < count && cp_at j = 0x28 then
+                     let inner = plain (j + 1) in
+                     if inner < count && cp_at inner = 0x29 then
+                       iterations (plain (inner + 1))
+                     else j
+                   else j
+                 in
+                 let stop = iterations (plain start) in
+                 if stop < count && cp_at stop = 0x29 then begin
+                   groups.(5) <- Some (slice start (stop - 1));
+                   Some (stop + 1, groups)
+                 end
+                 else None)
+        | _ -> None
+      in
+      match link with Some _ as found -> found | None -> word_match ()
+    else word_match ()
+  in
+  let matches ~word_only line =
+    let points = decode_utf8 line in
+    let count = Array.length points in
+    let rec go i acc =
+      if i >= count then List.rev acc
+      else
+        match match_at ~word_only line points i with
+        | Some (stop, groups) -> go (max stop (i + 1)) (groups :: acc)
+        | None -> go (i + 1) acc
+    in
+    go 0 []
+  in
+  let mentions line =
+    matches ~word_only:false line
+    |> List.concat_map (fun groups ->
+           let target =
+             match groups.(4) with
+             | Some _ as target -> target
+             | None ->
+                 Option.map
+                   (fun target ->
+                     (* a quoted title may follow the target *)
+                     let n = String.length target in
+                     if n >= 2 && target.[n - 1] = '"' then
+                       match String.rindex_from_opt target (n - 2) '"' with
+                       | Some open_quote
+                         when open_quote > 0
+                              && is_space (Char.code target.[open_quote - 1]) ->
+                           String.sub target 0 (open_quote - 1)
+                       | _ -> target
+                     else target)
+                   groups.(5)
+           in
+           match target with
+           | Some target ->
+               let target = trim target in
+               let lower = String.lowercase_ascii target in
+               [
+                 (if
+                    String.length lower >= 5
+                    && String.sub lower 0 5 = "file:"
+                  then target
+                  else Option.value (media_percent_decode_opt target) ~default:target);
+               ]
+           | None ->
+               let span =
+                 trim
+                   (Option.value
+                      (match groups.(1) with
+                       | Some _ as span -> span
+                       | None -> (
+                           match groups.(2) with
+                           | Some _ as span -> span
+                           | None -> (
+                               match groups.(3) with
+                               | Some _ as span -> span
+                               | None -> groups.(6))))
+                      ~default:"")
+               in
+               let points = decode_utf8 span in
+               if
+                 not
+                   (Array.exists
+                      (fun (cp, _, _) -> is_space cp)
+                      points)
+               then [ word span ]
+               else
+                 span
+                 :: (matches ~word_only:true span
+                     |> List.filter_map (fun groups ->
+                            Option.map word groups.(6))))
+  in
+  let mention_path mention =
+    let lower = String.lowercase_ascii mention in
+    let file =
+      if String.contains mention '*' || String.contains mention '?' then None
+      else if
+        String.length lower >= 5 && String.sub lower 0 5 = "file:"
+      then
+        (* a fragment names no file; another host neither *)
+        if String.contains mention '#' then None
+        else
+          match media_file_url_parts mention with
+          | Some ("", pathname) ->
+              Option.map
+                (fun pathname ->
+                  if
+                    String.length pathname >= 3
+                    && pathname.[0] = '/'
+                    && ((pathname.[1] >= 'a' && pathname.[1] <= 'z')
+                       || (pathname.[1] >= 'A' && pathname.[1] <= 'Z'))
+                    && pathname.[2] = '/'
+                  then
+                    String.sub pathname 1 (String.length pathname - 1)
+                  else pathname)
+                (media_percent_decode_opt pathname)
+          | _ -> None
+      else Some mention
+    in
+    match file with
+    | None | Some "" -> None
+    | Some file ->
+        let n = String.length file in
+        if
+          n >= 2
+          && (file.[0] = '\\' || file.[0] = '/')
+          && (file.[1] = '\\' || file.[1] = '/')
+        then None
+        else if
+          n >= 3
+          && ((file.[0] >= 'a' && file.[0] <= 'z')
+             || (file.[0] >= 'A' && file.[0] <= 'Z'))
+          && file.[1] = ':' && (file.[2] = '\\' || file.[2] = '/')
+        then
+          if flavor = Codemode_path.Win32 then Some file else None
+        else if
+          (* another scheme names no server file *)
+          n >= 2
+          && ((file.[0] >= 'a' && file.[0] <= 'z')
+             || (file.[0] >= 'A' && file.[0] <= 'Z'))
+          &&
+          let rec scheme i =
+            if i >= n then false
+            else if file.[i] = ':' then true
+            else if
+              (file.[i] >= 'a' && file.[i] <= 'z')
+              || (file.[i] >= 'A' && file.[i] <= 'Z')
+              || (file.[i] >= '0' && file.[i] <= '9')
+              || file.[i] = '+' || file.[i] = '-' || file.[i] = '.'
+            then scheme (i + 1)
+            else false
+          in
+          scheme 1
+        then None
+        else if n >= 2 && file.[0] = '~' && (file.[1] = '\\' || file.[1] = '/')
+        then
+          Option.map
+            (fun home ->
+              Codemode_path.join flavor
+                [ home; String.sub file 2 (n - 2) ])
+            home
+        else Some file
+  in
+  let playable_extension line =
+    let lower = String.lowercase_ascii line in
+    List.exists
+      (fun ext ->
+        let rec find i =
+          i + String.length ext <= String.length lower
+          && (String.sub lower i (String.length ext) = ext || find (i + 1))
+        in
+        find 0)
+      [ ".mp4"; ".mov"; ".m4v" ]
+  in
+  let files =
+    text |> String.split_on_char '\n'
+    |> List.filter playable_extension
+    |> List.concat_map mentions
+    |> List.filter_map (fun mention ->
+           Option.map
+             (fun file -> Codemode_path.resolve flavor ~base:directory [ file ])
+             (mention_path mention))
+  in
+  let seen = ref [] in
+  files
+  |> List.filter (fun file ->
+         if List.mem file !seen then false
+         else begin
+           seen := file :: !seen;
+           true
+         end)
+  |> List.filter_map (fun file ->
+         match media_mime_of_name ~flavor file with
+         | Some mime
+           when List.mem mime media_playable_mimes
+                && not
+                     (String.length file >= 2
+                     && file.[0] = '\\' && file.[1] = '\\') ->
+             Some (file, mime)
+         | _ -> None)
 
 (* model.ts viewerMedia: each file once at first appearance; the
    index is [item]'s file, or the last item without one *)
@@ -1240,6 +1918,343 @@ let media_keys_groups =
         ("?", "Keys");
       ] );
   ]
+
+
+(* tile.tsx posterTime: 10% in, past the opening fade, at most
+   30 s; a clip under 3 s posters at its start *)
+let media_poster_time duration =
+  if duration < 3. then 0. else min (duration *. 0.1) 30.
+
+(* strip.tsx stripTiles: the tile widths a strip shows in
+   [width] cells — all that fit, beside "+N more" while some
+   are hidden (square images, 16:9 videos, cells twice as tall
+   as wide, a one-cell gap after each) *)
+let media_strip_tiles items ~width ~height =
+  let widths =
+    List.map
+      (fun item ->
+        int_of_float
+          (Float.round
+             (float_of_int height
+             *. if item.kind = Media_video then 32. /. 9. else 2.)))
+      items
+  in
+  let ends, used =
+    List.fold_left
+      (fun (ends, used) tile ->
+        let used = used + tile + 1 in
+        (ends @ [ used ], used))
+      ([], -1) widths
+  in
+  if used <= width then widths
+  else
+    let reserve =
+      String.length ("+" ^ string_of_int (List.length items) ^ " more") + 3
+    in
+    let hidden =
+      let rec find index = function
+        | [] -> List.length ends
+        | end_ :: rest ->
+            if end_ + reserve > width then index else find (index + 1) rest
+      in
+      find 0 ends
+    in
+    (* at least one shows; a lone tile that does not fit shrinks
+       to the space beside the "+N more" tile *)
+    let count = max 1 hidden in
+    let room =
+      max 4 (width - if count < List.length items then reserve else 0)
+    in
+    widths
+    |> List.filteri (fun index _ -> index < count)
+    |> List.map (fun tile -> min room tile)
+
+(* strip.tsx keepMediaItems: [next] reusing the item in
+   [previous] with the same id and file, so a strip keeps its
+   mounted tiles when its items are collected again. Location
+   is not carried by ococ items (the server is this machine). *)
+let media_keep_items previous next =
+  let kept =
+    List.map
+      (fun item ->
+        match
+          List.find_opt (fun old -> old.media_id = item.media_id) previous
+        with
+        | Some old
+          when (match old.path with
+                | Some path -> Some path = item.path
+                | None -> old.uri = item.uri) ->
+            old
+        | _ -> item)
+      next
+  in
+  if
+    List.length kept = List.length previous
+    && List.for_all2 (fun a b -> a == b) kept previous
+  then previous
+  else kept
+
+(* media/zoom.ts: zoom 1 fits the whole source in the stage;
+   x/y are the source pixel at the center of the view. The crop
+   is whole source pixels, the rect the cells it covers. *)
+type media_size = { media_w : float; media_h : float }
+type media_region = {
+  region_left : float;
+  region_top : float;
+  region_w : float;
+  region_h : float;
+}
+
+type media_zoom_view = { zoom : float; zoom_x : float; zoom_y : float }
+
+type media_zoom_layout = {
+  layout_view : media_zoom_view;
+  crop : media_region;
+  rect : media_region;
+  scale : float;
+}
+
+let media_max_zoom = 32.
+
+let media_initial_view source =
+  { zoom = 1.; zoom_x = source.media_w /. 2.; zoom_y = source.media_h /. 2. }
+
+let media_clamp value low high = min high (max low value)
+
+let media_fit_scale ~source ~stage ~cell_aspect =
+  min (stage.media_w /. source.media_w)
+    (stage.media_h *. cell_aspect /. source.media_h)
+
+let media_layout_view ~source ~stage ~cell_aspect view =
+  let zoom = media_clamp view.zoom 1. media_max_zoom in
+  let scale = media_fit_scale ~source ~stage ~cell_aspect *. zoom in
+  let exact_w = min source.media_w (stage.media_w /. scale) in
+  let exact_h =
+    min source.media_h (stage.media_h *. cell_aspect /. scale)
+  in
+  let x =
+    media_clamp view.zoom_x (exact_w /. 2.) (source.media_w -. (exact_w /. 2.))
+  in
+  let y =
+    media_clamp view.zoom_y (exact_h /. 2.) (source.media_h -. (exact_h /. 2.))
+  in
+  let width = media_clamp (Float.round exact_w) 1. source.media_w in
+  let height = media_clamp (Float.round exact_h) 1. source.media_h in
+  let crop =
+    {
+      region_left =
+        media_clamp
+          (Float.round (x -. (width /. 2.)))
+          0. (source.media_w -. width);
+      region_top =
+        media_clamp
+          (Float.round (y -. (height /. 2.)))
+          0. (source.media_h -. height);
+      region_w = width;
+      region_h = height;
+    }
+  in
+  (* fittedRect: as fit="fit" sizes and centers the crop *)
+  let aspect = crop.region_w /. crop.region_h *. cell_aspect in
+  let rows = min (stage.media_w /. aspect) stage.media_h in
+  let rect_w = max 1. (Float.round (aspect *. rows)) in
+  let rect_h = max 1. (Float.round rows) in
+  let rect =
+    {
+      region_left = Float.floor ((stage.media_w -. rect_w) /. 2.);
+      region_top = Float.floor ((stage.media_h -. rect_h) /. 2.);
+      region_w = rect_w;
+      region_h = rect_h;
+    }
+  in
+  { layout_view = { zoom; zoom_x = x; zoom_y = y }; crop; rect; scale }
+
+let media_source_point layout ~source ~x ~y =
+  let rect = layout.rect and crop = layout.crop in
+  ( media_clamp
+      (crop.region_left
+      +. ((x +. 0.5 -. rect.region_left) /. rect.region_w *. crop.region_w))
+      0. source.media_w,
+    media_clamp
+      (crop.region_top
+      +. ((y +. 0.5 -. rect.region_top) /. rect.region_h *. crop.region_h))
+      0. source.media_h )
+
+(* zoomAt: multiply the zoom, keeping the source pixel under
+   the point (stage cells, default its center) where it is; a
+   product within rounding of 1 snaps to the fit *)
+let media_zoom_at ~source ~stage ~cell_aspect view factor ?point () =
+  let current = media_layout_view ~source ~stage ~cell_aspect view in
+  let point_x, point_y =
+    Option.value point ~default:(stage.media_w /. 2., stage.media_h /. 2.)
+  in
+  let anchor_x, anchor_y =
+    media_source_point current ~source ~x:point_x ~y:point_y
+  in
+  let product = current.layout_view.zoom *. factor in
+  let zoom =
+    media_clamp
+      (if abs_float (product -. 1.) < 1e-9 then 1. else product)
+      1. media_max_zoom
+  in
+  let scale = media_fit_scale ~source ~stage ~cell_aspect *. zoom in
+  let x = anchor_x -. ((point_x +. 0.5 -. (stage.media_w /. 2.)) /. scale) in
+  let y =
+    anchor_y
+    -. ((point_y +. 0.5 -. (stage.media_h /. 2.)) *. cell_aspect /. scale)
+  in
+  (media_layout_view ~source ~stage ~cell_aspect { zoom; zoom_x = x; zoom_y = y })
+    .layout_view
+
+(* panBy: move the image by whole cells, as dragging does *)
+let media_pan_by ~source ~stage ~cell_aspect view dx dy =
+  let current = media_layout_view ~source ~stage ~cell_aspect view in
+  (media_layout_view ~source ~stage ~cell_aspect
+     {
+       zoom = current.layout_view.zoom;
+       zoom_x = current.layout_view.zoom_x -. (dx /. current.scale);
+       zoom_y =
+         current.layout_view.zoom_y -. (dy *. cell_aspect /. current.scale);
+     })
+    .layout_view
+
+(* fillZoom: the zoom at which the source covers the stage;
+   actualZoom: one source pixel per terminal pixel *)
+let media_fill_zoom ~source ~stage ~cell_aspect =
+  let columns = stage.media_w /. source.media_w in
+  let rows = stage.media_h *. cell_aspect /. source.media_h in
+  media_clamp (max columns rows /. min columns rows) 1. media_max_zoom
+
+let media_actual_zoom ~source ~stage ~cell_aspect ~cell_pixels =
+  media_clamp
+    (1. /. cell_pixels /. media_fit_scale ~source ~stage ~cell_aspect)
+    1. media_max_zoom
+
+(* media/file.ts pruneMediaFiles selection: unused past the
+   limit goes, then least recently used until the rest fit in
+   the byte budget; a temporary file past its limit is a
+   leftover. [files] are (name, size, used_ms), newest first
+   after sorting here as the original sorts. *)
+let media_file_limits =
+  (7 * 24 * 60 * 60 * 1000, 2 * 1024 * 1024 * 1024, 24 * 60 * 60 * 1000)
+
+let media_prune_selection ?(limits = media_file_limits) ~now_ms files =
+  let unused_ms, byte_limit, temporary_ms = limits in
+  let sorted =
+    List.sort (fun (_, _, a) (_, _, b) -> compare b a) files
+  in
+  let total = ref 0 in
+  List.filter_map
+    (fun (name, size, used) ->
+      let temporary =
+        String.length name >= 4
+        && String.sub name (String.length name - 4) 4 = ".tmp"
+      in
+      if temporary then
+        if now_ms - used > temporary_ms then Some name else None
+      else if now_ms - used > unused_ms then Some name
+      else begin
+        total := !total + size;
+        if !total > byte_limit then Some name else None
+      end)
+    sorted
+
+(* seek-bar.tsx createSeekThrottle: at most one seek per
+   interval — 120 ms, or twice the last call's cost — never
+   twice in a row with the same time. Pure state; the caller
+   supplies the clock and runs the returned seek. *)
+type media_seek_throttle = {
+  seek_pending : float option;
+  seek_last : float option;
+  seek_next_ms : float;
+  seek_timer : bool;
+}
+
+let media_seek_throttle_init =
+  {
+    seek_pending = None;
+    seek_last = None;
+    seek_next_ms = neg_infinity;
+    seek_timer = false;
+  }
+
+let media_seek_interval_ms = 120.
+
+(* flush: run now (unless a repeat), dropping a pending call.
+   Returns the state and the time to seek to, if any; the
+   caller reports the run's cost via [media_seek_ran]. *)
+let media_seek_flush throttle time =
+  let throttle = { throttle with seek_pending = None; seek_timer = false } in
+  if throttle.seek_last = Some time then (throttle, None)
+  else ({ throttle with seek_last = Some time }, Some time)
+
+let media_seek_ran throttle ~started_ms ~finished_ms =
+  {
+    throttle with
+    seek_next_ms =
+      started_ms
+      +. max media_seek_interval_ms (2. *. (finished_ms -. started_ms));
+  }
+
+(* push: seek now if the interval has passed, else schedule;
+   a scheduled call runs with the latest pushed time *)
+let media_seek_push throttle ~now_ms time =
+  let throttle = { throttle with seek_pending = Some time } in
+  if throttle.seek_timer then (throttle, None, None)
+  else
+    let wait = throttle.seek_next_ms -. now_ms in
+    if wait <= 0. then
+      let throttle, run = media_seek_flush throttle time in
+      (throttle, run, None)
+    else ({ throttle with seek_timer = true }, None, Some wait)
+
+let media_seek_timer_fired throttle =
+  match throttle.seek_pending with
+  | Some time -> media_seek_flush throttle time
+  | None -> ({ throttle with seek_timer = false }, None)
+
+let media_seek_reset throttle = { throttle with seek_last = None }
+
+
+(* context/media.tsx: the PiP draws below the viewer, both
+   below dialogs (3000); thumbnail frame rates by protocol
+   (block/sixel frames redraw or re-encode every cell); each
+   poster player holds a decoder, so few keep one, and a tile
+   that drops out keeps its player through the grace *)
+let media_pip_z_index = 2000
+let media_viewer_z_index = 2500
+let media_poster_limit = 4
+let media_poster_grace_ms = 2_000
+let media_hover_rest_ms = 300
+
+let media_thumbnail_fps = function
+  | "kitty" -> 15
+  | "sixel" -> 10
+  | _ -> 12
+
+(* cellAspect: how many times taller than wide a cell is, from
+   the pixel resolution; twice as tall without one. cellPixels:
+   terminal pixels across a cell (blocks draw two; a pixel
+   protocol without a resolution guesses 10). *)
+let media_cell_geometry ~protocol ~resolution ~width ~height =
+  let cell_width =
+    match resolution with
+    | Some (pixel_w, pixel_h) when pixel_w > 0 && pixel_h > 0 && width > 0 ->
+        float_of_int pixel_w /. float_of_int width
+    | _ -> 0.
+  in
+  let cell_aspect =
+    match resolution with
+    | Some (_, pixel_h) when cell_width > 0. && height > 0 ->
+        float_of_int pixel_h /. float_of_int height /. cell_width
+    | _ -> 2.
+  in
+  let cell_pixels =
+    if protocol = "blocks" then 2.
+    else if cell_width > 0. then cell_width
+    else 10.
+  in
+  (cell_aspect, cell_pixels)
 
 (* ---------- DialogShellOutput ---------- *)
 
@@ -1549,6 +2564,171 @@ type limit_notice = {
   notice_links : (string * string) list;
 }
 
+(* util/usage-limits.ts: a model as the limits read it *)
+type limited_model = {
+  limited_id : string;
+  limited_provider_id : string;
+  limited_cost_input : float list; (* per cost tier *)
+  limited_context : int;
+}
+
+type model_limit = {
+  limit_budget : Usage_limits.budget;
+  limit_spent : float;
+  limit_left : float;
+}
+
+type model_usage = {
+  usage_left : float;
+  usage_reached : bool;
+  usage_resets_at : int;
+  usage_limits : model_limit list; (* binding limit first *)
+}
+
+type usage_level = Usage_plenty | Usage_low | Usage_out | Usage_reached
+
+(* servedByConsole: Console serves the model, so the
+   workspace's limits can apply; Go bills its own allowance *)
+let served_by_console provider =
+  match provider with
+  | Some (id, Some "opencode") -> id <> "opencode-go"
+  | _ -> false
+
+(* modelUsage: the limits on a paid model; free models stay
+   usable whatever is spent. The limit closest to running out
+   sets what is left. *)
+let model_usage_of (info : Usage_limits.info) model provider =
+  if
+    model.limited_cost_input <> []
+    && List.for_all (fun input -> input = 0.) model.limited_cost_input
+  then None
+  else
+    let limits =
+      info.budgets
+      |> List.filter_map (fun (budget : Usage_limits.budget) ->
+             let make spent =
+               {
+                 limit_budget = budget;
+                 limit_spent = spent;
+                 limit_left = max 0. (budget.limit -. spent);
+               }
+             in
+             if budget.coverage = "all" then
+               if served_by_console provider then Some (make budget.spent)
+               else None
+             else
+               match
+                 List.find_opt
+                   (fun (entry : Usage_limits.budget_model) ->
+                     entry.provider_id = model.limited_provider_id
+                     && entry.model_id = model.limited_id)
+                   budget.models
+               with
+               | None -> None
+               | Some entry ->
+                   Some
+                     (make
+                        (if budget.per = "model" then
+                           Option.value entry.spent ~default:0.
+                         else budget.spent)))
+      |> List.sort (fun a b -> compare a.limit_left b.limit_left)
+    in
+    match limits with
+    | [] -> None
+    | binding :: _ ->
+        Some
+          {
+            usage_left = binding.limit_left;
+            usage_reached =
+              List.exists
+                (fun item -> item.limit_spent >= item.limit_budget.limit)
+                limits;
+            usage_resets_at =
+              List.fold_left
+                (fun acc item -> min acc item.limit_budget.resets_at)
+                binding.limit_budget.resets_at limits;
+            usage_limits = limits;
+          }
+
+(* usageLevel: low = what's left won't cover three requests
+   that fill the context, out = won't cover one *)
+let usage_level_of usage model =
+  if usage.usage_reached || usage.usage_left <= 0. then Usage_reached
+  else
+    let request =
+      float_of_int model.limited_context /. 1_000_000.
+      *. (match model.limited_cost_input with
+          | first :: _ -> first
+          | [] -> 0.)
+    in
+    if usage.usage_left < request then Usage_out
+    else if usage.usage_left < request *. 3. then Usage_low
+    else Usage_plenty
+
+(* component/usage.tsx limitLabel: nothing while plenty *)
+let limit_label usage model =
+  match usage with
+  | None -> None
+  | Some usage -> (
+      match usage_level_of usage model with
+      | Usage_plenty -> None
+      | Usage_reached -> Some ("Limit reached", true)
+      | level ->
+          Some
+            ( Tui_util.format_dollars usage.usage_left ^ " left",
+              level = Usage_out ))
+
+(* util/usage-limits.ts limitScope: who spends from a limit
+   and, when it pools spend across models, which ones *)
+let limit_scope (budget : Usage_limits.budget) workspace =
+  let who =
+    if budget.scope = "each" then "Only you"
+    else if budget.shared then
+      "Everyone in " ^ Option.value workspace ~default:"the workspace"
+    else "You and others"
+  in
+  if budget.per = "model" then who
+  else
+    let models =
+      if budget.coverage = "all" then "All models"
+      else
+        let vendors =
+          match budget.vendors with
+          | [] -> None
+          | [ one ] -> Some one
+          | [ one; two ] -> Some (one ^ " and " ^ two)
+          | many ->
+              let rec join = function
+                | [ last ] -> "and " ^ last
+                | head :: rest -> head ^ ", " ^ join rest
+                | [] -> ""
+              in
+              Some (join many)
+        in
+        let price =
+          Option.map
+            (fun at_least ->
+              Tui_util.format_dollars at_least ^ " per 1M")
+            budget.input_price_at_least
+        in
+        match (vendors, price) with
+        | Some vendors, Some price -> vendors ^ " models over " ^ price
+        | Some vendors, None -> "All " ^ vendors ^ " models"
+        | None, Some price -> "Models over " ^ price
+        | None, None ->
+            let names =
+              List.map
+                (fun (entry : Usage_limits.budget_model) -> entry.name)
+                budget.models
+            in
+            if List.length names > 3 then
+              String.concat ", "
+                (List.filteri (fun index _ -> index < 3) names)
+              ^ " +" ^ string_of_int (List.length names - 3) ^ " more"
+            else String.concat ", " names
+    in
+    who ^ " · " ^ models
+
 (* util/usage-limits.ts goActionLabel: naming [plan] where it
    renews or resumes *)
 let go_action_label ~plan = function
@@ -1593,7 +2773,7 @@ let body_string_field body name =
   | Some body ->
       let needle = "\"" ^ name ^ "\"" in
       let n = String.length body and m = String.length needle in
-      let is_space c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+      let is_space c = List.mem c [ ' '; '\t'; '\n'; '\r'; '\011'; '\012' ] in
       let rec scan i =
         if i + m > n then None
         else if String.sub body i m <> needle then scan (i + 1)

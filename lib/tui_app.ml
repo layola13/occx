@@ -6992,7 +6992,7 @@ let dedup_draft_files (files : Tui_input.file_chip list) =
     let seen = ref [] in
     List.filter
       (fun (f : Tui_input.file_chip) ->
-        if starts_with "data:image/" f.uri then
+        if starts_with "data:image/" f.uri && f.label <> "" then
           let key =
             ( Option.value f.name ~default:"",
               f.label,
@@ -7059,114 +7059,13 @@ let json_mention fields =
   | Some (Message.String text) -> Some text
   | _ -> None
 
-(* model.ts mentionedVideos, simplified to the spans that name a
-   playable file plainly: backtick/quote/link-target/word tokens
-   ending .mp4/.mov/.m4v, resolved against the session directory
-   (~/ against $HOME), kept only when the file exists *)
+(* model.ts mentionedVideos (Tui_screens.media_mentioned_videos):
+   every playable video the text names, resolved against the
+   session directory (~/ against $HOME on this machine); the
+   caller keeps the ones that exist *)
 let mentioned_videos ~directory text =
-  let home = Option.value (Sys.getenv_opt "HOME") ~default:"" in
-  let tokens =
-    text
-    |> String.split_on_char '\n'
-    |> List.filter (fun line ->
-           let lower = String.lowercase_ascii line in
-           List.exists
-             (fun ext ->
-               let rec find i =
-                 i + String.length ext <= String.length lower
-                 && (String.sub lower i (String.length ext) = ext
-                    || find (i + 1))
-               in
-               find 0)
-             [ ".mp4"; ".mov"; ".m4v" ])
-    |> List.concat_map (fun line ->
-           String.split_on_char ' ' line
-           |> List.concat_map (String.split_on_char '\t'))
-  in
-  let clean token =
-    let token =
-      String.trim token
-      |> String.map (fun c ->
-             if c = '`' || c = '"' || c = '\'' || c = '(' || c = ')'
-                || c = '[' || c = ']'
-             then ' '
-             else c)
-      |> String.trim
-    in
-    (* link target ](path) and key=value spellings *)
-    let token =
-      match String.rindex_opt token '(' with
-      | Some i -> String.sub token (i + 1) (String.length token - i - 1)
-      | None -> token
-    in
-    let token =
-      match String.index_opt token '=' with
-      | Some i
-        when i > 0
-             && String.for_all
-                  (fun c ->
-                    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                    || (c >= '0' && c <= '9') || c = '_' || c = '-')
-                  (String.sub token 0 i) ->
-          String.sub token (i + 1) (String.length token - i - 1)
-      | _ -> token
-    in
-    let rec strip_end token =
-      let n = String.length token in
-      if n > 0 && List.mem token.[n - 1] [ '.'; ','; ';'; ':'; '!'; '?'; '*' ]
-         && not
-              (n >= 4
-              && List.exists
-                   (Filename.check_suffix (String.lowercase_ascii token))
-                   [ ".mp4"; ".mov"; ".m4v" ])
-      then strip_end (String.sub token 0 (n - 1))
-      else token
-    in
-    strip_end token
-  in
-  tokens
-  |> List.map clean
-  |> List.filter (fun token ->
-         token <> ""
-         && (not (String.contains token '*' || String.contains token '?'))
-         && List.exists
-              (Filename.check_suffix (String.lowercase_ascii token))
-              [ ".mp4"; ".mov"; ".m4v" ])
-  |> List.filter_map (fun token ->
-         let file =
-           if starts_with "file:" (String.lowercase_ascii token) then
-             Some
-               (Tui_screens.media_percent_decode
-                  (String.sub token 5 (String.length token - 5)
-                  |> fun rest ->
-                  if starts_with "//" rest then
-                    match String.index_opt (String.sub rest 2 (String.length rest - 2)) '/' with
-                    | Some i ->
-                        String.sub rest (2 + i) (String.length rest - 2 - i)
-                    | None -> rest
-                  else rest))
-           else if
-             String.contains token ':'
-             && not
-                  (String.length token >= 3 && token.[1] = ':'
-                  && (token.[2] = '/' || token.[2] = '\\'))
-           then None (* another scheme names no server file *)
-           else if starts_with "~/" token && home <> "" then
-             Some (Filename.concat home (String.sub token 2 (String.length token - 2)))
-           else if Filename.is_relative token then
-             Some (Filename.concat directory token)
-           else Some token
-         in
-         match file with
-         | Some file when Sys.file_exists file ->
-             Option.map
-               (fun mime -> (file, mime))
-               (Tui_screens.media_mime_of_name file)
-         | _ -> None)
-  |> List.fold_left
-       (fun acc entry ->
-         if List.mem_assoc (fst entry) acc then acc else acc @ [ entry ])
-       []
+  Tui_screens.media_mentioned_videos ~directory
+    ?home:(Sys.getenv_opt "HOME") text
 
 (* model.ts collectSessionMedia over galleryMessages: rich only,
    queued and reverted-away messages hidden *)
@@ -7199,14 +7098,16 @@ let session_gallery state =
                         in
                         let name = json_string fields "name" in
                         let mention = json_mention fields in
+                        let uri_field = json_string fields "uri" in
+                        let data_field = json_string fields "data" in
+                        (* "uri" in file ? file.uri : a data: URI of
+                           file.data (undefined when neither) *)
                         let uri =
-                          match json_string fields "uri" with
-                          | Some uri -> Some uri
+                          match uri_field with
+                          | Some uri -> uri
                           | None ->
-                              Option.map
-                                (fun data ->
-                                  "data:" ^ mime ^ ";base64," ^ data)
-                                (json_string fields "data")
+                              "data:" ^ mime ^ ";base64,"
+                              ^ Option.value data_field ~default:"undefined"
                         in
                         let source =
                           match List.assoc_opt "source" fields with
@@ -7226,39 +7127,46 @@ let session_gallery state =
                               json_string source "type"
                           | _ -> None
                         in
-                        match uri with
-                        | None -> None
-                        | Some uri ->
-                            let duplicate =
-                              starts_with "image/" mime
-                              && source_type = Some "inline"
-                              && mention <> None
-                              &&
-                              let key =
-                                ( mime,
-                                  Option.value name ~default:"",
-                                  Option.value mention ~default:"",
-                                  uri )
-                              in
-                              if List.mem key !seen then true
-                              else begin
-                                seen := key :: !seen;
-                                false
-                              end
-                            in
-                            if duplicate then None
-                            else
-                              let kind =
-                                Tui_screens.media_kind_of ~mime ?name ()
-                              in
-                              if kind = Tui_screens.Media_other then None
-                              else
-                                Some
-                                  (Tui_screens.media_make
-                                     ~id:
-                                       (Printf.sprintf "%s:file:%d" base.id
-                                          index)
-                                     ~kind ~mime ?name ?source ?mention uri))
+                        let duplicate =
+                          (* deduplicateVisibleImages: same mime,
+                             name, description and mention text,
+                             same payload (uri or raw data) once;
+                             an empty mention text does not dedup *)
+                          starts_with "image/" mime
+                          && source_type = Some "inline"
+                          && (match mention with
+                              | Some text -> text <> ""
+                              | None -> false)
+                          &&
+                          let key =
+                            ( mime,
+                              name,
+                              json_string fields "description",
+                              mention,
+                              (match uri_field with
+                               | Some uri -> uri
+                               | None ->
+                                   Option.value data_field
+                                     ~default:"undefined") )
+                          in
+                          if List.mem key !seen then true
+                          else begin
+                            seen := key :: !seen;
+                            false
+                          end
+                        in
+                        if duplicate then None
+                        else
+                          let kind =
+                            Tui_screens.media_kind_of ~mime ?name ()
+                          in
+                          if kind = Tui_screens.Media_other then None
+                          else
+                            Some
+                              (Tui_screens.media_make
+                                 ~id:
+                                   (Printf.sprintf "%s:file:%d" base.id index)
+                                 ~kind ~mime ?name ?source ?mention uri))
                     | _ -> None)
          | Message.Assistant { base; content; time_completed; _ } ->
              let named = ref [] in
@@ -7273,18 +7181,23 @@ let session_gallery state =
                         |> List.mapi (fun index (file, mime) ->
                                (index, file, mime))
                         |> List.filter_map (fun (index, file, mime) ->
+                               (* a file the reply names again keeps
+                                  its first tile; the name is taken
+                                  before the existence check *)
                                if List.mem file !named then None
                                else begin
                                  named := file :: !named;
-                                 Some
-                                   (Tui_screens.media_make
-                                      ~id:
-                                        (Printf.sprintf "%s:text:%d:%d"
-                                           base.id !text_index index)
-                                      ~kind:Tui_screens.Media_video ~mime
-                                      ~name:(Filename.basename file)
-                                      ~path:file
-                                      ("file://" ^ file))
+                                 if not (Sys.file_exists file) then None
+                                 else
+                                   Some
+                                     (Tui_screens.media_make
+                                        ~id:
+                                          (Printf.sprintf "%s:text:%d:%d"
+                                             base.id !text_index index)
+                                        ~kind:Tui_screens.Media_video ~mime
+                                        ~name:
+                                          (Tui_screens.media_basename file)
+                                        (Tui_screens.media_file_url file))
                                end)
                   | Message.Tool { id; state = tool_state; _ } ->
                       (* toolDisplayContent: completed and error
@@ -7303,7 +7216,8 @@ let session_gallery state =
                            | index, Message.ToolFile { uri; mime; name }
                              when (starts_with "data:" uri
                                   && not (Filename.check_suffix uri ","))
-                                  || starts_with "media:" uri ->
+                                  || Tui_screens.media_hash_of_uri uri <> None
+                               ->
                                let kind =
                                  Tui_screens.media_kind_of ~mime ?name ()
                                in
@@ -7332,43 +7246,70 @@ let session_gallery state =
                || field "state" <> Some "completed"
              then []
              else
+               (* /Saved image: (.+) \([^()\r\n]+\)\./, greedy:
+                  the last " (<model>)." on the line ends the path,
+                  which must be a POSIX or Windows absolute path *)
                let prefix = "Saved image: " in
-               let rec find i =
-                 if i + String.length prefix > String.length text then None
-                 else if String.sub text i (String.length prefix) = prefix
-                 then Some (i + String.length prefix)
-                 else find (i + 1)
+               let saved_image_file =
+                 let n = String.length text in
+                 let rec occurrence i =
+                   if i + String.length prefix > n then None
+                   else if String.sub text i (String.length prefix) <> prefix
+                   then occurrence (i + 1)
+                   else
+                     let start = i + String.length prefix in
+                     let line_end =
+                       let rec go j =
+                         if j >= n || text.[j] = '\n' || text.[j] = '\r'
+                         then j
+                         else go (j + 1)
+                       in
+                       go start
+                     in
+                     (* candidate " (" splits, longest path first *)
+                     let rec split j =
+                       if j <= start then occurrence (i + 1)
+                       else if
+                         text.[j] = ' ' && j + 1 < line_end
+                         && text.[j + 1] = '('
+                       then
+                         let rec close k =
+                           if k >= line_end then None
+                           else if text.[k] = ')' then Some k
+                           else if text.[k] = '(' then None
+                           else close (k + 1)
+                         in
+                         match close (j + 2) with
+                         | Some k
+                           when k > j + 2 && k + 1 < n && text.[k + 1] = '.' ->
+                             Some (String.sub text start (j - start))
+                         | _ -> split (j - 1)
+                       else split (j - 1)
+                     in
+                     split (line_end - 1)
+                 in
+                 occurrence 0
                in
-               (match find 0 with
-                | None -> []
-                | Some start -> (
-                    let rest =
-                      String.sub text start (String.length text - start)
-                    in
-                    (* up to " (<model>)." *)
-                    let rec cut i =
-                      if i + 2 >= String.length rest then None
-                      else if
-                        rest.[i] = ' ' && rest.[i + 1] = '('
-                      then Some (String.sub rest 0 i)
-                      else cut (i + 1)
-                    in
-                    match cut 0 with
-                    | Some file
-                      when Filename.is_relative file = false
-                           || (String.length file >= 3 && file.[1] = ':') ->
-                        [
-                          Tui_screens.media_make
-                            ~id:(base.id ^ ":generated")
-                            ~kind:Tui_screens.Media_image
-                            ~mime:
-                              (Option.value
-                                 (Tui_screens.media_mime_of_name file)
-                                 ~default:"image/png")
-                            ~name:(Tui_screens.media_basename file)
-                            ~path:file ("file://" ^ file);
-                        ]
-                    | _ -> []))
+               (match saved_image_file with
+                | Some file
+                  when (String.length file >= 1 && file.[0] = '/')
+                       || (String.length file >= 3
+                          && ((file.[0] >= 'a' && file.[0] <= 'z')
+                             || (file.[0] >= 'A' && file.[0] <= 'Z'))
+                          && file.[1] = ':'
+                          && (file.[2] = '\\' || file.[2] = '/')) ->
+                    [
+                      Tui_screens.media_make
+                        ~id:(base.id ^ ":generated")
+                        ~kind:Tui_screens.Media_image
+                        ~mime:
+                          (Option.value
+                             (Tui_screens.media_mime_of_name file)
+                             ~default:"image/png")
+                        ~name:(Tui_screens.media_basename file)
+                        (Tui_screens.media_file_url file);
+                    ]
+                | _ -> [])
          | _ -> [])
 
 let open_media_viewer state items index ?(playing = true) ?(position = 0.)
@@ -15834,6 +15775,7 @@ let media_mouse_click (state : state) kind x y =
           if
             x >= left && offset < shown
             && x - left - (offset * (card_w + 2)) < card_w
+            && first + offset <> state.image_index
           then
             Some
               ( open_panel
@@ -18849,7 +18791,6 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                           media_position = 0.;
                           media_playing = true;
                           media_zoom = 1.;
-                          media_osd = None;
                         }
                   in
                   let seek target message =
@@ -18905,7 +18846,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                         (flash
                            { state with media_volume = volume }
                            (Printf.sprintf "Volume %d%%"
-                              (int_of_float (volume *. 100.))))
+                              (int_of_float
+                                 (Float.round (volume *. 100.)))))
                   in
                   match key with
                   | Tui_dialog.Escape | Tui_dialog.Ctrl_c
@@ -18952,7 +18894,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       if not playable then (state, Continue)
                       else
                         seek
-                          (state.media_position +. (1. /. 30.))
+                          ((Float.round (state.media_position *. 30.) +. 1.)
+                          /. 30.)
                           "Next frame"
                         |> fun (state, action) ->
                         ( { state with media_playing = false }, action )
@@ -18960,7 +18903,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       if not playable then (state, Continue)
                       else
                         seek
-                          (state.media_position -. (1. /. 30.))
+                          ((Float.round (state.media_position *. 30.) -. 1.)
+                          /. 30.)
                           "Previous frame"
                         |> fun (state, action) ->
                         ( { state with media_playing = false }, action )
@@ -18984,7 +18928,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                            (if muted then "Muted"
                             else
                               Printf.sprintf "Volume %d%%"
-                                (int_of_float (state.media_volume *. 100.))))
+                                (int_of_float
+                                   (Float.round
+                                      (state.media_volume *. 100.)))))
                   | Tui_dialog.Char "l" ->
                       let loop = not state.media_loop in
                       keep
