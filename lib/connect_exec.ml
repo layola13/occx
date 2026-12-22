@@ -306,19 +306,10 @@ let handle t state (action : Tui_app.action) =
           | Some item -> reopen_accounts t state item.Connect.id
           | None -> refresh t state)
       | Error message ->
-          let state = toast_error state message in
-          (match integration with
-           | Some item ->
-               Tui_app.set_connect_view state
-                 (Some
-                    (Tui_app.Connect_rename_account
-                       {
-                         integration_id = item.Connect.id;
-                         credential_id;
-                         text = label;
-                         cursor = String.length label;
-                       }))
-           | None -> state))
+          (* the rename prompt is still open (submit does not
+             close it): toast over it, entered text and cursor
+             survive for a retry *)
+          toast_error state message)
   | Tui_app.Connect_account_delete credential_id -> (
       let integration = integration_of_credential t credential_id in
       let identity, count, name =

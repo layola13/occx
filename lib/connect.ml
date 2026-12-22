@@ -1000,6 +1000,72 @@ let form_multi_initial (field : Auth_login.form_field) =
         items
   | _ -> []
 
+(* dialogs/integration/form.rs text()/submit_text(): the input is
+   trimmed with Rust whitespace; an empty optional answer is
+   skipped; a number/integer parses as f64 (empty required is 0,
+   an unparseable or non-finite value fails validation as
+   "Expected a number") and is stored as a number, so its JSON
+   spelling is canonical ("+1"/".5"/"01" never reach the wire).
+   Rust f64 grammar: sign?, then inf/infinity/nan (any case) or
+   digits with an optional fraction/exponent (".5", "5.", "5.e3");
+   hex and underscores do not parse. *)
+let parse_form_f64 text =
+  let n = String.length text in
+  let lower = String.lowercase_ascii text in
+  let body =
+    if n > 0 && (text.[0] = '+' || text.[0] = '-') then
+      String.sub lower 1 (n - 1)
+    else lower
+  in
+  if body = "inf" || body = "infinity" || body = "nan" then
+    Some (float_of_string text)
+  else
+    let i = ref 0 in
+    if !i < n && (text.[!i] = '+' || text.[!i] = '-') then incr i;
+    let digits = ref 0 in
+    while !i < n && text.[!i] >= '0' && text.[!i] <= '9' do
+      incr i; incr digits
+    done;
+    let fraction = ref 0 in
+    if !i < n && text.[!i] = '.' then begin
+      incr i;
+      while !i < n && text.[!i] >= '0' && text.[!i] <= '9' do
+        incr i; incr fraction
+      done
+    end;
+    let exponent_ok =
+      if !i < n && (text.[!i] = 'e' || text.[!i] = 'E') then begin
+        incr i;
+        if !i < n && (text.[!i] = '+' || text.[!i] = '-') then incr i;
+        let start = !i in
+        while !i < n && text.[!i] >= '0' && text.[!i] <= '9' do incr i done;
+        !i > start
+      end
+      else true
+    in
+    if (!digits > 0 || !fraction > 0) && exponent_ok && !i = n then
+      float_of_string_opt text
+    else None
+
+let form_text_value (field : Auth_login.form_field) input =
+  let text = Fuzzy.trim_rust input in
+  if text = "" && not field.required then None
+  else
+    match field.field_type with
+    | "number" | "integer" ->
+        let value =
+          if text = "" then Some 0. else parse_form_f64 text
+        in
+        (match value with
+         | Some number when Float.is_finite number ->
+             Some (Json.Number (Json.js_number_text number))
+         | Some number ->
+             (* inf/nan: validation rejects non-finite numbers *)
+             Some (Json.Number (if Float.is_nan number then "nan"
+                                else if number > 0. then "inf" else "-inf"))
+         | None -> Some (Json.String text))
+    | _ -> Some (Json.String text)
+
 let skip_title = "Skip"
 let type_your_own_title = "Type your own answer"
 let continue_title = "Continue"
