@@ -268,8 +268,9 @@ let open_dialog ?theme ?color_enabled ~now_ms ~home ~current_directory
              ~current:(project.canonical = current_directory)
              ())
   in
+  (* dialog-open.tsx: sectionNavigation (alt+up/down) *)
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
-    ~size:Tui_dialog.Large ~title:open_title
+    ~size:Tui_dialog.Large ~title:open_title ~section_navigation:true
     ~title_placeholder:open_placeholder (session_items @ project_items)
 
 (* worktreeOptions(): canonical first, then current, deduped *)
@@ -307,7 +308,7 @@ let open_worktrees_dialog ?theme ?color_enabled ~home ~project_name ~canonical
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
     ~size:Tui_dialog.Large
     ~title:(Option.value project_name ~default:"Project" ^ " / Worktrees")
-    ~title_placeholder:open_worktrees_placeholder
+    ~title_placeholder:open_worktrees_placeholder ~section_navigation:true
     ~footer_actions:[ ("new worktree", "ctrl+n") ] ~footer_secondary:1
     ~empty_view:open_empty ~no_match_view:open_no_matching_worktrees items
 

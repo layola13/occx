@@ -94,6 +94,8 @@ type state = {
   no_match_view : string option; (* replaces "No results found" *)
   empty_error : bool; (* empty view in feedback-error color *)
   skip_filter : bool; (* DialogSelect skipFilter: caller searches *)
+  section_navigation : bool; (* DialogSelect sectionNavigation:
+                                alt+up/down jump between categories *)
   buttons : string list; (* DialogButtons row, active = selected *)
   footer_text : string option; (* muted footer line *)
   hide_list : bool; (* alert/confirm/prompt body, no select list *)
@@ -127,6 +129,7 @@ let group_order items =
 let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     ?(footer_actions = []) ?(footer_secondary = 0) ?description ?(search_in_title = false) ?(render_filter = true)
     ?empty_view ?no_match_view ?(empty_error = false) ?(skip_filter = false)
+    ?(section_navigation = false)
     ?(buttons = []) ?footer_text ?(hide_list = false) ?(centered = false)
     ?(fit = false) ?(new_designs = true)
     ?(theme = Tui_theme.default)
@@ -167,6 +170,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     no_match_view;
     empty_error;
     skip_filter;
+    section_navigation;
     buttons;
     footer_text;
     hide_list;
@@ -341,9 +345,10 @@ let default_commands =
     cmd "location.reload" (I18n.tr "Reload configuration") (I18n.tr "System");
     cmd "opencode.debug" (I18n.tr "View debug info") (I18n.tr "System");
     cmd "theme.switch" (I18n.tr "Switch theme") (I18n.tr "System");
-    cmd "docs.open" (I18n.tr "Open docs") (I18n.tr "Help");
-    cmd ~shortcut:"ctrl+c,ctrl+d,ctrl+x q" "app.exit" (I18n.tr "Exit the app") (I18n.tr "Help");
-    cmd "app.console" (I18n.tr "Toggle console") (I18n.tr "Help");
+    cmd "docs.open" (I18n.tr "Open docs") (I18n.tr "System");
+    cmd ~shortcut:"ctrl+c,ctrl+d,ctrl+x q" "app.exit" (I18n.tr "Exit the app")
+      (I18n.tr "System");
+    cmd "app.console" (I18n.tr "Toggle console") (I18n.tr "System");
     cmd
       ~description:
         "One-shot answer from the session's context without adding to \
@@ -359,6 +364,10 @@ let default_commands =
     cmd ~shortcut:"ctrl+shift+t" "session.tab.reopen" "Reopen closed tab"
       (I18n.tr "Session");
     cmd ~shortcut:"ctrl+x enter" "prompt.queue" "Queue prompt" "Prompt";
+    (* prompt/index.tsx: enabled only with image/media attachments;
+       title follows the rich-media experiment *)
+    cmd ~shortcut:"ctrl+x i" "prompt.images.view" "View image attachments"
+      "Prompt";
     cmd "prompt.skills" (I18n.tr "Skills") "Prompt";
     cmd "prompt.stash" "Stash prompt" "Prompt";
     cmd "prompt.stash.pop" "Stash pop" "Prompt";
@@ -376,16 +385,34 @@ let default_commands =
     (* routes/session palette commands (session route only,
        filtered out of the home palette) *)
     cmd "session.rename" (I18n.tr "Rename session") (I18n.tr "Session");
+    cmd ~shortcut:"ctrl+x g" "session.timeline" (I18n.tr "Jump to message")
+      (I18n.tr "Session");
     cmd "session.fork" (I18n.tr "Fork session") (I18n.tr "Session");
     cmd "session.compact" (I18n.tr "Compact session") (I18n.tr "Session");
     cmd "session.undo" (I18n.tr "Undo previous message") (I18n.tr "Session");
     cmd "session.redo" (I18n.tr "Redo") (I18n.tr "Session");
-    cmd "session.copy" (I18n.tr "Copy last assistant message") (I18n.tr "Session");
+    cmd ~shortcut:"ctrl+x y" "messages.copy"
+      (I18n.tr "Copy last assistant message") (I18n.tr "Session");
     cmd "session.copy.id" (I18n.tr "Copy session ID") (I18n.tr "Session");
+    cmd "session.copy" "Copy session transcript" (I18n.tr "Session");
     cmd "session.export" (I18n.tr "Export session transcript") (I18n.tr "Session");
+    cmd "session.child.first" "Toggle subagent picker" (I18n.tr "Session");
     cmd "session.media.view" "View media" (I18n.tr "Session");
-    cmd "session.queued_prompts" "View queued prompts" (I18n.tr "Session");
+    cmd "session.queued_prompts" "View queued prompts" "Prompt";
     cmd "session.find" (I18n.tr "Find in session") (I18n.tr "Session");
+    (* component/session-frame.tsx palette commands; sidebar and
+       terminal titles follow the open pane, terminal rows only
+       register while session terminals are available, and
+       terminal.close only while the terminal pane is open *)
+    cmd ~shortcut:"ctrl+x b" "session.sidebar.toggle" "Show sidebar"
+      (I18n.tr "Session");
+    cmd ~shortcut:"ctrl+x t" "terminal.toggle" "Show terminal pane"
+      (I18n.tr "Session");
+    cmd ~shortcut:"ctrl+x down" "terminal.select" "Select terminal"
+      (I18n.tr "Session");
+    cmd ~shortcut:"ctrl+x up" "terminal.close" "Close terminal pane"
+      (I18n.tr "Session");
+    cmd "session.terminal" "New terminal" (I18n.tr "Session");
     (* routes/session globalCommands: session route only, filtered
        out of the home palette by command_palette ~home *)
     cmd ~palette:false ~shortcut:"pageup" "session.page.up" (I18n.tr "Page up") (I18n.tr "Session");
@@ -409,10 +436,13 @@ let default_commands =
 
 let session_only_commands =
   [
-    "session.rename"; "session.fork"; "session.compact";
-    "session.undo"; "session.redo"; "session.copy";
-    "session.copy.id"; "session.export"; "session.media.view";
+    "session.rename"; "session.timeline"; "session.fork";
+    "session.compact"; "session.undo"; "session.redo";
+    "messages.copy"; "session.copy"; "session.copy.id";
+    "session.export"; "session.child.first"; "session.media.view";
     "session.queued_prompts"; "session.find";
+    "session.sidebar.toggle"; "terminal.toggle"; "terminal.select";
+    "terminal.close"; "session.terminal";
     "session.page.up"; "session.page.down"; "session.line.up";
     "session.line.down"; "session.half.page.up"; "session.half.page.down";
     "session.first"; "session.last"; "session.toggle.scrollbar";
@@ -520,7 +550,9 @@ let truncate_chars limit text =
 let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(home = false) ?(has_sessions = false) ?(connected = false)
     ?(has_variants = false) ?(has_compaction_fold = false)
-    ?(has_session_find = false)
+    ?(has_session_find = false) ?(sidebar_open = false)
+    ?(terminal_open = false) ?(terminal_available = true)
+    ?(has_image_attachments = false) ?(rich_media = false)
     ?(settings = []) ?(sessions = [])
     ?(projects = []) ?(filter = "") ?remote_session ?(searching = false)
     () =
@@ -538,9 +570,32 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
            (* routes/session: session.find enabled only with the
               session-find experiment *)
            && (item.id <> "session.find" || has_session_find)
+           (* prompt/index.tsx: enabled only with attachments *)
+           && (item.id <> "prompt.images.view" || has_image_attachments)
+           (* session-frame.tsx: terminal rows register only while
+              session terminals are available; close only while
+              the terminal pane is open *)
+           && (not
+                 (List.mem item.id
+                    [ "terminal.toggle"; "terminal.select";
+                      "terminal.close"; "session.terminal" ])
+               || terminal_available)
+           && (item.id <> "terminal.close" || terminal_open)
            && not (home && List.mem item.id session_only_commands))
-    |> List.map (fun item ->
-           make_item ~value:item.id ~title:item.title
+    |> List.map (fun (item : command) ->
+           let title =
+             match item.id with
+             | "session.sidebar.toggle" ->
+                 if sidebar_open then "Hide sidebar" else "Show sidebar"
+             | "terminal.toggle" ->
+                 if terminal_open then "Hide terminal pane"
+                 else "Show terminal pane"
+             | "prompt.images.view" ->
+                 if rich_media then "View media attachments"
+                 else "View image attachments"
+             | _ -> item.title
+           in
+           make_item ~value:item.id ~title
              ?description:item.description ~category:item.group
              ~search_text:
                (item.id
@@ -1126,6 +1181,48 @@ let move (state : state) delta =
     let next = if raw < 0 then count - 1 else if raw >= count then 0 else raw in
     { state with selected = next; navigated = true; scroll_reveal = true }
 
+(* dialog-select.tsx moveSection: jump to the first row of the
+   next/previous category section, wrapping around; sections are
+   the grouped (first-seen category) order of visible rows. A
+   flattened list (flat && filtering) is one unnamed section, and
+   a missing selection counts as section -1, exactly as the
+   original's findIndex arithmetic. *)
+let move_section (state : state) direction =
+  let options = visible_options state in
+  let sections =
+    if state.flat && state.filter <> "" then
+      match options with [] -> [] | _ -> [ ("", 0) ]
+    else
+      List.fold_left
+        (fun acc (index, (item : item)) ->
+          let category = Option.value item.category ~default:"" in
+          if List.exists (fun (name, _) -> name = category) acc then acc
+          else acc @ [ (category, index) ])
+        []
+        (List.mapi (fun index item -> (index, item)) options)
+  in
+  match sections with
+  | [] -> state
+  | _ ->
+      let count = List.length sections in
+      let current_index =
+        match selected_option state with
+        | None -> -1
+        | Some current ->
+            let category = Option.value current.category ~default:"" in
+            let rec find index = function
+              | [] -> -1
+              | (name, _) :: rest ->
+                  if name = category then index else find (index + 1) rest
+            in
+            find 0 sections
+      in
+      let next =
+        List.nth sections
+          (((current_index + direction) mod count + count) mod count)
+      in
+      { state with selected = snd next; navigated = true; scroll_reveal = true }
+
 (* Delete one grapheme cluster, not one code point: combining
    marks / ZWJ emoji / flags must not split (2.6.1 non-ASCII
    input class). *)
@@ -1144,7 +1241,11 @@ let step_bound bindings key_string (state : state) key =
     | Some ks -> Tui_keybind.matches bindings name ks
     | None -> false
   in
-  if bound "dialog.select.prev" then (move state (-1), Continue)
+  if state.section_navigation && key_string = Some "alt+up" then
+    (move_section state (-1), Continue)
+  else if state.section_navigation && key_string = Some "alt+down" then
+    (move_section state 1, Continue)
+  else if bound "dialog.select.prev" then (move state (-1), Continue)
   else if bound "dialog.select.next" then (move state 1, Continue)
   else if bound "dialog.select.page_up" then (move state (-10), Continue)
   else if bound "dialog.select.page_down" then (move state 10, Continue)
