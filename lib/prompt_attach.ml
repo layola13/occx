@@ -158,9 +158,34 @@ let file_url_of_path path =
         (resolve_segments ~keep:0 ~trailing:(trailing_slash path)
            (String.split_on_char '/' absolute))
 
+(* resolvePastedAttachments: path.resolve(filepath) -- absolute and
+   lexically normalized, so "./sub/../a.png" and "/tmp//a.png"
+   store the resolved path, not the pasted spelling. A Windows
+   drive/UNC spelling is left as pasted (its flavor resolves on
+   that platform, as file_url_of_path keeps it). *)
 let absolute_path path =
-  if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
-  else path
+  let windows_drive =
+    String.length path >= 3
+    && ((path.[0] >= 'a' && path.[0] <= 'z')
+       || (path.[0] >= 'A' && path.[0] <= 'Z'))
+    && path.[1] = ':' && (path.[2] = '\\' || path.[2] = '/')
+  in
+  if windows_drive || String.starts_with ~prefix:"\\\\" path then path
+  else
+    let absolute =
+      if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+      else path
+    in
+    let segments =
+      List.fold_left
+        (fun acc segment ->
+          match segment with
+          | "" | "." -> acc
+          | ".." -> ( match acc with _ :: rest -> rest | [] -> [])
+          | segment -> segment :: acc)
+        [] (String.split_on_char '/' absolute)
+    in
+    "/" ^ String.concat "/" (List.rev segments)
 
 (* String::from_utf8_lossy: valid sequences copy verbatim, each
    maximal invalid subpart becomes one U+FFFD. *)
@@ -259,10 +284,7 @@ let read_local ?(video = false) path max_bytes =
                {
                  uri = "data:" ^ mime ^ ";base64," ^ base64 content;
                  filename = Filename.basename path;
-                 path =
-                   (if Filename.is_relative path then
-                      Filename.concat (Sys.getcwd ()) path
-                    else path);
+                 path = absolute_path path;
                })
       | None -> None)
 
@@ -948,10 +970,13 @@ let history_path state_dir = Filename.concat state_dir "prompt-history.jsonl"
 let prompt_media_directory state_dir =
   Filename.concat state_dir "prompt-media"
 
-(* keptVideoExtension: known mime -> its extension, else the subtype
-   stripped to word chars, + and -. *)
+(* keptVideoExtension: known mime -> its extension, else
+   type.slice("video/".length) stripped to word chars, + and -.
+   toLowerCase is full Unicode: a subtype spelled with U+212A
+   (Kelvin) or U+0130 folds to ASCII k/i and survives the strip,
+   where an ASCII-only fold dropped it. *)
 let kept_extension mime =
-  let mime = String.lowercase_ascii mime in
+  let mime = Tui_input.lowercase_unicode mime in
   let known =
     List.find_map
       (fun ext ->
@@ -962,10 +987,13 @@ let kept_extension mime =
   match known with
   | Some ext -> ext
   | None ->
+      (* slice(6), not after the slash: "image/heic" sheds the
+         slash in the strip, and a slashless type keeps only
+         what follows its sixth character *)
       let subtype =
-        match String.index_opt mime '/' with
-        | Some i -> String.sub mime (i + 1) (String.length mime - i - 1)
-        | None -> mime
+        if String.length mime > 6 then
+          String.sub mime 6 (String.length mime - 6)
+        else ""
       in
       let buf = Buffer.create (String.length subtype + 1) in
       Buffer.add_char buf '.';
@@ -2086,7 +2114,29 @@ let kept_uri (f : Tui_input.file_chip) =
         | None -> None
         | Some content ->
             let mime =
-              match mime_of_path path with
+              (* Bun.file(path).type: the full extension table, not
+                 the attachable subset -- a kept .heic/.bmp/.tiff
+                 image or .mkv/.avi video reads back under its own
+                 type, not the video/<ext> fallback *)
+              let bun_mime =
+                match extension_of_path path with
+                | ".bmp" -> Some "image/bmp"
+                | ".tif" | ".tiff" -> Some "image/tiff"
+                | ".heic" -> Some "image/heic"
+                | ".heif" -> Some "image/heif"
+                | ".ico" -> Some "image/x-icon"
+                | ".apng" -> Some "image/apng"
+                | ".webm" -> Some "video/webm"
+                | ".mkv" -> Some "video/x-matroska"
+                | ".avi" -> Some "video/x-msvideo"
+                | ".ogv" -> Some "video/ogg"
+                | ".mpeg" | ".mpg" -> Some "video/mpeg"
+                | ".3gp" -> Some "video/3gpp"
+                | ".wmv" -> Some "video/x-ms-wmv"
+                | ".flv" -> Some "video/x-flv"
+                | _ -> mime_of_path path
+              in
+              match bun_mime with
               | Some mime
                 when String.length mime >= 6
                      && (String.sub mime 0 6 = "video/"

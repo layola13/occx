@@ -2209,15 +2209,49 @@ let open_editor ?cwd ?(suspend = fun () -> ()) ?(resume = fun () -> ()) value =
       | Error _ as error -> error
       | Ok file ->
           suspend ();
-          (* waitpid reports OCaml's abstract signal numbers *)
+          (* waitpid reports OCaml's abstract signal numbers; the
+             original's exit signal is Node's name string, so an
+             editor killed by SIGSEGV/SIGUSR1 reads as that name,
+             not a number *)
           let signal_name signal =
-            if signal = Sys.sighup then "SIGHUP"
-            else if signal = Sys.sigint then "SIGINT"
-            else if signal = Sys.sigquit then "SIGQUIT"
-            else if signal = Sys.sigabrt then "SIGABRT"
-            else if signal = Sys.sigkill then "SIGKILL"
-            else if signal = Sys.sigterm then "SIGTERM"
-            else string_of_int signal
+            let table =
+              [
+                (Sys.sighup, "SIGHUP"); (Sys.sigint, "SIGINT");
+                (Sys.sigquit, "SIGQUIT"); (Sys.sigill, "SIGILL");
+                (Sys.sigtrap, "SIGTRAP"); (Sys.sigabrt, "SIGABRT");
+                (Sys.sigbus, "SIGBUS"); (Sys.sigfpe, "SIGFPE");
+                (Sys.sigkill, "SIGKILL"); (Sys.sigusr1, "SIGUSR1");
+                (Sys.sigsegv, "SIGSEGV"); (Sys.sigusr2, "SIGUSR2");
+                (Sys.sigpipe, "SIGPIPE"); (Sys.sigalrm, "SIGALRM");
+                (Sys.sigterm, "SIGTERM"); (Sys.sigchld, "SIGCHLD");
+                (Sys.sigcont, "SIGCONT"); (Sys.sigstop, "SIGSTOP");
+                (Sys.sigtstp, "SIGTSTP"); (Sys.sigttin, "SIGTTIN");
+                (Sys.sigttou, "SIGTTOU"); (Sys.sigurg, "SIGURG");
+                (Sys.sigxcpu, "SIGXCPU"); (Sys.sigxfsz, "SIGXFSZ");
+                (Sys.sigvtalrm, "SIGVTALRM"); (Sys.sigprof, "SIGPROF");
+                (Sys.sigpoll, "SIGIO"); (Sys.sigsys, "SIGSYS");
+              ]
+            in
+            match List.assoc_opt signal table with
+            | Some name -> name
+            | None when signal > 0 ->
+                (* an OS signal with no Sys code arrives as its
+                   positive number; name it from the Linux table *)
+                let names =
+                  [
+                    "SIGHUP"; "SIGINT"; "SIGQUIT"; "SIGILL"; "SIGTRAP";
+                    "SIGABRT"; "SIGBUS"; "SIGFPE"; "SIGKILL"; "SIGUSR1";
+                    "SIGSEGV"; "SIGUSR2"; "SIGPIPE"; "SIGALRM"; "SIGTERM";
+                    "SIGSTKFLT"; "SIGCHLD"; "SIGCONT"; "SIGSTOP";
+                    "SIGTSTP"; "SIGTTIN"; "SIGTTOU"; "SIGURG"; "SIGXCPU";
+                    "SIGXFSZ"; "SIGVTALRM"; "SIGPROF"; "SIGWINCH"; "SIGIO";
+                    "SIGPWR"; "SIGSYS";
+                  ]
+                in
+                (match List.nth_opt names (signal - 1) with
+                 | Some name -> name
+                 | None -> string_of_int signal)
+            | None -> string_of_int signal
           in
           let result =
             try
