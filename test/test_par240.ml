@@ -35,7 +35,7 @@ let model_entry ?(favorite = false) ?(free = false) ?recent_rank
     free;
     detail_text = None;
     recent_rank;
-    favorite_rank;
+    favorite_rank; family = None; variants = []; facts_text = ""; deprecated = false;
   }
 
 let make_state ?(models = []) ?(integrations = []) ?(variants = [])
@@ -131,7 +131,9 @@ let () =
     | None -> failwith "no model dialog"
   in
   let before = values dialog in
-  assert_ (before = [ "p1/alpha"; "p1/beta"; "p2/gamma" ])
+  (* dialogs/model.rs: a Favorites model stays in its provider
+     group too (par276), so alpha lists twice *)
+  assert_ (before = [ "p1/alpha"; "p1/alpha"; "p1/beta"; "p2/gamma" ])
     "favorites section first";
   (* footer title follows selection: alpha is favorite *)
   let dialog = { dialog with Tui_dialog.selected = 0 } in
@@ -139,7 +141,7 @@ let () =
     (List.mem ("unfavorite", "ctrl+f")
        (Tui_dialog.effective_footer_actions dialog))
     "footer unfavorite on favorite row";
-  let dialog = { dialog with Tui_dialog.selected = 1 } in
+  let dialog = { dialog with Tui_dialog.selected = 2 } in
   assert_
     (List.mem ("favorite", "ctrl+f")
        (Tui_dialog.effective_footer_actions dialog))
@@ -174,7 +176,9 @@ let () =
     | None -> failwith "no reopened dialog"
   in
   (* most recently favorited first, as favoriteModels prepends *)
-  assert_ (values dialog = [ "p1/beta"; "p1/alpha"; "p2/gamma" ])
+  assert_
+    (values dialog
+     = [ "p1/beta"; "p1/alpha"; "p1/alpha"; "p1/beta"; "p2/gamma" ])
     "reopen reorders favorites";
 
   (* --- recent entry semantics --- *)

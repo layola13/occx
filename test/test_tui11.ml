@@ -118,7 +118,7 @@ let () =
         name = "Big Pickle";
         favorite = false;
         detail_text = None;
-        recent_rank = None; favorite_rank = None;
+        recent_rank = None; favorite_rank = None; family = None; variants = []; facts_text = ""; deprecated = false;
         free = true;
       };
     ]

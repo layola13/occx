@@ -564,6 +564,10 @@ type action =
   | Model_selected of string
       (* local.model.set(..., { recent: true }) and cycleFavorite:
          the caller persists the recent entry *)
+  | Model_selected_variant of string * string
+      (* dialogs/model.rs choose_variant: a search naming a variant
+         (`astra high`) selects the model and sets the variant in
+         one step; the caller persists both *)
   | Model_cycled of string
       (* local.model.cycle (recent cycle): no recent entry added *)
   | Agent_selected of string
@@ -10724,7 +10728,49 @@ let select_dialog state kind value =
         let tabs, _ = Tui_sidebar.activate state.tabs id in
         ({ state with tabs }, Activate_session id)
       else dispatch_command state value
-  | Models ->
+  | Models -> (
+      let prior_item =
+        match prior_dialog with
+        | Some (Models, dialog) -> Tui_dialog.selected_option dialog
+        | _ -> None
+      in
+      match prior_item with
+      | Some item when item.Tui_dialog.model_more <> None ->
+          (* dialogs/model.rs on_select: Enter on a `+N more` row
+             lists the group's older versions in place; the
+             selection index stays (reconcile), the filter and the
+             groups already expanded stay *)
+          let category = Option.get item.Tui_dialog.model_more in
+          let state = open_dialog state Models in
+          (match (prior_dialog, state.dialog) with
+           | Some (Models, prior), Some (Models, rebuilt) ->
+               let expanded =
+                 if List.mem category prior.Tui_dialog.model_expanded
+                 then prior.Tui_dialog.model_expanded
+                 else category :: prior.Tui_dialog.model_expanded
+               in
+               let rebuilt =
+                 {
+                   rebuilt with
+                   Tui_dialog.filter = prior.Tui_dialog.filter;
+                   model_expanded = expanded;
+                   navigated = prior.Tui_dialog.navigated;
+                   scroll_offset = prior.Tui_dialog.scroll_offset;
+                 }
+               in
+               let count =
+                 List.length (Tui_dialog.visible_options rebuilt)
+               in
+               let rebuilt =
+                 {
+                   rebuilt with
+                   Tui_dialog.selected =
+                     max 0 (min prior.Tui_dialog.selected (count - 1));
+                 }
+               in
+               ({ state with dialog = Some (Models, rebuilt) }, Continue)
+           | _ -> (state, Continue))
+      | _ ->
       let provider, model =
         match String.index_opt value '/' with
         | Some index ->
@@ -10740,7 +10786,18 @@ let select_dialog state kind value =
           state.models
       in
       let variants =
-        Option.value (List.assoc_opt value state.model_variants) ~default:[]
+        match entry with
+        | Some entry when entry.variants <> [] -> entry.variants
+        | _ ->
+            Option.value (List.assoc_opt value state.model_variants)
+              ~default:[]
+      in
+      (* dialogs/model.rs choose_variant: a search that named a
+         variant sets it with the model, no variant dialog *)
+      let picked =
+        match prior_item with
+        | Some item -> item.Tui_dialog.picked_variant
+        | None -> None
       in
       (* dialog-model.tsx select(): set the model, then cur =
          variant.current() (the saved per-model preference); cur in
@@ -10748,6 +10805,9 @@ let select_dialog state kind value =
          (Select variant: Default first, then named variants), an
          empty list clears. *)
       let variant =
+        match picked with
+        | Some _ as picked -> picked
+        | None ->
         (* local.tsx selectModel (session route): reselecting the
            current model keeps its current variant instead of
            falling back to the saved preference *)
@@ -10800,7 +10860,10 @@ let select_dialog state kind value =
         if variant = None && variants <> [] then open_dialog state Variants
         else state
       in
-      (state, Model_selected value)
+      ( state,
+        match picked with
+        | Some variant -> Model_selected_variant (value, variant)
+        | None -> Model_selected value ))
   | Agents ->
       let app = state.live.app in
       let tui = { app.tui with Tui.agent = value } in
@@ -11806,7 +11869,13 @@ let tick ?now state =
              {
                state with
                dialog =
-                 Some (Models, { rebuilt with Tui_dialog.filter = dialog.filter });
+                 Some
+                   ( Models,
+                     {
+                       rebuilt with
+                       Tui_dialog.filter = dialog.filter;
+                       model_expanded = dialog.model_expanded;
+                     } );
              }
          | _ -> state)
   | _, Some due when now >= due -> { state with model_discover_until = None }
@@ -12245,7 +12314,7 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                      | Goal_command _ | Composer_interrupt _
                      | Composer_select _ | Terminal_input _
                      | Palette_session_lookup _ | Model_selected _
-                     | Model_cycled _
+                     | Model_selected_variant _ | Model_cycled _
                      | Agent_selected _ | Theme_selected _
                      | Variant_selected _ | Setting_changed _
                      | Copy_selection _ | Copy_with_toast _
@@ -25174,6 +25243,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             (* dialog-model.tsx footer action ctrl+f toggleFavorite *)
             match Tui_dialog.selected_option dialog with
             | None -> (state, Continue)
+            | Some item when item.Tui_dialog.model_more <> None ->
+                (* dialogs/model.rs favorite action: a `+N more`
+                   row is no model *)
+                (state, Continue)
             | Some item ->
                 (state, Command ("model.favorite:" ^ item.Tui_dialog.value)))
         | Some (Workspaces, dialog)

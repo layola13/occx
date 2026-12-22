@@ -21,7 +21,7 @@ let model id ?(favorite = false) ?favorite_rank ?recent_rank () :
     model_id = id;
     name = id;
     favorite;
-    favorite_rank;
+    favorite_rank; family = None; variants = []; facts_text = ""; deprecated = false;
     recent_rank;
     free = false;
     detail_text = None;

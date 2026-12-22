@@ -10,7 +10,7 @@ let entry ~provider_id ~provider_name id name ?(favorite = false)
     favorite;
     free;
     detail_text = None;
-    recent_rank; favorite_rank = None;
+    recent_rank; favorite_rank = None; family = None; variants = []; facts_text = ""; deprecated = false;
   }
 
 let () =

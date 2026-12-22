@@ -36,7 +36,7 @@ let model_entry provider_id model_id recent_rank favorite_rank =
     free = false;
     detail_text = None;
     recent_rank;
-    favorite_rank;
+    favorite_rank; family = None; variants = []; facts_text = ""; deprecated = false;
   }
 
 let () =

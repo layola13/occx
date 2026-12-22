@@ -90,7 +90,7 @@ let () =
       free = false;
       detail_text = None;
       recent_rank = Some 0;
-      favorite_rank = Some 0;
+      favorite_rank = Some 0; family = None; variants = []; facts_text = ""; deprecated = false;
     }
   in
   let dialog =

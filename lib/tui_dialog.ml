@@ -50,6 +50,21 @@ type item = {
       (* dialogs/model.rs Row.recent: search tier tie-break *)
   order_rank : int option;
       (* dialogs/model.rs catalog position: final search tie-break *)
+  model_variants : string list;
+      (* dialogs/model.rs Row.variants: variant ids a search word
+         can name (`astra high`) *)
+  picked_variant : string option;
+      (* dialogs/model.rs Catalog.picked: the variant this search
+         result's Enter sets with the model *)
+  model_hidden : string option;
+      (* dialogs/model.rs collapsed: an older version hidden under
+         its group's `+N more` row until the group expands;
+         the value is the group category *)
+  model_more : string option;
+      (* dialogs/model.rs collapsed: the muted `+N more` row of
+         this group category; Enter expands the group *)
+  title_muted : bool;
+      (* ui/select.rs title spans in text.muted (the `+N more` row) *)
 }
 
 let make_item ?description ?description_spans ?(no_truncate = false)
@@ -60,7 +75,9 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     ?(footer_warning = false) ?(footer_success = false)
     ?(footer_bold = false) ?(footer_overhang = 0) ?row_bg ?row_fg
     ?search_category
-    ?(free = false) ?(favorite_priority = false) ?recent_rank ?order_rank ~value ~title () =
+    ?(free = false) ?(favorite_priority = false) ?recent_rank ?order_rank
+    ?(model_variants = []) ?picked_variant ?model_hidden ?model_more
+    ?(title_muted = false) ~value ~title () =
   {
     value;
     title;
@@ -91,6 +108,11 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     favorite_priority;
     recent_rank;
     order_rank;
+    model_variants;
+    picked_variant;
+    model_hidden;
+    model_more;
+    title_muted;
   }
 
 type size = Medium | Large | Xlarge
@@ -145,6 +167,9 @@ type state = {
     clips on the row shows it in the detail area *)
   fit : bool; (* ui/dialog.tsx fit: raise top gap, then tight *)
   new_designs : bool; (* config useNewDesigns: on unless turned off *)
+  model_expanded : string list;
+      (* dialogs/model.rs Catalog.expanded: model groups whose
+         older versions show; kept while the dialog is open *)
   theme : Tui_theme.t;
   color_enabled : bool;
 }
@@ -169,6 +194,20 @@ let group_order items =
   |> List.concat_map (fun category ->
          List.rev !(Hashtbl.find table category))
 
+(* dialogs/model.rs collapsed: without a search, a group's older
+   versions hide under its `+N more` row until the group expands;
+   expanding drops the `+N more` row and lists them in place. *)
+let model_collapsed_visible expanded items =
+  List.filter
+    (fun (item : item) ->
+      match item.model_hidden with
+      | Some category -> List.mem category expanded
+      | None -> (
+          match item.model_more with
+          | Some category -> not (List.mem category expanded)
+          | None -> true))
+    items
+
 let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     ?(footer_actions = []) ?(footer_secondary = 0) ?description ?(search_in_title = false) ?(render_filter = true)
     ?empty_view ?no_match_view ?(empty_error = false) ?(skip_filter = false)
@@ -176,7 +215,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     ?(section_navigation = false) ?(locked = false)
     ?(buttons = []) ?footer_text ?(hide_list = false) ?(centered = false)
     ?(fit = false) ?(clipped_description_detail = false)
-    ?(new_designs = true)
+    ?(new_designs = true) ?(model_expanded = [])
     ?(theme = Tui_theme.default)
     ?(color_enabled = true) ~kind ~title ~title_placeholder options =
   let selected =
@@ -192,7 +231,8 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
         in
         find 0
           (group_order
-             (List.filter (fun item -> not item.disabled) options)))
+             (model_collapsed_visible model_expanded
+                (List.filter (fun item -> not item.disabled) options))))
   in
   {
     kind;
@@ -229,6 +269,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     fit;
     clipped_description_detail;
     new_designs;
+    model_expanded;
     theme;
     color_enabled;
   }
@@ -296,7 +337,8 @@ let visible_options (state : state) =
                    && String.length item.value > 8
                    && String.sub item.value 0 8 = "session:"))
             enabled
-    | Model | Agent | Sessions -> enabled)
+    | Model -> model_collapsed_visible state.model_expanded enabled
+    | Agent | Sessions -> enabled)
   else if state.kind = Model then
     (* dialogs/model.rs Catalog::search/options: needle trimmed;
        empty needle is the unfiltered sections. Search runs over
@@ -309,28 +351,27 @@ let visible_options (state : state) =
        favorites at open, recent position, list order.
        dialogs/free_models.rs: title only, favorites first over
        fuzzy order. *)
-    let needle = String.trim state.filter in
-    if needle = "" then ordered enabled
+    (* dialogs/model.rs options: query.trim() is Rust whitespace;
+       a whitespace-only query lists the sections collapsed, with
+       the provider inline (search description/footer) *)
+    let needle = Fuzzy.trim_rust state.filter in
+    if needle = "" then
+      ordered (model_collapsed_visible state.model_expanded enabled)
     else
       let free_dialog = state.title = "Free models" in
       let rows =
         if free_dialog then enabled
         else
-          (* provider copy wins over the Favorites/Recent copy *)
-          let pinned item =
-            item.category = Some (I18n.tr "Favorites")
-            || item.category = Some (I18n.tr "Recent")
-          in
-          let provider_values = Hashtbl.create 1024 in
-          List.iter
-            (fun item ->
-              if not (pinned item) then
-                Hashtbl.replace provider_values item.value ())
-            enabled;
+          (* dialogs/model.rs Catalog::search runs over the catalog
+             rows only: Favorites/Recent copies never repeat (a
+             deprecated favorite has no catalog row and does not
+             search), the `+N more` rows are not models, and a
+             search lists every version, collapsed or not *)
           List.filter
             (fun item ->
-              (not (pinned item))
-              || not (Hashtbl.mem provider_values item.value))
+              item.model_more = None
+              && item.category <> Some (I18n.tr "Favorites")
+              && item.category <> Some (I18n.tr "Recent"))
             enabled
       in
       let arr = Array.of_list rows in
@@ -359,28 +400,29 @@ let visible_options (state : state) =
         Fuzzy.go ~threshold:0.0 ~keys ~score_fn
           (String.lowercase_ascii search) rows
       in
-      let matches =
+      let matches, picked =
         if free_dialog then
-          Fuzzy.go ~threshold:0.0
-            ~keys:(fun (item : item) -> [ Some item.title ])
-            ~score_fn:(fun scores _combined _index ->
-              match scores with [ score ] -> score | _ -> 0.0)
-            (String.lowercase_ascii needle) rows
-          |> List.stable_sort (fun a b ->
-                 compare
-                   (not arr.(a).favorite_priority)
-                   (not arr.(b).favorite_priority))
+          ( Fuzzy.go ~threshold:0.0
+              ~keys:(fun (item : item) -> [ Some item.title ])
+              ~score_fn:(fun scores _combined _index ->
+                match scores with [ score ] -> score | _ -> 0.0)
+              (String.lowercase_ascii needle) rows
+            |> List.stable_sort (fun a b ->
+                   compare
+                     (not arr.(a).favorite_priority)
+                     (not arr.(b).favorite_priority)),
+            None )
         else
-          let found =
+          let search_found needle =
             match String.index_opt needle '/' with
             | None ->
                 go needle (fun _scores combined _index -> combined)
             | Some slash ->
                 let provider =
-                  String.trim (String.sub needle 0 slash)
+                  Fuzzy.trim_rust (String.sub needle 0 slash)
                 in
                 let model =
-                  String.trim
+                  Fuzzy.trim_rust
                     (String.sub needle (slash + 1)
                        (String.length needle - slash - 1))
                 in
@@ -422,26 +464,62 @@ let visible_options (state : state) =
                 in
                 List.sort_uniq compare (whole @ by_parts)
           in
+          (* dialogs/model.rs variant_search: in a search of several
+             words, the first word that equals a variant id (case
+             aside) of the models the other words find names that
+             variant; Enter sets it with the model. The tier ranking
+             then runs on the remaining words. *)
+          let found, picked, needle =
+            let words = Fuzzy.split_rust_whitespace needle in
+            let variant_search =
+              if List.length words < 2 then None
+              else
+                let rec try_word at = function
+                  | [] -> None
+                  | word :: rest_words ->
+                      let rest =
+                        words
+                        |> List.filteri (fun i _ -> i <> at)
+                        |> String.concat " "
+                      in
+                      let found =
+                        search_found rest
+                        |> List.filter (fun index ->
+                               List.exists
+                                 (fun variant ->
+                                   String.lowercase_ascii variant
+                                   = String.lowercase_ascii word)
+                                 arr.(index).model_variants)
+                      in
+                      if found <> [] then
+                        Some (found, String.lowercase_ascii word, rest)
+                      else try_word (at + 1) rest_words
+                in
+                try_word 0 words
+            in
+            match variant_search with
+            | Some (found, variant, rest) -> (found, Some variant, rest)
+            | None -> (search_found needle, None, needle)
+          in
           let search =
             (match String.index_opt needle '/' with
              | Some slash ->
-                 String.trim
+                 Fuzzy.trim_rust
                    (String.sub needle (slash + 1)
                       (String.length needle - slash - 1))
              | None -> needle)
-            |> String.lowercase_ascii
+            |> Fuzzy.lowercase_string
           in
           let tier (item : item) =
             let provider_id, _ = split_value item.value in
             let starts text =
+              let text = Fuzzy.lowercase_string text in
               String.length text >= String.length search
-              && String.sub (String.lowercase_ascii text) 0
-                   (String.length search)
-                 = search
+              && String.sub text 0 (String.length search) = search
             in
             if starts (provider_name item) || starts provider_id then 0
             else
-              let title = String.lowercase_ascii item.title in
+              let title = Fuzzy.lowercase_string item.title in
               let words =
                 let rec split index start acc =
                   if index = String.length title then
@@ -463,11 +541,7 @@ let visible_options (state : state) =
                 in
                 split 0 0 []
               in
-              let parts =
-                String.split_on_char ' ' search
-                |> List.concat_map (String.split_on_char '\t')
-                |> List.filter (fun part -> part <> "")
-              in
+              let parts = Fuzzy.split_rust_whitespace search in
               if
                 starts item.title
                 || (parts <> []
@@ -483,15 +557,15 @@ let visible_options (state : state) =
               then 1
               else
                 let squash text =
+                  let text = Fuzzy.lowercase_string text in
                   let buffer = Buffer.create (String.length text) in
                   String.iter
                     (fun c ->
                       if
                         (c >= 'a' && c <= 'z')
-                        || (c >= 'A' && c <= 'Z')
                         || (c >= '0' && c <= '9')
                         || Char.code c >= 0x80
-                      then Buffer.add_char buffer (Char.lowercase_ascii c))
+                      then Buffer.add_char buffer c)
                     text;
                   Buffer.contents buffer
                 in
@@ -507,18 +581,32 @@ let visible_options (state : state) =
                 in
                 if needle_squashed <> "" && contains 0 then 2 else 3
           in
-          found
-          |> List.map (fun index ->
-                 let item = arr.(index) in
-                 ( tier item,
-                   not item.favorite_priority,
-                   Option.value item.recent_rank ~default:max_int,
-                   Option.value item.order_rank ~default:index,
-                   index ))
-          |> List.sort compare
-          |> List.map (fun (_, _, _, _, index) -> index)
+          ( found
+            |> List.map (fun index ->
+                   let item = arr.(index) in
+                   ( tier item,
+                     not item.favorite_priority,
+                     Option.value item.recent_rank ~default:max_int,
+                     Option.value item.order_rank ~default:index,
+                     index ))
+            |> List.sort compare
+            |> List.map (fun (_, _, _, _, index) -> index),
+            picked )
       in
-      List.map (fun i -> arr.(i)) matches
+      List.map
+        (fun i ->
+          let item = arr.(i) in
+          match picked with
+          | None -> item
+          | Some variant ->
+              (* the variant id as the model spells it *)
+              let named =
+                List.find_opt
+                  (fun id -> String.lowercase_ascii id = variant)
+                  item.model_variants
+              in
+              { item with picked_variant = named })
+        matches
   else
     visible_scored state.filter state.filter_threshold enabled
 
@@ -1134,7 +1222,67 @@ type model_entry = {
   detail_text : string option; (* model-options.tsx ModelDetail facts *)
   recent_rank : int option; (* model-preference recent order *)
   favorite_rank : int option; (* model-preference favorite order *)
+  family : string option;
+      (* dialogs/model.rs Row.version: models.dev family; with the
+         unversioned title it groups a model's versions *)
+  variants : string list; (* dialogs/model.rs Row.variants *)
+  facts_text : string;
+      (* dialogs/model.rs facts: context, price or Free, release
+         month, beta/alpha, shown under the list *)
+  deprecated : bool;
+      (* dialogs/model.rs: deprecated models leave the catalog and
+         the free list, but a deprecated favorite/recent keeps its
+         Favorites/Recent row *)
 }
+
+(* dialogs/model.rs unversioned: the title without its version
+   numbers, so GPT-6.2 Sol and GPT-6.1 Sol read the same while
+   gpt-oss-20b and gpt-oss-120b do not: a number goes unless a
+   letter or digit follows it. Words are the alphanumeric runs. *)
+let model_unversioned title =
+  let chars = Array.of_list (Fuzzy.codepoints (Fuzzy.lowercase_string title)) in
+  let is_digit cp = cp >= 0x30 && cp <= 0x39 in
+  let is_alnum cp =
+    is_digit cp || (cp >= 0x61 && cp <= 0x7A) || cp >= 0x80
+  in
+  let kept = Buffer.create (String.length title) in
+  let at = ref 0 in
+  while !at < Array.length chars do
+    if not (is_digit chars.(!at)) then begin
+      Fuzzy.encode_cp kept chars.(!at);
+      incr at
+    end
+    else begin
+      let start = !at in
+      while
+        !at < Array.length chars
+        && (is_digit chars.(!at)
+           || (chars.(!at) = 0x2E
+              && !at + 1 < Array.length chars
+              && is_digit chars.(!at + 1)))
+      do
+        incr at
+      done;
+      if !at < Array.length chars && is_alnum chars.(!at) then
+        for i = start to !at - 1 do
+          Fuzzy.encode_cp kept chars.(i)
+        done
+    end
+  done;
+  Buffer.contents kept |> Fuzzy.codepoints
+  |> List.fold_left
+       (fun (words, word) cp ->
+         if is_alnum cp then (words, cp :: word)
+         else if word = [] then (words, [])
+         else (List.rev word :: words, []))
+       ([], [])
+  |> (fun (words, word) ->
+       List.rev (if word = [] then words else List.rev word :: words))
+  |> List.map (fun word ->
+         let buf = Buffer.create 16 in
+         List.iter (Fuzzy.encode_cp buf) word;
+         Buffer.contents buf)
+  |> String.concat " "
 
 (* dialog-model.tsx: title Select model, placeholder Search models,
    category provider name (Free group last for opencode free models),
@@ -1148,7 +1296,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
        recently used, then server order *)
     let models =
       models
-      |> List.filter (fun model -> model.free)
+      |> List.filter (fun model -> model.free && not model.deprecated)
       |> List.mapi (fun index model -> (index, model))
       |> List.sort (fun (ia, a) (ib, b) ->
              let favorite =
@@ -1215,19 +1363,21 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       else if free_group model then "Free"
       else model.provider_name
     in
-    let item_of ~category ?description ?order_rank model =
+    let item_of ~category ?description ?order_rank ?model_hidden model =
       make_item
         ~value:(model.provider_id ^ "/" ^ model.model_id)
         ~title:model.name ~category ?description
         ~search_description:model.provider_name
-        (* dialog-model.tsx connected options carry no detail;
-           only the Free models dialog shows facts *)
+        (* dialogs/model.rs with_facts: the highlighted model's
+           facts line under the list, on provider, Favorites,
+           Recent and search rows alike; empty keeps the line *)
+        ~detail:model.facts_text
         ?footer:(if model.favorite then Some "*" else None)
         ~search_footer:(if model.favorite then "*" else "")
         ~search_text:(model.provider_name ^ " " ^ model.model_id)
         ~search_category:(category_of model) ~free:model.free
         ~favorite_priority:model.favorite ?recent_rank:model.recent_rank
-        ?order_rank ()
+        ?order_rank ~model_variants:model.variants ?model_hidden ()
     in
     (* dialog-model.tsx toOptions(favorites): the Favorites
        section follows local.model.favorite() order (most
@@ -1255,6 +1405,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
     in
     let catalog =
       models
+      |> List.filter (fun model -> not model.deprecated)
       |> List.mapi (fun index model -> (index, model))
       |> List.sort (fun (ia, a) (ib, b) ->
              if connected then
@@ -1297,9 +1448,63 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       fun model ->
         Hashtbl.find_opt table (model.provider_id ^ "/" ^ model.model_id)
     in
-    let listed =
-      List.filter (fun model -> not (free_group model)) catalog
-      @ List.filter free_group catalog
+    (* dialogs/model.rs collapsed: each group shows the newest
+       version of a model (same family and unversioned title,
+       newest first in list order) and one muted `+N more` row at
+       its end for the rest; the current, favorite and recent
+       models always show. Paid groups collapse first, then the
+       Free group, each with its own newest set. *)
+    let collapsed models =
+      let newest = Hashtbl.create 256 in
+      let rec go hidden acc = function
+        | [] -> List.rev acc
+        | model :: rest ->
+            let category = category_of model in
+            let kept =
+              model.favorite || model.recent_rank <> None
+              || current
+                 = Some (model.provider_id ^ "/" ^ model.model_id)
+            in
+            let first =
+              match model.family with
+              | None -> true
+              | Some family ->
+                  let key =
+                    ( model.provider_id,
+                      family ^ "\n" ^ model_unversioned model.name )
+                  in
+                  if Hashtbl.mem newest key then false
+                  else begin
+                    Hashtbl.add newest key ();
+                    true
+                  end
+            in
+            let hidden_now = not (kept || first) in
+            let hidden = if hidden_now then hidden + 1 else hidden in
+            let item =
+              item_of ~category ?order_rank:(order_rank model)
+                ?model_hidden:
+                  (if hidden_now then Some category else None)
+                model
+            in
+            let group_ends =
+              match rest with
+              | [] -> true
+              | next :: _ -> category_of next <> category
+            in
+            if hidden > 0 && group_ends then
+              let title = Printf.sprintf "+%d more" hidden in
+              let more =
+                make_item ~value:(category ^ "/") ~title ~category
+                  ~title_muted:true ~model_more:category ()
+              in
+              go 0 (more :: item :: acc) rest
+            else go hidden (item :: acc) rest
+      in
+      go 0 [] models
+    in
+    let paid, free =
+      List.partition (fun model -> not (free_group model)) catalog
     in
     let options =
       List.map
@@ -1312,11 +1517,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
             item_of ~category:(I18n.tr "Recent") ~description:model.provider_name
               ?order_rank:(order_rank model) model)
           recents
-      @ List.map
-          (fun model ->
-            item_of ~category:(category_of model)
-              ?order_rank:(order_rank model) model)
-          listed
+      @ collapsed paid @ collapsed free
     in
     create ?theme ?color_enabled ?current ~kind:Model ~size:Large
       ~title:
@@ -2843,7 +3044,10 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
       else bg
     in
     let title_fg =
-      if active then
+      (* ui/select.rs title spans keep their color on the active
+         row too (the muted `+N more` row) *)
+      if item.title_muted then theme.text_muted
+      else if active then
         Option.value item.row_fg ~default:theme.text_action_primary.focused
       else if current && not state.new_designs then
         theme.text_formfield.selected
@@ -3224,10 +3428,27 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
           (max 0 (lay.list_height - List.length window))
           (fun _ -> dialog_line [])
   in
+  (* ui/select.rs detail area below the list: a blank row, then
+     the selected row's detail wrapped at the list inset; the
+     area stays (empty) while the highlight moves *)
+  let detail_lines =
+    if lay.detail_height = 0 then []
+    else
+      let text =
+        Option.value
+          (detail_text ~width ~height ~list_height:lay.list_height state)
+          ~default:""
+      in
+      dialog_line []
+      :: (wrap_words (max 1 (box_width - (2 * dialog_list_inset))) text
+          |> List.map (fun line ->
+                 inset_line ~inset:dialog_list_inset line
+                   theme.dialog_footer_text_muted false))
+  in
   let dialog =
     pad
     @ (if search_in_title state then [ header ] else body_lines)
-    @ pad @ list_lines @ footer_lines @ pad
+    @ pad @ list_lines @ detail_lines @ footer_lines @ pad
   in
   let dialog =
     if List.length dialog > height - top then

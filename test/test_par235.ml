@@ -125,7 +125,7 @@ let model provider_id provider_name model_id name favorite free :
     free;
     detail_text = None;
     recent_rank = None;
-    favorite_rank = None;
+    favorite_rank = None; family = None; variants = []; facts_text = ""; deprecated = false;
   }
 
 let () =

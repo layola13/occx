@@ -26,7 +26,7 @@ let models : Tui_dialog.model_entry list =
       free = true;
       detail_text = None;
       recent_rank = None;
-      favorite_rank = None;
+      favorite_rank = None; family = None; variants = []; facts_text = ""; deprecated = false;
     };
     {
       provider_id = "anthropic";
@@ -37,7 +37,7 @@ let models : Tui_dialog.model_entry list =
       free = false;
       detail_text = None;
       recent_rank = None;
-      favorite_rank = None;
+      favorite_rank = None; family = None; variants = []; facts_text = ""; deprecated = false;
     };
   ]
 
