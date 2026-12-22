@@ -417,6 +417,17 @@ type state = {
   sel_autoscroll : (int * int * float) option;
   scrollbar_drag : int option;
   (* transcript scrollbar thumb drag: grab offset within thumb *)
+  (* ui/dialog.tsx backdrop dismiss flag: captured at mouseDown
+     (a live selection, or a press inside the dialog content);
+     the matching mouseUp outside must not close the dialog *)
+  dialog_dismiss_blocked : bool;
+  (* autocomplete.tsx scrollbox offset: wheel scrolls the view,
+     syncSelectionWindow reconciles the selected row into it *)
+  autocomplete_offset : int;
+  (* prompt textarea mouse: press offset / word-or-line span
+     being drag-extended in the composer editor *)
+  composer_press : int option;
+  composer_span : (int * int) option;
   tab_hovered : string option;
   tab_hover_y : int; (* compact rail tooltip anchor row *)
   tab_add_hovered : bool;
@@ -1124,21 +1135,22 @@ let apply_tab_attention state updates =
    are family sessions with a live drive (the subagent count is
    completed at the footer render site). *)
 let running_shell_jobs state =
-  Background_jobs.list (tui state).Tui.session.Session.id
-  |> List.filter (fun (job : Background_jobs.job) ->
-         job.kind = Background_jobs.Shell && job.status = Running)
+  (* shell-tab.tsx / busyCounts shells: running shells of the
+     session, a foreground shell included *)
+  Background_jobs.running_shells (tui state).Tui.session.Session.id
 
 let running_script_jobs state =
   let session = (tui state).Tui.session in
   if session.Session.parentID <> None then []
-  else Codemode_exec.running_jobs session.Session.id
+  else Codemode_exec.running_listed_jobs session.Session.id
 
 let live_label count noun =
   if count = 0 then None
   else Some (Printf.sprintf "%d %s%s" count noun (if count = 1 then "" else "s"))
 
-(* scripts-tab.tsx scriptLabel: first non-empty trimmed line of the
-   execute call that backgrounded this job, else "Script". *)
+(* util/session.ts scriptLabel: first non-empty JS-trimmed line of
+   the execute call that backgrounded this job, else the job's
+   title (codemode/job.ts "Code Mode script"), else "Script". *)
 let script_label state (job : Codemode_exec.job_info) =
   let session = (tui state).Tui.session in
   let code =
@@ -1169,21 +1181,30 @@ let script_label state (job : Codemode_exec.job_info) =
          None
   in
   match code with
-  | None -> "Script"
+  | None -> "Code Mode script"
   | Some code ->
       String.split_on_char '\n' code
-      |> List.map String.trim
+      |> List.map Fuzzy.trim_js
       |> List.find_opt (fun line -> line <> "")
-      |> Option.value ~default:"Script"
+      |> Option.value ~default:"Code Mode script"
+
+(* jobs-tab.tsx elapsed: floor seconds under a minute, else
+   Locale.duration (util/duration.ts), whose top unit is days. *)
+let elapsed_label_of_ms ms =
+  let ms = max 0. ms in
+  if ms < 60_000. then Printf.sprintf "%ds" (int_of_float (ms /. 1000.))
+  else if ms < 3_600_000. then
+    let seconds = int_of_float (ms /. 1000.) in
+    Printf.sprintf "%dm %ds" (seconds / 60) (seconds mod 60)
+  else if ms < 86_400_000. then
+    let minutes = int_of_float (ms /. 60_000.) in
+    Printf.sprintf "%dh %dm" (minutes / 60) (minutes mod 60)
+  else
+    let hours = int_of_float (ms /. 3_600_000.) in
+    Printf.sprintf "%dd %dh" (hours / 24) (hours mod 24)
 
 let script_elapsed (job : Codemode_exec.job_info) =
-  let ms = max 0. ((Unix.gettimeofday () -. job.started_at) *. 1000.) in
-  if ms < 60_000. then Printf.sprintf "%ds" (int_of_float (ms /. 1000.))
-  else
-    let seconds = int_of_float (ms /. 1000.) in
-    if seconds < 3600 then
-      Printf.sprintf "%dm %ds" (seconds / 60) (seconds mod 60)
-    else Printf.sprintf "%dh %dm" (seconds / 3600) (seconds mod 3600 / 60)
+  elapsed_label_of_ms ((Unix.gettimeofday () -. job.started_at) *. 1000.)
 
 (* Refresh the composer's Shell/Jobs tabs from the live job
    registries (shell-tab.tsx entries: running shells by command
@@ -1221,13 +1242,40 @@ let media_job_label (job : Background_jobs.job) =
   | _ -> ("Video", title, "")
 
 let elapsed_of_started started_at =
-  let ms = max 0. ((Unix.gettimeofday () -. started_at) *. 1000.) in
-  if ms < 60_000. then Printf.sprintf "%ds" (int_of_float (ms /. 1000.))
-  else
-    let seconds = int_of_float (ms /. 1000.) in
-    if seconds < 3600 then
-      Printf.sprintf "%dm %ds" (seconds / 60) (seconds mod 60)
-    else Printf.sprintf "%dh %dm" (seconds / 3600) (seconds mod 3600 / 60)
+  elapsed_label_of_ms ((Unix.gettimeofday () -. started_at) *. 1000.)
+
+(* util/session.ts jobProgress: the share done when the job reports
+   one (progress/total, clamped, rounded to a percent), else the
+   step it names (message, else phase). *)
+let job_progress_label (progress : Json.t option) =
+  match progress with
+  | Some (Json.Object fields) -> (
+      let number name =
+        match List.assoc_opt name fields with
+        | Some (Json.Number text) -> float_of_string_opt text
+        | _ -> None
+      in
+      let text name =
+        match List.assoc_opt name fields with
+        | Some (Json.String value) -> Some value
+        | _ -> None
+      in
+      match number "progress" with
+      | Some share ->
+          let share =
+            match number "total" with
+            | Some total when total <> 0. -> share /. total
+            | _ -> share
+          in
+          Some
+            (Printf.sprintf "%d%%"
+               (int_of_float
+                  (Float.round (min 1. (max 0. share) *. 100.))))
+      | None -> (
+          match text "message" with
+          | Some _ as message -> message
+          | None -> text "phase"))
+  | _ -> None
 
 (* subagents-tab.tsx + util/session.ts sessionFamily/ownedJobs:
    the picker lists the root's descendant sessions in tree order
@@ -1257,10 +1305,12 @@ let subagent_root_of state id =
 let subagent_family state =
   let session = (tui state).Tui.session in
   let root = subagent_root_of state (Session.id session) in
+  (* sessionFamily walks data.session.list() as loaded: archived
+     descendants (and their subtrees) stay in the tree. *)
   let children parent_id =
     List.filter
       (fun (e : Tui_dialog.session_entry) ->
-        e.parent_id = Some parent_id && not e.archived)
+        e.parent_id = Some parent_id)
       state.sessions
   in
   let rec walk seen parent_id ancestors =
@@ -1309,10 +1359,10 @@ let subagent_active state id =
            (fun (job : Background_jobs.job) ->
              job.status = Background_jobs.Running)
            (Background_jobs.list member)
-      || Codemode_exec.running_jobs member <> [])
+      || Codemode_exec.running_listed_jobs member <> [])
     (subagent_subtree_ids state id)
 
-let subagent_label state (entry : Tui_dialog.session_entry) prefix =
+let subagent_label _state (entry : Tui_dialog.session_entry) prefix =
   let title = entry.title in
   (* /@(\w+) subagent/ first match *)
   let agent_match =
@@ -1361,18 +1411,16 @@ let subagent_label state (entry : Tui_dialog.session_entry) prefix =
         | Some (agent, _) -> Tui.titlecase agent
         | None -> "Subagent")
   in
-  let subtree = subagent_subtree_ids state entry.id in
-  let cost =
-    List.fold_left
-      (fun acc (e : Tui_dialog.session_entry) ->
-        if List.mem e.id subtree then acc +. max 0. e.cost else acc)
-      0. state.sessions
-  in
+  (* data.session.cost: a child session reports its own cost only;
+     the family sum is the root's (client data.ts cost()). *)
+  let cost = entry.cost in
   let status =
     List.filter_map
       (fun item -> item)
       [
-        (if cost > 0. then Some (Tui_util.money cost) else None);
+        (if Float.is_finite cost && cost > 0. then
+           Some (Tui_util.money cost)
+         else None);
         (if drive_running entry.id then Some (I18n.tr "Running") else None);
       ]
   in
@@ -1411,25 +1459,35 @@ let composer_with_live_jobs state =
             job.id,
             "Script",
             script_label state job,
-            "" ))
+            "",
+            None ))
         scripts
       @ List.map
           (fun (job : Background_jobs.job) ->
             let kind, title, detail = media_job_label job in
-            (job.started_at, job.id, kind, title, detail))
+            ( job.started_at,
+              job.id,
+              kind,
+              title,
+              detail,
+              job_progress_label job.progress ))
           media
-      |> List.sort (fun (a, _, _, _, _) (b, _, _, _, _) -> compare a b)
+      |> List.sort
+           (fun (a, _, _, _, _, _) (b, _, _, _, _, _) -> compare a b)
     in
     let job_entries =
       List.map
-        (fun (started_at, _, kind, title, detail) ->
+        (fun (started_at, _, kind, title, detail, progress) ->
           (if mixed then Printf.sprintf "%-6s " kind else "")
           ^ title
           ^ (if detail = "" then "" else " " ^ detail)
+          ^ (match progress with
+             | Some progress when progress <> "" -> " " ^ progress
+             | _ -> "")
           ^ "  " ^ elapsed_of_started started_at)
         listed
     in
-    let job_ids = List.map (fun (_, id, _, _, _) -> id) listed in
+    let job_ids = List.map (fun (_, id, _, _, _, _) -> id) listed in
     let entries =
       composer.entries
       |> List.filter (fun (tab, _) ->
@@ -2842,6 +2900,10 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       sel_clip = None;
       sel_autoscroll = None;
       scrollbar_drag = None;
+      dialog_dismiss_blocked = false;
+      autocomplete_offset = 0;
+      composer_press = None;
+      composer_span = None;
       tab_hovered = None;
       tab_hover_y = 0;
       tab_add_hovered = false;
@@ -4535,8 +4597,53 @@ let set_toast state toast =
   | Some message ->
       show_toast state
         (Tui_screens.toast_make ~variant:Tui_screens.Toast_info message)
+(* dialogs/mcp.rs toggle finally: the loading mark clears and
+   the list refreshes in place (footer back from "Connecting …"
+   to the settled status, filter/selection preserved), even
+   when the status itself did not change. *)
 let mcp_settled state name =
-  { state with mcp_loading = Tui_effects.mcp_settle state.mcp_loading name }
+  let state =
+    { state with mcp_loading = Tui_effects.mcp_settle state.mcp_loading name }
+  in
+  match state.dialog with
+  | Some (Mcps, dialog) when state.panel = None ->
+      let selected =
+        Option.map
+          (fun (item : Tui_dialog.item) -> item.value)
+          (Tui_dialog.selected_option dialog)
+      in
+      let tui = tui state in
+      let fresh =
+        Tui_dialogs.mcp_dialog ~theme:tui.Tui.theme
+          ~color_enabled:tui.Tui.color_enabled ?initial:selected
+          ~loading:state.mcp_loading
+          ~new_designs:(new_designs state)
+          ~toggle_key:(mcp_toggle_key state) state.mcp_servers
+      in
+      let fresh = { fresh with Tui_dialog.filter = dialog.filter } in
+      let options = Tui_dialog.visible_options fresh in
+      let rec find index = function
+        | [] -> fresh.Tui_dialog.selected
+        | (item : Tui_dialog.item) :: rest ->
+            if Some item.value = selected then index
+            else find (index + 1) rest
+      in
+      {
+        state with
+        dialog =
+          Some
+            ( Mcps,
+              {
+                fresh with
+                Tui_dialog.selected = find 0 options;
+                navigated = dialog.navigated;
+                footer_actions =
+                  Tui_dialogs.mcp_footer_actions
+                    ~toggle_key:(mcp_toggle_key state) state.mcp_servers
+                    selected;
+              } );
+      }
+  | _ -> state
 let set_debug_entries state debug_entries = { state with debug_entries }
 
 (* External JS plugin ui.dialog: caller-built dialog shown while
@@ -5864,6 +5971,7 @@ let open_dialog state kind =
     | Mcps ->
         Tui_dialogs.mcp_dialog ~theme ~color_enabled
           ~loading:state.mcp_loading
+          ~new_designs:(new_designs state)
           ~toggle_key:(mcp_toggle_key state) state.mcp_servers
     | Skills -> Tui_dialogs.skill_dialog ~theme ~color_enabled state.skills
     | Settings ->
@@ -5908,6 +6016,7 @@ let open_dialog state kind =
                    ~current:(name = state.theme_name) ())
         in
         Tui_dialog.create ~theme ~color_enabled ~current:state.theme_name
+          ~new_designs:(new_designs state)
           ~kind:Tui_dialog.Commands ~title:Tui_themes.theme_list_title
           ~title_placeholder:Tui_themes.theme_list_placeholder
           ~search_in_title:true options
@@ -13987,9 +14096,16 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
            rows available above the prompt *)
         let total = List.length ac.options in
         let size = max 1 (min 10 max_rows) in
+        (* scrollbox offset (wheel) with moveTo reveal: the
+           selected row is always inside the window *)
+        let offset =
+          max 0 (min state.autocomplete_offset (max 0 (total - size)))
+        in
         let start =
-          if ac.selected < size then 0
-          else min (ac.selected - size + 1) (max 0 (total - size))
+          if ac.selected < offset then ac.selected
+          else if ac.selected >= offset + size then
+            ac.selected - size + 1
+          else offset
         in
         ac.options
         |> List.filteri (fun i _ -> i >= start && i < start + size)
@@ -14114,11 +14230,34 @@ let prompt_lines ?color ~width ~height state =
       ]
     else
       let visual = prompt_visual ~prompt_width:width ~height state in
+      let ranges =
+        Tui_util.wrap_rows (input_width_of width) state.input.text
+      in
       visual.pv_rows
-      |> List.filteri (fun i _ ->
+      |> List.mapi (fun i visible -> (i, visible))
+      |> List.filter (fun (i, _) ->
              i >= visual.pv_start
              && i < visual.pv_start + visual.pv_shown)
-      |> List.map (fun visible ->
+      |> List.map (fun (i, visible) ->
+             (* textarea selection highlight (opentui editor
+                selection): reverse-video the selected cells of
+                this visual row *)
+             let visible =
+               match
+                 ( Tui_input.selection_range state.input,
+                   List.nth_opt ranges i )
+               with
+               | Some (sel_lo, sel_hi), Some (row_lo, row_hi)
+                 when sel_hi > row_lo && sel_lo < row_hi ->
+                   let col_of offset =
+                     Tui.text_width
+                       (String.sub state.input.text row_lo
+                          (max row_lo (min offset row_hi) - row_lo))
+                   in
+                   highlight_selection_line visible (col_of sel_lo)
+                     (col_of sel_hi)
+               | _ -> visible
+             in
              line visible
                (styled ?color state
                   ~fg:
@@ -15193,7 +15332,6 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
             (List.filter
                (fun (entry : Tui_dialog.session_entry) ->
                  entry.parent_id = Some session.Session.id
-                 && not entry.archived
                  && subagent_active state entry.id)
                state.sessions)
         in
@@ -17702,6 +17840,296 @@ let diff_mouse_hit state kind x y =
                   file_anchors)
         | _ -> None)
 
+(* Prompt textarea / autocomplete mouse geometry
+   (component/prompt/index.tsx textarea + autocomplete.tsx
+   absolute popup above the prompt box). The origin formulas
+   mirror cursor_of_state's prompt branch so click mapping and
+   the painted cursor cannot drift apart. *)
+type prompt_mouse_geom = {
+  pm_text_x : int;
+  pm_text_y : int;
+  pm_box_x : int;
+  pm_box_y : int;
+  pm_width : int;
+  pm_visual : prompt_visual;
+}
+
+let prompt_mouse_geometry state =
+  if
+    state.dialog <> None || state.panel <> None
+    || state.connect_view <> None || state.find_open
+    || visible_form state <> None
+    || awaiting_visible_permission state
+    || location_unavailable state <> None
+  then None
+  else
+    let layout = layout state in
+    let content = layout.content_width in
+    let strip = if layout.tabs_horizontal then 1 else 0 in
+    let app_rows = List.length (app_slot_lines state) in
+    let body_height = max 1 (height state - strip - app_rows) in
+    let home = is_home state in
+    let session_pad =
+      if home then 0 else if content < 44 then 1 else 2
+    in
+    let inner_width =
+      if home then content else max 1 (content - (2 * session_pad))
+    in
+    let prompt_width =
+      if home then
+        min 75
+          (max 1
+             (inner_width
+             - (2 * if width state < 44 then 1 else 2)))
+      else inner_width
+    in
+    let prompt_left = (inner_width - prompt_width + 1) / 2 in
+    let padding = if prompt_width < 44 then 1 else 2 in
+    let visual =
+      prompt_visual ~prompt_width ~height:body_height state
+    in
+    let shown = visual.pv_shown in
+    let visible_index = visual.pv_cursor_row - visual.pv_start in
+    let composer =
+      List.length
+        (Tui_sidebar.render_composer ~width:inner_width
+           state.composer)
+    in
+    let footer_rows =
+      List.length (slot_compose state "prompt.footer" [ "" ])
+    in
+    let app_shift = if home then 0 else -app_rows in
+    let row, excess =
+      if home then
+        let logo =
+          if height state < 12 then 0
+          else if width state < 22 then 3
+          else if width state < 44 then 7
+          else 4
+        in
+        let update_rows =
+          if
+            state.update_dismissed
+            || List.mem "opencode.home" state.plugin_disabled
+          then 0
+          else
+            match
+              Tui_screens.update_notification_of_state
+                ~remote:state.screens.update_remote
+                state.screens.update_state
+            with
+            | Some notification ->
+                if
+                  Tui_feature.update_notification_text notification
+                  <> None
+                then 1
+                else 0
+            | None -> 0
+        in
+        let slot_lines =
+          max 0
+            (List.length (slot_compose state "home.footer" [ "" ])
+            - 1)
+        in
+        let block =
+          logo + 2 + update_rows + composer + shown + 4
+          + footer_rows
+          + (if state.reply_target <> None then 2 else 0)
+        in
+        let home_footer_rows =
+          if height state >= 16 && width state >= 44 then 2
+          else if height state >= 14 && width state >= 44 then 1
+          else 0
+        in
+        let avail =
+          max 0 (body_height - home_footer_rows - slot_lines)
+        in
+        let slack = max 0 (avail - block) in
+        let top =
+          min slack
+            (if slack <= 3 then slack else (slack - 2) / 2 + 3)
+        in
+        let total =
+          top + block + (slack - top) + slot_lines
+          + home_footer_rows
+        in
+        ( strip + top + logo + 2 + update_rows + composer
+          + (if state.reply_target <> None then 2 else 0)
+          + 1 + visible_index,
+          max 0 (total - body_height) )
+      else
+        let composer_top =
+          List.length (slot_compose state "session.composer.top" [])
+        in
+        let bottom =
+          composer_top + composer + shown + 4 + footer_rows + 1
+        in
+        ( height state - 5 - footer_rows
+          - (shown - 1 - visible_index),
+          max 0 (bottom - body_height) )
+    in
+    let cursor_row = row + app_shift - excess in
+    let text_y = cursor_row - visible_index in
+    let text_x =
+      layout.tabs_width + session_pad + prompt_left + 1 + padding
+    in
+    Some
+      {
+        pm_text_x = text_x;
+        pm_text_y = text_y;
+        pm_box_x = text_x - 1 - padding;
+        pm_box_y =
+          text_y - 1 - (if state.reply_target <> None then 2 else 0);
+        pm_width = prompt_width;
+        pm_visual = visual;
+      }
+
+(* Cell -> editor offset inside the textarea visual rows. *)
+let prompt_offset_at geom state x y =
+  let inner = input_width_of geom.pm_width in
+  let text = state.input.text in
+  let ranges = Tui_util.wrap_rows inner text in
+  let ranges =
+    if ranges = [] then [ (0, 0) ] else ranges
+  in
+  let row =
+    geom.pm_visual.pv_start + (y - geom.pm_text_y)
+    |> max 0 |> min (List.length ranges - 1)
+  in
+  let row_lo, row_hi = List.nth ranges row in
+  let col = max 0 (min inner (x - geom.pm_text_x)) in
+  let rec walk pos cell = function
+    | [] -> row_hi
+    | g :: rest ->
+        let w = max 1 (Tui_util.grapheme_width g) in
+        if col <= cell + (w / 2) then pos
+        else walk (pos + String.length g) (cell + w) rest
+  in
+  walk row_lo 0
+    (Tui_util.graphemes
+       (String.sub text row_lo (row_hi - row_lo)))
+
+(* Autocomplete popup row under a cell: option index, mirroring
+   autocomplete_lines' window (offset + reveal). *)
+let autocomplete_mouse_row state x y =
+  match (state.input.autocomplete, prompt_mouse_geometry state) with
+  | Some ac, Some geom when ac.options <> [] ->
+      let total = List.length ac.options in
+      let strip =
+        if (layout state).tabs_horizontal then 1 else 0
+      in
+      let max_rows = max 0 (geom.pm_box_y - strip) in
+      let size = max 1 (min 10 (min max_rows total)) in
+      let offset =
+        max 0
+          (min state.autocomplete_offset (max 0 (total - size)))
+      in
+      let start =
+        if ac.selected < offset then ac.selected
+        else if ac.selected >= offset + size then
+          ac.selected - size + 1
+        else offset
+      in
+      if
+        x >= geom.pm_box_x
+        && x < geom.pm_box_x + geom.pm_width
+        && y >= geom.pm_box_y - size && y < geom.pm_box_y
+      then Some (start + (y - (geom.pm_box_y - size)))
+      else None
+  | _ -> None
+
+(* Editor multi-click spans (opentui textarea word/line
+   selection behaviors) as byte-offset ranges in the draft. *)
+let editor_span_at text offset behavior =
+  let n = String.length text in
+  let offset = max 0 (min n offset) in
+  match behavior with
+  | `Line ->
+      let lo =
+        match String.rindex_from_opt text (offset - 1) '\n' with
+        | Some i -> i + 1
+        | None -> 0
+      in
+      let hi =
+        match String.index_from_opt text offset '\n' with
+        | Some i -> i
+        | None -> n
+      in
+      if lo = hi then None else Some (lo, hi)
+  | `Word ->
+      (* grapheme at the offset (the one starting there, else
+         the one ending there) *)
+      let spans =
+        let rec go pos acc = function
+          | [] -> List.rev acc
+          | g :: rest ->
+              go (pos + String.length g) ((pos, g) :: acc) rest
+        in
+        go 0 [] (Tui_util.graphemes text)
+      in
+      let at =
+        match
+          List.find_opt
+            (fun (pos, g) ->
+              offset >= pos && offset < pos + String.length g)
+            spans
+        with
+        | Some _ as found -> found
+        | None -> (
+            match List.rev spans with
+            | (pos, g) :: _ when offset = pos + String.length g ->
+                Some (pos, g)
+            | _ -> None)
+      in
+      (match at with
+       | None -> None
+       | Some (_, g) when cell_class g = `Space -> None
+       | Some (pos, g) ->
+           let cls = cell_class g in
+           let before =
+             spans |> List.filter (fun (p, _) -> p < pos) |> List.rev
+           in
+           let lo =
+             let rec go acc = function
+               | (p, gg) :: rest when cell_class gg = cls ->
+                   go p rest
+               | _ -> acc
+             in
+             go pos before
+           in
+           let hi =
+             let rec go acc = function
+               | (p, gg) :: rest when cell_class gg = cls ->
+                   go (p + String.length gg) rest
+               | _ -> acc
+             in
+             go (pos + String.length g)
+               (List.filter (fun (p, _) -> p > pos) spans)
+           in
+           Some (lo, hi))
+  | `Cell -> None
+
+(* autocomplete.tsx moveTo: select the row, a different row
+   disarms the destructive confirm. *)
+let autocomplete_move_to state index =
+  match state.input.autocomplete with
+  | None -> state
+  | Some ac ->
+      if index < 0 || index >= List.length ac.options then state
+      else
+        let confirming =
+          if index <> ac.selected then None else ac.confirming
+        in
+        {
+          state with
+          input =
+            {
+              state.input with
+              autocomplete =
+                Some { ac with selected = index; confirming };
+            };
+        }
+
 let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
     state (event : Tui_notty.term_event) =
   match event with
@@ -17831,6 +18259,15 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         && next.live.Tui_live.phase = state.live.Tui_live.phase
         && next.text_selection = state.text_selection
         && next.tab_menu = state.tab_menu
+        && next.autocomplete_offset = state.autocomplete_offset
+        && (match
+              ( next.input.Tui_input.autocomplete,
+                state.input.Tui_input.autocomplete )
+            with
+            | None, None -> true
+            | Some a, Some b ->
+                a.Tui_input.selected = b.Tui_input.selected
+            | _ -> false)
         && sanitized.mouse_press = state.mouse_press
         && sanitized.tab_dragging = state.tab_dragging
         && sanitized.scrollbar_drag = state.scrollbar_drag
@@ -17849,6 +18286,251 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
          copy or a dialog/toast activation — moving the mouse
          over the transcript must not flash the clipboard toast. *)
       step_term_event ~now state (`Hover (x, y))
+  | `Mouse (kind, (x, y), _)
+    when (match kind with
+          | `Drag | `Press `Left | `Release
+          | `Press (`Scroll _) ->
+              true
+          | _ -> false)
+         && state.composer_press = None
+         && not state.text_selecting
+         && (kind <> `Drag || state.mouse_press = None)
+         && autocomplete_mouse_row state x y <> None ->
+      (* autocomplete.tsx rows: onMouseMove/onMouseDown moveTo,
+         onMouseUp select(); the scrollbox wheel scrolls the
+         view and syncSelectionWindow reconciles the selection *)
+      let index = Option.get (autocomplete_mouse_row state x y) in
+      (match kind with
+       | `Drag -> (autocomplete_move_to state index, Continue)
+       | `Press `Left ->
+           ( {
+               (autocomplete_move_to state index) with
+               mouse_press = Some (x, y);
+               text_selection = None;
+               click_history = None;
+               sel_behavior = `Cell;
+               sel_anchor_span = None;
+               sel_clip = None;
+             },
+             Continue )
+       | `Release ->
+           (* select() runs the row moveTo selected on
+              hover/press, not the release row *)
+           ignore index;
+           let state = { state with mouse_press = None } in
+           step_term_event ~now state (`Key (`Enter, []))
+       | `Press (`Scroll direction) ->
+           let state, delta = scroll_step state direction in
+           (match state.input.autocomplete with
+            | None -> (state, Continue)
+            | Some ac ->
+                let total = List.length ac.options in
+                let geom = prompt_mouse_geometry state in
+                let max_rows =
+                  match geom with
+                  | Some geom ->
+                      max 0
+                        (geom.pm_box_y
+                        - if (layout state).tabs_horizontal then 1
+                          else 0)
+                  | None -> 10
+                in
+                let size = max 1 (min 10 (min max_rows total)) in
+                let offset =
+                  max 0
+                    (min (state.autocomplete_offset + delta)
+                       (max 0 (total - size)))
+                in
+                let selected =
+                  if ac.selected < offset then offset
+                  else if ac.selected >= offset + size then
+                    offset + size - 1
+                  else ac.selected
+                in
+                let state =
+                  { state with autocomplete_offset = offset }
+                in
+                (autocomplete_move_to state selected, Continue))
+       | _ -> (state, Continue))
+  | `Mouse ((`Press `Left | `Drag | `Release) as kind, (x, y), _)
+    when (match kind with
+          | `Press `Left ->
+              (match prompt_mouse_geometry state with
+               | Some geom ->
+                   x >= geom.pm_box_x
+                   && x < geom.pm_box_x + geom.pm_width
+                   && y >= geom.pm_text_y - 1
+                   && y <= geom.pm_text_y + geom.pm_visual.pv_shown
+               | None -> false)
+          | `Drag | `Release -> state.composer_press <> None) ->
+      (* component/prompt textarea mouse: press places the
+         cursor (a pasted chip expands instead, prompt/index.tsx
+         onMouseDown extmark), drag extends the editor
+         selection, release copies in select mode
+         (util/selection.ts copyOnSelectRelease, paste labels
+         expanded); double/triple press selects word/line *)
+      let geom = Option.get (prompt_mouse_geometry state) in
+      let offset = prompt_offset_at geom state x y in
+      (match kind with
+       | `Press `Left -> (
+           let chip =
+             List.find_opt
+               (fun (p : Tui_input.pasted) ->
+                 offset >= p.start && offset < p.stop)
+               state.input.pasted
+           in
+           match chip with
+           | Some p ->
+               let input =
+                 Tui_input.replace state.input p.start p.stop p.text
+               in
+               ( sync_input
+                   {
+                     state with
+                     input =
+                       Tui_input.refresh_autocomplete input
+                         (candidates_for state);
+                     mouse_press = Some (x, y);
+                     composer_press = None;
+                   composer_span = None;
+                     text_selection = None;
+                     click_history = None;
+                   },
+                 Continue )
+           | None ->
+               let count =
+                 match state.click_history with
+                 | Some (at, px, py, n)
+                   when now -. at <= 0.5 && abs (x - px) <= 2
+                        && abs (y - py) <= 1 ->
+                     if n >= 3 then 1 else n + 1
+                 | _ -> 1
+               in
+               let behavior =
+                 match count with
+                 | 2 -> `Word
+                 | 3 -> `Line
+                 | _ -> `Cell
+               in
+               let span =
+                 editor_span_at state.input.text offset behavior
+               in
+               let input =
+                 match span with
+                 | Some (lo, hi) ->
+                     {
+                       state.input with
+                       cursor = hi;
+                       anchor = Some lo;
+                       goal_col = None;
+                     }
+                 | None ->
+                     {
+                       state.input with
+                       cursor = offset;
+                       anchor = Some offset;
+                       goal_col = None;
+                     }
+               in
+               ( sync_input
+                   {
+                     state with
+                     input =
+                       Tui_input.refresh_autocomplete input
+                         (candidates_for state);
+                     mouse_press = Some (x, y);
+                     composer_press = Some offset;
+                   composer_span = span;
+                   text_selection = None;
+                   text_selecting = false;
+                   click_history = Some (now, x, y, count);
+                   sel_behavior = `Cell;
+                   sel_anchor_span = None;
+                   sel_clip = None;
+                   sel_autoscroll = None;
+                 },
+                 Continue ))
+       | `Drag ->
+           let press = Option.get state.composer_press in
+           let input =
+             match state.composer_span with
+             | Some (lo, hi) ->
+                 if offset < lo then
+                   {
+                     state.input with
+                     cursor = offset;
+                     anchor = Some hi;
+                     goal_col = None;
+                   }
+                 else if offset > hi then
+                   {
+                     state.input with
+                     cursor = offset;
+                     anchor = Some lo;
+                     goal_col = None;
+                   }
+                 else
+                   {
+                     state.input with
+                     cursor = hi;
+                     anchor = Some lo;
+                     goal_col = None;
+                   }
+             | None ->
+                 {
+                   state.input with
+                   cursor = offset;
+                   anchor = Some press;
+                   goal_col = None;
+                 }
+           in
+           ({ state with input }, Continue)
+       | `Release ->
+           let press = Option.get state.composer_press in
+           let input =
+             match state.composer_span with
+             | Some (lo, hi) ->
+                 if offset < lo then
+                   {
+                     state.input with
+                     cursor = offset;
+                     anchor = Some hi;
+                     goal_col = None;
+                   }
+                 else if offset > hi then
+                   {
+                     state.input with
+                     cursor = offset;
+                     anchor = Some lo;
+                     goal_col = None;
+                   }
+                 else state.input
+             | None ->
+                 {
+                   state.input with
+                   cursor = offset;
+                   anchor = Some press;
+                   goal_col = None;
+                 }
+           in
+           let state =
+             sync_input
+               {
+                 state with
+                 input;
+                 mouse_press = None;
+                 composer_press = None;
+                 composer_span = None;
+               }
+           in
+           let selected = Tui_input.selected_text state.input in
+           if selected <> "" && copy_on_select_enabled state then
+             ( show_toast state
+                 (Tui_screens.toast_make
+                    ~variant:Tui_screens.Toast_info
+                    (I18n.tr "Copied to clipboard")),
+               Copy_selection (expand_pasted_labels state selected) )
+           else (state, Continue))
   | `Mouse (kind, (x, y), _)
     when media_mouse_click state kind x y <> None -> (
       match media_mouse_click state kind x y with
@@ -18151,6 +18833,38 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 state.terminal_active && in_right;
               diff_focused =
                 diff_docked_at ~width:(width state) state && in_right;
+            }
+        | _ -> state
+      in
+      (* ui/dialog.tsx backdrop dismiss flag, captured at
+         mouseDown before the press clears the selection: a live
+         selection or a press inside the dialog/panel content
+         keeps the matching outside mouseUp from closing it *)
+      let state =
+        match kind with
+        | `Press `Left
+          when state.dialog <> None || state.panel <> None ->
+            let w = width state and h = height state in
+            let inside =
+              match (state.dialog, state.panel) with
+              | Some (_, dialog), _ ->
+                  Tui_dialog.inside_box ~width:w ~height:h dialog
+                    ~x ~y
+              | None, Some (Diff, _) -> true
+              | None, Some (_, panel) ->
+                  let bw = Tui_pixel.box_width ~width:w panel.size in
+                  let box_x = max 0 ((w - bw) / 2) in
+                  let box_y =
+                    int_of_float (Float.ceil (float_of_int h /. 4.0))
+                  in
+                  x >= box_x && x < box_x + bw && y >= box_y
+                  && y < box_y + 3 + List.length panel.lines + 3
+              | None, None -> false
+            in
+            {
+              state with
+              dialog_dismiss_blocked =
+                state.text_selection <> None || inside;
             }
         | _ -> state
       in
@@ -19447,17 +20161,18 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          },
                        Rename_submit (session_id, title) )
                else if
-                 x < lay.prompt_box_x
-                 || x >= lay.prompt_box_x + lay.prompt_box_width
-                 || y < lay.prompt_box_y
-                 || y >= lay.prompt_button_y + 2
-                 || (y = lay.prompt_box_y + 1
-                     && x
-                        >= lay.prompt_box_x + lay.prompt_box_width
-                           - Tui_dialog.dialog_inset - 3
-                     && x
-                        < lay.prompt_box_x + lay.prompt_box_width
-                          - Tui_dialog.dialog_inset)
+                 (y = lay.prompt_box_y + 1
+                  && x
+                     >= lay.prompt_box_x + lay.prompt_box_width
+                        - Tui_dialog.dialog_inset - 3
+                  && x
+                     < lay.prompt_box_x + lay.prompt_box_width
+                       - Tui_dialog.dialog_inset)
+                 || ((x < lay.prompt_box_x
+                      || x >= lay.prompt_box_x + lay.prompt_box_width
+                      || y < lay.prompt_box_y
+                      || y >= lay.prompt_button_y + 2)
+                     && not state.dialog_dismiss_blocked)
                then (close_dialog state, Continue)
                else (state, Continue)
            | _ -> (state, Continue))
@@ -19596,15 +20311,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                               (Float.ceil (float_of_int h /. 4.0))
                         in
                         if
-                          x < box_x || x >= box_x + bw || y < box_y
-                          || y >= box_y + 3 + List.length lines + 3
-                          || (y = box_y + 1
-                              && x
-                                 >= box_x + bw
-                                    - Tui_dialog.dialog_inset - 3
-                              && x
-                                 < box_x + bw
-                                   - Tui_dialog.dialog_inset)
+                          (y = box_y + 1
+                           && x
+                              >= box_x + bw
+                                 - Tui_dialog.dialog_inset - 3
+                           && x
+                              < box_x + bw
+                                - Tui_dialog.dialog_inset)
+                          || ((x < box_x || x >= box_x + bw
+                               || y < box_y
+                               || y >= box_y + 3 + List.length lines + 3)
+                              && not state.dialog_dismiss_blocked)
                         then
                           if pkind = Workspace_changes then
                             ( close_dialog state,
@@ -19694,18 +20411,22 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                | Some _ -> (state, Continue)
                | None ->
                    if
-                     x < box_x || x >= box_x + bw || y < box_y
-                     || y
-                        >= box_y + 3 + List.length panel.lines
-                           + (if panel.footer_actions = [] then 1 else 3)
+                     (x < box_x || x >= box_x + bw || y < box_y
+                      || y
+                         >= box_y + 3 + List.length panel.lines
+                            + (if panel.footer_actions = [] then 1
+                               else 3))
+                     && not state.dialog_dismiss_blocked
                    then (close_dialog state, Continue)
                    else (state, Continue))
            | `Release
-             when x < box_x || x >= box_x + bw || y < box_y
-                  || y
-                     >= box_y + 3 + List.length panel.lines
-                        + (if panel.footer_actions = [] then 1 else 3)
-                  || esc_label ->
+             when esc_label
+                  || ((x < box_x || x >= box_x + bw || y < box_y
+                       || y
+                          >= box_y + 3 + List.length panel.lines
+                             + (if panel.footer_actions = [] then 1
+                                else 3))
+                      && not state.dialog_dismiss_blocked) ->
                (close_dialog state, Continue)
            | _ -> (state, Continue))
        | None, Some (dialog_kind, dialog) -> (
@@ -19778,6 +20499,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                        | _ -> state
                    in
                    (state, Continue)
+               | Tui_dialog.Mouse_close
+                 when state.dialog_dismiss_blocked
+                      && not
+                           (Tui_dialog.close_at ~width:w ~height:h
+                              dialog ~x ~y) ->
+                   (* dialog.tsx dismiss flag: press inside / with
+                      a live selection, outside release keeps it *)
+                   ( { state with
+                       dialog = Some (dialog_kind, dialog)
+                     },
+                     Continue )
                | Tui_dialog.Mouse_close ->
                    (* backdrop/esc-label click is dialog.clear():
                       DialogThemeList onCleanup restores the

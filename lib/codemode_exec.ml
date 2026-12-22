@@ -5877,6 +5877,25 @@ let running_jobs session_id =
   Mutex.unlock jobs_mutex;
   List.sort (fun (a : job_info) b -> compare a.started_at b.started_at) running
 
+(* Listed running scripts (job/list.ts + jobs-tab.tsx listedJobs):
+   backgrounded only -- a foreground execute still blocking its
+   call is not a listed job yet. *)
+let running_listed_jobs session_id =
+  Mutex.lock jobs_mutex;
+  let running =
+    Hashtbl.fold
+      (fun _ (job : job) acc ->
+        if
+          job.session_id = session_id && job.status = "running"
+          && job.backgrounded && not job.quiet_cancelled
+        then
+          { id = job.id; session_id; started_at = job.started_at } :: acc
+        else acc)
+      jobs []
+  in
+  Mutex.unlock jobs_mutex;
+  List.sort (fun (a : job_info) b -> compare a.started_at b.started_at) running
+
 (* Claim a job's result inline; false when already claimed. *)
 (* Every running job, for compaction_jobs outstanding lists. *)
 let all_running_jobs () =

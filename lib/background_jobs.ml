@@ -46,6 +46,10 @@ type job = {
      [None] jobs never persist. *)
   recovery : Json.t option;
   mutable watching : bool;
+  (* job.ts Info.progress: generic live progress (video
+     generation reports it); listed in job.list and shown on
+     the jobs tab row (util/session.ts jobProgress). *)
+  mutable progress : Json.t option;
   mutable status : status;
   mutable body : string;
   mutable quiet_cancelled : bool;
@@ -125,6 +129,7 @@ let register ~session_id ~kind ?command ?path ?model ?id
           backgrounded;
           recovery;
           watching = false;
+          progress = None;
           status = Running;
           body = "";
           quiet_cancelled = false;
@@ -196,6 +201,21 @@ let list session_id =
   List.iter refresh mine;
   List.rev
     (List.filter (fun j -> j.backgrounded && not j.quiet_cancelled) mine)
+
+(* The shell list (store/shells.rs session_shells, shell-tab.tsx):
+   running shells a session started, foreground included -- exit
+   removes a shell, backgrounding is not what lists it. *)
+let running_shells session_id =
+  let mine =
+    with_lock (fun () ->
+        List.filter
+          (fun j ->
+            j.session_id = session_id && j.kind = Shell
+            && not j.quiet_cancelled)
+          !jobs)
+  in
+  List.iter refresh mine;
+  List.rev (List.filter (fun j -> j.status = Running) mine)
 
 let find session_id id =
   let mine =
@@ -324,6 +344,26 @@ let background_by_id session_id id =
   | None -> false
 
 let clear () = with_lock (fun () -> jobs := [])
+
+(* job.ts progress(): record live progress for a running job and
+   publish its updated listing when it changed. *)
+let set_progress_by_id id progress =
+  let changed =
+    with_lock (fun () ->
+        match List.find_opt (fun j -> j.id = id) !jobs with
+        | Some job
+          when job.status = Running
+               && (match job.progress with
+                   | None -> true
+                   | Some old ->
+                       Json.to_string old <> Json.to_string progress) ->
+            job.progress <- Some progress;
+            Some job
+        | _ -> None)
+  in
+  Option.iter
+    (fun job -> if job.backgrounded then notify_updated job)
+    changed
 
 let settle_by_id id status body =
   let changed =

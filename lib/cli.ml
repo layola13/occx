@@ -19609,30 +19609,38 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                    |> fun state -> Tui_app.open_dialog state Tui_app.Connect
                | None -> state));
           on_mcp_toggle =
-            (fun name ->
-              (* dialog-mcp.tsx toggle: connected disconnects,
+            (fun name done_ ->
+              (* dialogs/mcp.rs toggle: connected disconnects,
                  anything else (re)connects; async like the
-                 original client call, statuses refresh through
-                 the data feed *)
+                 original client call, done_ settles the loading
+                 mark (finally) and carries the error to toast
+                 (call.catch(toast.error)) *)
               ignore (mcp_servers ());
               match !mcp_registry_cache with
-              | None -> ()
+              | None -> done_ None
               | Some registry -> (
                   match Mcp_wiring.find registry name with
-                  | None -> ()
+                  | None -> done_ None
                   | Some server ->
                       let connected = server.Mcp_wiring.status = Mcp.Connected in
                       ignore
                         (Thread.create
                            (fun () ->
-                             try
-                               if connected then
-                                 ignore
-                                   (Mcp_wiring.disconnect_one registry name)
-                               else
-                                 ignore
-                                   (Mcp_wiring.connect_one registry name)
-                             with _ -> ())
+                             done_
+                               (try
+                                  if connected then begin
+                                    ignore
+                                      (Mcp_wiring.disconnect_one registry
+                                         name);
+                                    None
+                                  end
+                                  else
+                                    match
+                                      Mcp_wiring.connect_one registry name
+                                    with
+                                    | Ok () -> None
+                                    | Error message -> Some message
+                                with e -> Some (Printexc.to_string e)))
                            ())));
           on_mcp_sign_in =
             (fun state integration server ->

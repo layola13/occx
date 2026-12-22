@@ -4006,10 +4006,10 @@ let video_callbacks env : Video_generation.callbacks =
                 | _ -> ()))
         | _ -> ());
     progress =
-      (fun ~id:_ _progress ->
-        (* Job progress rows are the cli background registry's;
-           the record itself carries no progress. *)
-        ());
+      (fun ~id progress ->
+        (* jobs.progress(id, next): the background registry carries
+           it into job.list and the jobs tab row. *)
+        Background_jobs.set_progress_by_id id progress);
   }
 
 let video_start_polling env =

@@ -1889,9 +1889,8 @@ let alias_name registry name =
 let has_theme registry name =
   name <> "" && List.mem (alias_name registry name) (all_names registry)
 
-(* dialog-theme-list: sorted localeCompare sensitivity base *)
-let theme_list registry =
-  List.sort Fuzzy.locale_compare_base (all_names registry)
+(* dialogs/theme_list.rs: sort_by_key(lowercase), stable *)
+let theme_list registry = Fuzzy.sort_lowercase (all_names registry)
 
 let theme_list_title = "Themes"
 

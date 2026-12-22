@@ -1663,7 +1663,12 @@ type hooks = {
     Tui_dialogs.setting_value ->
     string option
     * (Tui_dialogs.setting -> Tui_dialogs.setting_value option) option;
-  on_mcp_toggle : string -> unit;
+  (* dialogs/mcp.rs toggle: the connect/disconnect call is
+     async; [done] fires when it settles, with the error to
+     toast (call.catch(toast.error)) or None. Until then the
+     server stays in the loading set (Connecting …, toggle
+     is a no-op). *)
+  on_mcp_toggle : string -> (string option -> unit) -> unit;
   on_mcp_sign_in : Tui_app.state -> string -> string -> Tui_app.state;
   on_debug_copy : string -> bool;
   on_rename_submit : string -> string -> (unit, string) result;
@@ -1814,7 +1819,7 @@ let default_hooks =
     on_connect_action = (fun state _ -> state);
     on_connect_poll = (fun state -> (state, false));
     on_setting_changed = (fun _ _ -> (None, None));
-    on_mcp_toggle = (fun _ -> ());
+    on_mcp_toggle = (fun _ done_ -> done_ None);
     on_mcp_sign_in = (fun state _ _ -> state);
     on_debug_copy = (fun text -> Tui_effects.copy_to_clipboard text);
     on_rename_submit = (fun _ _ -> Ok ());
@@ -3831,6 +3836,12 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
         (string * (unit, string) result option ref) list ref =
       ref []
     in
+    (* MCP toggle calls in flight: (server, error slot) landed
+       on idle ticks, like async_commands *)
+    let mcp_toggle_mutex = Mutex.create () in
+    let mcp_toggles : (string * string option option ref) list ref =
+      ref []
+    in
     let run_async_command ?(managed = false) ~info ~success action =
       state :=
         Tui_app.show_toast !state
@@ -3948,6 +3959,32 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                   state :=
                     Tui_app.show_toast !state
                       (Tui_screens.toast_error message))
+          | None -> ())
+        done_
+    in
+    (* dialogs/mcp.rs toggle finally: clear the loading mark,
+       toast a failed call, and re-feed statuses *)
+    let apply_mcp_toggles () =
+      Mutex.lock mcp_toggle_mutex;
+      let pending = !mcp_toggles in
+      let done_, waiting =
+        List.partition (fun (_, slot) -> !slot <> None) pending
+      in
+      mcp_toggles := waiting;
+      Mutex.unlock mcp_toggle_mutex;
+      List.iter
+        (fun (name, slot) ->
+          match !slot with
+          | Some error ->
+              Tui_app.with_state_lock (fun () ->
+                  state := Tui_app.mcp_settled !state name;
+                  match error with
+                  | Some message ->
+                      state :=
+                        Tui_app.show_toast !state
+                          (Tui_screens.toast_error message)
+                  | None -> ());
+              refresh ()
           | None -> ())
         done_
     in
@@ -5274,8 +5311,13 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
              | None, _ -> ());
              true
          | Mcp_toggle name ->
-             hooks.on_mcp_toggle name;
-             state := Tui_app.mcp_settled !state name;
+             (* the loading mark (added by the toggle step) stays
+                until the call settles on an idle tick *)
+             let slot = ref None in
+             Mutex.lock mcp_toggle_mutex;
+             mcp_toggles := !mcp_toggles @ [ (name, slot) ];
+             Mutex.unlock mcp_toggle_mutex;
+             hooks.on_mcp_toggle name (fun error -> slot := Some error);
              true
          | Mcp_sign_in (integration, server) ->
              state := hooks.on_mcp_sign_in !state integration server;
@@ -6030,6 +6072,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                   refresh ()
               | _ -> ());
              apply_async_commands ();
+             apply_mcp_toggles ();
              (match hooks.on_startup_data () with
               | Some data ->
                   incr startup_landings;
