@@ -55,13 +55,16 @@ type project_info = string -> (string option * string) option
 
 let project_name_of ?project_info ~project_id ~directory () =
   match Option.bind project_info (fun lookup -> lookup project_id) with
-  | Some (Some name, canonical) when name <> "" -> (Some name, Some canonical)
-  | Some (None, canonical) ->
+  | Some (Some name, canonical) when name <> "" && canonical <> "/" ->
+      (Some name, Some canonical)
+  | Some (_, canonical) ->
+      (* util/project.ts projectName: canonical "/" reads the
+         fallback directory's basename even when a name is
+         stored; an empty name falls to the canonical basename *)
       ( Some
           (if canonical = "/" then Filename.basename directory
            else Filename.basename canonical),
         Some canonical )
-  | Some (Some _, canonical) -> (Some (Filename.basename canonical), Some canonical)
   | None -> (Some (Filename.basename directory), Some directory)
 
 let open_sessions_of_store ?(directory = Sys.getcwd ()) ?current_id

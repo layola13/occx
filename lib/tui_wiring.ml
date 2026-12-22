@@ -944,7 +944,8 @@ let todos_of_session session =
   let history = Session.history session in
   let boundary =
     match session.revert with
-    | None -> None
+    (* util/todo.ts: an empty boundary id is falsy, no slice *)
+    | None | Some { Session.messageID = ""; _ } -> None
     | Some revert ->
         let rec go index = function
           | [] -> None

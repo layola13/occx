@@ -1649,26 +1649,12 @@ let step_tabs state = function
 let marquee_gap = " \u{00b7} "
 let marquee_overflows title width = text_width title > width
 let marquee_cycle_width title = text_width (title ^ marquee_gap)
+(* util/marquee.ts marqueeTextParts: the cursor lands between
+   graphemes -- a wide grapheme the offset falls inside is
+   skipped whole, never split into bytes (Tui_util carries the
+   verbatim port; this duplicate dropped columns byte-wise). *)
 let marquee_text title width offset =
-  if width <= 0 then ""
-  else if not (marquee_overflows title width) || offset <= 0 then
-    truncate width title
-  else
-    let loop = title ^ marquee_gap in
-    let cycle = marquee_cycle_width title in
-    let cursor = offset mod cycle in
-    (* drop [cursor] columns grapheme-wise via truncate widths *)
-    let rec drop text n =
-      if n <= 0 || text = "" then text
-      else
-        let head = truncate 1 text in
-        let head = if head = "" then String.sub text 0 1 else head in
-        drop
-          (String.sub text (String.length head)
-             (String.length text - String.length head))
-          (n - text_width head)
-    in
-    truncate width (drop (loop ^ loop) cursor)
+  Tui_util.marquee_text title width offset
 
 (* component/session-tabs.tsx VerticalSessionTabs +
    session-tabs-rail.tsx: paddingTop 1; compact (< 12) shows the

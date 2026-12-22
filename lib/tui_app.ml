@@ -4620,9 +4620,14 @@ let tab_menu_actions state =
                              session.id = entry.tab.session_id)
                            state.sessions
                        with
-                       | Some session when session.title <> "" ->
-                           session.title
-                       | _ -> (
+                       (* recentlyClosed title is live ?? stored,
+                          and the menu renders title || "Untitled
+                          session": a live empty title therefore
+                          reads Untitled, not the stored title *)
+                       | Some session ->
+                           if session.title <> "" then session.title
+                           else I18n.tr "Untitled session"
+                       | None -> (
                            match entry.tab.title with
                            | Some title when title <> "" -> title
                            | _ -> I18n.tr "Untitled session"));
@@ -6275,7 +6280,7 @@ let open_dialog state kind =
           | None -> (
               match state.screens.diff_source_detail with
               | Some detail
-                when String.length detail > 3
+                when String.length detail >= 3
                      && String.sub detail 0 3 = "vs " ->
                   String.sub detail 3 (String.length detail - 3)
               | Some detail -> (
@@ -22381,6 +22386,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  if
                    (not (is_home state)) || h < 14 || w < 44
                    || y <> strip + body_h - 1
+                   (* a deactivated opencode.home.footer mounts
+                      no segments, so its row clicks nothing *)
+                   || builtin_disabled state "opencode.home.footer"
                  then None
                  else
                    let mcp_label =
