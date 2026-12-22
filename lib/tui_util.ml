@@ -1652,39 +1652,83 @@ let split_path ~windows s =
 let join_path ~windows segments =
   String.concat (if windows then "\\" else "/") segments
 
-(* Absolute form: root prefix + normalized segments. *)
+(* Absolute form: root prefix + normalized segments. A Windows
+   UNC path keeps its \\server\share root (path.win32), so the
+   absolute form round-trips instead of collapsing to one
+   backslash. *)
 let absolute_parts ~windows s =
   if windows then
-    let drive =
-      if String.length s >= 2 && s.[1] = ':' then String.sub s 0 2 else ""
-    in
-    let rest =
-      if drive = "" then s
-      else String.sub s 2 (String.length s - 2)
-    in
-    (drive, normalize_segments ~windows (split_path ~windows rest))
+    if starts_with "\\\\" s || starts_with "//" s then
+      match
+        split_path ~windows s |> List.filter (fun part -> part <> "")
+      with
+      | server :: share :: rest ->
+          ( "\\\\" ^ server ^ "\\" ^ share,
+            normalize_segments ~windows rest )
+      | [ server ] -> ("\\\\" ^ server, [])
+      | [] -> ("\\\\", [])
+    else
+      let drive =
+        if String.length s >= 2 && s.[1] = ':' then String.sub s 0 2
+        else ""
+      in
+      let rest =
+        if drive = "" then s
+        else String.sub s 2 (String.length s - 2)
+      in
+      (drive, normalize_segments ~windows (split_path ~windows rest))
   else ("", normalize_segments ~windows (split_path ~windows s))
 
 let is_absolute ~windows s =
-  if windows then windows_path s || starts_with "\\" s
+  if windows then
+    windows_path s || starts_with "\\" s || starts_with "/" s
   else starts_with "/" s
 
 let resolve_path ~windows ~base input =
-  if is_absolute ~windows input then absolute_parts ~windows input
+  let root, base_segments = absolute_parts ~windows base in
+  if windows && (starts_with "\\" input || starts_with "/" input)
+     && not (starts_with "\\\\" input || starts_with "//" input)
+  then
+    (* path.win32.resolve: a root-relative input takes the
+       base's drive/UNC root *)
+    (root, normalize_segments ~windows (split_path ~windows input))
+  else if is_absolute ~windows input then absolute_parts ~windows input
+  else if
+    windows && String.length input >= 2 && input.[1] = ':'
+    && String.lowercase_ascii (String.sub input 0 2)
+       = String.lowercase_ascii root
+  then
+    (* drive-relative on the base drive resolves under the base *)
+    ( root,
+      normalize_segments ~windows
+        (base_segments
+         @ split_path ~windows
+             (String.sub input 2 (String.length input - 2))) )
   else
-    let root, base_segments = absolute_parts ~windows base in
     ( root,
       normalize_segments ~windows
         (base_segments @ split_path ~windows input) )
 
-let relative_segments from_segments to_segments =
+(* path.win32.relative compares segments case-insensitively;
+   the surviving tail keeps the target's own casing. *)
+let relative_segments ~windows from_segments to_segments =
+  let equal x y =
+    if windows then
+      String.lowercase_ascii x = String.lowercase_ascii y
+    else x = y
+  in
   let rec common a b =
     match (a, b) with
-    | x :: xs, y :: ys when x = y -> common xs ys
+    | x :: xs, y :: ys when equal x y -> common xs ys
     | _ -> (a, b)
   in
   let from_rest, to_rest = common from_segments to_segments in
   List.map (fun _ -> "..") from_rest @ to_rest
+
+let same_root ~windows a b =
+  if windows then
+    String.lowercase_ascii a = String.lowercase_ascii b
+  else a = b
 
 let abbreviate_home ~home input =
   if home = "" then input
@@ -1692,9 +1736,18 @@ let abbreviate_home ~home input =
     let windows = windows_path home in
     let home_root, home_segments = absolute_parts ~windows home in
     let input_root, input_segments = absolute_parts ~windows input in
-    if home_root <> input_root then input
+    let input_root =
+      if
+        windows && input_root = ""
+        && (starts_with "\\" input || starts_with "/" input)
+      then home_root
+      else input_root
+    in
+    if not (same_root ~windows home_root input_root) then input
     else
-      let relative = relative_segments home_segments input_segments in
+      let relative =
+        relative_segments ~windows home_segments input_segments
+      in
       match relative with
       | [] -> "~"
       | ".." :: _ -> input
@@ -1710,20 +1763,30 @@ let format_path ?home ?(forward_slashes = false) ~base input =
         else input
       else
         let root, absolute = resolve_path ~windows ~base input in
-        let _, base_segments = absolute_parts ~windows base in
-        let relative = relative_segments base_segments absolute in
+        let base_root, base_segments = absolute_parts ~windows base in
+        let relative =
+          relative_segments ~windows base_segments absolute
+        in
         let absolute_string =
           if windows then root ^ "\\" ^ join_path ~windows absolute
           else "/" ^ join_path ~windows absolute
         in
+        (* path.win32.relative across drives/UNC roots returns
+           the absolute target, which formatPath then abbreviates
+           or shows whole -- never a bare relative tail *)
         let formatted =
-          match relative with
-          | [] -> "."
-          | ".." :: _ -> (
-              match home with
-              | Some home -> abbreviate_home ~home absolute_string
-              | None -> absolute_string)
-          | _ -> join_path ~windows relative
+          if windows && not (same_root ~windows root base_root) then
+            match home with
+            | Some home -> abbreviate_home ~home absolute_string
+            | None -> absolute_string
+          else
+            match relative with
+            | [] -> "."
+            | ".." :: _ -> (
+                match home with
+                | Some home -> abbreviate_home ~home absolute_string
+                | None -> absolute_string)
+            | _ -> join_path ~windows relative
         in
         if forward_slashes then
           replace_all ~pattern:"\\" ~with_:"/" formatted

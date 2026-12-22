@@ -1656,6 +1656,78 @@ let marquee_cycle_width title = text_width (title ^ marquee_gap)
 let marquee_text title width offset =
   Tui_util.marquee_text title width offset
 
+(* component/session-tabs.tsx fadeTitleColor (FADE_WIDTH 4): a
+   long title/detail fades out over its last cells instead of
+   cutting hard, and the leading cells fade in while the hover
+   marquee scrolls ([leading] is the marquee leading opacity).
+   Narrow titles shorten both fades so they never overlap and
+   the middle cell stays fully opaque. *)
+let tab_fade_width = 4
+
+let fade_title_color color background index length leading =
+  let fade position =
+    if position <= 0 then 0.
+    else
+      0.2
+      +. (0.72
+          *. (float_of_int (position - 1)
+              /. float_of_int (max 1 (tab_fade_width - 1))))
+  in
+  (* Math.floor((length - 1) / 2): a zero length floors to -1 *)
+  let width =
+    min tab_fade_width
+      (if length <= 0 then -1 else (length - 1) / 2)
+  in
+  let start = if index < width then tab_fade_width - index else 0 in
+  let end_ =
+    if index >= length - width then index - (length - tab_fade_width) + 1
+    else 0
+  in
+  let opacity = max (fade start *. leading) (fade end_) in
+  if opacity = 0. then color
+  else Tui_theme.tint color background opacity
+
+(* Per-grapheme tab title/detail segments: titleColor /
+   detailTextColor fade toward the tab background when the text
+   overflows its width (titleFades/detailFades, width > 4), and
+   a marquee separator grapheme tints toward the background
+   whenever it scrolls past, faded or not. Runs of one color
+   coalesce so a fitting title stays a single segment. *)
+let faded_tab_segments ~fg ~background ~bold ~fades ~leading parts =
+  let length = List.length parts in
+  let colored =
+    List.mapi
+      (fun index (part : Tui_util.marquee_part) ->
+        let faded =
+          if fades then fade_title_color fg background index length leading
+          else fg
+        in
+        let color =
+          if part.separator then Tui_theme.tint faded background 0.55
+          else faded
+        in
+        (part.value, color, bold))
+      parts
+  in
+  match colored with
+  | [] -> [ ("", fg, bold) ]
+  | first :: rest ->
+      let rec go acc (text, color, bold) = function
+        | [] -> List.rev ((text, color, bold) :: acc)
+        | (next, next_color, _) :: rest ->
+            if next_color = color then
+              go acc (text ^ next, color, bold) rest
+            else go ((text, color, bold) :: acc) (next, next_color, bold) rest
+      in
+      go [] first rest
+
+let tab_title_parts ~scrolling ~offset title title_width =
+  if scrolling then Tui_util.marquee_text_parts title title_width offset
+  else
+    List.map
+      (fun value -> { Tui_util.value; separator = false })
+      (Tui_util.graphemes (truncate title_width title))
+
 (* component/session-tabs.tsx VerticalSessionTabs +
    session-tabs-rail.tsx: paddingTop 1; compact (< 12) shows the
    \u{2315} search control and one centered indicator row per tab
@@ -1844,18 +1916,38 @@ let render_tabs ?color ?hovered ?dragging ?(frame = 0)
         else resting_title_width
       in
       let title = tab_title tab in
+      let scrolling = is_hovered && animations in
+      let title_parts =
+        tab_title_parts ~scrolling ~offset:marquee_offset title title_width
+      in
       let visible_title =
-        if is_hovered && animations then
-          marquee_text title title_width marquee_offset
-        else truncate title_width title
+        String.concat ""
+          (List.map (fun (part : Tui_util.marquee_part) -> part.value)
+             title_parts)
+      in
+      (* pulseBackground: the tab background over the rail
+         background; title/detail fade toward it, and the detail
+         base is text.muted tinted 0.35 toward it
+         (detailColor), not plain muted *)
+      let pulse_background =
+        Tui_theme.tint bg tab_bg (float_of_int tab_bg.a /. 255.)
+      in
+      let title_segments =
+        if tab.draft then [ (visible_title, fg, selected) ]
+        else
+          faded_tab_segments ~fg ~background:pulse_background
+            ~bold:selected
+            ~fades:
+              (marquee_overflows title title_width
+              && title_width > tab_fade_width)
+            ~leading:(if scrolling && marquee_offset > 0 then 1. else 0.)
+            title_parts
       in
       let close_glyph = if tab.draft then "\u{00d7}" else "\u{2715}" in
       let title_row =
         let segments =
-          [
-            (prefix, indicator_color tab selected, selected);
-            (visible_title, fg, selected);
-          ]
+          (prefix, indicator_color tab selected, selected)
+          :: title_segments
         in
         if is_hovered && width >= 4 then
           let used = prefix_width + text_width visible_title in
@@ -1871,13 +1963,24 @@ let render_tabs ?color ?hovered ?dragging ?(frame = 0)
       in
       if tab.draft then [ title_row ]
       else
+        let detail_color =
+          Tui_theme.tint theme.text_muted pulse_background 0.35
+        in
+        let detail_parts =
+          List.map
+            (fun value -> { Tui_util.value; separator = false })
+            (Tui_util.graphemes (truncate title_width tab.detail))
+        in
         [
           title_row;
           line tab_bg
-            [
-              (String.make prefix_width ' ', theme.text_muted, false);
-              (truncate title_width tab.detail, theme.text_muted, false);
-            ];
+            ((String.make prefix_width ' ', detail_color, false)
+             :: faded_tab_segments ~fg:detail_color
+                  ~background:pulse_background ~bold:false
+                  ~fades:
+                    (marquee_overflows tab.detail title_width
+                    && title_width > tab_fade_width)
+                  ~leading:0. detail_parts);
         ]
   in
   let add_lines =
@@ -2293,10 +2396,14 @@ let render_tabs_horizontal ?color ?hovered ?dragging ?previous_start
       else resting_title_width
     in
     let title = tab_title tab in
+    let scrolling = is_hovered && animations in
+    let title_parts =
+      tab_title_parts ~scrolling ~offset:marquee_offset title title_width
+    in
     let visible_title =
-      if is_hovered && animations then
-        marquee_text title title_width marquee_offset
-      else truncate title_width title
+      String.concat ""
+        (List.map (fun (part : Tui_util.marquee_part) -> part.value)
+           title_parts)
     in
     let indicator_fg =
       if tab.attention <> None then
@@ -2309,11 +2416,16 @@ let render_tabs_horizontal ?color ?hovered ?dragging ?previous_start
         | None -> fg
     in
     let bold = selected || is_dragged in
+    (* characterColor: an overflowing title fades toward the
+       cell background over its last cells (fadeTitleColor) *)
     let segments =
-      [
-        (prefix, indicator_fg, bold);
-        (visible_title, fg, bold);
-      ]
+      (prefix, indicator_fg, bold)
+      :: faded_tab_segments ~fg ~background:bg ~bold
+           ~fades:
+             (marquee_overflows title title_width
+             && title_width > tab_fade_width)
+           ~leading:(if scrolling && marquee_offset > 0 then 1. else 0.)
+           title_parts
     in
     let used = number_width + 1 + text_width visible_title in
     let segments =
