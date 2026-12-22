@@ -273,7 +273,8 @@ jobs:
               # Only python+git for the gate harness itself
               # (windows_gate.py git-inits its fixture); the
               # package must need no sqlite/zstd/git/ca pkg.
-              pkg install -y python git
+              for i in 1 2 3; do pkg install -y python git && break; sleep 5; done
+              command -v python3 git
               mkdir -p $HOME/opencode-test
               tar xzf /work/opencode-fast-android-termux-musl-arm64.tar.gz \
                 -C $HOME/opencode-test
