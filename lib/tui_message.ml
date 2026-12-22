@@ -4334,7 +4334,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     leading_spaces line <= 3 && n >= count
     && String.for_all (fun c -> c = marker) t
   in
-  let heading_lines level heading =
+  let heading_lines ?source_line level heading =
     let shown =
       match mode with
       | Rendered ->
@@ -4342,11 +4342,16 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             ~underline_base:(level = 1) ~color ~theme ~mode
             ~base_fg:md.heading heading
       | Source ->
+          (* conceal=false: the ATX line as typed -- indent,
+             spacing and closing sequence kept, not reconstructed
+             as "# " ^ trimmed heading *)
           Tui_theme.style ~enabled:color ~fg:md.heading ~bold:true
             ~underline:(level = 1)
-            (String.make level '#' ^ " " ^ heading)
+            (Option.value source_line
+               ~default:(String.make level '#' ^ " " ^ heading))
     in
-    wrap_styled width shown
+    if mode = Source && visible_width shown <= width then [ shown ]
+    else wrap_styled width shown
   in
   (* state: fence, previous line blank (indented code / setext),
      last paragraph (source, rendered line count) for setext *)
@@ -5502,6 +5507,11 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             go None false None (List.rev_append rendered acc) remaining
         | None
           when mode = Rendered && list_item line <> None
+               (* a spaced thematic break ("- - -" / "* * *") is a
+                  rule, not a list item swallowing the next line;
+                  list_block_content already guards this, the
+                  continuation branch must too *)
+               && not (is_hr line)
                && (match rest with
                    | next :: _ ->
                        trim next <> "" && list_item next = None
@@ -5651,8 +5661,9 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             | None -> (
                 match (setext_level line, last_para) with
                 | Some level, Some (para_source, para_count, refs_after)
-                  when not prev_blank ->
-                    (* replace the paragraph rendering with a heading *)
+                  when mode = Rendered && not prev_blank ->
+                    (* replace the paragraph rendering with a heading;
+                       source mode keeps both lines verbatim *)
                     go None false None
                       (setext_replace level para_source para_count
                          refs_after acc)
@@ -5700,7 +5711,8 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             else
               match heading_level line with
               | Some (level, heading) ->
-                  finish None false None (heading_lines level heading)
+                  finish None false None
+                    (heading_lines ~source_line:line level heading)
               | None ->
                   if is_hr line then
                     (* thematic break spans the full width in the
@@ -6601,11 +6613,18 @@ let strikethrough ~color text =
    icon width. *)
 let inline_tool_row ?(color = true) ?(theme = Tui_theme.default)
     ?(animations = not (Gc_policy.minimal_ui ())) ?(frame = 0) ?(spinner = false) ?(failed = false)
-    ?(denied = false) ?error ?(error_expanded = false) ?(width = 0) ~icon
-    ~pending ~complete label =
+    ?(denied = false) ?error ?(error_expanded = false) ?(width = 0) ?row_fg
+    ~icon ~pending ~complete label =
   let muted = theme.Tui_theme.text_muted in
   let error_fg = theme.Tui_theme.text_feedback_error.base in
-  let fg = if failed then error_fg else muted in
+  (* InlineTool fg: an explicit color prop wins over the
+     failed/muted choice (Execute passes error.base whenever
+     hasRuntimeError, metadata error included) *)
+  let fg =
+    match row_fg with
+    | Some fg -> fg
+    | None -> if failed then error_fg else muted
+  in
   let decorate text =
     let text = styled ~color fg text in
     if denied then strikethrough ~color text else text
@@ -7004,6 +7023,25 @@ let tool_shell_key id = "shell " ^ id
 let tool_execute_key id index =
   "execute " ^ id ^ " " ^ string_of_int index
 
+(* GenericTool/ExecuteCallView detail value: a <text> in the
+   column right of "key: ", word-wrapping there.  Explicit
+   newlines (pretty JSON, a multiline string) are row boundaries
+   in that column too -- wrap_styled alone treats '\n' as a word
+   character, so later lines lost the column indent. *)
+let detail_value_lines ~color ~theme ~width value =
+  String.split_on_char '\n' value
+  |> concat_map_tail (fun piece ->
+         (* the value text keeps its leading indent (pretty-JSON
+            nesting); only the first wrapped row carries it *)
+         let indent = min (leading_spaces piece) (max 0 (width - 1)) in
+         let rest =
+           String.sub piece indent (String.length piece - indent)
+         in
+         wrap_styled (max 1 (width - indent))
+           (styled ~color theme.Tui_theme.text_base rest)
+         |> mapi_tail (fun i line ->
+                if i = 0 then String.make indent ' ' ^ line else line))
+
 let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
     ?(animations = not (Gc_policy.minimal_ui ())) ?(frame = 0) ?(error_expanded = false)
     ?(diff_view = Auto) ?(diff_wrap = Wrap_word)
@@ -7078,14 +7116,14 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
       in
       let output = Option.value (tool_output state) ~default:"" in
       let row ~icon ~pending ~complete ?(spinner = false)
-          ?(suppress_error = false) label =
+          ?(suppress_error = false) ?row_fg label =
         (* tools/subagent.rs: while the child still works the
            call's error is hidden, not painted or expandable *)
         inline_tool_row ~color ~theme ~animations ~frame ~spinner ~width
           ~failed:(failed && not suppress_error)
           ~denied:(denied && not suppress_error)
           ?error:(if suppress_error then None else inline_error)
-          ~error_expanded ~icon ~pending ~complete label
+          ~error_expanded ?row_fg ~icon ~pending ~complete label
       in
       let str key = json_string input key in
       let opt = Option.value ~default:"" in
@@ -7793,11 +7831,11 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                                      (message_json_to_json other)
                              in
                              let head = key ^ ": " in
-                             wrap_styled
-                               (max 1
-                                  (width - 5 - Tui.text_width head))
-                               (styled ~color theme.Tui_theme.text_base
-                                  value)
+                             detail_value_lines ~color ~theme
+                               ~width:
+                                 (max 1
+                                    (width - 5 - Tui.text_width head))
+                               value
                              |> mapi_tail (fun i line ->
                                     "   "
                                     ^ styled ~color border_fg "┃"
@@ -7890,6 +7928,10 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            in
            row ~icon ~pending:"execute" ~complete:true
              ~spinner:(status = "streaming" || status = "running")
+             ?row_fg:
+               (if has_error then
+                  Some theme.Tui_theme.text_feedback_error.base
+                else None)
              "execute"
            |> fun rows ->
            append_tail rows
@@ -8086,9 +8128,9 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                else [ ("output", shown_output) ])
                |> concat_map_tail (fun (key, value) ->
                       let head = key ^ ": " in
-                      wrap_styled
-                        (max 1 (width - 5 - Tui.text_width head))
-                        (styled ~color theme.Tui_theme.text_base value)
+                      detail_value_lines ~color ~theme
+                        ~width:(max 1 (width - 5 - Tui.text_width head))
+                        value
                       |> mapi_tail (fun i line ->
                              "     "
                              ^ (if i = 0 then
@@ -9340,10 +9382,13 @@ let turn_usage_lines ?(color = true) ?(theme = Tui_theme.default)
       in
       if not expanded then [ header ]
       else
+        (* column widths are cells, not bytes: the "—" hit cell
+           is 3 bytes but 1 cell, and JS padStart/padEnd count it
+           as one unit against the "Hit" column width *)
         let column label values =
           List.fold_left
-            (fun acc value -> max acc (String.length value))
-            (String.length label) values
+            (fun acc value -> max acc (Tui.text_width value))
+            (Tui.text_width label) values
         in
         let step_w =
           column "Step" (List.map (fun (finish, _, _, _, _, _, _) -> finish) rows)
@@ -9364,10 +9409,10 @@ let turn_usage_lines ?(color = true) ?(theme = Tui_theme.default)
             (List.map (fun (_, _, _, _, value, _, _) -> locale_int value) rows)
         in
         let pad_end width text =
-          text ^ String.make (max 0 (width - String.length text)) ' '
+          text ^ String.make (max 0 (width - Tui.text_width text)) ' '
         in
         let pad_start width text =
-          String.make (max 0 (width - String.length text)) ' ' ^ text
+          String.make (max 0 (width - Tui.text_width text)) ' ' ^ text
         in
         let table_header =
           "     "
@@ -9404,7 +9449,7 @@ let turn_usage_lines ?(color = true) ?(theme = Tui_theme.default)
                         (fun acc part ->
                           match part with
                           | Message.Tool { name; _ } ->
-                              max acc (String.length name)
+                              max acc (Tui.text_width name)
                           | _ -> acc)
                         0 tools
                       + 2

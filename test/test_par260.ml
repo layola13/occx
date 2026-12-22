@@ -141,7 +141,7 @@ let () =
        (* max UTF-16 length is 3 (two CJK + x), so "ab" pads one *)
        check "skill padEnd utf16" (first.Tui_dialog.title = "ab ")
    | [] -> check "skill options" false);
-  check "skill clipped flag" dialog.Tui_dialog.clipped_description_detail;
+  check "skill no clipped flag" (not dialog.Tui_dialog.clipped_description_detail);
   (* descriptions that fit reserve no detail area *)
   let lay = Tui_dialog.layout ~width:120 ~height:40 dialog in
   check "skill fits no detail" (lay.Tui_dialog.detail_height = 0);
@@ -154,14 +154,11 @@ let () =
       (Tui_dialogs.Loaded [ skill "review" "review" (Some long) ])
   in
   let lay = Tui_dialog.layout ~width:120 ~height:40 dialog in
-  check "skill clipped reserves detail" (lay.Tui_dialog.detail_height > 1);
-  check "skill clipped detail text"
-    (match
-       Tui_dialog.detail_text ~width:120 ~height:40
-         ~list_height:lay.Tui_dialog.list_height dialog
-     with
-     | Some text -> contains text "in this repository."
-     | None -> false);
+  check "skill clipped reserves no detail" (lay.Tui_dialog.detail_height = 0);
+  check "skill clipped detail text none"
+    (Tui_dialog.detail_text ~width:120 ~height:40
+       ~list_height:lay.Tui_dialog.list_height dialog
+     = None);
   (* tiny terminal: no detail area (limit/detailMaxRows exhausted) *)
   let lay = Tui_dialog.layout ~width:40 ~height:12 dialog in
   check "skill tiny no detail" (lay.Tui_dialog.detail_height = 0);

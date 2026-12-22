@@ -1370,19 +1370,18 @@ let list_dialog ~theme ~color_enabled ~terminal_width ~now ~zone ~directory
 (* working_directory.rs options / usePathActions: copy path,
    reveal folder, workspaces. *)
 let working_directory_dialog ~theme ~color_enabled ~directory
-    ?(exists = true) () =
+    ?exists:_ () =
+  (* dialogs/working_directory.rs show(): the folder is always
+     Some(directory), so Reveal folder lists even when the
+     directory no longer exists *)
   Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
     ~title:"Working directory" ~title_placeholder:"Search"
     ~render_filter:false ~flat:true
     ([ Tui_dialog.make_item ~value:"location.copy" ~title:"Copy path"
-         ~description:directory () ]
-     @ (if exists then
-          [
-            Tui_dialog.make_item ~value:"location.open"
-              ~title:"Reveal folder"
-              ~description:"in system file manager" ();
-          ]
-        else [])
+         ~description:directory ();
+       Tui_dialog.make_item ~value:"location.open"
+         ~title:"Reveal folder"
+         ~description:"in system file manager" () ]
      @ [
          Tui_dialog.make_item ~value:"session.move" ~title:"Workspaces"
            ~description:"to another working directory" ();

@@ -23785,28 +23785,27 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
            | _, None -> (state, Continue)
            | _, Some mouse_kind -> (
                let before_selected = dialog.Tui_dialog.selected in
-               let row_hit =
-                 Tui_dialog.option_at ~width:w ~height:h dialog ~x ~y
-                 <> None
-               in
                let dialog, action =
                  Tui_dialog.mouse_step ~width:w ~height:h dialog
                    mouse_kind ~x ~y
                in
                match action with
                | Tui_dialog.Mouse_continue ->
-                   (* dialog-select.tsx onMouseMove moves only to a
-                      different row, onMouseDown moveTo always:
-                      both fire onMove, which disarms the delete
-                      confirm in Sessions/Workspaces/Stash *)
+                   (* ui/select.rs row_mouse: hover moves only to a
+                      different row and a press moves nothing, so
+                      onMove (theme preview, timeline jump, delete
+                      disarm in Sessions/Workspaces/Stash) fires
+                      only when the hover changed the selection *)
                    let on_move =
-                     dialog.Tui_dialog.selected <> before_selected
-                     || (mouse_kind = Tui_dialog.Mouse_down && row_hit)
+                     dialog.Tui_dialog.move_fired
+                     || dialog.Tui_dialog.selected <> before_selected
                    in
                    let state =
-                     dialog_on_move
-                       { state with dialog = Some (dialog_kind, dialog) }
-                       dialog_kind dialog
+                     if on_move then
+                       dialog_on_move
+                         { state with dialog = Some (dialog_kind, dialog) }
+                         dialog_kind dialog
+                     else { state with dialog = Some (dialog_kind, dialog) }
                    in
                    let state =
                      if not on_move then state
@@ -27299,10 +27298,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     rebuild_plugins_dialog state dialog
                   else if kind = Stash then
                     (* DialogStash onMove: moving disarms delete *)
-                    let moved =
-                      dialog.selected <> _dialog_selected_before
-                      || dialog.filter <> _dialog_filter_before
-                    in
+                    (* ui/select.rs move_index fires on_move even
+                       when the row stands (single-row wrap, home
+                       at the top, filter to the same first row) *)
+                    let moved = dialog.Tui_dialog.move_fired in
                     if (not moved) || state.stash_to_delete = None then
                       state
                     else
@@ -27312,10 +27311,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   else if kind = Workspaces then
                     (* dialog-workspaces.tsx onMove: moving disarms
                        the delete confirm and the row title follows *)
-                    let moved =
-                      dialog.selected <> _dialog_selected_before
-                      || dialog.filter <> _dialog_filter_before
-                    in
+                    (* ui/select.rs move_index fires on_move even
+                       when the row stands (single-row wrap, home
+                       at the top, filter to the same first row) *)
+                    let moved = dialog.Tui_dialog.move_fired in
                     if (not moved) || state.workspace_to_delete = None
                     then state
                     else
@@ -27326,10 +27325,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     (* automations/mod.rs on_move: moving clears
                        the delete arm and refusal; the footer
                        actions follow the selected row *)
-                    let moved =
-                      dialog.selected <> _dialog_selected_before
-                      || dialog.filter <> _dialog_filter_before
-                    in
+                    (* ui/select.rs move_index fires on_move even
+                       when the row stands (single-row wrap, home
+                       at the top, filter to the same first row) *)
+                    let moved = dialog.Tui_dialog.move_fired in
                     let state =
                       if moved then
                         match state.automations with
@@ -27356,10 +27355,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     (* search/scope rebuild; moving selection
                        disarms delete (dialog-session-list.tsx
                        onMove) *)
-                    let moved =
-                      dialog.selected <> _dialog_selected_before
-                      || dialog.filter <> _dialog_filter_before
-                    in
+                    (* ui/select.rs move_index fires on_move even
+                       when the row stands (single-row wrap, home
+                       at the top, filter to the same first row) *)
+                    let moved = dialog.Tui_dialog.move_fired in
                     rebuild_sessions_dialog
                       {
                         state with

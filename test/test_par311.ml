@@ -189,7 +189,7 @@ let () =
         })
   in
   let mcp = Tui_dialogs.mcp_dialog ~initial:"s20" servers in
-  check "mcp initial focus target" (mcp.focus_target = Some "s20");
+  check "mcp initial no focus target" (mcp.focus_target = None);
   check "mcp initial selected" (mcp.selected = 20);
   check "mcp initial centered"
     ((Tui_dialog.layout ~width:80 ~height:40 mcp).scroll_offset = 13);

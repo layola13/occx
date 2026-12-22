@@ -151,6 +151,10 @@ type state = {
   footer_actions : (string * string) list; (* title, key label *)
   footer_secondary : int; (* leading actions on the left (selection none) *)
   navigated : bool; (* false until move/filter: initial current centered *)
+  move_fired : bool; (* ui/select.rs move_index ran on the last step:
+                        on_move fires even when the row does not change
+                        (single-row wrap, home at the top, filter to
+                        the same first row), so delete confirms disarm *)
   scroll_offset : int; (* scrollbox view offset, in entry rows *)
   scroll_reveal : bool; (* home/end and options refreshes reveal the
                            selection minimally; wheel/hover scroll
@@ -276,6 +280,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     footer_actions;
     footer_secondary;
     navigated = false;
+    move_fired = false;
     scroll_offset = 0;
     scroll_reveal = true;
     scroll_center = false;
@@ -651,7 +656,10 @@ let visible_options (state : state) =
                       = needle_squashed
                       || contains (index + 1))
                 in
-                if needle_squashed <> "" && contains 0 then 2 else 3
+                (* dialogs/model.rs tier: squash(title).contains(
+                   squash(search)) -- a punctuation-only search
+                   squashes to "", which every title contains *)
+                if contains 0 then 2 else 3
           in
           ( found
             |> List.map (fun index ->
@@ -2144,7 +2152,7 @@ let move (state : state) delta =
        jumps to the opposite end, not modulo (page keys) *)
     let raw = state.selected + delta in
     let next = if raw < 0 then count - 1 else if raw >= count then 0 else raw in
-    { state with selected = next; navigated = true; scroll_reveal = true; scroll_center = true }
+    { state with selected = next; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = true }
 
 (* dialog-select.tsx moveSection: jump to the first row of the
    next/previous category section, wrapping around; sections are
@@ -2188,7 +2196,7 @@ let move_section (state : state) direction =
         List.nth sections
           (((current_index + direction) mod count + count) mod count)
       in
-      { state with selected = snd next; navigated = true; scroll_reveal = true; scroll_center = true }
+      { state with selected = snd next; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = true }
 
 (* Delete one grapheme cluster, not one code point: combining
    marks / ZWJ emoji / flags must not split (2.6.1 non-ASCII
@@ -2214,7 +2222,7 @@ let with_filter (state : state) filter =
       if visible_options { state with filter } = [] then state.selected
       else 0
     in
-    { state with filter; selected; navigated = true; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
+    { state with filter; selected; navigated = true; move_fired = selected = 0 && visible_options { state with filter } <> []; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
   else
     (* ui/select.rs filter_changed(""): options_changed first
        (preserveSelection keeps the row by value), then the
@@ -2283,17 +2291,18 @@ let with_filter (state : state) filter =
     | Some value -> (
         match find_value value with
         | Some index ->
-            { state with filter; selected = index; navigated = false; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
+            { state with filter; selected = index; navigated = false; move_fired = true; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
         | None ->
-            { state with filter; selected = preserved; scroll_center = false; scroll_reveal = true })
+            { state with filter; selected = preserved; move_fired = false; scroll_center = false; scroll_reveal = true })
     | None ->
-        { state with filter; selected = preserved; scroll_center = false; scroll_reveal = true }
+        { state with filter; selected = preserved; move_fired = false; scroll_center = false; scroll_reveal = true }
 
 (* dialog-select.tsx keymap: navigation/submit resolve through
    the dialog.select.* keybind registry; escape/ctrl+c close,
    backspace/typing filter. [key_string] is the canonical
    config/keybind.ts notation for the event. *)
 let step_bound bindings key_string (state : state) key =
+  let state = { state with move_fired = false } in
   let bound name =
     match key_string with
     | Some ks -> Tui_keybind.matches bindings name ks
@@ -2310,14 +2319,14 @@ let step_bound bindings key_string (state : state) key =
   else if bound "dialog.select.home" then
     if state.locked then (state, Continue)
     else
-      ({ state with selected = 0; navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
+      ({ state with selected = 0; navigated = true; move_fired = visible_options state <> []; scroll_reveal = true; scroll_center = false }, Continue)
   else if bound "dialog.select.end" then
     (* ui/select.rs dialog.select.end: no row, no move -- the
        selected index stands, as on a no-match filter *)
     let count = List.length (visible_options state) in
     if state.locked || count = 0 then (state, Continue)
     else
-    ({ state with selected = count - 1; navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
+    ({ state with selected = count - 1; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = false }, Continue)
   else if bound "dialog.select.submit" then
     if state.locked then (state, Continue)
     else
@@ -2339,6 +2348,7 @@ let step_bound bindings key_string (state : state) key =
     | _ -> (state, Continue)
 
 let step (state : state) key =
+  let state = { state with move_fired = false } in
   match key with
   | Escape -> (state, Close)
   | Ctrl_c when state.filter <> "" -> (with_filter state "", Continue)
@@ -2348,13 +2358,13 @@ let step (state : state) key =
   | Page_up -> (move state (-10), Continue)
   | Page_down -> (move state 10, Continue)
   | Home when state.locked -> (state, Continue)
-  | Home -> ({ state with selected = 0; navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
+  | Home -> ({ state with selected = 0; navigated = true; move_fired = visible_options state <> []; scroll_reveal = true; scroll_center = false }, Continue)
   | End when state.locked -> (state, Continue)
   | End ->
       let count = List.length (visible_options state) in
       if count = 0 then (state, Continue)
       else
-        ({ state with selected = count - 1; navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
+        ({ state with selected = count - 1; navigated = true; move_fired = true; scroll_reveal = true; scroll_center = false }, Continue)
   | Enter when state.locked -> (state, Continue)
   | Enter -> (
       match selected_option state with
@@ -2796,8 +2806,9 @@ let detail_text ~width ~height ~list_height (state : state) =
 (* dialog-select.tsx hasDetail / ui/select.rs detailed: the
    detail area reserves whenever an option carries a detail or
    a clipped description, in either design (the settings and
-   model callers only set detail under new designs; the skill
-   dialog's clippedDescriptionDetail is unconditional) *)
+   model callers only set detail under new designs; no caller
+   sets clippedDescriptionDetail since par375 aligned the skill
+   dialog with dialogs/skill.rs) *)
 let has_detail ~width ~height ~list_height (state : state) =
   List.exists
     (fun (item : item) ->
@@ -3157,10 +3168,15 @@ type mouse_action =
   | Mouse_button of int (* DialogButtons index *)
 
 let mouse_step ~width ~height (state : state) kind ~x ~y =
+  let state = { state with move_fired = false } in
   match kind with
-  | Mouse_move | Mouse_down when state.locked && button_at ~width ~height state ~x ~y = None ->
+  (* ui/select.rs row_mouse: a press leaves the rows alone (the
+     release selects); DialogButtons likewise act on hover/up.
+     The backdrop dismiss flag is the caller's press handling. *)
+  | Mouse_down -> (state, Mouse_continue)
+  | Mouse_move when state.locked && button_at ~width ~height state ~x ~y = None ->
       (state, Mouse_continue)
-  | Mouse_move | Mouse_down -> (
+  | Mouse_move -> (
       match button_at ~width ~height state ~x ~y with
       | Some index ->
           (* DialogButtons onMouseOver sets the active button *)
@@ -3173,6 +3189,7 @@ let mouse_step ~width ~height (state : state) kind ~x ~y =
                   state with
                   selected = index;
                   navigated = true;
+                  move_fired = index <> state.selected;
                   scroll_offset = lay.scroll_offset;
                   scroll_reveal = false;
                   scroll_center = false;
@@ -3190,6 +3207,7 @@ let mouse_step ~width ~height (state : state) kind ~x ~y =
                   state with
                   selected = index;
                   navigated = true;
+                  move_fired = true;
                   scroll_offset = lay.scroll_offset;
                   scroll_reveal = false;
                   scroll_center = false;

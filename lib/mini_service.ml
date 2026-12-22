@@ -1901,15 +1901,23 @@ type menu_tone =
 
 (* footer.menu.tsx groupedRows / footers/menu.rs grouped_rows:
    a category change inserts a spacer (except before the first
-   row) and a header; an empty category never starts a group. *)
-let menu_grouped_rows items =
+   row) and a header; an empty category never starts a group.
+   In a compact panel (short terminal, footers/panel.rs passes
+   layout.compact as the menu look) neither spacer nor header
+   rows are inserted, though the category still tracks. *)
+let menu_grouped_rows ?(compact = false) items =
   let rec build category acc index = function
     | [] -> List.rev acc
     | (item : menu_item) :: rest ->
         let acc, category =
           if item.category <> "" && item.category <> category then
-            let acc = if acc <> [] then `Spacer :: acc else acc in
-            (`Header item.category :: acc, item.category)
+            let acc =
+              if acc <> [] && not compact then `Spacer :: acc else acc
+            in
+            let acc =
+              if compact then acc else `Header item.category :: acc
+            in
+            (acc, item.category)
           else (acc, category)
         in
         build category (`Item (index, item) :: acc) (index + 1) rest
@@ -1927,9 +1935,9 @@ type group_state = { group_offset : int; group_previous : int option }
 
 let empty_group_state = { group_offset = 0; group_previous = None }
 
-let group_follow ~limit items selected state =
+let group_follow ?(compact = false) ~limit items selected state =
   let limit = max 1 limit in
-  let rows = menu_grouped_rows items in
+  let rows = menu_grouped_rows ~compact items in
   let count = List.length rows in
   let rec find index = function
     | [] -> None
@@ -1972,8 +1980,8 @@ let group_follow ~limit items selected state =
    [rows] is the window height; the grouped window starts at
    [group_start] (the groupOffset effect's state) when given,
    else reveals the selected item from [offset]. *)
-let menu_lines ?group_start ~width ~mono ~grouped ~empty ~selected ~offset
-    ~rows items =
+let menu_lines ?group_start ?(compact = false) ~width ~mono ~grouped ~empty
+    ~selected ~offset ~rows items =
   let pad = if width < footer_compact_width then 1 else 2 in
   let available = max 0 (width - (pad * 2)) in
   let indent = String.make pad ' ' in
@@ -2065,7 +2073,7 @@ let menu_lines ?group_start ~width ~mono ~grouped ~empty ~selected ~offset
     let all_rows =
       if not grouped then
         List.mapi (fun index item -> `Item (index, item)) items
-      else menu_grouped_rows items
+      else menu_grouped_rows ~compact items
     in
     let start =
       if grouped then
@@ -2106,9 +2114,9 @@ let menu_lines ?group_start ~width ~mono ~grouped ~empty ~selected ~offset
    input, blank, menu rows, half-block bottom border (omitted in
    compact/mono). The search field shows the query or the
    placeholder; the caller parks the cursor on it. *)
-let panel_lines ?group_start ~width ~height ~mono ~title ~count_visible
-    ~query ~count ~total ~placeholder ~hint ~grouped ~empty ~selected
-    ~offset ?(limit = panel_list_rows) ?rows entries =
+let panel_lines ?group_start ?(background = true) ~width ~height ~mono
+    ~title ~count_visible ~query ~count ~total ~placeholder ~hint ~grouped
+    ~empty ~selected ~offset ?(limit = panel_list_rows) ?rows entries =
   let compact, frame, limit = panel_layout ~height ~limit () in
   let rows = Option.value rows ~default:limit in
   let pad = if width < footer_compact_width || mono then 1 else 2 in
@@ -2128,10 +2136,17 @@ let panel_lines ?group_start ~width ~height ~mono ~title ~count_visible
     ^ if show_count then " " ^ count_label else ""
   in
   let right =
+    (* footers/panel.rs paint(): the hint filter reads the full
+       title width (plus the shown count), not the fitted title
+       in [left], so a title wider than the room drops the hint
+       even though its fitted form would leave space *)
     let hint_text =
       match hint with
       | Some hint
-        when Tui_util.string_width left + Tui_util.string_width hint + 3
+        when Tui_util.string_width title
+             + (if show_count then Tui_util.string_width count_label + 1
+                else 0)
+             + Tui_util.string_width hint + 3
              <= header_width ->
           hint ^ (if mono then " - " else " · ")
       | _ -> ""
@@ -2152,8 +2167,12 @@ let panel_lines ?group_start ~width ~height ~mono ~title ~count_visible
   in
   let blank = Mini.pad width "" in
   let menu =
-    menu_lines ?group_start ~width ~mono ~grouped ~empty ~selected ~offset
-      ~rows
+    (* compact panels suppress the group headers/spacers, so the
+       grouped window offset (counted with them) does not apply;
+       the selection offset is already in item-row space *)
+    menu_lines
+      ?group_start:(if compact then None else group_start)
+      ~compact ~width ~mono ~grouped ~empty ~selected ~offset ~rows
       (List.map (fun entry -> entry.item) entries)
   in
   let top =
@@ -2168,8 +2187,11 @@ let panel_lines ?group_start ~width ~height ~mono ~title ~count_visible
       ]
   in
   let bottom =
+    (* footers/panel.rs: the bottom row is the half-block only
+       for a background panel (the model panel has none); mono
+       and background-less panels keep a blank row *)
     if compact then []
-    else if mono then [ (Menu_normal, blank) ]
+    else if mono || not background then [ (Menu_normal, blank) ]
     else
       [
         ( Menu_border,
