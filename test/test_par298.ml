@@ -246,8 +246,8 @@ let () =
     A.working_directory_dialog ~theme ~color_enabled:false
       ~directory:"/nope" ~exists:false ()
   in
-  check "menu hides reveal when missing"
-    (List.length menu_missing.options = 2);
+  check "menu keeps reveal when missing"
+    (List.length menu_missing.options = 3);
 
   (* --- detail builder --- *)
   let detail =

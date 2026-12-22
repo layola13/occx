@@ -376,7 +376,10 @@ let skill_dialog ?theme ?color_enabled load =
     ~size:Tui_dialog.Large ~empty_view
     ~no_match_view:"No skills found" ~render_filter
     ~locked:(match load with Loaded _ -> false | Loading | Failed _ -> true)
-    ~clipped_description_detail:true options
+    (* dialogs/skill.rs sets no option detail and ui/select.rs has
+       no clipped-description detail: a long description clips on
+       the row, with no reserved area below the list *)
+    options
 
 let skill_empty_lines = function
   | Loading -> [ "Loading skills…" ]
@@ -483,15 +486,36 @@ let mcp_dialog ?theme ?color_enabled ?initial ?(loading = [])
         | server :: _ -> Some server.name
         | [] -> None)
   in
-  (* dialog-mcp.tsx focusTarget=initialServer: selected and
-     centered on open (dialogs/mcp.rs move_to), and reselected
-     when the filter clears *)
-  Tui_dialog.create ?theme ?color_enabled ~new_designs
-    ~preserve_selection:true ?focus_target:initial
-    ~kind:Tui_dialog.Commands ~title:(I18n.tr "MCP servers")
-    ~title_placeholder:"Search MCP servers" ~search_in_title:true
-    ~footer_actions:(mcp_footer_actions ?toggle_key servers focused)
-    options
+  (* dialogs/mcp.rs: no focusTarget/current -- the initial
+     server is move_to'd after the select is built (selected and
+     centered on open), so clearing a filter preserves the
+     filtered row instead of reselecting the initial server *)
+  let dialog =
+    Tui_dialog.create ?theme ?color_enabled ~new_designs
+      ~preserve_selection:true
+      ~kind:Tui_dialog.Commands ~title:(I18n.tr "MCP servers")
+      ~title_placeholder:"Search MCP servers" ~search_in_title:true
+      ~footer_actions:(mcp_footer_actions ?toggle_key servers focused)
+      options
+  in
+  match initial with
+  | None -> dialog
+  | Some name -> (
+      let rec find index = function
+        | [] -> None
+        | (item : Tui_dialog.item) :: rest ->
+            if item.value = name then Some index else find (index + 1) rest
+      in
+      match find 0 options with
+      | Some index ->
+          {
+            dialog with
+            Tui_dialog.selected = index;
+            navigated = true;
+            scroll_reveal = true;
+            scroll_center = true;
+          }
+      | None -> dialog)
 
 type mcp_select =
   | Mcp_sign_in of string (* integrationID *)

@@ -97,14 +97,16 @@ let () =
   check "hover continues" (action = Tui_dialog.Mouse_continue);
   check "hover selects first visible" (d.selected = 13);
   check "hover keeps offset" (offset d = 13);
-  (* mouse down likewise *)
+  (* ui/select.rs row_mouse: a press leaves the rows alone;
+     only hover (Moved) and release (Up) move the selection *)
   let d = dialog ~current:"v20" () in
   let lay = Tui_dialog.layout ~width:80 ~height:40 d in
-  let d, _ =
+  let d, action =
     Tui_dialog.mouse_step ~width:80 ~height:40 d Tui_dialog.Mouse_down ~x:40
       ~y:(lay.list_y + 2)
   in
-  check "down selects row" (d.selected = 15 && offset d = 13);
+  check "down continues" (action = Tui_dialog.Mouse_continue);
+  check "down keeps selection" (d.selected = 20 && offset d = 13);
   (* keyboard after wheel centers again *)
   let d = dialog () in
   let d = Tui_dialog.wheel_step ~width:80 ~height:40 d 10 in
