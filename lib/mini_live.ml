@@ -1475,7 +1475,11 @@ let panel_footer_lines ~width ~height state panel =
           {
             entry with
             Mini_service.item =
-              { entry.item with footer = Some entry.item.category };
+              {
+                entry.item with
+                footer = Some entry.item.category;
+                footer_tone = None;
+              };
           })
         panel.panel_entries
     else panel.panel_entries
