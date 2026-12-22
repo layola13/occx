@@ -176,7 +176,9 @@ let () =
     {
       Tui_input.uri = "data:image/png;base64,AAAA";
       name = Some "shot.png";
+      description = None;
       path = None;
+      server = None;
       label = "[Image 1]";
       start = 0;
       stop = 9;

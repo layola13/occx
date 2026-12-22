@@ -122,7 +122,9 @@ let () =
     {
       Tui_input.uri = "data:image/png;base64,AAAA";
       name = Some "clipboard";
+      description = None;
       path = None;
+      server = None;
       label = "[Image 1]";
       start = 7;
       stop = 16;
@@ -214,7 +216,9 @@ let () =
           {
             Tui_input.uri = "data:image/;base64,AAAA";
             name = Some "clipboard";
+            description = None;
             path = None;
+            server = None;
             label = "[Image 1]";
             start = 0;
             stop = 9;
@@ -237,7 +241,9 @@ let () =
           {
             Tui_input.uri = "data:image/png;base64,AAAA";
             name = Some "clipboard";
+            description = None;
             path = None;
+            server = None;
             label = "[Image 1]";
             start = 0;
             stop = 9;

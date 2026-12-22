@@ -229,7 +229,9 @@ let () =
     {
       uri = "data:image/png;base64,AAA";
       name = Some "clipboard";
+      description = None;
       path = None;
+      server = None;
       label = "[Image 1]";
       start = 0;
       stop = 9;

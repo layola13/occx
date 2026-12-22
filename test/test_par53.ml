@@ -427,7 +427,9 @@ let () =
     {
       Tui_input.uri;
       name;
+      description = None;
       path = None;
+      server = None;
       label;
       start = 0;
       stop = String.length label;

@@ -2183,7 +2183,8 @@ let hooks_of_env (env : Tui_data.env) =
         (* persistablePrompt: media bytes become kept files, server
            files record their origin; mode rides explicitly *)
         let entry =
-          Prompt_attach.persistable_entry env.paths.state entry
+          Prompt_attach.persistable_entry ~server:prompt_server
+            env.paths.state entry
         in
         let prompt =
           match Prompt_attach.entry_to_json entry with
@@ -2202,49 +2203,6 @@ let hooks_of_env (env : Tui_data.env) =
                          | Tui_input.Shell -> "shell"
                          | Tui_input.Normal -> "normal") );
                   ]
-              in
-              let fields =
-                match List.assoc_opt "files" fields with
-                | Some (Json.Array files) ->
-                    let files =
-                      List.map
-                        (fun file ->
-                          let is_server_file =
-                            match Json.find "uri" file with
-                            | Some (Json.String uri) ->
-                                String.length uri >= 5
-                                && String.sub uri 0 5 = "file:"
-                                && Json.find "path" file = None
-                                &&
-                                (match Json.find "mention" file with
-                                 | Some mention -> (
-                                     match Json.find "text" mention with
-                                     | Some (Json.String text) ->
-                                         not
-                                           (String.length text > 0
-                                           && text.[0] = '@')
-                                     | _ -> true)
-                                 | None -> true)
-                            | _ -> false
-                          in
-                          match file with
-                          | Json.Object file_fields
-                            when is_server_file
-                                 && not
-                                      (List.mem_assoc "server" file_fields)
-                            ->
-                              Json.Object
-                                (file_fields
-                                @ [ ("server", Json.String prompt_server) ])
-                          | _ -> file)
-                        files
-                    in
-                    List.map
-                      (fun (key, value) ->
-                        if key = "files" then (key, Json.Array files)
-                        else (key, value))
-                      fields
-                | _ -> fields
               in
               Json.Object fields
           | other -> other

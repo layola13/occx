@@ -79,7 +79,9 @@ let () =
           {
             Tui_input.uri = "data:image/png;base64,x";
             name = Some "clipboard";
+            description = None;
             path = None;
+            server = None;
             label = "[Image 1]";
             start = 3;
             stop = 12;

@@ -162,7 +162,7 @@ let () =
      = Some big_mp4);
   (* --- label: digits only, file video newline guard --- *)
   let chip label uri : Tui_input.file_chip =
-    { uri; name = None; path = None; label; start = 0; stop = 0 }
+    { uri; name = None; description = None; path = None; server = None; label; start = 0; stop = 0 }
   in
   assert_true "non-digit label number ignored"
     (Prompt_attach.label_for
@@ -182,7 +182,9 @@ let () =
     {
       uri = "file:///p/gone.png";
       name = Some "gone.png";
+      description = None;
       path = Some (Filename.concat dir "gone.png");
+      server = None;
       label = "[Image 1]";
       start = 0;
       stop = 9;

@@ -613,11 +613,12 @@ let oversized_video text =
       | `Settled found -> found
       | `Unknown -> None)
 
-(* promptAttachmentLabel: [Image N]/[PDF N]/[Video N], N past
-   highest existing; a pasted local video stays file: until sent.
-   An identical image (same uri and name metadata) reuses its
-   existing label instead of taking a new number. *)
-let label_for ?name files uri =
+(* prompt/attachment.ts promptAttachmentLabel: [Image N]/[PDF N]/
+   [Video N], N past highest existing; a pasted local video stays
+   file: until sent. An identical image (same uri and
+   [name, description] metadata) reuses its existing label
+   instead of taking a new number. *)
+let label_for ?name ?description files uri =
   let kind =
     if String.length uri >= 11 && String.sub uri 0 11 = "data:image/" then
       Some "Image"
@@ -646,7 +647,8 @@ let label_for ?name files uri =
         if kind = "Image" then
           List.find_opt
             (fun (f : Tui_input.file_chip) ->
-              f.uri = uri && f.name = name && f.label <> "")
+              f.uri = uri && f.name = name && f.description = description
+              && f.label <> "")
             files
         else None
       with
@@ -970,12 +972,33 @@ let data_media_uri uri =
         then Some (mime, String.sub rest 8 (String.length rest - 8))
         else None
 
-let persistable_entry state_dir (entry : Tui_input.history_entry) =
+(* history.tsx isServerFile: a file: uri without a local path or
+   an @ mention names a file on the server's machine *)
+let is_server_file (f : Tui_input.file_chip) =
+  String.length f.uri >= 5
+  && String.sub f.uri 0 5 = "file:"
+  && f.path = None
+  && not (String.length f.label > 0 && f.label.[0] = '@')
+
+(* history.tsx persistablePrompt: a server's own file keeps the
+   server it came from, [server] (the current origin) unless it
+   was recalled from another *)
+let persistable_entry ?(server = "") state_dir
+    (entry : Tui_input.history_entry) =
   let directory = prompt_media_directory state_dir in
   let files =
     List.map
       (fun (f : Tui_input.file_chip) ->
-        match data_media_uri f.uri with
+        if is_server_file f then
+          {
+            f with
+            server =
+              (match f.server with
+               | Some _ as kept -> kept
+               | None -> Some server);
+          }
+        else
+          match data_media_uri f.uri with
         | None -> f
         | Some (mime, data) ->
             let gone =
@@ -1090,16 +1113,20 @@ let entry_to_json (entry : Tui_input.history_entry) =
         ("text", Json.String text);
       ]
   in
+  (* codec.ts projected prompt: an agent/skill/file mention may
+     be absent; a mention with empty text is that mentionless
+     shape and serializes without the mention field *)
+  let mention_field (m : Tui_input.mention) =
+    if m.text = "" then []
+    else [ ("mention", mention_json m.start m.stop m.text) ]
+  in
   let agents =
     List.filter_map
       (fun (m : Tui_input.mention) ->
         if m.kind = Tui_input.Agent then
           Some
             (Json.Object
-               [
-                 ("name", Json.String m.name);
-                 ("mention", mention_json m.start m.stop m.text);
-               ])
+               ([ ("name", Json.String m.name) ] @ mention_field m))
         else None)
       entry.mentions
   in
@@ -1108,11 +1135,7 @@ let entry_to_json (entry : Tui_input.history_entry) =
       (fun (m : Tui_input.mention) ->
         if m.kind = Tui_input.Skill then
           Some
-            (Json.Object
-               [
-                 ("id", Json.String m.name);
-                 ("mention", mention_json m.start m.stop m.text);
-               ])
+            (Json.Object ([ ("id", Json.String m.name) ] @ mention_field m))
         else None)
       entry.mentions
   in
@@ -1138,21 +1161,29 @@ let entry_to_json (entry : Tui_input.history_entry) =
     @ List.map
       (fun (f : Tui_input.file_chip) ->
         Json.Object
-          ([
-             ("uri", Json.String f.uri);
-             ( "mention",
-               Json.Object
-                 [
-                   ("start", Json.Number (string_of_int f.start));
-                   ("end", Json.Number (string_of_int f.stop));
-                   ("text", Json.String f.label);
-                 ] );
-           ]
+          ([ ("uri", Json.String f.uri) ]
+          @ (if f.label = "" then []
+             else
+               [
+                 ( "mention",
+                   Json.Object
+                     [
+                       ("start", Json.Number (string_of_int f.start));
+                       ("end", Json.Number (string_of_int f.stop));
+                       ("text", Json.String f.label);
+                     ] );
+               ])
           @ (match f.name with
              | Some name -> [ ("name", Json.String name) ]
              | None -> [])
-          @ match f.path with
-            | Some path -> [ ("path", Json.String path) ]
+          @ (match f.description with
+             | Some description -> [ ("description", Json.String description) ]
+             | None -> [])
+          @ (match f.path with
+             | Some path -> [ ("path", Json.String path) ]
+             | None -> [])
+          @ match f.server with
+            | Some server -> [ ("server", Json.String server) ]
             | None -> []))
         entry.files
   in
@@ -1232,12 +1263,44 @@ let entry_of_json json =
                       | Some (Json.String s) -> Some s
                       | _ -> None
                     in
+                    let description =
+                      match Json.find "description" item with
+                      | Some (Json.String s) -> Some s
+                      | _ -> None
+                    in
                     let path =
                       match Json.find "path" item with
                       | Some (Json.String s) -> Some s
                       | _ -> None
                     in
-                    Some { Tui_input.uri; name; path; label; start; stop }
+                    (* parsePromptInfo: a server file keeps where
+                       it came from, "" for an entry written before
+                       that was recorded *)
+                    let server =
+                      match Json.find "server" item with
+                      | Some (Json.String s) -> Some s
+                      | _ ->
+                          if
+                            String.length uri >= 5
+                            && String.sub uri 0 5 = "file:"
+                            && path = None
+                            && not
+                                 (String.length label > 0
+                                 && label.[0] = '@')
+                          then Some ""
+                          else None
+                    in
+                    Some
+                      {
+                        Tui_input.uri;
+                        name;
+                        description;
+                        path;
+                        server;
+                        label;
+                        start;
+                        stop;
+                      }
                 | _ -> None)
               items
         | _ -> []
@@ -1260,13 +1323,22 @@ let entry_of_json json =
             | _ -> None)
         | None -> None
       in
+      (* parsePromptInfo keeps agents/skills as written: a
+         mentionless agent/skill (codec.ts: mention may be
+         absent) survives the load and is sent as-is; empty
+         mention text is that shape here *)
       let named_mentions key id_key kind =
         match Json.find key json with
         | Some (Json.Array items) ->
             List.filter_map
               (fun item ->
-                match (Json.find id_key item, mention_of item) with
-                | Some (Json.String name), Some (start, stop, text) ->
+                match Json.find id_key item with
+                | Some (Json.String name) ->
+                    let start, stop, text =
+                      match mention_of item with
+                      | Some range -> range
+                      | None -> (0, 0, "")
+                    in
                     Some
                       { Tui_input.kind; name; start; stop; text; path = None }
                 | _ -> None)
@@ -1540,8 +1612,8 @@ let load_history state_dir =
   entries
 
 (* Append one entry; trimmed history rewrites the whole file *)
-let append_history state_dir entries entry =
-  let entry = persistable_entry state_dir entry in
+let append_history ?server state_dir entries entry =
+  let entry = persistable_entry ?server state_dir entry in
   let duplicate =
     match List.rev entries with
     | last :: _ ->
@@ -1634,20 +1706,29 @@ let files_json (files : Tui_input.file_chip list) =
       Some
         (List.map
            (fun (f : Tui_input.file_chip) ->
+             (* PromptInput.FileAttachment: mention may be absent
+                (mentionless attachment); path/server stay in the
+                TUI (history.tsx PromptFile) *)
              Message.Object
-               ([
-                  ("uri", Message.String f.uri);
-                  ( "mention",
-                    Message.Object
-                      [
-                        ("start", Message.Int ( f.start));
-                        ("end", Message.Int ( f.stop));
-                        ("text", Message.String f.label);
-                      ] );
-                ]
+               ([ ("uri", Message.String f.uri) ]
+               @ (if f.label = "" then []
+                  else
+                    [
+                      ( "mention",
+                        Message.Object
+                          [
+                            ("start", Message.Int f.start);
+                            ("end", Message.Int f.stop);
+                            ("text", Message.String f.label);
+                          ] );
+                    ])
+               @ (match f.name with
+                  | Some name -> [ ("name", Message.String name) ]
+                  | None -> [])
                @
-               match f.name with
-               | Some name -> [ ("name", Message.String name) ]
+               match f.description with
+               | Some description ->
+                   [ ("description", Message.String description) ]
                | None -> []))
            files)
 (* Composer mention payloads (prompt/index.tsx entry.agents /
@@ -1664,13 +1745,19 @@ let mention_range (m : Tui_input.mention) =
       ("text", Message.String m.text);
     ]
 
+(* a mentionless agent/skill (empty mention text) is sent
+   without the mention field, as entry.agents/entry.skills ride
+   to the server as written (prompt/index.tsx submit) *)
+let mention_field_json (m : Tui_input.mention) =
+  if m.text = "" then [] else [ ("mention", mention_range m) ]
+
 let agents_json (mentions : Tui_input.mention list) =
   List.filter_map
     (fun (m : Tui_input.mention) ->
       if m.kind = Tui_input.Agent then
         Some
           (Message.Object
-             [ ("name", Message.String m.name); ("mention", mention_range m) ])
+             ([ ("name", Message.String m.name) ] @ mention_field_json m))
       else None)
     mentions
 
@@ -1680,7 +1767,7 @@ let skills_json (mentions : Tui_input.mention list) =
       if m.kind = Tui_input.Skill then
         Some
           (Message.Object
-             [ ("id", Message.String m.name); ("mention", mention_range m) ])
+             ([ ("id", Message.String m.name) ] @ mention_field_json m))
       else None)
     mentions
 

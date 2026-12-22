@@ -42,7 +42,9 @@ let () =
     {
       uri = Prompt_attach.file_url_of_path mp4;
       name = Some "clip.mp4";
+      description = None;
       path = Some mp4;
+      server = None;
       label = "[Video 1]";
       start = 0;
       stop = 9;
@@ -114,7 +116,9 @@ let () =
           {
             uri = "data:image/png;base64,aGVsbG8=";
             name = Some "clipboard";
+            description = None;
             path = None;
+            server = None;
             label = "[Image 1]";
             start = 30;
             stop = 39;

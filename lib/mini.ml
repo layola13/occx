@@ -1424,7 +1424,9 @@ let attach_file state ~uri ~name ~path =
               {
                 Tui_input.uri;
                 name;
+                description = None;
                 path;
+                server = None;
                 label;
                 start;
                 stop = start + String.length label;
@@ -1473,7 +1475,10 @@ let sync_attachments input attachments =
    text content, anything else inserts as text. Mini never enables
    the video branch (resolvePastedAttachments default). *)
 let paste_text state text =
-  let text = clean_text text in
+  (* footer.prompt.tsx paste(): stripAnsiSequences + newline
+     normalization run before resolvePastedAttachments and
+     before the plain insert *)
+  let text = Tui_input.normalize_newlines (Tui_input.strip_ansi text) in
   if text = "" then state
   else if state.mode = Shell then insert_at_cursor state text
   else

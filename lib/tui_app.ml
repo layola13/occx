@@ -257,6 +257,7 @@ type state = {
   transcript_offset : int option;
   latest_hovered : bool; (* session-jump-to-latest hover *)
   stuck_hovered : bool; (* sticky group header hover *)
+  queued_hovered : bool; (* QueuedPromptDock hover *)
   (* routes/session scrollbox: None = sticky bottom, Some n =
      n lines from the transcript top (independent scroll state) *)
   update_active : int;
@@ -2864,6 +2865,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       transcript_offset = None;
       latest_hovered = false;
       stuck_hovered = false;
+      queued_hovered = false;
       update_active = 0;
       image_index = 0;
       image_failed = false;
@@ -13120,6 +13122,11 @@ let run_tab_menu_action state index =
 (* bracketed paste / clipboard text: attachment paths become chips
    (resolvePastedAttachments), SVG folds as pasted text *)
 let rec apply_paste_text state text =
+  (* prompt/index.tsx pasteInputText: stripAnsiSequences +
+     newline normalization run before resolvePastedAttachments
+     (and the oversized-video check), so an ANSI-wrapped path
+     still attaches; the plain insert uses the normalized text *)
+  let text = Tui_input.normalize_newlines (Tui_input.strip_ansi text) in
   let video = state.screens.experiments_flag_enabled "rich_media" in
   match Prompt_attach.resolve_pasted ~video text with
   | None ->
@@ -15954,7 +15961,13 @@ let queued_dock_lines ?color ~width state =
             (String.sub visible (String.length label)
                (String.length visible - String.length label))
       in
-      let bg = theme.Tui_theme.background_raised_base in
+      (* QueuedPromptDock: hover deepens the raised background
+         (theme.decrease), onMouseUp opens the queued dialog *)
+      let bg =
+        if state.queued_hovered then
+          Tui_theme.decrease theme theme.Tui_theme.background_raised_base 1
+        else theme.Tui_theme.background_raised_base
+      in
       let border_row =
         styled ?color state ~fg:theme.Tui_theme.border_base "\u{2503}"
         ^ styled ?color state ~bg (String.make (max 0 (width - 1)) ' ')
@@ -18458,6 +18471,45 @@ let jump_latest_at lines ~x ~y =
   in
   row = Some y && label_at lines jump_latest_label ~x ~y
 
+(* QueuedPromptDock hit (routes/session/index.tsx): the dock is
+   the 3-row box above the composer (border row, "N queued ·
+   next", border row); onMouseOver deepens it, onMouseUp opens
+   the queued prompts dialog. The text row is the last rendered
+   row carrying the dock label -- a transcript row quoting it
+   sits above the dock and must not trigger. *)
+let queued_dock_at state ~x ~y =
+  match queued_for_current state with
+  | [] -> false
+  | queued ->
+      if is_home state then false
+      else
+        let w = width state and h = height state in
+        let layout = layout_of ~width:w state in
+        if
+          x < layout.tabs_width
+          || x >= layout.tabs_width + layout.content_width
+        then false
+        else
+          let needle =
+            Printf.sprintf "\u{2503}  %d queued" (List.length queued)
+          in
+          let lines = render_lines ~color:false ~width:w ~height:h state in
+          let row =
+            List.fold_left
+              (fun acc (i, line) ->
+                let rec contains j =
+                  j + String.length needle <= String.length line
+                  && (String.sub line j (String.length needle) = needle
+                      || contains (j + 1))
+                in
+                if contains 0 then Some i else acc)
+              None
+              (List.mapi (fun i line -> (i, line)) lines)
+          in
+          (match row with
+           | Some row -> y >= row - 1 && y <= row + 1
+           | None -> false)
+
 (* Copy glyph click (user request): the glyph sits at the end
    of an assistant footer row. A plain click on its cell copies
    that message's text (same text shape as messages.copy) and
@@ -19315,6 +19367,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
            = state.sidebar.Tui_sidebar.directory_hovered
         && next.latest_hovered = state.latest_hovered
         && next.stuck_hovered = state.stuck_hovered
+        && next.queued_hovered = state.queued_hovered
         && next.go_selected = state.go_selected
         && next.workspace_changes_active
            = state.workspace_changes_active
@@ -20315,7 +20368,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         if kind = `Drag && state.mouse_press = None then
           { state with
             latest_hovered = jump_hit;
-            stuck_hovered = stuck_hit
+            stuck_hovered = stuck_hit;
+            queued_hovered =
+              state.dialog = None && state.panel = None
+              && state.connect_view = None
+              && queued_dock_at state ~x ~y
           }
         else state
       in
@@ -20385,6 +20442,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         (* session-jump-to-latest onMouseUp=toBottom *)
         (transcript_last state, Continue)
       else if goal_click then (open_goal state state.goal_view, Continue)
+      else if
+        (* QueuedPromptDock onMouseUp opens the queued dialog *)
+        plain_click && state.dialog = None && state.panel = None
+        && state.connect_view = None && state.text_selection = None
+        && queued_dock_at state ~x ~y
+      then (open_dialog state Queued_prompts, Continue)
       else if state.reply_menu <> None then
         (* cxu message menu: hover highlights, mouseUp runs,
            backdrop/right press closes *)
@@ -24875,6 +24938,21 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                                       })
                                     entry.pending_files
                               in
+                              (* appendPrompt shifts agents/skills/
+                                 file mentions by the same separator
+                                 offset; existing mentions stay *)
+                              let mentions =
+                                state.input.mentions
+                                @ List.map
+                                    (fun (m : Tui_input.mention) ->
+                                      {
+                                        m with
+                                        Tui_input.start =
+                                          m.Tui_input.start + offset;
+                                        stop = m.Tui_input.stop + offset;
+                                      })
+                                    entry.pending_mentions
+                              in
                               sync_input
                                 {
                                   state with
@@ -24885,6 +24963,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                                       cursor = String.length text;
                                       mode = Tui_input.Normal;
                                       files;
+                                      mentions;
                                       anchor = None;
                                       autocomplete = None;
                                       history_index = 0;

@@ -42,10 +42,19 @@ type mention = {
 
 (* Inline attachment chip (prompt/attachment.ts): [Image N]/[PDF N]
    virtual text in the composer, uri carried to submit files. *)
+(* prompt/history.tsx PromptFile: uri/name/description/mention
+   plus the TUI-only path (local file a paste was read from) and
+   server (origin of the server whose machine a file: uri without
+   a path or an @ mention names). label is mention.text; an empty
+   label is a mentionless attachment (codec.ts projected prompt:
+   mention may be absent, attachment.ts
+   preserveMentionlessPromptAttachments keeps it). *)
 type file_chip = {
   uri : string;
   name : string option;
+  description : string option;
   path : string option;
+  server : string option;
   label : string;
   start : int;
   stop : int;
@@ -817,7 +826,7 @@ let paste state raw =
   else insert_text state normalized
 
 (* pasteAttachment: insert [Image N] label + space, chip carries uri *)
-let insert_file_chip state ~uri ~name ~path ~label =
+let insert_file_chip ?description ?server state ~uri ~name ~path ~label =
   let start =
     match selection_range state with Some (a, _) -> a | None -> state.cursor
   in
@@ -826,7 +835,18 @@ let insert_file_chip state ~uri ~name ~path ~label =
     state with
     files =
       state.files
-      @ [ { uri; name; path; label; start; stop = start + String.length label } ];
+      @ [
+          {
+            uri;
+            name;
+            description;
+            path;
+            server;
+            label;
+            start;
+            stop = start + String.length label;
+          };
+        ];
   }
 
 (* pasteText for SVG: folded chip with [SVG: name] label *)

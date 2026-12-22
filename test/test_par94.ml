@@ -69,7 +69,9 @@ let () =
       uri = "file:///tmp/a.png";
       label = "[Image 1]";
       name = Some "a.png";
+      description = None;
       path = None;
+      server = None;
       start = 0;
       stop = 9;
     }
