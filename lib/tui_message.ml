@@ -5070,9 +5070,11 @@ let metadata_files metadata =
                     json_number fields "additions",
                     json_number fields "deletions" )
                 with
-                | Some type_, Some path, Some file_path, Some patch,
-                  Some additions, Some deletions
-                  when type_ <> "" && path <> "" && file_path <> "" ->
+                | Some type_, Some path, Some _file_path, Some patch,
+                  Some additions, Some deletions ->
+                    (* parseApplyPatchFiles drops only undefined
+                       fields: an empty type/path still renders
+                       (label falls to the patched branch) *)
                     Some (type_, path, patch, additions, deletions)
                 | _ -> None)
            | _ -> None)
@@ -5249,11 +5251,16 @@ let subagent_model_label value model_names =
             else None)
           model_names
       in
-      Some
-        (Option.value name ~default:reference
-        ^ match variant with
-          | Some variant -> " (" ^ variant ^ ")"
-          | None -> "")
+      (* model() is a template string: an empty label (model
+         "#") is falsy upstream and appends no separator *)
+      match
+        Option.value name ~default:reference
+        ^ (match variant with
+           | Some variant -> " (" ^ variant ^ ")"
+           | None -> "")
+      with
+      | "" -> None
+      | label -> Some label
 
 (* JSON.stringify(value, null, 2) for tool detail values: JS
    own-property order, JS number text, non-finite as null *)
@@ -5626,13 +5633,47 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
        | "write" ->
            if status = "completed" then
              let code = opt (str "content") in
+             (* Write: <line_number minWidth=3 paddingRight=1>
+                around <code filetype={filetype(path)}>: the
+                gutter widens with the largest line number, code
+                is syntax-highlighted by the path's filetype and
+                wraps in the column right of the gutter (blank
+                gutter on continuation rows); an unknown filetype
+                keeps the plain text.base fg *)
+             let lang =
+               match normalize_syntax_lang (Tui_util.filetype (str "path")) with
+               | Some _ as lang -> lang
+               | None -> None
+             in
+             let source_lines = String.split_on_char '\n' code in
+             let gutter_w =
+               max 3
+                 (String.length (string_of_int (List.length source_lines)))
+             in
+             let avail = max 1 (width - 5 - gutter_w - 1) in
              let code_lines =
-               String.split_on_char '\n' code
+               source_lines
                |> mapi_tail (fun i l ->
-                      let no = Printf.sprintf "%3d " (i + 1) in
-                      ( no ^ l,
-                        styled ~color theme.Tui_theme.text_muted no
-                        ^ styled ~color theme.Tui_theme.text_base l ))
+                      let no =
+                        Printf.sprintf "%*d " gutter_w (i + 1)
+                      in
+                      char_wrap avail l
+                      |> mapi_tail (fun j segment ->
+                             let gutter =
+                               if j = 0 then no
+                               else String.make (gutter_w + 1) ' '
+                             in
+                             ( gutter ^ segment,
+                               styled ~color theme.Tui_theme.text_muted
+                                 gutter
+                               ^
+                               match lang with
+                               | Some _ ->
+                                   syntax_line ?lang ~color ~theme segment
+                               | None ->
+                                   styled ~color theme.Tui_theme.text_base
+                                     segment )))
+               |> concat_tail
              in
              let diagnostics =
                diagnostics_lines ~color ~theme ~width metadata
@@ -7427,7 +7468,10 @@ let turn_usage_lines ?(color = true) ?(theme = Tui_theme.default)
                    | None -> "\u{2014}"),
                   total,
                   reuse_drop,
-                  if verbose && finish = Some "tool-calls" then
+                  (* TurnTokenUsage: verbose lists every step's
+                     tools, whatever its finish; only the
+                     tool-call row itself takes the base fg *)
+                  if verbose then
                     List.filter
                       (function Message.Tool _ -> true | _ -> false)
                       content
@@ -7510,11 +7554,16 @@ let turn_usage_lines ?(color = true) ?(theme = Tui_theme.default)
         let step_lines =
           List.concat_map
             (fun (finish, new_tokens, cached, hit, total, drop, tools) ->
+              let row_fg =
+                if verbose && finish = "tool-call" then
+                  theme.Tui_theme.text_base
+                else muted
+              in
               let row =
-                "     " ^ styled ~color muted (pad_end (step_w + 2) finish)
-                ^ Tui_theme.style ~enabled:color ~fg:muted ~bold:true
+                "     " ^ styled ~color row_fg (pad_end (step_w + 2) finish)
+                ^ Tui_theme.style ~enabled:color ~fg:row_fg ~bold:true
                     (pad_start new_w (locale_int new_tokens))
-                ^ styled ~color muted
+                ^ styled ~color row_fg
                     ("  "
                     ^ pad_start cached_w (locale_int cached)
                     ^ "  " ^ pad_start hit_w hit ^ "  "
