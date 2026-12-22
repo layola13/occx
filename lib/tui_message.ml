@@ -1825,8 +1825,11 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         end
         else if
           (* reference / collapsed / shortcut link, image ref:
-             conceal brackets + label (markdown_inline query) *)
-          (not in_link)
+             conceal brackets + label (markdown_inline query).
+             A link label may hold an image ([![alt](/i)](/url)
+             shows "alt (/url)") though not another link, so the
+             image forms stay live under [in_link] *)
+          ((not in_link) || c = '!')
           && (c = '[' || (c = '!' && i + 1 < stop && text.[i + 1] = '['))
           && parse_link (if c = '!' then i + 1 else i) = None
           && bracket (if c = '!' then i + 1 else i) <> None
@@ -1843,8 +1846,98 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                       else Some (lab2, after2)
                   | _ -> None
                 else if after < stop && text.[after] = ':' then
-                  (* definition line: [label]: shown verbatim *)
-                  Some ("\000def", after)
+                  (* definition line: [label]: shown verbatim --
+                     only a well-formed definition (destination
+                     plus optional title filling the line, or a
+                     footnote label) at the line start; a
+                     lookalike with junk after it is paragraph
+                     text and the bracket conceals as a shortcut *)
+                  let at_line_start =
+                    let rec go q =
+                      q >= i || (text.[q] = ' ' && go (q + 1))
+                    in
+                    i - start <= 3 && go start
+                  in
+                  let valid_def =
+                    if String.length label > 0 && label.[0] = '^' then
+                      true
+                    else
+                      let skip_ws q =
+                        let rec go q =
+                          if q < stop && is_space text.[q] then
+                            go (q + 1)
+                          else q
+                        in
+                        go q
+                      in
+                      let dest_end q =
+                        if q >= stop then None
+                        else if text.[q] = '<' then
+                          let rec go q =
+                            if q >= stop then None
+                            else if text.[q] = '\\' && q + 1 < stop
+                            then go (q + 2)
+                            else if text.[q] = '<' then None
+                            else if text.[q] = '>' then Some (q + 1)
+                            else go (q + 1)
+                          in
+                          go (q + 1)
+                        else
+                          let rec go q depth =
+                            if q >= stop || is_space text.[q] then
+                              if depth = 0 then
+                                Some q
+                              else None
+                            else if text.[q] = '\\' && q + 1 < stop
+                            then go (q + 2) depth
+                            else if text.[q] = '(' then
+                              go (q + 1) (depth + 1)
+                            else if text.[q] = ')' then
+                              if depth = 0 then None
+                              else go (q + 1) (depth - 1)
+                            else if
+                              Char.code text.[q] < 0x20
+                              || text.[q] = '<' || text.[q] = '>'
+                            then None
+                            else go (q + 1) depth
+                          in
+                          go q 0
+                      in
+                      let pos = skip_ws (after + 1) in
+                      if pos >= stop then true
+                      else
+                        match dest_end pos with
+                        | None -> false
+                        | Some dest_after ->
+                            let q = skip_ws dest_after in
+                            if q >= stop then true
+                            else if q = dest_after then false
+                            else if
+                              text.[q] = '"' || text.[q] = '\''
+                              || text.[q] = '('
+                            then
+                              let closer =
+                                if text.[q] = '(' then ')' else text.[q]
+                              in
+                              let rec go q =
+                                if q >= stop then None
+                                else if
+                                  text.[q] = '\\' && q + 1 < stop
+                                then go (q + 2)
+                                else if text.[q] = closer then
+                                  Some (q + 1)
+                                else go (q + 1)
+                              in
+                              (match go (q + 1) with
+                               | Some title_after ->
+                                   skip_ws title_after >= stop
+                               | None -> false)
+                            else false
+                  in
+                  if at_line_start && valid_def then
+                    Some ("\000def", after)
+                  else if trim label = "" then None
+                  else Some ("", after)
                 else if trim label = "" then None
                 else Some ("", after)
               in
@@ -1893,7 +1986,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
           | _ -> plain i (i + 1); go (i + 1)
         end
         else if
-          (not in_link) && c = '!' && i + 1 < stop && text.[i + 1] = '['
+          c = '!' && i + 1 < stop && text.[i + 1] = '['
           && parse_link (i + 1) <> None
         then begin
           match parse_link (i + 1) with
@@ -1999,18 +2092,152 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                    (match mode with Rendered -> url | Source -> "<" ^ url ^ ">"));
               go (j + 1)
           | _ ->
-              (* raw HTML: comment / tag with quoted attrs / PI / CDATA *)
+              (* raw HTML (CommonMark): comment / PI / declaration /
+                 CDATA / open or closing tag, each verbatim to its
+                 own terminator -- a '>' inside a PI or CDATA does
+                 not end it, so markdown after that '>' but before
+                 '?>' / ']]>' stays verbatim.  Anything that does
+                 not match one of the forms (a lowercase
+                 declaration, a closing tag with attributes, an
+                 open tag with a malformed attribute, a comment
+                 whose text holds '--') is literal text and the
+                 markdown inside it parses. *)
               let html_end =
-                if i + 3 < stop && String.sub text i 4 = "<!--" then
-                  let rec find k = if k + 2 >= stop then None else if String.sub text k 3 = "-->" then Some (k + 3) else find (k + 1) in
-                  find (i + 4)
-                else if i + 1 < stop && (let c1 = text.[i+1] in (c1>='a'&&c1<='z')||(c1>='A'&&c1<='Z')||c1='/'||c1='!'||c1='?') then
-                  let rec scan k q =
-                    if k >= stop then None
-                    else match q with
-                      | Some qc -> if text.[k] = qc then scan (k+1) None else scan (k+1) q
-                      | None -> if text.[k] = '"' || text.[k] = '\'' then scan (k+1) (Some text.[k]) else if text.[k] = '>' then Some (k+1) else scan (k+1) None
-                  in scan (i+1) None
+                let starts pre =
+                  let m = String.length pre in
+                  i + m <= stop && String.sub text i m = pre
+                in
+                let find_from k term =
+                  let m = String.length term in
+                  let rec go k =
+                    if k + m > stop then None
+                    else if String.sub text k m = term then Some (k + m)
+                    else go (k + 1)
+                  in
+                  go k
+                in
+                let is_alpha c =
+                  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                in
+                if starts "<!-->" then Some (i + 5)
+                else if starts "<!--->" then Some (i + 6)
+                else if starts "<!--" then
+                  (* comment text may not contain '--' nor end
+                     with '-': the first '--' must be the closer *)
+                  (match find_from (i + 4) "--" with
+                   | Some after
+                     when after < stop && text.[after] = '>' ->
+                       Some (after + 1)
+                   | _ -> None)
+                else if starts "<?" then find_from (i + 2) "?>"
+                else if starts "<![CDATA[" then find_from (i + 9) "]]>"
+                else if
+                  i + 2 < stop && text.[i + 1] = '!'
+                  && text.[i + 2] >= 'A' && text.[i + 2] <= 'Z'
+                then find_from (i + 3) ">"
+                else if i + 1 < stop && is_alpha text.[i + 1] then
+                  (* open tag: name, whitespace-led attributes,
+                     optional '/', '>' *)
+                  let name_end =
+                    let rec go k =
+                      if
+                        k < stop
+                        && (is_alpha text.[k]
+                           || (text.[k] >= '0' && text.[k] <= '9')
+                           || text.[k] = '-')
+                      then go (k + 1)
+                      else k
+                    in
+                    go (i + 2)
+                  in
+                  let skip_ws k =
+                    let rec go k =
+                      if k < stop && is_space text.[k] then go (k + 1)
+                      else k
+                    in
+                    go k
+                  in
+                  let attr_end k =
+                    let is_name_start c =
+                      is_alpha c || c = '_' || c = ':'
+                    in
+                    if k >= stop || not (is_name_start text.[k]) then None
+                    else
+                      let rec scan q =
+                        if
+                          q < stop
+                          && (is_name_start text.[q]
+                             || (text.[q] >= '0' && text.[q] <= '9')
+                             || text.[q] = '.' || text.[q] = '-')
+                        then scan (q + 1)
+                        else q
+                      in
+                      let after_name = scan (k + 1) in
+                      let eq = skip_ws after_name in
+                      if eq < stop && text.[eq] = '=' then
+                        let v = skip_ws (eq + 1) in
+                        if v >= stop then None
+                        else if text.[v] = '"' || text.[v] = '\'' then
+                          match
+                            String.index_from_opt text (v + 1) text.[v]
+                          with
+                          | Some close when close < stop ->
+                              Some (close + 1)
+                          | _ -> None
+                        else
+                          let rec scan_value q =
+                            if
+                              q < stop
+                              && not
+                                   (is_space text.[q]
+                                   || String.contains "\"'=<>`" text.[q])
+                            then scan_value (q + 1)
+                            else q
+                          in
+                          let vend = scan_value v in
+                          if vend = v then None else Some vend
+                      else Some after_name
+                  in
+                  let rec attrs k =
+                    if k < stop && text.[k] = '>' then Some (k + 1)
+                    else if
+                      k + 1 < stop && text.[k] = '/' && text.[k + 1] = '>'
+                    then Some (k + 2)
+                    else if k < stop && is_space text.[k] then
+                      let q = skip_ws k in
+                      if q < stop && text.[q] = '>' then Some (q + 1)
+                      else if
+                        q + 1 < stop && text.[q] = '/'
+                        && text.[q + 1] = '>'
+                      then Some (q + 2)
+                      else (
+                        match attr_end q with
+                        | Some after -> attrs after
+                        | None -> None)
+                    else None
+                  in
+                  attrs name_end
+                else if
+                  i + 2 < stop && text.[i + 1] = '/'
+                  && is_alpha text.[i + 2]
+                then
+                  (* closing tag: name, optional whitespace, '>' *)
+                  let rec go k =
+                    if
+                      k < stop
+                      && (is_alpha text.[k]
+                         || (text.[k] >= '0' && text.[k] <= '9')
+                         || text.[k] = '-')
+                    then go (k + 1)
+                    else k
+                  in
+                  let rec skip_ws k =
+                    if k < stop && is_space text.[k] then skip_ws (k + 1)
+                    else k
+                  in
+                  let q = skip_ws (go (i + 3)) in
+                  if q < stop && text.[q] = '>' then Some (q + 1)
+                  else None
                 else None
               in
               (match html_end with
@@ -3814,9 +4041,127 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
      width, instead of each source line wrapping on its own.
      Hard breaks (trailing backslash / two spaces) keep their
      line boundary. Source mode stays verbatim per line. *)
-  let is_ref_def line =
-    let t = trim line in
-    starts_with "[" t && contains t "]:"
+  (* Link reference definition (CommonMark): <=3 indent,
+     [label]:, optional whitespace, a destination, and an
+     optional title -- the destination or the title may sit on
+     the next line.  The definition renders verbatim (par54),
+     title line included, so markdown inside a title is not
+     parsed.  A line that only looks like one ([foo]: /url
+     junk) is paragraph text instead.  A footnote definition
+     [^label]: ... is verbatim whole-line as established
+     (par54); its indented continuation stays indented code,
+     as the original grammar has no footnote node. *)
+  let ref_title_end s pos =
+    (* title at [pos] in [s]; index just past it, if well-formed *)
+    let len = String.length s in
+    if pos >= len then None
+    else
+      let opener = s.[pos] in
+      if opener = '"' || opener = '\'' || opener = '(' then
+        let closer = if opener = '(' then ')' else opener in
+        let rec go q =
+          if q >= len then None
+          else if s.[q] = '\\' && q + 1 < len then go (q + 2)
+          else if opener = '(' && s.[q] = '(' then None
+          else if s.[q] = closer then Some (q + 1)
+          else go (q + 1)
+        in
+        go (pos + 1)
+      else None
+  in
+  let ref_dest_end s pos =
+    (* destination at [pos] in [s]; index just past it *)
+    let len = String.length s in
+    if pos >= len then None
+    else if s.[pos] = '<' then
+      let rec go q =
+        if q >= len then None
+        else if s.[q] = '\\' && q + 1 < len then go (q + 2)
+        else if s.[q] = '<' then None
+        else if s.[q] = '>' then Some (q + 1)
+        else go (q + 1)
+      in
+      go (pos + 1)
+    else
+      let rec go q depth =
+        if q >= len || s.[q] = ' ' || s.[q] = '\t' then
+          if q > pos && depth = 0 then Some q else None
+        else if s.[q] = '\\' && q + 1 < len then go (q + 2) depth
+        else if s.[q] = '(' then go (q + 1) (depth + 1)
+        else if s.[q] = ')' then
+          if depth = 0 then None else go (q + 1) (depth - 1)
+        else if Char.code s.[q] < 0x20 || s.[q] = '<' || s.[q] = '>'
+        then None
+        else go (q + 1) depth
+      in
+      go pos 0
+  in
+  let ref_skip_ws s pos =
+    let len = String.length s in
+    let rec go q =
+      if q < len && (s.[q] = ' ' || s.[q] = '\t') then go (q + 1) else q
+    in
+    go pos
+  in
+  (* destination [+ title] filling [s] from [pos]: [`Complete]
+     when a title is present or none can follow, [`Title_next]
+     when only the destination is there *)
+  let ref_dest_title s pos =
+    match ref_dest_end s pos with
+    | None -> `Invalid
+    | Some after ->
+        let q = ref_skip_ws s after in
+        if q >= String.length s then `Title_next
+        else if q = after then `Invalid
+        else (
+          match ref_title_end s q with
+          | Some title_after
+            when ref_skip_ws s title_after >= String.length s ->
+              `Complete
+          | _ -> `Invalid)
+  in
+  let ref_def_state line =
+    let indent = leading_spaces line in
+    let len = String.length line in
+    if indent > 3 || indent >= len || line.[indent] <> '[' then `Invalid
+    else
+      let rec label_end q =
+        if q >= len then None
+        else if line.[q] = '\\' && q + 1 < len then label_end (q + 2)
+        else if line.[q] = '[' then None
+        else if line.[q] = ']' then Some q
+        else label_end (q + 1)
+      in
+      match label_end (indent + 1) with
+      | Some close
+        when close + 1 < len && line.[close + 1] = ':'
+             && trim (String.sub line (indent + 1) (close - indent - 1))
+                <> "" ->
+          let label =
+            String.sub line (indent + 1) (close - indent - 1)
+          in
+          if String.length label > 0 && label.[0] = '^' then `Footnote
+          else
+            let pos = ref_skip_ws line (close + 2) in
+            if pos >= len then `Dest_next
+            else ref_dest_title line pos
+      | _ -> `Invalid
+  in
+  let is_ref_def line = ref_def_state line <> `Invalid in
+  (* the line after a definition, when it completes it: a
+     title alone after a destination, or the destination
+     (with optional title) after a bare [label]: *)
+  let ref_def_continuation state line =
+    if leading_spaces line > 3 then false
+    else
+      let pos = ref_skip_ws line 0 in
+      match state with
+      | `Title_next -> (
+          match ref_title_end line pos with
+          | Some after -> ref_skip_ws line after >= String.length line
+          | None -> false)
+      | `Dest_next -> ref_dest_title line pos <> `Invalid
+      | _ -> false
   in
   let is_para_line line =
     let t = trim line in
@@ -4146,6 +4491,22 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 block
             in
             go None false None (List.rev_append rendered acc) remaining
+        | None
+          when mode = Rendered && ref_def_state line <> `Invalid ->
+            (* reference/footnote definition: verbatim, with a
+               destination/title continuation line consumed
+               verbatim too *)
+            let state = ref_def_state line in
+            let rendered =
+              styled ~color base_fg (Tui.truncate width line)
+            in
+            (match rest with
+             | next :: tl when ref_def_continuation state next ->
+                 go None false None
+                   (styled ~color base_fg (Tui.truncate width next)
+                    :: rendered :: acc)
+                   tl
+             | _ -> go None false None (rendered :: acc) rest)
         | None when mode = Rendered && quote_strip line <> None ->
             (* blockquote: inner blocks parse as markdown (heading,
                list, fence, nested quote), soft lines reflow, a
