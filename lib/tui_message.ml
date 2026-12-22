@@ -940,6 +940,30 @@ let wrap width text =
            build "" 0 [] words
            |> List.filter (fun l -> l <> "" || line = ""))
 
+(* OpenTUI wrapMode "char": break at the column width regardless
+   of word boundaries, explicit newlines kept. *)
+let char_wrap width text =
+  let width = max 1 width in
+  String.split_on_char '\n' text
+  |> concat_map_tail (fun line ->
+         if line = "" then [ "" ]
+         else
+           let lines = ref [] in
+           let cur = Buffer.create 64 in
+           let cur_w = ref 0 in
+           List.iter
+             (fun segment ->
+               let w = Tui_util.string_width segment in
+               if !cur_w > 0 && !cur_w + w > width then begin
+                 lines := Buffer.contents cur :: !lines;
+                 Buffer.clear cur;
+                 cur_w := 0
+               end;
+               Buffer.add_string cur segment;
+               cur_w := !cur_w + w)
+             (Tui_util.graphemes line);
+           List.rev (Buffer.contents cur :: !lines))
+
 let pad_to width visible rendered =
   rendered ^ String.make (max 0 (width - Tui.text_width visible)) ' '
 
@@ -4636,18 +4660,14 @@ let reasoning_part_lines ?(color = true) ?(theme = Tui_theme.default)
         let minimal = thinking = Hide in
         let open_ = (not minimal) || expanded in
         let warning = theme.Tui_theme.text_feedback_warning.base in
-        (* reasoning.rs fg: shown (not toggleable) is warning at
-           0.6 alpha; hidden+thinking is text.base; hidden+done is
-           full warning while open (or hovered), else 0.6 alpha *)
+        (* warning at 0.6 alpha over the background *)
         let dim =
           Tui_theme.tint theme.Tui_theme.background_base warning 0.6
         in
-        let header_fg =
-          if not minimal then dim
-          else if not done_ then theme.Tui_theme.text_base
-          else if open_ then warning
-          else dim
-        in
+        (* message-parts.tsx ReasoningHeader fg: open (shown or
+           expanded) is warning at 0.6 alpha, collapsed hide-mode
+           is full warning, streaming included *)
+        let header_fg = if open_ then dim else warning in
         let header =
           if not done_ then
             spinner_line ~color ~theme ~animations ~frame ~fg:header_fg
@@ -4893,8 +4913,8 @@ let strikethrough ~color text =
    icon width. *)
 let inline_tool_row ?(color = true) ?(theme = Tui_theme.default)
     ?(animations = not (Gc_policy.minimal_ui ())) ?(frame = 0) ?(spinner = false) ?(failed = false)
-    ?(denied = false) ?error ?(error_expanded = false) ~icon ~pending
-    ~complete label =
+    ?(denied = false) ?error ?(error_expanded = false) ?(width = 0) ~icon
+    ~pending ~complete label =
   let muted = theme.Tui_theme.text_muted in
   let error_fg = theme.Tui_theme.text_feedback_error.base in
   let fg = if failed then error_fg else muted in
@@ -4902,27 +4922,39 @@ let inline_tool_row ?(color = true) ?(theme = Tui_theme.default)
     let text = styled ~color fg text in
     if denied then strikethrough ~color text else text
   in
-  let row =
-    if spinner then
-      "   "
-      ^ spinner_line ~color ~theme ~animations ~frame ~fg label
-    else if complete || failed then
-      "   " ^ decorate icon ^ " " ^ decorate label
+  (* InlineToolRow label is a flexGrow text: it word-wraps in the
+     column right of the 2-cell icon (paddingLeft 3 + icon), and
+     the expanded error wraps in the same column. *)
+  let wrap_label text =
+    if width <= 5 then [ text ] else wrap (width - 5) text
+  in
+  let rows =
+    if spinner || not (complete || failed) then
+      let text = if spinner then label else pending in
+      wrap_label text
+      |> mapi_tail (fun i l ->
+             if i = 0 then
+               "   "
+               ^ spinner_line ~color ~theme ~animations ~frame ~fg l
+             else "     " ^ decorate l)
     else
-      "   "
-      ^ spinner_line ~color ~theme ~animations ~frame ~fg pending
+      wrap_label label
+      |> mapi_tail (fun i l ->
+             if i = 0 then "   " ^ decorate icon ^ " " ^ decorate l
+             else "     " ^ decorate l)
   in
   match (failed, error_expanded, error) with
   | true, true, Some message ->
-      row
-      :: (String.split_on_char '\n' (Tui_util.strip_ansi message)
-         |> map_tail (fun l -> "     " ^ styled ~color error_fg l))
-  | _ -> [ row ]
+      append_tail rows
+        (wrap_label (Tui_util.strip_ansi message)
+        |> map_tail (fun l -> "     " ^ styled ~color error_fg l))
+  | _ -> rows
 
 (* BlockTool: left border, raised background, padding 1 vertical /
    2 horizontal, optional "# Title" or "label path" header. *)
-let block_tool_lines ?(color = true) ?(theme = Tui_theme.default) ~width
-    ?header ?(header_fg) body =
+let block_tool_lines ?(color = true) ?(theme = Tui_theme.default)
+    ?(animations = not (Gc_policy.minimal_ui ())) ?(frame = 0) ~width
+    ?header ?header_path ?(header_spinner = false) ?(header_fg) body =
   let bg = theme.Tui_theme.background_raised_base in
   let inner = max 1 (width - 1 - 4) in
   let line visible rendered =
@@ -4932,20 +4964,49 @@ let block_tool_lines ?(color = true) ?(theme = Tui_theme.default) ~width
         ^ String.make (max 0 (inner - Tui.text_width visible)) ' ' ^ "  ")
   in
   let blank = line "" "" in
+  (* BlockTool is a column with gap 1: header, each child and the
+     error sit a blank row apart (children add their own gaps
+     where the original nests boxes). A path header is
+     label + FilePath truncated to width - 6 - label width
+     (minus the spinner column while spinning); a spinning
+     header drops the "# " title marker. *)
   let header_lines =
-    match header with
-    | None -> []
-    | Some text ->
-        let fg = Option.value header_fg ~default:theme.Tui_theme.text_muted in
-        [ line (Tui.truncate inner text)
-            (Tui_theme.style ~enabled:color ~fg ~bg (Tui.truncate inner text)) ]
+    let fg = Option.value header_fg ~default:theme.Tui_theme.text_muted in
+    let render visible =
+      let visible = Tui.truncate inner visible in
+      if header_spinner then
+        let label =
+          if starts_with "# " visible then
+            String.sub visible 2 (String.length visible - 2)
+          else visible
+        in
+        line ("  " ^ label)
+          (Tui_theme.style ~enabled:color ~bg
+             (spinner_line ~color ~theme ~animations ~frame ~fg label))
+      else
+        line visible
+          (Tui_theme.style ~enabled:color ~fg ~bg visible)
+    in
+    match (header, header_path) with
+    | _, Some (label, path) ->
+        let max_path =
+          max 2
+            (width - 6 - Tui.text_width label
+            - if header_spinner then 2 else 0)
+        in
+        [ render (label ^ " " ^ Tui_util.truncate_file_path path max_path) ]
+    | Some text, None -> [ render text ]
+    | None, None -> []
   in
   let body_lines =
     map_tail
       (fun (visible, rendered) -> line visible rendered)
       body
   in
-  blank :: append_tail header_lines (append_tail body_lines [ blank ])
+  let gap = if header_lines <> [] && body_lines <> [] then [ blank ] else [] in
+  blank
+  :: append_tail header_lines
+       (append_tail gap (append_tail body_lines [ blank ]))
 
 let plain_body ~color ~theme ?fg lines =
   let fg = Option.value fg ~default:theme.Tui_theme.text_base in
@@ -5072,7 +5133,7 @@ let normalize_diagnostics_path ?(windows = Platform.is_windows)
    line/character are finiteNumber (any finite float, printed as
    a JS number, not truncated). The lookup key is
    normalizePath(input.path). *)
-let diagnostics_lines ?windows ?cwd ~color ~theme metadata file_path =
+let diagnostics_lines ?windows ?cwd ~color ~theme ?(width = 0) metadata file_path =
   let file_path = normalize_diagnostics_path ?windows ?cwd file_path in
   let items =
     match List.assoc_opt "diagnostics" metadata with
@@ -5114,8 +5175,12 @@ let diagnostics_lines ?windows ?cwd ~color ~theme metadata file_path =
          | _ -> None)
   in
   let errors = List.filteri (fun i _ -> i < 3) errors in
+  (* Diagnostics text wraps in the block column (width - 5);
+     callers pass the session width via [width] *)
   plain_body ~color ~theme
-    ~fg:theme.Tui_theme.text_feedback_error.base errors
+    ~fg:theme.Tui_theme.text_feedback_error.base
+    (if width <= 5 then errors
+     else concat_map_tail (fun e -> wrap (width - 5) e) errors)
 
 (* routes/session changeCounts: "+2 lines" / "-40 lines" /
    "+5 -1 lines"; nothing when both counts are zero. *)
@@ -5262,7 +5327,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
           ?(suppress_error = false) label =
         (* tools/subagent.rs: while the child still works the
            call's error is hidden, not painted or expandable *)
-        inline_tool_row ~color ~theme ~animations ~frame ~spinner
+        inline_tool_row ~color ~theme ~animations ~frame ~spinner ~width
           ~failed:(failed && not suppress_error)
           ~denied:(denied && not suppress_error)
           ?error:(if suppress_error then None else error_message)
@@ -5356,8 +5421,13 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                      Tui_util.collapse_shell_output shown out 10 max_chars
                  in
                  let command_lines =
-                   wrap (max 1 (width - if running then 7 else 5))
-                     collapsed_input
+                   (if shell_expanded then
+                      wrap (max 1 (width - if running then 7 else 5))
+                        collapsed_input
+                    else
+                      char_wrap
+                        (max 1 (width - if running then 7 else 5))
+                        collapsed_input)
                    |> filteri_tail (fun i _ -> shell_expanded || i < 2)
                    |> mapi_tail (fun i l ->
                           ( l,
@@ -5466,8 +5536,8 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            append_tail rows
              (map_tail
                 (fun filepath ->
-                  (* paddingLeft 6 in read.rs *)
-                  "      "
+                  (* Read loaded rows: box paddingLeft 3 *)
+                  "   "
                   ^ styled ~color theme.Tui_theme.text_muted
                       ("↳ Loaded " ^ format_path (Some filepath)))
                 loaded)
@@ -5530,15 +5600,15 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                         ^ styled ~color theme.Tui_theme.text_base l ))
              in
              let diagnostics =
-               diagnostics_lines ~color ~theme metadata
+               diagnostics_lines ~color ~theme ~width metadata
                  (opt (str "path"))
              in
              let body =
                if diagnostics = [] then code_lines
-               else append_tail code_lines diagnostics
+               else append_tail code_lines (("", "") :: diagnostics)
              in
              block_tool_lines ~color ~theme ~width
-               ~header:("# Wrote " ^ format_path (str "path"))
+               ~header_path:("# Wrote", format_path (str "path"))
                body
            else
              row ~icon:"←" ~pending:"Preparing write…"
@@ -5561,26 +5631,32 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                    diff
                in
                let diagnostics =
-                 diagnostics_lines ~color ~theme metadata
+                 diagnostics_lines ~color ~theme ~width metadata
                    (opt (str "path"))
                in
                let body =
                  if diagnostics = [] then diff
-                 else append_tail diff diagnostics
+                 else append_tail diff (("", "") :: diagnostics)
                in
                block_tool_lines ~color ~theme ~width
-                 ~header:("← Edit " ^ format_path (Some path))
+                 ~header_path:("← Edit", format_path (Some path))
                  (append_tail body (block_error ()))
            | [] ->
-               let header =
-                 match str "path" with
-                 | Some p when p <> "" -> "← Edit " ^ format_path (Some p)
-                 | _ -> "# Preparing edit…"
+               let spinner = status = "streaming" in
+               let body =
+                 match block_error () with
+                 | ("", "") :: rest -> rest
+                 | lines -> lines
                in
-               block_tool_lines ~color ~theme ~width ~header
-                 (match block_error () with
-                  | ("", "") :: rest -> rest
-                  | lines -> lines))
+               (match str "path" with
+                | Some p when p <> "" ->
+                    block_tool_lines ~color ~theme ~animations ~frame
+                      ~width ~header_spinner:spinner
+                      ~header_path:("← Edit", format_path (Some p)) body
+                | _ ->
+                    block_tool_lines ~color ~theme ~animations ~frame
+                      ~width ~header_spinner:spinner
+                      ~header:"# Preparing edit…" body))
        | "patch" -> (
            (* ApplyPatch: changed files, else applied resources, else
               the single target named in the patch text *)
@@ -5641,7 +5717,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                            incr stop
                          done;
                          scan !stop
-                           (trim
+                           (js_trim
                               (String.sub patch start (!stop - start))
                            :: acc)
                      | _ -> scan (i + 1) acc
@@ -5663,36 +5739,47 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                         else theme.Tui_theme.text_muted
                       in
                       "" :: block_tool_lines ~color ~theme ~width
-                              ~header:
-                                (label ^ " " ^ format_path (Some resource))
+                              ~header_path:
+                                (label, format_path (Some resource))
                               (plain_body ~color ~theme ~fg
-                                 [ format_path (Some resource) ]))
+                                 [ Tui_util.truncate_file_path
+                                     (format_path (Some resource))
+                                     (max 2 (width - 5)) ]))
                |> (function "" :: rest -> rest | lines -> lines)
            | [] ->
                let label =
                  if status = "error" then "# Patch failed" else "Patching"
                in
-               let header =
-                 match targets with
-                 | [ target ] -> label ^ " " ^ format_path (Some target)
-                 | _ -> label
+               let spinner =
+                 status = "streaming" || status = "running"
                in
-               block_tool_lines ~color ~theme ~width ~header
-                 ~header_fg:
-                   (if status = "error" then
-                      theme.Tui_theme.text_feedback_error.base
-                    else theme.Tui_theme.text_muted)
-                 (match
-                    block_error
-                      ~fg:
-                        (if status = "error" then
-                           theme.Tui_theme.text_muted
-                         else
-                           theme.Tui_theme.text_feedback_error.base)
-                      ()
-                  with
-                  | ("", "") :: rest -> rest
-                  | lines -> lines)
+               let header_fg =
+                 if status = "error" then
+                   theme.Tui_theme.text_feedback_error.base
+                 else theme.Tui_theme.text_muted
+               in
+               let body =
+                 match
+                   block_error
+                     ~fg:
+                       (if status = "error" then
+                          theme.Tui_theme.text_muted
+                        else theme.Tui_theme.text_feedback_error.base)
+                     ()
+                 with
+                 | ("", "") :: rest -> rest
+                 | lines -> lines
+               in
+               (match targets with
+                | [ target ] ->
+                    block_tool_lines ~color ~theme ~animations ~frame
+                      ~width ~header_spinner:spinner ~header_fg
+                      ~header_path:(label, format_path (Some target))
+                      body
+                | _ ->
+                    block_tool_lines ~color ~theme ~animations ~frame
+                      ~width ~header_spinner:spinner ~header_fg
+                      ~header:label body)
            | files ->
                files
                |> concat_map_tail
@@ -5715,7 +5802,8 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                           | None -> []
                       in
                       "" :: block_tool_lines ~color ~theme ~width
-                              ~header:(label ^ " " ^ format_path (Some path))
+                              ~header_path:
+                                (label, format_path (Some path))
                               body)
                |> (function "" :: rest -> rest | lines -> lines))
        | "subagent" ->
@@ -5956,8 +6044,8 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                         | None -> []
                     in
                     "" :: block_tool_lines ~color ~theme ~width
-                            ~header:
-                              (label ^ " " ^ format_path (Some file))
+                            ~header_path:
+                              (label, format_path (Some file))
                             body)
            in
            (* Execute: a runtime error previews its output, collapsed
@@ -6089,23 +6177,21 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                           | _ -> "(no answer)"
                         in
                         (if index = 0 then [] else [ ("", "") ])
-                        @ [
-                            ( question,
-                              styled ~color theme.Tui_theme.text_muted
-                                question );
-                            ( answer,
-                              styled ~color theme.Tui_theme.text_base
-                                answer );
-                          ])
+                        @ (wrap (max 1 (width - 5)) question
+                           |> map_tail (fun l ->
+                                  ( l,
+                                    styled ~color
+                                      theme.Tui_theme.text_muted l )))
+                        @ (wrap (max 1 (width - 5)) answer
+                           |> map_tail (fun l ->
+                                  ( l,
+                                    styled ~color
+                                      theme.Tui_theme.text_base l ))))
                  |> concat_tail
                in
                block_tool_lines ~color ~theme ~width
-                 (append_tail
-                    (( "# Questions",
-                       styled ~color theme.Tui_theme.text_base
-                         "# Questions" )
-                     :: ("", "") :: body)
-                    (block_error ()))
+                 ~header:"# Questions"
+                 (append_tail body (block_error ()))
            | None ->
                let count = List.length questions in
                row ~icon:"→" ~pending:"Asking questions…"
@@ -6464,10 +6550,13 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
                     notice.notice_links
                 @ [ border; "" ]
             | None ->
-                [ "   "
-                  ^ styled ~color theme.Tui_theme.text_feedback_error.base
-                      ("Error: " ^ error_message_text e);
-                  "" ])
+                (wrap (max 1 (width - 3))
+                   ("Error: " ^ error_message_text e)
+                |> map_tail (fun l ->
+                       "   "
+                       ^ styled ~color
+                           theme.Tui_theme.text_feedback_error.base l))
+                @ [ "" ])
         | _ -> []
       in
       let retry_lines =
@@ -6484,18 +6573,18 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
                 Int64.to_int
                   (Int64.div (Int64.add remaining 999L) 1000L)
             in
-            [
-              "   "
-              ^ styled ~color
-                  theme.Tui_theme.text_feedback_warning.base
-                  (Printf.sprintf
-                     "\u{26a0} %s \u{00b7} attempt %d \u{00b7} %s"
-                     (if seconds > 0 then
-                        Printf.sprintf "Retrying in %ds" seconds
-                      else "Retry due")
-                     retry.attempt retry.error.message);
-              "";
-            ]
+            (wrap (max 1 (width - 3))
+               (Printf.sprintf
+                  "\u{26a0} %s \u{00b7} attempt %d \u{00b7} %s"
+                  (if seconds > 0 then
+                     Printf.sprintf "Retrying in %ds" seconds
+                   else "Retry due")
+                  retry.attempt retry.error.message)
+            |> map_tail (fun l ->
+                   "   "
+                   ^ styled ~color
+                       theme.Tui_theme.text_feedback_warning.base l))
+            @ [ "" ]
         | None -> []
       in
       let agent_fg =
@@ -6527,7 +6616,10 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
                ^ muted " \u{21a9}"
            | None -> "")
       in
-      append_tail (append_tail error_lines retry_lines) [ footer ]
+      append_tail (append_tail error_lines retry_lines)
+        (wrap_styled (max 1 (width - 3))
+           (String.sub footer 3 (String.length footer - 3))
+        |> map_tail (fun l -> "   " ^ l))
   | _ -> []
 
 (* util/locale.ts truncateWidth: ellipsis takes the last cell *)
@@ -6667,7 +6759,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
       [ "   " ^ styled ~color theme.Tui_theme.text_muted text ]
   | Message.System { description; _ } ->
       let text = Option.value description ~default:"Instructions updated" in
-      inline_tool_row ~color ~theme ~icon:"◈" ~pending:"Notice"
+      inline_tool_row ~color ~theme ~width ~icon:"◈" ~pending:"Notice"
         ~complete:true text
   | Message.Synthetic { base; description; _ } ->
       (* SessionNoticeMessageV2: background completions render
@@ -6730,15 +6822,17 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
        | _ ->
            (* SessionNoticeMessageV2 fallback row renders even
               with empty text *)
-           inline_tool_row ~color ~theme
+           inline_tool_row ~color ~theme ~width
              ~icon:(if meta "source" = Some "goal" then "◎" else "◈")
              ~pending:"Notice" ~complete:true text)
   | Message.Idle { error; _ } -> (
       match error with
       | Some e ->
-          [ "   "
-            ^ styled ~color theme.Tui_theme.text_feedback_error.base
-                ("Error: " ^ error_message_text e) ]
+          wrap (max 1 (width - 3)) ("Error: " ^ error_message_text e)
+          |> map_tail (fun l ->
+                 "   "
+                 ^ styled ~color theme.Tui_theme.text_feedback_error.base
+                     l)
       | None -> [])
   | Message.LocationSwitched { location; _ } ->
       (* SessionSwitchMessageV2 location branch: paddingLeft 3,
@@ -6752,7 +6846,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
       ]
   | Message.Skill { name; _ } ->
       (* SessionSkillMessage: InlineToolRow icon ->, muted *)
-      inline_tool_row ~color ~theme ~icon:"\xe2\x86\x92" ~pending:"Skill"
+      inline_tool_row ~color ~theme ~width ~icon:"\xe2\x86\x92" ~pending:"Skill"
         ~complete:true ("Skill " ^ name)
   | Message.Shell { command; status; exit; output; _ } ->
       (* ShellMessage -> ShellDisplay: command block, output
@@ -6770,6 +6864,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
           | _ -> None
       in
       let shown = (if running then "" else "$ ") ^ command in
+      let writing = command = "" in
       let out =
         Tui_util.strip_ansi
           (js_trim (match output with Some o -> o.output | None -> ""))
@@ -6779,17 +6874,29 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
           (10 * max 20 (width - 8 - if running then 2 else 0))
       in
       let command_lines =
-        wrap (max 1 (width - if running then 7 else 5)) collapsed_input
-        |> filteri_tail (fun i _ -> i < 2)
-        |> map_tail (fun l ->
-               ( l,
-                 if running then
-                   spinner_line ~color ~theme ~animations ~frame
-                     ~fg:theme.Tui_theme.text_base l
-                 else styled ~color theme.Tui_theme.text_base l ))
+        if writing then
+          [
+            ( "Writing command\u{2026}",
+              if running then
+                spinner_line ~color ~theme ~animations ~frame
+                  ~fg:theme.Tui_theme.text_base "Writing command\u{2026}"
+              else
+                styled ~color theme.Tui_theme.text_muted
+                  "Writing command\u{2026}" );
+          ]
+        else
+          char_wrap (max 1 (width - if running then 7 else 5))
+            collapsed_input
+          |> filteri_tail (fun i _ -> i < 2)
+          |> mapi_tail (fun i l ->
+                 ( l,
+                   if running && i = 0 then
+                     spinner_line ~color ~theme ~animations ~frame
+                       ~fg:theme.Tui_theme.text_base l
+                   else styled ~color theme.Tui_theme.text_base l ))
       in
       let output_lines =
-        if collapsed_output = "" then []
+        if writing || collapsed_output = "" then []
         else
           ("", "")
           :: (String.split_on_char '\n' collapsed_output
@@ -6802,7 +6909,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
             ("", "")
             :: plain_body ~color ~theme
                  ~fg:theme.Tui_theme.text_feedback_error.base
-                 [ message ]
+                 (wrap (max 1 (width - 5)) message)
       in
       block_tool_lines ~color ~theme ~width
         (append_tail (append_tail command_lines output_lines) error_lines)
@@ -7460,8 +7567,8 @@ let entries_of_messages ~verbosity ?(turn_tokens = Turn_tokens_off) messages =
             (fun index part ->
               let skip =
                 match part with
-                | Message.Text { text; _ } -> trim text = ""
-                | Message.Reasoning { text; _ } -> trim text = ""
+                | Message.Text { text; _ } -> js_trim text = ""
+                | Message.Reasoning { text; _ } -> js_trim text = ""
                 | Message.Compaction_part _ -> true
                 | Message.Tool _ -> false
               in
@@ -7501,7 +7608,7 @@ let entries_of_messages ~verbosity ?(turn_tokens = Turn_tokens_off) messages =
           (* rows.ts: synthetic without a description is dropped *)
           let described =
             match description with
-            | Some text -> trim text <> ""
+            | Some text -> js_trim text <> ""
             | None -> false
           in
           if described then
@@ -7619,7 +7726,7 @@ let compaction_key message_id = "compaction:" ^ message_id
 let compaction_can_fold = function
   | Message.Compaction
       { status = Message.Compaction_completed { summary; _ }; _ } ->
-      trim summary <> ""
+      js_trim summary <> ""
   | _ -> false
 
 let compaction_foldable ctx message =
@@ -8077,7 +8184,10 @@ let tool_toggle_spans ctx level entry lines =
                  overflow
              | _ -> false
            in
-           if json_string metadata "shellID" <> None || overflow then
+           if (match json_string metadata "shellID" with
+               | Some id -> id <> ""
+               | None -> false)
+             || overflow then
              whole (tool_shell_key id)
            else []
        | "execute" ->
@@ -8337,18 +8447,22 @@ let rec render_node ?(level = 0) ctx node =
                         let content = reasoning_content text in
                         if content = "" then (lines, anchors)
                         else
+                          (* ThoughtEntry: paddingLeft-3 box, left
+                             border in decrease(background.raised),
+                             paddingLeft 1 *)
                           let border_fg =
                             Tui_theme.decrease ctx.rc_theme
-                              ctx.rc_theme.Tui_theme.background_base 1
+                              ctx.rc_theme.Tui_theme.background_raised_base
+                              1
                           in
                           let block =
                             ""
                             :: (markdown_lines ~color:ctx.rc_color
                                   ~theme:ctx.rc_theme ~mode:ctx.rc_markdown
                                   ~fg:ctx.rc_theme.Tui_theme.text_muted
-                                  ~width:(max 1 (ctx.rc_width - 8)) content
+                                  ~width:(max 1 (ctx.rc_width - 5)) content
                                 |> map_tail (fun line ->
-                                       "      "
+                                       "   "
                                        ^ styled ~color:ctx.rc_color border_fg
                                            "\u{2503}"
                                        ^ " " ^ line))
@@ -8408,6 +8522,7 @@ let rec render_node ?(level = 0) ctx node =
             let label = exploration_label entries done_ in
             let row =
               inline_tool_row ~color:ctx.rc_color ~theme:ctx.rc_theme
+                ~width:ctx.rc_width
                 ~animations:ctx.rc_animations ~frame:ctx.rc_frame
                 ~spinner:(not done_)
                 ~icon:(if done_ then "\u{2192}" else "\u{2731}")
@@ -8447,7 +8562,8 @@ let rec render_node ?(level = 0) ctx node =
             in
             let row =
               inline_tool_row ~color:ctx.rc_color ~theme:ctx.rc_theme
-                ~icon:"\u{25c8}" ~pending:"" ~complete:true label
+                ~width:ctx.rc_width ~icon:"\u{25c8}" ~pending:""
+                ~complete:true label
             in
             if expanded then
               let child_lines, child_summaries, child_anchors =
@@ -8469,6 +8585,7 @@ let rec render_node ?(level = 0) ctx node =
           else
             let row =
               inline_tool_row ~color:ctx.rc_color ~theme:ctx.rc_theme
+                ~width:ctx.rc_width
                 ~animations:ctx.rc_animations ~frame:ctx.rc_frame
                 ~spinner:((not expanded) && active)
                 ~icon:(if expanded then "\u{2212}" else "+")

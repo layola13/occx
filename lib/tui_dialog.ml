@@ -120,6 +120,12 @@ type state = {
   skip_filter : bool; (* DialogSelect skipFilter: caller searches *)
   focus_current : bool; (* DialogSelect focusCurrent (default true):
                            clearing the filter reselects current *)
+  focus_target : string option; (* ui/select.rs focusTarget:
+                           selected on open and when the filter
+                           clears, without the current marker *)
+  preserve_selection : bool; (* ui/select.rs preserveSelection:
+                           an options refresh / filter clear keeps
+                           the selected row by value *)
   section_navigation : bool; (* DialogSelect sectionNavigation:
                                 alt+up/down jump between categories *)
   buttons : string list; (* DialogButtons row, active = selected *)
@@ -158,7 +164,8 @@ let group_order items =
 let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     ?(footer_actions = []) ?(footer_secondary = 0) ?description ?(search_in_title = false) ?(render_filter = true)
     ?empty_view ?no_match_view ?(empty_error = false) ?(skip_filter = false)
-    ?(focus_current = true) ?(section_navigation = false) ?(locked = false)
+    ?(focus_current = true) ?focus_target ?(preserve_selection = false)
+    ?(section_navigation = false) ?(locked = false)
     ?(buttons = []) ?footer_text ?(hide_list = false) ?(centered = false)
     ?(fit = false) ?(clipped_description_detail = false)
     ?(new_designs = true)
@@ -167,7 +174,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
   let selected =
     if not focus_current then 0
     else
-    match current with
+    match (match focus_target with Some _ as v -> v | None -> current) with
     | None -> 0
     | Some value -> (
         let rec find index = function
@@ -204,6 +211,8 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     empty_error;
     skip_filter;
     focus_current;
+    focus_target;
+    preserve_selection;
     section_navigation;
     buttons;
     footer_text;
@@ -1044,10 +1053,23 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
           | Some (_, name, canonical) -> (name, canonical)
           | None -> (None, None)
         in
-        (* util/project.ts projectName(project): canonical "/"
-           has no name; a missing/empty name falls back to the
-           canonical basename; no project at all is basename("")
-           = ".". *)
+        (* dialogs/session_list.rs project_name/session_label:
+           canonical "/" has no name; a missing/empty name falls
+           back to the canonical basename (basename("") and
+           basename("/") are ""); an empty name labels the row
+           with the directory basename alone. *)
+        let path_basename path =
+          let stop = ref (String.length path) in
+          while !stop > 0 && path.[!stop - 1] = '/' do
+            decr stop
+          done;
+          if !stop = 0 then ""
+          else
+            match String.rindex_from_opt path (!stop - 1) '/' with
+            | Some index ->
+                String.sub path (index + 1) (!stop - index - 1)
+            | None -> String.sub path 0 !stop
+        in
         let project_name =
           match canonical with
           | Some "/" -> None
@@ -1056,19 +1078,20 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
               | Some name when name <> "" -> Some name
               | _ ->
                   Some
-                    (Filename.basename
+                    (path_basename
                        (Option.value canonical ~default:"")))
         in
-        let basename = Filename.basename session.directory in
+        let basename = path_basename session.directory in
+        let name = Option.value project_name ~default:"" in
         let label =
-          match project_name with
-          | Some name
-            when Some session.directory <> canonical
-                 && String.lowercase_ascii name
-                    <> String.lowercase_ascii basename ->
-              name ^ " \u{00b7} " ^ basename
-          | Some name -> name
-          | None -> basename
+          if
+            name <> ""
+            && Some session.directory <> canonical
+            && Fuzzy.lowercase_string name
+               <> Fuzzy.lowercase_string basename
+          then name ^ " \u{00b7} " ^ basename
+          else if name = "" then basename
+          else name
         in
         let search_footer =
           (if session.archived then "Archived session" else (I18n.tr "Session"))
@@ -1540,12 +1563,13 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
         in
         take 9 ids
       in
-      let rec go index = function
-        | [] -> None
-        | item :: rest ->
-            if item = id then Some (index + 1) else go (index + 1) rest
-      in
-      go 0 slots
+      (* slotByID is a Map built in order: a duplicated pin's
+         last slot wins *)
+      List.fold_left
+        (fun acc (index, item) ->
+          if item = id then Some (index + 1) else acc)
+        None
+        (List.mapi (fun index item -> (index, item)) slots)
   in
   let option category (session : session_entry) =
     let deleting = to_delete = Some session.id in
@@ -1801,40 +1825,51 @@ let with_filter (state : state) filter =
   if filter = state.filter then state
   else if filter <> "" then
     { state with filter; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true }
-  else if state.focus_current then
-    match state.current with
-    | Some value ->
-        let options =
-          visible_options { state with filter = "" }
-        in
-        let rec find index = function
-          | [] -> None
-          | (item : item) :: rest ->
-              if item.value = value then Some index
-              else find (index + 1) rest
-        in
-        (match find 0 options with
-         | Some index ->
-             { state with filter; selected = index; navigated = false; scroll_offset = 0; scroll_reveal = true }
-         | None -> { state with filter })
-    | None -> { state with filter }
   else
-    (* focusCurrent=false dialogs (sessions, manage accounts)
-       also preserveSelection: the selected row stays selected
-       by value as the list expands again *)
-    match selected_option state with
-    | None -> { state with filter }
-    | Some previous ->
-        let options = visible_options { state with filter = "" } in
-        let rec find index = function
-          | [] -> None
-          | (item : item) :: rest ->
-              if item.value = previous.value then Some index
-              else find (index + 1) rest
-        in
-        (match find 0 options with
-         | Some index -> { state with filter; selected = index }
-         | None -> { state with filter })
+    (* ui/select.rs filter_changed(""): options_changed first
+       (preserveSelection keeps the row by value), then the
+       focusTarget/current row is reselected when focusCurrent.
+       Without either, the index only clamps (palette). *)
+    let target =
+      if state.focus_current then
+        match state.focus_target with
+        | Some _ as value -> value
+        | None -> state.current
+      else None
+    in
+    let find_value value =
+      let options = visible_options { state with filter = "" } in
+      let rec find index = function
+        | [] -> None
+        | (item : item) :: rest ->
+            if item.value = value then Some index
+            else find (index + 1) rest
+      in
+      find 0 options
+    in
+    match target with
+    | Some value -> (
+        match find_value value with
+        | Some index ->
+            { state with filter; selected = index; navigated = false; scroll_offset = 0; scroll_reveal = true }
+        | None -> { state with filter })
+    | None ->
+        if state.preserve_selection || not state.focus_current then
+          match selected_option state with
+          | None -> { state with filter }
+          | Some previous -> (
+              match find_value previous.value with
+              | Some index -> { state with filter; selected = index }
+              | None -> { state with filter })
+        else
+          let count =
+            List.length (visible_options { state with filter = "" })
+          in
+          {
+            state with
+            filter;
+            selected = max 0 (min state.selected (max 0 (count - 1)));
+          }
 
 (* dialog-select.tsx keymap: navigation/submit resolve through
    the dialog.select.* keybind registry; escape/ctrl+c close,

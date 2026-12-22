@@ -86,17 +86,19 @@ let () =
       reasoning
     |> join
   in
-  check "reasoning collapsed dim"
+  (* message-parts.tsx ReasoningHeader: collapsed hide-mode is
+     full warning, open is warning at 0.6 (par296) *)
+  check "reasoning collapsed warning"
     (contains collapsed_color
-       (Tui_theme.style ~enabled:true ~fg:dim "+ Thought: Plan · 0ms"));
+       (Tui_theme.style ~enabled:true ~fg:warning "+ Thought: Plan · 0ms"));
   let open_color =
     Tui_message.reasoning_part_lines ~color:true ~thinking:Hide
       ~expanded:true ~width:80 reasoning
     |> join
   in
-  check "reasoning open warning"
+  check "reasoning open dim"
     (contains open_color
-       (Tui_theme.style ~enabled:true ~fg:warning "- Thought: 0ms"));
+       (Tui_theme.style ~enabled:true ~fg:dim "- Thought: 0ms"));
 
   (* --- markdown --- *)
   let md text =
@@ -158,7 +160,7 @@ let () =
   in
   check "read path+range" (contains read_lines "Read src/a.ml:1.5-3");
   check "read loaded indent"
-    (contains read_lines "\n      ↳ Loaded AGENTS.md");
+    (contains read_lines "\n   ↳ Loaded AGENTS.md");
 
   (* --- glob count JS number + path format --- *)
   let glob =

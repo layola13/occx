@@ -148,7 +148,13 @@ let todo_marker = function
   | Cancelled -> "[-]"
   | Pending -> "[ ]"
 
-type mcp_status = Connected | Pending_mcp | Failed | Disabled | Needs_auth
+type mcp_status =
+  | Connected
+  | Pending_mcp
+  | Failed
+  | Disabled
+  | Needs_auth
+  | Other_mcp of string (* sidebar/mcp.tsx Switch fallback: raw status *)
 
 type mcp_server = { name : string; status : mcp_status }
 
@@ -158,6 +164,7 @@ let mcp_status_label = function
   | Failed -> (I18n.tr "Error")
   | Disabled -> (I18n.tr "Disabled")
   | Needs_auth -> (I18n.tr "Sign in")
+  | Other_mcp status -> status
 
 type sidebar = {
   visible : bool;
@@ -382,7 +389,7 @@ let mcp_section ?color ~width s =
               | Connected -> s.theme.text_feedback_success.base
               | Failed -> s.theme.text_feedback_error.base
               | Needs_auth -> s.theme.text_feedback_warning.base
-              | Disabled | Pending_mcp -> s.theme.text_muted
+              | Disabled | Pending_mcp | Other_mcp _ -> s.theme.text_muted
             in
             let label = mcp_status_label m.status in
             let inner = max 0 (width - 5) in
@@ -1185,7 +1192,13 @@ let reopen_tab stack tabs =
         if List.exists (fun t -> t.session_id = entry.tab.session_id) tabs
         then go rest
         else
-          let at = min entry.index (List.length tabs) in
+          (* reopenSessionTab splice(min(index, length)): a negative
+             index counts back from the end *)
+          let at =
+            if entry.index < 0 then
+              max 0 (List.length tabs + entry.index)
+            else min entry.index (List.length tabs)
+          in
           let next =
             List.filteri (fun i _ -> i < at) tabs
             @ [ entry.tab ]
@@ -1209,7 +1222,10 @@ let reopen_tab_by_id stack tabs session_id =
       if List.exists (fun t -> t.session_id = session_id) tabs then
         (stack, None, None)
       else
-        let at = min entry.index (List.length tabs) in
+        let at =
+          if entry.index < 0 then max 0 (List.length tabs + entry.index)
+          else min entry.index (List.length tabs)
+        in
         let next =
           List.filteri (fun i _ -> i < at) tabs
           @ [ entry.tab ]
@@ -1265,9 +1281,15 @@ let record_history history session_id =
     && List.nth_opt history.entries history.index = Some session_id
   then history
   else
+    (* entries.slice(0, index + 1): a negative index counts back
+       from the end, so -1 keeps nothing and -2 drops the last *)
+    let keep =
+      let len = List.length history.entries in
+      let stop = history.index + 1 in
+      if stop >= 0 then min len stop else max 0 (len + stop)
+    in
     let entries =
-      List.filteri (fun i _ -> i <= history.index) history.entries
-      @ [ session_id ]
+      List.filteri (fun i _ -> i < keep) history.entries @ [ session_id ]
     in
     let excess = List.length entries - 100 in
     let entries =
@@ -1638,23 +1660,12 @@ let render_tabs ?color ?hovered ?dragging ?(frame = 0)
               (* idleLabel: first grapheme of title.trimStart(),
                  "U" when nothing remains; a wide grapheme keeps
                  its full glyph (truncate 1 would drop it) *)
-              let title = tab_title tab in
-              let rec skip i =
-                if
-                  i < String.length title
-                  && (title.[i] = ' ' || title.[i] = '\t'
-                     || title.[i] = '\n' || title.[i] = '\r')
-                then skip (i + 1)
-                else i
-              in
-              let start = skip 0 in
-              if start >= String.length title then "U"
+              (* title().trimStart() is JS whitespace (NBSP, U+3000,
+                 U+FEFF, ...), not just ASCII blanks *)
+              let title = Tui_util.trim_js (tab_title tab) in
+              if title = "" then "U"
               else
-                (match
-                   Tui_util.graphemes
-                     (String.sub title start
-                        (String.length title - start))
-                 with
+                (match Tui_util.graphemes title with
                  | first :: _ -> first
                  | [] -> "U")
           | marker -> marker

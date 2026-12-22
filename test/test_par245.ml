@@ -77,8 +77,8 @@ let () =
       (fun (i : Tui_dialog.item) -> i.value = name)
       dialog.Tui_dialog.options
   in
-  check "connected success+bold"
-    ((item "conn").footer_success && (item "conn").footer_bold);
+  check "connected success, footer not bold (dialogs/mcp.rs)"
+    ((item "conn").footer_success && not (item "conn").footer_bold);
   check "failed danger" (item "fail").footer_danger;
   check "needs_auth warning" (item "auth").footer_warning;
   check "pending muted"
