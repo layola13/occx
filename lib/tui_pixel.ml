@@ -3995,7 +3995,10 @@ let prompt_image ?base ?(new_designs = true) ?description ?(hints = [])
             input;
             fill ~width:inner ~height:1 bg;
             row ~bg ~width:inner
-              (text ~fg:theme.text_muted ~bg ~width:inner busy_text);
+              (* ui/prompt.rs apply_busy: the busy line reads
+                 "⋯ {busy_text}" (the TS Spinner's glyph) *)
+              (text ~fg:theme.text_muted ~bg ~width:inner
+                 ("\u{22ef} " ^ busy_text));
           ]
       else input
     in
@@ -4193,7 +4196,10 @@ let connect_command_view_image ?base ?(new_designs = true) ~(theme : Tui_theme.t
   let bw = box_width ~width Tui_dialog.Large in
   let raised = theme.Tui_theme.dialog_background_raised_high in
   let output_img =
-    let trimmed = String.trim output in
+    (* dialogs/integration Command::poll: the pending message is
+       trimmed with Rust whitespace (U+0085 NEL and the Unicode
+       spaces go, U+FEFF stays), not ASCII-only String.trim *)
+    let trimmed = Fuzzy.trim_rust output in
     let lines =
       if trimmed = "" then [ "" ] else String.split_on_char '\n' trimmed
     in

@@ -801,6 +801,125 @@ let footer_location_label directory =
     | Some branch -> shown ^ ":" ^ branch
     | None -> shown
 
+(* prompt_footer.rs indicator: the fitted usage text (visible,
+   styled), or None in shell mode. Shared by footer_line and
+   the indicator's click hit test, so both read one fitting. *)
+let footer_usage ?color ?cost ?(show_cost = false)
+    ?(sidebar_open = false) ~terminal_width ~usage_room state =
+  let theme = state.theme in
+  match state.mode with
+  | Shell -> None
+  | Normal ->
+      let history = Session.history state.session in
+      (* sidebar_context.rs usage(): last assistant with usage
+         after the last completed compaction, before the revert
+         boundary; percent vs that model's limit.context; the
+         cache extra only with cache support, hidden on a cold
+         start *)
+      let usage =
+        Context_usage.of_messages
+          ?boundary:
+            (Option.map
+               (fun (revert : Session.revert) -> revert.messageID)
+               state.session.revert)
+          ~cache_support:state.cache_support_models history
+      in
+      let tokens, percent, cache_percent, cold_start =
+        match usage with
+        | None -> (None, None, None, false)
+        | Some usage ->
+            (* percent only vs the last assistant model's own
+               limit.context; the selected model's limit is not
+               a fallback *)
+            let limit =
+              List.assoc_opt
+                (Context_usage.model_key usage.model)
+                state.context_limits
+            in
+            let percent =
+              match limit with
+              | Some limit ->
+                  Context_usage.percent_of ~raw_tokens:usage.raw_tokens
+                    ~limit
+              | None -> None
+            in
+            ( Some usage.tokens,
+              percent,
+              usage.cached_percent,
+              usage.cold_start )
+      in
+      let total_cost, subagent_cost =
+        match cost with
+        | Some pair -> pair
+        | None ->
+            let own =
+              List.fold_left
+                (fun acc message ->
+                  acc
+                  +. (match message with
+                      | Message.Assistant { cost; _ } ->
+                          Option.value cost ~default:0.
+                      | Message.Compaction
+                          {
+                            status =
+                              Message.Compaction_completed { cost; _ }
+                              | Message.Compaction_failed { cost; _ };
+                            _;
+                          } ->
+                          Option.value cost ~default:0.
+                      | _ -> 0.))
+                0. history
+            in
+            (max state.session.cost own, 0.)
+      in
+      let segments =
+        Tui_util.footer_indicator ?tokens ?percent ?cache_percent
+          ~cold_start ~cost:total_cost ~subagent_cost ~show_cost
+          ~sidebar_open ~width:terminal_width
+          ~room:(max 0 usage_room) ()
+      in
+      let visible = String.concat "" (List.map fst segments) in
+      let styled_segments =
+        segments
+        |> List.map (fun (text, role) ->
+               let fg =
+                 match role with
+                 | Tui_util.Footer_muted -> theme.text_muted
+                 | Tui_util.Footer_warning ->
+                     theme.text_feedback_warning.base
+                 | Tui_util.Footer_error ->
+                     theme.text_feedback_error.base
+               in
+               styled ?color state ~fg text)
+        |> String.concat ""
+      in
+      Some (visible, styled_segments)
+
+(* The indicator text footer_line would fit with these inputs,
+   for its click hit test (prompt_footer.rs Click float). *)
+let footer_indicator_visible ?(hints = true) ?(live_width = 0) ?cost
+    ?(show_cost = false) ?(sidebar_open = false) ?(home = false)
+    ?(commands_key = Some "ctrl+p") ~terminal_width state =
+  let hints = hints && (home || state.session.Session.parentID = None) in
+  let hint_width =
+    match commands_key with
+    | Some key when hints ->
+        text_width (key ^ " " ^ I18n.tr "commands")
+    | _ -> 0
+  in
+  let budget =
+    Tui_util.prompt_footer_room terminal_width
+    - (if live_width > 0 then live_width + 2 else 0)
+  in
+  let hint_fits = hint_width > 0 && hint_width <= budget in
+  let usage_room = if hint_fits then budget - hint_width - 2 else budget in
+  match
+    footer_usage ?cost ~show_cost ~sidebar_open ~terminal_width
+      ~usage_room state
+  with
+  | Some (visible, _) -> visible
+  | None -> ""
+
 let footer_line ?color ?(prefix = []) ?(live_width = 0) ?cost ?(hints = true)
     ?(show_cost = false) ?(sidebar_open = false) ?(home = false)
     ?(show_details = true) ?(interactive = true)
@@ -849,98 +968,13 @@ let footer_line ?color ?(prefix = []) ?(live_width = 0) ?cost ?(hints = true)
     && agents_width + (match commands with None -> 0 | Some _ -> hint_width + 2)
        <= budget
   in
+  (* prompt_footer.rs: usage is the fitted indicator being
+     non-empty; shed to nothing, the row is not busy and the
+     agents hint may return. The indicator itself only
+     renders with showDetails. *)
   let usage =
-    match state.mode with
-    | Shell -> None
-    | Normal ->
-        let history = Session.history state.session in
-        (* sidebar_context.rs usage(): last assistant with usage
-           after the last completed compaction, before the revert
-           boundary; percent vs that model's limit.context; the
-           cache extra only with cache support, hidden on a cold
-           start *)
-        let usage =
-          Context_usage.of_messages
-            ?boundary:
-              (Option.map
-                 (fun (revert : Session.revert) -> revert.messageID)
-                 state.session.revert)
-            ~cache_support:state.cache_support_models history
-        in
-        let tokens, percent, cache_percent, cold_start =
-          match usage with
-          | None -> (None, None, None, false)
-          | Some usage ->
-              (* percent only vs the last assistant model's own
-                 limit.context; the selected model's limit is not
-                 a fallback *)
-              let limit =
-                List.assoc_opt
-                  (Context_usage.model_key usage.model)
-                  state.context_limits
-              in
-              let percent =
-                match limit with
-                | Some limit ->
-                    Context_usage.percent_of ~raw_tokens:usage.raw_tokens
-                      ~limit
-                | None -> None
-              in
-              ( Some usage.tokens,
-                percent,
-                usage.cached_percent,
-                usage.cold_start )
-        in
-        let total_cost, subagent_cost =
-          match cost with
-          | Some pair -> pair
-          | None ->
-              let own =
-                List.fold_left
-                  (fun acc message ->
-                    acc
-                    +. (match message with
-                        | Message.Assistant { cost; _ } ->
-                            Option.value cost ~default:0.
-                        | Message.Compaction
-                            {
-                              status =
-                                Message.Compaction_completed { cost; _ }
-                                | Message.Compaction_failed { cost; _ };
-                              _;
-                            } ->
-                            Option.value cost ~default:0.
-                        | _ -> 0.))
-                  0. history
-              in
-              (max state.session.cost own, 0.)
-        in
-        let segments =
-          Tui_util.footer_indicator ?tokens ?percent ?cache_percent
-            ~cold_start ~cost:total_cost ~subagent_cost ~show_cost
-            ~sidebar_open ~width:terminal_width
-            ~room:(max 0 usage_room) ()
-        in
-        (* prompt_footer.rs: usage is the fitted indicator being
-           non-empty; shed to nothing, the row is not busy and the
-           agents hint may return. The indicator itself only
-           renders with showDetails. *)
-        let visible = String.concat "" (List.map fst segments) in
-        let styled_segments =
-          segments
-          |> List.map (fun (text, role) ->
-                 let fg =
-                   match role with
-                   | Tui_util.Footer_muted -> theme.text_muted
-                   | Tui_util.Footer_warning ->
-                       theme.text_feedback_warning.base
-                   | Tui_util.Footer_error ->
-                       theme.text_feedback_error.base
-                 in
-                 styled ?color state ~fg text)
-          |> String.concat ""
-        in
-        Some (visible, styled_segments)
+    footer_usage ?color ?cost ~show_cost ~sidebar_open ~terminal_width
+      ~usage_room state
   in
   (* prompt_footer.rs view(): busy (pill, goal or a fitted
      indicator) shows the status cluster; otherwise the agents

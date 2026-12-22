@@ -7844,12 +7844,11 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
           | Some dir when dir <> "" -> dir
           | _ -> Sys.getcwd ()
         in
-        let home =
-          match Sys.getenv_opt "HOME" with
-          | Some _ as v -> v
-          | None -> Sys.getenv_opt "USERPROFILE"
-        in
-        Tui_util.format_path ?home ~base path
+        (* context/path-format.tsx: home is paths.home
+           (Global.Path.home: OPENCODE_TEST_HOME, else
+           os.homedir()), not $HOME/USERPROFILE alone *)
+        let home = (Platform.Paths.current ()).Platform.Paths.home in
+        Tui_util.format_path ~home ~base path
       in
       (* BlockTool error row: ANSI-stripped, only when non-empty,
          a gap row before it *)
@@ -10951,12 +10950,11 @@ let tool_toggle_spans ctx level entry lines =
                  | Some dir when dir <> "" -> dir
                  | _ -> Sys.getcwd ()
                in
+               (* paths.home, as in the paint above *)
                let home =
-                 match Sys.getenv_opt "HOME" with
-                 | Some _ as v -> v
-                 | None -> Sys.getenv_opt "USERPROFILE"
+                 (Platform.Paths.current ()).Platform.Paths.home
                in
-               Tui_util.format_path ?home ~base path
+               Tui_util.format_path ~home ~base path
              in
              let workdir =
                match format_path (json_string input "workdir") with
