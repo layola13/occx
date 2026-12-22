@@ -132,6 +132,8 @@ cp /tmp/bionic-linker-sim /system/bin/linker64
 chmod +x /system/bin/linker64
 rm -rf /data/data/com.termux/files/home/opencode
 cp -r stage-musl/opencode /data/data/com.termux/files/home/opencode
+chmod +x /data/data/com.termux/files/home/opencode/bin/*
+ls -l /data/data/com.termux/files/home/opencode/bin/
 PREFIX=/data/data/com.termux/files/usr TERMUX_VERSION=sim \
   PATH="/data/data/com.termux/files/home/opencode/bin:$PATH" \
   python3 /work/bench/android_sim_gate.py /system/bin/linker64 \

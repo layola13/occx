@@ -58,6 +58,8 @@ def main():
         'OCC_SPAWN_DEBUG': '1',
     })
 
+    print('sim gate PATH=', env.get('PATH'), 'PREFIX=', env.get('PREFIX'),
+          'exe=', exe, flush=True)
     failed = []
 
     def run(name, args, needle=None):
