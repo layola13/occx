@@ -3,6 +3,10 @@
 Phone-first: designed for a small portrait screen plus soft
 keyboard; tablets just get a bigger terminal. No APK for now.
 
+Build tutorial (packaged run, Actions build, local Alpine
+reproduction, on-phone source build status, real-device
+pitfalls): `docs/ANDROID-TERMUX-BUILD.md`.
+
 ## Install: one command, zero pkg (Google Play Termux OK)
 
 Normal users should not need F-Droid Termux or any risk
