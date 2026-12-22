@@ -1291,6 +1291,28 @@ let display_value view (field : field) =
           | Some (_, label, _) -> label
           | None -> scalar_text value))
 
+(* routes/session/form.rs review_view: the scrollbox height and
+   the footer's scroll hint read an estimate, not the field
+   count -- each visible field takes
+   ceil((chars(name) + 1 + chars(value)) / available) rows, at
+   least one, where name is the label truncated to 40 chars
+   plus ":", value is the review display value, and available
+   is the app width minus 12 (at least 1). Char counts, not
+   display width: a CJK answer estimates half its cells. The
+   box caps at review_max_height (terminal height - 14, at
+   least 3); the hint shows only when the estimate passes it. *)
+let review_max_height height = max 3 (height - 14)
+
+let review_lines ~app_width view =
+  let available = max 1 (app_width - 12) in
+  List.fold_left
+    (fun total field ->
+      let name = truncate_label 40 (field_label field) ^ ":" in
+      let value = display_value view field in
+      let chars = label_char_count name + 1 + label_char_count value in
+      total + max 1 ((chars + available - 1) / available))
+    0 (active_fields view)
+
 (* form.tsx mouse layer: option onMouseMove/onMouseDown selects,
    onMouseUp selectOption (the Enter semantics); tab onMouseUp
    selectTabFromMouse commits a textual/custom edit first and

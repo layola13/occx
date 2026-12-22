@@ -1878,7 +1878,16 @@ let refresh_data state data =
     |> fun s -> Tui_app.set_screens s screens
     |> fun s -> Tui_app.set_usage_lines s data.usage_lines
     |> fun s -> Tui_app.set_usage_view s data.usage_view
-    |> fun s -> Tui_app.set_settings_stored s data.settings_stored
+    |> fun s ->
+    (* frame/mod.rs follow_sidebar_setting: an external config
+       edit landing in this refresh clears the toggle's layout
+       override (and closes the explicit open), exactly as a
+       settings-dialog change does *)
+    let s, cleared =
+      Tui_app.follow_sidebar_setting s data.settings_stored
+    in
+    if cleared then Tui_sidebar.save_layout_value "sidebar" Json.Null;
+    Tui_app.set_settings_stored s data.settings_stored
     |> fun s -> Tui_app.set_integrations s data.integrations
     |> fun s -> Tui_app.set_mcp_servers s data.mcp_servers
     |> fun s -> Tui_app.set_plugin_failed s data.plugin_failed

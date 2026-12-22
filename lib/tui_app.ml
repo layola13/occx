@@ -1998,6 +1998,43 @@ let sidebar_config_hide state =
           | _ -> false)
       | None -> false)
 
+(* frame/mod.rs configured_sidebar: config session.sidebar as
+   stored, None when unset or not a string *)
+let configured_sidebar_value settings_stored =
+  match
+    List.find_opt
+      (fun (setting : Tui_dialogs.setting) ->
+        setting.path = [ "session"; "sidebar" ])
+      Tui_dialogs.settings
+  with
+  | Some setting -> (
+      match settings_stored setting with
+      | Some (Tui_dialogs.SString value) -> Some value
+      | _ -> None)
+  | None -> None
+
+(* frame/mod.rs follow_sidebar_setting + sidebar.rs settings
+   subscribe: a change of the config itself (an external edit
+   landing through a data refresh, not only the settings
+   dialog) is the user's latest word -- the toggle's layout
+   override stops winning and the explicit open closes. The
+   second result says the caller must clear "sidebar" in
+   layout.json (only when an override was stored, as the
+   original's null check). An unchanged config, including the
+   first refresh after startup, touches nothing. *)
+let follow_sidebar_setting state settings_stored =
+  if
+    configured_sidebar_value state.settings_stored
+    = configured_sidebar_value settings_stored
+  then (state, false)
+  else
+    ( {
+        state with
+        layout_sidebar = None;
+        sidebar = { state.sidebar with open_ = false };
+      },
+      state.layout_sidebar <> None )
+
 (* config session.submit_scroll: "keep" leaves the reader where
    they are on submit instead of jumping to the latest
    (scroll.rs follow_submits; default "bottom") *)
@@ -17724,42 +17761,84 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
   in
   let body =
     if Form_present.confirm view then
-      (* form.rs review: label muted + ": " + value, in a
-         scrollbox capped at height - 14 (min 3); a validation
-         error replaces the value in the error color *)
+      (* form.rs review_view: label muted + ": " + value wrapped
+         in a scrollbox whose height is the estimated line count
+         (Form_present.review_lines, app width - 12 chars a row)
+         capped at height - 14 (min 3); a validation error
+         replaces the value in the error color. Counting fields
+         instead left a long answer on one overflowing row with
+         no scroll hint and no way to reach its tail. *)
+      let wrap_segments segments =
+        let room = max 1 (width - 3) in
+        let rows = ref [] in
+        let current = ref [] in
+        let used = ref 0 in
+        let flush () =
+          rows := List.rev !current :: !rows;
+          current := [];
+          used := 0
+        in
+        List.iter
+          (fun (text, fg) ->
+            List.iter
+              (fun grapheme ->
+                if grapheme = "\n" then flush ()
+                else
+                  let w = max 1 (Tui_util.grapheme_width grapheme) in
+                  if !used > 0 && !used + w > room then flush ();
+                  current := (grapheme, fg) :: !current;
+                  used := !used + w)
+              (Tui_util.graphemes text))
+          segments;
+        if !current <> [] || !rows = [] then flush ();
+        List.rev !rows
+        |> List.map (fun pieces ->
+               row
+                 (seg "  " muted
+                  :: List.map (fun (text, fg) -> seg text fg) pieces))
+      in
       let rows =
-        List.map
+        List.concat_map
           (fun (field : Form_present.field) ->
-            row
+            wrap_segments
               [
-                seg "  " muted;
-                seg (truncate_label 40 (Form_present.field_label field) ^ ": ")
-                  muted;
-                seg (Form_present.display_value view field)
-                  (if field.type_ = "external" then
-                     if
-                       Form_present.answer_of view field.key
-                       = Some (Json.Bool true)
-                     then theme.Tui_theme.text_feedback_success.base
-                     else theme.Tui_theme.text_feedback_error.base
-                   else if Form_present.validate_field view field <> None
-                   then theme.Tui_theme.text_feedback_error.base
-                   else if Form_present.answer_of view field.key = None then
-                     muted
-                   else base);
+                (truncate_label 40 (Form_present.field_label field) ^ ": ",
+                 muted);
+                ( Form_present.display_value view field,
+                  if field.type_ = "external" then
+                    if
+                      Form_present.answer_of view field.key
+                      = Some (Json.Bool true)
+                    then theme.Tui_theme.text_feedback_success.base
+                    else theme.Tui_theme.text_feedback_error.base
+                  else if Form_present.validate_field view field <> None
+                  then theme.Tui_theme.text_feedback_error.base
+                  else if Form_present.answer_of view field.key = None then
+                    muted
+                  else base );
               ])
           fields
       in
-      let cap =
-        match height with
-        | Some height -> max 3 (height - 14)
-        | None -> max_int
-      in
-      let scroll =
-        max 0 (min view.review_scroll (max 0 (List.length rows - cap)))
-      in
-      rows
-      |> List.filteri (fun i _ -> i >= scroll && i < scroll + cap)
+      (match height with
+       | None -> rows
+       | Some height ->
+           let estimate =
+             Form_present.review_lines ~app_width:state.live.app.width view
+           in
+           let box =
+             min estimate (Form_present.review_max_height height)
+           in
+           let scroll =
+             max 0
+               (min view.review_scroll (max 0 (List.length rows - box)))
+           in
+           let window =
+             List.filteri
+               (fun i _ -> i >= scroll && i < scroll + box)
+               rows
+           in
+           window
+           @ List.init (max 0 (box - List.length window)) (fun _ -> blank))
     else
       match Form_present.current_field view with
       | None -> []
@@ -17947,7 +18026,9 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
       Form_present.confirm view
       &&
       match height with
-      | Some height -> count > max 3 (height - 14)
+      | Some height ->
+          Form_present.review_lines ~app_width:state.live.app.width view
+          > Form_present.review_max_height height
       | None -> false
     in
     let hints =
@@ -18115,7 +18196,6 @@ let form_mouse_step_action state kind ~x ~y =
               | Some field -> Form_present.textual field
               | None -> false
             in
-            let count = List.length (Form_present.active_fields view) in
             let hints =
               (if Form_present.single view then []
                else [ ("tab", "\u{21c6} tab  ") ])
@@ -18127,7 +18207,8 @@ let form_mouse_step_action state kind ~x ~y =
                  else [])
               @ (if
                    Form_present.confirm view
-                   && count > max 3 (h - 14)
+                   && Form_present.review_lines ~app_width:w view
+                      > Form_present.review_max_height h
                  then [ ("scroll", "\u{2191}\u{2193} scroll  ") ]
                  else [])
               @ [ ( "enter",

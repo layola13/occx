@@ -2013,9 +2013,16 @@ let group_follow ?(compact = false) ~limit items selected state =
    [rows] is the window height; the grouped window starts at
    [group_start] (the groupOffset effect's state) when given,
    else reveals the selected item from [offset]. *)
-let menu_lines ?group_start ?(compact = false) ~width ~mono ~grouped ~empty
-    ~selected ~offset ~rows items =
-  let pad = if width < footer_compact_width then 1 else 2 in
+let menu_lines ?group_start ?(compact = false) ?pad ~width ~mono ~grouped
+    ~empty ~selected ~offset ~rows items =
+  (* prompt/menu.rs show: the completion menu pads 2 (1 below 40
+     columns) even in mono; footers/panel.rs paint passes its own
+     pad as the menu look's, which is 1 in mono at any width, so
+     a panel's rows line up with its header/search indent *)
+  let pad =
+    Option.value pad
+      ~default:(if width < footer_compact_width then 1 else 2)
+  in
   let available = max 0 (width - (pad * 2)) in
   let indent = String.make pad ' ' in
   let line tone text =
@@ -2226,7 +2233,7 @@ let panel_lines ?group_start ?(background = true) ~width ~height ~mono
        the selection offset is already in item-row space *)
     menu_lines
       ?group_start:(if compact then None else group_start)
-      ~compact ~width ~mono ~grouped ~empty ~selected ~offset ~rows
+      ~compact ~pad ~width ~mono ~grouped ~empty ~selected ~offset ~rows
       (List.map (fun entry -> entry.item) entries)
   in
   let top =
