@@ -6428,7 +6428,7 @@ let open_picker_dialog state ~filter =
           ~default:[]
       in
       Tui_screens.open_worktrees_dialog ~theme ~color_enabled
-        ~home:state.screens.home
+        ~terminal_width:(width state) ~home:state.screens.home
         ~project_name:(Option.bind project (fun p -> p.name))
         ~canonical:
           (match project with
@@ -6474,7 +6474,8 @@ let open_picker_dialog state ~filter =
             Some id
         | _ -> state.screens.open_matched_id
       in
-      Tui_screens.open_dialog ~theme ~color_enabled ~gutters:gutter_of
+      Tui_screens.open_dialog ~theme ~color_enabled
+        ~terminal_width:(width state) ~gutters:gutter_of
         ?session_list_shortcut:
           (Tui_dialog.shortcut_label state.screens.keybinds "session.list")
         ?current_project_canonical:
@@ -6493,7 +6494,7 @@ let open_picker_dialog state ~filter =
    selected row by value (preserveSelection once moved, onMove
    fires on the filter jump), clamped to the index when that row
    leaves the recents pool. *)
-let rebuild_open_dialog ?previous_value state =
+let rebuild_open_dialog ?previous_value ?(keep_selection = false) state =
   match state.dialog with
   | Some (Open, dialog) ->
       let rebuilt =
@@ -6505,7 +6506,7 @@ let rebuild_open_dialog ?previous_value state =
       let options = Tui_dialog.visible_options rebuilt in
       let count = List.length options in
       let selected =
-        if dialog.filter <> "" then 0
+        if dialog.filter <> "" && not keep_selection then 0
         else
           match previous_value with
           | Some value -> (
@@ -21432,10 +21433,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         else state
       in
       (* automations/mod.rs: dialog size follows the terminal
-         (XLarge from 120 columns), columns recompute *)
+         (XLarge from 120 columns), columns recompute;
+         dialog-open.tsx project/worktree footers re-truncate to
+         the new width, selection kept by value *)
       let state =
         match state.dialog with
         | Some (Automations, _) -> reopen_dialog state Automations
+        | Some (Open, dialog) ->
+            rebuild_open_dialog ~keep_selection:true
+              ?previous_value:
+                (Option.map
+                   (fun (item : Tui_dialog.item) -> item.value)
+                   (Tui_dialog.selected_option dialog))
+              state
         | _ -> (
             match state.panel with
             | Some (Automation_detail, _) ->
