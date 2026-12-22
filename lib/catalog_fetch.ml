@@ -926,6 +926,52 @@ let bundled_to_json = function
   | Compiled { base; date_costs } ->
       Json.Object [ ("base", Json.String base); ("dateCosts", date_costs) ]
 
+(* Embedded decoded catalog (catalog_marshal.ml, generated): the
+   bundled snapshot decoded with date costs collected, hash-cons
+   shared and marshaled into the binary, so a clean start skips
+   base64+gunzip of the 11MB JSON, the typed decode and the share
+   (the whole ~4.4s catalog.fetch_decode segment) and only
+   unmarshals ~0.9MB and applies today's date costs. The applied
+   result marshals byte-identically to the original decode path
+   (verified against five todays across the date-cost boundaries;
+   apply_date_costs only rebuilds the 32 dated models), so no
+   re-share is paid here.
+   Any rejection (schema/snapshot/payload mismatch, bad shape) is
+   loud and falls back to the original bundled decode below;
+   OPENCODE_DISABLE_CATALOG_EMBED=1 forces that fallback (A/B and
+   differential testing). The decoded disk cache is written from
+   a delayed background thread on an embedded hit: synchronously
+   it would put a ~0.9MB marshal+write back on the clean-start
+   path this removes it from, but without it every start before
+   the first refresh lands a KV entry would re-pay the embedded
+   decode (~125ms) instead of the warm disk read (~46ms). *)
+let embedded_bundled_catalog options encoded =
+  if Sys.getenv_opt "OPENCODE_DISABLE_CATALOG_EMBED" = Some "1" then None
+  else
+    match
+      Catalog_marshal.decode ~schema_expected:decoded_cache_schema
+        ~snapshot_base64:encoded ~shape_ok:decoded_cache_shape_ok
+    with
+    | Ok (catalog, date_costs) ->
+        let catalog =
+          Models_catalog.apply_date_costs catalog date_costs
+        in
+        ignore
+          (Thread.create
+             (fun () ->
+               Thread.delay 2.0;
+               decoded_cache_write options encoded catalog)
+             ());
+        if !Models_catalog.snapshot_filter <> None then
+          Some (List.filter Models_catalog.keep_snapshot catalog)
+        else Some catalog
+    | Error reason ->
+        Printf.eprintf
+          "catalog embedded marshal rejected: %s; falling back to \
+           bundled snapshot decode\n%!"
+          reason;
+        None
+
 (* Cached once per isolate, invalidated on UTC day rollover. *)
 let bundled_snapshot t =
   if not t.options.snapshot_enabled then None
@@ -942,13 +988,17 @@ let bundled_snapshot t =
                | Raw_gzip_base64 encoded -> (
                    match decoded_cache_read t.options encoded with
                    | Some _ as hit -> hit
-                   | None ->
-                       let decoded = decode_bundled bundled in
-                       (match decoded with
-                        | Some catalog ->
-                            decoded_cache_write t.options encoded catalog
-                        | None -> ());
-                       decoded)
+                   | None -> (
+                       match embedded_bundled_catalog t.options encoded with
+                       | Some _ as embedded -> embedded
+                       | None ->
+                           let decoded = decode_bundled bundled in
+                           (match decoded with
+                            | Some catalog ->
+                                decoded_cache_write t.options encoded
+                                  catalog
+                            | None -> ());
+                           decoded))
                | _ -> decode_bundled bundled
              in
              (match catalog with
