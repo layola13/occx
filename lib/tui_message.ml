@@ -8550,9 +8550,10 @@ let chip ~color ~theme ~label ~value =
    prompt's http(s) URLs render in markdown.link, underlined.
    The regex matches a lowercase http(s) scheme plus a run of
    non-JS-whitespace excluding angle brackets, quotes and
-   backtick; trailing sentence punctuation/brackets strip, and
-   a match
-   URL.canParse rejects is dropped whole -- scanning resumes
+   backtick; trailing sentence punctuation/brackets strip (the
+   JS class [),.;:!?\\]] escapes the ], so a trailing backslash
+   itself stays in the href), and a match URL.canParse
+   rejects is dropped whole -- scanning resumes
    after it, never inside it.  Applied per wrapped segment, so
    a URL split by the wrap only styles the part that still
    parses on its row. *)
@@ -8593,7 +8594,7 @@ let user_text_rendered ~color ~theme ~bg segment =
         let href_end = ref !stop in
         while
           !href_end > !i
-          && String.contains "),.;:!?\\]" segment.[!href_end - 1]
+          && String.contains "),.;:!?]" segment.[!href_end - 1]
         do
           decr href_end
         done;
