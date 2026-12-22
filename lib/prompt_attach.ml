@@ -2000,27 +2000,85 @@ let rec js_string_of_json = function
       |> String.concat ","
   | Json.Object _ -> "[object Object]"
 
+(* JS Number(string): blank is 0, Infinity keeps its sign, an
+   unsigned 0x/0b/0o literal parses in its radix, and the decimal
+   grammar has no underscores or hex-float exponent -- so
+   "0b101" is 5 while "1_000" and "0x1p4" are NaN, where
+   float_of_string would read them the other way round. *)
+let js_number_of_string text =
+  let text = Tui_input.trim_unicode text in
+  let n = String.length text in
+  if text = "" then 0.
+  else if text = "Infinity" || text = "+Infinity" then Float.infinity
+  else if text = "-Infinity" then Float.neg_infinity
+  else if
+    n > 2 && text.[0] = '0'
+    && (text.[1] = 'x' || text.[1] = 'X' || text.[1] = 'b'
+       || text.[1] = 'B' || text.[1] = 'o' || text.[1] = 'O')
+  then
+    let radix =
+      match text.[1] with
+      | 'x' | 'X' -> 16
+      | 'b' | 'B' -> 2
+      | _ -> 8
+    in
+    let digit c =
+      if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+      else if c >= 'a' && c <= 'f' then Char.code c - Char.code 'a' + 10
+      else if c >= 'A' && c <= 'F' then Char.code c - Char.code 'A' + 10
+      else radix
+    in
+    let rec go i acc =
+      if i >= n then acc
+      else
+        let d = digit text.[i] in
+        if d >= radix then Float.nan
+        else go (i + 1) ((acc *. float_of_int radix) +. float_of_int d)
+    in
+    go 2 0.
+  else
+    let i = ref 0 in
+    let digit_at () = !i < n && text.[!i] >= '0' && text.[!i] <= '9' in
+    let digits () =
+      let start = !i in
+      while digit_at () do
+        incr i
+      done;
+      !i > start
+    in
+    if !i < n && (text.[!i] = '+' || text.[!i] = '-') then incr i;
+    let whole = digits () in
+    let fraction =
+      if !i < n && text.[!i] = '.' then begin
+        incr i;
+        digits ()
+      end
+      else false
+    in
+    let exponent =
+      if !i < n && (text.[!i] = 'e' || text.[!i] = 'E') then begin
+        incr i;
+        if !i < n && (text.[!i] = '+' || text.[!i] = '-') then incr i;
+        digits ()
+      end
+      else true
+    in
+    if (whole || fraction) && exponent && !i = n then
+      Option.value (float_of_string_opt text) ~default:Float.nan
+    else Float.nan
+
 (* JS Number(value) for a JSON value: null/bool coerce, a string
-   parses (blank is 0), an array joins then parses, an object is
-   NaN, a missing field is undefined -> NaN. *)
+   parses, an array joins then parses, an object is NaN, a
+   missing field is undefined -> NaN. *)
 let js_number_of_json = function
   | None -> Float.nan
   | Some Json.Null -> 0.
   | Some (Json.Bool flag) -> if flag then 1. else 0.
   | Some (Json.Number raw) ->
       Option.value (float_of_string_opt raw) ~default:Float.nan
-  | Some (Json.String text) ->
-      let text = Tui_input.trim_unicode text in
-      if text = "" then 0.
-      else if text = "Infinity" || text = "+Infinity" then Float.infinity
-      else if text = "-Infinity" then Float.neg_infinity
-      else Option.value (float_of_string_opt text) ~default:Float.nan
+  | Some (Json.String text) -> js_number_of_string text
   | Some (Json.Array _ as value) ->
-      let text = Tui_input.trim_unicode (js_string_of_json value) in
-      if text = "" then 0.
-      else if text = "Infinity" || text = "+Infinity" then Float.infinity
-      else if text = "-Infinity" then Float.neg_infinity
-      else Option.value (float_of_string_opt text) ~default:Float.nan
+      js_number_of_string (js_string_of_json value)
   | Some (Json.Object _) -> Float.nan
 
 (* result[entry.path]: the property key String(entry.path), with

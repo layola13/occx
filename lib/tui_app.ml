@@ -20510,7 +20510,10 @@ let expand_pasted_labels state text =
       else if String.sub text i m = label then Some i
       else go (i + 1)
     in
-    if m = 0 then None else go cursor
+    (* prompt/part.ts expandPastedTextPlaceholders: indexOf("",
+       cursor) is the cursor, so an empty-label pasted part (a
+       restored source text of "") still inserts its text there *)
+    if m = 0 then Some (min cursor n) else go cursor
   in
   let buf = Buffer.create (String.length text) in
   let cursor = ref 0 in

@@ -2704,7 +2704,26 @@ let step_with_candidates state candidates key =
     | Delete_line | Delete_to_line_end | Delete_to_line_start | Newline
     | Paste _ ->
         refresh_autocomplete state candidates
-    | Ctrl_d when before_ac <> None -> state
+    | Ctrl_d when before_ac <> None -> (
+        match action with
+        | Remove_directory_recent directory ->
+            (* triggerDestructive removes the recent and the options
+               memo recomputes (cli-rs destructive refreshes): a
+               searched directory the recent had deduped away comes
+               back as its own row in searched order, and duplicate
+               recent rows all go. The selection clamp against the
+               old length already happened in
+               autocomplete_destructive; the same-search refresh
+               keeps it, clamped to the new list. *)
+            refresh_autocomplete state
+              {
+                candidates with
+                directory_recents =
+                  List.filter
+                    (fun recent -> recent <> directory)
+                    candidates.directory_recents;
+              }
+        | _ -> state)
     | (Enter | Tab) when before_ac <> None && action = Continue ->
         refresh_autocomplete state candidates
     | (Undo | Redo) when state.text <> before_text ->
