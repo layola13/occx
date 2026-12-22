@@ -282,42 +282,88 @@ let split_keys key =
     |> List.map String.trim
     |> List.filter (fun key -> key <> "" && key <> "none")
 
+(* ui/keymap/config.rs binding_value: a value that does not decode
+   (unknown name, wrong shape) fails the whole resolve; the caller
+   logs "invalid keybinds config: ..." and falls back to the pure
+   defaults (Keybinds::defaults, even without terminal suspend). *)
 let keystroke_key item =
   match Json.find "name" item with
   | Some (Json.String name) ->
       let flag field =
-        Json.find field item = Some (Json.Bool true)
+        match Json.find field item with
+        | None -> Ok false
+        | Some (Json.Bool on) -> Ok on
+        | Some _ -> Error (Printf.sprintf "%S must be a boolean" field)
       in
-      Some
-        ((if flag "ctrl" then "ctrl+" else "")
-        ^ (if flag "meta" then "alt+" else "")
-        ^ (if flag "super" then "super+" else "")
-        ^ (if flag "hyper" then "hyper+" else "")
-        ^ (if flag "shift" then "shift+" else "")
+      let ( let* ) = Result.bind in
+      let* ctrl = flag "ctrl" in
+      let* meta = flag "meta" in
+      let* super_ = flag "super" in
+      let* hyper = flag "hyper" in
+      let* shift = flag "shift" in
+      Ok
+        ((if ctrl then "ctrl+" else "")
+        ^ (if meta then "alt+" else "")
+        ^ (if super_ then "super+" else "")
+        ^ (if hyper then "hyper+" else "")
+        ^ (if shift then "shift+" else "")
         ^ name)
-  | _ -> None
+  | _ -> Error "expected a key string, a key stroke, or a binding object"
 
 let keys_of_item = function
-  | Json.String key -> split_keys key
+  | Json.String key -> Ok (split_keys key)
+  (* Effect's union tries the key stroke first: an object with a
+     string name is a stroke even when it also carries a key. *)
+  | Json.Object _ as item
+    when (match Json.find "name" item with
+          | Some (Json.String _) -> true
+          | _ -> false) ->
+      Result.map (fun key -> [ key ]) (keystroke_key item)
   | Json.Object _ as item -> (
-      match Json.find "key" item with
-      | Some (Json.String key) -> split_keys key
-      | Some (Json.Object _ as stroke) -> (
-          match keystroke_key stroke with
-          | Some key -> [ key ]
-          | None -> [])
-      | _ -> (
-          match keystroke_key item with
-          | Some key -> [ key ]
-          | None -> []))
-  | _ -> []
+      let flag field =
+        match Json.find field item with
+        | None -> Ok ()
+        | Some (Json.Bool _) -> Ok ()
+        | Some _ -> Error (Printf.sprintf "%S must be a boolean" field)
+      in
+      let ( let* ) = Result.bind in
+      let* keys =
+        match Json.find "key" item with
+        | Some (Json.String key) -> Ok (split_keys key)
+        | Some (Json.Object _ as stroke)
+          when (match Json.find "name" stroke with
+                | Some (Json.String _) -> true
+                | _ -> false) ->
+            Result.map (fun key -> [ key ]) (keystroke_key stroke)
+        | _ ->
+            Error "a binding object needs a \"key\" string or key stroke"
+      in
+      let* () =
+        match Json.find "event" item with
+        | None -> Ok ()
+        | Some (Json.String ("press" | "release")) -> Ok ()
+        | Some _ -> Error "\"event\" must be \"press\" or \"release\""
+      in
+      let* () = flag "preventDefault" in
+      let* () = flag "fallthrough" in
+      Ok keys)
+  | _ -> Error "expected a key string, a key stroke, or a binding object"
 
 let keys_of_value = function
-  | Json.Bool false -> Some []
-  | Json.String "none" -> Some []
-  | Json.Array items -> Some (List.concat_map keys_of_item items)
-  | (Json.String _ | Json.Object _) as item -> Some (keys_of_item item)
-  | _ -> None
+  | Json.Bool false -> Ok []
+  | Json.String "none" -> Ok []
+  | Json.Array items ->
+      (* "none" inside an array disables that entry *)
+      let items =
+        List.filter (fun item -> item <> Json.String "none") items
+      in
+      List.fold_left
+        (fun acc item ->
+          Result.bind acc (fun keys ->
+              Result.map (fun more -> keys @ more) (keys_of_item item)))
+        (Ok []) items
+  | (Json.String _ | Json.Object _) as item -> keys_of_item item
+  | _ -> Error "expected a key string, a key stroke, or a binding object"
 
 let split_default default =
   if default = "none" then [] else String.split_on_char ',' default
@@ -327,33 +373,68 @@ let split_default default =
    config/index.tsx resolve: without terminal suspend (Windows),
    terminal.suspend is forced to "none" and a default input.undo
    gains ctrl+z in front (deduplicated); a user input.undo
-   override is left alone. *)
-let resolve ?(terminal_suspend = true) config =
+   override is left alone. An unknown name or an undecodable
+   value fails the whole resolve (ui/keymap/config.rs). *)
+let resolve_result ?(terminal_suspend = true) config =
   let overrides =
     match Json.find "keybinds" config with
     | Some (Json.Object fields) -> fields
     | _ -> []
   in
-  List.map
-    (fun definition ->
-      let keys =
-        if (not terminal_suspend) && definition.name = "terminal.suspend"
-        then []
-        else
-          match List.assoc_opt definition.name overrides with
-          | Some value -> (
-              match keys_of_value value with
-              | Some keys -> keys
-              | None -> split_default definition.default)
-          | None ->
-              let keys = split_default definition.default in
-              if (not terminal_suspend) && definition.name = "input.undo"
-              then
-                "ctrl+z" :: List.filter (fun key -> key <> "ctrl+z") keys
-              else keys
-      in
-      (definition.name, keys))
-    definitions
+  let unknown =
+    List.filter_map
+      (fun (name, _) ->
+        if List.exists (fun d -> d.name = name) definitions then None
+        else Some name)
+      overrides
+  in
+  if unknown <> [] then
+    Error
+      (Printf.sprintf "Unrecognized keybind%s: %s"
+         (if List.length unknown = 1 then "" else "s")
+         (String.concat ", " unknown))
+  else
+    List.fold_left
+      (fun acc definition ->
+        Result.bind acc (fun bindings ->
+            let keys =
+              if (not terminal_suspend) && definition.name = "terminal.suspend"
+              then Ok []
+              else
+                match List.assoc_opt definition.name overrides with
+                | Some value ->
+                    Result.map_error
+                      (fun reason ->
+                        Printf.sprintf "Invalid keybind %S: %s"
+                          definition.name reason)
+                      (keys_of_value value)
+                | None ->
+                    let keys = split_default definition.default in
+                    Ok
+                      (if
+                         (not terminal_suspend)
+                         && definition.name = "input.undo"
+                       then
+                         "ctrl+z"
+                         :: List.filter (fun key -> key <> "ctrl+z") keys
+                       else keys)
+            in
+            Result.map
+              (fun keys -> bindings @ [ (definition.name, keys) ])
+              keys))
+      (Ok []) definitions
+
+(* The pure defaults, as Keybinds::defaults: no overrides and
+   terminal suspend assumed, whatever the platform. *)
+let defaults =
+  match resolve_result (Json.Object []) with
+  | Ok bindings -> bindings
+  | Error _ -> []
+
+let resolve ?terminal_suspend config =
+  match resolve_result ?terminal_suspend config with
+  | Ok bindings -> bindings
+  | Error _ -> defaults
 
 let leader_of config =
   match List.assoc_opt "leader" (resolve config) with

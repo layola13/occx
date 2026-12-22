@@ -135,9 +135,8 @@ let () =
   assert_
     (not st.Tui_app.toast_queue.Tui_screens.paused)
     "hover away resumes toast";
-  (* identical toasts coalesce: repeated copies while the toast
-     is paused must not queue a backlog that flashes one after
-     another when the pointer moves away *)
+  (* ui/toast.rs show(): identical toasts are not coalesced;
+     while paused each repeat queues (par273) *)
   let queue =
     Tui_screens.toast_show ~now_ms:0.0 Tui_screens.toast_empty
       (clipboard_toast ())
@@ -151,8 +150,8 @@ let () =
           queue (clipboard_toast ()))
       queue [ 1; 2; 3; 4; 5 ]
   in
-  assert_ (Tui_screens.toast_pending queue = 0)
-    "duplicate clipboard toasts do not queue";
+  assert_ (Tui_screens.toast_pending queue = 5)
+    "duplicate clipboard toasts queue while paused";
   let queue =
     Tui_screens.toast_show ~now_ms:2000.0 queue
       (Tui_screens.toast_make ~variant:Tui_screens.Toast_info "other")
@@ -161,6 +160,6 @@ let () =
     Tui_screens.toast_show ~now_ms:2100.0 queue
       (Tui_screens.toast_make ~variant:Tui_screens.Toast_info "other")
   in
-  assert_ (Tui_screens.toast_pending queue = 1)
-    "duplicate queued toast does not queue twice";
+  assert_ (Tui_screens.toast_pending queue = 7)
+    "duplicate queued toast queues again";
   print_endline "test_hoverclip ok"

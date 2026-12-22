@@ -1510,13 +1510,13 @@ let dialog_open state =
   || state.connect_view <> None
 
 (* config/index.tsx useNewDesigns: on unless turned off *)
-(* dialog-help.tsx: shortcut label from the keybind registry;
-   unbound (shortcuts.get undefined) renders as nothing *)
+(* ui/help.rs DialogHelp: shortcut label from the keybind
+   registry; unbound interpolates as "undefined" *)
 let palette_shortcut state =
   Option.value
     (Tui_dialog.shortcut_label state.screens.keybinds
        "command.palette.show")
-    ~default:""
+    ~default:"undefined"
 
 let new_designs state =
   List.assoc_opt "new-designs" state.screens.experiments_config
@@ -4418,6 +4418,17 @@ let show_toast ?now state toast =
   {
     state with
     toast_queue = Tui_screens.toast_show ~now_ms:now state.toast_queue toast;
+    toast = Some toast.Tui_screens.message;
+  }
+
+(* ui/toast.rs show_behind_kept: plugin toasts wait behind a
+   kept host notice and behind every host toast *)
+let show_toast_plugin ?now state toast =
+  let now = Option.value now ~default:(Unix.gettimeofday () *. 1000.0) in
+  {
+    state with
+    toast_queue =
+      Tui_screens.toast_show_plugin ~now_ms:now state.toast_queue toast;
     toast = Some toast.Tui_screens.message;
   }
 

@@ -124,7 +124,7 @@ let () =
     Tui_screens.toast_show ~now_ms:20.0 q
       (toast ~duration_ms:5 Tui_screens.Toast_success "Copied")
   in
-  let q, action = Tui_screens.toast_activate ~now_ms:30.0 q in
+  let q, action, _session = Tui_screens.toast_activate ~now_ms:30.0 q in
   check "activate action" (action = Some "Open plugins");
   check "activate advances" (current_message q = Some "Copied");
   check "queued stays paused"

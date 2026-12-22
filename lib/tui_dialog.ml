@@ -1101,28 +1101,47 @@ let session_exact_id = parse_session_id
    leader expanded to its key ("ctrl+x 1"); an unbound ("none")
    command has no label and its footer action is hidden
    (dialog-select.tsx visibleActions) *)
-(* formatKeySequence: the return token displays as enter
-   (prompt.queue footer "ctrl+x enter") *)
+(* formatKeySequence with keymap.tsx formatOptions: key name
+   aliases up/down/left/right arrows, pageup pgup, pagedown
+   pgdn, delete del; modifier alias meta -> alt; the return
+   token displays as enter (prompt.queue footer "ctrl+x enter") *)
 let format_key_label key =
-  if key = "return" then "enter"
-  else if
-    String.length key > 7
-    && String.sub key (String.length key - 7) 7 = "+return"
-  then String.sub key 0 (String.length key - 7) ^ "+enter"
-  else key
+  let parts = String.split_on_char '+' key in
+  let rec go = function
+    | [] -> []
+    | [ last ] ->
+        [
+          (match last with
+           | "return" -> "enter"
+           | "up" -> "\u{2191}"
+           | "down" -> "\u{2193}"
+           | "left" -> "\u{2190}"
+           | "right" -> "\u{2192}"
+           | "pageup" -> "pgup"
+           | "pagedown" -> "pgdn"
+           | "delete" -> "del"
+           | other -> other);
+        ]
+    | modifier :: rest ->
+        (if modifier = "meta" then "alt" else modifier) :: go rest
+  in
+  String.concat "+" (go parts)
 
 let shortcut_label_of_key bindings key =
   if key = "none" || key = "" then None
   else if
     String.length key > 8 && String.sub key 0 8 = "<leader>"
   then
+    (* formatOptions tokenDisplay: an unbound leader still
+       displays as the default ctrl+x *)
     let leader = Tui_keybind.leader_key bindings in
-    if leader = "" || leader = "none" then None
-    else
-      Some
-        (leader ^ " "
-        ^ format_key_label
-            (String.sub key 8 (String.length key - 8)))
+    let leader =
+      if leader = "" || leader = "none" then Tui_keybind.leader_default
+      else leader
+    in
+    Some
+      (leader ^ " "
+      ^ format_key_label (String.sub key 8 (String.length key - 8)))
   else Some (format_key_label key)
 
 let shortcut_label bindings name =
@@ -1138,7 +1157,7 @@ let shortcut_labels_all bindings name =
     |> List.filter_map (shortcut_label_of_key bindings)
   with
   | [] -> None
-  | labels -> Some (String.concat "," labels)
+  | labels -> Some (String.concat ", " labels)
 
 (* dialog-session-list.tsx quickSwitchRange *)
 let quick_switch_range first last =
