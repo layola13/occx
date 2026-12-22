@@ -262,14 +262,15 @@ let () =
   check "up at top closes picker" (not state.composer.open_);
   Background_jobs.clear ();
 
-  (* selection lands on the current child row *)
+  (* selection lands on the current child row: a child session
+     mounts the picker by default (par342 composerVisible), so
+     the row is chosen at switch time, not by child.first *)
   let child = Session.create ~parentID:"ses_root" "ses_a1" in
-  let state = Tui_app.switch_session state child in
   let _job =
     Background_jobs.register ~session_id:"ses_a1"
       ~kind:Background_jobs.Shell ~id:"shell_nested2" ~command:"sleep 9" ()
   in
-  let state, _ = Tui_app.dispatch_command state "session.child.first" in
+  let state = Tui_app.switch_session state child in
   check "selection on current child" (state.composer.selected = 1);
   Background_jobs.clear ();
 

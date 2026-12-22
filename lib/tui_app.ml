@@ -3636,6 +3636,74 @@ let location_unavailable state =
       Some directory
   | _ -> compute_location_unavailable (tui state).Tui.session
 
+(* routes/session/index.tsx composerVisible: no prompted
+   permission && (composer.open || (parentID && no forms)).
+   While it holds the picker replaces the prompt and its footer
+   (the Switch's first match), so a child session opens on the
+   subagents picker with no editable prompt, a form in a child
+   hides the picker, and a form under an open root picker stays
+   behind it. The stored open_ flag is only the explicit open:
+   a child's default visibility never sets it, so a form
+   arriving in the child still hides the picker. *)
+let session_is_child state =
+  match (tui state).Tui.session.Session.parentID with
+  | Some parent -> parent <> ""
+  | None -> false
+
+let composer_visible state =
+  (not (awaiting_visible_permission state))
+  && (state.composer.open_
+     || ((not (is_home state)) && session_is_child state
+        && visible_form state = None))
+
+(* The picker as rendered/stepped while visible: live entries
+   refreshed, open_ forced for the render/step only. *)
+let composer_prepared state =
+  composer_with_live_jobs
+    { state with composer = { state.composer with open_ = true } }
+
+let composer_rows ~width state =
+  if composer_visible state then
+    List.length
+      (Tui_sidebar.render_composer ~width (composer_prepared state))
+  else 0
+
+(* The session route remounts on navigation: the open flag
+   clears (route effect), the default tab is Subagents (a
+   child's defaultTab; a root re-picks by busyTab on open), and
+   the subagents selection lands on the current session's row
+   in the filtered list, else the top. *)
+let composer_route_reset state =
+  let session = (tui state).Tui.session in
+  let composer =
+    Tui_sidebar.apply_subagent_filter
+      {
+        state.composer with
+        open_ = false;
+        active_tab = Tui_sidebar.Subagents;
+        subagent_all = subagent_all_entries state;
+        saved_selected = [];
+        current_entry_id = Some (Session.id session);
+      }
+  in
+  let visible_ids =
+    Option.value
+      (List.assoc_opt Tui_sidebar.Subagents composer.entry_ids)
+      ~default:[]
+  in
+  let selected =
+    let rec go index = function
+      | [] -> 0
+      | id :: _ when id = Session.id session -> index
+      | _ :: rest -> go (index + 1) rest
+    in
+    go 0 visible_ids
+  in
+  {
+    state with
+    composer = Tui_sidebar.composer_move composer selected;
+  }
+
 (* --- transcript render params: subagent row labels + Find ---
    The inline subagent row (routes/session Subagent) reads the
    child session's cost and running state plus the model catalog
@@ -3758,17 +3826,19 @@ let transcript_width_of state =
    prompt's place at one text row. *)
 let transcript_bottom_of state =
   let width = transcript_width_of state in
-  let composer =
-    List.length (Tui_sidebar.render_composer ~width state.composer)
-  in
-  let prompt_text =
-    if state.find_open then 1
-    else
-      (prompt_visual ~prompt_width:width ~height:(height state) state)
-        .pv_shown
-  in
-  composer + prompt_text + 4 + 1 + 1 + 1
-  + (if state.reply_target <> None && not state.find_open then 2 else 0)
+  if composer_visible state then
+    (* picker + trailing pad + jump-to-latest row; the prompt,
+       its footer and the reply card are replaced *)
+    composer_rows ~width state + 1 + 1
+  else
+    let prompt_text =
+      if state.find_open then 1
+      else
+        (prompt_visual ~prompt_width:width ~height:(height state) state)
+          .pv_shown
+    in
+    prompt_text + 4 + 1 + 1 + 1
+    + (if state.reply_target <> None && not state.find_open then 2 else 0)
 
 (* (total, view, max_offset, offset) in body coordinates (the
    leading pad row included), mirroring transcript_metrics. *)
@@ -5209,7 +5279,7 @@ let switch_session state (session : Session.t) =
        restores by message+screenY *)
     restore_scroll_anchor
       {
-        result with
+        (composer_route_reset result) with
         find_open = false;
         find_query = "";
         find_cursor = 0;
@@ -5912,14 +5982,16 @@ let palette_dialog_of state ?(filter = "") ?remote_session
        && not (is_home state)
        && not (awaiting_visible_permission state)
        && visible_form state = None
-       && location_unavailable state = None)
+       && location_unavailable state = None
+       && not (composer_visible state))
     (* prompt/editor.rs shown(): the textarea is hidden while a
        permission/form replaces the prompt or the location is
        missing *)
     ~prompt_shown:
       (not (awaiting_visible_permission state)
        && visible_form state = None
-       && location_unavailable state = None)
+       && location_unavailable state = None
+       && not (composer_visible state))
     ~has_session_media:(!session_gallery_nonempty_hook state)
     ~has_pip:(state.pip_item <> None)
     ~has_highlights:(state.screens.highlights_items <> [])
@@ -7734,18 +7806,19 @@ let transcript_bottom_height ~width ~height state =
   (* autocomplete.tsx is position absolute above the prompt: it
      overlays the transcript and never moves the prompt box or
      its bottom border while typing *)
-  let composer =
-    List.length (Tui_sidebar.render_composer ~width state.composer)
-  in
-  let prompt_text =
-    (* FindBar takes the prompt's place at one text row *)
-    if state.find_open then 1
-    else (prompt_visual ~prompt_width:width ~height state).pv_shown
-  in
-  (* prompt box (text + padding/metadata/border 4) + footer row
-     + trailing pad row, matching content_lines_inner bottom *)
-  (* + jump-to-latest row (height 1, always reserved) *)
-  composer + prompt_text + 4 + 1 + 1 + 1
+  if composer_visible state then
+    (* picker + trailing pad + jump-to-latest row *)
+    composer_rows ~width state + 1 + 1
+  else
+    let prompt_text =
+      (* FindBar takes the prompt's place at one text row *)
+      if state.find_open then 1
+      else (prompt_visual ~prompt_width:width ~height state).pv_shown
+    in
+    (* prompt box (text + padding/metadata/border 4) + footer row
+       + trailing pad row, matching content_lines_inner bottom *)
+    (* + jump-to-latest row (height 1, always reserved) *)
+    prompt_text + 4 + 1 + 1 + 1
 
 (* Session column inner width: content_lines pads 2 each side
    (1 under width 44); transcript wraps at the inner width. *)
@@ -8764,13 +8837,15 @@ let open_terminals_composer state =
   in
   { state with composer = composer_with_live_jobs state }
 
-(* session.child.first: open the composer on the subagents tab
-   with the current root's descendant sessions (family tree from
-   the sessions snapshot); pressing again closes it outside a
-   child session (routes/session/index.tsx). *)
+(* session.child.first (routes/session/index.tsx): with a tab
+   argument (the footer pill) it opens that tab; without one,
+   an open picker or a child session only clears the open flag
+   (the child's picker stays: it replaces the prompt), else it
+   opens on openingTab. Opening unmounts the prompt, so Find
+   closes with it. *)
 let open_subagents_composer state =
   let session = (tui state).Tui.session in
-  if state.composer.open_ && session.Session.parentID = None then
+  if state.composer.open_ || session_is_child state then
     ( { state with composer = { state.composer with open_ = false } },
       Continue )
   else
@@ -8837,7 +8912,15 @@ let open_subagents_composer state =
         Tui_sidebar.composer_move composer selected
       else { composer with selected = 0; scroll = 0 }
     in
-    ( { state with composer = composer_with_live_jobs { state with composer } },
+    ( {
+        state with
+        composer = composer_with_live_jobs { state with composer };
+        find_open = false;
+        find_query = "";
+        find_cursor = 0;
+        find_selected = None;
+        find_found = None;
+      },
       Continue )
 
 (* Rich media galleries (component/media/model.ts
@@ -16779,18 +16862,19 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
         || location_unavailable state <> None
         || state.dialog <> None || state.panel <> None
         || state.connect_view <> None || state.find_open
+        || composer_visible state
       then []
       else
         center_prompt
           (autocomplete_lines ?color ~max_rows:prompt_start
              ~width:prompt_width state)
     in
-    (* composerVisible(): hidden while a permission prompts *)
+    (* composerVisible(): the picker replaces the prompt *)
     let composer =
-      if awaiting_visible_permission state then []
-      else
+      if composer_visible state then
         Tui_sidebar.render_composer ?color ~width
-          (composer_with_live_jobs state)
+          (composer_prepared state)
+      else []
     in
     let prompt =
       (* Find takes the prompt's place; the draft underneath is
@@ -17268,6 +17352,23 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
             ~fullscreen_key:(permission_fullscreen_key state) ~height
             ~width (enrich_permission state)
           @ [ Tui.pad width "" ]
+        else if composer_visible state then
+          (* QueuedPromptDock shows only while !composer.open &&
+             !disabled: above a child's default picker, hidden
+             under an explicitly open one; the background hint
+             rows ahead of it are transcript content and stay *)
+          let dock =
+            if state.composer.open_ then
+              let queued_rows =
+                List.length (queued_dock_lines ~width state)
+              in
+              List.filteri
+                (fun i _ -> i < List.length dock - queued_rows)
+                dock
+            else dock
+          in
+          List.map (Tui.pad width) composer_top
+          @ dock @ composer @ [ Tui.pad width "" ]
         else if visible_form state <> None then
           List.map (Tui.pad width) composer_top
           @ composer
@@ -19572,6 +19673,7 @@ let prompt_mouse_geometry state =
     || visible_form state <> None
     || awaiting_visible_permission state
     || location_unavailable state <> None
+    || composer_visible state
   then None
   else
     let layout = layout state in
@@ -19601,11 +19703,7 @@ let prompt_mouse_geometry state =
     in
     let shown = visual.pv_shown in
     let visible_index = visual.pv_cursor_row - visual.pv_start in
-    let composer =
-      List.length
-        (Tui_sidebar.render_composer ~width:inner_width
-           state.composer)
-    in
+    let composer = composer_rows ~width:inner_width state in
     let footer_rows =
       List.length
         (slot_compose state "prompt.footer"
@@ -26263,12 +26361,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 else (close_dialog state, Continue)
             | Tui_dialog.Select value -> select_dialog state kind value)
         | None ->
-            if
-              state.composer.open_
-              && not (awaiting_visible_permission state)
-              && visible_form state = None
-            then
-              let composer_before = composer_with_live_jobs state in
+            if composer_visible state then
+              let composer_before = composer_prepared state in
               let composer, action =
                 Tui_sidebar.step_composer composer_before
                   (composer_key_of_event state event)
@@ -26300,10 +26394,27 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     }
                 else composer
               in
+              (* the stored flag is only the explicit open: a
+                 child's default visibility must not latch it,
+                 or a form arriving in the child could no
+                 longer hide the picker *)
+              let composer =
+                {
+                  composer with
+                  Tui_sidebar.open_ =
+                    state.composer.open_ && composer.Tui_sidebar.open_;
+                }
+              in
               let state = { state with composer } in
               (match action with
                | Tui_sidebar.Composer_continue -> (state, Continue)
-               | Tui_sidebar.Close_composer -> (state, Continue)
+               | Tui_sidebar.Close_composer -> (
+                   (* Composer onClose: a child navigates to its
+                      parent, a root just closes *)
+                   match (tui state).Tui.session.Session.parentID with
+                   | Some parent when parent <> "" ->
+                       (state, Activate_session parent)
+                   | _ -> (state, Continue))
                | Tui_sidebar.Select_entry (Tui_sidebar.Shell, index) -> (
                    (* shell-tab.tsx composer.shell.select (return):
                       dialog.replace(DialogShellOutput) for the
@@ -27437,6 +27548,7 @@ let cursor_of_state state =
             y )
     | None -> None
   else if awaiting_visible_permission state then None
+  else if composer_visible state then None
   else if visible_form state <> None then form_cursor state
   else
     (* Geometry shared with render_lines/content_lines_inner:
@@ -27482,10 +27594,7 @@ let cursor_of_state state =
         ( visual.pv_cursor_col, visual.pv_shown,
           visual.pv_cursor_row - visual.pv_start )
     in
-    let composer =
-      List.length
-        (Tui_sidebar.render_composer ~width:inner_width state.composer)
-    in
+    let composer = composer_rows ~width:inner_width state in
     let footer_rows =
       if state.find_open && not home then 1
       else
