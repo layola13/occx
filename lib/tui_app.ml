@@ -10502,6 +10502,14 @@ and dispatch_command state command =
       in
       toggle_setting state "terminal.title"
         (Tui_dialogs.SBool (not current))
+  | "session.sidebar.toggle" when is_home state ->
+      (* session-frame.tsx registers the command on the session
+         route only (home palette excludes it too): on home the
+         leader sequence is a no-op. It must not persist
+         session.sidebar=auto or set the explicit open flag,
+         which made ctrl+x b look dead on home and then popped
+         the narrow overlay open on entering a session. *)
+      (state, Continue)
   | "session.sidebar.toggle" ->
       (* component/session-frame.tsx toggleSidebar: persist
          config session.sidebar hide (was shown) / auto (was
