@@ -3968,11 +3968,28 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                state := Tui_app.open_panel !state Tui_app.Diff;
                true
              end
-             else if command = "session.terminal" || starts "session.terminal:"
+             else if
+               command = "session.terminal"
+               || starts "session.terminal:"
+               || command = "terminal.toggle"
              then begin
+               let running_entries () =
+                 Pty.list pty_registry
+                 |> List.filter (fun (i : Pty.info) ->
+                        i.status = "running")
+                 |> List.map (fun (i : Pty.info) -> (i.id, i.title))
+               in
                let existing =
                  if starts "session.terminal:" then
                    Pty.get pty_registry (arg "session.terminal:")
+                 else if command = "terminal.toggle" then
+                   (* toggle selects the last terminal; a new one
+                      is created only when none is running *)
+                   Pty.list pty_registry
+                   |> List.filter (fun (i : Pty.info) ->
+                          i.status = "running")
+                   |> List.rev
+                   |> (function [] -> None | last :: _ -> Some last)
                  else None
                in
                let info =
@@ -3984,38 +4001,64 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                          Pty.command = None;
                          args = [];
                          cwd = Some directory;
-                         title = None;
+                         title = Some "Terminal";
                          env = [];
                        }
                in
                (match info with
                 | Ok info ->
                     pty_current := Some info.Pty.id;
+                    let attach_failed = ref false in
                     if not (Hashtbl.mem pty_attachments info.Pty.id) then
                       (match
                          Pty.attach pty_registry info.Pty.id ~cursor:(Some 0)
                            ~on_data:(fun data ->
                              Buffer.add_string pty_output data)
-                           ~on_end:(fun _ ->
-                             state :=
-                               Tui_app.set_terminal_failure !state
-                                 "Terminal disconnected")
+                           ~on_end:(fun exit_code ->
+                             if !pty_current = Some info.Pty.id then
+                               match exit_code with
+                               | Some _ ->
+                                   (* exited visible terminal is
+                                      removed and the pane closes,
+                                      focus back on the session *)
+                                   pty_current := None;
+                                   state :=
+                                     Tui_app.set_terminal_entries
+                                       (Tui_app.close_terminal_pane
+                                          !state)
+                                       (running_entries ())
+                               | None ->
+                                   state :=
+                                     Tui_app.set_terminal_failure !state
+                                       "Terminal disconnected")
                        with
                        | Ok attachment ->
                            Hashtbl.replace pty_attachments info.Pty.id
                              attachment;
                            Buffer.add_string pty_output attachment.replay;
                            attachment.activate ()
-                       | Error _ -> ());
+                       | Error _ -> attach_failed := true);
                     let width, height = Notty_unix.Term.size !term in
                     state :=
                       Tui_app.open_terminal_pane !state
                         ~title:info.Pty.title ~cols:width
                         ~rows:(max 1 (height - 1));
+                    if !attach_failed then
+                      state :=
+                        Tui_app.set_terminal_failure !state
+                          "Terminal disconnected";
+                    (* claim the pane size at once: the child must
+                       not keep its 80x24 spawn size until the
+                       outer window happens to resize *)
+                    ignore
+                      (Pty.update pty_registry info.Pty.id ~title:None
+                         ~size:
+                           (Some
+                              ( max 1 (width - 2),
+                                max 1 (height - 1) )));
                     state :=
                       Tui_app.set_terminal_entries !state
-                        (Pty.list pty_registry
-                         |> List.map (fun (i : Pty.info) -> (i.id, i.title)));
+                        (running_entries ());
                     Pty.poll pty_registry;
                     if Buffer.length pty_output > 0 then begin
                       let output = Buffer.contents pty_output in
@@ -4028,10 +4071,10 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                         ignore
                           (Pty.write pty_registry info.Pty.id responses)
                     end
-                | Error message ->
+                | Error _message ->
                     state :=
                       Tui_app.set_toast !state
-                        (Some ("Unable to load terminal: " ^ message)));
+                        (Some "Unable to load terminal"));
                draw ~force:true ();
                true
              end
@@ -4957,6 +5000,14 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                  let output = Buffer.contents pty_output in
                  Buffer.clear pty_output;
                  state := Tui_app.feed_terminal !state output;
+                 let responses =
+                   Tui_app.drain_terminal_responses !state
+                 in
+                 if responses <> "" then
+                   (match !pty_current with
+                    | Some id ->
+                        ignore (Pty.write pty_registry id responses)
+                    | None -> ());
                  draw ()
                end
              end;
