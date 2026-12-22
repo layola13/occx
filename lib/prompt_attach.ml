@@ -1298,8 +1298,8 @@ let entry_to_json (entry : Tui_input.history_entry) =
             (Json.Object
                [
                  ("uri", Json.String (mention_uri m));
-                 ("mention", mention_json m.start m.stop m.text);
                  ("name", Json.String m.name);
+                 ("mention", mention_json m.start m.stop m.text);
                ])
         else None)
       entry.mentions
@@ -1308,8 +1308,20 @@ let entry_to_json (entry : Tui_input.history_entry) =
     mention_files
     @ List.map
       (fun (f : Tui_input.file_chip) ->
+        (* pasteAttachment/codec.ts file part order: uri, name,
+           description, path, mention; persistablePrompt appends
+           server last for a server's own file *)
         Json.Object
           ([ ("uri", Json.String f.uri) ]
+          @ (match f.name with
+             | Some name -> [ ("name", Json.String name) ]
+             | None -> [])
+          @ (match f.description with
+             | Some description -> [ ("description", Json.String description) ]
+             | None -> [])
+          @ (match f.path with
+             | Some path -> [ ("path", Json.String path) ]
+             | None -> [])
           @ (if f.label = "" then []
              else
                [
@@ -1321,32 +1333,31 @@ let entry_to_json (entry : Tui_input.history_entry) =
                        ("text", Json.String f.label);
                      ] );
                ])
-          @ (match f.name with
-             | Some name -> [ ("name", Json.String name) ]
-             | None -> [])
-          @ (match f.description with
-             | Some description -> [ ("description", Json.String description) ]
-             | None -> [])
-          @ (match f.path with
-             | Some path -> [ ("path", Json.String path) ]
-             | None -> [])
           @ match f.server with
             | Some server -> [ ("server", Json.String server) ]
             | None -> []))
         entry.files
   in
+  (* history.tsx/stash.tsx entry shape: the composer prompt
+     (emptyPrompt field order text/files/agents/skills/pasted,
+     empty arrays kept) with mode appended explicitly, normal
+     included. The original's isDuplicateEntry compares
+     JSON.stringify of the whole entry, so field order and the
+     empty arrays decide whether a resubmitted prompt dedups
+     across terminals; omitting them appended a duplicate. *)
   Json.Object
-    ([
-       ("text", Json.String entry.text);
-       ("pasted", pasted);
-     ]
-    @ (if files = [] then [] else [ ("files", Json.Array files) ])
-    @ (if agents = [] then [] else [ ("agents", Json.Array agents) ])
-    @ (if skills = [] then [] else [ ("skills", Json.Array skills) ])
-    @
-    match entry.mode with
-    | Tui_input.Shell -> [ ("mode", Json.String "shell") ]
-    | Tui_input.Normal -> [])
+    [
+      ("text", Json.String entry.text);
+      ("files", Json.Array files);
+      ("agents", Json.Array agents);
+      ("skills", Json.Array skills);
+      ("pasted", pasted);
+      ( "mode",
+        Json.String
+          (match entry.mode with
+           | Tui_input.Shell -> "shell"
+           | Tui_input.Normal -> "normal") );
+    ]
 
 (* parsePromptInfo (prompt/history.tsx) only checks text/pasted,
    then maps files through isServerFile: a files value that is
@@ -1605,6 +1616,93 @@ let parse_history text =
   in
   let excess = List.length entries - Tui_input.max_history_entries in
   if excess > 0 then List.filteri (fun i _ -> i >= excess) entries else entries
+
+(* prompt/restore.ts + codec.ts projectedPromptInput: a sent user
+   prompt read back for the composer (undo/revert/fork/interrupt
+   take-back). Files the server kept as source uris stay uris, an
+   inline file becomes a data: uri from its mime+data, and
+   name/description/mention ride along; agents/skills pass
+   through as written. Restoring text alone dropped every
+   attachment and mention chip, so resubmitting the restored
+   prompt silently lost them. A media:<hash> ref stays a ref
+   here (the original reads its bytes back and warns when the
+   blob is gone; this replica has no media-blob read on this
+   path yet). *)
+let restored_prompt_entry (message : Message.t) =
+  let rec json_of_message = function
+    | Message.Null -> Json.Null
+    | Message.Bool value -> Json.Bool value
+    | Message.Int value -> Json.Number (string_of_int value)
+    | Message.Float value -> Json.Number (Json.js_number_text value)
+    | Message.String value -> Json.String value
+    | Message.Array items -> Json.Array (List.map json_of_message items)
+    | Message.Object fields ->
+        Json.Object
+          (List.map (fun (key, value) -> (key, json_of_message value)) fields)
+  in
+  let string_field fields key =
+    match List.assoc_opt key fields with
+    | Some (Message.String value) -> Some value
+    | _ -> None
+  in
+  let file_json = function
+    | Message.Object fields ->
+        let uri =
+          match List.assoc_opt "source" fields with
+          | Some (Message.Object source)
+            when string_field source "type" = Some "uri" ->
+              string_field source "uri"
+          | _ -> (
+              match string_field fields "uri" with
+              | Some _ as uri -> uri
+              | None ->
+                  let mime =
+                    Option.value (string_field fields "mime")
+                      ~default:"application/octet-stream"
+                  in
+                  Option.map
+                    (fun data -> "data:" ^ mime ^ ";base64," ^ data)
+                    (string_field fields "data"))
+        in
+        Option.map
+          (fun uri ->
+            Json.Object
+              ([ ("uri", Json.String uri) ]
+              @ (match string_field fields "name" with
+                 | Some name -> [ ("name", Json.String name) ]
+                 | None -> [])
+              @ (match string_field fields "description" with
+                 | Some description ->
+                     [ ("description", Json.String description) ]
+                 | None -> [])
+              @
+              match List.assoc_opt "mention" fields with
+              | Some mention -> [ ("mention", json_of_message mention) ]
+              | None -> []))
+          uri
+    | _ -> None
+  in
+  match message with
+  | Message.User { text; files; agents; skills; _ } ->
+      entry_of_json
+        (Json.Object
+           [
+             ("text", Json.String text);
+             ( "files",
+               Json.Array
+                 (List.filter_map file_json (Option.value files ~default:[]))
+             );
+             ( "agents",
+               Json.Array
+                 (List.map json_of_message (Option.value agents ~default:[]))
+             );
+             ( "skills",
+               Json.Array
+                 (List.map json_of_message (Option.value skills ~default:[]))
+             );
+             ("pasted", Json.Array []);
+           ])
+  | _ -> None
 
 let write_history path entries =
   try

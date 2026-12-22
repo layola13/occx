@@ -7946,15 +7946,23 @@ let dialog_on_move state kind dialog =
    error toast. The caller performs the fork effect. *)
 let set_fork_pending state pending = { state with fork_pending = pending }
 
-let fork_settled state session ~restored_prompt =
+let fork_settled ?restored_entry state session ~restored_prompt =
   (* dialog-fork.tsx: navigate, then dialog.clear() *)
   let state =
     close_dialog
       (switch_session { state with fork_pending = false } session)
   in
   let state =
-    match restored_prompt with
-    | Some text when text <> "" ->
+    match (restored_entry, restored_prompt) with
+    | Some (entry : Tui_input.history_entry), _ when entry.text <> "" ->
+        (* restorePrompt: the fork composer holds the whole
+           prompt, attachment/mention chips included *)
+        {
+          state with
+          input =
+            Tui_input.append_entry (Tui_input.fresh state.input) entry;
+        }
+    | _, Some text when text <> "" ->
         {
           state with
           input =
@@ -7980,9 +7988,13 @@ let fork_failed state message =
 
 (* Revert settle (dialog-message.tsx): the restored prompt is
    appended to the composer only once the revert is staged. *)
-let revert_settled state ~restored_prompt =
-  match restored_prompt with
-  | Some text when text <> "" ->
+let revert_settled ?restored_entry state ~restored_prompt =
+  match (restored_entry, restored_prompt) with
+  | Some (entry : Tui_input.history_entry), _ when entry.text <> "" ->
+      (* appendToSessionPrompt: appended after the draft with
+         its chips shifted, not text alone *)
+      { state with input = Tui_input.append_entry state.input entry }
+  | _, Some text when text <> "" ->
       let draft = state.input.text in
       let text = Tui_feature.append_prompt draft text in
       {
@@ -9271,6 +9283,8 @@ and dispatch_command state command =
                  };
              Session.touch session;
              ( revert_settled state
+                 ?restored_entry:
+                   (Prompt_attach.restored_prompt_entry message)
                  ~restored_prompt:(Tui_feature.restored_prompt_text message),
                Continue ))
   | "session.redo" ->
@@ -9285,20 +9299,23 @@ and dispatch_command state command =
              Session.history session
              |> List.find_opt (fun message ->
                     Message.id message = revert.Session.messageID)
-             |> Option.map Tui_feature.restored_prompt_text
+             |> Option.map Prompt_attach.restored_prompt_entry
              |> Option.join
            in
            session.Session.revert <- None;
            Session.touch session;
            let state =
              match restored with
-             | Some text when String.trim state.input.Tui_input.text = text ->
+             | Some entry ->
+                 (* clearRestoredSessionPrompt/removePrompt: only
+                    the restored segment leaves; text typed after
+                    it (and its chips) stays, an edited segment
+                    is left alone *)
                  {
                    state with
-                   input =
-                     Tui_input.fresh state.input;
+                   input = Tui_input.remove_restored state.input entry;
                  }
-             | _ -> state
+             | None -> state
            in
            (state, Continue))
   | "session.compact" ->

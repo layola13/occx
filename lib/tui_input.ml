@@ -655,6 +655,125 @@ let apply_history_entry state (entry : history_entry) cursor_at_end =
     redo = [];
   }
 
+(* prompt/history.tsx appendPrompt + draft-stash.ts
+   appendToSessionPrompt: a restored prompt (undo/revert/queued
+   undo) is appended after anything already typed, separated by
+   a blank line, in normal mode; its chips shift by the
+   separator offset and the draft's own chips stay. Cursor lands
+   at the end (composer.set gotoBufferEnd). *)
+let append_entry state (entry : history_entry) =
+  let offset =
+    if state.text = "" then 0 else String.length state.text + 2
+  in
+  let shift_mention (m : mention) =
+    if m.text = "" then m
+    else { m with start = m.start + offset; stop = m.stop + offset }
+  in
+  let shift_file (f : file_chip) =
+    if f.label = "" then f
+    else { f with start = f.start + offset; stop = f.stop + offset }
+  in
+  let text =
+    if state.text = "" then entry.text
+    else state.text ^ "\n\n" ^ entry.text
+  in
+  {
+    state with
+    text;
+    cursor = String.length text;
+    anchor = None;
+    mode = Normal;
+    pasted =
+      state.pasted
+      @ List.map
+          (fun (p : pasted) ->
+            { p with start = p.start + offset; stop = p.stop + offset })
+          entry.pasted;
+    mentions = state.mentions @ List.map shift_mention entry.mentions;
+    files = state.files @ List.map shift_file entry.files;
+    autocomplete = None;
+    history_index = 0;
+    draft = None;
+    goal_col = None;
+  }
+
+(* prompt/history.tsx removePrompt (draft-stash.ts
+   clearRestoredSessionPrompt on redo): take back the restored
+   segment where append_entry put it -- at the start or after a
+   blank-line separator -- leaving anything typed after it, and
+   leave an edited segment alone. Chips inside the removed
+   range go with it; later chips shift left by the removed
+   span. The last matching segment is the one undo appended. *)
+let remove_restored state (entry : history_entry) =
+  if entry.text = "" then state
+  else
+    let text = state.text in
+    let n = String.length text and m = String.length entry.text in
+    let rec find from found =
+      if from + m > n then found
+      else if
+        String.sub text from m = entry.text
+        && (from = 0
+            || (from >= 2 && String.sub text (from - 2) 2 = "\n\n"))
+      then find (from + 1) (Some from)
+      else find (from + 1) found
+    in
+    match find 0 None with
+    | None -> state
+    | Some at ->
+        let stop = at + m in
+        let start = if at >= 2 then at - 2 else at in
+        let prefix = String.sub text 0 start in
+        let suffix = String.sub text stop (n - stop) in
+        let joiner =
+          if
+            prefix <> "" && suffix <> ""
+            && not (String.ends_with ~suffix:"\n" prefix)
+            && not (String.starts_with ~prefix:"\n" suffix)
+          then "\n\n"
+          else ""
+        in
+        let next_text = prefix ^ joiner ^ suffix in
+        let delta = String.length next_text - n in
+        let shift_range range_start range_stop =
+          if range_start < stop && range_stop > start then None
+          else if range_start < start then Some (range_start, range_stop)
+          else Some (range_start + delta, range_stop + delta)
+        in
+        {
+          state with
+          text = next_text;
+          cursor = min state.cursor (String.length next_text);
+          anchor = None;
+          pasted =
+            List.filter_map
+              (fun (p : pasted) ->
+                Option.map
+                  (fun (start, stop) -> { p with start; stop })
+                  (shift_range p.start p.stop))
+              state.pasted;
+          mentions =
+            List.filter_map
+              (fun (mention : mention) ->
+                if mention.text = "" then Some mention
+                else
+                  Option.map
+                    (fun (start, stop) -> { mention with start; stop })
+                    (shift_range mention.start mention.stop))
+              state.mentions;
+          files =
+            List.filter_map
+              (fun (f : file_chip) ->
+                if f.label = "" then Some f
+                else
+                  Option.map
+                    (fun (start, stop) -> { f with start; stop })
+                    (shift_range f.start f.stop))
+              state.files;
+          autocomplete = None;
+          goal_col = None;
+        }
+
 (* prompt.history.previous: up first moves within the textarea; only at
    offset 0 does it recall history. On the first visual row but not offset
    0, up jumps to offset 0. *)
