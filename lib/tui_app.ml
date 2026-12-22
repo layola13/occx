@@ -463,6 +463,10 @@ type action =
   | Activate_session of string
   | Palette_session_lookup of string
   | Model_selected of string
+      (* local.model.set(..., { recent: true }) and cycleFavorite:
+         the caller persists the recent entry *)
+  | Model_cycled of string
+      (* local.model.cycle (recent cycle): no recent entry added *)
   | Agent_selected of string
   | Theme_selected of string
   | Composer_select of Tui_sidebar.composer_tab_id * int
@@ -2359,6 +2363,69 @@ let set_session_prefs state ~pinned ~tabs_enabled =
 let set_integrations state integrations = { state with integrations }
 let set_variants state variants variant_current =
   { state with variants; variant_current }
+
+(* model-preference.ts recentModels in memory: the selected model
+   becomes the most recent (rank 0), other ranks shift down and
+   fall off past 10, matching the persisted list. *)
+let with_recent_model state value =
+  let models =
+    List.map
+      (fun (model : Tui_dialog.model_entry) ->
+        if model.provider_id ^ "/" ^ model.model_id = value then
+          { model with recent_rank = Some 0 }
+        else
+          {
+            model with
+            recent_rank =
+              (match model.recent_rank with
+               | Some rank when rank < 9 -> Some (rank + 1)
+               | _ -> None);
+          })
+      state.models
+  in
+  { state with models }
+
+(* dialog-model.tsx ctrl+f under new designs: the favorite marker
+   and footer title update in place; favoriting does not reorder
+   the list (sections/search priority are the favorites-at-open
+   snapshot) until the dialog is reopened. *)
+let model_favorite_toggled state value enabled =
+  let models =
+    List.map
+      (fun (model : Tui_dialog.model_entry) ->
+        if model.provider_id ^ "/" ^ model.model_id = value then
+          {
+            model with
+            favorite = enabled;
+            (* favoriteModels: newly favorited goes first *)
+            favorite_rank = (if enabled then Some 0 else None);
+          }
+        else if enabled then
+          {
+            model with
+            favorite_rank =
+              Option.map (fun rank -> rank + 1) model.favorite_rank;
+          }
+        else model)
+      state.models
+  in
+  let state = { state with models } in
+  match state.dialog with
+  | Some (Models, dialog) ->
+      let options =
+        List.map
+          (fun (item : Tui_dialog.item) ->
+            if item.value = value then
+              {
+                item with
+                footer = (if enabled then Some "*" else None);
+                search_footer = Some (if enabled then "*" else "");
+              }
+            else item)
+          dialog.Tui_dialog.options
+      in
+      { state with dialog = Some (Models, { dialog with options }) }
+  | _ -> state
 let set_mcp_servers state mcp_servers = { state with mcp_servers }
 let set_plugin_failed state plugin_failed = { state with plugin_failed }
 let set_skills state skills = { state with skills }
@@ -4298,6 +4365,21 @@ let palette_has_media_attachments state =
            || starts "file:" (String.lowercase_ascii f.uri)))
       state.input.files
 
+(* util/connected-provider.ts hasConnectedProvider: any stored or
+   detected integration connection, or a listed model from a
+   provider other than the keyless OpenCode catalog (state.models
+   already drops deprecated models and only carries listed
+   providers). A connection with no models (a web search key)
+   still counts, and paid OpenCode models alone do not. *)
+let models_connected state =
+  List.exists
+    (fun (item : Connect.integration) -> item.connections <> [])
+    state.integrations
+  || List.exists
+       (fun (model : Tui_dialog.model_entry) ->
+         model.provider_id <> "opencode")
+       state.models
+
 let open_dialog state kind =
   let tui = tui state in
   let theme = tui.Tui.theme and color_enabled = tui.Tui.color_enabled in
@@ -4344,21 +4426,14 @@ let open_dialog state kind =
              | Some (_ :: _) -> true
              | _ -> false)
           ~connected:
-            (List.exists
-               (fun (model : Tui_dialog.model_entry) ->
-                 not (model.free && model.provider_id = "opencode"))
-               state.models)
+            (models_connected state)
           ~sessions:state.sessions ~projects:(palette_projects state) ()
     | Models ->
         let current =
           if tui.Tui.model = "" then None
           else Some (tui.Tui.provider ^ "/" ^ tui.Tui.model)
         in
-        let connected =
-          List.exists
-            (fun (model : Tui_dialog.model_entry) ->
-              not (model.free && model.provider_id = "opencode"))
-            state.models
+        let connected = models_connected state
         in
         let filtered =
           match state.model_integration with
@@ -4879,10 +4954,7 @@ let rebuild_palette_dialog state =
                     | Some (_ :: _) -> true
                     | _ -> false)
                  ~connected:
-                   (List.exists
-                      (fun (model : Tui_dialog.model_entry) ->
-                        not (model.free && model.provider_id = "opencode"))
-                      state.models)
+                   (models_connected state)
                  ~sessions:state.sessions
                  ~projects:(palette_projects state) ~filter:dialog.filter
                  ?remote_session ~searching ()
@@ -5413,7 +5485,8 @@ let cycle_variant_value current variants =
   match named with
   | [] -> None
   | first :: _ -> (
-      match current with
+      (* cycleModelVariant normalizes an explicit "default" first *)
+      match Model_preference.normalize_variant current with
       | None -> Some first
       | Some value ->
           let rec next = function
@@ -6842,7 +6915,8 @@ let cycle_model state ~favorite direction =
             variant_current = variant;
             live = { state.live with app = { app with tui } };
           },
-        Model_selected value )
+        (* cycleFavorite adds a recent entry; cycle does not *)
+        if favorite then Model_selected value else Model_cycled value )
 
 (* app.tsx toggle commands (app.toggle.*, terminal.title.toggle,
    theme.mode.lock): flip the stored config value, persist via
@@ -8318,12 +8392,21 @@ let select_dialog state kind value =
          (Select variant: Default first, then named variants), an
          empty list clears. *)
       let variant =
-        match
-          Model_preference.resolve_variant (Model_preference.load ())
-            { Model_preference.provider_id = provider; model_id = model }
-        with
-        | Some v when List.mem v variants -> Some v
-        | _ -> None
+        (* local.tsx selectModel (session route): reselecting the
+           current model keeps its current variant instead of
+           falling back to the saved preference *)
+        let tui = tui state in
+        if tui.Tui.provider = provider && tui.Tui.model = model then
+          match Model_preference.normalize_variant state.variant_current with
+          | Some v when List.mem v variants -> Some v
+          | _ -> None
+        else
+          match
+            Model_preference.resolve_variant (Model_preference.load ())
+              { Model_preference.provider_id = provider; model_id = model }
+          with
+          | Some v when List.mem v variants -> Some v
+          | _ -> None
       in
       let app = state.live.app in
       let tui =
@@ -9665,6 +9748,7 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                      | Goal_command _ | Composer_interrupt _
                      | Composer_select _ | Terminal_input _
                      | Palette_session_lookup _ | Model_selected _
+                     | Model_cycled _
                      | Agent_selected _ | Theme_selected _
                      | Variant_selected _ | Setting_changed _
                      | Copy_selection _ | Copy_with_toast _

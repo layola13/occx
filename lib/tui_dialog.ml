@@ -35,6 +35,9 @@ type item = {
   row_fg : Tui_theme.color option; (* activeColor override *)
   search_category : string option; (* dialog-model search key: provider/Free *)
   free : bool; (* model-options isFreeModel, search re-sort *)
+  favorite_priority : bool;
+      (* dialog-model.tsx favoritesAtOpen snapshot: search priority
+         does not change when ctrl+f toggles a favorite in place *)
 }
 
 let make_item ?description ?search_description ?footer ?search_footer ?category
@@ -42,7 +45,7 @@ let make_item ?description ?search_description ?footer ?search_footer ?category
     ?(suggested = false) ?(footer_danger = false)
     ?(footer_selected_only = false) ?(details = []) ?detail ?gutter
     ?(footer_warning = false) ?row_bg ?row_fg ?search_category
-    ?(free = false) ~value ~title () =
+    ?(free = false) ?(favorite_priority = false) ~value ~title () =
   {
     value;
     title;
@@ -65,6 +68,7 @@ let make_item ?description ?search_description ?footer ?search_footer ?category
     row_fg;
     search_category;
     free;
+    favorite_priority;
   }
 
 type size = Medium | Large | Xlarge
@@ -287,7 +291,7 @@ let visible_options (state : state) =
       |> List.map (fun i -> arr.(i))
       |> List.stable_sort (fun a b -> compare (not a.free) (not b.free))
       |> List.stable_sort (fun a b ->
-             compare (a.footer <> Some "*") (b.footer <> Some "*"))
+             compare (not a.favorite_priority) (not b.favorite_priority))
   else
     visible_scored state.filter state.filter_threshold enabled
 
@@ -798,7 +802,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                ?footer:(if model.favorite then Some "*" else None)
                ~search_footer:(if model.favorite then "*" else "")
                ~search_text:(model.provider_name ^ " " ^ model.model_id)
-               ~search_category:model.provider_name ~free:model.free ())
+               ~search_category:model.provider_name ~free:model.free
+               ~favorite_priority:model.favorite ())
     in
     create ?theme ?color_enabled ?current ~kind:Model
       ~title:(I18n.tr "Free models") ~title_placeholder:(I18n.tr "Search") ~flat:true
@@ -845,7 +850,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
         ?footer:(if model.favorite then Some "*" else None)
         ~search_footer:(if model.favorite then "*" else "")
         ~search_text:(model.provider_name ^ " " ^ model.model_id)
-        ~search_category:(category_of model) ~free:model.free ()
+        ~search_category:(category_of model) ~free:model.free
+        ~favorite_priority:model.favorite ()
     in
     (* dialog-model.tsx toOptions(favorites): the Favorites
        section follows local.model.favorite() order (most
@@ -1580,6 +1586,24 @@ let has_detail (state : state) =
    itself pads DIALOG_INSET, and the band gives back the item
    padding cell so labels keep their column. Cells are
    (action index, row, x, width) with x relative to the box. *)
+(* dialog-model.tsx favorite action title is a function of the
+   selected option: "unfavorite" on a favorite row, else
+   "favorite" (new designs; legacy keeps the static "Favorite"). *)
+let effective_footer_actions (state : state) =
+  if state.kind <> Model then state.footer_actions
+  else
+    let favorite =
+      match selected_option state with
+      | Some item -> item.footer = Some "*"
+      | None -> false
+    in
+    List.map
+      (fun (title, key) ->
+        if title = "favorite" || title = "unfavorite" then
+          ((if favorite then "unfavorite" else "favorite"), key)
+        else (title, key))
+      state.footer_actions
+
 let footer_item_width (title, key) =
   text_width title + if key = "" then 0 else 1 + text_width key
 
@@ -1681,7 +1705,8 @@ let layout ~width ~height (state : state) =
   let footer_row_count =
     if state.footer_actions <> [] then
       footer_rows ~new_designs:state.new_designs ~inset:1 ~box_width:bw
-        ~width ~secondary:state.footer_secondary state.footer_actions
+        ~width ~secondary:state.footer_secondary
+        (effective_footer_actions state)
     else if has_footer then 1
     else 0
   in
@@ -1818,7 +1843,8 @@ let footer_action_at ~width ~height (state : state) ~x ~y =
   | Some fy when y >= fy ->
       footer_cells ~new_designs:state.new_designs ~inset:1
         ~box_width:lay.box_width ~width
-        ~secondary:state.footer_secondary state.footer_actions
+        ~secondary:state.footer_secondary
+        (effective_footer_actions state)
       |> List.find_map (fun (index, row, cx, w) ->
              if y = fy + row && x >= lay.box_x + cx && x < lay.box_x + cx + w
              then Some index
@@ -2023,7 +2049,7 @@ let render_lines ?color ~width ~height (state : state) =
     end
   in
   let footer_lines =
-    match (state.buttons, state.footer_text, state.footer_actions) with
+    match (state.buttons, state.footer_text, effective_footer_actions state) with
     | _ :: _, _, _ ->
         let rendered =
           state.buttons

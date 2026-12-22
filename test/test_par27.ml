@@ -202,11 +202,11 @@ let () =
   in
   let _session, state = make_state ~models () in
   let state, action = Tui_app.dispatch_command state "model.cycle_recent" in
-  assert_ (action = Tui_app.Model_selected "p1/m1") "cycle recent next";
+  assert_ (action = Tui_app.Model_cycled "p1/m1") "cycle recent next";
   let state, action =
     Tui_app.dispatch_command state "model.cycle_recent_reverse"
   in
-  assert_ (action = Tui_app.Model_selected "p0/m0") "cycle recent reverse";
+  assert_ (action = Tui_app.Model_cycled "p0/m0") "cycle recent reverse";
   let _state, action =
     Tui_app.dispatch_command state "model.cycle_favorite"
   in
