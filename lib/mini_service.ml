@@ -202,7 +202,8 @@ let is_local_command text =
 let submit_decision state prompt =
   if
     state.closed
-    || (trim prompt.text = "" && (prompt.shell || not prompt.has_file))
+    || (Fuzzy.trim_rust prompt.text = ""
+        && (prompt.shell || not prompt.has_file))
   then Ignore
   else if (not prompt.shell) && Mini.is_exit_command prompt.text then Close
   else
@@ -801,8 +802,8 @@ let form_validate_value field value =
              then Some "Expected an email address"
              else if
                field.format = Some "uri"
-               && not (Auth_login.form_valid_url text)
-             then Some "Expected a URL"
+               && Auth_login.form_url_error text <> None
+             then Auth_login.form_url_error text
              else if
                field.format = Some "date"
                && not (Auth_login.valid_date text)

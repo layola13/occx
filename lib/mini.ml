@@ -312,6 +312,11 @@ type state = {
 }
 
 let trim = String.trim
+
+(* cli-rs mini prompt/parts.rs: command and content checks trim
+   with Rust str::trim (Unicode White_Space: NBSP/NEL/ideographic
+   space count, U+FEFF does not) *)
+let trim_rust = Fuzzy.trim_rust
 let lower = String.lowercase_ascii
 
 (* mini/theme.ts RunTheme tones over the default theme: splash
@@ -350,13 +355,13 @@ let display_label id =
 (* prompt.shared.ts EXIT_COMMANDS / isExitCommand / isNewCommand /
    isCompactCommand *)
 let is_exit_command input =
-  let text = lower (trim input) in
+  let text = lower (trim_rust input) in
   text = ":q" || List.mem text [ "/exit"; "/quit"; "/q" ]
 
-let is_new_command input = lower (trim input) = "/new"
-let is_compact_command input = lower (trim input) = "/compact"
-let is_settings_command input = lower (trim input) = "/settings"
-let is_editor_command input = lower (trim input) = "/editor"
+let is_new_command input = lower (trim_rust input) = "/new"
+let is_compact_command input = lower (trim_rust input) = "/compact"
+let is_settings_command input = lower (trim_rust input) = "/settings"
+let is_editor_command input = lower (trim_rust input) = "/editor"
 
 (* /goal server command (parseSlashHead, case-sensitive) *)
 let is_goal_command input =
@@ -616,7 +621,7 @@ let prompt_history_of_session session =
            let has_file =
              match files with Some (_ :: _) -> true | _ -> false
            in
-           if trim text = "" && not has_file then None
+           if trim_rust text = "" && not has_file then None
            else
              Some
                ( text,
@@ -791,7 +796,9 @@ let exit_splash_lines ~width state =
     match state.session.Session.title with
     | Some title -> title
     | None -> (
-        match List.find_opt (fun text -> trim text <> "") state.history with
+        match
+          List.find_opt (fun text -> trim_rust text <> "") state.history
+        with
         | Some text -> text
         | None -> "")
   in
@@ -1727,7 +1734,7 @@ let insert_at_cursor state text =
   }
 
 let push_history state text =
-  if trim text = "" then state
+  if trim_rust text = "" then state
   else
     match List.rev state.history with
     | last :: _ when last = text ->
@@ -1851,7 +1858,7 @@ let paste_clipboard state =
 
 let submit ?message_id ?admitted_at ?(mentions = []) state =
   let text = state.input in
-  if trim text = "" then
+  if trim_rust text = "" then
     let message =
       if state.phase = Running then "waiting for current response"
       else "empty prompt ignored"
@@ -2018,6 +2025,54 @@ let delete_word_before state =
     cursor = List.length kept;
   }
 
+(* mini prompt/mod.rs history(): when the history step does not
+   apply, Up/Down move by line first (EditorAction::MoveUp /
+   MoveDown, keeping the display column), and only on the first
+   / last line jump to the start / end. The composer state here
+   carries no width, so lines are the logical (newline) lines. *)
+let move_line state up =
+  let chars = codepoints state.input in
+  let cursor = max 0 (min (List.length chars) state.cursor) in
+  let lines =
+    let rec go start current index = function
+      | [] -> [ (start, List.rev current) ]
+      | "\n" :: rest ->
+          (start, List.rev current) :: go (index + 1) [] (index + 1) rest
+      | char :: rest -> go start (char :: current) (index + 1) rest
+    in
+    go 0 [] 0 chars
+  in
+  let line_index, line_start, line =
+    let rec find index = function
+      | [] -> (0, 0, [])
+      | (start, line) :: rest ->
+          if cursor <= start + List.length line then (index, start, line)
+          else find (index + 1) rest
+    in
+    find 0 lines
+  in
+  let column =
+    line
+    |> List.filteri (fun i _ -> i < cursor - line_start)
+    |> List.fold_left (fun width char -> width + text_width char) 0
+  in
+  let target =
+    if up then
+      if line_index = 0 then None else List.nth_opt lines (line_index - 1)
+    else List.nth_opt lines (line_index + 1)
+  in
+  match target with
+  | None ->
+      { state with cursor = (if up then 0 else List.length chars) }
+  | Some (start, line) ->
+      let rec place width offset = function
+        | [] -> offset
+        | char :: rest ->
+            let next = width + text_width char in
+            if next > column then offset else place next (offset + 1) rest
+      in
+      { state with cursor = start + place 0 0 line }
+
 let step state key =
   match key with
   | Eof -> (state, Exit)
@@ -2118,9 +2173,10 @@ let step state key =
   | End ->
       ({ state with cursor = List.length (codepoints state.input) }, Continue)
   | Up ->
-      (* prompt.history.previous: only from cursor offset 0 *)
+      (* prompt.history.previous: only from cursor offset 0;
+         otherwise move up a line, then to the start *)
       if state.cursor <> 0 || state.history = [] then
-        ({ state with cursor = 0 }, Continue)
+        (move_line state true, Continue)
       else
         let index =
           match state.history_index with
@@ -2143,7 +2199,7 @@ let step state key =
           Continue )
   | Down ->
       let len = List.length (codepoints state.input) in
-      if state.cursor <> len then ({ state with cursor = len }, Continue)
+      if state.cursor <> len then (move_line state false, Continue)
       else
         (match state.history_index with
          | None -> (state, Continue)

@@ -179,6 +179,10 @@ type state = {
   autocomplete : autocomplete option;
   dismissed : string option; (* value at which autocomplete was dismissed *)
   goal_col : int option; (* remembered column for up/down *)
+  (* draft-stash.ts restored: prompts an undo/revert appended,
+     oldest first, as (text, byte offset append_entry put it at),
+     so redo takes back exactly those segments *)
+  restored : (string * int) list;
 }
 
 let create ?(width = 80) ?(paste_full = false) ?(history = []) () =
@@ -200,6 +204,7 @@ let create ?(width = 80) ?(paste_full = false) ?(history = []) () =
     autocomplete = None;
     dismissed = None;
     goal_col = None;
+    restored = [];
   }
 
 let of_text ?width ?paste_full ?history text =
@@ -656,12 +661,14 @@ let apply_history_entry state (entry : history_entry) cursor_at_end =
   }
 
 (* prompt/history.tsx appendPrompt + draft-stash.ts
-   appendToSessionPrompt: a restored prompt (undo/revert/queued
-   undo) is appended after anything already typed, separated by
-   a blank line, in normal mode; its chips shift by the
-   separator offset and the draft's own chips stay. Cursor lands
-   at the end (composer.set gotoBufferEnd). *)
-let append_entry state (entry : history_entry) =
+   appendToSessionPrompt: a restored prompt (undo/revert) is
+   appended after anything already typed, separated by a blank
+   line, in normal mode; its chips shift by the separator offset
+   and the draft's own chips stay. Cursor lands at the end
+   (composer.set gotoBufferEnd). The append is recorded for redo
+   unless [redoable] is false (a fork's restored prompt, a queued
+   undo: no revert is staged for redo to take back). *)
+let append_entry ?(redoable = true) state (entry : history_entry) =
   let offset =
     if state.text = "" then 0 else String.length state.text + 2
   in
@@ -695,84 +702,116 @@ let append_entry state (entry : history_entry) =
     history_index = 0;
     draft = None;
     goal_col = None;
+    restored =
+      (if redoable && entry.text <> "" then
+         state.restored @ [ (entry.text, offset) ]
+       else state.restored);
   }
 
 (* prompt/history.tsx removePrompt (draft-stash.ts
    clearRestoredSessionPrompt on redo): take back the restored
-   segment where append_entry put it -- at the start or after a
-   blank-line separator -- leaving anything typed after it, and
-   leave an edited segment alone. Chips inside the removed
-   range go with it; later chips shift left by the removed
-   span. The last matching segment is the one undo appended. *)
-let remove_restored state (entry : history_entry) =
-  if entry.text = "" then state
+   segment only where append_entry recorded putting it, leaving
+   anything typed after it; an edited or moved segment, and an
+   identical segment typed by hand elsewhere, stay. The blank
+   separator before it goes only while it is still there. Chips
+   inside the removed range go with it; later chips shift left
+   by the removed span. A removal is a composer.set: cursor at
+   the end, history navigation reset. *)
+let remove_restored_at state text at =
+  let n = String.length state.text and m = String.length text in
+  if
+    text = "" || at < 0 || at + m > n
+    || String.sub state.text at m <> text
+  then state
   else
-    let text = state.text in
-    let n = String.length text and m = String.length entry.text in
-    let rec find from found =
-      if from + m > n then found
-      else if
-        String.sub text from m = entry.text
-        && (from = 0
-            || (from >= 2 && String.sub text (from - 2) 2 = "\n\n"))
-      then find (from + 1) (Some from)
-      else find (from + 1) found
+    let stop = at + m in
+    let separator =
+      at >= 2 && String.sub state.text (at - 2) 2 = "\n\n"
     in
-    match find 0 None with
-    | None -> state
-    | Some at ->
-        let stop = at + m in
-        let start = if at >= 2 then at - 2 else at in
-        let prefix = String.sub text 0 start in
-        let suffix = String.sub text stop (n - stop) in
-        let joiner =
-          if
-            prefix <> "" && suffix <> ""
-            && not (String.ends_with ~suffix:"\n" prefix)
-            && not (String.starts_with ~prefix:"\n" suffix)
-          then "\n\n"
-          else ""
-        in
-        let next_text = prefix ^ joiner ^ suffix in
-        let delta = String.length next_text - n in
-        let shift_range range_start range_stop =
-          if range_start < stop && range_stop > start then None
-          else if range_start < start then Some (range_start, range_stop)
-          else Some (range_start + delta, range_stop + delta)
-        in
-        {
-          state with
-          text = next_text;
-          cursor = min state.cursor (String.length next_text);
-          anchor = None;
-          pasted =
-            List.filter_map
-              (fun (p : pasted) ->
-                Option.map
-                  (fun (start, stop) -> { p with start; stop })
-                  (shift_range p.start p.stop))
-              state.pasted;
-          mentions =
-            List.filter_map
-              (fun (mention : mention) ->
-                if mention.text = "" then Some mention
-                else
-                  Option.map
-                    (fun (start, stop) -> { mention with start; stop })
-                    (shift_range mention.start mention.stop))
-              state.mentions;
-          files =
-            List.filter_map
-              (fun (f : file_chip) ->
-                if f.label = "" then Some f
-                else
-                  Option.map
-                    (fun (start, stop) -> { f with start; stop })
-                    (shift_range f.start f.stop))
-              state.files;
-          autocomplete = None;
-          goal_col = None;
-        }
+    let start = if separator then at - 2 else at in
+    let prefix = String.sub state.text 0 start in
+    let suffix = String.sub state.text stop (n - stop) in
+    let joiner =
+      if
+        prefix <> "" && suffix <> ""
+        && not (String.ends_with ~suffix:"\n" prefix)
+        && not (String.starts_with ~prefix:"\n" suffix)
+      then "\n\n"
+      else ""
+    in
+    let next_text = prefix ^ joiner ^ suffix in
+    let delta = String.length next_text - n in
+    let shift_range range_start range_stop =
+      if range_start < stop && range_stop > start then None
+      else if range_start < start then Some (range_start, range_stop)
+      else Some (range_start + delta, range_stop + delta)
+    in
+    {
+      state with
+      text = next_text;
+      cursor = String.length next_text;
+      anchor = None;
+      pasted =
+        List.filter_map
+          (fun (p : pasted) ->
+            Option.map
+              (fun (start, stop) -> { p with start; stop })
+              (shift_range p.start p.stop))
+          state.pasted;
+      mentions =
+        List.filter_map
+          (fun (mention : mention) ->
+            if mention.text = "" then Some mention
+            else
+              Option.map
+                (fun (start, stop) -> { mention with start; stop })
+                (shift_range mention.start mention.stop))
+          state.mentions;
+      files =
+        List.filter_map
+          (fun (f : file_chip) ->
+            if f.label = "" then Some f
+            else
+              Option.map
+                (fun (start, stop) -> { f with start; stop })
+                (shift_range f.start f.stop))
+          state.files;
+      autocomplete = None;
+      history_index = 0;
+      draft = None;
+      goal_col = None;
+    }
+
+(* Take back the newest recorded segment with [entry]'s text;
+   with no record (never appended here, or already forgotten)
+   nothing leaves, as clearRestoredSessionPrompt with no entries. *)
+let remove_restored state (entry : history_entry) =
+  let rec take acc = function
+    | [] -> None
+    | (text, at) :: rest when text = entry.text ->
+        Some (at, List.rev (List.rev acc @ rest))
+    | item :: rest -> take (item :: acc) rest
+  in
+  match take [] (List.rev state.restored) with
+  | None -> state
+  | Some (at, restored) ->
+      remove_restored_at { state with restored } entry.text at
+
+(* clearRestoredSessionPrompt: every recorded segment leaves,
+   newest first, and the record is dropped either way. *)
+let clear_restored state =
+  let state =
+    List.fold_left
+      (fun state (text, at) -> remove_restored_at state text at)
+      state (List.rev state.restored)
+  in
+  { state with restored = [] }
+
+(* Record a restored segment appended outside append_entry (the
+   text-only revert settle), at the offset it was put. *)
+let record_restored state text at =
+  if text = "" then state
+  else { state with restored = state.restored @ [ (text, at) ] }
 
 (* prompt.history.previous: up first moves within the textarea; only at
    offset 0 does it recall history. On the first visual row but not offset
@@ -2250,9 +2289,11 @@ let reset_composer state =
     autocomplete = None;
     goal_col = None;
     (* resetComposer is input.clear(): undo must not resurrect a
-       submitted/cleared prompt *)
+       submitted/cleared prompt, and forgetRestoredSessionPrompt
+       drops the redo record with it *)
     undo = [];
     redo = [];
+    restored = [];
   }
 
 let submit state =

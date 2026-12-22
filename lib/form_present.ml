@@ -515,8 +515,8 @@ let validate_field view (field : field) =
             then Some "Expected an email address"
             else if
               field.format = Some "uri"
-              && not (Auth_login.form_valid_url text)
-            then Some "Expected a URL"
+              && Auth_login.form_url_error text <> None
+            then Auth_login.form_url_error text
             else if
               field.format = Some "date"
               && not (Auth_login.valid_date text)
