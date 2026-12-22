@@ -105,12 +105,11 @@ let () =
   assert (
     List.map (fun (e : Tui_dialog.model_entry) -> e.model_id) listed
     = [ "new-paid"; "claude"; "free"; "old-paid" ]);
-  (* dialog selection highlight: v2.5.1 default opencode theme
-     background.action.primary.focused is the classic primary
-     orange #fab283 *)
+  (* dialog selection highlight: v2.6.6 default opencode theme
+     background.action.primary.focused is $hue.interactive.600 *)
   let theme = Tui_theme.opencode_dark in
   let focused = theme.Tui_theme.background_action_primary.focused in
-  assert ((focused.r, focused.g, focused.b) = (0xfa, 0xb2, 0x83));
+  assert ((focused.r, focused.g, focused.b) = (0x23, 0x34, 0x4b));
   let dialog =
     Tui_dialog.model_dialog ~theme ~connected:true
       [
@@ -128,5 +127,5 @@ let () =
     in
     go 0
   in
-  assert (contains "48;2;250;178;131");
+  assert (contains "48;2;35;52;75");
   print_endline "test_models_list ok"

@@ -2157,23 +2157,57 @@ let apply_theme_to_state state theme =
         state.panel;
   }
 
+(* context/theme.tsx selected + theme-error-toast.tsx: a known but
+   broken theme emits an error toast and falls back to opencode;
+   set() still persists the requested name. An unknown name is
+   rejected by has() and keeps the current theme. *)
+let theme_fallback state name message =
+  let theme = Tui_theme.opencode state.theme_mode in
+  let toast =
+    Tui_screens.toast_make ~variant:Tui_screens.Toast_error
+      ~title:("Failed to load theme: " ^ name) message
+  in
+  {
+    (apply_theme_to_state state theme) with
+    theme_name = "opencode";
+    theme_error = Some message;
+    toast_queue =
+      Tui_screens.toast_show
+        ~now_ms:(Unix.gettimeofday () *. 1000.0)
+        state.toast_queue toast;
+    toast = Some message;
+  }
+
 let set_theme state name =
   let name = Tui_themes.alias_name state.themes name in
-  match Tui_themes.resolve state.themes name state.theme_mode with
-  | Ok theme ->
-      ( { (apply_theme_to_state state theme) with
-          theme_name = name;
-          theme_error = None;
-        },
-        Theme_selected name )
-  | Error message -> ({ state with theme_error = Some message }, Continue)
+  if not (Tui_themes.has_theme state.themes name) then
+    ( { state with theme_error = Some ("Theme not found: " ^ name) },
+      Continue )
+  else
+    match
+      Tui_themes.resolve ~new_designs:(new_designs state) state.themes name
+        state.theme_mode
+    with
+    | Ok theme ->
+        ( { (apply_theme_to_state state theme) with
+            theme_name = name;
+            theme_error = None;
+          },
+          Theme_selected name )
+    | Error message -> (theme_fallback state name message, Theme_selected name)
 
 let set_theme_mode state mode =
   let state = { state with theme_mode = mode } in
-  match Tui_themes.resolve state.themes state.theme_name mode with
+  match
+    Tui_themes.resolve ~new_designs:(new_designs state) state.themes
+      state.theme_name mode
+  with
   | Ok theme ->
       ({ (apply_theme_to_state state theme) with theme_error = None }, Continue)
-  | Error message -> ({ state with theme_error = Some message }, Continue)
+  | Error message ->
+      if Tui_themes.has_theme state.themes state.theme_name then
+        (theme_fallback state state.theme_name message, Continue)
+      else ({ state with theme_error = Some message }, Continue)
 
 let toggle_theme_mode state =
   set_theme_mode state
@@ -7979,11 +8013,12 @@ let rec dispatch_command state command =
         | Tui_theme.Dark -> Tui_theme.Light
         | Tui_theme.Light -> Tui_theme.Dark
       in
-      (match Tui_themes.resolve state.themes state.theme_name next with
-       | Ok _ ->
-           let state, action = toggle_theme_mode state in
-           (close_dialog state, action)
-       | Error _ -> (close_dialog state, Continue))
+      (* themes.setMode returns false when the theme does not
+         support the requested mode (single-mode documents) *)
+      if Tui_themes.supports_mode state.themes state.theme_name next then
+        let state, action = toggle_theme_mode state in
+        (close_dialog state, action)
+      else (close_dialog state, Continue)
   | "theme.mode.lock" ->
       (* app.tsx theme.mode.lock: locked when config theme.mode is
          dark/light; lock pins the current mode, unlock returns

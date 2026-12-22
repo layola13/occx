@@ -1,8 +1,8 @@
 open Ocaml_opencode_lib
 
-(* /model highlight: the v2.5.1 default "opencode" theme selection
-   is the classic primary orange #fab283 (dark) / #3b7dd8 (light),
-   not the newer blue interactive scale. *)
+(* /model highlight: the v2.6.6 default "opencode" theme
+   (assets/v2/opencode.json) selection is $hue.interactive.600
+   behind $text.base; classic keeps the orange primary. *)
 let rgb (c : Tui_theme.color) = (c.r, c.g, c.b)
 
 let contains haystack needle =
@@ -27,20 +27,20 @@ let entry id name : Tui_dialog.model_entry =
 
 let () =
   let dark = Tui_theme.default in
-  assert (rgb dark.background_action_primary.focused = (0xfa, 0xb2, 0x83));
-  assert (rgb dark.text_action_primary.focused = (0x0a, 0x0a, 0x0a));
-  assert (rgb dark.text_action_primary.selected = (0xfa, 0xb2, 0x83));
-  assert (rgb dark.text_formfield.focused = (0xfa, 0xb2, 0x83));
-  assert (rgb dark.background_selection = (0xfa, 0xb2, 0x83));
+  assert (rgb dark.background_action_primary.focused = (0x23, 0x34, 0x4b));
+  assert (rgb dark.text_action_primary.focused = (0xff, 0xff, 0xff));
+  assert (rgb dark.text_action_primary.selected = (0x76, 0x99, 0xfe));
+  assert (rgb dark.text_formfield.focused = (0x76, 0x99, 0xfe));
+  assert (rgb dark.background_selection = (0x23, 0x34, 0x4b));
   let light = Tui_theme.opencode_light in
-  assert (rgb light.background_action_primary.focused = (0x3b, 0x7d, 0xd8));
-  assert (rgb light.text_action_primary.focused = (0xff, 0xff, 0xff));
-  (* registry default name resolves to the same orange selection *)
+  assert (rgb light.background_action_primary.focused = (0xd3, 0xdd, 0xf8));
+  assert (rgb light.text_action_primary.focused = (0x10, 0x10, 0x10));
+  (* registry default name resolves to the same selection *)
   (match
      Tui_themes.resolve Tui_themes.empty_registry "opencode" Tui_theme.Dark
    with
   | Ok theme ->
-      assert (rgb theme.background_action_primary.focused = (0xfa, 0xb2, 0x83))
+      assert (rgb theme.background_action_primary.focused = (0x23, 0x34, 0x4b))
   | Error message -> failwith message);
   (match
      Tui_themes.resolve Tui_themes.empty_registry "opencode-classic"
@@ -49,7 +49,7 @@ let () =
   | Ok theme ->
       assert (rgb theme.background_action_primary.focused = (0xfa, 0xb2, 0x83))
   | Error message -> failwith message);
-  (* rendered /model dialog: active row orange bg, dark fg, no blue *)
+  (* rendered /model dialog: active row interactive.600 bg, text fg *)
   let dialog =
     Tui_dialog.model_dialog ~theme:dark ~connected:true
       [ entry "a" "A"; entry "b" "B" ]
@@ -57,7 +57,6 @@ let () =
   let rendered =
     String.concat "\n" (Tui_dialog.render_lines ~width:80 ~height:24 dialog)
   in
-  assert (contains rendered "48;2;250;178;131");
-  assert (contains rendered "38;2;10;10;10");
-  assert (not (contains rendered "48;2;35;52;75"));
+  assert (contains rendered "48;2;35;52;75");
+  assert (contains rendered "38;2;255;255;255");
   print_endline "test_color2 ok"
