@@ -2023,15 +2023,22 @@ let menu_lines ?group_start ?(compact = false) ~width ~mono ~grouped ~empty
     @ List.init (max 0 (rows - 1)) (fun _ -> (Menu_normal, Mini.pad width ""))
   else
     let description_column =
+      (* footers/menu.rs paint: the column is the widest
+         described display + 2 whenever any item carries a
+         description, even an empty display (column 2); no
+         described item at all leaves it 0 *)
       let widest =
         List.fold_left
           (fun acc (item : menu_item) ->
             match item.description with
-            | Some _ -> max acc (Tui_util.string_width item.display)
+            | Some _ ->
+                Some
+                  (max (Option.value acc ~default:0)
+                     (Tui_util.string_width item.display))
             | None -> acc)
-          0 items
+          None items
       in
-      if widest = 0 then 0 else widest + 2
+      match widest with None -> 0 | Some widest -> widest + 2
     in
     let item_line index (item : menu_item) =
       let active = index = selected in

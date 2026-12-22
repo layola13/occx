@@ -160,6 +160,13 @@ let has_custom (field : field) =
 
 let answer_of view key = List.assoc_opt key view.answers
 
+(* ui/form.rs visible_fields: the known answer kinds plus
+   external; an unknown kind never shows (mini gates on it
+   separately with its unsupported wording) *)
+let known_type type_ =
+  List.mem type_
+    [ "string"; "number"; "integer"; "boolean"; "multiselect"; "external" ]
+
 (* form.tsx fields memo: external fields always show; an answer
    field shows only while every when condition holds against the
    answers of the active fields before it. An unanswered (or
@@ -169,7 +176,8 @@ let active_fields view =
   let rec go answers acc = function
     | [] -> List.rev acc
     | field :: rest ->
-        if field.type_ = "external" then go answers (field :: acc) rest
+        if not (known_type field.type_) then go answers acc rest
+        else if field.type_ = "external" then go answers (field :: acc) rest
         else
           let active =
             List.for_all
@@ -395,7 +403,10 @@ let create_view ~title ~fields =
       (List.filter_map
          (fun (field : field) ->
            match field.default with
-           | Some default when field.type_ <> "external" ->
+           (* ui/form.rs initial_values: external and unknown
+              fields carry no initial answer *)
+           | Some default
+             when known_type field.type_ && field.type_ <> "external" ->
                Some (field.key, default)
            | _ -> None)
          fields)
@@ -591,6 +602,10 @@ let validate_field view (field : field) =
         match value with
         | Json.Bool _ -> None
         | _ -> Some "Expected yes or no"
+      else if field.type_ <> "multiselect" then
+        (* ui/form.rs validate: external and unknown fields have
+           no value check past the required/empty gate above *)
+        None
       else
         match value with
         | Json.Array values ->
