@@ -1,0 +1,80 @@
+#!/bin/sh
+set -e
+# Alpine musl static ET_EXEC build (see android.yml).
+export CFLAGS=-std=gnu17
+apk add --no-cache ocaml dune opam musl-dev gcc build-base linux-headers curl unzip \
+  sqlite zstd git python3 ca-certificates brotli-dev brotli-static zstd-dev zstd-static
+opam init --bare --disable-sandboxing -y
+opam switch create musl ocaml-base-compiler.4.14.1 -y
+opam install -y dune uutf
+opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
+file _build/default/bin/main.exe _build/default/sqrequest/sqrequest.exe
+# Static sqlite3 CLI from the amalgamation (only
+# required runtime dep; must not need pkg).
+curl -fsSL -o /tmp/sqlite.zip https://sqlite.org/2025/sqlite-amalgamation-3500400.zip
+cd /tmp && unzip -q sqlite.zip && cd sqlite-amalgamation-3500400
+gcc -O2 -static -no-pie -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
+  -o /work/sqlite3-static shell.c sqlite3.c -lm
+cd /work
+# Static zstd CLI (optional dep, bundled anyway).
+curl -fsSL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz | tar xz -C /tmp
+make -C /tmp/zstd-1.5.7/programs -j4 LDFLAGS="-static -no-pie" zstd
+cp /tmp/zstd-1.5.7/programs/zstd /work/zstd-static
+file sqlite3-static zstd-static
+mkdir -p stage-musl/opencode/bin
+cp _build/default/bin/main.exe stage-musl/opencode/bin/opencode-fast
+cp _build/default/sqrequest/sqrequest.exe stage-musl/opencode/bin/sqrequest
+cp sqlite3-static stage-musl/opencode/bin/sqlite3
+cp zstd-static stage-musl/opencode/bin/zstd
+cp /etc/ssl/certs/ca-certificates.crt stage-musl/opencode/bin/ca-certificates.crt
+strip stage-musl/opencode/bin/opencode-fast \
+      stage-musl/opencode/bin/sqrequest \
+      stage-musl/opencode/bin/sqlite3 \
+      stage-musl/opencode/bin/zstd || true
+for b in stage-musl/opencode/bin/opencode-fast stage-musl/opencode/bin/sqrequest stage-musl/opencode/bin/sqlite3 stage-musl/opencode/bin/zstd; do
+  file "$b"
+  readelf -h "$b" | grep Type
+  readelf -l "$b" | grep -e PHDR -e LOAD || true
+  # Static ET_EXEC only: static-pie (ET_DYN) needs
+  # AT_PHDR for musl self-relocation and aborts on
+  # real Android ("Could not find a PHDR") even
+  # though the docker gate runs it.  No INTERP,
+  # no NEEDED either.
+  if ! readelf -h "$b" | grep -q "Type:.*EXEC"; then echo "FAIL: $b is not ET_EXEC"; exit 1; fi
+  if readelf -l "$b" | grep -q INTERP; then echo "FAIL: $b has INTERP"; exit 1; fi
+  if readelf -d "$b" 2>/dev/null | grep -q NEEDED; then echo "FAIL: $b has NEEDED"; exit 1; fi
+done
+cat > stage-musl/opencode/opencode <<'EOF'
+#!/data/data/com.termux/files/usr/bin/sh
+# Zero-dependency launcher: bundled bin/ first on PATH
+# (sqlite3/zstd/sqrequest), bundled CA bundle, no
+# glibc, no pkg.  Works in Google Play Termux.
+unset LD_PRELOAD LD_LIBRARY_PATH
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ -x "$dir/opencode-fast" ]; then bindir="$dir"; else bindir="$dir/bin"; fi
+PATH="$bindir:$PATH"; export PATH
+if [ -z "${SSL_CERT_FILE:-}" ] && [ -f "$bindir/ca-certificates.crt" ]; then
+SSL_CERT_FILE="$bindir/ca-certificates.crt"; export SSL_CERT_FILE
+fi
+exec "$bindir/opencode-fast" "$@"
+EOF
+cat > stage-musl/opencode/install.sh <<'EOF'
+#!/data/data/com.termux/files/usr/bin/sh
+# Optional: copy into $PREFIX/bin.  Zero pkg install.
+set -e
+PREFIX=${PREFIX:-/data/data/com.termux/files/usr}
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+for f in opencode-fast sqrequest sqlite3 zstd ca-certificates.crt; do
+install -m755 "$dir/bin/$f" "$PREFIX/bin/$f" 2>/dev/null || cp "$dir/bin/$f" "$PREFIX/bin/$f"
+done
+chmod 644 "$PREFIX/bin/ca-certificates.crt" || true
+cp "$dir/opencode" "$PREFIX/bin/opencode"
+chmod +x "$PREFIX/bin/opencode"
+echo "Installed (no pkg needed). Run: opencode"
+EOF
+chmod +x stage-musl/opencode/opencode stage-musl/opencode/install.sh
+cp docs/ANDROID.md stage-musl/opencode/README-ANDROID.md
+tar -czf opencode-fast-android-termux-musl-arm64.tar.gz \
+  -C stage-musl opencode
+ls -lh opencode-fast-android-termux-musl-arm64.tar.gz
+tar tzf opencode-fast-android-termux-musl-arm64.tar.gz
