@@ -2597,15 +2597,9 @@ let ws_base64 s =
   go 0;
   Buffer.contents buf
 
-let ws_random_bytes n =
-  let fd = Unix.openfile "/dev/urandom" [ Unix.O_RDONLY ] 0 in
-  let buf = Bytes.create n in
-  let rec go off =
-    if off < n then go (off + Unix.read fd buf off (n - off))
-  in
-  go 0;
-  Unix.close fd;
-  Bytes.to_string buf
+let sq_random_bytes = Sq_platform.Random.bytes
+
+let ws_random_bytes n = Bytes.to_string (sq_random_bytes n)
 
 let ws_send_frame ch opcode payload =
   let mask = ws_random_bytes 4 in
@@ -2804,7 +2798,12 @@ let run_ws () =
      emit "{\"closed\":1006}")
 
 let () =
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ());
+  (* Windows CRT text mode translates \n -> \r\n on pipes,
+     corrupting HTTP heads (\r\r\n) and binary bodies. *)
+  (try set_binary_mode_in stdin true with _ -> ());
+  (try set_binary_mode_out stdout true with _ -> ());
+  (try set_binary_mode_out stderr true with _ -> ());
   try
     match Array.to_list Sys.argv with
     | [ _ ] -> run_host ()

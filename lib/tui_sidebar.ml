@@ -695,7 +695,7 @@ let server_storage_key : string option ref = ref None
 let set_server_storage_key key = server_storage_key := key
 
 let tabs_file_path () =
-  let state = (Global_paths.of_env Sys.getenv_opt).Global_paths.state in
+  let state = (Platform.Paths.of_env Sys.getenv_opt).Platform.Paths.state in
   let name =
     match !server_storage_key with
     | Some key -> "tabs-" ^ key ^ ".json"
@@ -894,7 +894,7 @@ let save_stored_tabs ?path ?(scope = "cwd") ~directory tabs =
    {initial:{dismissed:false}}): state/<channel>/tui/
    getting-started.json (context/storage.tsx). *)
 let onboarding_file_path () =
-  let state = (Global_paths.of_env Sys.getenv_opt).Global_paths.state in
+  let state = (Platform.Paths.of_env Sys.getenv_opt).Platform.Paths.state in
   Filename.concat state "latest/tui/getting-started.json"
 
 let onboarding_dismissed ?path () =
@@ -927,7 +927,7 @@ let dismiss_onboarding ?path () =
    plugin.<id>.view.json {"open":bool} (plugin/api.tsx storage
    prefix, context/storage.tsx file layout). *)
 let sidebar_view_path plugin =
-  let state = (Global_paths.of_env Sys.getenv_opt).Global_paths.state in
+  let state = (Platform.Paths.of_env Sys.getenv_opt).Platform.Paths.state in
   Filename.concat state ("latest/tui/plugin." ^ plugin ^ ".view.json")
 
 let load_sidebar_open ?path plugin =

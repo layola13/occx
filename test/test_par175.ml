@@ -64,7 +64,7 @@ let () =
   Unix.mkdir proj 0o755;
   Unix.mkdir (Filename.concat proj "sub") 0o755;
   Unix.mkdir (Filename.concat proj ".opencode") 0o755;
-  let paths : Global_paths.t =
+  let paths : Platform.Paths.t =
     {
       home = Filename.concat root "home";
       data = root;

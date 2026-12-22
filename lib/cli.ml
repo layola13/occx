@@ -52,7 +52,7 @@ let root_help =
   String.concat "\n"
     [
       "DESCRIPTION";
-      "  OpenCode command line interface (opencode-fast 0.1.185)";
+      "  OpenCode command line interface (opencode-fast 0.1.186)";
       "";
       "USAGE";
       "  opencode <subcommand> [flags] [<directory>]";
@@ -1175,12 +1175,12 @@ let log_trim_started = ref false
 
 let append_log_line line =
   try
-    let paths = Global_paths.current () in
-    Global_paths.ensure_directories paths;
+    let paths = Platform.Paths.current () in
+    Platform.Paths.ensure_directories paths;
     if not !log_trim_started then begin
       log_trim_started := true;
       let target =
-        Filename.concat paths.Global_paths.log "opencode.log"
+        Filename.concat paths.Platform.Paths.log "opencode.log"
       in
       Logging.trim target;
       (* fileLogger: repeat trim spaced LOG_TRIM_INTERVAL (1 hour)
@@ -1200,7 +1200,7 @@ let append_log_line line =
       open_out_gen
         [ Open_append; Open_creat; Open_binary ]
         0o666
-        (Filename.concat paths.Global_paths.log "opencode.log")
+        (Filename.concat paths.Platform.Paths.log "opencode.log")
     in
     output_string channel line;
     close_out channel
@@ -1245,7 +1245,7 @@ let print_logs_start args =
   else
     (* Directories still exist even when the INFO line is
        filtered out by the log level. *)
-    (try Global_paths.ensure_directories (Global_paths.current ())
+    (try Platform.Paths.ensure_directories (Platform.Paths.current ())
      with Sys_error _ | Unix.Unix_error _ -> ())
 
 let print_logs_failed cause =
@@ -1326,18 +1326,18 @@ let flush_deps_gate () =
   if !deps_gate_pending then begin
     deps_gate_pending := false;
     let gate =
-      Deps.gate
-        ~bin:(Some (Global_paths.current ()).bin)
-        ~state_dir:(Global_paths.current ()).state
+      Platform.Deps.gate
+        ~bin:(Some (Platform.Paths.current ()).bin)
+        ~state_dir:(Platform.Paths.current ()).state
         ~interactive:(Unix.isatty Unix.stdin && Unix.isatty Unix.stderr)
         ~read_line:(fun () ->
           try Some (input_line stdin) with End_of_file -> None)
         ~write:(fun text ->
           prerr_string text;
           flush stderr)
-        ~run_command:Deps.run_install ~euid:(Unix.geteuid ()) ()
+        ~run_command:Platform.Deps.run_install ~euid:(Unix.geteuid ()) ()
     in
-    match (gate.Deps.exit_code, gate.Deps.message) with
+    match (gate.Platform.Deps.exit_code, gate.Platform.Deps.message) with
     | Some code, message ->
         prerr_endline message;
         raise (Cli_exit code)
@@ -2425,7 +2425,7 @@ let filewatcher_enabled () =
    fff-off layer), so the gate is recorded for parity. *)
 let fff_enabled () =
   match Sys.getenv_opt "OPENCODE_DISABLE_FFF" with
-  | None -> Sys.os_type <> "Win32"
+  | None -> not Platform.is_windows
   | Some _ -> not (truthy_env "OPENCODE_DISABLE_FFF")
 
 (* server-process.ts simulation: truthy(OPENCODE_SIMULATE) swaps
@@ -2714,7 +2714,7 @@ let catalog_singletons : (string, catalog_singleton) Hashtbl.t =
 
 let catalog_singleton_mutex = Mutex.create ()
 
-let catalog_fetch_of (paths : Global_paths.t) =
+let catalog_fetch_of (paths : Platform.Paths.t) =
   let options =
     {
       (Catalog_fetch.default_options ~app_version:version
@@ -2759,7 +2759,7 @@ let catalog_fetch_of (paths : Global_paths.t) =
           Hashtbl.replace catalog_singletons key singleton;
           singleton)
 
-let load_catalog ?on_refresh (paths : Global_paths.t) =
+let load_catalog ?on_refresh (paths : Platform.Paths.t) =
   (* Simulation backend (simulation/src/backend): the models route
      answers an empty catalog; providers come from seeded config. *)
   if simulation_enabled () then begin
@@ -2866,7 +2866,7 @@ let load_catalog ?on_refresh (paths : Global_paths.t) =
 (* Populate only (file/cache/bundled), never the network refresh:
    for commands the original answers from the already-running
    service without waiting on a catalog fetch (auth export). *)
-let load_catalog_cached (paths : Global_paths.t) =
+let load_catalog_cached (paths : Platform.Paths.t) =
   if simulation_enabled () then []
   else
     let singleton = catalog_fetch_of paths in
@@ -2878,7 +2878,7 @@ let load_catalog_cached (paths : Global_paths.t) =
    for flag checks the original resolves before starting or
    contacting a server (machine commands). *)
 let load_config_only () =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let start = Sys.getcwd () in
   try
     let sources = discover_sources paths start in
@@ -3032,7 +3032,7 @@ let insert_console_entry = insert_remote_entries
    for the serve location (dual-serve v2.5.1, par164). *)
 let config_entries_json_for directory =
   try
-    let paths = Global_paths.current () in
+    let paths = Platform.Paths.current () in
     let sources = discover_sources paths directory in
     let loaded =
       Config_load.load
@@ -3051,7 +3051,7 @@ let config_entries_json_for directory =
    Sys.Break. *)
 let configured_shell_for directory =
   try
-    let paths = Global_paths.current () in
+    let paths = Platform.Paths.current () in
     let sources = discover_sources paths directory in
     let loaded =
       Config_load.load
@@ -3059,7 +3059,7 @@ let configured_shell_for directory =
         ~paths ~sources ~start:directory ()
     in
     Some
-      (Shell_select.resolve Shell_select.Config
+      (Platform.Shell.resolve Platform.Shell.Config
          loaded.Config_load.config.Config.shell)
   with
   | Sys.Break -> raise Sys.Break
@@ -3336,7 +3336,7 @@ let copilot_discovered :
 
 let load_context ?(defer_plugins = false) ?(defer_catalog = false)
     ?(tolerate_config_defect = false) () =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let start = Sys.getcwd () in
   let config, config_entries =
     try
@@ -5552,7 +5552,7 @@ let runner_config ?session ?tools ?kind ?output_cap ?verbatim_system
         })
       (recent_model ctx)
   in
-  let state_dir = (Global_paths.current ()).state in
+  let state_dir = (Platform.Paths.current ()).state in
   (try Unix.mkdir state_dir 0o700 with _ -> ());
   let catalog_context =
     Option.map (fun build -> build ctx session) !catalog_context_hook
@@ -5717,7 +5717,7 @@ let register_reference_config ?directory ctx service =
    with
   | Some unregister -> unregister ()
   | None -> ());
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let infos =
     Server_seed.references ~directory ~home:paths.home
       ~repos:paths.repos ctx.config_entries
@@ -5781,7 +5781,7 @@ let reference_service_of ?directory ctx =
   with
   | Some service -> service
   | None ->
-      let paths = Global_paths.current () in
+      let paths = Platform.Paths.current () in
       let db = Option.map Store_wiring.db ctx.wired in
       let ensure (input : Reference.ensure_input) =
         ignore
@@ -5882,7 +5882,7 @@ let mcp_skill_registry () =
 (* Builtin skills (plugin/skill.ts, codemode-agents.ts): registered
    first, config/MCP skills override by id keeping position. *)
 let builtin_skills ctx =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let api = flag_enabled ctx "opencode_api" in
   let opencode_content =
     if not api then Skill_builtins.opencode_md
@@ -5941,27 +5941,12 @@ let builtin_skills ctx =
               ~default:"Unavailable: shell environment variable is not set")
   in
   let uname args =
-    Shell_select.uname_field
+    Platform.uname_field
       (match args with "-m" -> 1 | "-r" -> 2 | _ -> 0)
   in
-  let os_type =
-    match uname "-s" with
-    | "Linux" -> "Linux"
-    | "Darwin" -> "Darwin"
-    | other -> other
-  in
-  let platform =
-    match String.lowercase_ascii os_type with
-    | "linux" -> "linux"
-    | "darwin" -> "darwin"
-    | other -> other
-  in
-  let arch =
-    match uname "-m" with
-    | "x86_64" -> "x64"
-    | "aarch64" | "arm64" -> "arm64"
-    | other -> other
-  in
+  let os_type = uname "-s" in
+  let platform = Platform.node_platform in
+  let arch = Platform.arch in
   let report_content =
     String.concat "\n"
       [
@@ -5980,7 +5965,7 @@ let builtin_skills ctx =
         "- Active plugins: "
         ^ (if plugins = [] then "None found in config"
            else String.concat ", " plugins);
-        "- Log directory: " ^ paths.Global_paths.log;
+        "- Log directory: " ^ paths.Platform.Paths.log;
       ]
   in
   let skill id name description content files : Instructions.skill =
@@ -6014,7 +5999,7 @@ let builtin_skills ctx =
   else []
 
 let skills_of ?directory ctx =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let directory = Option.value directory ~default:(Sys.getcwd ()) in
   (* config/discovery.ts sources: global, project .opencode
      ancestors root->cwd, managed system last; claude/agents roots
@@ -6038,8 +6023,8 @@ let skills_of ?directory ctx =
      project's skills entries (url, ~/, glob) into plain, /tmp,
      and sibling-project locations (par182 dual-serve). *)
   let configured =
-    let absolute = Global_paths.resolve_path (Sys.getcwd ()) directory in
-    if absolute = Global_paths.resolve_path (Sys.getcwd ()) (Sys.getcwd ())
+    let absolute = Platform.Paths.resolve_path (Sys.getcwd ()) directory in
+    if absolute = Platform.Paths.resolve_path (Sys.getcwd ()) (Sys.getcwd ())
     then Option.value ctx.config.Config.skills ~default:[]
     else
       try
@@ -6154,7 +6139,7 @@ let skills_of ?directory ctx =
           (Mcp_skill.skills registry)
 
 let system_parts_for ?directory ?session ctx agent =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let directory = Option.value directory ~default:(Sys.getcwd ()) in
   (* skill/instructions.ts: guidance over the full registry
      (builtin, compat, config, MCP), deny-filtered by the
@@ -7993,7 +7978,7 @@ let wait_handler_of ctx ~session =
         (jobs ())
     in
     let save text =
-      let paths = Global_paths.current () in
+      let paths = Platform.Paths.current () in
       let directory =
         Filename.concat (Filename.concat paths.data "tool-output") ""
       in
@@ -8605,7 +8590,7 @@ let namespace_handler_of ctx ~session ~run_child =
       catalog = ctx.catalog;
       project_id = session.Session.projectID;
       directory = session_directory session;
-      home = (Global_paths.current ()).home;
+      home = (Platform.Paths.current ()).home;
       gates = namespace_gates ~session_id:session.Session.id ctx;
       persist = persist_session ctx;
       deliver_prompt =
@@ -9629,7 +9614,7 @@ let media_handler_of ctx ~session ~(agent : Agent.info) =
               | Some path ->
                   media_strip_extension (media_resolve_path ~cwd path)
               | None ->
-                  let paths = Global_paths.current () in
+                  let paths = Platform.Paths.current () in
                   Filename.concat
                     (Filename.concat
                        (Filename.concat paths.tmp "images")
@@ -9895,7 +9880,7 @@ let media_handler_of ctx ~session ~(agent : Agent.info) =
               match string_field input "path" with
               | Some path -> media_resolve_path ~cwd path
               | None ->
-                  let paths = Global_paths.current () in
+                  let paths = Platform.Paths.current () in
                   Filename.concat
                     (Filename.concat
                        (Filename.concat paths.tmp "videos")
@@ -11393,9 +11378,9 @@ and ensure_codemode ?ask ?saved ctx (session : Session.t) ~agent_id
       ~subagent_join:(flag_of ctx "subagent_join")
       ~codemode_shell_timeout:(flag_of ctx "codemode_shell_timeout")
       ~shell_name:
-        (Shell_select.name
-           (Shell_select.resolve_service ctx.config_wire.Config_wire.shell
-              Shell_select.Compat))
+        (Platform.Shell.name
+           (Platform.Shell.resolve_service ctx.config_wire.Config_wire.shell
+              Platform.Shell.Compat))
       ~gates
       ?artifact_description:
         (if gates.Tool_namespace.artifacts then
@@ -11589,7 +11574,7 @@ and ensure_codemode ?ask ?saved ctx (session : Session.t) ~agent_id
         ~full_codemode:(flag_of ctx "full_codemode")
         ~tool_output:ctx.config_wire.Config_wire.tool_output
         ~shell_select:ctx.config_wire.Config_wire.shell ~agent_id
-        ~home:(Global_paths.current ()).home
+        ~home:(Platform.Paths.current ()).home
         ~simulated_tools:
           (simulated_permission_list (snd (simulated_tools_snapshot ())))
         ?simulated_handler:
@@ -11725,7 +11710,7 @@ and ensure_codemode ?ask ?saved ctx (session : Session.t) ~agent_id
       Shell_registry.make
         ~output_dir:
           (Filename.concat
-             (Filename.concat (Global_paths.current ()).data
+             (Filename.concat (Platform.Paths.current ()).data
                 Shell_registry.directory_name)
              (let project = project_id_of (session_directory session) in
               if project = "" then "global" else project))
@@ -11751,8 +11736,8 @@ and ensure_codemode ?ask ?saved ctx (session : Session.t) ~agent_id
          ~codemode_timeout:(flag_of ctx "codemode_shell_timeout")
          ~subagent_join:(flag_of ctx "subagent_join")
          ~shell:
-           (Shell_select.resolve_service ctx.config_wire.Config_wire.shell
-              Shell_select.Compat)
+           (Platform.Shell.resolve_service ctx.config_wire.Config_wire.shell
+              Platform.Shell.Compat)
          ~max_lines:
            ctx.config_wire.Config_wire.tool_output.Tool_output.limits
              .max_lines
@@ -11826,7 +11811,7 @@ and ensure_codemode ?ask ?saved ctx (session : Session.t) ~agent_id
             (* Same internal boundary as the file tools: the cwd
                or the project worktree, not the cwd alone. *)
             project_directory = System_prompt.project_directory cwd;
-            home = (Global_paths.current ()).home;
+            home = (Platform.Paths.current ()).home;
             environment_id = "local";
             type_following =
               (fun absolute ->
@@ -11980,9 +11965,9 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
       ~decision:(media_models ctx "decision" <> [])
       ~codemode_shell_timeout:(flag "codemode_shell_timeout")
       ~shell_name:
-        (Shell_select.name
-           (Shell_select.resolve_service ctx.config_wire.Config_wire.shell
-              Shell_select.Compat))
+        (Platform.Shell.name
+           (Platform.Shell.resolve_service ctx.config_wire.Config_wire.shell
+              Platform.Shell.Compat))
       (* environment.local / local id: a workspace sandbox session
          (workspaceID set) registers neither move/worktree/
          cross-session nor machine/automation. *)
@@ -12484,7 +12469,7 @@ and stream_turn_depth ?ask ?on_retry ctx ~depth ~overflow_recovered ~session
                 ~tool_output:ctx.config_wire.Config_wire.tool_output
                 ~shell_select:ctx.config_wire.Config_wire.shell
                 ~agent_id:agent.Agent.id
-                ~home:(Global_paths.current ()).home
+                ~home:(Platform.Paths.current ()).home
                 ~simulated_tools:
                   (simulated_permission_list simulated_tools)
                 ?simulated_handler:
@@ -13666,7 +13651,7 @@ let read_piped_input ?(grace = piped_input_grace_seconds) ~has_message fd =
   let some_of text = match text with "" -> None | text -> Some text in
   if not has_message then some_of (read_fd_all fd)
   else
-    match Unix.select [ fd ] [] [] grace with
+    match Platform.Process.select [ fd ] [] [] grace with
     | [], _, _ -> None
     | _ -> some_of (read_fd_all fd)
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> None
@@ -13675,7 +13660,7 @@ let read_piped_input ?(grace = piped_input_grace_seconds) ~has_message fd =
    service over the current project checkout, config worktree
    directory applied, stored inventory seeded with the root. *)
 let worktree_wiring ctx ~directory =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let project_id = project_id_of directory in
   let checkout =
     match Worktree.git_discover directory with
@@ -13738,7 +13723,7 @@ let () = worktree_wiring_hook := Some worktree_wiring
    session directory may be gone (location recovery), so the
    checkout comes from the project row, not git discovery. *)
 let workspace_wiring_for_session ctx (session : Session.t) =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let checkout =
     match ctx.wired with
     | Some wired -> (
@@ -13915,8 +13900,16 @@ let run_remote ~endpoint ~(options : Run_cmd.options) ~sink ~directory ~piped =
         ~deadline:(Unix.gettimeofday () +. 30.0)
         ()
     with
-    | Error _ -> None
+    | Error message ->
+        Debug_log.logf "run_remote %s %s error: %s" method_ path message;
+        None
     | Ok collected -> (
+        Debug_log.logf "run_remote %s %s raw_bytes=%d status=%d stderr=%s"
+          method_ path (String.length collected.raw)
+          (Http_engine.exit_code collected.status) collected.stderr;
+        Debug_log.logf "run_remote raw=%S"
+          (String.sub collected.raw 0
+             (min 400 (String.length collected.raw)));
         match Http_engine.split_head collected.raw with
         | Some (code, _headers, text) -> Some (code, text)
         | None -> None)
@@ -15107,9 +15100,10 @@ let run_command args =
                   ~autostart:false ~mismatch:`Ignore ~version
                   ~standalone_command:[ self_executable (); "serve" ]
                   ~command:[ self_executable (); "serve"; "--service" ]
-                  (Global_paths.current ()) ()
+                  (Platform.Paths.current ()) ()
               with
               | Error message ->
+                  Debug_log.logf "run resolve_connection error: %s" message;
                   Run_cmd.report_error ~sink
                     ~format:options.Run_cmd.format message;
                   1
@@ -15157,7 +15151,10 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
           if Unix.isatty Unix.stdin then (Unix.stdin, fun () -> ())
           else
             try
-              let fd = Unix.openfile "/dev/tty" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
+              let fd =
+                Unix.openfile Platform.Terminal.controlling_terminal_path
+                  [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
+              in
               (fd, fun () -> Unix.close fd)
             with Unix.Unix_error _ -> (Unix.stdin, fun () -> ())
         in
@@ -16222,18 +16219,21 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                     };
                 })
           in
-          let original = Unix.tcgetattr input_fd in
-          let raw =
-            {
-              original with
-              Unix.c_icanon = false;
-              c_echo = false;
-              c_isig = false;
-              c_ixon = false;
-              c_icrnl = false;
-              c_vmin = 1;
-              c_vtime = 0;
-            }
+          (* Windows: console VT raw mode (Enter is CR, ctrl+c
+             is a byte); POSIX: the exact termios transform. *)
+          let term_mode =
+            Platform.Terminal.create input_fd ~windows:Platform.Terminal.Raw_no_isig
+              (fun original ->
+                {
+                  original with
+                  Unix.c_icanon = false;
+                  c_echo = false;
+                  c_isig = false;
+                  c_ixon = false;
+                  c_icrnl = false;
+                  c_vmin = 1;
+                  c_vtime = 0;
+                })
           in
           let exit_now = ref false in
           let open_editor () =
@@ -16269,11 +16269,11 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                  close_out oc;
                  print_string "\027[?2004l";
                  flush stdout;
-                 Unix.tcsetattr input_fd Unix.TCSANOW original;
+                 Platform.Terminal.restore term_mode;
                  let code =
                    Sys.command (editor ^ " " ^ Filename.quote file)
                  in
-                 Unix.tcsetattr input_fd Unix.TCSANOW raw;
+                 Platform.Terminal.apply term_mode;
                  print_string "\027[?2004h";
                  flush stdout;
                  if code = 0 then begin
@@ -16312,7 +16312,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                            };
                        })
                with _ ->
-                 (try Unix.tcsetattr input_fd Unix.TCSANOW raw with _ -> ());
+                 (try Platform.Terminal.apply term_mode with _ -> ());
                  print_string "\027[?2004h";
                  flush stdout;
                  Mini_live.engine_update engine (fun state ->
@@ -17398,10 +17398,10 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
             (try clear_mini_program_status () with _ -> ());
             print_string "\027[?1000l\027[?1006l\027[?2004l";
             flush stdout;
-            Unix.tcsetattr input_fd Unix.TCSANOW original;
+            Platform.Terminal.restore term_mode;
             close_input ()
           in
-          Unix.tcsetattr input_fd Unix.TCSANOW raw;
+          Platform.Terminal.apply term_mode;
           print_string "\027[?2004h";
           flush stdout;
           (* one bounded OSC 10/11 probe for plugin frontends;
@@ -17909,7 +17909,7 @@ let mini_command ?(plugin_frontend = false) ?layout ?renderer_path args =
                  with Sys_error _ -> None
                in
                let mini_config =
-                 let paths = Global_paths.current () in
+                 let paths = Platform.Paths.current () in
                  (* Whole-document Info decode first: a
                     schema-invalid section anywhere drops the
                     document (file -> content-only, env -> dropped
@@ -17924,7 +17924,7 @@ let mini_command ?(plugin_frontend = false) ?layout ?renderer_path args =
                  let file =
                    Option.bind
                      (cli_config_text
-                        (Filename.concat paths.Global_paths.config
+                        (Filename.concat paths.Platform.Paths.config
                            "cli.json"))
                      decoded
                  in
@@ -17994,7 +17994,7 @@ let dedup_targets targets =
     [] targets
 
 let plugins_of_ctx ctx =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let entries, _diagnostics = Plugin.entries_of_config ctx.config in
   (* Config documents merge in load order with plugins
      concatenated (OPENCODE_CONFIG_CONTENT last among user
@@ -18111,7 +18111,7 @@ let terminal_panel_lines () =
            terminals
 
 let config_watcher_hook :
-    (context -> paths:Global_paths.t -> directory:string -> unit)
+    (context -> paths:Platform.Paths.t -> directory:string -> unit)
     option ref =
   ref None
 
@@ -18119,7 +18119,7 @@ let config_watcher_hook :
    same domain rebuild the watcher performs; installed where the
    watcher is defined below. *)
 let config_reload_hook :
-    (context -> paths:Global_paths.t -> directory:string ->
+    (context -> paths:Platform.Paths.t -> directory:string ->
      (unit, string) result)
     option ref =
   ref None
@@ -18277,7 +18277,7 @@ let explicit_server_endpoint parsed =
         Error "--server and --standalone cannot be combined"
       else
         match
-          Service.resolve_connection (Global_paths.current ())
+          Service.resolve_connection (Platform.Paths.current ())
             ~server:
               (match Service.infer_server_url url with
                | Ok inferred -> inferred
@@ -18369,7 +18369,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
       (auto
       ||
       let path =
-        Filename.concat (Global_paths.current ()).config "cli.json"
+        Filename.concat (Platform.Paths.current ()).config "cli.json"
       in
       match
         (try
@@ -18387,7 +18387,10 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
           | None -> false)
       | Error _ -> false)
   in
+  Debug_log.logf "root_tui: enter stdin_tty=%b stdout_tty=%b"
+    (Unix.isatty Unix.stdin) (Unix.isatty Unix.stdout);
   let ctx = load_context ~defer_plugins:true ~defer_catalog:true () in
+  Debug_log.log "root_tui: context loaded";
   (* Local frontend: run the video recovery sweep the managed
      service boot would have run. A remote --server TUI leaves
      the rows to that server. *)
@@ -18400,7 +18403,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
      commands and any setup failure in the home footer *)
   (match !config_watcher_hook with
    | Some start ->
-       start ctx ~paths:(Global_paths.current ()) ~directory
+       start ctx ~paths:(Platform.Paths.current ()) ~directory
    | None -> ());
   (* root --server: the TUI reads the remote server's sessions
      (directory-scoped) and drives prompts over its API, like
@@ -18829,7 +18832,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
           (take_turn_error session.Session.id message);
         Error message
   in
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let tokens, cost, _, _, _ = Tui_wiring.usage_of_session session in
   let env : Tui_data.env =
     {
@@ -19021,7 +19024,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
       ~skills:
         (if light then Tui_dialogs.Loaded []
          else
-           let paths = Global_paths.current () in
+           let paths = Platform.Paths.current () in
            let sources =
              Instructions.resolve_sources
                ~config_directories:
@@ -19042,7 +19045,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
       ~references:
         (if light then []
          else
-           let paths = Global_paths.current () in
+           let paths = Platform.Paths.current () in
            Server_seed.references ~directory ~home:paths.home
              ~repos:paths.repos ctx.config_entries
            |> List.filter_map (fun item ->
@@ -19259,10 +19262,13 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
             staying at the catalog-parse high-water mark is the
             cheaper trade on a desktop TUI. *)
        ());
+  Debug_log.log "root_tui: building light data";
+  let light_data = build_data ~light:true () in
+  Debug_log.log "root_tui: entering Tui_wiring.run";
   let code =
     Tui_wiring.run ?model ?provider ?variant ~auto:!auto ~directory
       ?initial_prompt
-      ~data:(build_data ~light:true ())
+      ~data:light_data
       ~hooks:
         {
           (Tui_wiring.hooks_of_env env) with
@@ -19565,7 +19571,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
             (fun () ->
               match !config_reload_hook with
               | Some reload ->
-                  reload ctx ~paths:(Global_paths.current ())
+                  reload ctx ~paths:(Platform.Paths.current ())
                     ~directory
               | None -> Ok ());
           on_workspace_delete =
@@ -19777,6 +19783,33 @@ let clack_lines prefix message =
          else Printf.printf "\xe2\x94\x82  %s\n" line);
   flush stdout
 
+(* Open [url] in the default browser, detached, output discarded.
+   Windows uses explorer.exe, not [cmd /c start]: start re-parses the
+   URL as shell syntax, so the [&] in an OAuth query string would
+   split it into separate commands; explorer takes the URL as one
+   argument and hands it to the default browser.  Unix keeps the
+   historical xdg-open/open choice.  Spawn failure on Unix still
+   exits 127 in the child (best effort, [Ok]); on Windows
+   CreateProcess raises in the parent, reported as [Error]. *)
+let open_url_detached url =
+  match Platform.Open.argv url with
+  | None -> Error "Could not open the browser"
+  | Some argv -> (
+      let program = argv.(0) in
+      try
+        let devnull =
+          Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_WRONLY ]
+            0o600
+        in
+        Fun.protect
+          ~finally:(fun () -> try Unix.close devnull with _ -> ())
+          (fun () ->
+            ignore
+              (Platform.Process.spawn ~prog:program ~argv
+                 ~stdin:Unix.stdin ~stdout:devnull ~stderr:devnull ());
+            Ok ())
+      with _ -> Error "Could not open the browser")
+
 let auth_emit = function
   | Auth_login.Intro message ->
       Printf.printf "\xe2\x94\x8c  %s\n" message;
@@ -19797,25 +19830,7 @@ let auth_emit = function
   | Auth_login.Log_message message -> clack_lines "\xe2\x94\x82" message
   | Auth_login.Open_url url ->
       (* ui/prompt.ts openUrl: best effort, URL already printed. *)
-      let opener =
-        if Sys.file_exists "/usr/bin/xdg-open" then Some "xdg-open"
-        else if Sys.file_exists "/usr/bin/open" then Some "open"
-        else None
-      in
-      (match opener with
-       | Some program -> (
-           match Unix.fork () with
-           | 0 ->
-               let devnull =
-                 Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0o600
-               in
-               Unix.dup2 devnull Unix.stdout;
-               Unix.dup2 devnull Unix.stderr;
-               (try Unix.execvp program [| program; url |] with _ -> ());
-               exit 127
-           | _ -> ()
-           | exception _ -> ())
-       | None -> ())
+      ignore (open_url_detached url)
 
 let auth_fail message =
   (* handlePromptErrors: log.error + outro "Failed", exit 1. The
@@ -20416,15 +20431,21 @@ let auth_prompt_select message options =
 let auth_prompt_secret message =
   Printf.printf "\xe2\x94\x82\n\xe2\x97\x86  %s\n\xe2\x94\x82  > " message;
   flush stdout;
-  let original = Unix.tcgetattr Unix.stdin in
-  let quiet = { original with Unix.c_echo = false } in
-  Unix.tcsetattr Unix.stdin Unix.TCSANOW quiet;
+  (* Windows: console echo off, line input kept (Enter submits
+     the line; strip the CR input_line leaves).  POSIX: the
+     exact echo-off termios.  A non-console stdin on Windows
+     captures nothing and the prompt still reads a line. *)
+  let term_mode =
+    Platform.Terminal.create Unix.stdin ~windows:Platform.Terminal.Echo_off
+      (fun original -> { original with Unix.c_echo = false })
+  in
+  Platform.Terminal.apply term_mode;
   let result =
     match input_line stdin with
-    | line -> Ok line
+    | line -> Ok (Platform.Terminal.strip_line_cr line)
     | exception End_of_file -> Error "Cancelled"
   in
-  Unix.tcsetattr Unix.stdin Unix.TCSANOW original;
+  Platform.Terminal.restore term_mode;
   print_newline ();
   result
 
@@ -20509,7 +20530,7 @@ let auth_http_get_json ~url ~headers =
 let oauth_transport = Oauth_exec.curl_transport
 
 let oauth_storage_path () =
-  Filename.concat (Global_paths.current ()).state "plugin-storage.json"
+  Filename.concat (Platform.Paths.current ()).state "plugin-storage.json"
 
 let oauth_storage_load () =
   match
@@ -20967,26 +20988,7 @@ let auth_credential_rename ctx id label =
       if Credential.update ctx.credentials id ~label () then Ok ()
       else Error "Credential not found"
 
-let connect_open_url url =
-  let opener =
-    if Sys.file_exists "/usr/bin/xdg-open" then Some "xdg-open"
-    else if Sys.file_exists "/usr/bin/open" then Some "open"
-    else None
-  in
-  match opener with
-  | None -> Error "Could not open the browser"
-  | Some program -> (
-      match Unix.fork () with
-      | 0 ->
-          let devnull =
-            Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0o600
-          in
-          Unix.dup2 devnull Unix.stdout;
-          Unix.dup2 devnull Unix.stderr;
-          (try Unix.execvp program [| program; url |] with _ -> ());
-          exit 127
-      | _ -> Ok ()
-      | exception _ -> Error "Could not open the browser")
+let connect_open_url url = open_url_detached url
 
 let build_connect_executor ctx =
   Connect_exec.create
@@ -21750,13 +21752,14 @@ let export_picker sessions =
     in
     (filtered, lines)
   in
-  let original = Unix.tcgetattr Unix.stdin in
-  let raw =
-    { original with Unix.c_icanon = false; c_echo = false; c_vmin = 1;
-      c_vtime = 0 }
+  let term_mode =
+    Platform.Terminal.create Unix.stdin ~windows:Platform.Terminal.Raw_isig
+      (fun original ->
+        { original with Unix.c_icanon = false; c_echo = false; c_vmin = 1;
+          c_vtime = 0 })
   in
-  Unix.tcsetattr Unix.stdin Unix.TCSANOW raw;
-  let restore () = Unix.tcsetattr Unix.stdin Unix.TCSANOW original in
+  Platform.Terminal.apply term_mode;
+  let restore () = Platform.Terminal.restore term_mode in
   let drawn = ref 0 in
   let draw lines =
     if !drawn > 0 then
@@ -21790,7 +21793,7 @@ let export_picker sessions =
         match Bytes.get buf 0 with
         | '\027' -> (
             (* arrow keys arrive as ESC [ A/B; a bare Escape cancels *)
-            let ready, _, _ = Unix.select [ Unix.stdin ] [] [] 0.05 in
+            let ready, _, _ = Platform.Process.select [ Unix.stdin ] [] [] 0.05 in
             if ready = [] then begin
               finish
                 [ "┌  Export session"; "│";
@@ -22629,7 +22632,7 @@ let acp_command args =
              overlay is not re-derived per location). *)
           let acp_catalog ~cwd =
             ensure_catalog ctx;
-            let paths = Global_paths.current () in
+            let paths = Platform.Paths.current () in
             let config, config_entries, agents =
               if
                 Acp.resolve_directory cwd
@@ -23324,7 +23327,7 @@ let service_get_command args =
           | key :: name :: _ -> (Some key, Some name)
         in
         match
-          Service.service_get (Global_paths.current ()) ?key ?name ()
+          Service.service_get (Platform.Paths.current ()) ?key ?name ()
         with
         | Ok output ->
             print_endline output;
@@ -23355,7 +23358,7 @@ let service_set_command args =
               match rest with [] -> None | v :: _ -> Some v
             in
             match
-              Service.service_set (Global_paths.current ())
+              Service.service_set (Platform.Paths.current ())
                 ~stop_service:(fun () -> Service.stop ()) ~key ~value
                 ?nested_value ()
             with
@@ -23382,7 +23385,7 @@ let service_unset_command args =
         | key :: rest -> (
             let name = match rest with [] -> None | n :: _ -> Some n in
             match
-              Service.service_unset (Global_paths.current ())
+              Service.service_unset (Platform.Paths.current ())
                 ~stop_service:(fun () -> Service.stop ()) ~key ?name ()
             with
             | Ok () -> 0
@@ -23599,6 +23602,7 @@ let () =
 let serve_signal_exit_code = ref 0
 
 let serve_with_events paths (options : Service.serve_options) server_ctx =
+  Debug_log.log "serve stage: enter";
   (* app-assets.ts load(): OPENCODE_WEB_DIR disk bundle registers
      for serveUI and wins over the embedded web bundle
      (lib/web_bundle.ml); without it the embedded UI serves. *)
@@ -23659,6 +23663,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
             in
             attempt ()
           in
+          Debug_log.log "serve stage: listening";
           let bound_port = Http_server.port_of_socket fd in
           Http_server.set_server_port bound_port;
           (* process.ts: the server's own port is reserved against
@@ -23666,6 +23671,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
           Server_gap.add_browser_reserved_port Server_gap.default_state
             bound_port;
           Server_gap.configure ~password:resolved.password ();
+          Debug_log.log "serve stage: configured";
           let url = Service.service_url resolved.hostname bound_port in
           (* server.info: bound url + machine hostname
              (handlers/server.ts ServerInfo). *)
@@ -23701,6 +23707,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
                let loop_url = Service.service_url loopback bound_port in
                loop_url :: List.filter (fun u -> u <> loop_url) urls
              else [ url ]);
+          Debug_log.log "serve stage: urls";
           server_ctx.Server_handlers.hostname <-
             (try Some (Unix.gethostname ()) with _ -> None);
           let info =
@@ -23721,12 +23728,28 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
              | _ -> ());
             Service.write_info file info
           end;
+          Debug_log.log "serve stage: printing";
           (match resolved.mode with
            | Service.Stdio_mode ->
-               print_endline
-                 (Json.to_string
-                    (Json.Object [ ("url", Json.String url) ]));
-               flush stdout
+               (* Readiness line for the parent's pipe: write the
+                  fd directly.  The stdout channel flush raises
+                  Sys_error("Invalid argument") on Windows when
+                  stdout is the standalone pipe (CI gate), which
+                  killed serve before it could report readiness. *)
+               let line =
+                 Json.to_string
+                   (Json.Object [ ("url", Json.String url) ])
+                 ^ "\n"
+               in
+               let bytes = Bytes.unsafe_of_string line in
+               let rec write_all offset =
+                 if offset < Bytes.length bytes then
+                   write_all
+                     (offset
+                      + Unix.write Unix.stdout bytes offset
+                          (Bytes.length bytes - offset))
+               in
+               write_all 0
            | Service.Default | Service.Service_mode ->
                print_endline ("server listening on " ^ url);
                if
@@ -23734,6 +23757,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
                  && not resolved.environment_password
                then print_endline ("server password " ^ resolved.password);
                flush stdout);
+          Debug_log.log "serve stage: printed";
           let producer =
             Server_events.of_context server_ctx (Server_sse.create_bus ())
           in
@@ -23755,6 +23779,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
               (fun ~session_id ~delta ~text ~initial ->
                 Server_events.instructions_updated producer ~session_id
                   ~delta ~text ~initial);
+          Debug_log.log "serve stage: producer";
           let last_check = ref (Unix.gettimeofday ()) in
           let replaced = ref false in
           (* server-process.ts waitForStdinClose: --stdio serves
@@ -23773,6 +23798,7 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
                 signal_stop := true)
               ()
           in
+          Debug_log.log "serve stage: deadline installed";
           if resolved.mode = Service.Stdio_mode then
             ignore
               (Thread.create
@@ -23803,8 +23829,10 @@ let serve_with_events paths (options : Service.serve_options) server_ctx =
                 !replaced
               end
           in
+          Debug_log.log "serve stage: serve_fd";
           Server_events.serve_fd ~password:resolved.password ~should_stop
             ~ctx:server_ctx producer fd;
+          Debug_log.log "serve stage: serve_fd returned";
           Unix.close fd;
           if resolved.mode = Service.Service_mode then
             (match Service.read_info file with
@@ -24075,7 +24103,7 @@ let server_agent_json (agent : Agent.info) =
                agent.permissions) );
       ])
 
-let seed_server_lists ctx (paths : Global_paths.t) directory =
+let seed_server_lists ctx (paths : Platform.Paths.t) directory =
   (* skill.list / skill.file are location-scoped: a request naming
      another directory answers that location's registry, not the
      static seed for the serve directory. *)
@@ -24755,11 +24783,11 @@ let execute_server_command ctx ~directory ~mcp_registry ~session_id ~name
           let run_shell command =
             try
               let shell =
-                let selected = Shell_select.environment () in
+                let selected = Platform.Shell.environment () in
                 try Unix.realpath selected with _ -> selected
               in
               let argv =
-                shell :: Shell_select.args shell command
+                shell :: Platform.Shell.args shell command
                 |> List.map Filename.quote |> String.concat " "
               in
               let channel =
@@ -25012,7 +25040,7 @@ let configure_automation_hooks ctx ~mcp_registry =
       if directory = "" then ctx.config.Config.automations
       else
         try
-          let paths = Global_paths.current () in
+          let paths = Platform.Paths.current () in
           let sources = discover_sources paths directory in
           let mtimes = config_mtimes sources in
           match Hashtbl.find_opt directory_config_cache directory with
@@ -25343,7 +25371,7 @@ let configure_server_hooks ctx ~directory ~mcp_registry =
                   if host <> Unix.gethostname () then true
                   else
                     try
-                      Unix.kill pid 0;
+                      Platform.Process.kill pid Platform.Process.Probe;
                       true
                     with Unix.Unix_error (Unix.EPERM, _, _) -> true
                     | Unix.Unix_error _ -> false
@@ -25592,7 +25620,7 @@ let serve_command args =
                  require_positionals ~help:serve_help ~max:0 parsed;
                  flush_deps_gate ();
                  let ctx = load_context ~tolerate_config_defect:true () in
-                 let paths = Global_paths.current () in
+                 let paths = Platform.Paths.current () in
                  let directory = Sys.getcwd () in
                  (* Database-backed services attach before serving:
                     space rows/epoch, machine registry/invitations
@@ -25960,7 +25988,7 @@ let mcp_add_command args =
                            (/$bunfs/root/chunk-8zpbk6kj.js:2:352)" ])
              | Ok server ->
                  let directory =
-                   if input.global then (Global_paths.current ()).config
+                   if input.global then (Platform.Paths.current ()).config
                    else Sys.getcwd ()
                  in
                  let config_path = Mcp.resolve_config_path directory in
@@ -26300,14 +26328,14 @@ let mcp_authorize ctx (plan : Mcp_wiring.auth_plan) =
               | _ -> ());
               clack_log "◇" (Mcp_remote.authorize_instructions plan.server.name);
               Printf.printf "│  %s\n%!" url;
-              let opener =
-                if Sys.file_exists "/usr/bin/open" then "open" else "xdg-open"
-              in
               ignore
-                (try
-                   Unix.create_process opener [| opener; url |] Unix.stdin
-                     Unix.stdout Unix.stderr
-                 with _ -> -1);
+                (match Platform.Open.argv url with
+                 | None -> -1
+                 | Some argv -> (
+                     try
+                       Unix.create_process argv.(0) argv Unix.stdin
+                         Unix.stdout Unix.stderr
+                     with _ -> -1));
               Ok ());
           wait_callback =
             (fun () ->
@@ -26316,7 +26344,7 @@ let mcp_authorize ctx (plan : Mcp_wiring.auth_plan) =
                   Error
                     "OAuth callback listener is not available for this redirect_uri"
               | Some sock -> (
-                  match Unix.select [ sock ] [] [] 300.0 with
+                  match Platform.Process.select [ sock ] [] [] 300.0 with
                   | [], _, _ -> Error "OAuth authorization timed out"
                   | _ ->
                       let client, _ = Unix.accept ~cloexec:true sock in
@@ -26700,7 +26728,7 @@ let plugin_cache_key spec =
 
 let plugin_install_dir paths spec =
   let base =
-    Filename.concat (Filename.concat paths.Global_paths.cache "npm")
+    Filename.concat (Filename.concat paths.Platform.Paths.cache "npm")
       (plugin_cache_key spec)
   in
   let generations =
@@ -26720,7 +26748,7 @@ let plugin_install_dir paths spec =
    entrypoint, and a package lists only when installed in the npm
    cache with a TUI entrypoint (npm.resolve + Host.resolve). *)
 let tui_plugin_rows paths =
-  let config_path = Filename.concat paths.Global_paths.config "cli.json" in
+  let config_path = Filename.concat paths.Platform.Paths.config "cli.json" in
   cli_config_plugins config_path
   |> List.filter_map plugin_entry_target
   |> List.filter (fun target -> not (Plugin.is_skipped_target target))
@@ -26732,7 +26760,7 @@ let tui_plugin_rows paths =
            else if
              String.starts_with ~prefix:"./" target
              || String.starts_with ~prefix:"../" target
-           then Some (Filename.concat paths.Global_paths.config target)
+           then Some (Filename.concat paths.Platform.Paths.config target)
            else if String.starts_with ~prefix:"/" target then Some target
            else None
          in
@@ -26852,7 +26880,7 @@ let plugin_list_command args =
         let plugins = plugins_of_ctx ctx in
         print_endline
           (Plugin.list_output ~builtin:(has_bool parsed "--builtin") plugins
-             (tui_plugin_rows (Global_paths.current ())));
+             (tui_plugin_rows (Platform.Paths.current ())));
         close_context ctx;
         0
 
@@ -26982,7 +27010,7 @@ let () =
   plugin_install_hook :=
     Some
       (fun spec ->
-        let paths = Global_paths.current () in
+        let paths = Platform.Paths.current () in
         match plugin_install paths spec with
         | Error _ as error -> error
         | Ok directory ->
@@ -27088,7 +27116,7 @@ let remove_plugin_config path spec =
         Ok true
       end
 
-let tui_config_path paths = Filename.concat paths.Global_paths.config "cli.json"
+let tui_config_path paths = Filename.concat paths.Platform.Paths.config "cli.json"
 
 let plugin_add_command args =
   if has_help args then begin
@@ -27118,7 +27146,7 @@ let plugin_add_command args =
                        "at cli.plugin.add (definition) \
                         (/$bunfs/root/chunk-6ab9x9ba.js:2:1220)" ])
             | _ -> (
-                let paths = Global_paths.current () in
+                let paths = Platform.Paths.current () in
                 match plugin_install paths package with
                 | Error message ->
                     (* Npm.add failure: NpmInstallFailedError with
@@ -27214,7 +27242,7 @@ let plugin_remove_command args =
         | [] ->
             error_exit plugin_remove_help "Missing required argument: package"
         | package :: _ -> (
-            let paths = Global_paths.current () in
+            let paths = Platform.Paths.current () in
             let config_path = Mcp.resolve_config_path paths.config in
             match remove_plugin_config config_path package with
             | Error message ->
@@ -27383,7 +27411,7 @@ let plugin_check_command args =
     | Ok parsed ->
         require_positionals ~help:plugin_check_help ~max:1 parsed;
         let ctx = load_context () in
-        let paths = Global_paths.current () in
+        let paths = Platform.Paths.current () in
         let selected =
           match parsed.positionals with [] -> None | target :: _ -> Some target
         in
@@ -27424,7 +27452,7 @@ let plugin_update_command args =
     | Ok parsed ->
         require_positionals ~help:plugin_update_help ~max:1 parsed;
         let ctx = load_context () in
-        let paths = Global_paths.current () in
+        let paths = Platform.Paths.current () in
         let selected =
           match parsed.positionals with [] -> None | target :: _ -> Some target
         in
@@ -27569,7 +27597,7 @@ let plugin_update_install paths (item : Plugin.inventory_item) =
   (* Update installs into a fresh generation. *)
   let base =
     Filename.concat
-      (Filename.concat paths.Global_paths.cache "npm")
+      (Filename.concat paths.Platform.Paths.cache "npm")
       (plugin_cache_key item.target)
   in
   let next =
@@ -27619,7 +27647,7 @@ let tui_plugin_entry_of_id ctx id =
         match info.source with
         | Plugin.Local path -> Some path
         | Plugin.Package { target; _ } ->
-            let paths = Global_paths.current () in
+            let paths = Platform.Paths.current () in
             let dir = plugin_install_dir paths target in
             let name =
               match plugin_target_kind target with
@@ -27647,7 +27675,7 @@ let () =
                 match (info.id, info.state) with
                 | Some id, Plugin.Active
                   when info.features.tui
-                       && tui_plugin_enabled (Global_paths.current ()) id
+                       && tui_plugin_enabled (Platform.Paths.current ()) id
                        && not (Hashtbl.mem tui_plugin_hosts id) -> (
                     let already_inactive =
                       match Hashtbl.find_opt tui_plugin_registrations id with
@@ -27803,7 +27831,7 @@ let () =
   plugin_action_hook :=
     Some
       (fun ctx command ->
-        let paths = Global_paths.current () in
+        let paths = Platform.Paths.current () in
         if command = "dialog.plugins.check" then
           match plugin_entries_checked ctx paths with
           | Ok entries -> Ok (Some entries)
@@ -27931,15 +27959,15 @@ let debug_paths_command args =
     with
     | Error message -> error_exit debug_paths_help message
     | Ok parsed ->
-        let paths = Global_paths.current () in
+        let paths = Platform.Paths.current () in
         (match parsed.positionals with
          | [] ->
              List.iter
                (fun (key, value) -> Printf.printf "%-10s %s\n" key value)
-               (Global_paths.entries paths);
+               (Platform.Paths.entries paths);
              0
          | name :: extras -> (
-             match Global_paths.get paths name with
+             match Platform.Paths.get paths name with
              | Some value ->
                  if extras <> [] then
                    error_exit debug_paths_help
@@ -28188,8 +28216,8 @@ let run_capture ?(timeout_s = 300) argv =
         in
         Unix.close out_w;
         Unix.close err_w;
-        Unix.set_nonblock out_r;
-        Unix.set_nonblock err_r;
+        Platform.Process.set_nonblock out_r;
+        Platform.Process.set_nonblock err_r;
         let out_buf = Buffer.create 4096 in
         let err_buf = Buffer.create 4096 in
         let chunk = Bytes.create 4096 in
@@ -28200,11 +28228,11 @@ let run_capture ?(timeout_s = 300) argv =
           | _ ->
               let remaining = deadline -. Unix.gettimeofday () in
               if remaining <= 0.0 then begin
-                (try Unix.kill pid Sys.sigkill with _ -> ());
+                (try Platform.Process.kill pid Platform.Process.Kill with _ -> ());
                 List.iter Unix.close fds
               end
               else
-                let readable, _, _ = Unix.select fds [] [] (min remaining 1.0) in
+                let readable, _, _ = Platform.Process.select fds [] [] (min remaining 1.0) in
                 let next =
                   List.filter
                     (fun fd ->
@@ -28272,7 +28300,7 @@ type install_info = {
   npm_prefix_args : string list;
 }
 
-let install_info (paths : Global_paths.t) =
+let install_info (paths : Platform.Paths.t) =
   let executable = realpath Sys.executable_name in
   let package_dir = Filename.dirname (Filename.dirname executable) in
   let installed_package =
@@ -28360,7 +28388,7 @@ let install_info (paths : Global_paths.t) =
 let detect_method paths info =
   let curl_path =
     Filename.concat
-      (Filename.concat (Filename.concat paths.Global_paths.home ".opencode") "bin")
+      (Filename.concat (Filename.concat paths.Platform.Paths.home ".opencode") "bin")
       "opencode"
   in
   if info.executable = realpath curl_path then Some Stats_debug.Curl
@@ -28497,7 +28525,7 @@ let endpoint_headers (endpoint : Service.endpoint) =
   Service.auth_headers endpoint
 
 let resolve_endpoint parsed =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   match
     Service.resolve_connection ?server:(value_of parsed "--server")
       ~standalone:(has_bool parsed "--standalone") ~mismatch:`Ignore
@@ -28593,7 +28621,7 @@ let upgrade_command args =
       | _ ->
           require_positionals ~help:upgrade_help ~max:1 parsed;
           clack_intro "Upgrade";
-          let paths = Global_paths.current () in
+          let paths = Platform.Paths.current () in
           let info = install_info paths in
           let requested =
             Option.bind (value_of parsed "--method")
@@ -28682,7 +28710,7 @@ let upgrade_command args =
                          | Some message -> clack_fail message
                          | None ->
                              let cache_dir =
-                               Filename.concat paths.Global_paths.cache
+                               Filename.concat paths.Platform.Paths.cache
                                  ("update-" ^ string_of_int (Unix.getpid ()))
                              in
                              (try Unix.mkdir cache_dir 0o755 with _ -> ());
@@ -28785,7 +28813,7 @@ let uninstall_command args =
   | Ok parsed ->
       require_positionals ~help:uninstall_help ~max:0 parsed;
       clack_intro "Uninstall OpenCode";
-      let paths = Global_paths.current () in
+      let paths = Platform.Paths.current () in
       let info = install_info paths in
       let method_ = detect_method paths info in
       let removal =
@@ -28795,8 +28823,8 @@ let uninstall_command args =
               ~package:info.installed_package method_)
       in
       let services =
-        if file_exists paths.Global_paths.state then
-          Sys.readdir paths.Global_paths.state |> Array.to_list
+        if file_exists paths.Platform.Paths.state then
+          Sys.readdir paths.Platform.Paths.state |> Array.to_list
           |> List.filter Stats_debug.is_service_registration
         else []
       in
@@ -28818,15 +28846,15 @@ let uninstall_command args =
               | None -> "bash"
             in
             Stats_debug.shell_config_candidates
-              ~home:paths.Global_paths.home
+              ~home:paths.Platform.Paths.home
               ~xdg_config:
                 (match Sys.getenv_opt "XDG_CONFIG_HOME" with
                  | Some value when value <> "" -> value
-                 | _ -> Filename.concat paths.Global_paths.home ".config")
+                 | _ -> Filename.concat paths.Platform.Paths.home ".config")
               ~zdotdir:
                 (match Sys.getenv_opt "ZDOTDIR" with
                  | Some value when value <> "" -> value
-                 | _ -> paths.Global_paths.home)
+                 | _ -> paths.Platform.Paths.home)
               ~shell
             |> List.filter (fun file ->
                    match read_file_opt file with
@@ -28841,13 +28869,13 @@ let uninstall_command args =
           | None -> "unknown");
       clack_message
         "The following global files will be removed (shared by OpenCode versions and channels):";
-      if file_exists paths.Global_paths.cache then
-        clack_info ("  Cache: " ^ paths.Global_paths.cache);
+      if file_exists paths.Platform.Paths.cache then
+        clack_info ("  Cache: " ^ paths.Platform.Paths.cache);
       List.iter
         (fun name ->
           clack_info
             ("  Stop background service and persistent terminals: "
-            ^ Filename.concat paths.Global_paths.state name))
+            ^ Filename.concat paths.Platform.Paths.state name))
         services;
       List.iter (fun file -> clack_info ("  Shell PATH: " ^ file)) shell_files;
       (match removal with
@@ -28893,14 +28921,14 @@ let uninstall_command args =
                  (fun name ->
                    ignore
                      (Service.stop
-                        ~file:(Filename.concat paths.Global_paths.state name)
+                        ~file:(Filename.concat paths.Platform.Paths.state name)
                         ()))
                  services;
                clack_spinner_stop "Background services stopped"
              end;
              clack_spinner_start ();
              (try
-                remove_tree paths.Global_paths.cache;
+                remove_tree paths.Platform.Paths.cache;
                 clack_spinner_stop "Removed Cache"
               with Unix.Unix_error (error, _, _) ->
                 clack_spinner_stop "Failed to remove Cache";
@@ -29007,7 +29035,7 @@ let http_stream ~method_ ~url ~headers ~body =
           last := Some text.[String.length text - 1]
         with Unix.Unix_error (Unix.EPIPE, _, _) ->
           output_closed := true;
-          (try Unix.kill pid Sys.sigterm with _ -> ())
+          (try Platform.Process.kill pid Platform.Process.Term with _ -> ())
     in
     (* Consume header blocks (skipping proxy CONNECT and 1xx) from
        [pending]; once the final block is consumed, flush the rest. *)
@@ -29063,7 +29091,7 @@ let http_stream ~method_ ~url ~headers ~body =
           if not !output_closed then loop ()
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
     in
-    Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+    (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ());
     loop ();
     Thread.join writer;
     Unix.close spawned.err_fd;
@@ -29110,7 +29138,7 @@ let tunnel_hostname paths route =
   let file =
     Filename.concat
       (Filename.concat
-         (Filename.concat (Filename.dirname paths.Global_paths.data)
+         (Filename.concat (Filename.dirname paths.Platform.Paths.data)
             "opentunnel")
          "default")
       "tunnel.json"
@@ -29495,7 +29523,7 @@ let pair_command args =
                           url))))
        | None -> ());
       require_positionals ~help:pair_help ~max:0 parsed;
-      let paths = Global_paths.current () in
+      let paths = Platform.Paths.current () in
       let config =
         match Service.read_config paths () with
         | Ok config -> config
@@ -29787,7 +29815,7 @@ let machine_client parsed =
       (Machine.plain_error
          "--standalone starts a server for this command only; a machine needs one that keeps running.")
   else
-    let paths = Global_paths.current () in
+    let paths = Platform.Paths.current () in
     let server = value_of parsed "--server" in
     let disabled =
       match Service.read_config paths () with
@@ -30244,7 +30272,7 @@ let root_command args =
                else
                  match
                    Service.resolve_connection
-                     (Global_paths.current ())
+                     (Platform.Paths.current ())
                      ~server:
                        (match Service.infer_server_url url with
                         | Ok inferred -> inferred
@@ -30273,7 +30301,7 @@ let root_command args =
                    ~default:app_channel
                in
                Tui_sidebar.set_server_storage_key
-                 (Service.storage_key (Global_paths.current ()) ~channel
+                 (Service.storage_key (Platform.Paths.current ()) ~channel
                     ~server:
                       (match Service.infer_server_url url with
                        | Ok inferred -> inferred
@@ -30474,7 +30502,7 @@ let wizard_read_key () =
       (* Esc alone quits; an escape sequence is an arrow etc.
          Sequences arrive in one read on a tty, so a short
          select separates them. *)
-      match Unix.select [ Unix.stdin ] [] [] 0.05 with
+      match Platform.Process.select [ Unix.stdin ] [] [] 0.05 with
       | [], _, _ -> raise Wizard_quit
       | _ -> (
           match wizard_read_char () with
@@ -30528,22 +30556,24 @@ let wizard_with_raw f =
   if not (Unix.isatty Unix.stdin) then
     Fun.protect ~finally:(fun () -> wizard_write "\027[?25h") f
   else
-    let saved = Unix.tcgetattr Unix.stdin in
-    Unix.tcsetattr Unix.stdin Unix.TCSANOW
-      {
-        saved with
-        Unix.c_icanon = false;
-        c_echo = false;
-        c_isig = false;
-        c_icrnl = false;
-        c_inlcr = false;
-        c_igncr = false;
-        c_ixon = false;
-      };
+    let term_mode =
+      Platform.Terminal.create Unix.stdin ~windows:Platform.Terminal.Raw_no_isig
+        (fun saved ->
+          {
+            saved with
+            Unix.c_icanon = false;
+            c_echo = false;
+            c_isig = false;
+            c_icrnl = false;
+            c_inlcr = false;
+            c_igncr = false;
+            c_ixon = false;
+          })
+    in
+    Platform.Terminal.apply term_mode;
     Fun.protect
       ~finally:(fun () ->
-        (try Unix.tcsetattr Unix.stdin Unix.TCSANOW saved
-         with Unix.Unix_error _ -> ());
+        (try Platform.Terminal.restore term_mode with Unix.Unix_error _ -> ());
         wizard_write "\027[?25h")
       f
 
@@ -31607,7 +31637,7 @@ let rec run argv =
    | _ :: args ->
        (* global.ts acquire creates the global directories on
           every start, including --help/--version. *)
-       Global_paths.ensure_dirs (Global_paths.current ());
+       Platform.Paths.ensure_dirs (Platform.Paths.current ());
        (* Diagnostic log file (OPENCODE_DEBUG_LOG=1 or
           --log-level debug|all): path printed to stderr. *)
        Debug_log.init ~args ~version ();

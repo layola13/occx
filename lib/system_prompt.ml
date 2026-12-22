@@ -632,21 +632,7 @@ let date_string ?(time = Unix.time ()) () =
   Printf.sprintf "%s %s %02d %04d" weekdays.(tm.Unix.tm_wday)
     months.(tm.Unix.tm_mon) tm.Unix.tm_mday (tm.Unix.tm_year + 1900)
 
-let platform =
-  match Sys.os_type with
-  | "Win32" -> "win32"
-  | "Cygwin" -> "cygwin"
-  | _ -> (
-      (* process.platform on the supported Unix targets, without a
-         subprocess at module initialization. *)
-      try
-        let ic = open_in "/proc/sys/kernel/ostype" in
-        let line = try input_line ic with End_of_file -> "" in
-        close_in ic;
-        match String.lowercase_ascii (String.trim line) with
-        | "darwin" -> "darwin"
-        | _ -> "linux"
-      with Sys_error _ -> "linux")
+let platform = Platform.node_platform
 
 let environment_block ~directory ~project_directory ~git ~platform ~tmp =
   String.concat "\n"

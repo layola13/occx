@@ -319,11 +319,11 @@ let sessions_of_store ?directory ?(limit = 500) ?(pinned = []) store =
    {"allProjects":bool}, state/session.json {"pinned":[...]} *)
 let session_list_path () =
   Filename.concat
-    (Global_paths.current ()).state
+    (Platform.Paths.current ()).state
     "latest/tui/session-list.json"
 
 let pinned_path () =
-  Filename.concat (Global_paths.current ()).state "session.json"
+  Filename.concat (Platform.Paths.current ()).state "session.json"
 
 let read_json_file path =
   try
@@ -916,7 +916,7 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
     | Some themes -> (themes, true)
     | None ->
         Tui_themes.discover_registry
-          ~config:(Global_paths.current ()).config ~cwd:directory
+          ~config:(Platform.Paths.current ()).config ~cwd:directory
   in
   let theme_name =
     if not theme_discovery_ok then "opencode"
@@ -2022,7 +2022,7 @@ let hooks_of_env (env : Tui_data.env) =
           Session_deep.attach_snapshot deep
           (Snapshot.create ~directory:env.directory
              ~project_directory:env.directory
-             ~data:(Global_paths.current ()).data
+             ~data:(Platform.Paths.current ()).data
              ~project_id:(Project_id.resolve env.directory)
              ~vcs_git:(System_prompt.is_git_directory env.directory)
              ());
@@ -2137,8 +2137,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
        instead of stderr (which would corrupt the frame) *)
     List.iter Tui_app.console_log (Logging.recent ());
     Logging.set_sink (Some Tui_app.console_log);
+    Debug_log.log "tui run: creating term";
     let term = ref (Tui_notty.create_term ~mouse:data.screens.Tui_screens.mouse_enabled ()) in
     let width, height = Notty_unix.Term.size !term in
+    Debug_log.logf "tui run: term size %dx%d stdin_tty=%b stdout_tty=%b"
+      width height (Unix.isatty Unix.stdin) (Unix.isatty Unix.stdout);
     let state =
       ref
         (create_state ~width ~height ?agent ?model ?provider ?variant
@@ -2254,6 +2257,8 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
         fps_ema :=
           if !fps_ema = 0. then fps else (!fps_ema *. 0.8) +. (fps *. 0.2)
       end;
+      if frame_ms > 30. then
+        Debug_log.logf "slow input draw ms=%.0f" frame_ms;
       Tui_app.set_frame_stats ~fps:!fps_ema ~frame_ms
       end
     in
@@ -2268,7 +2273,9 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
         ~finally:(fun () -> Mutex.unlock draw_mutex)
         (fun () -> draw_locked ?force ())
     in
+    Debug_log.log "tui run: creating input reader";
     let reader = ref (Tui_notty.create_input_reader !term) in
+    Debug_log.log "tui run: input reader ready";
 
     (* Drive ui endpoint (simulation/frontend): when OPENCODE_DRIVE
        is set the TUI also serves the ui websocket; actions inject
@@ -4123,7 +4130,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                   renderer.suspend, SIGTSTP the process group,
                   resume on SIGCONT *)
                suspend_term ();
-               (try Unix.kill 0 Sys.sigtstp with Unix.Unix_error _ -> ());
+               (try Platform.Process.kill 0 Platform.Process.Tstp with Unix.Unix_error _ -> ());
                resume_term ();
                draw ~force:true ();
                true
@@ -4668,6 +4675,17 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
        in
        let stash_watch_last = ref 0. in
        let rec loop () =
+         (* Input priority (first-key lag, gate warmup 372ms vs
+            2ms steady): periodic/startup work at the loop top
+            (stash reload, foreign-session check, resume probe,
+            refresh apply, surface refresh) must not sit between
+            a queued key and its frame.  When input is already
+            pending, skip straight to the event wait; the skipped
+            work runs on the next idle turn. *)
+         let input_pending =
+           try Tui_notty.reader_pending !reader with _ -> false
+         in
+         if not input_pending then begin
          (* OSC 7501 sync + stash watch poll: both ride the idle
             loop cadence (<=1s idle, faster while animating) *)
          (try sync_tab_attention () with _ -> ());
@@ -4767,6 +4785,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
            draw ~force:true ();
            needs_draw := false
          end;
+         end;
          let timeout =
            match Tui_app.diff_base_timeout !state with
            | Some due -> Some (min 0.5 due)
@@ -4842,7 +4861,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
            | other -> other
          in
          match event with
+         | None
+           when (try Tui_notty.reader_pending !reader with _ -> false) ->
+             loop ()
          | None ->
+             let tick_started = Unix.gettimeofday () in
              let before_tick = !state in
              state := Tui_app.tick !state;
              if !state != before_tick then needs_draw := true;
@@ -4918,16 +4941,55 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              else
                Gc_policy.idle_tick
                  ~idle_for:(Unix.gettimeofday () -. !last_activity);
+             let tick_ms =
+               (Unix.gettimeofday () -. tick_started) *. 1000.
+             in
+             if tick_ms > 30. then
+               Debug_log.logf "slow input tick ms=%.0f" tick_ms;
              loop ()
          | Some event ->
          last_activity := Unix.gettimeofday ();
+         (* Input batching (Windows input lag, 2026-12-22): keys
+            already queued in the decoder -- fast typing, key
+            repeat (backspace hold), bracketed-paste text -- step
+            together and paint once, instead of one full frame
+            render+console write per key.  Only plain key events
+            coalesce, only while the action stays Continue, and
+            the batch is capped so a huge paste still paints
+            progressively. *)
+         let step_started = Unix.gettimeofday () in
          let before_event, next, action =
-           Tui_app.with_state_lock (fun () ->
-               let before = !state in
-               let next, action = Tui_app.step_term_event before event in
-               state := next;
-               (before, next, action))
+           let rec step_batch event budget =
+             let before, next, action =
+               Tui_app.with_state_lock (fun () ->
+                   let before = !state in
+                   let next, action =
+                     Tui_app.step_term_event before event
+                   in
+                   state := next;
+                   (before, next, action))
+             in
+             match (event, action) with
+             | `Key _, Tui_app.Continue when budget > 0 -> (
+                 match
+                   Tui_notty.reader_event ~timeout:0. !reader !term
+                 with
+                 | Some (`Key _ as queued) ->
+                     let _, next, action =
+                       step_batch queued (budget - 1)
+                     in
+                     (before, next, action)
+                 | Some other ->
+                     pending_event := Some other;
+                     (before, next, action)
+                 | None -> (before, next, action))
+             | _ -> (before, next, action)
+           in
+           step_batch event 128
          in
+         let step_ms = (Unix.gettimeofday () -. step_started) *. 1000. in
+         if step_ms > 30. then
+           Debug_log.logf "slow input step ms=%.0f" step_ms;
          (* hover that changed nothing visible returns the same
             state physically; do not repaint for it *)
          if

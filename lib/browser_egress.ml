@@ -473,7 +473,7 @@ let classify_ip input =
 (* --- OS hosts file loopback aliases --- *)
 
 let default_hosts_file_path () =
-  if Sys.os_type = "Win32" then
+  if Platform.is_windows then
     let root =
       match Sys.getenv_opt "SystemRoot" with
       | Some root -> root
@@ -991,7 +991,7 @@ let connect_one sockaddr ~deadline ~cancelled =
          if remaining <= 0. then
            raise (Unix.Unix_error (Unix.ETIMEDOUT, "connect", ""));
          let slice = min remaining 0.05 in
-         let _, writable, _ = Unix.select [] [ fd ] [] slice in
+         let _, writable, _ = Platform.Process.select [] [ fd ] [] slice in
          if writable = [] then wait ()
          else
            match Unix.getsockopt_error fd with

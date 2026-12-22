@@ -33,13 +33,10 @@ let max_lines = 2_000
 let max_bytes = 50 * 1024
 
 let os_name =
-  match Sys.os_type with
-  | "Win32" | "Cygwin" -> "Windows"
-  | _ -> (
-      match Shell_select.platform with
-      | Shell_select.Darwin -> "macOS"
-      | Shell_select.Win32 -> "Windows"
-      | Shell_select.Unix -> "Linux")
+  match Platform.os with
+  | Platform.Windows | Platform.Cygwin -> "Windows"
+  | Platform.Darwin -> "macOS"
+  | Platform.Linux | Platform.Other_unix -> "Linux"
 
 let description ?shell ?(persistent = false) () =
   String.concat " "
@@ -288,30 +285,30 @@ let permission_requests ?has_shell_deny ~cwd input =
 
 (* ---------- shell selection (shell/select.ts) ---------- *)
 
-let shell_name path = Shell_select.name path
+let shell_name path = Platform.Shell.name path
 
 (* The shell tool resolves with priority "compat": fish/nu (deny in
    META) fall back, any other shell -- including a custom one the
    table does not name -- is compatible. *)
 let select_shell () =
   (* select.ts: shell path as resolved, no realpath. *)
-  Shell_select.environment ~compatible_only:true ()
+  Platform.Shell.environment ~compatible_only:true ()
 
 let shell_args shell command =
-  Array.of_list (shell :: Shell_select.args shell command)
+  Array.of_list (shell :: Platform.Shell.args shell command)
 
 (* ---------- environment (shell.ts create + tool before hook) ---------- *)
 
 (* The rg the grep/glob tools use, if already installed; the shell
    never downloads it (ripgrep/binary.ts [installed]). *)
 let installed_rg () =
-  let bin = (Global_paths.current ()).bin in
-  match Which_util.which ~bin "rg" with
+  let bin = (Platform.Paths.current ()).bin in
+  match Platform.Which.which ~bin "rg" with
   | Some _ as found -> found
   | None -> (
       match Sys.getenv_opt "OPENCODE_RIPGREP_PATH" with
       | Some path when path <> "" && Sys.file_exists path -> Some path
-      | _ -> Deps.downloaded_rg bin)
+      | _ -> Platform.Deps.downloaded_rg bin)
 
 (* shell.ts NON_INTERACTIVE_ENV (2.6.6): pipe-backed commands get
    dumb/no-color/pager-cat defaults so prompts and progress bars
@@ -387,7 +384,11 @@ let shell_environment ?session_id ?(extra_env = []) () =
              in
              let dir = Filename.dirname rg in
              set key
-               (if current = "" then dir else current ^ ":" ^ dir)
+               (if current = "" then dir
+                else
+                  current
+                  ^ (if Platform.is_windows then ";" else ":")
+                  ^ dir)
                env)
     |> fun env ->
     List.fold_left (fun env (k, v) -> set k v env) env extra_env
@@ -905,98 +906,51 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
         let fd =
           Unix.openfile output_path [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_TRUNC ] 0o600
         in
-        let devnull = Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-        (* Spawn in a forked child that setsid + chdir itself: the
-           parent process cwd is never touched (no restore to lose
-           on spawn failure, no process-wide chdir race), and the
-           shell leads its own process group so cancel can kill
-           the whole tree. Exec/chdir failures are reported back
-           over a close-on-exec pipe so they still raise here,
-           matching create_process_env. *)
+        let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
+        (* Platform.Process.spawn (Windows has no fork): Unix
+           keeps fork+setsid+chdir+execve in the child, so the
+           parent cwd is never touched and the shell leads its
+           own process group for tree kill; Windows is
+           CreateProcess (no setsid, cwd via the spawn lock).
+           Exec/chdir failure used to ride a close-on-exec error
+           pipe back to a Unix_error raise here; Spawn has no
+           such channel, so on Unix a parent-side pre-flight
+           (shell exists, is not a directory, is executable)
+           raises the same Unix_error (error, "execve", "")
+           shape for the common ENOENT/EACCES cases before
+           spawning, and any residual child failure (bad
+           interpreter, ENOEXEC, workdir raced away) exits 127
+           in the child and surfaces as a shell exit code
+           instead of a raise. On Windows CreateProcess raises
+           in the parent and is re-raised in that same shape.
+           The old 10s bounded wait for a wedged error-pipe
+           report is gone with the pipe: spawn itself is
+           synchronous and cannot wedge that way. *)
         let argv = shell_args shell input.command in
         let pid =
-          let err_read, err_write = Unix.pipe ~cloexec:true () in
-          match Unix.fork () with
-          | 0 ->
-              (* Multithreaded fork: the child must not allocate
-                 (Printf/concat can deadlock on a malloc/GC lock
-                 another thread held at fork, wedging the parent
-                 on the error pipe forever -- esc cannot rescue
-                 it). Only syscalls and literal writes here. *)
-              Unix.close err_read;
-              (try
-                 ignore (Unix.setsid ());
-                 Unix.chdir workdir;
-                 Unix.dup2 devnull Unix.stdin;
-                 Unix.dup2 fd Unix.stdout;
-                 Unix.dup2 fd Unix.stderr;
-                 Unix.execve shell argv env
-               with Unix.Unix_error (error, _, _) ->
-                 let message =
-                   match error with
-                   | Unix.ENOENT -> "ENOENT\texecve\t"
-                   | Unix.EACCES -> "EACCES\texecve\t"
-                   | Unix.ENOTDIR -> "ENOTDIR\tchdir\t"
-                   | Unix.EPERM -> "EPERM\texecve\t"
-                   | _ -> "EIO\texecve\t"
-                 in
-                 ignore
-                   (Unix.write err_write
-                      (Bytes.unsafe_of_string message) 0
-                      (String.length message)));
-              Unix._exit 127
-          | pid ->
-              Unix.close err_write;
-              (* Bounded wait for the exec report: a wedged child
-                 must surface as an error, never hang the tool
-                 call (and with it the whole turn). *)
-              let report =
-                let buf = Bytes.create 512 in
-                let deadline = Unix.gettimeofday () +. 10.0 in
-                let rec read_all acc =
-                  let remaining = deadline -. Unix.gettimeofday () in
-                  if remaining <= 0. || cancelled () then begin
-                    (try Unix.kill (-pid) Sys.sigkill with _ -> ());
-                    (try Unix.kill pid Sys.sigkill with _ -> ());
-                    "EIO\texecve\tspawn timed out"
-                  end
-                  else
-                    match
-                      Unix.select [ err_read ] [] []
-                        (min remaining 0.1)
-                    with
-                    | [], _, _ -> read_all acc
-                    | _ -> (
-                        match
-                          Unix.read err_read buf 0 (Bytes.length buf)
-                        with
-                        | 0 -> acc
-                        | n ->
-                            read_all (acc ^ Bytes.sub_string buf 0 n)
-                        | exception Unix.Unix_error (Unix.EINTR, _, _) ->
-                            read_all acc)
-                    | exception Unix.Unix_error (Unix.EINTR, _, _) ->
-                        read_all acc
-                in
-                read_all ""
-              in
-              Unix.close err_read;
-              if report <> "" then begin
-                ignore (Unix.waitpid [] pid);
-                Unix.close fd;
-                Unix.close devnull;
-                match String.split_on_char '\t' report with
-                | [ "ENOENT"; fn; arg ] ->
-                    raise (Unix.Unix_error (Unix.ENOENT, fn, arg))
-                | [ "EACCES"; fn; arg ] ->
-                    raise (Unix.Unix_error (Unix.EACCES, fn, arg))
-                | [ "ENOTDIR"; fn; arg ] ->
-                    raise (Unix.Unix_error (Unix.ENOTDIR, fn, arg))
-                | [ "EPERM"; fn; arg ] ->
-                    raise (Unix.Unix_error (Unix.EPERM, fn, arg))
-                | _ -> failwith ("shell spawn failed: " ^ report)
-              end;
-              pid
+          (if not Platform.is_windows then
+             match Unix.access shell [ Unix.X_OK ] with
+             | () ->
+                 if (try Sys.is_directory shell with Sys_error _ -> false)
+                 then begin
+                   Unix.close fd;
+                   Unix.close devnull;
+                   raise (Unix.Unix_error (Unix.EACCES, "execve", ""))
+                 end
+             | exception Unix.Unix_error (error, _, _) ->
+                 Unix.close fd;
+                 Unix.close devnull;
+                 raise (Unix.Unix_error (error, "execve", "")));
+          match
+            Platform.Process.spawn ~env ~setsid:true ~cwd:workdir
+              ~search_path:false ~prog:shell ~argv ~stdin:devnull
+              ~stdout:fd ~stderr:fd ()
+          with
+          | pid -> pid
+          | exception Unix.Unix_error (error, _, _) ->
+              Unix.close fd;
+              Unix.close devnull;
+              raise (Unix.Unix_error (error, "execve", ""))
         in
         Unix.close fd;
         Unix.close devnull;
@@ -1007,9 +961,10 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
           else None
         in
         let bg_timed_out = ref false in
-        let kill_group signal =
-          (try Unix.kill (-pid) signal with _ -> ());
-          try Unix.kill pid signal with _ -> ()
+        (* setsid group kill on Unix, taskkill /T tree kill on
+           Windows (Platform.Process.kill_tree); the negative group pid
+           never reaches Win32. *)
+        let kill_group signal = Platform.Process.kill_tree pid (Platform.Process.Number signal)
         in
         (* shell.ts startJob: every non-automation shell registers
            its job at spawn under its shell ID, with the shell

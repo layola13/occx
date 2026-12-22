@@ -109,10 +109,10 @@ let () =
       "call `wait`");
 
   (* --- shell selection compat --- *)
-  assert (Shell_select.compatible "/usr/bin/fish" = false);
-  assert (Shell_select.compatible "/usr/bin/nu" = false);
-  assert (Shell_select.compatible "/opt/custom/xonsh" = true);
-  assert (Shell_select.compatible "/bin/bash" = true);
+  assert (Platform.Shell.compatible "/usr/bin/fish" = false);
+  assert (Platform.Shell.compatible "/usr/bin/nu" = false);
+  assert (Platform.Shell.compatible "/opt/custom/xonsh" = true);
+  assert (Platform.Shell.compatible "/bin/bash" = true);
 
   (* --- env unification --- *)
   let env =

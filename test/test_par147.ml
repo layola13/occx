@@ -1,7 +1,7 @@
 (* par147: pty/shell dual-serve vs original v2.5.1 (91+14 cases).
    Diffs fixed:
    - Default shell was realpath'd (/bin/bash -> /usr/bin/bash) in
-     Shell_select.executable and Tool_bash.select_shell; original
+     Platform.Shell.executable and Tool_bash.select_shell; original
      select.ts returns the rooted shell as given. Affects pty.create
      command and shell.create shell fields.
    - pty.create with an unresolvable command (missing slash path,
@@ -21,9 +21,9 @@ let check name cond =
 
 let () =
   check "rooted shell as given"
-    (Shell_select.select (Some "/bin/bash") = "/bin/bash");
+    (Platform.Shell.select (Some "/bin/bash") = "/bin/bash");
   check "rooted sh as given"
-    (Shell_select.select (Some "/bin/sh") = "/bin/sh");
+    (Platform.Shell.select (Some "/bin/sh") = "/bin/sh");
   let base =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "par147-%d" (Unix.getpid ()))

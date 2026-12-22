@@ -251,11 +251,9 @@ let uuid () =
   let bytes = Bytes.create 16 in
   let filled =
     try
-      let ic = open_in_bin "/dev/urandom" in
-      (try really_input ic bytes 0 16 with End_of_file -> ());
-      close_in_noerr ic;
+      Bytes.blit (Platform.Process.random_bytes 16) 0 bytes 0 16;
       true
-    with Sys_error _ -> false
+    with _ -> false
   in
   if not filled then begin
     let seed =
@@ -341,7 +339,7 @@ let extname path =
   | _ -> ""
 
 let home_directory () =
-  let home = (Global_paths.current ()).Global_paths.home in
+  let home = (Platform.Paths.current ()).Platform.Paths.home in
   if home <> "" then home
   else match Sys.getenv_opt "HOME" with Some home -> home | None -> ""
 
@@ -543,7 +541,7 @@ let read_uploads ~directory paths =
 (* exportRoot: one private cache tree per session, the session id
    hashed so it is never interpreted as a directory path. *)
 let export_root session_id =
-  (Global_paths.current ()).Global_paths.cache
+  (Platform.Paths.current ()).Platform.Paths.cache
   ^ "/browser-exports/" ^ Provider_bedrock.sha256_hex session_id
 
 (* captureName: sanitize, cap at the last 160 characters, and never let

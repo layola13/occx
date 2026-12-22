@@ -116,7 +116,7 @@ let configure_remedy =
    usual holder is an OpenCode server that stopped responding, so
    a new service can't take it over; name the process to end,
    since few users know about taskkill. *)
-let remedy ?(platform = "linux") owner =
+let remedy ?(platform = Platform.node_platform) owner =
   let holder =
     match owner with
     | Some text when String.starts_with ~prefix:"PID " text ->

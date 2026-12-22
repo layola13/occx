@@ -1,0 +1,81 @@
+name: windows
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Native mingw64 OCaml via opam-repository-mingw (setup-ocaml
+      # picks the mingw variant of 4.14.1 on Windows).
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 4.14.1
+      # notty is vendored in vendor/notty (upstream 0.2.3 does not
+      # build on Windows/mingw); only its pure-OCaml uutf dependency
+      # comes from opam.
+      - run: opam install . --deps-only -y
+      - run: opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
+      - run: ./_build/default/bin/main.exe --version
+      - run: ./_build/default/bin/main.exe --help
+      # test_spawn writes step markers to test_spawn-diag.log as
+      # well as stdout/stderr; cat it on failure so a native
+      # crash in the ConPTY/spawn stubs still names its block.
+      - shell: pwsh
+        run: |
+          opam exec -- dune exec test/test_spawn.exe
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Write-Host "--- test_spawn-diag.log ---"
+            Get-Content test_spawn-diag.log -ErrorAction SilentlyContinue
+            exit $code
+          }
+      - run: opam exec -- dune exec test/test_win_tui.exe
+      # Dependencies ship inside the zip (easiest for users: no
+      # winget/choco install, no PATH setup). sqlite3.exe is
+      # required (session DB), zstd.exe optional (compression
+      # falls back to plain). CI fetches both via Chocolatey and
+      # copies the standalone exes next to opencode-fast.exe;
+      # discovery finds them in the executable directory / PATH.
+      - name: Fetch bundled dependencies
+        shell: pwsh
+        run: |
+          choco install sqlite zstandard -y --no-progress
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item _build/default/bin/main.exe stage/opencode-fast.exe
+          Copy-Item _build/default/sqrequest/sqrequest.exe stage/sqrequest.exe
+          # Chocolatey's bin/*.exe are 24KB shims pointing at
+          # ..\lib\<pkg>\tools\*.exe relative to the shim; copying a
+          # shim into the zip breaks it (real-hardware + gate found
+          # this). Copy the real, largest exe from lib instead.
+          $sqlite = Get-ChildItem C:\ProgramData\chocolatey\lib -Recurse -Filter sqlite3.exe |
+            Sort-Object Length -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $sqlite) { throw "real sqlite3.exe not found under chocolatey lib" }
+          Copy-Item $sqlite stage/sqlite3.exe
+          $zstd = Get-ChildItem C:\ProgramData\chocolatey\lib -Recurse -Filter zstd.exe |
+            Sort-Object Length -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if ($zstd) { Copy-Item $zstd stage/zstd.exe }
+          Copy-Item docs/WINDOWS.md stage/README-WINDOWS.md
+          Get-ChildItem stage
+      # Real-test gate BEFORE packaging: staged exe in an isolated
+      # profile must (1) run hi against a local mock and get the
+      # reply, (2) complete a shell tool round, (3) start the TUI
+      # under ConPTY, render, and answer hi on screen, (4) run
+      # free-model hi (reply or free-limit proves sqrequest).
+      # Timeouts/silence are failures. No artifact if this fails.
+      - name: Windows real-test gate
+        shell: pwsh
+        run: |
+          python bench/windows_gate.py stage/opencode-fast.exe
+          if ($LASTEXITCODE -ne 0) { throw "windows gate failed" }
+      - name: Package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path stage/* -DestinationPath special-opencode-fast-windows-x64.zip
+          Get-ChildItem stage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: special-opencode-fast-windows-x64
+          path: special-opencode-fast-windows-x64.zip

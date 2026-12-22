@@ -3,6 +3,27 @@
  (libraries unix threads notty notty.unix)
  (foreign_stubs
   (language c)
-  (names pty_stubs term_stubs mem_stubs)
-  (flags -D_GNU_SOURCE -fPIC))
- (c_library_flags -lutil))
+  (names pty_stubs term_stubs mem_stubs spawn_stubs)
+  (flags (:include c_flags.sexp)))
+ (c_library_flags (:include c_library_flags.sexp)))
+
+; OS-conditional C flags (dune lang 3.0 has no conditional flag sets;
+; two rules with disjoint enabled_if generate the sexp each).
+; Windows/mingw: no -fPIC (mingw gcc warns it is ignored), no -lutil
+; (forkpty/libutil do not exist there; pty_stubs.c stubs spawn out).
+(rule
+ (targets c_flags.sexp)
+ (enabled_if (= %{os_type} Win32))
+ (action (with-stdout-to c_flags.sexp (echo "(-D_GNU_SOURCE)"))))
+(rule
+ (targets c_flags.sexp)
+ (enabled_if (<> %{os_type} Win32))
+ (action (with-stdout-to c_flags.sexp (echo "(-D_GNU_SOURCE -fPIC)"))))
+(rule
+ (targets c_library_flags.sexp)
+ (enabled_if (= %{os_type} Win32))
+ (action (with-stdout-to c_library_flags.sexp (echo "(-lbcrypt)"))))
+(rule
+ (targets c_library_flags.sexp)
+ (enabled_if (<> %{os_type} Win32))
+ (action (with-stdout-to c_library_flags.sexp (echo "(-lutil)"))))

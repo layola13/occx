@@ -260,8 +260,8 @@ let resolve directory =
                      Unix.open_process_in
                        (Printf.sprintf
                           "git -C %s rev-list --max-parents=0 HEAD \
-                           2>/dev/null"
-                          (Filename.quote root))
+                           2>%s"
+                          (Filename.quote root) Platform.Process.devnull_path)
                    in
                    let line =
                      try trim (input_line ic) with End_of_file -> ""

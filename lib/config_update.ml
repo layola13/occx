@@ -268,7 +268,7 @@ let read_safe path =
 (* FSUtil.writeWithDirs: create parent directories as needed. *)
 let write_with_dirs path content =
   try
-    Global_paths.mkdir_p (Filename.dirname path);
+    Platform.Paths.mkdir_p (Filename.dirname path);
     let channel = open_out_bin path in
     Fun.protect
       ~finally:(fun () -> close_out_noerr channel)
@@ -289,7 +289,7 @@ let update ?directory patch =
     (fun () ->
       let directory =
         Option.value directory
-          ~default:(Global_paths.current ()).Global_paths.config
+          ~default:(Platform.Paths.current ()).Platform.Paths.config
       in
       let candidates =
         List.map (Filename.concat directory) Config_discovery.names

@@ -1187,14 +1187,27 @@ let utf8_of_uchar u =
    clears icrnl/inlcr/igncr before Term.create (as lib/tui.ml and
    lib/mini.ml already do for their raw modes) and release_term
    restores the original settings after Term.release. *)
-let saved_tc : Unix.terminal_io option ref = ref None
+(* Windows: no termios; Term_mode enables console VT input
+   instead (Enter arrives as CR) and notty's console setup owns
+   raw mode.  POSIX: the exact icrnl/inlcr/igncr clearing above. *)
+let saved_term_mode : Platform.Terminal.t option ref = ref None
 
 let disable_cr_translation () =
   try
-    let tc = Unix.tcgetattr Unix.stdin in
-    if !saved_tc = None then saved_tc := Some tc;
-    Unix.tcsetattr Unix.stdin Unix.TCSANOW
-      { tc with c_icrnl = false; c_inlcr = false; c_igncr = false }
+    let mode =
+      match !saved_term_mode with
+      | Some mode -> mode
+      | None ->
+          let mode =
+            Platform.Terminal.create Unix.stdin
+              ~windows:Platform.Terminal.No_cr_translation
+              (fun tc ->
+                { tc with c_icrnl = false; c_inlcr = false; c_igncr = false })
+          in
+          saved_term_mode := Some mode;
+          mode
+    in
+    Platform.Terminal.apply mode
   with Unix.Unix_error _ -> ()
 
 (* notty enables 1002 (button-event) only, so plain mouse moves
@@ -1263,11 +1276,10 @@ let release_term term =
   (try term_restore_set_active false with _ -> ());
   write_stdout_early restore_sequence;
   Notty_unix.Term.release term;
-  match !saved_tc with
-  | Some tc ->
-      saved_tc := None;
-      (try Unix.tcsetattr Unix.stdin Unix.TCSANOW tc
-       with Unix.Unix_error _ -> ())
+  match !saved_term_mode with
+  | Some mode ->
+      saved_term_mode := None;
+      (try Platform.Terminal.restore mode with Unix.Unix_error _ -> ())
   | None -> ()
 
 (* After an external editor suspend (release_term), re-apply the
@@ -2083,9 +2095,13 @@ let reader_pending reader =
      consumes terminal input at all (esc/mouse sat in the tty
      buffer until the turn ended) *)
   (try
-     match Unix.select [ Unix.stdin ] [] [] 0. with
-     | [], _, _ -> false
-     | _ -> true
+     (* Windows: PeekConsoleInput directly (no select probe
+        exception per poll); POSIX: zero-timeout select. *)
+     if Platform.is_windows then Platform.Process.console_available Unix.stdin
+     else
+       match Platform.Process.select [ Unix.stdin ] [] [] 0. with
+       | [], _, _ -> false
+       | _ -> true
    with Unix.Unix_error _ -> false)
 
 let reader_event ?timeout reader term : term_event option =
@@ -2106,20 +2122,42 @@ let reader_event ?timeout reader term : term_event option =
               | Some deadline ->
                   max 0. (deadline -. Unix.gettimeofday ())
             in
+            (* Windows has no SIGWINCH to interrupt the wait:
+               cap each slice so the size poll at the top of the
+               loop (take_resize) observes a console resize
+               within 100ms even with no deadline.  POSIX keeps
+               the single blocking select. *)
+            let wait =
+              if Platform.is_windows && (wait < 0. || wait > 0.1) then 0.1
+              else wait
+            in
             if wait = 0. && deadline <> None then None
             else
-              match Unix.select [ Unix.stdin ] [] [] wait with
-              | [], _, _ ->
+              match Platform.Process.select [ Unix.stdin ] [] [] wait with
+              | [], _, _ -> (
                   (* idle timeout: re-check the size before
                      reporting nothing, so a missed SIGWINCH
                      still reflows within one idle tick *)
-                  take_resize reader term
+                  match take_resize reader term with
+                  | Some _ as resize -> resize
+                  | None ->
+                      if
+                        Platform.is_windows
+                        && (deadline = None
+                           || Unix.gettimeofday ()
+                              < Option.value deadline ~default:0.)
+                      then loop deadline
+                      else None)
               | _ ->
                   let buffer = Bytes.create 8192 in
                   let count =
                     try Unix.read Unix.stdin buffer 0 8192
-                    with Unix.Unix_error _ -> 0
+                    with Unix.Unix_error (err, _, _) ->
+                      Debug_log.logf "tui reader: stdin read error %s"
+                        (Unix.error_message err);
+                      0
                   in
+                  Debug_log.logf "tui reader: stdin read count=%d" count;
                   if count = 0 then Some `End
                   else begin
                     decoder_feed reader.decoder

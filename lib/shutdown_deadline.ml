@@ -73,6 +73,9 @@ let create ?(deadline_ms = deadline_ms) ?(log_flush_ms = log_flush_ms)
 (* First signal: start the countdown thread. Second signal:
    report and exit at once, as the original's onSignal. *)
 let note_signal t signum =
+  Debug_log.logf "shutdown signal %d started=%b pid=%d stack=%s" signum
+    t.started (Unix.getpid ())
+    (Printexc.raw_backtrace_to_string (Printexc.get_callstack 12));
   if t.started then begin
     t.write
       (report
@@ -110,18 +113,34 @@ let install ?deadline_ms ?log_flush_ms ~on_first () =
     | `First -> on_first signum
     | `Second -> ()
   in
-  let old_term = Sys.signal Sys.sigterm (Sys.Signal_handle on_signal) in
-  let old_int = Sys.signal Sys.sigint (Sys.Signal_handle on_signal) in
+  (* Windows has no SIGHUP (and signal support is partial):
+     Sys.signal raises Invalid_argument there. Guard every
+     install/restore; a missing signal just means no deadline
+     handler for it, never a startup crash. *)
+  let set_signal signum handler =
+    try Sys.signal signum handler with Invalid_argument _ -> Sys.Signal_default
+  in
+  (* Windows: no SIGTERM delivery exists (taskkill/TerminateProcess
+     ends the process outright); the CRT sigterm handler there is
+     invoked by console events shared with spawned children, which
+     killed a run parent twice within 100ms of spawning its
+     standalone server in CI.  Only SIGINT (ctrl-c) is real. *)
+  let old_term =
+    if Platform.is_windows then Sys.Signal_default
+    else set_signal Sys.sigterm (Sys.Signal_handle on_signal)
+  in
+  let old_int = set_signal Sys.sigint (Sys.Signal_handle on_signal) in
   let hangup = Unix.isatty Unix.stdin || Unix.isatty Unix.stdout in
   let old_hup =
     if hangup then
-      Sys.signal Sys.sighup
+      set_signal Sys.sighup
         (Sys.Signal_handle (fun _ -> on_signal Sys.sigterm))
     else Sys.Signal_default
   in
   fun () ->
     if not t.started then begin
-      ignore (Sys.signal Sys.sigterm old_term);
-      ignore (Sys.signal Sys.sigint old_int);
-      if hangup then ignore (Sys.signal Sys.sighup old_hup)
+      if not Platform.is_windows then
+        ignore (set_signal Sys.sigterm old_term);
+      ignore (set_signal Sys.sigint old_int);
+      if hangup then ignore (set_signal Sys.sighup old_hup)
     end

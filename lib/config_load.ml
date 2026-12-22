@@ -146,7 +146,7 @@ type loaded = {
   references : string list;
 }
 
-let join = Global_paths.join
+let join = Platform.Paths.join
 
 let read_file path =
   try
@@ -4479,7 +4479,7 @@ let project_overlay_enabled ?getenv entries =
       | Some enabled -> enabled
       | None -> all_flags)
 
-let load ?getenv ?content ~(paths : Global_paths.t)
+let load ?getenv ?content ~(paths : Platform.Paths.t)
     ~(sources : Config_discovery.sources) ~start () =
   let home = paths.home in
   let diagnostics = ref [] in

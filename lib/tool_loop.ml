@@ -417,7 +417,7 @@ type context = {
   tool_output : Tool_output.t option;
   (* Shell selection service (shell/select.ts) fed by the config
      shell observer; [None] keeps the environment default. *)
-  shell_select : Shell_select.t option;
+  shell_select : Platform.Shell.t option;
   (* context.progress (session.tool.progress): a running call's
      metadata, replaced wholesale; codemode execute publishes
      toolCalls/files while it runs. Mutable like [ask] so the
@@ -1427,7 +1427,7 @@ let execute_shell context call input =
                ?shell:
                  (Option.map
                     (fun select ->
-                      Shell_select.resolve_service select Shell_select.Compat)
+                      Platform.Shell.resolve_service select Platform.Shell.Compat)
                     context.shell_select)
                ~extra_env:
                  (match context.shell_env with

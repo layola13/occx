@@ -232,7 +232,18 @@ let base64_decode text =
     if !ok then Some (Buffer.contents buf) else None
 
 let gzip_program () =
-  Which_util.which ~bin:(Global_paths.current ()).bin "gzip"
+  Platform.Which.which ~bin:(Platform.Paths.current ()).bin "gzip"
+
+(* Windows zip bundles zstd.exe but no gzip.exe (gate PATH is
+   System32 only): zstd decompresses gzip format, so the bundled
+   catalog snapshot still decodes on a clean machine. *)
+let gunzip_program () =
+  match gzip_program () with
+  | Some gzip -> Some (gzip, [ "-dc" ])
+  | None ->
+      Option.map
+        (fun zstd -> (zstd, [ "-dc"; "--format=gzip" ]))
+        (Platform.Which.which ~bin:(Platform.Paths.current ()).bin "zstd")
 
 let gzip_text text =
   match gzip_program () with
@@ -244,10 +255,10 @@ let gzip_text text =
       | exception Failure _ -> None)
 
 let gunzip_text text =
-  match gzip_program () with
+  match gunzip_program () with
   | None -> None
-  | Some gzip -> (
-      match run_capture gzip [ "-dc" ] (Some text) with
+  | Some (gzip, args) -> (
+      match run_capture gzip args (Some text) with
       | 0, out, _ -> Some out
       | _ -> None
       | exception Failure _ -> None)
@@ -257,9 +268,9 @@ let gunzip_text text =
    the bundled catalog, is never one string. [None] when gzip is
    missing, exits non-zero or [f] gives up. *)
 let gunzip_stream gz (f : in_channel -> 'a option) : 'a option =
-  match gzip_program () with
+  match gunzip_program () with
   | None -> None
-  | Some gzip -> (
+  | Some (gzip, args) -> (
       let tmp = Filename.temp_file "occ-cat" ".gz" in
       Fun.protect
         ~finally:(fun () -> try Sys.remove tmp with _ -> ())
@@ -269,12 +280,12 @@ let gunzip_stream gz (f : in_channel -> 'a option) : 'a option =
             output_string oc gz;
             close_out oc;
             let rd, wr = Unix.pipe ~cloexec:true () in
-            let null = Unix.openfile "/dev/null" [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
+            let null = Unix.openfile Platform.Process.devnull_path [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
             let pid =
               Fun.protect
                 ~finally:(fun () -> Unix.close wr; Unix.close null)
                 (fun () ->
-                  Unix.create_process gzip [| gzip; "-dc"; tmp |] null wr null)
+                  Unix.create_process gzip (Array.of_list (gzip :: args @ [ tmp ])) null wr null)
             in
             let ic = Unix.in_channel_of_descr rd in
             let result =

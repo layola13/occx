@@ -22,11 +22,11 @@ type fetch = url:string -> headers:(string * string) list -> (int * string) opti
 
 let log_error message =
   try
-    let paths = Global_paths.current () in
-    Global_paths.mkdir_p paths.Global_paths.log;
+    let paths = Platform.Paths.current () in
+    Platform.Paths.mkdir_p paths.Platform.Paths.log;
     let channel =
       open_out_gen [ Open_append; Open_creat ] 0o644
-        (Global_paths.join paths.Global_paths.log "opencode.log")
+        (Platform.Paths.join paths.Platform.Paths.log "opencode.log")
     in
     output_string channel ("ERROR " ^ message ^ "\n");
     close_out channel
@@ -81,7 +81,7 @@ let read_file_opt path =
   with Sys_error _ | End_of_file -> None
 
 let write_file path body =
-  Global_paths.mkdir_p (Filename.dirname path);
+  Platform.Paths.mkdir_p (Filename.dirname path);
   let channel = open_out_bin path in
   output_string channel body;
   close_out channel
@@ -94,7 +94,7 @@ let rec remove_tree path =
         (match Sys.readdir path with
         | entries ->
             Array.iter
-              (fun entry -> remove_tree (Global_paths.join path entry))
+              (fun entry -> remove_tree (Platform.Paths.join path entry))
               entries
         | exception Sys_error _ -> ());
         try Unix.rmdir path with Unix.Unix_error _ -> ()
@@ -237,10 +237,10 @@ let pull ?(fetch = http_fetch) ?cache url =
       | Some skills ->
           let cache =
             Option.value cache
-              ~default:(Global_paths.current ()).Global_paths.cache
+              ~default:(Platform.Paths.current ()).Platform.Paths.cache
           in
           let source_root =
-            Global_paths.join_all cache [ "skills"; sha1_hex base ]
+            Platform.Paths.join_all cache [ "skills"; sha1_hex base ]
           in
           List.concat_map
             (fun skill ->
@@ -251,7 +251,7 @@ let pull ?(fetch = http_fetch) ?cache url =
                   || List.mem (skill.name ^ ".md") skill.files)
               then []
               else
-                let root = Global_paths.join source_root skill.name in
+                let root = Platform.Paths.join source_root skill.name in
                 let skill_url = base ^ encode_uri_component skill.name ^ "/" in
                 (* Whole-skill validation before any file request. *)
                 let files =
@@ -267,7 +267,7 @@ let pull ?(fetch = http_fetch) ?cache url =
                             if origin resource <> Some base_origin then None
                             else
                               let destination =
-                                List.fold_left Global_paths.join root
+                                List.fold_left Platform.Paths.join root
                                   (String.split_on_char '/' file)
                               in
                               if
@@ -283,7 +283,7 @@ let pull ?(fetch = http_fetch) ?cache url =
                 | None -> []
                 | Some files ->
                     let version_file =
-                      Global_paths.join root ".opencode-version"
+                      Platform.Paths.join root ".opencode-version"
                     in
                     let current =
                       match skill.version with
@@ -314,20 +314,20 @@ let pull ?(fetch = http_fetch) ?cache url =
                                (fun (file, resource, _destination) ->
                                  download fetch ~url:resource
                                    ~destination:
-                                     (List.fold_left Global_paths.join staging
+                                     (List.fold_left Platform.Paths.join staging
                                         (String.split_on_char '/' file)))
                                files
                            in
                            if
                              List.for_all (fun ok -> ok) downloaded
                              && (exists
-                                   (Global_paths.join staging "SKILL.md")
+                                   (Platform.Paths.join staging "SKILL.md")
                                 || exists
-                                     (Global_paths.join staging
+                                     (Platform.Paths.join staging
                                         (skill.name ^ ".md")))
                            then begin
                              write_file
-                               (Global_paths.join staging ".opencode-version")
+                               (Platform.Paths.join staging ".opencode-version")
                                version;
                              let cached = exists root in
                              if cached then Unix.rename root backup;
@@ -344,8 +344,8 @@ let pull ?(fetch = http_fetch) ?cache url =
                              ("failed to refresh skill skill=" ^ skill.name));
                         remove_tree staging);
                     if
-                      exists (Global_paths.join root "SKILL.md")
-                      || exists (Global_paths.join root (skill.name ^ ".md"))
+                      exists (Platform.Paths.join root "SKILL.md")
+                      || exists (Platform.Paths.join root (skill.name ^ ".md"))
                     then [ root ]
                     else [])
             skills)

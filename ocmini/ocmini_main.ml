@@ -8,7 +8,7 @@
    occ; no embedded sqrequest). *)
 
 let () =
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ());
   Ocaml_opencode_lib.Gc_policy.configure ();
   Ocaml_opencode_lib.Memdiag.start ();
   exit (Ocaml_opencode_lib.Cli.ocmini_run Sys.argv)

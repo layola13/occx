@@ -695,8 +695,8 @@ let integrations list = List.map integration_info list
 
 let git_worktrees directory =
   let command =
-    Printf.sprintf "git -C %s worktree list --porcelain 2>/dev/null"
-      (Filename.quote directory)
+    Printf.sprintf "git -C %s worktree list --porcelain 2>%s"
+      (Filename.quote directory) Platform.Process.devnull_path
   in
   try
     let channel = Unix.open_process_in command in

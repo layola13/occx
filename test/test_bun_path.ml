@@ -57,7 +57,7 @@ let () =
   (* 0.1.13: deps never reports bun missing (sqrequest bundled);
      empty PATH first-run list must not mention bun. *)
   check "deps no bun"
-    (let msg = Deps.first_run_message ~path:(Some "/nonexistent") () in
+    (let msg = Platform.Deps.first_run_message ~path:(Some "/nonexistent") () in
      let rec has i =
        i + 3 <= String.length msg
        && (String.sub msg i 3 = "bun" || has (i + 1))

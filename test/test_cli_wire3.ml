@@ -189,7 +189,7 @@ let () =
      worktree keys apply at create and reapply on reload. *)
   let paths =
     {
-      Global_paths.home = root;
+      Platform.Paths.home = root;
       data = Filename.concat root "data";
       cache = Filename.concat root "cache";
       config = Filename.concat root "config";
@@ -228,7 +228,7 @@ let () =
             };
         ]
   in
-  check "observer shell" (wire.Config_wire.shell.Shell_select.shell = Some "/bin/zsh");
+  check "observer shell" (wire.Config_wire.shell.Platform.Shell.shell = Some "/bin/zsh");
   check "observer tool_output limits"
     (wire.tool_output.Tool_output.limits.max_lines = 10
     && wire.tool_output.limits.max_bytes = 100);
@@ -252,7 +252,7 @@ let () =
     (wire.tool_output.limits.max_lines = 5
     && wire.tool_output.limits.max_bytes = Tool_output.max_bytes);
   check "observer reload shell cleared"
-    (wire.shell.Shell_select.shell = None);
+    (wire.shell.Platform.Shell.shell = None);
 
   (* step.ts tool-output bounding at settlement: a failed tool's
      message is truncated to the configured limits. *)

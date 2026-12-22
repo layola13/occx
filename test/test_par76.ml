@@ -31,10 +31,10 @@ let () =
   ignore (make_tool bin "zstd");
   ignore (make_tool bin "ffmpeg");
   ignore (make_tool bin "rg");
-  assert (Deps.present ~path:(Some empty_path) ~bin:(Some bin) "zstd");
-  assert (Deps.present ~path:(Some empty_path) ~bin:(Some bin) "ffmpeg");
-  assert (Deps.present ~path:(Some empty_path) ~bin:(Some bin) "rg");
-  assert (not (Deps.present ~path:(Some empty_path) "zstd"));
+  assert (Platform.Deps.present ~path:(Some empty_path) ~bin:(Some bin) "zstd");
+  assert (Platform.Deps.present ~path:(Some empty_path) ~bin:(Some bin) "ffmpeg");
+  assert (Platform.Deps.present ~path:(Some empty_path) ~bin:(Some bin) "rg");
+  assert (not (Platform.Deps.present ~path:(Some empty_path) "zstd"));
   (* env overrides count, stale overrides do not *)
   let elsewhere = fresh_dir () in
   let ffmpeg = make_tool elsewhere "myffmpeg" in
@@ -43,8 +43,8 @@ let () =
     | "OPENCODE_RIPGREP_PATH" -> Some "/nonexistent/rg"
     | _ -> None
   in
-  assert (Deps.present ~path:(Some empty_path) ~getenv:(Some getenv) "ffmpeg");
-  assert (not (Deps.present ~path:(Some empty_path) ~getenv:(Some getenv) "rg"));
+  assert (Platform.Deps.present ~path:(Some empty_path) ~getenv:(Some getenv) "ffmpeg");
+  assert (not (Platform.Deps.present ~path:(Some empty_path) ~getenv:(Some getenv) "rg"));
   (* downloaded rg under bin/ripgrep/<version>/rg is detected *)
   let bin2 = fresh_dir () in
   let root = Filename.concat bin2 "ripgrep" in
@@ -52,12 +52,12 @@ let () =
   let version = Filename.concat root "16.0.0" in
   Unix.mkdir version 0o755;
   ignore (make_tool version "rg");
-  assert (Deps.present ~path:(Some empty_path) ~bin:(Some bin2) "rg");
-  assert (Deps.downloaded_rg bin2 = Some (Filename.concat version "rg"));
+  assert (Platform.Deps.present ~path:(Some empty_path) ~bin:(Some bin2) "rg");
+  assert (Platform.Deps.downloaded_rg bin2 = Some (Filename.concat version "rg"));
   (* a directory named like the tool is not an executable *)
   let bin3 = fresh_dir () in
   Unix.mkdir (Filename.concat bin3 "rg") 0o755;
-  assert (not (Deps.present ~path:(Some empty_path) ~bin:(Some bin3) "rg"));
+  assert (not (Platform.Deps.present ~path:(Some empty_path) ~bin:(Some bin3) "rg"));
 
   (* runtime resolution agrees: rg/ffmpeg/gzip/zstd found via
      the global bin with an empty PATH, stale env overrides fall
@@ -82,7 +82,7 @@ let () =
   Unix.putenv "OPENCODE_FFMPEG_PATH" "/nonexistent/ffmpeg";
   assert (Tool_glob.find_rg () = Some (Filename.concat global_bin "rg"));
   assert (Image_resize.ffmpeg_path () = None);
-  assert (not (Deps.present "ffmpeg"));
+  assert (not (Platform.Deps.present "ffmpeg"));
   Unix.putenv "OPENCODE_FFMPEG_PATH" "";
   assert (
     Image_resize.ffmpeg_path () = Some (Filename.concat global_bin "ffmpeg"));
@@ -105,7 +105,7 @@ let () =
   let path_dirs = "/usr/bin:/bin" in
   Unix.putenv "PATH" path_dirs;
   Unix.putenv "XDG_CACHE_HOME" (fresh_dir ());
-  if Deps.present "gzip" then begin
+  if Platform.Deps.present "gzip" then begin
     let read_end, write_end = Unix.pipe ~cloexec:true () in
     let saved_stderr = Unix.dup Unix.stderr in
     Unix.dup2 write_end Unix.stderr;

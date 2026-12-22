@@ -573,7 +573,7 @@ let read_line host ~timeout_ms =
         if remaining <= 0. then None
         else
           match
-            Unix.select [ host.from_host ] [] [] (min remaining 0.05)
+            Platform.Process.select [ host.from_host ] [] [] (min remaining 0.05)
           with
           | [ _ ], _, _ ->
               let chunk = Bytes.create 65536 in
@@ -711,7 +711,7 @@ let close_all () =
    the close line to an already-dead host must not SIGPIPE the
    process on the way out. *)
 let () =
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ());
   at_exit close_all
 
 (* Promote the staged checkpoint after the caller consumed a

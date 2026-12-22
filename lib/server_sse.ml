@@ -494,7 +494,7 @@ let serve_connection ?(heartbeat = heartbeat_interval) ?should_stop bus fd
           let timeout =
             max 0.0 (min 0.05 (conn.next_heartbeat -. Unix.gettimeofday ()))
           in
-          let readable, _, _ = Unix.select [ fd ] [] [] timeout in
+          let readable, _, _ = Platform.Process.select [ fd ] [] [] timeout in
           if readable <> [] && client_gone conn then ()
           else loop ()
         end
@@ -550,7 +550,7 @@ let serve_fd ?password ?(heartbeat = heartbeat_interval) ?should_stop ~bus
   in
   while not (stopped ()) do
     let fds = fd :: List.map (fun conn -> conn.fd) !connections in
-    let readable, _, _ = Unix.select fds [] [] 0.02 in
+    let readable, _, _ = Platform.Process.select fds [] [] 0.02 in
     if List.mem fd readable then begin
       let client, _ = Unix.accept ~cloexec:true fd in
       try

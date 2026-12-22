@@ -1,0 +1,527 @@
+#!/usr/bin/env python3
+"""Windows release gate: real startup, not just compile.
+
+Runs the staged opencode-fast.exe the way a user would, in an
+isolated profile, and fails (non-zero) unless every case proves
+itself with output assertions -- a timeout or a silent exit is a
+FAILURE here, never a pass:
+
+  1. run hi        headless turn against a local mock provider,
+                   reply text must come back, exit 0.
+  2. tool round    mock asks for the shell tool, the tool really
+                   executes, final answer must come back.
+  3. TUI startup   bare exe under a real pseudo-console (ConPTY
+                   on Windows, pty on POSIX): screen must render,
+                   typing hi + Enter must produce the mock reply
+                   on screen, no crash shapes.
+  4. free hi       run --model opencode/iceman-free hi: a real
+                   reply or the free-limit message proves the
+                   sqrequest transport; anything else fails.
+
+Usage: python bench/windows_gate.py <path-to-opencode-fast.exe>
+       [--skip-free]   (local POSIX smoke only; CI never skips)
+"""
+import json, os, re, subprocess, sys, tempfile, threading, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+CRASH = re.compile(
+    r"Unix\.fork|Unix\.select|/dev/urandom|/dev/null|Sys_error|"
+    r"missing required system dependencies|Fatal error|Segmentation")
+FAILED = []
+
+
+def check(name, ok, detail=""):
+    print(f"{'PASS' if ok else 'FAIL'} {name}" + (f" {detail}" if detail else ""),
+          flush=True)
+    if not ok:
+        FAILED.append(name)
+
+
+class Mock(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        body = b'{"object":"list","data":[{"id":"mock-1","object":"model"}]}'
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        try:
+            req = json.loads(raw)
+        except Exception:
+            req = {}
+        msgs = req.get('messages', [])
+        last_tool = bool(msgs) and msgs[-1].get('role') == 'tool'
+        user = next((m.get('content', '') for m in reversed(msgs)
+                     if m.get('role') == 'user'), '')
+        if isinstance(user, list):
+            user = ' '.join(str(p.get('text', '')) for p in user
+                            if isinstance(p, dict))
+        m = re.search(r'CMD:(.*)', user or '', re.S)
+
+        def chunk(delta, finish=None):
+            return ('data: ' + json.dumps({
+                "id": "chatcmpl-1", "object": "chat.completion.chunk",
+                "created": 1, "model": "mock-1",
+                "choices": [{"index": 0, "delta": delta,
+                             "finish_reason": finish}]}) + '\n\n')
+
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.end_headers()
+        if m and not last_tool:
+            args = json.dumps({"command": m.group(1).strip()})
+            self.wfile.write(chunk({"role": "assistant", "tool_calls": [
+                {"index": 0, "id": "call_1", "type": "function",
+                 "function": {"name": "shell", "arguments": ""}}]}).encode())
+            self.wfile.write(chunk({"tool_calls": [
+                {"index": 0, "function": {"arguments": args}}]}).encode())
+            self.wfile.write(chunk({}, "tool_calls").encode())
+        else:
+            txt = "DONE-OK" if last_tool else "hello from mock"
+            self.wfile.write(chunk({"role": "assistant",
+                                    "content": txt}).encode())
+            self.wfile.write(chunk({}, "stop").encode())
+        self.wfile.write(b'data: [DONE]\n\n')
+
+
+def run_case(exe, args, cwd, env, timeout):
+    try:
+        r = subprocess.run([exe] + args, cwd=cwd, env=env,
+                           timeout=timeout, capture_output=True, text=True,
+                           errors='replace')
+        return r.returncode, (r.stdout or '') + (r.stderr or '')
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b'')
+        if isinstance(out, bytes):
+            out = out.decode(errors='replace')
+        return None, out + f"\nTIMEOUT>{timeout}s"
+
+
+# --- TUI under a real pseudo-console -------------------------------------
+
+def tui_posix(exe, cwd, env):
+    import pty, select, signal, struct, fcntl, termios
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ,
+                struct.pack('HHHH', 45, 160, 0, 0))
+    p = subprocess.Popen([exe], cwd=cwd, env=env, stdin=slave,
+                         stdout=slave, stderr=slave, start_new_session=True)
+    os.close(slave)
+    screen = b''
+
+    def pump(seconds, needle=None):
+        nonlocal screen
+        end = time.time() + seconds
+        while time.time() < end:
+            if needle and needle in screen:
+                return True
+            r, _, _ = select.select([master], [], [],
+                                    max(0.0, min(0.2, end - time.time())))
+            if r:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:
+                    break
+                if not data:
+                    break
+                screen += data
+            if p.poll() is not None:
+                break
+        return bool(needle and needle in screen)
+
+    end = time.time() + 30
+    while time.time() < end and not (len(screen) > 200
+                                     and b'\x1b[' in screen):
+        pump(0.2)
+    ok_render = len(screen) > 200 and b'\x1b[' in screen
+    # Input echo latency, same shape as the ConPTY path: one
+    # warmup probe (absorbs first-frame/startup work, reported
+    # separately), then ordered samples; median is the check,
+    # max/order are the long-tail evidence.
+    def probe(data):
+        offset = len(screen)
+        start = time.time()
+        os.write(master, data)
+        end = start + 5
+        while time.time() < end:
+            if data in screen[offset:]:
+                break
+            pump(0.002)
+        ms = int((time.time() - start) * 1000)
+        for _ in data:
+            os.write(master, b'\x7f')
+        pump(0.05)
+        return ms
+    warmup_ms = probe(b'zqxj')
+    samples = [probe(p) for p in
+               [b'wkvp', b'bmnd', b'fghj', b'rtyu', b'qwer',
+                b'asdf', b'zxcv', b'uiop', b'jklm']]
+    ordered = list(samples)
+    samples.sort()
+    echo_ms = samples[len(samples) // 2]
+    print(f'TIMING input-echo-ms median={echo_ms} warmup={warmup_ms} '
+          f'ordered={ordered} max={samples[-1]}', flush=True)
+    os.write(master, b'hi\r')
+    replied = pump(60, b'hello from mock')
+    try:
+        os.write(master, b'\x03')
+        pump(3)
+        os.write(master, b'\x03')
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+    os.close(master)
+    return ok_render, replied, screen.decode(errors='replace'), echo_ms
+
+
+def tui_windows(exe, cwd, env):
+    """ConPTY via ctypes: CreatePseudoConsole + STARTUPINFOEX with
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, pipes for in/out."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+
+    class COORD(ctypes.Structure):
+        _fields_ = [('X', wintypes.SHORT), ('Y', wintypes.SHORT)]
+
+    class STARTUPINFO(ctypes.Structure):
+        _fields_ = [('cb', wintypes.DWORD), ('lpReserved', wintypes.LPWSTR),
+                    ('lpDesktop', wintypes.LPWSTR), ('lpTitle', wintypes.LPWSTR),
+                    ('dwX', wintypes.DWORD), ('dwY', wintypes.DWORD),
+                    ('dwXSize', wintypes.DWORD), ('dwYSize', wintypes.DWORD),
+                    ('dwXCountChars', wintypes.DWORD),
+                    ('dwYCountChars', wintypes.DWORD),
+                    ('dwFillAttribute', wintypes.DWORD),
+                    ('dwFlags', wintypes.DWORD),
+                    ('wShowWindow', wintypes.WORD),
+                    ('cbReserved2', wintypes.WORD),
+                    ('lpReserved2', ctypes.POINTER(ctypes.c_byte)),
+                    ('hStdInput', wintypes.HANDLE),
+                    ('hStdOutput', wintypes.HANDLE),
+                    ('hStdError', wintypes.HANDLE)]
+
+    class STARTUPINFOEX(ctypes.Structure):
+        _fields_ = [('StartupInfo', STARTUPINFO),
+                    ('lpAttributeList', ctypes.c_void_p)]
+
+    class PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [('hProcess', wintypes.HANDLE),
+                    ('hThread', wintypes.HANDLE),
+                    ('dwProcessId', wintypes.DWORD),
+                    ('dwThreadId', wintypes.DWORD)]
+
+    in_read, in_write = wintypes.HANDLE(), wintypes.HANDLE()
+    out_read, out_write = wintypes.HANDLE(), wintypes.HANDLE()
+    if not k32.CreatePipe(ctypes.byref(in_read), ctypes.byref(in_write), None, 0):
+        raise OSError('CreatePipe in failed')
+    if not k32.CreatePipe(ctypes.byref(out_read), ctypes.byref(out_write), None, 0):
+        raise OSError('CreatePipe out failed')
+    hpcon = wintypes.HANDLE()
+    hr = k32.CreatePseudoConsole(COORD(160, 45), in_read, out_write, 0,
+                                 ctypes.byref(hpcon))
+    if hr != 0:
+        raise OSError(f'CreatePseudoConsole hr={hr:#x}')
+
+    size = ctypes.c_size_t(0)
+    k32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+    attr = ctypes.create_string_buffer(size.value)
+    if not k32.InitializeProcThreadAttributeList(attr, 1, 0, ctypes.byref(size)):
+        raise OSError('InitializeProcThreadAttributeList failed')
+    # PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
+    if not k32.UpdateProcThreadAttribute(attr, 0, 0x00020016, hpcon,
+                                         ctypes.sizeof(hpcon), None, None):
+        raise OSError('UpdateProcThreadAttribute failed')
+
+    si = STARTUPINFOEX()
+    si.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEX)
+    # Child std handles must be the pseudoconsole ends, else it
+    # inherits the harness pipes and isatty(stdin) is false, so
+    # the TUI takes its non-tty line mode and exits on EOF.
+    si.StartupInfo.dwFlags |= 0x00000100  # STARTF_USESTDHANDLES
+    si.StartupInfo.hStdInput = None
+    si.StartupInfo.hStdOutput = None
+    si.StartupInfo.hStdError = None
+    si.lpAttributeList = ctypes.cast(attr, ctypes.c_void_p)
+    pi = PROCESS_INFORMATION()
+    env_block = ''.join(f'{k}={v}\0' for k, v in env.items()) + '\0'
+    EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+    CREATE_UNICODE_ENVIRONMENT = 0x00000400
+    ok = k32.CreateProcessW(
+        None, ctypes.create_unicode_buffer(f'"{exe}"'), None, None, True,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+        ctypes.create_unicode_buffer(env_block), cwd,
+        ctypes.byref(si), ctypes.byref(pi))
+    if not ok:
+        raise OSError(f'CreateProcessW error {ctypes.get_last_error()}')
+    k32.DeleteProcThreadAttributeList(attr)
+    k32.CloseHandle(in_read)
+    k32.CloseHandle(out_write)
+
+    screen = bytearray()
+    lock = threading.Lock()
+
+    def reader():
+        buf = ctypes.create_string_buffer(65536)
+        read = wintypes.DWORD(0)
+        while True:
+            if not k32.ReadFile(out_read, buf, 65536, ctypes.byref(read), None):
+                break
+            if read.value == 0:
+                break
+            with lock:
+                screen.extend(buf.raw[:read.value])
+
+    threading.Thread(target=reader, daemon=True).start()
+
+    def wait_for(needle, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            with lock:
+                if needle in bytes(screen):
+                    return True
+            if k32.WaitForSingleObject(pi.hProcess, 0) == 0:
+                return False
+            time.sleep(0.005)
+        return False
+
+    t0 = time.time()
+    # Wait for a real frame, not just the first escape: with the
+    # 5ms poll the first bytes arrive before 200B accumulate.
+    end = time.time() + 30
+    while time.time() < end:
+        with lock:
+            if len(screen) > 200 and b'\x1b[' in bytes(screen):
+                break
+        if k32.WaitForSingleObject(pi.hProcess, 0) == 0:
+            break
+        time.sleep(0.005)
+    print(f'TIMING tui-render-ms={int((time.time()-t0)*1000)}', flush=True)
+    with lock:
+        rendered = len(screen) > 200 and b'\x1b[' in bytes(screen)
+    # Input echo latency: type a probe string, measure until it
+    # appears in the ConPTY output (input -> step -> frame ->
+    # console write).  Median of 5 probes.
+    echo_samples = []
+    written = wintypes.DWORD(0)
+    for probe in [b'zqxj', b'wkvp', b'bmnd', b'fghj', b'rtyu',
+                  b'qwer', b'asdf', b'zxcv', b'uiop', b'jklm']:
+        with lock:
+            offset = len(screen)
+        start = time.time()
+        k32.WriteFile(in_write, probe, len(probe),
+                      ctypes.byref(written), None)
+        end = start + 5
+        while time.time() < end:
+            with lock:
+                tail = bytes(screen[offset:])
+            if probe in tail:
+                break
+            time.sleep(0.002)
+        echo_samples.append(int((time.time() - start) * 1000))
+        # clear the probe before the next one
+        for _ in probe:
+            k32.WriteFile(in_write, b'\x7f', 1,
+                          ctypes.byref(written), None)
+        time.sleep(0.05)
+    warmup_ms = echo_samples[0]
+    ordered = echo_samples[1:]
+    echo_samples = sorted(ordered)
+    echo_ms = echo_samples[len(echo_samples) // 2]
+    print(f'TIMING input-echo-ms median={echo_ms} warmup={warmup_ms} '
+          f'ordered={ordered} max={echo_samples[-1]}', flush=True)
+    data = b'hi\r'
+    written = wintypes.DWORD(0)
+    k32.WriteFile(in_write, data, len(data), ctypes.byref(written), None)
+    replied = wait_for(b'hello from mock', 60)
+    for _ in range(2):
+        k32.WriteFile(in_write, b'\x03', 1, ctypes.byref(written), None)
+        if k32.WaitForSingleObject(pi.hProcess, 3000) == 0:
+            break
+    if k32.WaitForSingleObject(pi.hProcess, 0) != 0:
+        k32.TerminateProcess(pi.hProcess, 1)
+        k32.WaitForSingleObject(pi.hProcess, 5000)
+    k32.ClosePseudoConsole(hpcon)
+    k32.CloseHandle(in_write)
+    k32.CloseHandle(out_read)
+    k32.CloseHandle(pi.hProcess)
+    k32.CloseHandle(pi.hThread)
+    with lock:
+        text = bytes(screen).decode(errors='replace')
+    return rendered, replied, text, echo_ms
+
+
+def main():
+    exe = os.path.abspath(sys.argv[1])
+    skip_free = '--skip-free' in sys.argv[2:]
+    server = HTTPServer(('127.0.0.1', 0), Mock)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    root = tempfile.mkdtemp(prefix='win-gate-')
+    home = os.path.join(root, 'home')
+    proj = os.path.join(root, 'proj')
+    cfg = os.path.join(root, 'config')
+    for d in (home, proj, cfg):
+        os.makedirs(d)
+    with open(os.path.join(cfg, 'opencode.json'), 'w') as f:
+        json.dump({"model": "mock/mock-1",
+                   "provider": {"mock": {
+                       "npm": "@ai-sdk/openai-compatible", "name": "Mock",
+                       "options": {"baseURL": f"http://127.0.0.1:{port}/v1",
+                                   "apiKey": "test"},
+                       "models": {"mock-1": {"name": "Mock 1", "limit":
+                                   {"context": 200000, "output": 32000}}}}},
+                   "permission": {"shell": "allow", "bash": "allow"}}, f)
+    subprocess.run(['git', 'init', '-q', proj], check=False)
+
+    env = dict(os.environ)
+    env.update({
+        'HOME': home, 'USERPROFILE': home,
+        'APPDATA': os.path.join(home, 'AppData', 'Roaming'),
+        'LOCALAPPDATA': os.path.join(home, 'AppData', 'Local'),
+        'OPENCODE_CONFIG_DIR': cfg,
+        'XDG_CONFIG_HOME': os.path.join(root, 'xdg-config'),
+        'XDG_DATA_HOME': os.path.join(root, 'xdg-data'),
+        'XDG_CACHE_HOME': os.path.join(root, 'xdg-cache'),
+        'XDG_STATE_HOME': os.path.join(root, 'xdg-state'),
+        'TMP': root, 'TEMP': root, 'TMPDIR': root,
+        'TERM': 'xterm-256color',
+        # Surface standalone-server child stderr: without this a
+        # crashing server child is invisible behind devnull.
+        'OPENCODE_PRINT_LOGS': '1',
+        'OPENCODE_DEBUG_LOG': '1',
+        'OCAMLRUNPARAM': 'b',
+    })
+    # Bundled deps must be found beside the exe, not via PATH:
+    # strip any sqlite3/zstd from PATH on Windows CI.
+    if os.name == 'nt':
+        env['PATH'] = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'),
+                                   'System32')
+
+    # Isolate the standalone handshake: serve --stdio must print
+    # the readiness JSON line on its stdout pipe.
+    try:
+        proc = subprocess.Popen([exe, 'serve', '--stdio', '--port', '0'],
+                                cwd=proj, env=env, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        line_box = []
+        def _read_line():
+            try:
+                line_box.append(proc.stdout.readline())
+            except Exception as e:
+                line_box.append(repr(e).encode())
+        reader = threading.Thread(target=_read_line, daemon=True)
+        reader.start()
+        reader.join(30)
+        line = line_box[0] if line_box else b'<timeout>'
+        check('serve-stdio', b'"url"' in line, f'line={line!r}')
+        proc.terminate()
+        try:
+            rest = proc.communicate(timeout=10)[1] or b''
+        except Exception:
+            proc.kill()
+            rest = proc.communicate()[1] or b''
+        if 'serve-stdio' in FAILED:
+            print(rest.decode(errors='replace')[-6000:])
+    except Exception as e:
+        check('serve-stdio', False, f'exception {e!r}')
+
+    # Direct sqrequest probe: isolate transport from serve/drive.
+    sq = os.path.join(os.path.dirname(exe),
+                      'sqrequest.exe' if os.name == 'nt' else 'sqrequest')
+    if os.path.exists(sq):
+        meta = json.dumps({"url": f"http://127.0.0.1:{port}/v1/chat/completions",
+                           "method": "POST",
+                           "headers": {"content-type": "application/json"}})
+        try:
+            r = subprocess.run([sq, '--curl-compat'], cwd=proj, env=env,
+                               input=(meta + '\n{}').encode(),
+                               capture_output=True, timeout=20)
+            print('sqrequest-probe exit', r.returncode,
+                  r.stdout[:500], r.stderr[:500])
+        except Exception as e:
+            print('sqrequest-probe exception', repr(e))
+
+    t0 = time.time()
+    code, out = run_case(exe, ['run', '-m', 'mock/mock-1', 'hi'], proj, env, 60)
+    print(f'TIMING run-hi-ms={int((time.time()-t0)*1000)}', flush=True)
+    check('run-hi', code == 0 and 'hello from mock' in out
+          and not CRASH.search(out), f'exit={code}')
+    if FAILED:
+        print(out[-12000:])
+
+    t0 = time.time()
+    code, out = run_case(exe, ['run', '-m', 'mock/mock-1',
+                               'CMD:echo windows-tool-ok'], proj, env, 60)
+    print(f'TIMING tool-round-ms={int((time.time()-t0)*1000)}', flush=True)
+    check('tool-round', code == 0 and 'DONE-OK' in out
+          and not CRASH.search(out), f'exit={code}')
+    if 'tool-round' in FAILED:
+        print(out[-12000:])
+
+    try:
+        rendered, replied, screen, echo_ms = (
+            tui_windows if os.name == 'nt' else tui_posix)(exe, proj, env)
+        check('tui-render', rendered and not CRASH.search(screen),
+              f'screen={len(screen)}B')
+        check('tui-hi-reply', replied)
+        if echo_ms is not None:
+            check('input-echo', echo_ms < 500, f'median={echo_ms}ms')
+        if not (rendered and replied):
+            print(repr(screen[-3000:]).encode('ascii', 'backslashreplace').decode())
+    except Exception as e:
+        check('tui-render', False, f'exception {e!r}')
+        check('tui-hi-reply', False, 'not reached')
+
+    if skip_free:
+        print('SKIP free-hi (--skip-free, local only)')
+    else:
+        code, out = run_case(
+            exe, ['run', '--model', 'opencode/iceman-free', 'hi'],
+            proj, env, 120)
+        ok = (code == 0 and not CRASH.search(out)
+              and bool(out.strip())
+              and not re.search(r'^Error:', out, re.M))
+        # A reply or the free-limit message both prove transport;
+        # an empty output, a crash shape, or a timeout do not.
+        check('free-hi', ok, f'exit={code}')
+        print(out[-12000:])
+
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            if name.startswith('opencode-debug-'):
+                path = os.path.join(dirpath, name)
+                try:
+                    slow = [l for l in open(path, errors='replace')
+                            if 'slow input' in l or 'timing' in l.lower()]
+                except OSError:
+                    slow = []
+                for line in slow[-20:]:
+                    print('SLOWLOG', line.rstrip()[:300], flush=True)
+    if FAILED:
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                if name.startswith('opencode-debug-'):
+                    path = os.path.join(dirpath, name)
+                    print('--- debug log', path)
+                    try:
+                        print('\n'.join(l for l in open(path, errors='replace').read().splitlines() if 'candidate' not in l and 'run_remote' not in l and 'standalone read' not in l and 'standalone select' not in l)[-6000:])
+                    except OSError as e:
+                        print(e)
+    print('windows-gate:', 'ALL PASS' if not FAILED else f'FAILED {FAILED}')
+    return 1 if FAILED else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

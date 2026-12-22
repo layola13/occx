@@ -155,7 +155,7 @@ let () =
 (* ---------- util/which.test.ts (unix) ---------- *)
 
 let () =
-  assert (Which_util.which "opencode-missing-command-for-test" = None);
+  assert (Platform.Which.which "opencode-missing-command-for-test" = None);
   let dir = tmpdir () in
   let a = Filename.concat dir "a" in
   let b = Filename.concat dir "b" in
@@ -170,15 +170,15 @@ let () =
   let first = cmd a "dupe" true in
   ignore (cmd b "dupe" true);
   assert (
-    Which_util.which ~env:[ ("PATH", a ^ ":" ^ b) ] "dupe" = Some first);
+    Platform.Which.which ~env:[ ("PATH", a ^ ":" ^ b) ] "dupe" = Some first);
   ignore (cmd b "noexec" false);
-  assert (Which_util.which ~env:[ ("PATH", b) ] "noexec" = None);
+  assert (Platform.Which.which ~env:[ ("PATH", b) ] "noexec" = None);
   (* bin directory appended after PATH (which.ts) *)
   assert (
-    Which_util.which ~env:[ ("PATH", b) ] ~bin:a "dupe"
+    Platform.Which.which ~env:[ ("PATH", b) ] ~bin:a "dupe"
     = Some (Filename.concat b "dupe"));
   assert (
-    Which_util.which ~env:[ ("PATH", "") ] ~bin:a "dupe" = Some first)
+    Platform.Which.which ~env:[ ("PATH", "") ] ~bin:a "dupe" = Some first)
 
 (* ---------- config/image.test.ts: limits merge ---------- *)
 

@@ -324,7 +324,7 @@ type callback_request = {
    handler answers through [respond status content_type body]; a
    held-open response (codeFlow) is just a delayed respond call. *)
 let poll_loopback server =
-  match Unix.select [ server.sock ] [] [] 0.0 with
+  match Platform.Process.select [ server.sock ] [] [] 0.0 with
   | [], _, _ -> None
   | _ -> (
       match Unix.accept ~cloexec:true server.sock with
@@ -371,7 +371,7 @@ let poll_loopback server =
             in
             if complete || Unix.gettimeofday () > deadline then text
             else
-              match Unix.select [ client ] [] [] 0.5 with
+              match Platform.Process.select [ client ] [] [] 0.5 with
               | [], _, _ -> Buffer.contents buf
               | _ -> (
                   match Unix.read client chunk 0 (Bytes.length chunk) with
@@ -548,52 +548,61 @@ let pasted ~state text =
 (* --- subprocess helpers (openssl for DPoP / RS256 verify) --- *)
 
 let run_capture argv stdin_text =
-  let stdin_read, stdin_write = Unix.pipe ~cloexec:true () in
-  let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
-  match Unix.fork () with
-  | 0 ->
-      Unix.dup2 stdin_read Unix.stdin;
-      Unix.dup2 stdout_write Unix.stdout;
-      let devnull = Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0 in
-      Unix.dup2 devnull Unix.stderr;
-      List.iter Unix.close
-        [ stdin_read; stdin_write; stdout_read; stdout_write; devnull ];
-      (try Unix.execvp (List.hd argv) (Array.of_list argv) with _ -> ());
-      exit 127
-  | pid ->
-      Unix.close stdin_read;
-      Unix.close stdout_write;
-      let writer =
-        Thread.create
-          (fun () ->
-            (try
-               let rec loop pos =
-                 if pos < String.length stdin_text then
-                   loop
-                     (pos
-                     + Unix.write_substring stdin_write stdin_text pos
-                         (String.length stdin_text - pos))
-               in
-               loop 0
-             with Unix.Unix_error _ -> ());
-            try Unix.close stdin_write with Unix.Unix_error _ -> ())
-          ()
+  match argv with
+  | [] -> (Unix.WEXITED 127, "")
+  | program :: _ ->
+      let stdin_read, stdin_write = Unix.pipe ~cloexec:true () in
+      let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
+      let devnull =
+        Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0
       in
-      let buf = Buffer.create 4096 in
-      let chunk = Bytes.create 4096 in
-      let rec read_all () =
-        match Unix.read stdout_read chunk 0 (Bytes.length chunk) with
-        | 0 -> ()
-        | n ->
-            Buffer.add_subbytes buf chunk 0 n;
-            read_all ()
-        | exception _ -> ()
-      in
-      read_all ();
-      Thread.join writer;
-      Unix.close stdout_read;
-      let _, status = Unix.waitpid [] pid in
-      (status, Buffer.contents buf)
+      (* Windows CreateProcess failure raises here instead of the
+         child exiting 127; convert it to that same
+         [(WEXITED 127, "")] shape. *)
+      match
+        Platform.Process.spawn ~prog:program ~argv:(Array.of_list argv)
+          ~stdin:stdin_read ~stdout:stdout_write ~stderr:devnull ()
+      with
+      | exception Unix.Unix_error _ when Platform.is_windows ->
+          List.iter
+            (fun fd -> try Unix.close fd with _ -> ())
+            [ stdin_read; stdin_write; stdout_read; stdout_write; devnull ];
+          (Unix.WEXITED 127, "")
+      | pid ->
+          Unix.close stdin_read;
+          Unix.close stdout_write;
+          Unix.close devnull;
+          let writer =
+            Thread.create
+              (fun () ->
+                (try
+                   let rec loop pos =
+                     if pos < String.length stdin_text then
+                       loop
+                         (pos
+                         + Unix.write_substring stdin_write stdin_text pos
+                             (String.length stdin_text - pos))
+                   in
+                   loop 0
+                 with Unix.Unix_error _ -> ());
+                try Unix.close stdin_write with Unix.Unix_error _ -> ())
+              ()
+          in
+          let buf = Buffer.create 4096 in
+          let chunk = Bytes.create 4096 in
+          let rec read_all () =
+            match Unix.read stdout_read chunk 0 (Bytes.length chunk) with
+            | 0 -> ()
+            | n ->
+                Buffer.add_subbytes buf chunk 0 n;
+                read_all ()
+            | exception _ -> ()
+          in
+          read_all ();
+          Thread.join writer;
+          Unix.close stdout_read;
+          let _, status = Unix.waitpid [] pid in
+          (status, Buffer.contents buf)
 
 let with_temp_file contents f =
   let path = Filename.temp_file "opencode-oauth-" ".pem" in
@@ -3715,21 +3724,27 @@ let spawn_command argv =
   | program :: _ ->
       let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
       let stderr_read, stderr_write = Unix.pipe ~cloexec:true () in
-      (match Unix.fork () with
-       | 0 ->
-           let devnull = Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-           Unix.dup2 devnull Unix.stdin;
-           Unix.dup2 stdout_write Unix.stdout;
-           Unix.dup2 stderr_write Unix.stderr;
-           List.iter Unix.close
+      let devnull =
+        Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
+      in
+      (* Windows CreateProcess failure raises here instead of the
+         child exiting 127; report it as [Error], this function's
+         spawn-failure shape. *)
+      (match
+         Platform.Process.spawn ~prog:program ~argv:(Array.of_list argv) ~stdin:devnull
+           ~stdout:stdout_write ~stderr:stderr_write ()
+       with
+       | exception Unix.Unix_error (error, _, _) when Platform.is_windows ->
+           List.iter
+             (fun fd -> try Unix.close fd with _ -> ())
              [ stdout_read; stdout_write; stderr_read; stderr_write; devnull ];
-           (try Unix.execvp program (Array.of_list argv) with _ -> ());
-           exit 127
+           Error (Unix.error_message error)
        | pid ->
            Unix.close stdout_write;
            Unix.close stderr_write;
-           Unix.set_nonblock stdout_read;
-           Unix.set_nonblock stderr_read;
+           Unix.close devnull;
+           Platform.Process.set_nonblock stdout_read;
+           Platform.Process.set_nonblock stderr_read;
            Ok (pid, stdout_read, stderr_read))
 
 let create env =
@@ -3855,13 +3870,24 @@ let create env =
             let drain fd buf =
               let chunk = Bytes.create 4096 in
               let rec loop () =
-                match Unix.read fd chunk 0 (Bytes.length chunk) with
-                | 0 -> ()
-                | n ->
-                    Buffer.add_subbytes buf chunk 0 n;
-                    loop ()
-                | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
-                | exception _ -> ()
+                (* Windows pipes stay blocking ([Platform.Process.set_nonblock]
+                   is a no-op there), so only read when
+                   [Platform.Process.select] reports data or EOF ready; on
+                   Unix this is the EAGAIN exit. *)
+                let ready =
+                  match Platform.Process.select [ fd ] [] [] 0.0 with
+                  | [], _, _ -> false
+                  | _ -> true
+                  | exception Unix.Unix_error _ -> false
+                in
+                if ready then
+                  match Unix.read fd chunk 0 (Bytes.length chunk) with
+                  | 0 -> ()
+                  | n ->
+                      Buffer.add_subbytes buf chunk 0 n;
+                      loop ()
+                  | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
+                  | exception _ -> ()
               in
               loop ()
             in
@@ -3893,7 +3919,7 @@ let create env =
                         ignore status);
                 command_cancel =
                   (fun () ->
-                    (try Unix.kill pid Sys.sigterm with _ -> ());
+                    (try Platform.Process.kill pid Platform.Process.Term with _ -> ());
                     (try Unix.close stdout_read with _ -> ());
                     (try Unix.close stderr_read with _ -> ()));
               }

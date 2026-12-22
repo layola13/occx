@@ -2065,7 +2065,7 @@ let direct_tool ?description ?(wait = false) ?(subagent_join = false)
           Tool_bash.description
             ~shell:
               (Option.value shell_name
-                 ~default:(Shell_select.name (Tool_bash.select_shell ())))
+                 ~default:(Platform.Shell.name (Tool_bash.select_shell ())))
             ~persistent:subagent_join ()
       | None, Some (_, description, _) -> description
       | None, None -> Tool_loop.effective_description definition);
@@ -2360,7 +2360,7 @@ let create ~catalog ~credentials ?(getenv = Provider_env.getenv)
              then None
              else
                let blobs =
-                 (Global_paths.of_env getenv).data ^ "/blobs"
+                 (Platform.Paths.of_env getenv).data ^ "/blobs"
                in
                Some
                  (Media_lowering.stored_hashes history

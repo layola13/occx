@@ -1017,46 +1017,63 @@ let run_command ~timeout_ms argv =
   | [] -> Error ()
   | program :: _ -> (
       let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
-      match Unix.fork () with
-      | 0 ->
-          let devnull = Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-          Unix.dup2 devnull Unix.stdin;
-          Unix.dup2 stdout_write Unix.stdout;
+      let devnull =
+        Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
+      in
+      match
+        Platform.Process.spawn ~prog:program ~argv:(Array.of_list argv) ~stdin:devnull
+          ~stdout:stdout_write ~stderr:Unix.stderr ()
+      with
+      | exception Unix.Unix_error _ ->
           Unix.close stdout_read;
           Unix.close stdout_write;
           Unix.close devnull;
-          (try Unix.execvp program (Array.of_list argv) with _ -> ());
-          exit 127
+          Error ()
       | pid ->
           Unix.close stdout_write;
-          Unix.set_nonblock stdout_read;
+          Unix.close devnull;
+          (* Reader thread: Windows pipes cannot select/nonblock. *)
           let buf = Buffer.create 4096 in
-          let chunk = Bytes.create 8192 in
+          let truncated = ref false in
+          let eof = ref false in
+          let reader =
+            Thread.create
+              (fun () ->
+                let chunk = Bytes.create 8192 in
+                (try
+                   let rec drain () =
+                     match Unix.read stdout_read chunk 0 (Bytes.length chunk) with
+                     | 0 -> ()
+                     | count ->
+                         if Buffer.length buf + count > 1024 * 1024 then
+                           truncated := true
+                         else Buffer.add_subbytes buf chunk 0 count;
+                         drain ()
+                   in
+                   drain ()
+                 with _ -> ());
+                eof := true)
+              ()
+          in
           let deadline =
             Unix.gettimeofday () +. (float_of_int timeout_ms /. 1000.)
           in
-          let truncated = ref false in
           let rec loop () =
-            match Unix.select [ stdout_read ] [] [] 0.05 with
-            | [ _ ], _, _ -> (
-                match Unix.read stdout_read chunk 0 (Bytes.length chunk) with
-                | 0 -> `Eof
-                | count ->
-                    if Buffer.length buf + count > 1024 * 1024 then
-                      truncated := true
-                    else Buffer.add_subbytes buf chunk 0 count;
-                    loop ()
-                | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> loop ())
-            | _ ->
-                if Unix.gettimeofday () > deadline then `Timeout else loop ()
+            if !eof then `Eof
+            else if Unix.gettimeofday () > deadline then `Timeout
+            else begin
+              Thread.delay 0.01;
+              loop ()
+            end
           in
           (match loop () with
            | `Timeout ->
-               (try Unix.kill pid Sys.sigkill with _ -> ());
+               (try Platform.Process.kill pid Platform.Process.Kill with _ -> ());
                ignore (Unix.waitpid [] pid);
                Unix.close stdout_read;
                Error ()
            | `Eof ->
+               Thread.join reader;
                Unix.close stdout_read;
                let _, status = Unix.waitpid [] pid in
                let exit_code =

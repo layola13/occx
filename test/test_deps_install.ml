@@ -26,7 +26,7 @@ let run_gate ~bin ~state ~interactive ~answer ~euid ?(install = fun _ -> 0) () =
   let output = Buffer.create 1024 in
   let ran = ref [] in
   let result =
-    Deps.gate ~path:(Some bin) ~state_dir:state ~interactive
+    Platform.Deps.gate ~path:(Some bin) ~state_dir:state ~interactive
       ~read_line:(fun () -> answer)
       ~write:(Buffer.add_string output)
       ~run_command:(fun argv ->
@@ -38,11 +38,11 @@ let run_gate ~bin ~state ~interactive ~answer ~euid ?(install = fun _ -> 0) () =
 
 let () =
   (* package name mapping *)
-  assert (Deps.package_name Deps.Apt "sqlite3" = "sqlite3");
-  assert (Deps.package_name Deps.Brew "sqlite3" = "sqlite");
-  assert (Deps.package_name Deps.Pacman "rg" = "ripgrep");
+  assert (Platform.Deps.package_name Platform.Deps.Apt "sqlite3" = "sqlite3");
+  assert (Platform.Deps.package_name Platform.Deps.Brew "sqlite3" = "sqlite");
+  assert (Platform.Deps.package_name Platform.Deps.Pacman "rg" = "ripgrep");
   (* 0.1.13: bun/node are not dependencies (sqrequest bundled) *)
-  assert (Deps.package_name Deps.Dnf "curl" = "curl");
+  assert (Platform.Deps.package_name Platform.Deps.Dnf "curl" = "curl");
 
   (* 1. first run, interactive, answer n: missing list with
      purposes, prompt, no install, required missing exits *)
@@ -52,7 +52,7 @@ let () =
   let result, output, ran =
     run_gate ~bin ~state ~interactive:true ~answer:(Some "n") ~euid:1000 ()
   in
-  assert (result.Deps.exit_code = Some 1);
+  assert (result.Platform.Deps.exit_code = Some 1);
   assert (ran = []);
   assert (contains output "Some system dependencies are missing:");
   assert (contains output "sqlite3 (required) - session and credential database");
@@ -61,7 +61,7 @@ let () =
   assert (not (contains output "bun"));
   assert (contains output "Install them now? (y/n) ");
   (* marker written: not first run anymore *)
-  assert (Sys.file_exists (Deps.marker_path state));
+  assert (Sys.file_exists (Platform.Deps.marker_path state));
 
   (* 2. answer y: sudo apt-get install -y with mapped packages,
      runner "installs" the tools, re-check passes *)
@@ -78,8 +78,8 @@ let () =
     run_gate ~bin ~state ~interactive:true ~answer:(Some "y") ~euid:1000
       ~install ()
   in
-  assert (result.Deps.exit_code = None);
-  assert (result.Deps.message = "");
+  assert (result.Platform.Deps.exit_code = None);
+  assert (result.Platform.Deps.message = "");
   assert (
     ran
     = [ [ "sudo"; "apt-get"; "install"; "-y"; "sqlite3"; "curl"; "zstd";
@@ -93,7 +93,7 @@ let () =
   let result, output, ran =
     run_gate ~bin ~state ~interactive:false ~answer:(Some "y") ~euid:1000 ()
   in
-  assert (result.Deps.exit_code = Some 1);
+  assert (result.Platform.Deps.exit_code = Some 1);
   assert (ran = []);
   assert (not (contains output "Install them now?"));
 
@@ -103,12 +103,12 @@ let () =
   make_tool bin "sudo";
   make_tool bin "sqlite3";
   make_tool bin "curl";
-  ignore (Deps.first_run ~path:(Some bin) ~state_dir:state ());
+  ignore (Platform.Deps.first_run ~path:(Some bin) ~state_dir:state ());
   let result, output, ran =
     run_gate ~bin ~state ~interactive:true ~answer:(Some "y") ~euid:1000 ()
   in
-  assert (result.Deps.exit_code = None);
-  assert (contains result.Deps.message "optional tools not found");
+  assert (result.Platform.Deps.exit_code = None);
+  assert (contains result.Platform.Deps.message "optional tools not found");
   assert (ran = []);
   assert (not (contains output "Install them now?"));
 
@@ -116,11 +116,11 @@ let () =
   let bin = fresh_dir () and state = fresh_dir () in
   make_tool bin "apt-get";
   make_tool bin "sudo";
-  ignore (Deps.first_run ~path:(Some bin) ~state_dir:state ());
+  ignore (Platform.Deps.first_run ~path:(Some bin) ~state_dir:state ());
   let result, output, ran =
     run_gate ~bin ~state ~interactive:true ~answer:None ~euid:1000 ()
   in
-  assert (result.Deps.exit_code = Some 1);
+  assert (result.Platform.Deps.exit_code = Some 1);
   assert (ran = []);
   assert (contains output "Install them now? (y/n) ");
 
@@ -153,8 +153,8 @@ let () =
     run_gate ~bin ~state ~interactive:true ~answer:(Some "y") ~euid:1000
       ~install:(fun _ -> 100) ()
   in
-  assert (result.Deps.exit_code = Some 1);
+  assert (result.Platform.Deps.exit_code = Some 1);
   assert (contains output "dependency install failed (exit 100)");
-  assert (contains result.Deps.message "sudo apt install");
+  assert (contains result.Platform.Deps.message "sudo apt install");
 
   print_endline "test_deps_install ok"

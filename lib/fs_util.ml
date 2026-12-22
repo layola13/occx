@@ -36,7 +36,7 @@ type 'a outcome = Ok of 'a | Failed of failure
    falls back to the resolved path, anything else is fatal (the
    original orDie). On win32 a real path that only differs in case
    keeps the resolved spelling. *)
-let resolve ?(platform = "linux") ~real_path input =
+let resolve ?(platform = Platform.node_platform) ~real_path input =
   let resolved = path_resolve input in
   match real_path resolved with
   | Ok real ->

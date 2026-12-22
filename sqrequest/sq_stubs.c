@@ -22,12 +22,25 @@
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
 #include <caml/threads.h>
-#include <pty.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#if defined(__APPLE__)
+#include <util.h>
+#else
+#include <pty.h>
+#endif
 #include <termios.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 /* glibc 2.31 (Ubuntu 20.04 / Debian 11, the original's floor)
    compatibility for binaries built on newer glibc (build host
@@ -232,7 +245,32 @@ static int sq_emit(sq_io *io, const unsigned char *data, size_t len) {
   return 0;
 }
 
-/* --- brotli (libbrotlidec.so.1) --- */
+/* Platform dlopen shim: POSIX dlopen/dlsym/dlclose, Windows
+   LoadLibraryA/GetProcAddress/FreeLibrary with .dll names (searched
+   beside the executable and on PATH). Same fail-loud contract. */
+#ifdef _WIN32
+#define SQ_BROTLI_LIB "libbrotlidec.dll"
+#define SQ_ZSTD_LIB "libzstd.dll"
+static void *sq_dlopen(const char *name) {
+  return (void *)LoadLibraryA(name);
+}
+static void *sq_dlsym(void *lib, const char *name) {
+  return (void *)(uintptr_t)GetProcAddress((HMODULE)lib, name);
+}
+static void sq_dlclose(void *lib) { FreeLibrary((HMODULE)lib); }
+#else
+#define SQ_BROTLI_LIB "libbrotlidec.so.1"
+#define SQ_ZSTD_LIB "libzstd.so.1"
+static void *sq_dlopen(const char *name) {
+  return dlopen(name, RTLD_NOW | RTLD_LOCAL);
+}
+static void *sq_dlsym(void *lib, const char *name) {
+  return dlsym(lib, name);
+}
+static void sq_dlclose(void *lib) { dlclose(lib); }
+#endif
+
+/* --- brotli (libbrotlidec.so.1 / libbrotlidec.dll) --- */
 
 typedef void *(*brotli_create_fn)(void *, void *, void *);
 typedef void (*brotli_destroy_fn)(void *);
@@ -240,24 +278,31 @@ typedef int (*brotli_stream_fn)(void *, size_t *, const unsigned char **,
                                 size_t *, unsigned char **, size_t *);
 
 static void sq_decode_brotli(sq_io *io) {
-  void *lib = dlopen("libbrotlidec.so.1", RTLD_NOW | RTLD_LOCAL);
-  if (!lib)
-    caml_failwith(
-        "sqrequest: brotli content-encoding but libbrotlidec.so.1 "
-        "is not available on this system");
+  void *lib = sq_dlopen(SQ_BROTLI_LIB);
+  if (!lib) {
+    char msg[256];
+    snprintf(msg, sizeof(msg),
+             "sqrequest: brotli content-encoding but %s is not "
+             "available on this system",
+             SQ_BROTLI_LIB);
+    caml_failwith(msg);
+  }
   brotli_create_fn create =
-      (brotli_create_fn)dlsym(lib, "BrotliDecoderCreateInstance");
+      (brotli_create_fn)sq_dlsym(lib, "BrotliDecoderCreateInstance");
   brotli_destroy_fn destroy =
-      (brotli_destroy_fn)dlsym(lib, "BrotliDecoderDestroyInstance");
+      (brotli_destroy_fn)sq_dlsym(lib, "BrotliDecoderDestroyInstance");
   brotli_stream_fn stream =
-      (brotli_stream_fn)dlsym(lib, "BrotliDecoderDecompressStream");
+      (brotli_stream_fn)sq_dlsym(lib, "BrotliDecoderDecompressStream");
   if (!create || !destroy || !stream) {
-    dlclose(lib);
-    caml_failwith("sqrequest: libbrotlidec.so.1 missing decoder symbols");
+    char msg[256];
+    sq_dlclose(lib);
+    snprintf(msg, sizeof(msg), "sqrequest: %s missing decoder symbols",
+             SQ_BROTLI_LIB);
+    caml_failwith(msg);
   }
   void *state = create(NULL, NULL, NULL);
   if (!state) {
-    dlclose(lib);
+    sq_dlclose(lib);
     caml_failwith("sqrequest: BrotliDecoderCreateInstance failed");
   }
   size_t avail_in = 0;
@@ -292,12 +337,12 @@ static void sq_decode_brotli(sq_io *io) {
     }
   }
   destroy(state);
-  dlclose(lib);
+  sq_dlclose(lib);
   if (io->exn != Val_unit) caml_raise(io->exn);
   if (error) caml_failwith(error);
 }
 
-/* --- zstd (libzstd.so.1) --- */
+/* --- zstd (libzstd.so.1 / libzstd.dll) --- */
 
 typedef struct {
   const void *src;
@@ -316,27 +361,34 @@ typedef unsigned (*zstd_iserror_fn)(size_t);
 typedef const char *(*zstd_error_fn)(size_t);
 
 static void sq_decode_zstd(sq_io *io) {
-  void *lib = dlopen("libzstd.so.1", RTLD_NOW | RTLD_LOCAL);
-  if (!lib)
-    caml_failwith(
-        "sqrequest: zstd content-encoding but libzstd.so.1 "
-        "is not available on this system");
+  void *lib = sq_dlopen(SQ_ZSTD_LIB);
+  if (!lib) {
+    char msg[256];
+    snprintf(msg, sizeof(msg),
+             "sqrequest: zstd content-encoding but %s is not "
+             "available on this system",
+             SQ_ZSTD_LIB);
+    caml_failwith(msg);
+  }
   zstd_create_fn create =
-      (zstd_create_fn)dlsym(lib, "ZSTD_createDCtx");
-  zstd_free_fn free_ctx = (zstd_free_fn)dlsym(lib, "ZSTD_freeDCtx");
+      (zstd_create_fn)sq_dlsym(lib, "ZSTD_createDCtx");
+  zstd_free_fn free_ctx = (zstd_free_fn)sq_dlsym(lib, "ZSTD_freeDCtx");
   zstd_stream_fn stream =
-      (zstd_stream_fn)dlsym(lib, "ZSTD_decompressStream");
+      (zstd_stream_fn)sq_dlsym(lib, "ZSTD_decompressStream");
   zstd_iserror_fn is_error =
-      (zstd_iserror_fn)dlsym(lib, "ZSTD_isError");
+      (zstd_iserror_fn)sq_dlsym(lib, "ZSTD_isError");
   zstd_error_fn error_name =
-      (zstd_error_fn)dlsym(lib, "ZSTD_getErrorName");
+      (zstd_error_fn)sq_dlsym(lib, "ZSTD_getErrorName");
   if (!create || !free_ctx || !stream || !is_error) {
-    dlclose(lib);
-    caml_failwith("sqrequest: libzstd.so.1 missing decoder symbols");
+    char msg[256];
+    sq_dlclose(lib);
+    snprintf(msg, sizeof(msg), "sqrequest: %s missing decoder symbols",
+             SQ_ZSTD_LIB);
+    caml_failwith(msg);
   }
   void *ctx = create();
   if (!ctx) {
-    dlclose(lib);
+    sq_dlclose(lib);
     caml_failwith("sqrequest: ZSTD_createDCtx failed");
   }
   int input_eof = 0;
@@ -379,7 +431,7 @@ static void sq_decode_zstd(sq_io *io) {
   }
 done:
   free_ctx(ctx);
-  dlclose(lib);
+  sq_dlclose(lib);
   if (io->exn != Val_unit) caml_raise(io->exn);
   if (error_buf[0]) caml_failwith(error_buf);
 }
@@ -463,3 +515,90 @@ CAMLprim value sq_trim_file_text(value unit) {
   return Val_long(0);
 #endif
 }
+
+/* CSPRNG bytes for TLS/WS: BCryptGenRandom on Windows (no
+   /dev/urandom there), /dev/urandom read loop on POSIX. */
+#ifdef _WIN32
+#include <bcrypt.h>
+CAMLprim value caml_sq_random_bytes(value n) {
+  CAMLparam1(n); CAMLlocal1(result);
+  int len = Int_val(n);
+  if (len < 0) caml_failwith("random_bytes: negative length");
+  result = caml_alloc_string(len);
+  if (len > 0 && !BCRYPT_SUCCESS(BCryptGenRandom(
+        NULL, (PUCHAR)Bytes_val(result), (ULONG)len,
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG)))
+    caml_failwith("random_bytes: BCryptGenRandom failed");
+  CAMLreturn(result);
+}
+#else
+#include <errno.h>
+#include <fcntl.h>
+CAMLprim value caml_sq_random_bytes(value n) {
+  CAMLparam1(n); CAMLlocal1(result);
+  int len = Int_val(n);
+  if (len < 0) caml_failwith("random_bytes: negative length");
+  result = caml_alloc_string(len);
+  if (len > 0) {
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) caml_failwith("random_bytes: /dev/urandom unavailable");
+    int off = 0;
+    while (off < len) {
+      ssize_t got = read(fd, Bytes_val(result) + off, len - off);
+      if (got < 0 && errno == EINTR) continue;
+      if (got <= 0) { close(fd); caml_failwith("random_bytes: /dev/urandom read failed"); }
+      off += (int)got;
+    }
+    close(fd);
+  }
+  CAMLreturn(result);
+}
+#endif
+
+/* Windows system CA roots as PEM (no /etc/ssl bundle there):
+   enumerate the ROOT store via crypt32 and base64 each DER.
+   Returns string option; None off Windows / on failure. */
+#ifdef _WIN32
+#include <wincrypt.h>
+CAMLprim value caml_sq_system_ca_pem(value unit) {
+  CAMLparam1(unit); CAMLlocal2(result, pem);
+  (void)unit;
+  HCERTSTORE store = CertOpenSystemStoreA(0, "ROOT");
+  if (!store) CAMLreturn(Val_none);
+  size_t cap = 1 << 20, len = 0;
+  char *buf = malloc(cap);
+  if (!buf) { CertCloseStore(store, 0); CAMLreturn(Val_none); }
+  PCCERT_CONTEXT ctx = NULL;
+  int count = 0;
+  while ((ctx = CertEnumCertificatesInStore(store, ctx)) != NULL) {
+    DWORD b64len = 0;
+    if (!CryptBinaryToStringA(ctx->pbCertEncoded, ctx->cbCertEncoded,
+          CRYPT_STRING_BASE64HEADER, NULL, &b64len)) continue;
+    if (len + b64len + 1 > cap) {
+      while (len + b64len + 1 > cap) cap *= 2;
+      char *next = realloc(buf, cap);
+      if (!next) { free(buf); CertFreeCertificateContext(ctx);
+                    CertCloseStore(store, 0); CAMLreturn(Val_none); }
+      buf = next;
+    }
+    DWORD written = b64len;
+    if (CryptBinaryToStringA(ctx->pbCertEncoded, ctx->cbCertEncoded,
+          CRYPT_STRING_BASE64HEADER, buf + len, &written)) {
+      len += strlen(buf + len);
+      count++;
+    }
+  }
+  CertCloseStore(store, 0);
+  if (count == 0) { free(buf); CAMLreturn(Val_none); }
+  pem = caml_alloc_string(len);
+  memcpy(Bytes_val(pem), buf, len);
+  free(buf);
+  result = caml_alloc(1, 0);
+  Store_field(result, 0, pem);
+  CAMLreturn(result);
+}
+#else
+CAMLprim value caml_sq_system_ca_pem(value unit) {
+  CAMLparam1(unit); (void)unit; CAMLreturn(Val_none);
+}
+#endif

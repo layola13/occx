@@ -26,9 +26,57 @@ external spawn_native :
 external resize_native : Unix.file_descr -> int -> int -> unit
   = "ocaml_pty_resize"
 
+(* Windows ConPTY (stage 4): two pipes plus HPCON/process/job
+   handles instead of one master fd.  The externs exist on Unix
+   too (ENOSYS/no-op stubs) so this file links everywhere; they
+   are only called when [Platform.is_windows]. *)
+(* The ConPTY pipe ends cross as nativeint HANDLEs, not
+   Unix.file_descr: a Win32 file_descr is not a bare HANDLE
+   value, and OCaml Unix operations on a fabricated one crash.
+   Pipe I/O goes through the three stubs below instead. *)
+external spawn_conpty_native :
+  string array ->
+  string array ->
+  string ->
+  int ->
+  int ->
+  int * nativeint * nativeint * nativeint * nativeint * nativeint
+  = "ocaml_pty_spawn_conpty"
+
+external write_pipe_native : nativeint -> bytes -> int -> int -> int
+  = "ocaml_pty_write_pipe"
+
+external read_pipe_native : nativeint -> bytes -> int -> int -> int
+  = "ocaml_pty_read_pipe"
+
+external pipe_available_native : nativeint -> bool
+  = "ocaml_pty_pipe_available"
+
+external resize_conpty_native : nativeint -> int -> int -> unit
+  = "ocaml_pty_resize_conpty"
+
+external close_conpty_native : nativeint -> unit = "ocaml_pty_close_conpty"
+
+external wait_conpty_native : nativeint -> int option
+  = "ocaml_pty_wait_conpty"
+
+external kill_conpty_native : nativeint -> nativeint -> unit
+  = "ocaml_pty_kill_conpty"
+
+external close_handle_conpty_native : nativeint -> unit
+  = "ocaml_pty_close_handle_conpty"
+
 external unsetenv : string -> unit = "ocaml_unsetenv"
 
 let buffer_limit = 1024 * 1024 * 2
+
+(* OPENCODE_PTY_DEBUG stage markers (CI diagnosis; test_spawn
+   sets it, the shipped binary stays quiet without it). *)
+let pty_debug = lazy (Sys.getenv_opt "OPENCODE_PTY_DEBUG" <> None)
+let debug_log format =
+  if Lazy.force pty_debug then Printf.eprintf ("conpty: " ^^ format ^^ "\n%!")
+  else Printf.ifprintf stderr format
+let debug_poll_count = ref 0
 let exited_limit = 25
 let replay_chunk = 64 * 1024
 
@@ -88,99 +136,315 @@ let environment_with overrides =
 
 type proc = {
   pid : int;
+  (* Output side: the forkpty master on Unix, the ConPTY output
+     pipe on Windows.  [input] is the write side: the same master
+     on Unix, the ConPTY input pipe on Windows. *)
   master : Unix.file_descr;
+  input : Unix.file_descr;
+  (* Windows ConPTY pipe HANDLEs (0n on Unix).  [master]/[input]
+     above are the forkpty master on Unix and unused dummies on
+     Windows, where all pipe I/O uses these handles through the
+     native stubs. *)
+  master_handle : nativeint;
+  input_handle : nativeint;
+  (* Windows handles (0n on Unix / once closed): the HPCON for
+     resize/close, the process handle for wait/kill (the pid is
+     not in the runtime's create_process table, so Unix.waitpid
+     cannot reap it), and the job object kill terminates. *)
+  mutable conpty : nativeint;
+  mutable process_handle : nativeint;
+  mutable job_handle : nativeint;
   mutable buffer : string;
   mutable cursor : int;
   mutable exit_code : int option;
+  (* [on_exit] delivery is deferred on Windows until the output
+     pipe reaches EOF after ClosePseudoConsole, so the final
+     frame is delivered as data before the exit event. *)
+  mutable exit_notified : bool;
+  mutable exit_since : float;
   mutable eof : bool;
   mutable closed : bool;
 }
 
 let spawn ~command ~args ~cwd ~env ~cols ~rows =
-  let argv = Array.of_list (command :: args) in
-  let env = Array.of_list (environment_with env) in
-  let pid, master = spawn_native argv env cwd cols rows in
-  Unix.set_nonblock master;
-  Unix.set_close_on_exec master;
-  { pid; master; buffer = ""; cursor = 0; exit_code = None; eof = false; closed = false }
+  if Platform.is_windows then begin
+    (* CreateProcess does not search lpCurrentDirectory, so a
+       relative command containing a separator is made absolute
+       against the spawn cwd; a bare name is left for its PATH
+       search (which also appends .exe). *)
+    let command =
+      if
+        Filename.is_relative command
+        && (String.contains command '/' || String.contains command '\\')
+      then Filename.concat cwd command
+      else command
+    in
+    let argv = Array.of_list (command :: args) in
+    (* Environment names are case-insensitive on Windows and a
+       duplicate in the CreateProcess block is undefined;
+       environment_with puts overrides first, so keep the first
+       of each name. *)
+    let seen = Hashtbl.create 32 in
+    let env =
+      environment_with env
+      |> List.filter (fun entry ->
+             match String.index_opt entry '=' with
+             | Some i ->
+                 let name =
+                   String.lowercase_ascii (String.sub entry 0 i)
+                 in
+                 if Hashtbl.mem seen name then false
+                 else begin
+                   Hashtbl.add seen name ();
+                   true
+                 end
+             | None -> false)
+      |> Array.of_list
+    in
+    let debug = Sys.getenv_opt "OPENCODE_PTY_DEBUG" <> None in
+    if debug then
+      Printf.eprintf "conpty: ocaml spawn command=%s cwd=%s env=%d\n%!"
+        command cwd (Array.length env);
+    let pid, input_handle, master_handle, conpty, process_handle, job_handle =
+      spawn_conpty_native argv env cwd cols rows
+    in
+    if debug then
+      Printf.eprintf
+        "conpty: ocaml spawn returned pid=%d input=%nd master=%nd conpty=%nd process=%nd job=%nd\n%!"
+        pid input_handle master_handle conpty process_handle job_handle;
+    (* No set_nonblock: Windows pipes have no non-blocking mode in
+       the OCaml Unix library; poll_proc checks readiness with
+       Platform.Process.select (PeekNamedPipe) before reading instead.  No
+       set_close_on_exec either: the pipe ends are created
+       non-inheritable in the stub (NULL security attributes),
+       so there is nothing to clear, and CI died between the
+       native spawn returning and Pty.create returning with
+       those calls as the only native calls in between. *)
+    let proc = {
+      pid;
+      master = Unix.stdin;
+      input = Unix.stdin;
+      master_handle;
+      input_handle;
+      conpty;
+      process_handle;
+      job_handle;
+      buffer = "";
+      cursor = 0;
+      exit_code = None;
+      exit_notified = false;
+      exit_since = 0.;
+      eof = false;
+      closed = false;
+    } in
+    if debug then Printf.eprintf "conpty: ocaml proc built pid=%d\n%!" pid;
+    proc
+  end
+  else begin
+    let argv = Array.of_list (command :: args) in
+    let env = Array.of_list (environment_with env) in
+    let pid, master = spawn_native argv env cwd cols rows in
+    Unix.set_nonblock master;
+    Unix.set_close_on_exec master;
+    {
+      pid;
+      master;
+      input = master;
+      master_handle = 0n;
+      input_handle = 0n;
+      conpty = 0n;
+      process_handle = 0n;
+      job_handle = 0n;
+      buffer = "";
+      cursor = 0;
+      exit_code = None;
+      exit_notified = false;
+      exit_since = 0.;
+      eof = false;
+      closed = false;
+    }
+  end
 
 let kill_proc proc =
-  if proc.exit_code = None then begin
-    (try Unix.kill (-proc.pid) Sys.sighup with _ -> ());
-    try Unix.kill proc.pid Sys.sighup with _ -> ()
+  if proc.exit_code = None then
+    if Platform.is_windows then
+      (* ConPTY: terminate the job object, so the whole tree dies
+         (stage 4) instead of taskkill-ing the root's tree. *)
+      try kill_conpty_native proc.process_handle proc.job_handle with _ -> ()
+    else Platform.Process.kill_tree proc.pid Platform.Process.Hup
+
+(* Closing the HPCON is what makes the output pipe reach EOF once
+   the child has exited (conhost holds its write end until then);
+   it runs on a thread in the stub because ClosePseudoConsole can
+   block until the pipe is drained.  Idempotent. *)
+let close_conpty proc =
+  if proc.conpty <> 0n then begin
+    (try close_conpty_native proc.conpty with _ -> ());
+    proc.conpty <- 0n
   end
 
 let close_proc proc =
   if not proc.closed then begin
     proc.closed <- true;
-    try Unix.close proc.master with _ -> ()
+    if Platform.is_windows then begin
+      (* Closing the master alone does not hang up a ConPTY
+         session the way it does a Unix pty, so terminate first
+         when the child is still running (callers normally kill
+         before close; this keeps close alone from leaking). *)
+      if proc.exit_code = None then kill_proc proc;
+      (try close_handle_conpty_native proc.input_handle with _ -> ());
+      close_conpty proc;
+      (try close_handle_conpty_native proc.master_handle with _ -> ());
+      (try close_handle_conpty_native proc.job_handle with _ -> ());
+      proc.job_handle <- 0n;
+      (try close_handle_conpty_native proc.process_handle with _ -> ());
+      proc.process_handle <- 0n
+    end
+    else try Unix.close proc.master with _ -> ()
   end
 
 let write_proc proc data =
+  debug_log "write_proc pid=%d len=%d exit=%s closed=%b" proc.pid
+    (String.length data)
+    (match proc.exit_code with Some c -> string_of_int c | None -> "none")
+    proc.closed;
   if proc.exit_code = None && not proc.closed then
     try
       let bytes = Bytes.of_string data in
       let rec go offset =
         if offset < Bytes.length bytes then
-          match Unix.write proc.master bytes offset (Bytes.length bytes - offset) with
-          | n -> go (offset + n)
+          match
+            (if Platform.is_windows then
+               write_pipe_native proc.input_handle bytes offset
+                 (Bytes.length bytes - offset)
+             else
+               Unix.write proc.input bytes offset
+                 (Bytes.length bytes - offset))
+          with
+          | n ->
+              debug_log "write_proc wrote %d at %d" n offset;
+              go (offset + n)
           | exception Unix.Unix_error (Unix.EAGAIN, _, _) ->
-              let _, writable, _ = Unix.select [] [ proc.master ] [] 1.0 in
-              if writable <> [] then go offset
+              (* Platform.Process.select is Platform.Process.select on Unix and pipe-safe
+                 on Windows, where Platform.Process.select raises on pipes.
+                 The Windows input pipe itself is blocking, so a
+                 write larger than its buffer to a child that is
+                 not reading can block here; keystroke-sized
+                 writes (the terminal input path) do not. *)
+              if not Platform.is_windows then begin
+                let _, writable, _ =
+                  Platform.Process.select [] [ proc.input ] [] 1.0
+                in
+                if writable <> [] then go offset
+              end
       in
-      go 0
-    with _ -> ()
+      go 0;
+      debug_log "write_proc done pid=%d" proc.pid
+    with exn -> debug_log "write_proc exn %s" (Printexc.to_string exn)
 
 let resize_proc proc ~cols ~rows =
   if not proc.closed then
-    try resize_native proc.master cols rows with _ -> ()
+    try
+      if Platform.is_windows then resize_conpty_native proc.conpty cols rows
+      else resize_native proc.master cols rows
+    with _ -> ()
 
 (* Drain available output and reap exit. [on_data] fires per chunk
    before the buffer grows (the original notifies subscribers, then
    retains); [on_exit] fires once with the exit code. *)
 let poll_proc proc ~on_data ~on_exit =
+  incr debug_poll_count;
+  let verbose = !debug_poll_count <= 30 in
+  if verbose then
+    debug_log "poll_proc #%d pid=%d eof=%b closed=%b" !debug_poll_count
+      proc.pid proc.eof proc.closed;
   if not proc.closed then begin
     let chunk = Bytes.create 65536 in
     let rec drain () =
-      match Unix.read proc.master chunk 0 (Bytes.length chunk) with
-      | 0 -> proc.eof <- true
-      | n ->
-          let data = Bytes.sub_string chunk 0 n in
-          let start = proc.cursor in
-          proc.cursor <- proc.cursor + n;
-          on_data ~start ~end_:proc.cursor data;
-          proc.buffer <- proc.buffer ^ data;
-          if String.length proc.buffer > buffer_limit then
-            proc.buffer <-
-              String.sub proc.buffer
-                (String.length proc.buffer - buffer_limit)
-                buffer_limit;
-          drain ()
-      | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
-      | exception Unix.Unix_error (Unix.EWOULDBLOCK, _, _) -> ()
-      | exception Unix.Unix_error (Unix.EIO, _, _) -> proc.eof <- true
-      | exception _ -> proc.eof <- true
+      (* The Windows output pipe is blocking and Platform.Process.select
+         raises on pipes, so readiness is PeekNamedPipe via
+         Platform.Process.select: only read when bytes (or EOF) are pending.
+         On Unix the master is non-blocking and this is skipped,
+         keeping the historical drain exactly. *)
+      let ready =
+        if Platform.is_windows then
+          try pipe_available_native proc.master_handle with _ -> true
+        else true
+      in
+      if verbose then debug_log "poll drain ready=%b" ready;
+      if ready then
+        match
+          (if Platform.is_windows then
+             read_pipe_native proc.master_handle chunk 0
+               (Bytes.length chunk)
+           else Unix.read proc.master chunk 0 (Bytes.length chunk))
+        with
+        | 0 ->
+            if verbose then debug_log "poll read eof";
+            proc.eof <- true
+        | n ->
+            if verbose then debug_log "poll read n=%d" n;
+            let data = Bytes.sub_string chunk 0 n in
+            let start = proc.cursor in
+            proc.cursor <- proc.cursor + n;
+            on_data ~start ~end_:proc.cursor data;
+            proc.buffer <- proc.buffer ^ data;
+            if String.length proc.buffer > buffer_limit then
+              proc.buffer <-
+                String.sub proc.buffer
+                  (String.length proc.buffer - buffer_limit)
+                  buffer_limit;
+            drain ()
+        | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
+        | exception Unix.Unix_error (Unix.EWOULDBLOCK, _, _) -> ()
+        | exception Unix.Unix_error (Unix.EIO, _, _) -> proc.eof <- true
+        | exception _ -> proc.eof <- true
+    in
+    let note_exit code =
+      debug_log "poll note_exit code=%d pid=%d" code proc.pid;
+      proc.exit_code <- Some code;
+      proc.exit_since <- Unix.gettimeofday ();
+      if Platform.is_windows then begin
+        (* conhost holds the output pipe open past the child's
+           exit; closing the HPCON flushes the final frame and
+           lets the pipe reach EOF.  [on_exit] then fires from
+           the check below once that EOF (or a grace period) is
+           seen, so subscribers get the final data first. *)
+        close_conpty proc;
+        if not proc.eof then drain ()
+      end
+      else begin
+        if not proc.eof then drain ();
+        proc.exit_notified <- true;
+        on_exit code
+      end
     in
     if not proc.eof then drain ();
-    if proc.exit_code = None then
-      match Unix.waitpid [ Unix.WNOHANG ] proc.pid with
-      | 0, _ -> ()
-      | _, Unix.WEXITED code ->
-          proc.exit_code <- Some code;
-          if not proc.eof then drain ();
-          on_exit code
-      | _, Unix.WSIGNALED signal ->
-          let code = 128 + signal in
-          proc.exit_code <- Some code;
-          if not proc.eof then drain ();
-          on_exit code
-      | _, Unix.WSTOPPED _ -> ()
-      | exception Unix.Unix_error (Unix.ECHILD, _, _) ->
-          if proc.eof then begin
-            proc.exit_code <- Some 0;
-            on_exit 0
-          end
-      | exception _ -> ()
+    if proc.exit_code = None then begin
+      if Platform.is_windows then
+        match wait_conpty_native proc.process_handle with
+        | Some code -> note_exit code
+        | None -> if verbose then debug_log "poll wait running"
+        | exception exn ->
+            debug_log "poll wait exn %s" (Printexc.to_string exn)
+      else
+        match Unix.waitpid [ Unix.WNOHANG ] proc.pid with
+        | 0, _ -> ()
+        | _, Unix.WEXITED code -> note_exit code
+        | _, Unix.WSIGNALED signal -> note_exit (128 + signal)
+        | _, Unix.WSTOPPED _ -> ()
+        | exception Unix.Unix_error (Unix.ECHILD, _, _) ->
+            if proc.eof then note_exit 0
+        | exception _ -> ()
+    end;
+    (* Deferred Windows exit notification (see note_exit). *)
+    (match proc.exit_code with
+     | Some code when not proc.exit_notified ->
+         if proc.eof || Unix.gettimeofday () -. proc.exit_since > 1.0 then begin
+           proc.exit_notified <- true;
+           on_exit code
+         end
+     | _ -> ())
   end
 
 let replay_from proc cursor =
@@ -480,7 +744,10 @@ let create registry input =
     try Unix.access path [ mode ]; true with _ -> false
   in
   let resolvable =
-    if String.contains spawn_command '/' then
+    if
+      String.contains spawn_command '/'
+      || (Platform.is_windows && String.contains spawn_command '\\')
+    then
       if Filename.is_relative spawn_command then
         accessible Unix.F_OK (Filename.concat spawn_cwd spawn_command)
       else accessible Unix.X_OK spawn_command
@@ -490,10 +757,14 @@ let create registry input =
         | Some path -> path
         | None -> Option.value (Sys.getenv_opt "PATH") ~default:""
       in
-      String.split_on_char ':' path
+      (* Windows PATH is ';'-separated and CreateProcess appends
+         .exe to a bare name, so "powershell" resolves there. *)
+      String.split_on_char (if Platform.is_windows then ';' else ':') path
       |> List.exists (fun dir ->
              let dir = if dir = "" then spawn_cwd else dir in
-             accessible Unix.F_OK (Filename.concat dir spawn_command))
+             let candidate = Filename.concat dir spawn_command in
+             accessible Unix.F_OK candidate
+             || (Platform.is_windows && accessible Unix.F_OK (candidate ^ ".exe")))
   in
   if not resolvable then Error ("spawn " ^ command ^ " ENOENT")
   else
@@ -501,6 +772,8 @@ let create registry input =
     let proc =
       spawn ~command:spawn_command ~args ~cwd:spawn_cwd ~env:input.env ~cols:80 ~rows:24
     in
+    if Sys.getenv_opt "OPENCODE_PTY_DEBUG" <> None then
+      Printf.eprintf "conpty: create spawn done pid=%d\n%!" proc.pid;
     let title =
       match input.title with
       | Some title when title <> "" -> title
@@ -526,6 +799,8 @@ let create registry input =
     registry.sessions <- registry.sessions @ [ session ];
     registry.on_event "pty.created"
       (Json.Object [ ("info", info_json info) ]);
+    if Sys.getenv_opt "OPENCODE_PTY_DEBUG" <> None then
+      Printf.eprintf "conpty: create ok id=%s\n%!" id;
     Ok info
   with Unix.Unix_error (error, _, _) ->
     Error (Unix.error_message error)
@@ -1053,7 +1328,7 @@ module Persistent = struct
           if Filename.is_relative cwd then
             Filename.concat (Sys.getcwd ()) cwd
           else cwd
-      | _ -> "/"
+      | _ -> if Platform.is_windows then Sys.getcwd () else "/"
     in
     let is_directory =
       try Sys.is_directory cwd with _ -> false
@@ -1385,16 +1660,9 @@ module Persistent = struct
     go path
 
   let random_token () =
-    (* Unix fd, not a channel: the forked daemon child inherits
+    (* C stub, not a channel: the forked daemon child inherits
        channel locks other threads may hold and would deadlock. *)
-    let fd = Unix.openfile "/dev/urandom" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-    let buf = Bytes.create 32 in
-    let rec fill offset =
-      if offset < 32 then
-        fill (offset + Unix.read fd buf offset (32 - offset))
-    in
-    fill 0;
-    Unix.close fd;
+    let buf = Platform.Process.random_bytes 32 in
     let bytes = Bytes.to_string buf in
     let hex = "0123456789abcdef" in
     String.init 64 (fun i ->
@@ -1479,8 +1747,8 @@ module Persistent = struct
     let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
     Unix.set_close_on_exec fd;
     (try
-       Unix.setsockopt_float fd Unix.SO_RCVTIMEO 5.0;
-       Unix.setsockopt_float fd Unix.SO_SNDTIMEO 5.0;
+       Platform.Process.set_sockopt_timeout fd Unix.SO_RCVTIMEO 5.0;
+       Platform.Process.set_sockopt_timeout fd Unix.SO_SNDTIMEO 5.0;
        Unix.connect fd (Unix.ADDR_UNIX path)
      with exn ->
        (try Unix.close fd with _ -> ());
@@ -1658,8 +1926,8 @@ module Persistent = struct
     match result with
     | Ok () ->
         Unix.clear_nonblock fd;
-        (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO 0.0 with _ -> ());
-        (try Unix.setsockopt_float fd Unix.SO_SNDTIMEO 5.0 with _ -> ());
+        (try Platform.Process.set_sockopt_timeout fd Unix.SO_RCVTIMEO 0.0 with _ -> ());
+        (try Platform.Process.set_sockopt_timeout fd Unix.SO_SNDTIMEO 5.0 with _ -> ());
         transport.owner <- Some fd;
         transport.registration <- Some registration
     | Error exn ->
@@ -1688,7 +1956,7 @@ module Persistent = struct
   let spawn_daemon transport =
     let spawn_binary ?env binary =
       try
-        let devnull = Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666 in
+        let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666 in
         let argv =
           [|
             binary;
@@ -1764,27 +2032,35 @@ module Persistent = struct
                     (Array.append (Unix.environment ())
                        [| "OPENCODE_PTY_DAEMON_CHILD=1" |])
                   Sys.executable_name
+              else if Platform.is_windows then
+                (* Windows has no fork, and this host is not the
+                   opencode binary (handled above by re-exec), so
+                   there is no way to become the daemon here.  Fail
+                   explicitly in the usual spawn-failure shape
+                   instead of inventing a pid or running the daemon
+                   on a thread that dies with the host. *)
+                raise
+                  (daemon_error "spawn"
+                     "cannot fork opencode-pty daemon on Windows without a daemon binary")
               else
                 (* Embedded in a host process with no daemon binary:
                    fork this same code into the daemon process. *)
                 try
-                  match Unix.fork () with
-                  | 0 ->
+                  Platform.Process.fork_child (fun () ->
                       (try ignore (Unix.setsid ()) with _ -> ());
                       (try
                          let devnull =
-                           Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666
+                           Unix.openfile Platform.Process.devnull_path
+                             [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666
                          in
                          Unix.dup2 devnull Unix.stdin;
                          Unix.dup2 devnull Unix.stdout;
                          Unix.dup2 devnull Unix.stderr
                        with _ -> ());
-                      (try
-                         !daemon_server_hook ~root:transport.root
-                           ~name:transport.dir_id
-                       with _ -> ());
-                      Unix._exit 0
-                  | pid -> pid
+                      try
+                        !daemon_server_hook ~root:transport.root
+                          ~name:transport.dir_id
+                      with _ -> ())
                 with exn -> raise (failure "spawn" exn)))
     in
     (* Reap the daemon when it eventually stops. *)
@@ -1797,7 +2073,7 @@ module Persistent = struct
     let rec poll () =
       let alive =
         try
-          Unix.kill child_pid 0;
+          Platform.Process.kill child_pid Platform.Process.Probe;
           true
         with _ -> false
       in
@@ -1825,7 +2101,7 @@ module Persistent = struct
     in
     try poll ()
     with exn ->
-      (try Unix.kill child_pid Sys.sigterm with _ -> ());
+      (try Platform.Process.kill child_pid Platform.Process.Term with _ -> ());
       raise exn
 
   let abandon transport =
@@ -2181,27 +2457,30 @@ module Persistent = struct
                 [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ]
                 0o644
             in
+            (* Historical fork shape via [Platform.Process.spawn]: setsid,
+               chdir failure ignored ([cwd_optional]), stdin from
+               devnull, stdout/stderr to [output], execve with no
+               PATH search ([search_path:false]; [program] is
+               already resolved).  On Windows a spawn failure
+               raises [Unix.Unix_error] here and is reported as
+               [Error] below, instead of a child exiting 127. *)
             let pid =
-              match Unix.fork () with
-              | 0 ->
-                  (try ignore (Unix.setsid ()) with _ -> ());
-                  (try Unix.chdir input.cwd with _ -> ());
-                  let devnull =
-                    Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0o666
-                  in
-                  Unix.dup2 devnull Unix.stdin;
-                  Unix.dup2 output Unix.stdout;
-                  Unix.dup2 output Unix.stderr;
-                  (try
-                     Unix.execve program
-                       (Array.of_list (input.program :: input.args))
-                       (Array.of_list
-                          (List.map
-                             (fun (key, value) -> key ^ "=" ^ value)
-                             input.env))
-                   with _ -> ());
-                  Unix._exit 127
-              | pid -> pid
+              let devnull =
+                Unix.openfile Platform.Process.devnull_path
+                  [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0o666
+              in
+              Fun.protect
+                ~finally:(fun () -> try Unix.close devnull with _ -> ())
+                (fun () ->
+                  Platform.Process.spawn ~setsid:true ~cwd:input.cwd
+                    ~cwd_optional:true ~search_path:false ~prog:program
+                    ~argv:(Array.of_list (input.program :: input.args))
+                    ~env:
+                      (Array.of_list
+                         (List.map
+                            (fun (key, value) -> key ^ "=" ^ value)
+                            input.env))
+                    ~stdin:devnull ~stdout:output ~stderr:output ())
             in
             Unix.close output;
             let pipe_id =
@@ -2431,7 +2710,7 @@ module Persistent = struct
         match root with
         | Some root -> root
         | None ->
-            Filename.concat (Global_paths.current ()).Global_paths.state "pty"
+            Filename.concat (Platform.Paths.current ()).Platform.Paths.state "pty"
       in
       let transport =
         {
@@ -2575,7 +2854,7 @@ module Persistent = struct
               if Filename.is_relative cwd then
                 Filename.concat (Sys.getcwd ()) cwd
               else cwd
-          | _ -> "/"
+          | _ -> if Platform.is_windows then Sys.getcwd () else "/"
         in
         (* opencode-pty's PTY library silently falls back to $HOME when
            the cwd is not a directory. *)
@@ -3000,7 +3279,7 @@ module Persistent = struct
                   (try Unix.close fd with _ -> ());
                   raise exn
               | Ok initial ->
-                  (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO 0.0
+                  (try Platform.Process.set_sockopt_timeout fd Unix.SO_RCVTIMEO 0.0
                    with _ -> ());
                   let process =
                     Option.value (Json.find "process" initial)
@@ -3227,7 +3506,7 @@ module Persistent = struct
                 in
                 (* Waits on its own connection, with no timeout, until
                    the pipe process exits. Never starts the daemon. *)
-                (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO 0.0 with _ -> ());
+                (try Platform.Process.set_sockopt_timeout fd Unix.SO_RCVTIMEO 0.0 with _ -> ());
                 let result =
                   try
                     write_all fd
@@ -3293,8 +3572,7 @@ module Persistent = struct
         | Some pipe -> (
             match (signal_of_name signal, pipe.pipe_pid) with
             | Some number, Some pid ->
-                (try Unix.kill (-pid) number
-                 with _ -> (try Unix.kill pid number with _ -> ()));
+                Platform.Process.kill_tree pid (Platform.Process.Number number);
                 Ok ()
             | _ -> Error (`Request (Printf.sprintf "terminal %d not found" pipe_id))))
     | Some _ ->
@@ -3337,8 +3615,7 @@ module Persistent = struct
         | Some pipe ->
             (match pipe.pipe_pid with
              | Some pid when pipe.lifecycle = "running" ->
-                 (try Unix.kill (-pid) Sys.sigterm
-                  with _ -> (try Unix.kill pid Sys.sigterm with _ -> ()))
+                 Platform.Process.kill_tree pid Platform.Process.Term
              | _ -> ());
             registry.pipes <-
               List.filter (fun other -> other.pipe_id <> pipe_id) registry.pipes;
@@ -3404,8 +3681,7 @@ module Persistent = struct
         (fun pipe ->
           match pipe.pipe_pid with
           | Some pid when pipe.lifecycle = "running" ->
-              (try Unix.kill (-pid) Sys.sigterm
-               with _ -> (try Unix.kill pid Sys.sigterm with _ -> ()))
+              Platform.Process.kill_tree pid Platform.Process.Term
           | _ -> ())
         state.registry.pipes;
       (try Sys.remove state.socket_path with _ -> ());
@@ -3670,8 +3946,7 @@ module Persistent = struct
             | Some pipe ->
                 (match pipe.pipe_pid with
                  | Some pid when pipe.lifecycle = "running" ->
-                     (try Unix.kill (-pid) Sys.sigterm
-                      with _ -> (try Unix.kill pid Sys.sigterm with _ -> ()))
+                     Platform.Process.kill_tree pid Platform.Process.Term
                  | _ -> ());
                 registry.pipes <-
                   List.filter
@@ -3699,8 +3974,7 @@ module Persistent = struct
                 pipe.pipe_pid )
             with
             | Some number, Some pid ->
-                (try Unix.kill (-pid) number
-                 with _ -> (try Unix.kill pid number with _ -> ()));
+                Platform.Process.kill_tree pid (Platform.Process.Number number);
                 Some daemon_ok
             | _ -> Some not_found))
     | "set_metadata" -> (

@@ -65,12 +65,7 @@ let write_file_atomic path contents =
   Unix.close fd;
   Unix.rename temp path
 
-let random_bytes n =
-  let ic = open_in_bin "/dev/urandom" in
-  let bytes = Bytes.create n in
-  really_input ic bytes 0 n;
-  close_in ic;
-  Bytes.to_string bytes
+let random_bytes n = Bytes.to_string (Platform.Process.random_bytes n)
 
 let base64url_encode s =
   let alphabet =
@@ -258,17 +253,17 @@ let channel_port channel =
       let hash = sha1_hex channel in
       10_000 + (int_of_string ("0x" ^ String.sub hash 0 8) mod 50_000)
 
-let default_port ?(channel = default_channel) ?(platform = "linux") () =
+let default_port ?(channel = default_channel) ?(platform = Platform.node_platform) () =
   let port = channel_port channel in
   (* Windows reserved ranges: 0xC0DE becomes 0x70DE (see original). *)
   if platform = "win32" && port >= 0x8000 then 0x7000 lor (port land 0xfff)
   else port
 
 let registration_file paths ?channel () =
-  Global_paths.join paths.Global_paths.state (filename ?channel ())
+  Platform.Paths.join paths.Platform.Paths.state (filename ?channel ())
 
 let config_file paths ?channel () =
-  Global_paths.join paths.Global_paths.config (filename ?channel ())
+  Platform.Paths.join paths.Platform.Paths.config (filename ?channel ())
 
 (* ServiceConfig.storageKey (2.6.6): explicit connections to the
    registered service share the managed TUI's existing layout
@@ -753,7 +748,7 @@ let http_get ~timeout_ms url headers path =
         (try Unix.connect fd (Unix.ADDR_INET (address, port))
          with Unix.Unix_error (Unix.EINPROGRESS, _, _) -> ());
         let timeout = float_of_int timeout_ms /. 1000.0 in
-        let _, writable, _ = Unix.select [] [ fd ] [] timeout in
+        let _, writable, _ = Platform.Process.select [] [ fd ] [] timeout in
         if writable = [] then begin
           Unix.close fd;
           raise Exit
@@ -788,7 +783,7 @@ let http_get ~timeout_ms url headers path =
         let rec loop () =
           let remaining = deadline -. Unix.gettimeofday () in
           if remaining <= 0.0 then raise Exit;
-          let readable, _, _ = Unix.select [ fd ] [] [] remaining in
+          let readable, _, _ = Platform.Process.select [ fd ] [] [] remaining in
           if readable = [] then raise Exit;
           let n = Unix.read fd chunk 0 (Bytes.length chunk) in
           if n > 0 then begin
@@ -881,7 +876,7 @@ let matches_version version required =
 let discover ?file ?version () =
   let file =
     Option.value file
-      ~default:(registration_file (Global_paths.current ()) ())
+      ~default:(registration_file (Platform.Paths.current ()) ())
   in
   match read_info file with
   | None -> None
@@ -898,7 +893,7 @@ let discover ?file ?version () =
 let incumbent ?file ?version ~url () =
   let file =
     Option.value file
-      ~default:(registration_file (Global_paths.current ()) ())
+      ~default:(registration_file (Platform.Paths.current ()) ())
   in
   match read_info file with
   | None -> None
@@ -960,7 +955,7 @@ let default_timing =
   }
 
 let sleep_ms ms =
-  if ms > 0 then ignore (Unix.select [] [] [] (float_of_int ms /. 1000.0))
+  if ms > 0 then ignore (Platform.Process.select [] [] [] (float_of_int ms /. 1000.0))
 
 let process_running pid =
   (* Reap our own child first: a zombie still answers kill(pid, 0). *)
@@ -969,13 +964,20 @@ let process_running pid =
   | _, _ -> false
   | exception Unix.Unix_error (Unix.ECHILD, _, _) -> (
       try
-        Unix.kill pid 0;
+        Platform.Process.kill pid Platform.Process.Probe;
         true
       with Unix.Unix_error (Unix.ESRCH, _, _) -> false
            | Unix.Unix_error (Unix.EPERM, _, _) -> true
            | Unix.Unix_error _ -> false)
 
-let signal pid signum = try Unix.kill pid signum with Unix.Unix_error _ -> ()
+(* Unix signals the server alone, as before; Windows ends the
+   whole tree (original standalone shutdown: taskkill /T /F, so
+   the LSP/MCP servers it started do not outlive it). *)
+let signal pid signum =
+  try
+    if Platform.is_windows then Platform.Process.kill_tree pid (Platform.Process.Number signum)
+    else Platform.Process.kill pid (Platform.Process.Number signum)
+  with Unix.Unix_error _ -> ()
 
 let wait_stopped timing pid =
   let rec go attempts =
@@ -1005,7 +1007,7 @@ let terminate ?(timing = default_timing) ~file info =
 let stop ?file ?(timing = default_timing) () =
   let file =
     Option.value file
-      ~default:(registration_file (Global_paths.current ()) ())
+      ~default:(registration_file (Platform.Paths.current ()) ())
   in
   match read_info file with
   | None -> ()
@@ -1031,7 +1033,7 @@ let spawn_contender ~command ~env =
           Unix.openfile stderr_file [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_TRUNC ] 0o600
         in
         let devnull =
-          Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
+          Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
         in
         let environment =
           let inherited = Unix.environment () |> Array.to_list in
@@ -1117,7 +1119,7 @@ let ensure ?file ?version ?(command = [ "opencode"; "serve"; "--service" ])
     ?(env = []) ?on_start ?(timing = default_timing) () =
   let file =
     Option.value file
-      ~default:(registration_file (Global_paths.current ()) ())
+      ~default:(registration_file (Platform.Paths.current ()) ())
   in
   let deadline =
     Unix.gettimeofday () +. (float_of_int timing.promise_timeout_ms /. 1000.0)
@@ -1974,7 +1976,7 @@ let run_serve ?env ?channel ?(version = "unknown") ?(should_stop = fun () -> fal
               | _ -> ()
             end
             else begin
-              let readable, _, _ = Unix.select [ fd ] [] [] 0.25 in
+              let readable, _, _ = Platform.Process.select [ fd ] [] [] 0.25 in
               if readable <> [] then
                 ignore
                   (Http_server.accept_one_async
@@ -2090,7 +2092,7 @@ let start_standalone ?(command = [ "opencode"; "serve" ]) () =
         let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
         let stderr_fd =
           if Sys.getenv_opt "OPENCODE_PRINT_LOGS" = Some "1" then Unix.stderr
-          else Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0
+          else Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0
         in
         let environment =
           let inherited = Unix.environment () |> Array.to_list in
@@ -2113,10 +2115,15 @@ let start_standalone ?(command = [ "opencode"; "serve" ]) () =
         (* First stdout line is the readiness JSON {"url": ...}. *)
         let buf = Buffer.create 256 in
         let chunk = Bytes.create 1 in
+        Debug_log.logf "standalone spawned pid=%d stdout_kind=%d"
+          pid (Platform.Process.fd_kind stdout_read);
         let rec read_line () =
-          let readable, _, _ = Unix.select [ stdout_read ] [] [] 30.0 in
+          let readable, _, _ = Platform.Process.select [ stdout_read ] [] [] 30.0 in
+          Debug_log.logf "standalone select readable=%d"
+            (List.length readable);
           if readable = [] then raise Exit;
           let n = Unix.read stdout_read chunk 0 1 in
+          Debug_log.logf "standalone read n=%d" n;
           if n = 0 then raise Exit;
           if Bytes.get chunk 0 = '\n' then Buffer.contents buf
           else begin
@@ -2125,6 +2132,7 @@ let start_standalone ?(command = [ "opencode"; "serve" ]) () =
           end
         in
         let line = read_line () in
+        Debug_log.logf "standalone readiness line: %s" line;
         Unix.close stdout_read;
         match Json.parse line with
         | Ok json -> (
@@ -2143,8 +2151,12 @@ let start_standalone ?(command = [ "opencode"; "serve" ]) () =
             signal pid Sys.sigterm;
             Error "Standalone server exited before reporting readiness"
       with
-      | Exit -> Error "Standalone server exited before reporting readiness"
-      | Unix.Unix_error (error, _, _) ->
+      | Exit ->
+          Debug_log.log "standalone readiness EOF/timeout";
+          Error "Standalone server exited before reporting readiness"
+      | Unix.Unix_error (error, fn, _) ->
+          Debug_log.logf "standalone readiness unix_error %s in %s"
+            (Unix.error_message error) fn;
           Error ("Failed to start server: " ^ Unix.error_message error))
 
 let stop_standalone standalone =

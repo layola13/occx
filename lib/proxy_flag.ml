@@ -621,7 +621,7 @@ let config_target () =
   match Sys.getenv_opt "SINGBOX_CONFIG" with
   | Some path when path <> "" -> path
   | _ ->
-      Filename.concat (Global_paths.current ()).Global_paths.config
+      Filename.concat (Platform.Paths.current ()).Platform.Paths.config
         "sing-box.json"
 
 let existing_config () =
@@ -686,7 +686,7 @@ let port_listening port =
         true
       with
       | Unix.Unix_error (Unix.EINPROGRESS, _, _) -> (
-          match Unix.select [] [ sock ] [] 0.3 with
+          match Platform.Process.select [] [ sock ] [] 0.3 with
           | _, _ :: _, _ -> (
               match Unix.getsockopt_error sock with
               | None -> true
@@ -711,17 +711,17 @@ let start_sing_box bin config port =
   end
   else
     let log_path =
-      Filename.concat (Global_paths.current ()).Global_paths.state
+      Filename.concat (Platform.Paths.current ()).Platform.Paths.state
         "sing-box.log"
     in
     try
-      Global_paths.mkdir_p (Filename.dirname log_path);
+      Platform.Paths.mkdir_p (Filename.dirname log_path);
       let log_fd =
         Unix.openfile log_path
           [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND ]
           0o600
       in
-      let devnull = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
+      let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_RDONLY ] 0 in
       let pid =
         Unix.create_process bin [| bin; "run"; "-c"; config |] devnull
           log_fd log_fd
@@ -758,7 +758,7 @@ let start_sing_box bin config port =
 
 let write_config path config =
   try
-    Global_paths.mkdir_p (Filename.dirname path);
+    Platform.Paths.mkdir_p (Filename.dirname path);
     let fd =
       Unix.openfile path
         [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ]
@@ -883,7 +883,7 @@ let tcp_connectable host port =
           true
         with
         | Unix.Unix_error (Unix.EINPROGRESS, _, _) -> (
-            match Unix.select [] [ sock ] [] 2.0 with
+            match Platform.Process.select [] [ sock ] [] 2.0 with
             | _, _ :: _, _ -> Unix.getsockopt_error sock = None
             | _ -> false)
         | Unix.Unix_error _ -> false)
@@ -925,23 +925,24 @@ let prompt_node ~skip_label =
         [proxy] (输入不回显): "
        skip_label);
   flush stderr;
-  let original =
-    try Some (Unix.tcgetattr Unix.stdin) with Unix.Unix_error _ -> None
+  (* Windows: console echo off (line input kept); POSIX: the
+     exact echo-off termios, absent on a non-tty stdin. *)
+  let term_mode =
+    try
+      Some
+        (Platform.Terminal.create Unix.stdin ~windows:Platform.Terminal.Echo_off
+           (fun term -> { term with Unix.c_echo = false }))
+    with Unix.Unix_error _ -> None
   in
-  (match original with
-   | Some term ->
-       (try
-          Unix.tcsetattr Unix.stdin Unix.TCSANOW
-            { term with Unix.c_echo = false }
-        with Unix.Unix_error _ -> ())
+  (match term_mode with
+   | Some mode -> (try Platform.Terminal.apply mode with Unix.Unix_error _ -> ())
    | None -> ());
   let line =
     try Some (input_line stdin) with End_of_file -> None
   in
-  (match original with
-   | Some term ->
-       (try Unix.tcsetattr Unix.stdin Unix.TCSANOW term
-        with Unix.Unix_error _ -> ());
+  (match term_mode with
+   | Some mode ->
+       (try Platform.Terminal.restore mode with Unix.Unix_error _ -> ());
        prerr_newline ()
    | None -> ());
   match line with

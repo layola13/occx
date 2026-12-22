@@ -13,7 +13,7 @@ type sources = {
   agents : string list;
 }
 
-let join = Global_paths.join
+let join = Platform.Paths.join
 
 let is_dir path = try Sys.is_directory path with Sys_error _ -> false
 
@@ -96,7 +96,7 @@ let dedup list =
 let system_directory = "/etc/opencode"
 
 let discover ?(global_enabled = true) ?(project_enabled = true)
-    ?(claude_enabled = true) ?explicit ~(paths : Global_paths.t) ~start () =
+    ?(claude_enabled = true) ?explicit ~(paths : Platform.Paths.t) ~start () =
   let global_directory = paths.config in
   let global_claude = join paths.home ".claude" in
   let global_agents = join paths.home ".agents" in
@@ -189,5 +189,5 @@ let discover ?(global_enabled = true) ?(project_enabled = true)
            |> List.rev));
   }
 
-let global_files (paths : Global_paths.t) =
+let global_files (paths : Platform.Paths.t) =
   List.map (fun name -> join paths.config name) names

@@ -51,7 +51,7 @@ type t = {
 
 (* ---------- small filesystem / process helpers ---------- *)
 
-let join = Global_paths.join
+let join = Platform.Paths.join
 
 let contains text needle =
   let length = String.length text and size = String.length needle in
@@ -121,7 +121,7 @@ let which ~getenv ~bin command =
       | Some path -> [ ("Path", path) ]
       | None -> [])
   in
-  Which_util.which ~env ~bin command
+  Platform.Which.which ~env ~bin command
 
 let environment_array ~getenv overrides =
   let base =
@@ -161,21 +161,21 @@ let run_in ~getenv ~cwd ~environment command =
   | [] -> None
   | program :: _ -> (
       try
-        let devnull = Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666 in
-        match Unix.fork () with
-        | 0 ->
-            (try
-               Unix.chdir cwd;
-               Unix.dup2 devnull Unix.stdin;
-               Unix.dup2 devnull Unix.stdout;
-               Unix.dup2 devnull Unix.stderr;
-               Unix.execvpe program (Array.of_list command)
-                 (environment_array ~getenv environment)
-             with _ -> ());
-            Unix._exit 127
+        let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666 in
+        match
+          Platform.Process.spawn ~env:(environment_array ~getenv environment) ~cwd
+            ~prog:program ~argv:(Array.of_list command) ~stdin:devnull
+            ~stdout:devnull ~stderr:devnull ()
+        with
         | pid ->
             Unix.close devnull;
             Some (snd (Unix.waitpid [] pid))
+        | exception Unix.Unix_error _ ->
+            (* Windows CreateProcess failure, where the Unix child
+               would exit 127: [None] is this function's
+               spawn-failure shape. *)
+            (try Unix.close devnull with _ -> ());
+            None
       with Unix.Unix_error _ -> None)
 
 let run_capture ~getenv ~cwd command =
@@ -184,24 +184,24 @@ let run_capture ~getenv ~cwd command =
   | program :: _ -> (
       try
         let read_end, write_end = Unix.pipe ~cloexec:true () in
-        match Unix.fork () with
-        | 0 ->
-            (try
-               Unix.chdir cwd;
-               let devnull =
-                 Unix.openfile "/dev/null" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0o666
-               in
-               Unix.dup2 devnull Unix.stdin;
-               Unix.dup2 write_end Unix.stdout;
-               Unix.dup2 write_end Unix.stderr;
-               Unix.close read_end;
-               Unix.close write_end;
-               Unix.execvpe program (Array.of_list command)
-                 (environment_array ~getenv [])
-             with _ -> ());
-            Unix._exit 127
+        let devnull =
+          Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0o666
+        in
+        match
+          Platform.Process.spawn ~env:(environment_array ~getenv []) ~cwd ~prog:program
+            ~argv:(Array.of_list command) ~stdin:devnull ~stdout:write_end
+            ~stderr:write_end ()
+        with
+        | exception Unix.Unix_error _ ->
+            (* Windows CreateProcess failure, where the Unix child
+               would exit 127: [None] is the spawn-failure shape. *)
+            List.iter
+              (fun fd -> try Unix.close fd with _ -> ())
+              [ read_end; write_end; devnull ];
+            None
         | pid ->
             Unix.close write_end;
+            Unix.close devnull;
             let buffer = Buffer.create 4096 in
             let chunk = Bytes.create 4096 in
             let rec drain () =
@@ -630,7 +630,7 @@ let reload service =
 let create ~directory ?worktree ?bin ?cache_dir
     ?(getenv = Sys.getenv_opt) ?npm_which ?(log = fun _ -> ())
     ?configured () =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let bin = Option.value bin ~default:paths.bin in
   let cache_dir = Option.value cache_dir ~default:paths.cache in
   let service =

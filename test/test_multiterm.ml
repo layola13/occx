@@ -100,7 +100,7 @@ let () =
   ignore (Session_store.put store session);
   let deep = Session_deep.make_state () in
   Session_deep.attach_db deep db;
-  let paths : Global_paths.t =
+  let paths : Platform.Paths.t =
     {
       home = dir;
       data = dir;

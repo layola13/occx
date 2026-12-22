@@ -2808,7 +2808,7 @@ module Request_encoding = struct
      the original compresses in-process, so a gzip/zstd error
      line must not leak into the TUI frame. *)
   let run_capture program args input =
-    match Which_util.which ~bin:(Global_paths.current ()).bin program with
+    match Platform.Which.which ~bin:(Platform.Paths.current ()).bin program with
     | None -> None
     | Some program -> (
         try
@@ -2819,7 +2819,7 @@ module Request_encoding = struct
           Unix.set_close_on_exec in_w;
           Unix.set_close_on_exec out_r;
           let devnull =
-            Unix.openfile "/dev/null" [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
+            Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
           in
           let pid =
             Unix.create_process program (Array.of_list (program :: args)) in_r

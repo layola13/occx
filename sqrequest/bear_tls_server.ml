@@ -28,15 +28,12 @@ let status_json () =
   "{\"module\":\"tls_server\",\"backend\":\"native-ocaml\",\
    \"supported\":true,\"protocolMachine\":true}"
 
+let sq_random_bytes = Sq_platform.Random.bytes
+let sq_system_ca_pem = Sq_platform.Ca.system_store_pem
+
 let random_bytes n =
-  let ic = open_in_bin "/dev/urandom" in
-  let buf = Bytes.create n in
-  (try really_input ic buf 0 n
-   with e ->
-     close_in_noerr ic;
-     raise (Failure ("tls_server: /dev/urandom: " ^ Printexc.to_string e)));
-  close_in ic;
-  Bytes.to_string buf
+  try Bytes.to_string (sq_random_bytes n)
+  with e -> raise (Failure ("tls_server: random_bytes: " ^ Printexc.to_string e))
 
 (* ---- small helpers ---- *)
 
@@ -4734,10 +4731,13 @@ let verify_server_chain ~anchors_pem ~host ders =
     | Some pem -> Ok pem
     | None ->
         let rec try_paths = function
-          | [] ->
-              Error
-                "sqrequest: no system CA bundle found (tried \
-                 /etc/ssl/certs/ca-certificates.crt etc.)"
+          | [] -> (
+              match sq_system_ca_pem () with
+              | Some pem -> Ok pem
+              | None ->
+                  Error
+                    "sqrequest: no system CA bundle found (tried \
+                     /etc/ssl/certs/ca-certificates.crt etc.)")
           | path :: rest -> (
               match read_whole_file path with
               | Some pem -> Ok pem

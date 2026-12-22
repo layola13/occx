@@ -1,0 +1,55 @@
+name: macos-arm64
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            artifact: special-opencode-fast-darwin-arm64
+          - os: ubuntu-24.04-arm
+            artifact: special-opencode-fast-linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # Native OCaml on each runner (arm64 macOS / arm64 Linux);
+      # no cross-compilation, same as the Windows workflow.
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 4.14.1
+      # notty is vendored in vendor/notty; only uutf comes from opam.
+      - run: opam install . --deps-only -y
+      - run: opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
+      - run: ./_build/default/bin/main.exe --version
+      - run: ./_build/default/bin/main.exe --help
+      - run: opam exec -- dune exec test/test_platform.exe
+      - run: opam exec -- dune exec test/test_spawn.exe
+      - run: opam exec -- dune exec test/test_win_tui.exe
+      - run: opam exec -- dune exec test/test_sqfind.exe
+      # Stage the pair side by side exactly as a user downloads
+      # them; sqrequest discovery and (on macOS) bundled-dep
+      # discovery search the executable directory.
+      - name: Stage
+        run: |
+          mkdir -p stage
+          cp _build/default/bin/main.exe stage/opencode-fast
+          cp _build/default/sqrequest/sqrequest.exe stage/sqrequest
+          cp docs/PLATFORM.md stage/README-PLATFORM.md
+          ls -la stage
+          uname -a
+          which sqlite3 || true
+      # Same real-test gate as Windows: serve-stdio, mock hi,
+      # shell tool round, PTY TUI render + input-echo + hi reply,
+      # free-model hi. No artifact if this fails.
+      - name: Real-test gate
+        run: python3 bench/windows_gate.py stage/opencode-fast
+      - name: Package
+        run: tar -czf ${{ matrix.artifact }}.tar.gz -C stage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}.tar.gz

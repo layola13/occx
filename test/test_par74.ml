@@ -115,7 +115,7 @@ let () =
   (* run --server unreachable: cause suffix in the message *)
   (match
      Service.resolve_connection ~server:"http://127.0.0.1:9"
-       (Global_paths.current ()) ()
+       (Platform.Paths.current ()) ()
    with
    | Error message ->
        check "unreachable cause"

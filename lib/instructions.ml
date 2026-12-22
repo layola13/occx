@@ -8,7 +8,7 @@
    Watchers, remote fetching and plugin transform registration are left to
    the caller; remote instruction/skill sources take injected fetchers. *)
 
-let join = Global_paths.join
+let join = Platform.Paths.join
 let normalize = Config_discovery.normalize
 let resolve = Config_discovery.resolve
 
@@ -319,7 +319,7 @@ let default_options = { project = true; global = true; claude = true }
    sorted). A later file with an already-seen path replaces its content
    but keeps the first position, like the original editor Map. *)
 let load ?(options = default_options) ?(configured = [])
-    ?(fetch_remote = fun _ -> None) ~(paths : Global_paths.t) ~start ~root ()
+    ?(fetch_remote = fun _ -> None) ~(paths : Platform.Paths.t) ~start ~root ()
     =
   let start = resolve start and root = resolve root in
   let home = resolve paths.home in

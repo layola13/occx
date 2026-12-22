@@ -21,15 +21,7 @@ type machine = {
 (* randomUUID (automation ownerID): version-4 shape from urandom. *)
 let random_uuid () =
   let bytes = Bytes.create 16 in
-  (try
-     let fd = Unix.openfile "/dev/urandom" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-     let rec fill offset =
-       if offset < 16 then
-         let n = Unix.read fd bytes offset (16 - offset) in
-         if n > 0 then fill (offset + n)
-     in
-     fill 0;
-     Unix.close fd
+  (try Bytes.blit (Platform.Process.random_bytes 16) 0 bytes 0 16
    with _ ->
      let seed =
        int_of_float (Unix.gettimeofday () *. 1_000_000.) lxor Unix.getpid ()
@@ -332,7 +324,7 @@ let persistent_registry state =
       let registry =
         Pty.Persistent.make ~on_event:(record_event state)
           ~root:
-            (Filename.concat (Global_paths.current ()).Global_paths.state
+            (Filename.concat (Platform.Paths.current ()).Platform.Paths.state
                "pty")
           ?handoff:state.pty_handoff ()
       in
@@ -345,7 +337,7 @@ let shell_registry_for state directory =
   | None ->
       let output_dir =
         Filename.concat
-          (Filename.concat (Global_paths.current ()).data
+          (Filename.concat (Platform.Paths.current ()).data
              Shell_registry.directory_name)
           (if state.project_id = "" then "global" else state.project_id)
       in
@@ -635,17 +627,12 @@ let string_field payload name =
 
 let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
 
-let random_bytes count =
-  let ic = open_in_bin "/dev/urandom" in
-  let bytes = Bytes.create count in
-  really_input ic bytes 0 count;
-  close_in ic;
-  Bytes.to_string bytes
+let random_bytes count = Bytes.to_string (Platform.Process.random_bytes count)
 
 (* Home identity (machine/identity.ts): raw 32-byte seed at
    <data>/machine/home-key, created owner-only, never replaced. *)
 let load_home_identity () =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let dir = Filename.concat paths.data "machine" in
   let file = Filename.concat dir "home-key" in
   let invalid reason =
@@ -669,7 +656,7 @@ let load_home_identity () =
     else begin
       (* Recursive: on a fresh HOME even <data>'s parents
          (~/.local/share) may not exist yet. *)
-      Global_paths.mkdir_p dir;
+      Platform.Paths.mkdir_p dir;
       let seed = random_bytes 32 in
       let fd =
         Unix.openfile file [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ] 0o600
@@ -1277,7 +1264,7 @@ let data_dir state =
   match state.db with
   | Some db when db.Sqlite_store.path <> ":memory:" ->
       Filename.dirname db.Sqlite_store.path
-  | _ -> (Global_paths.current ()).Global_paths.data
+  | _ -> (Platform.Paths.current ()).Platform.Paths.data
 
 let sql_text_opt = Sqlite_store.sql_text_opt
 let sql_int_opt = function None -> "NULL" | Some n -> string_of_int n
@@ -2349,7 +2336,7 @@ let heap_dump state request =
       invalid ~field:"directory" "directory must be an absolute path"
   | _ ->
       let directory =
-        Option.value directory ~default:(Global_paths.current ()).log
+        Option.value directory ~default:(Platform.Paths.current ()).log
       in
       let now = Unix.time () in
       let tm = Unix.gmtime now in
@@ -2782,14 +2769,7 @@ let browser_ticket_ttl_ms = 30_000
 let browser_max_pending_tickets = 2_048
 
 let browser_random_ticket () =
-  let bytes = Bytes.create 32 in
-  let fd = Unix.openfile "/dev/urandom" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-  let rec fill offset =
-    if offset < 32 then
-      fill (offset + Unix.read fd bytes offset (32 - offset))
-  in
-  fill 0;
-  Unix.close fd;
+  let bytes = Platform.Process.random_bytes 32 in
   Websocket.base64_encode (Bytes.to_string bytes)
   |> String.map (function '+' -> '-' | '/' -> '_' | c -> c)
   |> fun text ->
@@ -4096,7 +4076,7 @@ let git_cfg =
 let git_run directory args =
   run_capture
     (Array.of_list
-       (Git_executable.git_executable "linux" (fun () -> None) :: git_cfg @ [ "-C"; directory ] @ args))
+       (Platform.Git.executable () :: git_cfg @ [ "-C"; directory ] @ args))
 
 let git_text directory args =
   let _, stdout, _ = git_run directory args in
@@ -4804,7 +4784,7 @@ let vcs_init state request =
       if provider = "git" then
         let code, _, _ =
           run_capture
-            [| Git_executable.git_executable "linux" (fun () -> None); "init"; directory |]
+            [| Platform.Git.executable (); "init"; directory |]
         in
         code
       else
@@ -5884,70 +5864,98 @@ let bounded_output text =
 let run_shell_capture ~directory ~command ~timeout_ms =
   (* automation/shell.ts: fixed command in the automation
      directory, timeout counts from launch and stops the command;
-     output is "Exit code: <exit|unknown>\n<output>". *)
-  let shell =
-    match Sys.getenv_opt "SHELL" with
-    | Some shell when shell <> "" -> shell
-    | _ -> "/bin/sh"
+     output is "Exit code: <exit|unknown>\n<output>".
+     Windows resolves like the shell tool (shell/select.ts):
+     pwsh, then powershell (-NoLogo -NoProfile -NonInteractive
+     -Command), then gitbash, COMSPEC/cmd.exe last; a configured
+     SHELL still wins there as in select.ts.  Unix keeps
+     $SHELL/-c (or /bin/sh) exactly.  Platform.Process.spawn replaces
+     fork+chdir+exec;
+     Unix chdir/exec failure exits 127 in the child as before,
+     Windows CreateProcess failure raises and folds into the
+     same (Some 127, message) shape. Stdin is inherited, as
+     before. *)
+  let shell, argv =
+    if Platform.is_windows then
+      let shell = Platform.Shell.environment ~compatible_only:true () in
+      (shell, Array.of_list (shell :: Platform.Shell.args shell command))
+    else
+      let shell =
+        match Sys.getenv_opt "SHELL" with
+        | Some shell when shell <> "" -> shell
+        | _ -> "/bin/sh"
+      in
+      (shell, [| shell; "-c"; command |])
   in
   let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let pid =
-    match Unix.fork () with
-    | 0 ->
-        (try
-           Unix.chdir directory;
-           Unix.dup2 out_w Unix.stdout;
-           Unix.dup2 out_w Unix.stderr;
-           Unix.close out_r;
-           Unix.close out_w;
-           Unix.execve shell [| shell; "-c"; command |] (Unix.environment ())
-         with _ -> ());
-        exit 127
-    | pid -> pid
-  in
-  Unix.close out_w;
-  Unix.set_nonblock out_r;
-  let buffer = Buffer.create 4096 in
-  let chunk = Bytes.create 8192 in
-  let deadline =
-    Unix.gettimeofday () +. (float_of_int timeout_ms /. 1000.)
-  in
-  let status = ref None in
-  let rec loop () =
-    (try
-       match Unix.read out_r chunk 0 (Bytes.length chunk) with
-       | 0 -> ()
-       | n -> Buffer.add_subbytes buffer chunk 0 n
-     with Unix.Unix_error (Unix.EAGAIN, _, _) -> Unix.sleepf 0.01);
-    match Unix.waitpid [ Unix.WNOHANG ] pid with
-    | 0, _ ->
-        if Unix.gettimeofday () > deadline then begin
-          (try Unix.kill pid Sys.sigkill with _ -> ());
-          let _, final = Unix.waitpid [] pid in
-          status := Some final
-        end
-        else loop ()
-    | _, final -> status := Some final
-    | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
-  in
-  loop ();
-  (try
-     let rec drain () =
-       match Unix.read out_r chunk 0 (Bytes.length chunk) with
-       | 0 -> ()
-       | n ->
-           Buffer.add_subbytes buffer chunk 0 n;
-           drain ()
-     in
-     drain ()
-   with _ -> ());
-  Unix.close out_r;
-  let exit =
-    match !status with
-    | Some (Unix.WEXITED code) -> Some code
-    | _ -> None
-  in
-  (exit, Buffer.contents buffer)
+  match
+    Platform.Process.spawn ~cwd:directory ~prog:shell
+      ~argv ~stdin:Unix.stdin
+      ~stdout:out_w ~stderr:out_w ()
+  with
+  | exception Unix.Unix_error (error, _, _) ->
+      Unix.close out_w;
+      Unix.close out_r;
+      (Some 127, Unix.error_message error ^ "\n")
+  | pid ->
+      Unix.close out_w;
+      Platform.Process.set_nonblock out_r;
+      let buffer = Buffer.create 4096 in
+      let chunk = Bytes.create 8192 in
+      let deadline =
+        Unix.gettimeofday () +. (float_of_int timeout_ms /. 1000.)
+      in
+      let status = ref None in
+      let rec loop () =
+        (* Platform.Process.select is pipe-safe on Windows, where
+           set_nonblock is a no-op and a bare read would block
+           past the timeout. *)
+        (match Platform.Process.select [ out_r ] [] [] 0.01 with
+         | [], _, _ -> ()
+         | _ -> (
+             match Unix.read out_r chunk 0 (Bytes.length chunk) with
+             | 0 -> ()
+             | n -> Buffer.add_subbytes buffer chunk 0 n
+             | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ())
+         | exception Unix.Unix_error (Unix.EINTR, _, _) -> ());
+        match Unix.waitpid [ Unix.WNOHANG ] pid with
+        | 0, _ ->
+            if Unix.gettimeofday () > deadline then begin
+              (* No setsid here, so Unix keeps the single kill
+                 (a group kill would hit our own group); Windows
+                 has no groups, so the timeout ends the tree. *)
+              (try
+                 if Platform.is_windows then Platform.Process.kill_tree pid Platform.Process.Kill
+                 else Platform.Process.kill pid Platform.Process.Kill
+               with _ -> ());
+              let _, final = Unix.waitpid [] pid in
+              status := Some final
+            end
+            else loop ()
+        | _, final -> status := Some final
+        | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
+      in
+      loop ();
+      (try
+         let rec drain () =
+           match Platform.Process.select [ out_r ] [] [] 0.0 with
+           | [], _, _ -> ()
+           | _ -> (
+               match Unix.read out_r chunk 0 (Bytes.length chunk) with
+               | 0 -> ()
+               | n ->
+                   Buffer.add_subbytes buffer chunk 0 n;
+                   drain ())
+         in
+         drain ()
+       with _ -> ());
+      Unix.close out_r;
+      let exit =
+        match !status with
+        | Some (Unix.WEXITED code) -> Some code
+        | _ -> None
+      in
+      (exit, Buffer.contents buffer)
 
 let message_json_of_json value =
   (* Json.t -> Message.json (same shape, distinct types). *)
@@ -13777,7 +13785,7 @@ let machine_link_upgrade state (request : Http_server.request) fd =
       (Thread.create
          (fun () ->
            (try
-              Unix.setsockopt_float fd Unix.SO_RCVTIMEO
+              Platform.Process.set_sockopt_timeout fd Unix.SO_RCVTIMEO
                 Machine_link.handshake_deadline_s;
               (match Machine_link.ws_server_carrier fd request with
                | None -> ()
@@ -13785,7 +13793,7 @@ let machine_link_upgrade state (request : Http_server.request) fd =
                    ignore (Machine_link.serve (registry_of state) carrier));
               (* Handshake done: the link lives on its reader thread;
                  clear the deadline for the served connection. *)
-              Unix.setsockopt_float fd Unix.SO_RCVTIMEO 0.0
+              Platform.Process.set_sockopt_timeout fd Unix.SO_RCVTIMEO 0.0
             with _ ->
               (try Unix.shutdown fd Unix.SHUTDOWN_ALL with _ -> ());
               try Unix.close fd with _ -> ());

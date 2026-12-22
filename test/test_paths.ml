@@ -4,7 +4,7 @@ let env_of pairs name = List.assoc_opt name pairs
 
 let () =
   (* Default XDG layout matches opencode debug paths. *)
-  let paths = Global_paths.of_env (env_of [ ("HOME", "/home/u") ]) in
+  let paths = Platform.Paths.of_env (env_of [ ("HOME", "/home/u") ]) in
   assert (paths.home = "/home/u");
   assert (paths.data = "/home/u/.local/share/opencode");
   assert (paths.cache = "/home/u/.cache/opencode");
@@ -16,12 +16,12 @@ let () =
   assert (paths.repos = "/home/u/.local/share/opencode/repos");
   assert (paths.db = "/home/u/.local/share/opencode/opencode.db");
   assert (
-    List.map fst (Global_paths.entries paths)
+    List.map fst (Platform.Paths.entries paths)
     = [ "home"; "data"; "cache"; "config"; "state"; "tmp"; "bin"; "log";
         "repos"; "db" ]);
   (* XDG overrides and OPENCODE_CONFIG_DIR. *)
   let paths =
-    Global_paths.of_env
+    Platform.Paths.of_env
       (env_of
          [
            ("HOME", "/home/u");
@@ -41,13 +41,13 @@ let () =
   assert (paths.db = "/x/data/opencode/opencode.db");
   (* Empty XDG values fall back, like JavaScript ||. *)
   let paths =
-    Global_paths.of_env
+    Platform.Paths.of_env
       (env_of [ ("HOME", "/home/u"); ("XDG_CONFIG_HOME", "") ])
   in
   assert (paths.config = "/home/u/.config/opencode");
   (* OPENCODE_DB and :memory:. *)
   let paths =
-    Global_paths.of_env
+    Platform.Paths.of_env
       (env_of [ ("HOME", "/home/u"); ("OPENCODE_DB", ":memory:") ])
   in
   assert (paths.db = ":memory:");
@@ -63,7 +63,7 @@ let () =
   let oc = open_out (Filename.concat project "opencode.json") in
   output_string oc "{}";
   close_out oc;
-  let paths = Global_paths.of_env (env_of [ ("HOME", root) ]) in
+  let paths = Platform.Paths.of_env (env_of [ ("HOME", root) ]) in
   let sources = Config_discovery.discover ~paths ~start:nested () in
   assert (sources.global = Some (Filename.concat root ".config/opencode"));
   assert (List.mem (Filename.concat project "opencode.json") sources.direct);

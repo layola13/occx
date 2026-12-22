@@ -596,15 +596,7 @@ let error_response tag message =
    person can act on, so its message replaces the generic one. *)
 let defect_ref () =
   let bytes = Bytes.create 4 in
-  (try
-     let fd = Unix.openfile "/dev/urandom" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-     let rec fill offset =
-       if offset < 4 then
-         let n = Unix.read fd bytes offset (4 - offset) in
-         if n > 0 then fill (offset + n)
-     in
-     fill 0;
-     Unix.close fd
+  (try Bytes.blit (Platform.Process.random_bytes 4) 0 bytes 0 4
    with _ ->
      let seed =
        int_of_float (Unix.gettimeofday () *. 1_000_000.) lxor Unix.getpid ()
@@ -658,6 +650,8 @@ let defect_response request exn =
   let ref_ = defect_ref () in
   let stack = Printexc.get_backtrace () in
   let cause = Printexc.to_string exn in
+  Debug_log.logf "defect ref=%s route=%s %s cause=%s stack=%s" ref_
+    request.method_ request.path cause stack;
   !defect_log
     (Printf.sprintf "request failed ref=%s route=%s %s cause=%s%s" ref_
        request.method_ request.path cause
@@ -1785,6 +1779,9 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
            (par141 dual-serve skill/command/model list). A NUL in
            the directory also throws (fs stat rejects it) instead
            of reporting not-found (par165). *)
+        Debug_log.logf "location check dir=%S is_dir=%b exists=%b" directory
+          (try Sys.is_directory directory with _ -> false)
+          (Sys.file_exists directory);
         if
           String.contains directory '\x00'
           || Sys.file_exists directory
@@ -1901,7 +1898,7 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
    (brotli has no compressor here; identity stays valid), never
    for no-transform / already-encoded / tiny / empty responses. *)
 let gzip_body body =
-  match Which_util.which ~bin:(Global_paths.current ()).bin "gzip" with
+  match Platform.Which.which ~bin:(Platform.Paths.current ()).bin "gzip" with
   | None -> None
   | Some gzip -> (
       try
@@ -1910,7 +1907,7 @@ let gzip_body body =
         (* /dev/null, not the terminal: gzip errors must not leak
            into the TUI (the original compresses in-process). *)
         let devnull =
-          Unix.openfile "/dev/null" [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
+          Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
         in
         let pid =
           Unix.create_process gzip [| gzip; "-cn" |] stdin_read stdout_write
@@ -2798,7 +2795,7 @@ let read_request ?password fd =
   let read_more deadline =
     let remaining = deadline -. Unix.gettimeofday () in
     if remaining <= 0. then raise (Unix.Unix_error (Unix.ETIMEDOUT, "read", ""));
-    let readable, _, _ = Unix.select [ fd ] [] [] remaining in
+    let readable, _, _ = Platform.Process.select [ fd ] [] [] remaining in
     if readable = [] then
       raise (Unix.Unix_error (Unix.ETIMEDOUT, "read", ""));
     let n = Unix.read fd chunk 0 (Bytes.length chunk) in

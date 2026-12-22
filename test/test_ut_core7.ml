@@ -47,32 +47,32 @@ let () =
     config_source [ document { Config.empty with shell = Some configured } ]
   in
   ignore entries;
-  let shell = Shell_select.create () in
+  let shell = Platform.Shell.create () in
   let loaded =
     Config_observers.observe ~entries:get ~subscribe
-      ~reload:(fun () -> Shell_select.reload shell)
+      ~reload:(fun () -> Platform.Shell.reload shell)
       ()
   in
   Config_observers.apply_shell shell loaded;
-  assert (Shell_select.resolve_service shell Shell_select.Config = configured);
+  assert (Platform.Shell.resolve_service shell Platform.Shell.Config = configured);
   (* Reloads changed config: clearing entries drops the shell. *)
   set [];
-  assert (Shell_select.resolve_service shell Shell_select.Config <> configured);
+  assert (Platform.Shell.resolve_service shell Platform.Shell.Config <> configured);
   (* ShellSelect pure decisions. *)
-  assert (Shell_select.name "/bin/zsh" = "zsh");
-  assert (Shell_select.name "C:\\tools\\pwsh.exe" = "pwsh");
-  assert (Shell_select.login "/bin/bash");
-  assert (not (Shell_select.login "/usr/bin/pwsh"));
-  assert (Shell_select.ps "pwsh");
-  assert (Shell_select.compatible "/bin/bash");
-  assert (not (Shell_select.compatible "/usr/bin/fish"));
-  assert (not (Shell_select.compatible "nu"));
-  assert (Shell_select.args "/bin/zsh" "ls" = [ "+o"; "nomatch"; "-c"; "ls" ]);
-  assert (Shell_select.args "/bin/bash" "ls" = [ "-c"; "ls" ]);
+  assert (Platform.Shell.name "/bin/zsh" = "zsh");
+  assert (Platform.Shell.name "C:\\tools\\pwsh.exe" = "pwsh");
+  assert (Platform.Shell.login "/bin/bash");
+  assert (not (Platform.Shell.login "/usr/bin/pwsh"));
+  assert (Platform.Shell.ps "pwsh");
+  assert (Platform.Shell.compatible "/bin/bash");
+  assert (not (Platform.Shell.compatible "/usr/bin/fish"));
+  assert (not (Platform.Shell.compatible "nu"));
+  assert (Platform.Shell.args "/bin/zsh" "ls" = [ "+o"; "nomatch"; "-c"; "ls" ]);
+  assert (Platform.Shell.args "/bin/bash" "ls" = [ "-c"; "ls" ]);
   assert (
-    Shell_select.args "cmd.exe" "dir" = [ "/c"; "dir" ]);
+    Platform.Shell.args "cmd.exe" "dir" = [ "/c"; "dir" ]);
   assert (
-    Shell_select.args "pwsh" "ls"
+    Platform.Shell.args "pwsh" "ls"
     = [ "-NoLogo"; "-NoProfile"; "-NonInteractive"; "-Command"; "ls" ]);
   (* compat priority rejects fish, config priority keeps it when
      it is an executable file. *)
@@ -80,8 +80,8 @@ let () =
   let fish = Filename.concat dir "fish" in
   write fish "#!/bin/sh\n";
   Unix.chmod fish 0o755;
-  assert (Shell_select.resolve Shell_select.Config (Some fish) = fish);
-  assert (Shell_select.resolve Shell_select.Compat (Some fish) <> fish)
+  assert (Platform.Shell.resolve Platform.Shell.Config (Some fish) = fish);
+  assert (Platform.Shell.resolve Platform.Shell.Compat (Some fish) <> fish)
 
 (* ---------- config/websearch.test.ts ---------- *)
 

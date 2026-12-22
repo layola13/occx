@@ -10,6 +10,9 @@
    heap chunk in its own mapping, so freeing it unmaps it. Fewer
    arenas cap the per-thread arena reservations and the fragmented
    small-object pages they hold. */
+/* Windows (mingw): neither __GLIBC__ nor __linux__ is defined, so
+   every entry point below is already a no-op returning false/0.
+   No _WIN32 code needed; keep it that way. */
 #include <caml/mlvalues.h>
 #if defined(__GLIBC__)
 #include <malloc.h>

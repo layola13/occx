@@ -2,7 +2,7 @@
    log to a channel-specific file, others to opencode.log. *)
 
 let file ?(local = true) ?(channel = "local") () =
-  let log = (Global_paths.current ()).log in
+  let log = (Platform.Paths.current ()).log in
   if not local then Filename.concat log "opencode.log"
   else
     let sanitized =

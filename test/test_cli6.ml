@@ -11,7 +11,7 @@ let check name cond =
 
 let () =
   (* dead port: Could not reach, no cause encoding *)
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   (match
      Service.resolve_connection ~server:"http://127.0.0.1:9" paths ()
    with

@@ -286,11 +286,11 @@ let () =
   (* deps: curl optional, sqlite3 required *)
   check "curl optional in deps"
     (List.exists
-       (fun (d : Deps.dep) -> d.name = "curl" && not d.required)
-       Deps.optional_deps
+       (fun (d : Platform.Deps.dep) -> d.name = "curl" && not d.required)
+       Platform.Deps.optional_deps
     && not
          (List.exists
-            (fun (d : Deps.dep) -> d.name = "curl")
-            Deps.required_deps));
+            (fun (d : Platform.Deps.dep) -> d.name = "curl")
+            Platform.Deps.required_deps));
 
   print_endline "test_http_engine ok"

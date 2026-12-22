@@ -88,7 +88,7 @@ let os_description () =
     || Sys.getenv_opt "WSL_DISTRO_NAME" <> None
     || Sys.getenv_opt "WSL_INTEROP" <> None
   in
-  Printf.sprintf "os_type=%s ostype=%s osrelease=%s wsl=%b%s" Sys.os_type
+  Printf.sprintf "os_type=%s ostype=%s osrelease=%s wsl=%b%s" Platform.os_type_string
     (if ostype = "" then "?" else ostype)
     (if osrelease = "" then "?" else osrelease)
     wsl
@@ -205,6 +205,9 @@ let log line = if enabled () then write_line line
 
 let logf fmt = Printf.ksprintf log fmt
 
+(* Platform.Process kill logging (avoids a module cycle). *)
+let () = Platform.set_log_hook log
+
 let path () =
   match !state with `On (_, path) -> Some path | _ -> None
 
@@ -217,7 +220,7 @@ let init ?(args = []) ?(version = "?") () =
   | `Unset ->
       if not (env_enabled () || args_enabled args) then state := `Off
       else begin
-        let log_dir = (Global_paths.current ()).Global_paths.log in
+        let log_dir = (Platform.Paths.current ()).Platform.Paths.log in
         mkdir_p log_dir;
         let file =
           Filename.concat log_dir

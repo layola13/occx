@@ -234,7 +234,7 @@ let fire_due_timers () =
 
 let schedule_alarm () =
   match timers.entries with
-  | [] -> ignore (Unix.alarm 0)
+  | [] -> (try ignore (Unix.alarm 0) with Unix.Unix_error _ -> ())
   | entries ->
       let earliest =
         List.fold_left
@@ -242,16 +242,27 @@ let schedule_alarm () =
           infinity entries
       in
       let delay = max 1 (int_of_float (ceil (earliest -. Unix.gettimeofday ()))) in
-      ignore (Unix.alarm delay)
+      (try ignore (Unix.alarm delay) with Unix.Unix_error _ -> ())
 
 let install_timers () =
   if not !timers_installed then begin
     timers_installed := true;
-    Sys.set_signal Sys.sigalrm
-      (Sys.Signal_handle
-         (fun _ ->
-           fire_due_timers ();
-           schedule_alarm ()))
+    (try
+       Sys.set_signal Sys.sigalrm
+         (Sys.Signal_handle
+            (fun _ ->
+              fire_due_timers ();
+              schedule_alarm ()))
+     with Invalid_argument _ ->
+       (* Windows has no SIGALRM: poll due timers on a thread. *)
+       ignore
+         (Thread.create
+            (fun () ->
+              while true do
+                Thread.delay 1.0;
+                fire_due_timers ()
+              done)
+            ()))
   end
 
 let arm_timer ~session_id ~delay_ms callback =
@@ -933,23 +944,16 @@ let run_v1_migration ~db_path ~data_dir =
 
 (* Server-start fork (Layer.effectDiscard + forkScoped): migration
    runs beside the server; failure is logged, never fatal.
-   Double-fork so the migration grandchild is reparented and reaped
-   by init: ignoring SIGCHLD here would auto-reap every later child
-   of the server process and make all subsequent waitpid calls fail
-   with ECHILD (git discovery, curl, sqlite3, shell tools). *)
+   [Platform.Process.fork_detached] double-forks on Unix so the migration
+   grandchild is reparented and reaped by init: ignoring SIGCHLD
+   here would auto-reap every later child of the server process and
+   make all subsequent waitpid calls fail with ECHILD (git
+   discovery, curl, sqlite3, shell tools).  On Windows it runs the
+   migration on a thread in-process instead. *)
 let start_v1_migration ~db_path ~data_dir =
   if db_path <> ":memory:" && Sys.file_exists db_path then
-    match Unix.fork () with
-    | 0 -> (
-        (match Unix.fork () with
-         | 0 ->
-             (try ignore (run_v1_migration ~db_path ~data_dir)
-              with _ -> ())
-         | _pid -> ()
-         | exception Unix.Unix_error _ -> ());
-        Unix._exit 0)
-    | pid -> (try ignore (Unix.waitpid [] pid) with _ -> ())
-    | exception Unix.Unix_error _ -> ()
+    Platform.Process.fork_detached (fun () ->
+        try ignore (run_v1_migration ~db_path ~data_dir) with _ -> ())
 
 (* experimental.migration.v1.status over the real database. *)
 let v1_status_json ~db_path =

@@ -5406,7 +5406,7 @@ let snapshot_magic = "OPENCODE_CODEMODE_SNAPSHOT"
 let snapshot_version = 1
 
 let snapshot_directory () =
-  Filename.concat (Global_paths.current ()).Global_paths.cache "codemode"
+  Filename.concat (Platform.Paths.current ()).Platform.Paths.cache "codemode"
 
 let safe_run_id run_id =
   run_id <> "" && run_id <> "." && run_id <> ".."
@@ -6348,7 +6348,7 @@ let registry_entries ?(mode = Codemode.plain_mode) ?(input_schemas = [])
                ~shell:
                  (Option.value shell_name
                     ~default:
-                      (Shell_select.name (Tool_bash.select_shell ())))
+                      (Platform.Shell.name (Tool_bash.select_shell ())))
                ~timeout:codemode_shell_timeout
                ~persistent:subagent_join ()
            else if d.name = "opencode_artifact_create" then

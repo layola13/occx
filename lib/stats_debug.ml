@@ -971,7 +971,7 @@ let stats_request_error ~url = Printf.sprintf "Could not reach server at %s" url
 let debug_paths_output paths name =
   match name with
   | Some name -> (
-      match Global_paths.get paths name with
+      match Platform.Paths.get paths name with
       | Some value -> Ok value
       | None ->
           Error
@@ -982,7 +982,7 @@ let debug_paths_output paths name =
                name))
   | None ->
       Ok
-        (Global_paths.entries paths
+        (Platform.Paths.entries paths
         |> List.map (fun (key, value) -> Printf.sprintf "%s %s" (pad_end key 10) value)
         |> String.concat "\n")
 
@@ -1100,7 +1100,7 @@ let heap_dump_directory ~cwd directory =
   | None -> None
   | Some dir ->
       if String.length dir > 0 && dir.[0] = '/' then Some dir
-      else Some (Global_paths.join cwd dir)
+      else Some (Platform.Paths.join cwd dir)
 
 let heap_dump_directory_ignored ~directory ~snapshot_path =
   match directory with
@@ -1555,8 +1555,8 @@ let clean_shell_config content =
   |> String.concat "\n"
 
 let shell_config_candidates ~home ~xdg_config ~zdotdir ~shell =
-  let join = Global_paths.join in
-  let join_all = Global_paths.join_all in
+  let join = Platform.Paths.join in
+  let join_all = Platform.Paths.join_all in
   let candidates =
     match shell with
     | "fish" ->
@@ -1602,7 +1602,7 @@ let uninstall_plan_lines input =
   @ (input.services
     |> List.map (fun name ->
            "  Stop background service and persistent terminals: "
-           ^ Global_paths.join input.state name))
+           ^ Platform.Paths.join input.state name))
   @ (input.shell_files |> List.map (fun file -> "  Shell PATH: " ^ file))
   @ (match input.removal with
      | Some command -> [ "  Package: " ^ String.concat " " command ]

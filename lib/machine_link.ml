@@ -21,16 +21,7 @@ let close_code = 1008
 
 (* --- bytes / base64url --- *)
 
-let random_bytes count =
-  let fd = Unix.openfile "/dev/urandom" [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-  let bytes = Bytes.create count in
-  let rec fill offset =
-    if offset < count then
-      fill (offset + Unix.read fd bytes offset (count - offset))
-  in
-  fill 0;
-  Unix.close fd;
-  Bytes.to_string bytes
+let random_bytes count = Bytes.to_string (Platform.Process.random_bytes count)
 
 let b64url_alphabet =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -5454,7 +5445,7 @@ let worker_handle_process worker json =
              | Some "SIGINT" -> Sys.sigint
              | _ -> Sys.sigterm
            in
-           (try Unix.kill process.wp_pid signal with _ -> ()));
+           (try Platform.Process.kill process.wp_pid (Platform.Process.Number signal) with _ -> ()));
       true
   | Some "release", Some id ->
       Mutex.lock worker_processes_mutex;

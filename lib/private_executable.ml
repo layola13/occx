@@ -94,7 +94,7 @@ let write ~directory ~destination ~name ~bytes ~sha256:expected =
   (try Sys.remove temporary with Sys_error _ -> ());
   validate destination expected name
 
-let install ?(platform = "linux") ?(replace_invalid = false) ~root ~name ~version
+let install ?(platform = Platform.node_platform) ?(replace_invalid = false) ~root ~name ~version
     ~sha256:expected ~read () =
   private_directory root name;
   let directory =

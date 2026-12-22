@@ -31,12 +31,9 @@ exception Tls_error of string
 
 let fail fmt = Printf.ksprintf (fun s -> raise (Tls_error s)) fmt
 
-let random_bytes n =
-  let ic = open_in_bin "/dev/urandom" in
-  let b = Bytes.create n in
-  really_input ic b 0 n;
-  close_in ic;
-  Bytes.to_string b
+let sq_random_bytes = Sq_platform.Random.bytes
+
+let random_bytes n = Bytes.to_string (sq_random_bytes n)
 
 (* ---------- wire helpers ---------- *)
 
@@ -1795,8 +1792,14 @@ let connect_budget_s () = env_ms "SQREQUEST_CONNECT_TIMEOUT_MS" 30.
 let phase_timeout_s () = env_ms "SQREQUEST_PHASE_TIMEOUT_MS" 60.
 
 let set_fd_timeouts fd secs =
-  (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO secs with _ -> ());
-  try Unix.setsockopt_float fd Unix.SO_SNDTIMEO secs with _ -> ()
+  (* OCaml win32unix passes a struct timeval to setsockopt, but
+     Windows SO_RCVTIMEO/SO_SNDTIMEO expect a DWORD millisecond
+     count: it reads tv_sec as milliseconds, so 60.0 became a
+     60ms timeout and every local request ETIMEDOUT (CI gate).
+     Encode the millisecond count in the tv_sec field. *)
+  let value = Sq_platform.sockopt_timeout_value secs in
+  (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO value with _ -> ());
+  try Unix.setsockopt_float fd Unix.SO_SNDTIMEO value with _ -> ()
 
 let race_connect ~host addrs =
   let deadline = Unix.gettimeofday () +. connect_budget_s () in
@@ -1814,7 +1817,12 @@ let race_connect ~host addrs =
     Unix.set_nonblock fd;
     match Unix.connect fd ai_addr with
     | () -> `Connected fd
-    | exception Unix.Unix_error (Unix.EINPROGRESS, _, _) ->
+    | exception
+        Unix.Unix_error
+          ((Unix.EINPROGRESS | Unix.EWOULDBLOCK | Unix.EAGAIN), _, _) ->
+        (* Windows nonblocking connect reports EWOULDBLOCK where
+           POSIX reports EINPROGRESS; both mean the attempt is
+           pending and select-for-writable decides it. *)
         pending := fd :: !pending;
         `Pending
     | exception Unix.Unix_error (err, fn, arg) ->
@@ -1856,10 +1864,15 @@ let race_connect ~host addrs =
             | [] -> until_deadline
             | _ -> min until_deadline (max 0. (next_start -. now))
           in
-          match Unix.select [] !pending [] wait with
+          match Unix.select [] !pending !pending wait with
           | exception Unix.Unix_error (Unix.EINTR, _, _) ->
               loop addrs next_start
-          | _, writable, _ ->
+          | _, writable, exceptional ->
+              (* Windows reports a completed nonblocking connect
+                 in the exception set as well as writable;
+                 getsockopt_error below decides success/failure
+                 either way. *)
+              let writable = writable @ exceptional in
               let winner = ref None in
               List.iter
                 (fun fd ->

@@ -177,14 +177,14 @@ type rg_outcome = {
    override pointing nowhere, or a non-executable PATH entry,
    must not shadow a working rg. *)
 let find_rg () =
-  let bin = (Global_paths.current ()).bin in
-  match Which_util.which ~bin "rg" with
+  let bin = (Platform.Paths.current ()).bin in
+  match Platform.Which.which ~bin "rg" with
   | Some _ as found -> found
   | None -> (
       match Sys.getenv_opt "OPENCODE_RIPGREP_PATH" with
-      | Some path when path <> "" && Which_util.is_executable path ->
+      | Some path when path <> "" && Platform.Which.is_executable path ->
           Some path
-      | _ -> Deps.downloaded_rg bin)
+      | _ -> Platform.Deps.downloaded_rg bin)
 
 (* Run ripgrep in [cwd], collecting stdout lines until [is_item] has
    matched [max_items] times (the original takes limit + 1 rows, then
@@ -195,22 +195,32 @@ let run_rg ~cwd ~args ~max_items ~is_item =
   | Some rg -> (
       let out_r, out_w = Unix.pipe ~cloexec:true () in
       let err_r, err_w = Unix.pipe ~cloexec:true () in
-      match Unix.fork () with
-      | 0 ->
-          Unix.close out_r;
-          Unix.close err_r;
-          Unix.dup2 out_w Unix.stdout;
-          Unix.dup2 err_w Unix.stderr;
+      (* Platform.Process.spawn replaces fork+chdir+execvp; stdin inherited
+         as before. Unix exec failure exits 127 in the child
+         (chdir failure now also 127, was 126); Windows
+         CreateProcess failure raises and folds into the same
+         code-127 outcome, message on stderr. *)
+      match
+        Platform.Process.spawn ~cwd ~prog:rg ~argv:(Array.of_list (rg :: args))
+          ~stdin:Unix.stdin ~stdout:out_w ~stderr:err_w ()
+      with
+      | exception Unix.Unix_error (error, _, _) ->
           Unix.close out_w;
           Unix.close err_w;
-          (try Unix.chdir cwd with Unix.Unix_error _ -> exit 126);
-          (try Unix.execvp rg (Array.of_list (rg :: args))
-           with Unix.Unix_error _ -> exit 127)
+          Unix.close out_r;
+          Unix.close err_r;
+          Ok
+            {
+              lines = [];
+              code = 127;
+              stderr = Unix.error_message error ^ "\n";
+              timed_out = false;
+            }
       | pid ->
           Unix.close out_w;
           Unix.close err_w;
-          Unix.set_nonblock out_r;
-          Unix.set_nonblock err_r;
+          Platform.Process.set_nonblock out_r;
+          Platform.Process.set_nonblock err_r;
           let deadline =
             Unix.gettimeofday ()
             +. (float_of_int default_search_timeout_ms /. 1000.)
@@ -230,7 +240,7 @@ let run_rg ~cwd ~args ~max_items ~is_item =
             let remaining = deadline -. Unix.gettimeofday () in
             if remaining <= 0. then begin
               timed_out := true;
-              (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+              (try Platform.Process.kill pid Platform.Process.Kill with Unix.Unix_error _ -> ());
               open_out := false;
               open_err := false
             end
@@ -239,7 +249,7 @@ let run_rg ~cwd ~args ~max_items ~is_item =
                 (if !open_out then [ out_r ] else [])
                 @ if !open_err then [ err_r ] else []
               in
-              match Unix.select fds [] [] (min remaining 0.5) with
+              match Platform.Process.select fds [] [] (min remaining 0.5) with
               | [], _, _ -> ()
               | ready, _, _ ->
                   List.iter
@@ -263,7 +273,7 @@ let run_rg ~cwd ~args ~max_items ~is_item =
             end
           done;
           if !enough then
-            (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+            (try Platform.Process.kill pid Platform.Process.Kill with Unix.Unix_error _ -> ());
           Unix.close out_r;
           Unix.close err_r;
           let code =

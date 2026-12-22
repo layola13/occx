@@ -27,12 +27,13 @@
 
 (* See bin/main: EPIPE, not SIGPIPE death, when a child
    exits early. Module init so library callers are covered. *)
-let () = Sys.set_signal Sys.sigpipe Sys.Signal_ignore
+let () = (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with Invalid_argument _ -> ())
 
 type spawned = {
   pid : int;
   out : Unix.file_descr;
   err_fd : Unix.file_descr;
+  err_path : string option;
   engine : Sqrequest.engine;
   writer : Thread.t;
   writer_done : bool ref;
@@ -142,7 +143,12 @@ let spawn_gen ?(curl_path = "curl") ?stdin_text ~method_ ~url ~headers ~body
   let err_fd =
     Unix.openfile err_path [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o600
   in
-  Unix.unlink err_path;
+  (* POSIX unlinks the open temp file immediately; Windows
+     refuses (EACCES) while the fd is open, so there the path
+     is kept and unlinked when the fd closes (close_err). *)
+  let err_path =
+    try Unix.unlink err_path; None with Unix.Unix_error _ -> Some err_path
+  in
   Unix.set_close_on_exec err_fd;
   let program, args, stdin_payload =
     match engine with
@@ -172,6 +178,9 @@ let spawn_gen ?(curl_path = "curl") ?stdin_text ~method_ ~url ~headers ~body
         (fun fd -> try Unix.close fd with _ -> ())
         ([ config_r; config_w; body_r; body_w; out_r; out_w; err_fd ]
         @ List.filter_map Fun.id [ head_r; head_w ]);
+      (match err_path with
+       | Some path -> (try Unix.unlink path with _ -> ())
+       | None -> ());
       Error message
   | Ok pid ->
       Unix.close config_r;
@@ -201,6 +210,7 @@ let spawn_gen ?(curl_path = "curl") ?stdin_text ~method_ ~url ~headers ~body
           pid;
           out = out_r;
           err_fd;
+          err_path;
           engine;
           writer;
           writer_done;
@@ -246,7 +256,7 @@ let reap_bounded ?(grace = 2.0) pid =
     match Unix.waitpid [ Unix.WNOHANG ] pid with
     | 0, _ ->
         if Unix.gettimeofday () >= deadline then begin
-          (try Unix.kill pid Sys.sigkill with _ -> ());
+          (try Platform.Process.kill pid Platform.Process.Kill with _ -> ());
           try snd (Unix.waitpid [] pid)
           with _ -> Unix.WEXITED 127
         end
@@ -272,14 +282,20 @@ let join_writer_bounded ?(grace = 2.0) spawned =
   if !(spawned.writer_done) then
     try Thread.join spawned.writer with _ -> ()
 
+let close_err spawned =
+  (try Unix.close spawned.err_fd with _ -> ());
+  match spawned.err_path with
+  | Some path -> (try Unix.unlink path with _ -> ())
+  | None -> ()
+
 let kill spawned =
-  (try Unix.kill spawned.pid Sys.sigkill with _ -> ());
+  (try Platform.Process.kill spawned.pid Platform.Process.Kill with _ -> ());
   ignore (reap_bounded spawned.pid);
   (try Unix.close spawned.out with _ -> ());
   (match spawned.head_fd with
    | Some fd -> (try Unix.close fd with _ -> ())
    | None -> ());
-  (try Unix.close spawned.err_fd with _ -> ())
+  close_err spawned
 
 (* Collect a spawned response: raw curl -i bytes, stderr, exit
    status. [deadline] (gettimeofday) kills the child on expiry;
@@ -315,7 +331,7 @@ let final_head_end text =
   go 0
 
 let collect ?deadline ?cap ?(split_head = false) spawned =
-  Unix.set_nonblock spawned.out;
+  Platform.Process.set_nonblock spawned.out;
   (* Read chunks kept as-is and joined once into an exactly sized
      string: a Buffer doubles past the body (8 MB capacity for the
      7 MB models.dev catalog, 4 + 8 MB live while it grows) and
@@ -345,7 +361,7 @@ let collect ?deadline ?cap ?(split_head = false) spawned =
     in
     if !timed_out then ()
     else
-      match Unix.select [ spawned.out ] [] [] wait with
+      match Platform.Process.select [ spawned.out ] [] [] wait with
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
       | [], _, _ ->
           timed_out := true
@@ -365,12 +381,12 @@ let collect ?deadline ?cap ?(split_head = false) spawned =
   in
   loop ();
   if !timed_out || !too_large then
-    (try Unix.kill spawned.pid Sys.sigkill with _ -> ());
+    (try Platform.Process.kill spawned.pid Platform.Process.Kill with _ -> ());
   let status = reap_bounded spawned.pid in
   join_writer_bounded spawned;
   Unix.close spawned.out;
   let stderr = read_stderr spawned.err_fd in
-  Unix.close spawned.err_fd;
+  close_err spawned;
   (* bytes [skip, total) of the chunks, joined into one string *)
   let join ~skip =
     let size = !total - skip in
@@ -448,7 +464,9 @@ let exit_code status =
    header semantics keep their parsers. *)
 let split_head raw =
   let rec find_header_end i =
-    if i + 4 <= String.length raw && String.sub raw i 4 = "\r\n\r\n" then
+    if i + 6 <= String.length raw && String.sub raw i 6 = "\r\r\n\r\r\n" then
+      Some (i, 6)
+    else if i + 4 <= String.length raw && String.sub raw i 4 = "\r\n\r\n" then
       Some (i, 4)
     else if i + 2 <= String.length raw && String.sub raw i 2 = "\n\n" then
       Some (i, 2)
@@ -518,7 +536,9 @@ type head = {
    [`Interim rest] for 1xx / proxy CONNECT blocks to skip. *)
 let parse_head raw =
   let rec find_end i =
-    if i + 4 <= String.length raw && String.sub raw i 4 = "\r\n\r\n" then
+    if i + 6 <= String.length raw && String.sub raw i 6 = "\r\r\n\r\r\n" then
+      Some (i, 6)
+    else if i + 4 <= String.length raw && String.sub raw i 4 = "\r\n\r\n" then
       Some (i, 4)
     else if i + 2 <= String.length raw && String.sub raw i 2 = "\n\n" then
       Some (i, 2)
@@ -592,7 +612,7 @@ let read_head ?deadline (spawned : spawned) =
     | Sqrequest.Curl, Some fd -> fd
     | _ -> spawned.out
   in
-  Unix.set_nonblock source;
+  Platform.Process.set_nonblock source;
   let raw = Buffer.create 4096 in
   let chunk = Bytes.create 65536 in
   let rec loop () =
@@ -611,7 +631,7 @@ let read_head ?deadline (spawned : spawned) =
         in
         if wait <= 0.0 && deadline <> None then Error Timeout
         else
-          match Unix.select [ source ] [] [] wait with
+          match Platform.Process.select [ source ] [] [] wait with
           | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
           | [], _, _ -> Error Timeout
           | _ -> (
@@ -643,7 +663,7 @@ let read_chunk ?deadline ?(max = 65536) spawned =
     in
     if wait <= 0.0 && deadline <> None then Error Timeout
     else
-      match Unix.select [ spawned.out ] [] [] wait with
+      match Platform.Process.select [ spawned.out ] [] [] wait with
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
       | [], _, _ -> Error Timeout
       | _ -> (
@@ -661,7 +681,7 @@ let finish_stream spawned =
   join_writer_bounded spawned;
   (try Unix.close spawned.out with _ -> ());
   let stderr = read_stderr spawned.err_fd in
-  (try Unix.close spawned.err_fd with _ -> ());
+  close_err spawned;
   (status, stderr)
 
 (* Cancel a live body (reader.cancel / redirect hop): kill the

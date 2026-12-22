@@ -122,11 +122,9 @@ let uuid () =
   let bytes = Bytes.create 16 in
   let filled =
     try
-      let ic = open_in_bin "/dev/urandom" in
-      (try really_input ic bytes 0 16 with End_of_file -> ());
-      close_in_noerr ic;
+      Bytes.blit (Platform.Process.random_bytes 16) 0 bytes 0 16;
       true
-    with Sys_error _ -> false
+    with _ -> false
   in
   if not filled then begin
     Mutex.lock uuid_mutex;
@@ -1000,7 +998,7 @@ let request t ~session_id ?connection_id ~action_json ?generation
                 let wake_r, wake_w = Unix.pipe () in
                 Unix.set_close_on_exec wake_r;
                 Unix.set_close_on_exec wake_w;
-                Unix.set_nonblock wake_w;
+                Platform.Process.set_nonblock wake_w;
                 let pending =
                   {
                     request_id;
@@ -1077,7 +1075,7 @@ let request t ~session_id ?connection_id ~action_json ?generation
                   end
                   else begin
                     (try
-                       ignore (Unix.select [ pending.wake_r ] [] [] remaining)
+                       ignore (Platform.Process.select [ pending.wake_r ] [] [] remaining)
                      with Unix.Unix_error (Unix.EINTR, _, _) -> ());
                     wait ()
                   end
@@ -1298,7 +1296,7 @@ let connect_with_timeout sockaddr deadline =
        let remaining = deadline -. Unix.gettimeofday () in
        if remaining <= 0. then
          raise (Unix.Unix_error (Unix.ETIMEDOUT, "connect", ""));
-       let _, writable, _ = Unix.select [] [ fd ] [] remaining in
+       let _, writable, _ = Platform.Process.select [] [ fd ] [] remaining in
        if writable = [] then
          raise (Unix.Unix_error (Unix.ETIMEDOUT, "connect", ""));
        match Unix.getsockopt_error fd with
@@ -1788,7 +1786,7 @@ let reconcile_browser_permissions current allow =
     whose action and resource patterns both match, as core's
     Permission.evaluate picks it. *)
 let select_browser_rule (rules : Permission.rule list) operation =
-  let ignore_case = Sys.os_type = "Win32" in
+  let ignore_case = Platform.is_windows in
   List.fold_left
     (fun found (rule : Permission.rule) ->
       if
