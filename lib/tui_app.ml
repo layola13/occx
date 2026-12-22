@@ -4184,6 +4184,43 @@ let palette_projects state =
         project.project_id)
     state.screens.open_projects
 
+(* prompt/index.tsx prompt.images.view enabled: legacy counts
+   data:image draft attachments; rich_media counts draftMedia
+   (image/video draft files with a data: uri, a local path, or a
+   file: uri), mirroring draft_media below so the palette row is
+   enabled exactly when the viewer would have items. *)
+let palette_has_media_attachments state =
+  let starts prefix text =
+    String.length text >= String.length prefix
+    && String.sub text 0 (String.length prefix) = prefix
+  in
+  if not (state.screens.experiments_flag_enabled "rich_media") then
+    List.exists
+      (fun (f : Tui_input.file_chip) -> starts "data:image/" f.uri)
+      state.input.files
+  else
+    List.exists
+      (fun (f : Tui_input.file_chip) ->
+        let mime =
+          if starts "data:" f.uri then
+            match String.index_opt f.uri ';' with
+            | Some i -> String.sub f.uri 5 (i - 5)
+            | None -> (
+                match String.index_opt f.uri ',' with
+                | Some i -> String.sub f.uri 5 (i - 5)
+                | None -> "")
+          else
+            Option.value
+              (Tui_screens.media_mime_of_name
+                 (Option.value f.path ~default:f.uri))
+              ~default:""
+        in
+        Tui_screens.media_kind_of ~mime ?name:f.name ()
+        <> Tui_screens.Media_other
+        && (starts "data:" f.uri || f.path <> None
+           || starts "file:" (String.lowercase_ascii f.uri)))
+      state.input.files
+
 let open_dialog state kind =
   let tui = tui state in
   let theme = tui.Tui.theme and color_enabled = tui.Tui.color_enabled in
@@ -4216,6 +4253,10 @@ let open_dialog state kind =
                   (Session.history tui.Tui.session))
           ~has_session_find:
             (state.screens.experiments_flag_enabled "session-find")
+          ~sidebar_open:state.sidebar.visible
+          ~terminal_open:state.terminal_active
+          ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
+          ~has_image_attachments:(palette_has_media_attachments state)
           ~has_sessions:(state.sessions <> [])
           ~has_variants:
             (match
@@ -4746,6 +4787,10 @@ let rebuild_palette_dialog state =
                   (Session.history tui.Tui.session))
           ~has_session_find:
             (state.screens.experiments_flag_enabled "session-find")
+          ~sidebar_open:state.sidebar.visible
+          ~terminal_open:state.terminal_active
+          ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
+          ~has_image_attachments:(palette_has_media_attachments state)
           ~has_sessions:(state.sessions <> [])
                  ~has_variants:
                    (match
@@ -16292,7 +16337,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         (match Tui_input.selected_text state.input with
          | "" -> (state, Continue)
          | text -> (state, Copy_selection text))
-      else if tab_key_of_event event <> None then
+      else if
+        tab_key_of_event event <> None
+        && not
+             (* dialog-select.tsx sectionNavigation is a modal-layer
+                alt+up/down binding: inside such a dialog (Open) it
+                wins over the global session.tab.previous/next
+                alt+up/down tab bindings *)
+             (match (state.dialog, tab_key_of_event event) with
+              | Some (_, dialog), Some (Tui_sidebar.Alt_up | Tui_sidebar.Alt_down)
+                ->
+                  dialog.Tui_dialog.section_navigation
+              | _ -> false)
+      then
         (* session tab bindings are global-mode (app.tsx):
            they switch tabs under a dialog, permission footer,
            form or terminal pane alike *)
