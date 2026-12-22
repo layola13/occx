@@ -1928,27 +1928,13 @@ let refresh_data state data =
     | Some (kind, _) -> Tui_app.open_panel state kind
     | None -> (
         (* reactive DialogModel/DialogIntegration: fresh model and
-           integration snapshots rebuild the open dialog, keeping
-           the filter text and selection position *)
+           integration snapshots rebuild the open dialog in place
+           (ui/select.rs options_changed, see
+           Tui_app.refresh_model_connect_dialog) *)
       match state.Tui_app.dialog with
       | Some (Tui_app.Palette, _) -> Tui_app.rebuild_palette_dialog state
-      | Some ((Tui_app.Models | Tui_app.Connect) as kind, old) ->
-          let state = Tui_app.open_dialog state kind in
-          (match state.Tui_app.dialog with
-           | Some (kind, dialog) ->
-               let dialog =
-                 {
-                   dialog with
-                   Tui_dialog.filter = old.Tui_dialog.filter;
-                   selected =
-                     min old.Tui_dialog.selected
-                       (max 0
-                          (List.length (Tui_dialog.visible_options dialog)
-                          - 1));
-                 }
-               in
-               { state with Tui_app.dialog = Some (kind, dialog) }
-           | None -> state)
+      | Some (Tui_app.Models, _) | Some (Tui_app.Connect, _) ->
+          Tui_app.refresh_model_connect_dialog state
         | _ -> state)
   in
   usage_alert_state state
