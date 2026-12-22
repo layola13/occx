@@ -682,6 +682,621 @@ let update_panel ?theme ?color_enabled ~active state =
     (update_lines state
     @ (if buttons = [] then [] else [ ""; String.concat "  " buttons ]))
 
+(* ---------- context/update-notification.tsx ---------- *)
+
+(* Notice = ClientNotice & (client | server+remote). The home
+   slot shows [notification]; [versions] is the persisted
+   update-notifications storage ({versions:[...]}), entries
+   "source:version" plus legacy bare client versions. *)
+type update_notice = {
+  notice_kind : [ `Available | `Installed ];
+  notice_version : string;
+  notice_source : [ `Client | `Server ];
+  notice_remote : bool;
+}
+
+type update_notification_state = {
+  notification : update_notice option;
+  versions : string list;
+  (* epilogue.updatedVersion: set on every local install path *)
+  epilogue_version : string option;
+}
+
+let update_notification_empty =
+  { notification = None; versions = []; epilogue_version = None }
+
+let update_versions_of_json json =
+  match Json.find "versions" json with
+  | Some (Json.Array items) ->
+      List.filter_map
+        (function Json.String version -> Some version | _ -> None)
+        items
+  | _ -> []
+
+let update_versions_to_json versions =
+  Json.Object
+    [ ("versions", Json.Array (List.map (fun v -> Json.String v) versions)) ]
+
+(* notify(): installed (unless remote server) arms the epilogue
+   even when the notice itself was already dismissed; a notice
+   whose source:version (or legacy bare client version) is in
+   history never shows; a server notice never replaces a client
+   one. No updater = no notifications at all. *)
+let update_notify ~has_updater state notice =
+  if not has_updater then state
+  else
+    let state =
+      if
+        notice.notice_kind = `Installed
+        && not (notice.notice_source = `Server && notice.notice_remote)
+      then { state with epilogue_version = Some notice.notice_version }
+      else state
+    in
+    let source =
+      match notice.notice_source with `Client -> "client" | `Server -> "server"
+    in
+    if
+      List.mem (source ^ ":" ^ notice.notice_version) state.versions
+      || (notice.notice_source = `Client
+         && List.mem notice.notice_version state.versions)
+    then state
+    else
+      match state.notification with
+      | Some current
+        when notice.notice_source = `Server
+             && current.notice_source = `Client ->
+          state
+      | _ -> { state with notification = Some notice }
+
+(* dismiss(): only interactions with the automatic notification
+   update its history; history keeps the last 100 entries. *)
+let update_dismiss state =
+  match state.notification with
+  | None -> state
+  | Some current ->
+      let source =
+        match current.notice_source with
+        | `Client -> "client"
+        | `Server -> "server"
+      in
+      let versions = state.versions @ [ source ^ ":" ^ current.notice_version ] in
+      let versions =
+        let excess = List.length versions - 100 in
+        if excess <= 0 then versions
+        else List.filteri (fun i _ -> i >= excess) versions
+      in
+      { state with notification = None; versions }
+
+(* open(origin): from the notification, a remote server notice
+   does not open the dialog; a known notice re-seeds the dialog
+   state unless an install of it is running/finished; check runs
+   only when state is undefined/failed. Returns
+   (dialog_state, run_check) or None when it does not open. *)
+let update_open ~has_updater ~origin state dialog_state =
+  if not has_updater then None
+  else
+    let known =
+      match state.notification with
+      | Some notice
+        when notice.notice_source = `Client || not notice.notice_remote ->
+          Some notice
+      | _ -> None
+    in
+    if origin = `Notification && known = None then None
+    else
+      let dialog_state =
+        match known with
+        | Some notice -> (
+            match dialog_state with
+            | Update_installing _ -> dialog_state
+            | Update_installed_version version
+              when version = notice.notice_version ->
+                dialog_state
+            | _ -> (
+                match notice.notice_kind with
+                | `Available -> Update_available_version notice.notice_version
+                | `Installed -> Update_installed_version notice.notice_version))
+        | None -> dialog_state
+      in
+      let run_check =
+        match dialog_state with
+        | Update_checking | Update_failed _ | Update_check_failed _ -> true
+        | _ -> false
+      in
+      Some (dialog_state, run_check)
+
+(* install()/check()/restart() state transitions *)
+let update_install_start = function
+  | Update_available_version version -> Some (Update_installing version)
+  | _ -> None
+
+let update_install_done version = Update_installed_version version
+let update_install_failed message = Update_failed message
+
+(* check(): an installing state left over when check settles is
+   cleared; unavailable carries its message; installed arms the
+   epilogue. *)
+let update_check_settled state result =
+  let state =
+    match state with Update_installing _ -> Update_current | state -> state
+  in
+  match result with
+  | `Unavailable message -> (Update_unavailable message, Some message, None)
+  | `Notice notice ->
+      let epilogue =
+        if notice.notice_kind = `Installed then Some notice.notice_version
+        else None
+      in
+      let dialog =
+        match notice.notice_kind with
+        | `Available -> Update_available_version notice.notice_version
+        | `Installed -> Update_installed_version notice.notice_version
+      in
+      (dialog, None, epilogue)
+  | `None -> (state, None, None)
+
+let update_restart = function
+  | Update_installed | Update_installed_version _ -> true
+  | _ -> false
+
+(* ---------- component/reconnecting.tsx + app.tsx grace ---------- *)
+
+(* app.tsx: connected hides at once; "reconnecting" surfaces
+   after 1000ms, any other non-connected status after 5000ms.
+   A status change restarts the timer. *)
+type connection_status = Connected | Reconnecting_status | Connecting
+
+let reconnect_grace_ms = function
+  | Connected -> None
+  | Reconnecting_status -> Some 1000
+  | Connecting -> Some 5000
+
+let reconnecting_visible ~status ~since_ms ~now_ms =
+  match reconnect_grace_ms status with
+  | None -> false
+  | Some grace -> now_ms -. since_ms >= float_of_int grace
+
+let reconnecting_lines ~managed =
+  if managed then
+    [ "Restarting service…"; "Your session will resume automatically." ]
+  else
+    [ "Connection lost…"; "Reconnecting to the server automatically." ]
+
+(* Centered 48-wide (max 90%) box over a dimmed screen. *)
+let reconnecting_box_width ~width = min 48 (width * 90 / 100)
+
+(* ---------- component/startup-loading.tsx ---------- *)
+
+(* Show only if startup takes >500ms; once shown, hold at least
+   3000ms from when it appeared ("Finishing startup…" while
+   holding). ready flips back to not-ready cancel the hold. *)
+type startup_loading = {
+  startup_show : bool;
+  startup_stamp_ms : float; (* when shown *)
+  startup_wait_since_ms : float option; (* not-ready since *)
+}
+
+let startup_loading_empty =
+  { startup_show = false; startup_stamp_ms = 0.; startup_wait_since_ms = None }
+
+let startup_loading_step state ~ready ~now_ms =
+  if ready then
+    if not state.startup_show then
+      { state with startup_wait_since_ms = None }
+    else if now_ms -. state.startup_stamp_ms >= 3000. then
+      { startup_loading_empty with startup_stamp_ms = state.startup_stamp_ms }
+    else { state with startup_wait_since_ms = None }
+  else if state.startup_show then state
+  else
+    match state.startup_wait_since_ms with
+    | None -> { state with startup_wait_since_ms = Some now_ms }
+    | Some since ->
+        if now_ms -. since >= 500. then
+          {
+            startup_show = true;
+            startup_stamp_ms = now_ms;
+            startup_wait_since_ms = None;
+          }
+        else state
+
+let startup_loading_text ~ready ~label =
+  if ready then "Finishing startup…"
+  else Option.value label ~default:"Loading plugins…"
+
+(* app.tsx label: plugins ready but session resolving *)
+let startup_loading_label ~plugins_ready =
+  if plugins_ready then "Loading session…" else "Loading plugins…"
+
+(* ---------- component/migration-overlay.tsx ---------- *)
+
+type migration_progress = {
+  migration_label : string;
+  migration_numerator : int option;
+  migration_denominator : int option;
+}
+
+type migration_status =
+  | Migration_running of migration_progress
+  | Migration_completed
+  | Migration_required
+  | Migration_error of string
+
+let migration_status_of_json json =
+  match Json.find "status" json with
+  | Some (Json.String "running") ->
+      let progress =
+        match Json.find "progress" json with
+        | Some (Json.Object _ as value) -> value
+        | _ -> Json.Object []
+      in
+      let int_field name =
+        match Json.find name progress with
+        | Some (Json.Number raw) -> int_of_string_opt raw
+        | _ -> None
+      in
+      Migration_running
+        {
+          migration_label =
+            (match Json.find "label" progress with
+             | Some (Json.String label) -> label
+             | _ -> "");
+          migration_numerator = int_field "numerator";
+          migration_denominator = int_field "denominator";
+        }
+  | Some (Json.String "completed") -> Migration_completed
+  | Some (Json.String "error") ->
+      Migration_error
+        (match Json.find "error" json with
+         | Some (Json.String error) -> error
+         | _ -> "")
+  | _ -> Migration_required
+
+(* count(): " n" / " n/d" suffix *)
+let migration_count progress =
+  match (progress.migration_numerator, progress.migration_denominator) with
+  | None, _ -> ""
+  | Some numerator, None -> " " ^ string_of_int numerator
+  | Some numerator, Some denominator ->
+      " " ^ string_of_int numerator ^ "/" ^ string_of_int denominator
+
+let migration_line progress = progress.migration_label ^ migration_count progress
+
+(* Poll loop: first poll after one interval (1000ms default),
+   then every interval; transient failures (transport or
+   HTTP >= 500) retry about 30 polls, then the error toast
+   "Data migration failed" for 10s. A successful poll resets
+   the failure count; completed stops; error status throws. *)
+let migration_interval_ms = 1000
+let migration_retries = 30
+let migration_error_title = "Data migration failed"
+let migration_error_duration_ms = 10_000
+
+let migration_transient ~transport ~status =
+  transport || (match status with Some code -> code >= 500 | None -> false)
+
+type migration_poll =
+  | Migration_show of migration_progress option
+  | Migration_done
+  | Migration_retry of int (* failures so far *)
+  | Migration_failed of string
+
+let migration_poll_step ~failures = function
+  | `Status (Migration_running progress) -> Migration_show (Some progress)
+  | `Status Migration_completed -> Migration_done
+  | `Status Migration_required -> Migration_show None
+  | `Status (Migration_error error) -> Migration_failed error
+  | `Transient message ->
+      if failures + 1 > migration_retries then Migration_failed message
+      else Migration_retry (failures + 1)
+  | `Fatal message -> Migration_failed message
+
+(* ---------- component/error-component.tsx ---------- *)
+
+type crash_palette = {
+  crash_bg : string;
+  crash_element : string;
+  crash_border_subtle : string;
+  crash_text : string;
+  crash_muted : string;
+  crash_primary : string;
+  crash_on_primary : string;
+  crash_error : string;
+  crash_success : string;
+}
+
+(* Safe fallback palette per mode (mirrors theme opencode.json) *)
+let crash_palette ~light =
+  if light then
+    {
+      crash_bg = "#ffffff";
+      crash_element = "#f5f5f5";
+      crash_border_subtle = "#d4d4d4";
+      crash_text = "#1a1a1a";
+      crash_muted = "#8a8a8a";
+      crash_primary = "#3b7dd8";
+      crash_on_primary = "#ffffff";
+      crash_error = "#d1383d";
+      crash_success = "#3d9a57";
+    }
+  else
+    {
+      crash_bg = "#0a0a0a";
+      crash_element = "#1e1e1e";
+      crash_border_subtle = "#3c3c3c";
+      crash_text = "#eeeeee";
+      crash_muted = "#808080";
+      crash_primary = "#fab283";
+      crash_on_primary = "#0a0a0a";
+      crash_error = "#e06c75";
+      crash_success = "#7fd88f";
+    }
+
+let crash_message message =
+  if message = "" then "An unknown error occurred." else message
+
+let crash_stack stack =
+  if stack = "" then "No stack trace available." else stack
+
+type crash_copy_state = Crash_idle | Crash_copied | Crash_copy_failed
+
+let crash_action_labels copy_state =
+  [
+    ( "c",
+      match copy_state with
+      | Crash_idle -> "Copy report"
+      | Crash_copied -> "✓ Copied"
+      | Crash_copy_failed -> "Copy failed" );
+    ("r", "Restart");
+    ("q", "Quit");
+  ]
+
+let crash_move selected delta =
+  let count = 3 in
+  (selected + delta + count) mod count
+
+type crash_key_action =
+  | Crash_copy
+  | Crash_restart
+  | Crash_quit
+  | Crash_move of int
+  | Crash_scroll of int (* lines; page/home/end resolved by caller *)
+  | Crash_scroll_page of int
+  | Crash_scroll_home
+  | Crash_scroll_end
+  | Crash_activate
+  | Crash_none
+
+(* useKeyboard: ctrl+c quit, return activates, left/right/tab
+   move between buttons, vertical keys scroll the stack,
+   q/c/r direct. *)
+let crash_key ~selected ~ctrl name =
+  if ctrl && name = "c" then Crash_quit
+  else
+    match name with
+    | "return" -> Crash_activate
+    | "left" -> Crash_move (crash_move selected (-1))
+    | "right" -> Crash_move (crash_move selected 1)
+    | "tab" -> Crash_move (crash_move selected 1)
+    | "shift+tab" -> Crash_move (crash_move selected (-1))
+    | "up" -> Crash_scroll (-1)
+    | "down" -> Crash_scroll 1
+    | "pageup" -> Crash_scroll_page (-1)
+    | "pagedown" -> Crash_scroll_page 1
+    | "home" -> Crash_scroll_home
+    | "end" -> Crash_scroll_end
+    | "q" -> Crash_quit
+    | "c" -> Crash_copy
+    | "r" -> Crash_restart
+    | _ -> Crash_none
+
+let crash_activate selected =
+  match selected with 0 -> Crash_copy | 1 -> Crash_restart | _ -> Crash_quit
+
+(* Responsive thresholds *)
+let crash_content_width ~width = min 84 (max 24 (width - 4))
+let crash_show_subtext ~height = height >= 18
+let crash_show_footer ~height = height >= 20
+
+let crash_footer_lines copy_state version =
+  [
+    (match copy_state with
+     | Crash_copied -> "Report copied — paste it into a new GitHub issue."
+     | Crash_copy_failed ->
+         "Clipboard write failed. Try again or report the crash manually."
+     | Crash_idle -> "Copy the report and open a GitHub issue to help us fix this.");
+    "OpenCode " ^ version;
+  ]
+
+(* util/system.ts describeOS/describeTerminal *)
+let describe_os ~platform ~release ~arch ~processor_identifier =
+  let name =
+    match platform with
+    | "darwin" -> "macOS"
+    | "win32" -> "Windows"
+    | "linux" -> "Linux"
+    | other -> other
+  in
+  let emulated =
+    platform = "win32" && arch = "x64"
+    &&
+    match processor_identifier with
+    | Some value ->
+        String.length value >= 3 && String.sub value 0 3 = "ARM"
+    | None -> false
+  in
+  Printf.sprintf "%s %s (%s%s)" name release arch
+    (if emulated then ", emulated on ARM64" else "")
+
+let describe_terminal ~env =
+  let program =
+    match env "TERM_PROGRAM" with
+    | Some value when value <> "" -> value
+    | _ -> (
+        match env "TERM" with
+        | Some value when value <> "" -> value
+        | _ -> "unknown")
+  in
+  let version =
+    match env "TERM_PROGRAM_VERSION" with
+    | Some value when value <> "" -> " " ^ value
+    | _ -> ""
+  in
+  let multiplexer =
+    if env "TMUX" <> None then " in tmux"
+    else if env "STY" <> None then " in screen"
+    else ""
+  in
+  program ^ version ^ multiplexer
+
+(* buildIssueURL: prefilled bug-report form; the stack is
+   budgeted against the fully URL-encoded length (6000 max)
+   with a truncation marker. *)
+let crash_issue_url ~message ~stack ~version ~os ~terminal =
+  let encode text =
+    (* URLSearchParams application/x-www-form-urlencoded *)
+    let buf = Buffer.create (String.length text) in
+    String.iter
+      (fun c ->
+        match c with
+        | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '*' | '-' | '.' | '_' ->
+            Buffer.add_char buf c
+        | ' ' -> Buffer.add_char buf '+'
+        | c ->
+            Buffer.add_string buf (Printf.sprintf "%%%02X" (Char.code c)))
+      text;
+    Buffer.contents buf
+  in
+  let build body =
+    "https://github.com/anomalyco/opencode/issues/new?template=bug-report.yml"
+    ^ "&title=" ^ encode ("TUI crash: " ^ message)
+    ^ "&opencode-version=" ^ encode version
+    ^ "&os=" ^ encode os
+    ^ "&terminal=" ^ encode terminal
+    ^ "&reproduce="
+    ^ encode
+        "Reported automatically from the OpenCode crash screen. If you can, \
+         describe what you were doing when it crashed."
+    ^ "&description=" ^ encode body
+  in
+  let head =
+    "The OpenCode TUI crashed with an unexpected error.\n\n**Error:** "
+    ^ message ^ "\n\n**Stack trace:**\n"
+  in
+  let set_body stack = build (head ^ "```\n" ^ stack ^ "\n```") in
+  let full = set_body stack in
+  if String.length full <= 6000 then full
+  else
+    let marker = "\n… (truncated)" in
+    (* largest raw stack prefix (JS slice is UTF-16 units; a byte
+       prefix that splits UTF-8 is backed off to a boundary) *)
+    let boundary n =
+      let rec go i =
+        if i <= 0 then 0
+        else if Char.code stack.[i] land 0xc0 = 0x80 then go (i - 1)
+        else i
+      in
+      if n >= String.length stack then String.length stack else go n
+    in
+    let rec search lo hi =
+      if lo >= hi then lo
+      else
+        let mid = (lo + hi + 1) / 2 in
+        let url = set_body (String.sub stack 0 (boundary mid) ^ marker) in
+        if String.length url <= 6000 then search mid hi else search lo (mid - 1)
+    in
+    let keep = search 0 (String.length stack) in
+    set_body (String.sub stack 0 (boundary keep) ^ marker)
+
+(* Plain-line crash screen (headline, error panel, actions,
+   stack panel, footer) at the component's thresholds. *)
+let crash_lines ~width ~height ~message ~stack ~version ~selected ~copy_state
+    ~scroll =
+  let content = crash_content_width ~width in
+  let center text =
+    let w = Tui.text_width text in
+    let left = max 0 ((width - w) / 2) in
+    String.make left ' ' ^ text
+  in
+  let panel ~title lines =
+    let inner = max 1 (content - 4) in
+    let border_top =
+      let label = " " ^ title ^ " " in
+      "╭─" ^ label
+      ^ String.concat "" (List.init (max 0 (content - 3 - Tui.text_width label)) (fun _ -> "─"))
+      ^ "╮"
+    in
+    let body =
+      List.map
+        (fun line ->
+          let line = Tui.truncate inner line in
+          "│ " ^ line
+          ^ String.make (max 0 (inner - Tui.text_width line)) ' '
+          ^ " │")
+        lines
+    in
+    let border_bottom = "╰" ^ String.concat "" (List.init (max 0 (content - 2)) (fun _ -> "─")) ^ "╯" in
+    List.map center (border_top :: body @ [ border_bottom ])
+  in
+  let headline =
+    [ center "OpenCode crashed" ]
+    @
+    if crash_show_subtext ~height then
+      [ center "An unexpected error stopped the session." ]
+    else []
+  in
+  let error_panel = panel ~title:"Error" [ crash_message message ] in
+  let actions =
+    crash_action_labels copy_state
+    |> List.mapi (fun i (key, label) ->
+           let label =
+             if i = selected then "[ " ^ label ^ " ]" else "  " ^ label ^ "  "
+           in
+           (label, key))
+  in
+  let action_row =
+    center (String.concat "  " (List.map fst actions))
+  in
+  let key_row =
+    center
+      (String.concat "  "
+         (List.map
+            (fun (label, key) ->
+              let w = Tui.text_width label in
+              String.make (max 0 ((w - 1) / 2)) ' ' ^ key
+              ^ String.make (max 0 (w - 1 - ((w - 1) / 2))) ' ')
+            actions))
+  in
+  let stack_lines_all =
+    String.split_on_char '\n' (crash_stack stack)
+  in
+  let footer =
+    if crash_show_footer ~height then
+      List.map center (crash_footer_lines copy_state version)
+    else []
+  in
+  let fixed =
+    headline @ [ "" ] @ error_panel @ [ "" ] @ [ action_row; key_row ] @ [ "" ]
+  in
+  let stack_room =
+    max 3 (height - List.length fixed - List.length footer - 2)
+  in
+  let scroll =
+    max 0 (min scroll (max 0 (List.length stack_lines_all - stack_room)))
+  in
+  let stack_visible =
+    stack_lines_all
+    |> List.filteri (fun i _ -> i >= scroll && i < scroll + stack_room)
+  in
+  let stack_panel = panel ~title:"Stack trace" stack_visible in
+  let lines = fixed @ stack_panel @ footer in
+  let lines =
+    if List.length lines < height then
+      lines @ List.init (height - List.length lines) (fun _ -> "")
+    else List.filteri (fun i _ -> i < height) lines
+  in
+  List.map (fun line -> Tui.pad width (Tui.truncate width line)) lines
+
+
 (* ---------- DialogExperiments ---------- *)
 
 type experiment = {
@@ -1921,6 +2536,13 @@ type toast = {
 let toast_make ?title ?(duration_ms = 5000) ?action_label ~variant message =
   { toast_title = title; message; variant; duration_ms; action_label }
 
+(* ---------- component/theme-error-toast.tsx ---------- *)
+
+let theme_error_toast ~name ~message =
+  toast_make ~variant:Toast_error ~title:("Failed to load theme: " ^ name)
+    message
+
+
 let toast_error message = toast_make ~variant:Toast_error message
 
 type toast_queue = {
@@ -2222,6 +2844,8 @@ type data = {
   plugin_entries : Tui_feature.plugin_entry list;
   stats_input : Tui_feature.stats_input option;
   update_remote : bool;
+  (* config attention resolved (config/index.tsx resolve) *)
+  attention : Tui_attention.config;
   (* config keybinds resolved (config/keybind.ts): name -> keys *)
   keybinds : (string * string list) list;
   leader_timeout_ms : int; (* config leader.timeout, default 2000 *)
@@ -2288,6 +2912,7 @@ let default_data =
     plugin_entries = [];
     stats_input = None;
     update_remote = false;
+    attention = Tui_attention.default_config;
     keybinds = Tui_keybind.resolve (Json.Object []);
     leader_timeout_ms = 2000;
     cursor_style = "block";

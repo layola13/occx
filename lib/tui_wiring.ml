@@ -1617,6 +1617,13 @@ type hooks = {
      drives the retry backoff *)
   on_session_view : Session.t -> int64 -> (unit, string) result;
   on_update_action : Tui_screens.update_action -> unit;
+  (* component/migration-overlay.tsx status poll:
+     experimental.migration.v1.status, transient = transport/5xx *)
+  on_migration_status :
+    unit ->
+    [ `Status of Tui_screens.migration_status
+    | `Transient of string
+    | `Fatal of string ];
   on_workspace_delete : string -> unit;
   on_workspace_refresh : unit -> unit;
   (* DialogWorkspaces onSelect / ctrl+m: recovery and move go
@@ -1732,6 +1739,7 @@ let default_hooks =
         Session_view.apply_view session ~idle;
         Ok ());
     on_update_action = (fun _ -> ());
+    on_migration_status = (fun () -> `Status Tui_screens.Migration_completed);
     on_workspace_delete = (fun _ -> ());
     on_workspace_refresh = (fun () -> ());
     on_workspace_move = (fun _ _ _ -> Error "Workspaces unavailable");
@@ -1820,6 +1828,41 @@ let hooks_of_env (env : Tui_data.env) =
   in
   {
     default_hooks with
+    on_migration_status =
+      (let cached_db = ref None in
+       fun () ->
+        (* experimental.migration.v1.status over the real database;
+           a missing db is completed, sqlite contention while the
+           migration fork writes is the transient 503 case. The
+           store is opened once and reused across polls. *)
+        let db_path = env.paths.db in
+        if db_path = ":memory:" || not (Sys.file_exists db_path) then
+          `Status Tui_screens.Migration_completed
+        else
+          let opened =
+            match !cached_db with
+            | Some db -> Ok db
+            | None -> (
+                match Sqlite_store.open_store ~schema:false db_path with
+                | Ok db ->
+                    cached_db := Some db;
+                    Ok db
+                | Error _ as error -> error)
+          in
+          match opened with
+          | Error error -> `Transient (Sqlite_store.error_to_string error)
+          | Ok db -> (
+              match V1_migration.status db with
+              | Ok status ->
+                  if status = V1_migration.Completed then begin
+                    Sqlite_store.close db;
+                    cached_db := None
+                  end;
+                  `Status
+                    (Tui_screens.migration_status_of_json
+                       (V1_migration.status_to_json status))
+              | Error error ->
+                  `Transient (Sqlite_store.error_to_string error)));
     on_session_delete =
       (fun id ->
         match Session_store.remove env.store id with
@@ -2174,7 +2217,7 @@ let hooks_of_env (env : Tui_data.env) =
    once a model is selected and the composer still holds the exact
    text (home.tsx / session index.tsx startup effects), while a
    --continue that resolved to home leaves it unsent. *)
-let run ?agent ?model ?provider ?variant ?directory ?color_enabled
+let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
     ?(auto = false) ?(data = empty_data) ?(hooks = default_hooks)
     ?initial_prompt ~transport session =
   Tui_app.set_pending_hooks ~admit:hooks.on_pending_admit
@@ -2760,6 +2803,363 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
               records)
       end
     in
+    (* feature-plugins/system/notifications.ts over the poll:
+       permission/question appearance and busy->idle transitions
+       of the visited sessions become the plugin's events;
+       attention.ts decides notification/sound by config+focus.
+       The first snapshot only seeds (existing pending input at
+       startup emits no event in the original). *)
+    let attention_prev :
+        (string * (Tui_program_status.kind option * bool)) list ref =
+      ref []
+    in
+    let attention_seeded = ref false in
+    let notifications_state = ref Tui_attention.notifications_empty in
+    let attention_counter = ref 0 in
+    let attention_config () =
+      let config = (!state).Tui_app.screens.Tui_screens.attention in
+      let stored path =
+        match
+          List.find_opt
+            (fun (setting : Tui_dialogs.setting) -> setting.path = path)
+            Tui_dialogs.settings
+        with
+        | Some setting -> (!state).Tui_app.settings_stored setting
+        | None -> None
+      in
+      let config =
+        match stored [ "attention"; "notifications" ] with
+        | Some (Tui_dialogs.SBool value) ->
+            { config with Tui_attention.notifications = value }
+        | _ -> config
+      in
+      let config =
+        match stored [ "attention"; "sound" ] with
+        | Some (Tui_dialogs.SBool value) ->
+            { config with Tui_attention.sound = value }
+        | _ -> config
+      in
+      match stored [ "attention"; "volume" ] with
+      | Some (Tui_dialogs.SNumber value) ->
+          { config with Tui_attention.volume = value }
+      | _ -> config
+    in
+    let sync_attention (statuses : Tui_program_status.session_status list) =
+      let config = attention_config () in
+      if config.Tui_attention.notifications || config.Tui_attention.sound
+      then begin
+        let session_of id =
+          match hooks.on_session_metadata id with
+          | Some session ->
+              Some
+                {
+                  Tui_attention.title = session.Session.title;
+                  parent_id = session.Session.parentID;
+                }
+          | None ->
+              if id = Session.id (Tui_app.tui !state).Tui.session then
+                let session = (Tui_app.tui !state).Tui.session in
+                Some
+                  {
+                    Tui_attention.title = session.Session.title;
+                    parent_id = session.Session.parentID;
+                  }
+              else None
+        in
+        let has_running_child id =
+          List.exists
+            (fun (status : Tui_program_status.session_status) ->
+              status.busy && status.status_id <> id
+              &&
+              match session_of status.status_id with
+              | Some info -> info.Tui_attention.parent_id = Some id
+              | None -> false)
+            statuses
+        in
+        let emit event =
+          let next, emission =
+            Tui_attention.notifications_step !notifications_state ~session_of
+              ~has_running_child event
+          in
+          notifications_state := next;
+          List.iter
+            (fun request ->
+              ignore
+                (Tui_attention.notify ~config
+                   ~focus:
+                     (match Tui_notty.terminal_focused_value () with
+                      | Some true -> Tui_attention.Focused
+                      | Some false -> Tui_attention.Blurred
+                      | None -> Tui_attention.Unknown)
+                   ~trigger:(fun message title ->
+                     Mutex.lock draw_mutex;
+                     Fun.protect
+                       ~finally:(fun () -> Mutex.unlock draw_mutex)
+                       (fun () ->
+                         Tui_attention.trigger_notification ~message ~title))
+                   ~play:(fun name volume ->
+                     Tui_attention.play_sound ~config name volume)
+                   request))
+            emission.Tui_attention.requests;
+          match emission.Tui_attention.toast with
+          | Some (title, message, _session_id) ->
+              Tui_app.with_state_lock (fun () ->
+                  state :=
+                    Tui_app.show_toast !state
+                      (Tui_screens.toast_make ~title
+                         ~variant:Tui_screens.Toast_error message))
+          | None -> ()
+        in
+        List.iter
+          (fun (status : Tui_program_status.session_status) ->
+            let id = status.status_id in
+            let prev_attention, prev_busy =
+              Option.value (List.assoc_opt id !attention_prev)
+                ~default:(status.attention, status.busy)
+            in
+            if !attention_seeded then begin
+              if prev_busy && not status.busy then begin
+                (* execution.started clears terminal/errored *)
+                emit (Tui_attention.Execution_started id);
+                match status.outcome with
+                | Some "failed" ->
+                    let error_type, message =
+                      let session =
+                        if id = Session.id (Tui_app.tui !state).Tui.session
+                        then Some (Tui_app.tui !state).Tui.session
+                        else hooks.on_session_metadata id
+                      in
+                      match session with
+                      | Some session -> (
+                          match List.rev (Session.history session) with
+                          | Message.Assistant { error = Some error; _ } :: _ ->
+                              (error.Message.type_, error.Message.message)
+                          | _ -> ("", "Session failed"))
+                      | None -> ("", "Session failed")
+                    in
+                    emit
+                      (Tui_attention.Execution_failed
+                         { session_id = id; error_type; message })
+                | Some "interrupted" ->
+                    emit (Tui_attention.Execution_interrupted id)
+                | _ -> emit (Tui_attention.Execution_succeeded id)
+              end;
+              (match (prev_attention, status.attention) with
+               | Some Tui_program_status.Permission, Some Tui_program_status.Permission
+               | Some Tui_program_status.Question, Some Tui_program_status.Question ->
+                   ()
+               | _, Some Tui_program_status.Permission ->
+                   incr attention_counter;
+                   emit
+                     (Tui_attention.Permission_asked
+                        {
+                          id = id ^ ":permission:"
+                               ^ string_of_int !attention_counter;
+                          session_id = id;
+                        })
+               | _, Some Tui_program_status.Question ->
+                   incr attention_counter;
+                   emit
+                     (Tui_attention.Form_created
+                        {
+                          id = id ^ ":form:" ^ string_of_int !attention_counter;
+                          session_id = id;
+                          title =
+                            Option.value status.status_title ~default:"";
+                        })
+               | Some Tui_program_status.Permission, _ ->
+                   notifications_state :=
+                     {
+                       !notifications_state with
+                       Tui_attention.permissions =
+                         List.filter
+                           (fun item ->
+                             not
+                               (String.length item > String.length id
+                               && String.sub item 0 (String.length id) = id))
+                           !notifications_state.Tui_attention.permissions;
+                     }
+               | Some Tui_program_status.Question, _ ->
+                   notifications_state :=
+                     {
+                       !notifications_state with
+                       Tui_attention.forms =
+                         List.filter
+                           (fun item ->
+                             not
+                               (String.length item > String.length id
+                               && String.sub item 0 (String.length id) = id))
+                           !notifications_state.Tui_attention.forms;
+                     }
+               | None, None -> ())
+            end)
+          statuses;
+        attention_seeded := true;
+        attention_prev :=
+          List.map
+            (fun (status : Tui_program_status.session_status) ->
+              (status.status_id, (status.attention, status.busy)))
+            statuses
+      end
+    in
+    (* component/startup-loading.tsx + migration-overlay.tsx +
+       update-notification history, on the idle/drive cadence *)
+    let startup_landings = ref 0 in
+    (* service.restart in flight since (ms): app.tsx connection
+       status reconnecting + client.restart = managed overlay *)
+    let service_restart_since_ms : float option ref = ref None in
+    let migration_failures = ref 0 in
+    let migration_next_poll = ref 0. in
+    let migration_done = ref false in
+    let update_versions : string list option ref = ref None in
+    let update_notifications_path () =
+      Filename.concat
+        (Platform.Paths.current ()).state
+        "latest/tui/update-notifications.json"
+    in
+    let load_update_versions () =
+      match !update_versions with
+      | Some versions -> versions
+      | None ->
+          let versions =
+            match read_json_file (update_notifications_path ()) with
+            | Some json -> Tui_screens.update_versions_of_json json
+            | None -> []
+          in
+          update_versions := Some versions;
+          versions
+    in
+    let persist_update_dismiss () =
+      let st = !state in
+      let notice =
+        Tui_screens.update_notification_of_state
+          ~remote:st.Tui_app.screens.Tui_screens.update_remote
+          st.Tui_app.screens.Tui_screens.update_state
+      in
+      match notice with
+      | None -> ()
+      | Some notice ->
+          let state' =
+            Tui_screens.update_dismiss
+              {
+                Tui_screens.notification =
+                  Some
+                    {
+                      Tui_screens.notice_kind = notice.Tui_feature.kind;
+                      notice_version = notice.Tui_feature.version;
+                      notice_source =
+                        (if notice.Tui_feature.remote then `Server
+                         else `Client);
+                      notice_remote = notice.Tui_feature.remote;
+                    };
+                versions = load_update_versions ();
+                epilogue_version = None;
+              }
+          in
+          update_versions := Some state'.Tui_screens.versions;
+          write_json_file (update_notifications_path ())
+            (Tui_screens.update_versions_to_json state'.Tui_screens.versions)
+    in
+    let sync_status_overlays () =
+      let now = Unix.gettimeofday () in
+      let now_ms = now *. 1000. in
+      let st = !state in
+      (* startup-loading: ready once the full startup snapshot
+         landed (light = plugins, full = session); OPENCODE_FAST_BOOT
+         skips the initial loading chip entirely *)
+      let fast_boot = Sys.getenv_opt "OPENCODE_FAST_BOOT" <> None in
+      let ready = !startup_landings >= 2 in
+      let label =
+        Tui_screens.startup_loading_label
+          ~plugins_ready:(!startup_landings >= 1)
+      in
+      let loading =
+        if fast_boot then Tui_screens.startup_loading_empty
+        else
+          Tui_screens.startup_loading_step st.Tui_app.startup_loading ~ready
+            ~now_ms
+      in
+      (* migration-overlay: first poll after one interval *)
+      let migration_progress = ref st.Tui_app.migration_progress in
+      if not !migration_done then begin
+        if !migration_next_poll = 0. then
+          migration_next_poll :=
+            now +. (float_of_int Tui_screens.migration_interval_ms /. 1000.)
+        else if now >= !migration_next_poll then begin
+          migration_next_poll :=
+            now +. (float_of_int Tui_screens.migration_interval_ms /. 1000.);
+          match
+            Tui_screens.migration_poll_step ~failures:!migration_failures
+              (hooks.on_migration_status ())
+          with
+          | Tui_screens.Migration_show progress ->
+              migration_failures := 0;
+              migration_progress := progress
+          | Tui_screens.Migration_done ->
+              migration_done := true;
+              migration_progress := None
+          | Tui_screens.Migration_retry failures ->
+              migration_failures := failures
+          | Tui_screens.Migration_failed message ->
+              migration_done := true;
+              migration_progress := None;
+              Tui_app.with_state_lock (fun () ->
+                  state :=
+                    Tui_app.show_toast !state
+                      (Tui_screens.toast_make
+                         ~title:Tui_screens.migration_error_title
+                         ~duration_ms:Tui_screens.migration_error_duration_ms
+                         ~variant:Tui_screens.Toast_error message))
+        end
+      end;
+      (* update-notification: a version dismissed in an earlier
+         run never shows again *)
+      let update_dismissed =
+        if st.Tui_app.update_dismissed then true
+        else
+          match
+            Tui_screens.update_notification_of_state
+              ~remote:st.Tui_app.screens.Tui_screens.update_remote
+              st.Tui_app.screens.Tui_screens.update_state
+          with
+          | None -> false
+          | Some notice ->
+              let versions = load_update_versions () in
+              let source =
+                if notice.Tui_feature.remote then "server" else "client"
+              in
+              List.mem (source ^ ":" ^ notice.Tui_feature.version) versions
+              || ((not notice.Tui_feature.remote)
+                 && List.mem notice.Tui_feature.version versions)
+      in
+      let reconnecting =
+        match !service_restart_since_ms with
+        | Some since_ms
+          when Tui_screens.reconnecting_visible
+                 ~status:Tui_screens.Reconnecting_status ~since_ms ~now_ms ->
+            Some true
+        | _ -> None
+      in
+      if
+        loading <> st.Tui_app.startup_loading
+        || ready <> st.Tui_app.startup_ready
+        || label <> st.Tui_app.startup_label
+        || !migration_progress <> st.Tui_app.migration_progress
+        || update_dismissed <> st.Tui_app.update_dismissed
+        || reconnecting <> st.Tui_app.reconnecting
+      then
+        Tui_app.with_state_lock (fun () ->
+            state :=
+              {
+                !state with
+                Tui_app.startup_loading = loading;
+                startup_ready = ready;
+                startup_label = label;
+                migration_progress = !migration_progress;
+                update_dismissed;
+                reconnecting;
+              })
+    in
     let sync_program_status ?(force = false) () =
       Mutex.lock program_mutex;
       Fun.protect
@@ -2903,6 +3303,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                 })
               !program_visited
           in
+          (try sync_attention statuses with _ -> ());
           let pending =
             Tui_program_status.pending_of ~terminal_results
               ~focused:(Tui_notty.terminal_focused_value ())
@@ -2991,6 +3392,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
       end
     in
     let cleaned = ref false in
+    let crash_restart : Session.t option ref = ref None in
     let cleanup () =
       if not !cleaned then begin
         cleaned := true;
@@ -3009,6 +3411,107 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
        keys, SIGWINCH) works after the editor exits. The old path
        suspended through [cleanup], permanently killing the
        reader/pty and refreshing a released term. *)
+    (* component/error-component.tsx: a render/loop crash keeps
+       the terminal and shows the crash screen (copy report /
+       restart / quit) instead of dying with a bare stack. *)
+    let crash_screen exn backtrace =
+      let message =
+        match exn with
+        | Failure message -> message
+        | Invalid_argument message -> message
+        | _ -> Printexc.to_string exn
+      in
+      let version =
+        let version = (!state).Tui_app.screens.Tui_screens.highlights_version in
+        if version = "" then "2.6.6" else version
+      in
+      let issue_url =
+        Tui_screens.crash_issue_url ~message
+          ~stack:(Tui_screens.crash_stack backtrace) ~version
+          ~os:
+            (Tui_screens.describe_os
+               ~platform:
+                 (match Platform.os with
+                  | Platform.Darwin -> "darwin"
+                  | Platform.Windows -> "win32"
+                  | Platform.Linux -> "linux"
+                  | Platform.Cygwin -> "cygwin"
+                  | Platform.Other_unix -> "unix")
+               ~release:(Platform.uname_field 2)
+               ~arch:Platform.arch
+               ~processor_identifier:(Sys.getenv_opt "PROCESSOR_IDENTIFIER"))
+          ~terminal:(Tui_screens.describe_terminal ~env:Sys.getenv_opt)
+      in
+      let selected = ref 0 in
+      let copy_state = ref Tui_screens.Crash_idle in
+      let scroll = ref 0 in
+      let paint () =
+        let width, height = Notty_unix.Term.size !term in
+        let lines =
+          Tui_screens.crash_lines ~width ~height ~message ~stack:backtrace
+            ~version ~selected:!selected ~copy_state:!copy_state
+            ~scroll:!scroll
+        in
+        Tui_notty.write_stdout
+          ("\027[2J\027[H" ^ String.concat "\r\n" lines)
+      in
+      let rec wait () =
+        paint ();
+        match Tui_notty.reader_event !reader !term with
+        | None | Some `End -> `Quit
+        | Some (`Resize _) -> wait ()
+        | Some event -> (
+            let key =
+              match event with
+              | #Notty.Unescape.event as event ->
+                  Tui_app.event_key_string event
+              | _ -> None
+            in
+            match key with
+            | None -> wait ()
+            | Some key ->
+                let ctrl, name =
+                  if key = "ctrl+c" then (true, "c") else (false, key)
+                in
+                let action =
+                  Tui_screens.crash_key ~selected:!selected ~ctrl name
+                in
+                let action =
+                  match action with
+                  | Tui_screens.Crash_activate ->
+                      Tui_screens.crash_activate !selected
+                  | action -> action
+                in
+                (match action with
+                 | Tui_screens.Crash_quit -> `Quit
+                 | Tui_screens.Crash_restart -> `Restart
+                 | Tui_screens.Crash_copy ->
+                     copy_state :=
+                       (if Tui_effects.copy_to_clipboard issue_url then
+                          Tui_screens.Crash_copied
+                        else Tui_screens.Crash_copy_failed);
+                     wait ()
+                 | Tui_screens.Crash_move next ->
+                     selected := next;
+                     wait ()
+                 | Tui_screens.Crash_scroll delta ->
+                     scroll := max 0 (!scroll + delta);
+                     wait ()
+                 | Tui_screens.Crash_scroll_page delta ->
+                     let _, height = Notty_unix.Term.size !term in
+                     scroll := max 0 (!scroll + (delta * height));
+                     wait ()
+                 | Tui_screens.Crash_scroll_home ->
+                     scroll := 0;
+                     wait ()
+                 | Tui_screens.Crash_scroll_end ->
+                     scroll := max_int;
+                     wait ()
+                 | Tui_screens.Crash_activate | Tui_screens.Crash_none ->
+                     wait ()))
+      in
+      wait ()
+    in
     let suspend_term () =
       Tui_notty.release_input_reader !reader;
       Tui_notty.release_term !term
@@ -3166,6 +3669,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                         draw_locked ~force:true ()));
                 (try sync_tab_attention () with _ -> ());
                 (try sync_program_status () with _ -> ());
+                (try sync_status_overlays () with _ -> ());
                 (try sync_session_view () with _ -> ())
               end
             done)
@@ -3216,7 +3720,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
         (string * (unit, string) result option ref) list ref =
       ref []
     in
-    let run_async_command ~info ~success action =
+    let run_async_command ?(managed = false) ~info ~success action =
       state :=
         Tui_app.show_toast !state
           (Tui_screens.toast_make ~variant:Tui_screens.Toast_info
@@ -3226,13 +3730,16 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
       Mutex.lock async_command_mutex;
       async_commands := !async_commands @ [ (success, slot) ];
       Mutex.unlock async_command_mutex;
+      if managed then
+        service_restart_since_ms := Some (Unix.gettimeofday () *. 1000.);
       ignore
         (Thread.create
            (fun () ->
              slot :=
                Some
                  (try action ()
-                  with e -> Error (Printexc.to_string e)))
+                  with e -> Error (Printexc.to_string e));
+             if managed then service_restart_since_ms := None)
            ())
     in
     (* Data refresh runs off the render path: building the full
@@ -4318,7 +4825,8 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              end
              else if command = "service.restart" then begin
                state := Tui_app.close_dialog !state;
-               run_async_command ~info:"Restarting service\xe2\x80\xa6"
+               run_async_command ~managed:true
+                 ~info:"Restarting service\xe2\x80\xa6"
                  ~success:"Service restarted" hooks.on_service_restart;
                true
              end
@@ -4654,6 +5162,13 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                         ~variant:Tui_screens.Toast_error message);
                  true)
          | Update_action action ->
+             (match action with
+              | Tui_screens.Update_skip ->
+                  (* context/update-notification.tsx dismiss():
+                     history persists, the home slot hides *)
+                  persist_update_dismiss ();
+                  state := { !state with Tui_app.update_dismissed = true }
+              | _ -> ());
              hooks.on_update_action action;
              true
          | Workspace_delete directory ->
@@ -4792,11 +5307,21 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
          | Paste_clipboard ->
              (* ctrl+v prompt.paste: bounded clipboard read, image
                 chip or text paste; never blocks past the timeout *)
-             (match Prompt_attach.read_clipboard () with
-              | Some content ->
+             (match Prompt_attach.read_clipboard_result () with
+              | Prompt_attach.Clipboard_content content ->
                   let next, _ = Tui_app.apply_clipboard !state content in
                   state := next
-              | None -> ());
+              | result -> (
+                  (* clipboard.ts read() throws timed-out /
+                     unsupported / limit-exceeded; the paste
+                     command surfaces it as an error toast *)
+                  match Prompt_attach.clipboard_read_error result with
+                  | Some message ->
+                      state :=
+                        Tui_app.show_toast !state
+                          (Tui_screens.toast_make
+                             ~variant:Tui_screens.Toast_error message)
+                  | None -> ()));
              true
          | Go_upsell_action "don't show again" ->
              (try
@@ -4988,6 +5513,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
             loop cadence (<=1s idle, faster while animating) *)
          (try sync_tab_attention () with _ -> ());
          (try sync_program_status () with _ -> ());
+         (try sync_status_overlays () with _ -> ());
          (try sync_session_view () with _ -> ());
          let watch_now = Unix.gettimeofday () in
          if watch_now -. !stash_watch_last >= 0.5 then begin
@@ -5215,6 +5741,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              apply_async_commands ();
              (match hooks.on_startup_data () with
               | Some data ->
+                  incr startup_landings;
           Tui_app.with_state_lock (fun () ->
               state := refresh_data !state data)
               | None -> ());
@@ -5416,9 +5943,24 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
        loop ()
      with
      | Exit_loop -> ()
+     | Sys.Break -> ()
      | e ->
-         cleanup ();
-         raise e);
+         let backtrace = Printexc.get_backtrace () in
+         (match
+            (try crash_screen e backtrace
+             with _ ->
+               cleanup ();
+               raise e)
+          with
+          | `Restart ->
+              crash_restart := Some (Tui_app.tui !state).Tui.session
+          | `Quit -> ()));
     cleanup ();
-    0
+    match !crash_restart with
+    | Some session ->
+        (* ErrorComponent reset: re-enter the TUI on the same
+           session instead of exiting *)
+        run ?agent ?model ?provider ?variant ~directory ?color_enabled
+          ~auto ~data ~hooks ~transport session
+    | None -> 0
   end

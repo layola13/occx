@@ -688,8 +688,15 @@ let which name =
          dir <> "" && Sys.file_exists (Filename.concat dir name))
 
 (* Run argv capturing stdout with a hard deadline; kill on timeout.
-   Returns None on any failure. Never blocks past [timeout]. *)
-let run_capture ?(timeout = 2.0) argv =
+   Never blocks past [timeout]. clipboard.ts read() distinguishes
+   timed-out / limit-exceeded / failed, so the outcome is kept. *)
+type capture_outcome =
+  | Capture_ok of string
+  | Capture_timeout
+  | Capture_limit
+  | Capture_failed
+
+let run_capture_outcome ?(timeout = 2.0) argv =
   try
     let read_fd, write_fd = Unix.pipe ~cloexec:true () in
     let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY ] 0 in
@@ -714,20 +721,28 @@ let run_capture ?(timeout = 2.0) argv =
             | n ->
                 Buffer.add_subbytes buf chunk 0 n;
                 if Buffer.length buf > max_local_attachment_bytes then
-                  `Timeout
+                  `Limit
                 else loop ()
             | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> loop ())
     in
     let outcome = loop () in
     Unix.close read_fd;
     (match outcome with
-     | `Timeout -> (try Platform.Process.kill pid Platform.Process.Kill with _ -> ())
+     | `Timeout | `Limit ->
+         (try Platform.Process.kill pid Platform.Process.Kill with _ -> ())
      | `Done -> ());
     let _, status = Unix.waitpid [] pid in
     match (outcome, status) with
-    | `Done, Unix.WEXITED 0 -> Some (Buffer.contents buf)
-    | _ -> None
-  with _ -> None
+    | `Done, Unix.WEXITED 0 -> Capture_ok (Buffer.contents buf)
+    | `Timeout, _ -> Capture_timeout
+    | `Limit, _ -> Capture_limit
+    | _ -> Capture_failed
+  with _ -> Capture_failed
+
+let run_capture ?timeout argv =
+  match run_capture_outcome ?timeout argv with
+  | Capture_ok data -> Some data
+  | _ -> None
 
 let image_mime_of_bytes data =
   let starts prefix =
@@ -742,8 +757,34 @@ let image_mime_of_bytes data =
   else None
 
 (* Linux first (wl-paste/xclip/xsel), then pngpaste/pbpaste, then
-   WSL powershell. Image wins over text, as clipboard.read does. *)
-let read_clipboard () =
+   WSL/Windows powershell. Image wins over text, as clipboard.read
+   does (preferredTypes image/png, text/plain). The result keeps
+   clipboard.ts's read statuses: empty is silent, timed-out /
+   unsupported / limit-exceeded throw with these messages. *)
+type clipboard_read =
+  | Clipboard_content of clipboard_content
+  | Clipboard_empty
+  | Clipboard_unsupported
+  | Clipboard_timed_out
+  | Clipboard_limit_exceeded
+
+let clipboard_read_error = function
+  | Clipboard_timed_out -> Some "Clipboard read timed out"
+  | Clipboard_unsupported ->
+      Some "Clipboard read is not supported on this system"
+  | Clipboard_limit_exceeded ->
+      Some
+        "Clipboard content exceeded configured read or image conversion limits"
+  | Clipboard_content _ | Clipboard_empty -> None
+
+let read_clipboard_result () =
+  let powershell_text =
+    ( "powershell.exe",
+      [|
+        "powershell.exe"; "-NoProfile"; "-Command";
+        "Get-Clipboard -Raw";
+      |] )
+  in
   let image_cmds =
     [
       ("wl-paste", [| "wl-paste"; "--type"; "image/png" |]);
@@ -752,39 +793,71 @@ let read_clipboard () =
       ("pngpaste", [| "pngpaste"; "-" |]);
     ]
   in
+  let text_cmds =
+    [
+      ("wl-paste", [| "wl-paste"; "--no-newline" |]);
+      ("xclip", [| "xclip"; "-selection"; "clipboard"; "-o" |]);
+      ("xsel", [| "xsel"; "--clipboard"; "--output" |]);
+      ("pbpaste", [| "pbpaste" |]);
+      powershell_text;
+    ]
+  in
+  let any_tool = ref false in
+  let timed_out = ref false in
+  let limited = ref false in
   let rec try_image = function
     | [] -> None
     | (name, argv) :: rest ->
         if not (which name) then try_image rest
-        else
-          match run_capture argv with
-          | Some data -> (
+        else begin
+          any_tool := true;
+          match run_capture_outcome argv with
+          | Capture_ok data -> (
               match image_mime_of_bytes data with
               | Some mime -> Some (Image (mime, base64 data))
               | None -> try_image rest)
-          | None -> try_image rest
+          | Capture_timeout ->
+              timed_out := true;
+              try_image rest
+          | Capture_limit ->
+              limited := true;
+              try_image rest
+          | Capture_failed -> try_image rest
+        end
   in
   match try_image image_cmds with
-  | Some _ as found -> found
+  | Some content -> Clipboard_content content
   | None ->
-      let text_cmds =
-        [
-          ("wl-paste", [| "wl-paste"; "--no-newline" |]);
-          ("xclip", [| "xclip"; "-selection"; "clipboard"; "-o" |]);
-          ("xsel", [| "xsel"; "--clipboard"; "--output" |]);
-          ("pbpaste", [| "pbpaste" |]);
-        ]
-      in
       let rec try_text = function
         | [] -> None
         | (name, argv) :: rest ->
             if not (which name) then try_text rest
-            else
-              match run_capture argv with
-              | Some data when data <> "" -> Some (Text data)
-              | _ -> try_text rest
+            else begin
+              any_tool := true;
+              match run_capture_outcome argv with
+              | Capture_ok data when data <> "" -> Some (Text data)
+              | Capture_ok _ -> try_text rest
+              | Capture_timeout ->
+                  timed_out := true;
+                  try_text rest
+              | Capture_limit ->
+                  limited := true;
+                  try_text rest
+              | Capture_failed -> try_text rest
+            end
       in
-      try_text text_cmds
+      (match try_text text_cmds with
+       | Some content -> Clipboard_content content
+       | None ->
+           if !limited then Clipboard_limit_exceeded
+           else if !timed_out then Clipboard_timed_out
+           else if not !any_tool then Clipboard_unsupported
+           else Clipboard_empty)
+
+let read_clipboard () =
+  match read_clipboard_result () with
+  | Clipboard_content content -> Some content
+  | _ -> None
 
 (* --- prompt-history.jsonl (prompt/history.tsx) --- *)
 
