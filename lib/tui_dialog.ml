@@ -766,7 +766,14 @@ let make_session_entry ?(directory = "") ?(project_id = "") ?subpath
    @session:ses_<26 alnum> mention, or a raw ses_ id longer
    than 20 chars without whitespace. *)
 let parse_session_id text =
-  let trimmed = String.trim text in
+  (* text.trim() / /\s/ are JS whitespace (U+3000, U+FEFF, ...),
+     and trimmed.length counts UTF-16 units, not bytes *)
+  let trimmed = Fuzzy.trim_js text in
+  let utf16_length =
+    List.fold_left
+      (fun acc cp -> acc + if cp >= 0x10000 then 2 else 1)
+      0 (Fuzzy.codepoints trimmed)
+  in
   let mention_prefix = "@session:" in
   let is_alnum c =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -783,9 +790,11 @@ let parse_session_id text =
       (String.sub trimmed (String.length mention_prefix)
          (String.length trimmed - String.length mention_prefix))
   else if
-    String.length trimmed > 20
+    utf16_length > 20
+    && String.length trimmed >= 4
     && String.sub trimmed 0 4 = "ses_"
-    && not (String.exists (fun c -> c = ' ' || c = '\t' || c = '\n') trimmed)
+    && not
+         (List.exists Fuzzy.is_js_whitespace (Fuzzy.codepoints trimmed))
   then Some trimmed
   else None
 
@@ -795,7 +804,7 @@ let palette_session_id ~sessions filter =
   match parse_session_id filter with
   | Some _ as id -> id
   | None ->
-      let trimmed = String.trim filter in
+      let trimmed = Fuzzy.trim_js filter in
       if
         trimmed <> ""
         && List.exists
@@ -1319,9 +1328,19 @@ let locale_datetime ms =
     (if tm.tm_hour < 12 then "AM" else "PM")
     (tm.tm_mon + 1) tm.tm_mday (tm.tm_year + 1900)
 
+(* dialog-session-list.tsx matches() / session_list.rs
+   local_sessions: toLowerCase / to_lowercase are Unicode, so a
+   CAFÉ title matches a café query (ASCII lowering left É) *)
+let lowercase_js text =
+  let buf = Buffer.create (String.length text) in
+  List.iter
+    (fun cp -> List.iter (Fuzzy.encode_cp buf) (Fuzzy.lowercase_cp cp))
+    (Fuzzy.codepoints text);
+  Buffer.contents buf
+
 let session_contains haystack needle =
-  let haystack = String.lowercase_ascii haystack in
-  let needle = String.lowercase_ascii needle in
+  let haystack = lowercase_js haystack in
+  let needle = lowercase_js needle in
   let rec go index =
     index + String.length needle <= String.length haystack
     && (String.sub haystack index (String.length needle) = needle
@@ -1330,7 +1349,7 @@ let session_contains haystack needle =
   needle = "" || go 0
 
 let session_matches query (session : session_entry) =
-  let query = String.trim query in
+  let query = Fuzzy.trim_js query in
   query = "" || session_contains session.title query
   || session_contains session.id query
 
@@ -1412,7 +1431,7 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
     ?(delete_label = "ctrl+d")
     ?(tabs_enabled = true) ?(pinned = []) ?to_delete ~directory ~project_id
     ~filter sessions =
-  let query = String.trim filter in
+  let query = Fuzzy.trim_js filter in
   let exact =
     match session_exact_id query with
     | Some id -> List.find_opt (fun (s : session_entry) -> s.id = id) sessions
@@ -1459,8 +1478,16 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
       |> List.filter_map (fun id ->
              List.find_opt
                (fun (s : session_entry) ->
-                 s.id = id && s.parent_id = None && not s.archived
-                 && session_matches query s)
+                 s.id = id
+                 && ((s.parent_id = None && not s.archived
+                      && session_matches query s)
+                     (* the exact-id row is in the option map even
+                        as a child/archived session, so a pin on it
+                        still leads under Pinned (sessionMap /
+                        session_list.rs options) *)
+                     || (match exact with
+                         | Some exact -> exact.id = id
+                         | None -> false)))
                sessions)
   in
   let pinned_ids = List.map (fun (s : session_entry) -> s.id) pinned_sessions in
@@ -1600,7 +1627,7 @@ let session_dialog ?theme ?color_enabled ?current ?(all_projects = false)
       (left @ [ scope ], List.length left)
   in
   (* dialog-session-list.tsx searchState wording *)
-  let query = String.trim filter in
+  let query = Fuzzy.trim_js filter in
   let message, message_error =
     match search_state with
     | `Loading -> ("Loading sessions\u{2026}", false)

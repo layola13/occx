@@ -2029,7 +2029,8 @@ let layout state = layout_of ~width:(width state) state
    lead reads text.action.primary.selected over muted text.
    Returns (box left, box width, text, notification) in
    content-column coordinates. *)
-let update_notification_geometry state ~width ~height =
+let update_notification_geometry ?terminal_width ?terminal_height state
+    ~width ~height =
   if
     state.update_dismissed
     || List.mem "opencode.home" state.plugin_disabled
@@ -2044,7 +2045,11 @@ let update_notification_geometry state ~width ~height =
         match Tui_feature.update_notification_text notification with
         | None -> None
         | Some text ->
-            let logo_w = Tui.logo_width ~width ~height in
+            let logo_w =
+              Tui.logo_width
+                ~width:(Option.value terminal_width ~default:width)
+                ~height:(Option.value terminal_height ~default:height)
+            in
             let box_width =
               min width (max logo_w (Tui.text_width text))
             in
@@ -5610,7 +5615,9 @@ let sessions_with_gutters state =
   in
   List.map
     (fun (entry : Tui_dialog.session_entry) ->
-      let root = entry.id in
+      (* tabs::status reads the family of the session's root, so
+         an exact-id child row shows its family's attention *)
+      let root = root_of entry.id in
       let gutter =
         if
           family_has root (fun e -> e.gutter = Some "!")
@@ -6231,7 +6238,7 @@ let rebuild_sessions_dialog state =
           ~search_state:
             (match state.session_search_due with
              | Some due when due > Unix.gettimeofday () ->
-                 if String.trim dialog.filter = "" then `Loading
+                 if Fuzzy.trim_js dialog.filter = "" then `Loading
                  else `Searching
              | _ -> `Idle)
           ~directory:tui.Tui.directory
@@ -15034,7 +15041,12 @@ let steer_pending_lines ?color ~width state =
               entry.pending_text))
          entries
 
-let content_lines_inner ?color ~width ~height state =
+let content_lines_inner ?color ?terminal_width ?terminal_height ~width
+    ~height state =
+  let terminal_width = Option.value terminal_width ~default:width in
+  let terminal_height =
+    Option.value terminal_height ~default:height
+  in
   (* only the permission footer needs the live shell rendering;
      computing it unconditionally rendered the whole transcript
      a second time every frame (long-session frame cost x2) *)
@@ -15048,9 +15060,10 @@ let content_lines_inner ?color ~width ~height state =
     let home = is_home state in
     let prompt_width =
       if home then
-        (* routes/home.tsx: page padding 2 (1 under width 44)
-           around a maxWidth-75 prompt box *)
-        min 75 (max 1 (width - (2 * if width < 44 then 1 else 2)))
+        (* routes/home.tsx: page padding 2 (1 under terminal
+           width 44) around a maxWidth-75 prompt box *)
+        min 75
+          (max 1 (width - (2 * if terminal_width < 44 then 1 else 2)))
       else width
     in
     let prompt_left = (width - prompt_width + 1) / 2 in
@@ -15231,7 +15244,7 @@ let content_lines_inner ?color ~width ~height state =
             ~commands_key:
               (Tui_dialog.shortcut_label state.screens.keybinds
                  "command.palette.show")
-            ?left ~width:prompt_width (tui state);
+            ~terminal_width ?left ~width:prompt_width (tui state);
         ]
       in
       let status_inline =
@@ -15272,12 +15285,18 @@ let content_lines_inner ?color ~width ~height state =
          height-1 spacer, update slot, prompt (paddingTop 1),
          flexGrow spacer, footer. The logo+prompt block is
          vertically centered, not pinned to the bottom. *)
-      let logo = Tui.logo_block ?color ~width ~height (tui state) in
+      let logo =
+        Tui.logo_block ?color ~terminal_width ~terminal_height ~width
+          ~height (tui state)
+      in
       (* UpdateNotification slot: one centered row under the
          logo gap when an update is available/installed and not
          dismissed (routes/home.tsx) *)
       let update_line =
-        match update_notification_geometry state ~width ~height with
+        match
+          update_notification_geometry ~terminal_width ~terminal_height
+            state ~width ~height
+        with
         | None -> []
         | Some (left, box_width, text, notification) ->
             let theme = (tui state).Tui.theme in
@@ -15322,7 +15341,7 @@ let content_lines_inner ?color ~width ~height state =
         else state.screens.highlights_version
       in
       let home_footer =
-        if height >= 14 && width >= 44 then
+        if terminal_height >= 14 && terminal_width >= 44 then
           let theme = (tui state).Tui.theme in
           (* feature-plugins/home/footer.tsx: MCP status left,
              version right *)
@@ -15357,7 +15376,7 @@ let content_lines_inner ?color ~width ~height state =
               "  "
               ^ styled ?color state ~fg:dot_fg "⊙ "
               ^ styled ?color state ~fg:theme.text_base label
-              ^ if width >= 64 then
+              ^ if terminal_width >= 64 then
                   " " ^ styled ?color state ~fg:theme.text_muted "/mcps"
                 else ""
           in
@@ -15382,7 +15401,7 @@ let content_lines_inner ?color ~width ~height state =
               ^ (if failed > 0 then
                    Printf.sprintf "%d MCP failed" failed
                  else Printf.sprintf "%d MCP" connected)
-              ^ if width >= 64 then " /mcps" else ""
+              ^ if terminal_width >= 64 then " /mcps" else ""
           in
           (* home/footer.tsx Plugins: failed count, /plugins at
              width >= 80, gap 2 after the MCP segment *)
@@ -15391,7 +15410,7 @@ let content_lines_inner ?color ~width ~height state =
             else
               Printf.sprintf "⊙ %d plugin%s failed" state.plugin_failed
                 (if state.plugin_failed = 1 then "" else "s")
-              ^ if width >= 80 then " /plugins" else ""
+              ^ if terminal_width >= 80 then " /plugins" else ""
           in
           let plugins_left =
             if state.plugin_failed = 0 then ""
@@ -15403,7 +15422,7 @@ let content_lines_inner ?color ~width ~height state =
                   (Printf.sprintf "%d plugin%s failed"
                      state.plugin_failed
                      (if state.plugin_failed = 1 then "" else "s"))
-              ^ if width >= 80 then
+              ^ if terminal_width >= 80 then
                   " "
                   ^ styled ?color state ~fg:theme.text_muted "/plugins"
                 else ""
@@ -15423,7 +15442,9 @@ let content_lines_inner ?color ~width ~height state =
                 "  " ^ status_visible
               else "  " ^ status_visible
           in
-          let version_visible = if width >= 64 then version else "" in
+          let version_visible =
+            if terminal_width >= 64 then version else ""
+          in
           let gap =
             max 0
               (width - 2 - Tui.text_width left_visible
@@ -15458,9 +15479,10 @@ let content_lines_inner ?color ~width ~height state =
          bottom 0, so the builtin footer is 2 rows, then 1,
          then 0 (additive home.footer claims still show) *)
       let footer_rows =
-        if height >= 16 && width >= 44 then
+        if terminal_height >= 16 && terminal_width >= 44 then
           [ Tui.pad width ""; home_footer ]
-        else if height >= 14 && width >= 44 then [ home_footer ]
+        else if terminal_height >= 14 && terminal_width >= 44 then
+          [ home_footer ]
         else []
       in
       let avail =
@@ -15645,13 +15667,17 @@ let content_lines_inner ?color ~width ~height state =
 
 (* routes/session/index.tsx: session column paddingLeft/Right
    2 (1 under width 44); home keeps its centered layout *)
-let content_lines ?color ~width ~height state =
-  if is_home state then content_lines_inner ?color ~width ~height state
+let content_lines ?color ?terminal_width ?terminal_height ~width ~height
+    state =
+  if is_home state then
+    content_lines_inner ?color ?terminal_width ?terminal_height ~width
+      ~height state
   else
     let pad = if width < 44 then 1 else 2 in
     let inner = max 1 (width - (2 * pad)) in
     let pad_str = String.make pad ' ' in
-    content_lines_inner ?color ~width:inner ~height state
+    content_lines_inner ?color ?terminal_width ?terminal_height
+      ~width:inner ~height state
     |> List.map (fun line -> String.concat "" [ pad_str; line; pad_str ])
 
 (* --- feature-plugin panel rendering --- *)
@@ -16425,8 +16451,8 @@ let render_lines_base ?color ~width ~height state =
              | None -> state.tabs))
       in
       let content =
-        content_lines ?color ~width:layout.content_width ~height:body_height
-          state
+        content_lines ?color ~terminal_width:width ~terminal_height:height
+          ~width:layout.content_width ~height:body_height state
       in
       let sidebar_lines =
         if layout.sidebar_width = 0 then
@@ -16460,7 +16486,7 @@ let render_lines_base ?color ~width ~height state =
               styled ?color state ~bg line)
         else
           let lines =
-            Tui_sidebar.render_sidebar ?color
+            Tui_sidebar.render_sidebar ?color ~terminal_height:height
               ~width:layout.sidebar_width ~height:body_height
               { state.sidebar with visible = true }
           in
@@ -16518,8 +16544,8 @@ let render_lines_base ?color ~width ~height state =
             min Tui_sidebar.sidebar_width (max 0 width)
           in
           let overlay =
-            Tui_sidebar.render_sidebar ?color ~width:overlay_width
-              ~height:body_height
+            Tui_sidebar.render_sidebar ?color ~terminal_height:height
+              ~width:overlay_width ~height:body_height
               { state.sidebar with visible = true }
           in
           let overlay_arr = Array.of_list overlay in
@@ -19909,7 +19935,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    let body_height = max 1 (h - strip) in
                    let lines =
                      Tui_sidebar.render_sidebar ~color:false
-                       ~width:sidebar_w ~height:body_height
+                       ~terminal_height:h ~width:sidebar_w
+                       ~height:body_height
                        { state.sidebar with visible = true }
                    in
                    let find_row needle =
@@ -20010,7 +20037,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                            in
                            let in_box =
                              match
-                               update_notification_geometry state
+                               update_notification_geometry
+                                 ~terminal_width:w ~terminal_height:h state
                                  ~width:layout.content_width
                                  ~height:body_h
                              with
@@ -20038,10 +20066,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  let body_h =
                    max 1 (h - strip - List.length (app_slot_lines state))
                  in
-                 let content_w = layout.content_width in
                  if
-                   (not (is_home state)) || body_h < 14 || content_w < 44
-                   || y <> h - 1
+                   (not (is_home state)) || h < 14 || w < 44
+                   || y <> strip + body_h - 1
                  then None
                  else
                    let mcp_label =
@@ -20065,7 +20092,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                        ^ (if failed > 0 then
                             Printf.sprintf "%d MCP failed" failed
                           else Printf.sprintf "%d MCP" connected)
-                       ^ if content_w >= 64 then " /mcps" else ""
+                       ^ if w >= 64 then " /mcps" else ""
                    in
                    let plugins_label =
                      if state.plugin_failed = 0 then ""
@@ -20073,7 +20100,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                        Printf.sprintf "⊙ %d plugin%s failed"
                          state.plugin_failed
                          (if state.plugin_failed = 1 then "" else "s")
-                       ^ if content_w >= 80 then " /plugins" else ""
+                       ^ if w >= 80 then " /plugins" else ""
                    in
                    let x0 = layout.tabs_width + 2 in
                    let mcp_w = Tui.text_width mcp_label in
@@ -23879,7 +23906,15 @@ let cursor_of_state state =
     let inner_width =
       if home then content else max 1 (content - (2 * session_pad))
     in
-    let prompt_width = if home then min inner_width 75 else inner_width in
+    let prompt_width =
+      if home then
+        (* same page padding as content_lines_inner *)
+        min 75
+          (max 1
+             (inner_width
+             - (2 * if width state < 44 then 1 else 2)))
+      else inner_width
+    in
     let prompt_left = (inner_width - prompt_width + 1) / 2 in
     let padding = if prompt_width < 44 then 1 else 2 in
     let visual = prompt_visual ~prompt_width ~height:body_height state in
@@ -23912,7 +23947,13 @@ let cursor_of_state state =
     let app_shift = if home then 0 else -app_rows in
     let row, excess =
       if home then
-        let logo = if body_height < 12 then 0 else 4 in
+        let logo =
+          (* logo form by terminal size, as rendered *)
+          if height state < 12 then 0
+          else if width state < 22 then 3
+          else if width state < 44 then 7
+          else 4
+        in
         let update_rows =
           if
             state.update_dismissed
@@ -23940,10 +23981,21 @@ let cursor_of_state state =
           logo + 2 + update_rows + composer + shown + 4 + footer_rows
           + (if state.reply_target <> None then 2 else 0)
         in
-        let avail = max 0 (body_height - 3 - slot_lines) in
+        (* same footer row count as content_lines_inner: the
+           builtin home footer is 2/1/0 rows by terminal size *)
+        let home_footer_rows =
+          if height state >= 16 && width state >= 44 then 2
+          else if height state >= 14 && width state >= 44 then 1
+          else 0
+        in
+        let avail =
+          max 0 (body_height - home_footer_rows - slot_lines)
+        in
         let slack = max 0 (avail - block) in
         let top = min slack (if slack <= 3 then slack else (slack - 2) / 2 + 3) in
-        let total = top + block + (slack - top) + slot_lines + 3 in
+        let total =
+          top + block + (slack - top) + slot_lines + home_footer_rows
+        in
         ( strip + top + logo + 2 + update_rows + composer
           + (if state.reply_target <> None then 2 else 0)
           + 1 + visible_index,
