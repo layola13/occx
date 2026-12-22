@@ -1679,7 +1679,13 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         ~strike s
   in
   let n = String.length text in
-  let is_space c = c = ' ' || c = '\t' in
+  (* '\001' is the soft-break sentinel paragraph/list joining
+     inserts for a soft line break: whitespace everywhere inline
+     (flanking, title separation, bare-autolink boundary), but
+     not a space an angle-bracket link destination may hold --
+     CommonMark forbids a line ending there, while a typed space
+     is fine.  Renderers turn it back into a space. *)
+  let is_space c = c = ' ' || c = '\t' || c = '\001' in
   let is_punct c =
     String.contains "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" c
   in
@@ -1699,7 +1705,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
      decoding the neighbouring codepoint, not its last byte. *)
   let class_of_cp cp =
     if
-      (cp >= 0x09 && cp <= 0x0d)
+      cp = 0x01
+      || (cp >= 0x09 && cp <= 0x0d)
       || cp = 0x20 || cp = 0xa0 || cp = 0x1680
       || (cp >= 0x2000 && cp <= 0x200a)
       || cp = 0x202f || cp = 0x205f || cp = 0x3000
@@ -2178,7 +2185,9 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
             else if
               text.[q] = '\\' && q + 1 < n && is_punct text.[q + 1]
             then close (q + 2)
-            else if text.[q] = '<' || text.[q] = '\n' then None
+            else if
+              text.[q] = '<' || text.[q] = '\n' || text.[q] = '\001'
+            then None
             else if text.[q] = '>' then Some q
             else close (q + 1)
           in
@@ -2447,7 +2456,14 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
        | None -> None)
     else if not is_url then email_end i
     else
-    let rec go j = if j<n && not (String.contains " \t\n<>\"" text.[j]) then go (j+1) else j in
+    (* a matched code span is an atom with precedence over the
+       autolink extension: "www.example.com/`code`end" links
+       only up to the backtick and the span renders as code,
+       instead of the whole run link-styling verbatim; an
+       unmatched backtick stays in the URL *)
+    let rec go j =
+      if j < n && text.[j] = '`' && skip_code_span j <> None then j
+      else if j<n && not (String.contains " \t\n\001<>\"" text.[j]) then go (j+1) else j in
     let j=ref (go i) in
     let count c = let r=ref 0 in for k=i to !j-1 do if text.[k]=c then incr r done; !r in
     let trimming = ref true in
@@ -2576,8 +2592,9 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
              let inner_raw =
                (* line endings in a code span become spaces,
                   hard-break sentinel included *)
-               replace_all ~pattern:"\n" ~with_:" "
-                 (String.sub text open_end (j - open_end))
+               replace_all ~pattern:"\001" ~with_:" "
+                (replace_all ~pattern:"\n" ~with_:" "
+                   (String.sub text open_end (j - open_end)))
              in
              let inner =
                (* one leading+trailing space stripped when both
@@ -2650,7 +2667,14 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                if after < n && text.[after] = '[' then
                  match bracket after with
                  | Some (lab2, after2) ->
+                     (* a link label must hold a non-whitespace
+                        character: "[a][ ]" is a shortcut plus a
+                        literal "[ ]", not a full reference (the
+                        image form already shows it that way);
+                        the collapsed "[a][]" stays a reference *)
                      if trim label = "" then None
+                     else if lab2 <> "" && trim lab2 = "" then
+                       Some ("", after)
                      else Some (lab2, after2)
                  | None -> None
                else if after < n && text.[after] = ':' then
@@ -2682,7 +2706,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                            if q >= n then None
                            else if text.[q] = '\\' && q + 1 < n then
                              go (q + 2)
-                           else if text.[q] = '<' then None
+                           else if text.[q] = '<' || text.[q] = '\001'
+                           then None
                            else if text.[q] = '>' then Some (q + 1)
                            else go (q + 1)
                          in
@@ -2776,7 +2801,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         (* GFM bare autolink at a word boundary *)
         ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
          || (c >= '0' && c <= '9'))
-        && (i = 0 || String.contains " \t\n(*_~" text.[i - 1])
+        && (i = 0 || String.contains " \t\n\001(*_~" text.[i - 1])
         && bare_autolink i <> None
       then (
         match bare_autolink i with
@@ -2936,7 +2961,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         && ((text.[j] >= 'a' && text.[j] <= 'z')
            || (text.[j] >= 'A' && text.[j] <= 'Z')
            || (text.[j] >= '0' && text.[j] <= '9'))
-        && String.contains " \t\n(*_~" text.[j - 1]
+        && String.contains " \t\n\001(*_~" text.[j - 1]
         && bare_autolink j <> None
       then j
       else if j = i then stop_at (j + 1)
@@ -4647,6 +4672,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             (Option.value source_line
                ~default:(String.make level '#' ^ " " ^ heading))
     in
+    let shown = replace_all ~pattern:"\001" ~with_:" " shown in
     if mode = Source && visible_width shown <= width then [ shown ]
     else wrap_styled width shown
   in
@@ -5099,12 +5125,15 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
           if i > 0 then
             Buffer.add_char buf
               (if hard_break (List.nth lines (i - 1)) then '\n'
-               else ' ');
+               else '\001');
           Buffer.add_string buf t)
         lines;
       Buffer.contents buf
     in
-    let source = replace_all ~pattern:"\n" ~with_:" " text in
+    let source =
+      replace_all ~pattern:"\001" ~with_:" "
+        (replace_all ~pattern:"\n" ~with_:" " text)
+    in
     if trim text = "" then ([], source)
     else
       let cache_key = key_prefix ^ "para|" ^ text in
@@ -5117,6 +5146,9 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               ~base_fg text
             |> String.split_on_char '\n'
             |> concat_map_tail (fun piece ->
+                   let piece =
+                     replace_all ~pattern:"\001" ~with_:" " piece
+                   in
                    if trim piece = "" then [ "" ]
                    else wrap_styled width piece)
           in
@@ -5284,7 +5316,8 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
       if
         String.length item >= 3 && item.[0] = '[' && item.[2] = ']'
         && (item.[1] = ' ' || item.[1] = 'x' || item.[1] = 'X')
-        && (String.length item = 3 || item.[3] = ' ' || item.[3] = '\t')
+        && (String.length item = 3 || item.[3] = ' ' || item.[3] = '\t'
+            || item.[3] = '\001')
       then
         ( Some item.[1],
           if String.length item = 3 then ""
@@ -5314,6 +5347,9 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
           ~base_fg item
         |> String.split_on_char '\n'
         |> concat_map_tail (fun piece ->
+               let piece =
+                 replace_all ~pattern:"\001" ~with_:" " piece
+               in
                if trim piece = "" then [ "" ]
                else wrap_styled avail piece)
     in
@@ -5883,7 +5919,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                       Buffer.add_char buf
                         (match List.nth parts (i - 1) with
                          | _, prev_hard, _ when prev_hard -> '\n'
-                         | _ -> ' ');
+                         | _ -> '\001');
                     Buffer.add_string buf text
                   end)
                 parts;
