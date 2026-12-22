@@ -8,17 +8,17 @@
 let () =
   match Sys.getenv_opt "OCC_STATIC" with
   | Some ("1" | "true" | "yes") ->
-      (* Decoder libs under -Bstatic --whole-archive: these
-         flags land before sq_stubs.o on the link line, and
-         lld single-pass archive resolution then drops the
-         .a members (undefined BrotliDecoder* in CI) where
-         GNU ld rescanned.  No trailing -Bdynamic: ocaml
-         appends its own libs after these flags and they
-         must stay static too (NEEDED gate). *)
+      (* Decoder libs in ONE -Wl, arg under -Bstatic
+         --whole-archive: these flags land before sq_stubs.o
+         and lld single-pass archive resolution drops the .a
+         members (undefined BrotliDecoder* in CI) where GNU
+         ld rescanned; separate -ccopt/-cclib entries get
+         reordered by ocamlopt (whole/no-whole end up
+         adjacent, cancelling).  No -Bdynamic anywhere:
+         ocaml appends its own libs after these flags and
+         they must stay static too (NEEDED gate). *)
       print_string
         "(-ccopt -static-pie -ccopt -fuse-ld=lld \
-         -ccopt -Wl,-Bstatic -ccopt -Wl,--whole-archive \
-         -cclib -lbrotlidec -cclib -lbrotlicommon \
-         -cclib -lzstd \
-         -ccopt -Wl,--no-whole-archive)"
+         -ccopt \
+         -Wl,-Bstatic,--whole-archive,-lbrotlidec,-lbrotlicommon,-lzstd,--no-whole-archive)"
   | _ -> print_string "()"
