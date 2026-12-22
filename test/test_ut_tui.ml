@@ -380,18 +380,18 @@ let () =
         "report#2026.md#3-10"; "#notes.md#3"; "src/app.ts";
       ]
     = [
-        ("src/app.ts", Some (7, Some 7));
-        ("src/app.ts", Some (12, Some 20));
-        ("src/app.ts", Some (12, None));
-        ("src/app.ts", Some (12, Some 12));
+        ("src/app.ts", Some (7., Some 7.));
+        ("src/app.ts", Some (12., Some 20.));
+        ("src/app.ts", Some (12., None));
+        ("src/app.ts", Some (12., Some 12.));
         ("src/app.ts#bad", None);
         ("src/app.ts#", None);
         ("report#2026.md", None);
         ("#notes.md", None);
         ("#3", None);
-        ("report#2026.md", Some (3, Some 3));
-        ("report#2026.md", Some (3, Some 10));
-        ("#notes.md", Some (3, Some 3));
+        ("report#2026.md", Some (3., Some 3.));
+        ("report#2026.md", Some (3., Some 10.));
+        ("#notes.md", Some (3., Some 3.));
         ("src/app.ts", None);
       ]);
   assert (

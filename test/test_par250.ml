@@ -36,18 +36,17 @@ let mention name path : Tui_input.mention =
 
 let () =
   let dir = temp_dir () in
-  (* --- parseFileLineRange: saturation, #0- is line 0 --- *)
+  (* --- parseFileLineRange: JS double fields (par318), #0- is
+     line 0 --- *)
   let range input = (Tui_util.parse_file_line_range input).line_range in
-  assert_true "single line" (range "a.ts#7" = Some (7, Some 7));
-  assert_true "open range" (range "a.ts#7-" = Some (7, None));
-  assert_true "zero open is line 0" (range "a.ts#0-" = Some (0, Some 0));
-  assert_true "backward range opens" (range "a.ts#9-3" = Some (9, None));
-  assert_true "huge saturates, no crash"
-    (range "a.ts#99999999999999999999999"
-     = Some (4294967295, Some 4294967295));
-  assert_true "huge end saturates"
-    (range "a.ts#1-99999999999999999999999"
-     = Some (1, Some 4294967295));
+  assert_true "single line" (range "a.ts#7" = Some (7., Some 7.));
+  assert_true "open range" (range "a.ts#7-" = Some (7., None));
+  assert_true "zero open is line 0" (range "a.ts#0-" = Some (0., Some 0.));
+  assert_true "backward range opens" (range "a.ts#9-3" = Some (9., None));
+  assert_true "huge is a JS double, no crash"
+    (range "a.ts#99999999999999999999999" = Some (1e23, Some 1e23));
+  assert_true "huge end is a JS double"
+    (range "a.ts#1-99999999999999999999999" = Some (1., Some 1e23));
   (* mention uri: &end= whenever the range has an end *)
   assert_true "single-line uri carries end"
     (Prompt_attach.mention_uri (mention "a.ts#7" (Some "/p/a.ts"))

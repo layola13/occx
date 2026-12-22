@@ -1144,16 +1144,95 @@ let prune_prompt_media state_dir =
    #9- is ?start=9), never part of the path. *)
 let mention_uri (m : Tui_input.mention) =
   let parsed = Tui_util.parse_file_line_range m.name in
+  (* The mention name is createFilePart's filename, whose range
+     suffix already printed the JS double: "#1e+21" / "#Infinity"
+     no longer parses as typed digits, so read that printed form
+     back (the original carries the uri built beside the name). *)
+  let parsed =
+    match parsed.line_range with
+    | Some _ -> parsed
+    | None -> (
+        match String.rindex_opt m.name '#' with
+        | Some hash when hash > 0 ->
+            let tail =
+              String.sub m.name (hash + 1)
+                (String.length m.name - hash - 1)
+            in
+            let js_number text =
+              let digits s =
+                s <> ""
+                && String.for_all (fun c -> c >= '0' && c <= '9') s
+              in
+              if text = "Infinity" then Some Float.infinity
+              else
+                match String.split_on_char 'e' text with
+                | [ mantissa; exponent ]
+                  when String.length exponent > 1
+                       && exponent.[0] = '+'
+                       && digits
+                            (String.sub exponent 1
+                               (String.length exponent - 1))
+                       && (match String.split_on_char '.' mantissa with
+                           | [ whole ] -> digits whole
+                           | [ whole; frac ] -> digits whole && digits frac
+                           | _ -> false) ->
+                    float_of_string_opt text
+                | _ -> None
+            in
+            let range =
+              match String.split_on_char '-' tail with
+              | [ start ] -> (
+                  match js_number start with
+                  | Some start -> Some (start, Some start)
+                  | None -> None)
+              | [ start; "" ] -> (
+                  match js_number start with
+                  | Some start -> Some (start, None)
+                  | None -> None)
+              | [ start; end_ ] -> (
+                  match (js_number start, js_number end_) with
+                  | Some start, Some end_ -> Some (start, Some end_)
+                  | Some start, None
+                    when String.for_all
+                           (fun c -> c >= '0' && c <= '9')
+                           end_
+                         && end_ <> "" ->
+                      Some (start, Some (float_of_string end_))
+                  | None, Some end_
+                    when String.for_all
+                           (fun c -> c >= '0' && c <= '9')
+                           start
+                         && start <> "" ->
+                      Some (float_of_string start, Some end_)
+                  | _ -> None)
+              | _ -> None
+            in
+            (match range with
+             | Some range ->
+                 {
+                   Tui_util.base = String.sub m.name 0 hash;
+                   line_range = Some range;
+                 }
+             | None -> parsed)
+        | _ -> parsed)
+  in
   let base = Option.value m.path ~default:parsed.base in
   let uri = file_url_of_path base in
   match parsed.line_range with
   | None -> uri
   | Some (start_line, end_line) ->
-      (* file_item: &end= rides whenever the range has an end,
-         a single line "#7" included; only "#7-" omits it *)
-      uri ^ "?start=" ^ string_of_int start_line
+      (* createFilePart: searchParams.set("start", String(line))
+         on a JS double; URLSearchParams encodes the "+" of an
+         exponent form as %2B. &end= rides whenever the range
+         has an end, a single line "#7" included; only "#7-"
+         omits it. *)
+      let param value =
+        String.concat "%2B"
+          (String.split_on_char '+' (Json.js_number_text value))
+      in
+      uri ^ "?start=" ^ param start_line
       ^ (match end_line with
-         | Some end_line -> "&end=" ^ string_of_int end_line
+         | Some end_line -> "&end=" ^ param end_line
          | None -> "")
 
 let entry_to_json (entry : Tui_input.history_entry) =

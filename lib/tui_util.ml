@@ -2781,7 +2781,7 @@ let collapse_shell_output input output max_lines max_chars =
 
 type file_line_range = {
   base : string;
-  line_range : (int * int option) option;
+  line_range : (float * float option) option;
 }
 
 let parse_file_line_range input =
@@ -2796,18 +2796,15 @@ let parse_file_line_range input =
         s <> ""
         && String.for_all (fun c -> c >= '0' && c <= '9') s
       in
-      (* parseFileLineRange: u32 fields, an overflowing field
-         saturates at u32::MAX instead of failing; "#0-" keeps
-         end = 0 (Number("")), so it is the single line 0, while
-         "#7-" runs to the end of the file. *)
+      (* parseFileLineRange: Number(match[1]) is a JS double, not
+         a saturating integer -- "#5000000000" stays 5000000000
+         and a huge field prints in exponent form (or Infinity).
+         "#0-" keeps end = 0 (Number("")), so it is the single
+         line 0, while "#7-" runs to the end of the file. *)
       let number text =
-        let value = ref 0 in
-        String.iter
-          (fun c ->
-            value :=
-              min 4294967295 (!value * 10 + (Char.code c - Char.code '0')))
-          text;
-        !value
+        match float_of_string_opt text with
+        | Some value -> value
+        | None -> Float.infinity
       in
       let parsed =
         match String.split_on_char '-' tail with
@@ -2816,7 +2813,7 @@ let parse_file_line_range input =
             Some (start, Some start)
         | [ start; "" ] when digits start ->
             let start = number start in
-            Some (start, if start = 0 then Some 0 else None)
+            Some (start, if start = 0. then Some 0. else None)
         | [ start; end_ ] when digits start && digits end_ ->
             let start = number start in
             let end_ = number end_ in

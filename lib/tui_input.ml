@@ -1051,12 +1051,16 @@ let with_line_range query options =
   match (Tui_util.parse_file_line_range query).line_range with
   | None -> options
   | Some (start_line, end_line) ->
+      (* autocomplete.tsx createFilePart filename: the JS double
+         prints as String(startLine), exponent form included *)
       let suffix =
-        Printf.sprintf "#%d%s" start_line
-          (match end_line with
-           | None -> "-"
-           | Some e when e <> start_line -> Printf.sprintf "-%d" e
-           | Some _ -> "")
+        "#"
+        ^ Json.js_number_text start_line
+        ^
+        match end_line with
+        | None -> "-"
+        | Some e when e <> start_line -> "-" ^ Json.js_number_text e
+        | Some _ -> ""
       in
       List.map
         (fun (opt : completion_option) ->
@@ -1652,21 +1656,26 @@ let autocomplete_complete state =
          else List.nth_opt ac.options ac.selected)
       with
       | Some opt when opt.is_directory && ac.mode = Directory ->
-          (* expandDirectory directory branch: value plus a
-             trailing separator, selection reset; the caller's
-             refresh recomputes the listing for the new query *)
+          (* expandDirectory: displayText is (value ?? display)
+             .trimEnd() first -- a recent directory whose name
+             ends in whitespace expands without it -- then the
+             directory branch adds a trailing separator,
+             selection reset; the caller's refresh recomputes
+             the listing for the new query *)
+          let value = trim_end_unicode opt.value in
           let path =
-            if String.ends_with ~suffix:"/" opt.value then opt.value
-            else opt.value ^ "/"
+            if String.ends_with ~suffix:"/" value then value
+            else value ^ "/"
           in
           let state = replace state ac.index state.cursor path in
           ({ state with autocomplete = Some { ac with selected = 0; confirming = None } }, Continue)
       | Some opt when opt.is_directory && ac.mode = Reference ->
+          let value = trim_end_unicode opt.value in
           let path =
-            if String.ends_with ~suffix:"/" opt.value then opt.value
-            else if String.ends_with ~suffix:"\\" opt.value then
-              String.sub opt.value 0 (String.length opt.value - 1) ^ "/"
-            else opt.value ^ "/"
+            if String.ends_with ~suffix:"/" value then value
+            else if String.ends_with ~suffix:"\\" value then
+              String.sub value 0 (String.length value - 1) ^ "/"
+            else value ^ "/"
           in
           let state = replace state ac.index state.cursor ("@" ^ path) in
           ({ state with autocomplete = Some { ac with selected = 0; confirming = None } }, Continue)

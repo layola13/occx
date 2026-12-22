@@ -4906,9 +4906,35 @@ let switch_session state (session : Session.t) =
                ~now:(Unix.gettimeofday ()))
     | split -> split
   in
+  (* draft-stash.ts + prompt/index.tsx onCleanup/onMount: only a
+     non-empty prompt text is stashed, as {prompt, cursor} -- the
+     remounted composer starts in normal mode with a fresh
+     textarea (no undo/selection/autocomplete) and a reset
+     history index, whatever mode the draft was typed in. An
+     empty composer stashes nothing and drops any older entry. *)
   let tab_drafts =
-    (outgoing, state.input)
-    :: List.filter (fun (id, _) -> id <> outgoing) state.tab_drafts
+    let rest =
+      List.filter (fun (id, _) -> id <> outgoing) state.tab_drafts
+    in
+    if state.input.Tui_input.text = "" then rest
+    else
+      ( outgoing,
+        {
+          state.input with
+          Tui_input.mode = Tui_input.Normal;
+          anchor = None;
+          history_index = 0;
+          draft = None;
+          undo = [];
+          redo = [];
+          autocomplete = None;
+          dismissed = None;
+          goal_col = None;
+          cursor =
+            min state.input.Tui_input.cursor
+              (String.length state.input.Tui_input.text);
+        } )
+      :: rest
   in
   let tab_scroll =
     (outgoing, save_scroll_anchor state)
@@ -4925,15 +4951,23 @@ let switch_session state (session : Session.t) =
       | Some anchor -> anchor
       | None -> None
   in
-  let input =
+  (* takeDraft consumes the entry on restore; the history list is
+     the provider's live one, not the save-time copy *)
+  let input, tab_drafts =
     match List.assoc_opt (Session.id session) tab_drafts with
-    | Some draft when Session.id session <> outgoing ->
-        {
-          draft with
-          Tui_input.width = state.input.width;
-          paste_full = state.input.paste_full;
-        }
-    | _ -> Tui_input.fresh state.input
+    | Some draft
+      when Session.id session <> outgoing
+           && draft.Tui_input.text <> "" ->
+        ( {
+            draft with
+            Tui_input.width = state.input.width;
+            paste_full = state.input.paste_full;
+            history = state.input.history;
+          },
+          List.filter
+            (fun (id, _) -> id <> Session.id session)
+            tab_drafts )
+    | _ -> (Tui_input.fresh state.input, tab_drafts)
   in
   (* stash the outgoing session's live turn (it may still be
      running concurrently) and restore the target's *)

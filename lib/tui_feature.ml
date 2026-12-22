@@ -39,13 +39,13 @@ let message_copy_text (message : Message.t) =
 let restored_prompt_text (message : Message.t) =
   match message with Message.User m -> Some m.text | _ -> None
 
-(* component/prompt/draft-stash.ts appendPrompt: restored text is
-   appended after anything already typed, separated by a blank
-   line; empty draft takes the restored text as-is. *)
+(* prompt/history.tsx appendPrompt: restored text is appended
+   after anything already typed, separated by a blank line;
+   empty draft takes the restored text as-is, and an empty
+   restored text still leaves the separator behind a draft
+   (text = prompt.text ? prompt.text + "\n\n" : ""). *)
 let append_prompt draft restored =
-  if draft = "" then restored
-  else if restored = "" then draft
-  else draft ^ "\n\n" ^ restored
+  if draft = "" then restored else draft ^ "\n\n" ^ restored
 
 (* ---------- diff viewer (diff-viewer.tsx) ---------- *)
 
