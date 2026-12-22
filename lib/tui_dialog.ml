@@ -402,15 +402,35 @@ let visible_options (state : state) =
       in
       let matches, picked =
         if free_dialog then
+          (* dialogs/free_models.rs options: fuzzysort returns
+             equal scores in heap order, so matches re-sort by
+             score, then server order (order_rank), and only then
+             favorites-at-open first (stable). Recent order does
+             not rank a search. *)
+          let scores = Array.make (List.length rows) 0.0 in
           ( Fuzzy.go ~threshold:0.0
               ~keys:(fun (item : item) -> [ Some item.title ])
-              ~score_fn:(fun scores _combined _index ->
-                match scores with [ score ] -> score | _ -> 0.0)
+              ~score_fn:(fun key_scores _combined index ->
+                match key_scores with
+                | [ score ] ->
+                    scores.(index) <- score;
+                    score
+                | _ -> 0.0)
               (String.lowercase_ascii needle) rows
-            |> List.stable_sort (fun a b ->
-                   compare
-                     (not arr.(a).favorite_priority)
-                     (not arr.(b).favorite_priority)),
+            |> List.sort (fun a b ->
+                   match
+                     compare
+                       (not arr.(a).favorite_priority)
+                       (not arr.(b).favorite_priority)
+                   with
+                   | 0 -> (
+                       match compare scores.(b) scores.(a) with
+                       | 0 ->
+                           compare
+                             (Option.value arr.(a).order_rank ~default:a)
+                             (Option.value arr.(b).order_rank ~default:b)
+                       | other -> other)
+                   | other -> other),
             None )
         else
           let search_found needle =
@@ -1337,15 +1357,17 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                    (Option.value b.recent_rank ~default:max_int)
                in
                if recent <> 0 then recent else compare ia ib)
-      |> List.map snd
     in
     let options =
       models
-      |> List.mapi (fun index model ->
+      |> List.map (fun (index, model) ->
              make_item
                ~value:(model.provider_id ^ "/" ^ model.model_id)
                ~title:model.name
                ~search_description:model.provider_name
+               (* order_rank is the server position: a search's
+                  equal scores keep it, not the favorites/recent
+                  list order above *)
                ~order_rank:index
                ?detail:model.detail_text
                ?footer:(if model.favorite then Some "*" else None)
@@ -1525,17 +1547,30 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       List.partition (fun model -> not (free_group model)) catalog
     in
     let options =
-      List.map
-        (fun model ->
-          item_of ~category:(I18n.tr "Favorites") ~description:model.provider_name
-            ?order_rank:(order_rank model) model)
-        favorites
-      @ List.map
+      if not connected then
+        (* dialogs/model.rs Catalog::options, not connected (an
+           integration was named, else free_models shows): rows
+           carry no category and do not collapse; the free-first
+           catalog order stands, with favorites at open first
+           (stable). No Favorites/Recent sections. *)
+        catalog
+        |> List.stable_sort (fun a b ->
+               compare (not a.favorite) (not b.favorite))
+        |> List.map (fun model ->
+               item_of ~category:"" ?order_rank:(order_rank model)
+                 model)
+      else
+        List.map
           (fun model ->
-            item_of ~category:(I18n.tr "Recent") ~description:model.provider_name
+            item_of ~category:(I18n.tr "Favorites") ~description:model.provider_name
               ?order_rank:(order_rank model) model)
-          recents
-      @ collapsed paid @ collapsed free
+          favorites
+        @ List.map
+            (fun model ->
+              item_of ~category:(I18n.tr "Recent") ~description:model.provider_name
+                ?order_rank:(order_rank model) model)
+            recents
+        @ collapsed paid @ collapsed free
     in
     create ?theme ?color_enabled ?current ~kind:Model ~size:Large
       ~title:
@@ -2074,29 +2109,31 @@ let with_filter (state : state) filter =
       in
       find 0 options
     in
+    (* ui/select.rs options_changed: a remembered row that is
+       gone reconciles to the clamped index, never past the end
+       of the cleared list; a focusTarget/current that is gone
+       leaves that preserved/clamped selection standing. *)
+    let clamped =
+      let count = List.length (visible_options { state with filter = "" }) in
+      max 0 (min state.selected (max 0 (count - 1)))
+    in
+    let preserved =
+      if state.preserve_selection || not state.focus_current then
+        match selected_option state with
+        | Some previous -> (
+            match find_value previous.value with
+            | Some index -> index
+            | None -> clamped)
+        | None -> clamped
+      else clamped
+    in
     match target with
     | Some value -> (
         match find_value value with
         | Some index ->
             { state with filter; selected = index; navigated = false; scroll_offset = 0; scroll_reveal = true }
-        | None -> { state with filter })
-    | None ->
-        if state.preserve_selection || not state.focus_current then
-          match selected_option state with
-          | None -> { state with filter }
-          | Some previous -> (
-              match find_value previous.value with
-              | Some index -> { state with filter; selected = index }
-              | None -> { state with filter })
-        else
-          let count =
-            List.length (visible_options { state with filter = "" })
-          in
-          {
-            state with
-            filter;
-            selected = max 0 (min state.selected (max 0 (count - 1)));
-          }
+        | None -> { state with filter; selected = preserved })
+    | None -> { state with filter; selected = preserved }
 
 (* dialog-select.tsx keymap: navigation/submit resolve through
    the dialog.select.* keybind registry; escape/ctrl+c close,
