@@ -1081,10 +1081,13 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
 let onboarding_of data =
   (not (Tui_sidebar.onboarding_dismissed ()))
   && not
-    (List.exists
-       (fun (model : Tui_dialog.model_entry) ->
-         not (model.free && model.provider_id = "opencode"))
-       data.models)
+       (List.exists
+          (fun (item : Connect.integration) -> item.connections <> [])
+          data.integrations
+       || List.exists
+            (fun (model : Tui_dialog.model_entry) ->
+              model.provider_id <> "opencode")
+            data.models)
 
 (* --- state construction --- *)
 
@@ -3859,19 +3862,10 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                      Model_preference.toggle_favorite
                        { Model_preference.provider_id; model_id }
                    in
-                   let models =
-                     List.map
-                       (fun (m : Tui_dialog.model_entry) ->
-                         if
-                           m.provider_id = provider_id
-                           && m.model_id = model_id
-                         then { m with favorite = enabled }
-                         else m)
-                       !state.models
-                   in
+                   (* new designs: marker updates in place, the
+                      list does not reorder until reopened *)
                    state :=
-                     Tui_app.reopen_dialog
-                       { !state with models } Tui_app.Models
+                     Tui_app.model_favorite_toggled !state value enabled
                | None -> ());
               draw ~force:true ();
               true
@@ -4229,6 +4223,23 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                   ());
              true
          | Model_selected value ->
+             (* local.model.set(..., { recent: true }) /
+                cycleFavorite: persist + in-memory recent rank *)
+             (match String.index_opt value '/' with
+              | Some slash ->
+                  Model_preference.add_recent
+                    {
+                      Model_preference.provider_id =
+                        String.sub value 0 slash;
+                      model_id =
+                        String.sub value (slash + 1)
+                          (String.length value - slash - 1);
+                    };
+                  state := Tui_app.with_recent_model !state value
+              | None -> ());
+             hooks.on_model_selected value;
+             true
+         | Model_cycled value ->
              hooks.on_model_selected value;
              true
          | Agent_selected value ->
