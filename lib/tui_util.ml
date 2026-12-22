@@ -2312,6 +2312,112 @@ let collapse_tool_output output max_lines max_chars =
         true )
     else (preview, true)
 
+(* util/collapse-tool-output.ts collapseTail: the tail of the
+   output under an "(N earlier lines)" label, char-truncated from
+   the front of the kept tail. *)
+let collapse_tail output max_lines max_chars =
+  let lines = String.split_on_char '\n' output in
+  if
+    List.length lines <= max_lines
+    && List.length (codepoints output) <= max_chars
+  then output
+  else
+    let count = max 1 (List.length lines - max 0 (max_lines - 1)) in
+    let label =
+      Printf.sprintf "(%d earlier %s)" count
+        (if count = 1 then "line" else "lines")
+    in
+    if max_lines <= 1 then label
+    else
+      let kept =
+        List.filteri
+          (fun i _ -> i >= List.length lines - (max_lines - 1))
+          lines
+      in
+      let preview = codepoints (String.concat "\n" kept) in
+      let available = max_chars - List.length (codepoints label) - 1 in
+      if available <= 0 then label
+      else
+        let tail =
+          List.filteri
+            (fun i _ -> i >= List.length preview - available)
+            preview
+        in
+        label ^ "\n" ^ String.concat "" (List.map snd tail)
+
+(* util/collapse-tool-output.ts collapseShellCommand: the command
+   counts wrapped lines at [line_width] cells (a newline or a wrap
+   both start a line) and stops at [max_lines], ending in "…"
+   (dropping the last kept grapheme first when the line is full). *)
+let collapse_shell_command input max_lines line_width =
+  let visible = ref [] in
+  let lines = ref 1 in
+  let width = ref 0 in
+  let overflow =
+    List.exists
+      (fun segment ->
+        if segment = "\n" then
+          if !lines >= max_lines then true
+          else begin
+            visible := segment :: !visible;
+            incr lines;
+            width := 0;
+            false
+          end
+        else
+          let next = string_width segment in
+          if !width + next > line_width then
+            if !lines >= max_lines then true
+            else begin
+              incr lines;
+              width := next;
+              visible := segment :: !visible;
+              false
+            end
+          else begin
+            visible := segment :: !visible;
+            width := !width + next;
+            false
+          end)
+      (graphemes input)
+  in
+  if not overflow then (input, false, !lines)
+  else begin
+    (if !width >= line_width then
+       match !visible with
+       | removed :: rest ->
+           visible := rest;
+           if removed <> "\n" then width := !width - string_width removed
+       | [] -> ());
+    (String.concat "" (List.rev !visible) ^ "…", true, !lines)
+  end
+
+(* util/collapse-tool-output.ts collapseShellOutput: command and
+   output share the line/char budget; the output keeps its tail. *)
+let collapse_shell_output input output max_lines max_chars =
+  if input = "" then
+    let _, overflow = collapse_tool_output output max_lines max_chars in
+    ( input,
+      (if overflow then collapse_tail output max_lines max_chars
+       else output),
+      overflow )
+  else
+    let command_lines = min 2 max_lines in
+    let line_chars = max 1 (max_chars / max 1 max_lines) in
+    let command, command_overflow, command_line_count =
+      collapse_shell_command input command_lines line_chars
+    in
+    if output = "" then (command, output, command_overflow)
+    else
+      let lines = max 1 (max_lines - command_line_count - 1) in
+      let chars =
+        max 1 (max_chars - List.length (codepoints command) - 2)
+      in
+      let _, overflow = collapse_tool_output output lines chars in
+      ( command,
+        (if overflow then collapse_tail output lines chars else output),
+        command_overflow || overflow )
+
 (* --- prompt/parse.ts --- *)
 
 type file_line_range = {
