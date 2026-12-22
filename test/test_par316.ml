@@ -5,9 +5,9 @@
    component/todo-item.tsx; read as text only).
 
    Gaps fixed:
-   - parseApplyPatchFiles drops only undefined fields: a file
-     with an empty type/relativePath still renders a patched
-     block instead of falling back to the Patching header.
+   - parseApplyPatchFiles empty-field handling (corrected by
+     par320: !type || !relativePath || !filePath drops the file,
+     so empty strings fall back to the Patching header).
    - subagentModelLabel "#": the empty label is falsy upstream,
      so no " · " separator is appended to the subagent row.
    - TurnTokenUsage verbose lists every step's tools whatever
@@ -48,7 +48,7 @@ let completed ?metadata ?(content = []) input =
 let render ?(color = false) ?(width = 80) part =
   Tui_message.tool_part_lines ~color ~width part
 
-(* --- parseApplyPatchFiles: empty strings are not undefined --- *)
+(* --- parseApplyPatchFiles: empty type/path are falsy, drop --- *)
 let () =
   let file fields =
     Message.Object
@@ -79,10 +79,8 @@ let () =
                  ]
                [ str "patchText" "*** Update File: a.ml" ])))
   in
-  check "patch empty type renders patched block"
-    (contains text "← Patched a.ml");
-  check "patch empty type not patching fallback"
-    (not (contains text "Patching"));
+  check "patch empty type falls back to patching"
+    (contains text "Patching a.ml" && not (contains text "← Patched"));
   let text =
     join
       (render
@@ -103,8 +101,8 @@ let () =
                  ]
                [ str "patchText" "*** Update File: a.ml" ])))
   in
-  check "patch empty path renders patched block"
-    (contains text "← Patched");
+  check "patch empty path falls back to patching"
+    (contains text "Patching a.ml" && not (contains text "← Patched"));
   (* a missing patch field still drops the file *)
   let text =
     join

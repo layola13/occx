@@ -3528,7 +3528,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
       "figure"; "footer"; "form"; "frame"; "frameset"; "h1"; "h2"; "h3";
       "h4"; "h5"; "h6"; "head"; "header"; "hr"; "html"; "iframe";
       "legend"; "li"; "link"; "main"; "menu"; "menuitem"; "nav";
-      "noframes"; "ol"; "optgroup"; "option"; "p"; "param"; "section";
+      "noframes"; "ol"; "optgroup"; "option"; "p"; "param"; "search"; "section";
       "source"; "summary"; "table"; "tbody"; "td"; "tfoot"; "th";
       "thead"; "title"; "tr"; "track"; "ul" ]
   in
@@ -3554,15 +3554,30 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
       && t.[2] >= 'A' && t.[2] <= 'Z'
     then Some ">"
     else if
+      (* CommonMark type 1: the tag name must be followed by
+         whitespace, '>' or end of line, so <prefix>/<scriptx>
+         (and </prex>) are not HTML blocks at all -- without the
+         boundary they would swallow everything up to a closing
+         tag that never comes *)
       List.exists
         (fun tag ->
-          starts_with ("<" ^ tag) lower || starts_with ("</" ^ tag) lower)
+          let boundary prefix =
+            starts_with prefix lower
+            && (String.length lower = String.length prefix
+               || String.contains " \t>" lower.[String.length prefix])
+          in
+          boundary ("<" ^ tag) || boundary ("</" ^ tag))
         [ "pre"; "script"; "style"; "textarea" ]
     then
       let tag =
         List.find
           (fun tag ->
-            starts_with ("<" ^ tag) lower || starts_with ("</" ^ tag) lower)
+            let boundary prefix =
+              starts_with prefix lower
+              && (String.length lower = String.length prefix
+                 || String.contains " \t>" lower.[String.length prefix])
+            in
+            boundary ("<" ^ tag) || boundary ("</" ^ tag))
           [ "pre"; "script"; "style"; "textarea" ]
       in
       Some ("</" ^ tag)
@@ -5070,11 +5085,16 @@ let metadata_files metadata =
                     json_number fields "additions",
                     json_number fields "deletions" )
                 with
-                | Some type_, Some path, Some _file_path, Some patch,
-                  Some additions, Some deletions ->
-                    (* parseApplyPatchFiles drops only undefined
-                       fields: an empty type/path still renders
-                       (label falls to the patched branch) *)
+                | Some type_, Some path, Some file_path, Some patch,
+                  Some additions, Some deletions
+                  when type_ <> "" && path <> "" && file_path <> "" ->
+                    (* parseApplyPatchFiles: !type || !relativePath
+                       || !filePath drops the file, so an empty
+                       string (kept by the ?? fallbacks above, e.g.
+                       type="" beside status="added", or file=""
+                       beside a relativePath) is dropped just like a
+                       missing field; only patch/additions/deletions
+                       are undefined-checked, so ""/0 there render *)
                     Some (type_, path, patch, additions, deletions)
                 | _ -> None)
            | _ -> None)
