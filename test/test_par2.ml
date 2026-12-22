@@ -20,12 +20,12 @@ let () =
        "  hello copy  "));
   let state = Tui_app.create tui in
   let _state, action = Tui_app.dispatch_slash state "copy" in
-  assert (action = Tui_app.Copy_selection "hello copy");
+  assert (action = Tui_app.Copy_with_toast ("hello copy", "Message copied to clipboard!", "Failed to copy to clipboard"));
   let _state, action = Tui_app.dispatch_command state "session.copy.id" in
-  assert (action = Tui_app.Copy_selection (Session.id session));
+  assert (action = Tui_app.Copy_with_toast (Session.id session, "Session ID copied to clipboard!", "Failed to copy session ID"));
   let _state, action = Tui_app.dispatch_command state "session.copy" in
   (match action with
-   | Tui_app.Copy_selection text ->
+   | Tui_app.Copy_with_toast (text, _, _) ->
        assert (String.length text > 0)
    | _ -> assert false);
   print_endline "test_par2 ok"
