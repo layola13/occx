@@ -6553,6 +6553,62 @@ let composer_history_entry state : Tui_input.history_entry =
     files = state.input.files;
   }
 
+(* prompt/index.tsx argumentSlash: a keymap slash command with
+   slash.arguments (cd/rename/btw and plugin equivalents), head
+   at offset 0 of the untrimmed expanded text, /\s/ separator.
+   It runs locally in either mode, before the agent/model
+   checks, and clearPrompt retains it in history only as a
+   long/attached draft (clear_retains_entry). *)
+let argument_slash state raw =
+  match Tui_input.slash_head_js raw with
+  | None -> false
+  | Some (name, _) ->
+      name = "cd"
+      || (name = "rename" && not (is_home state))
+      || (name = "btw"
+          && not (List.mem "opencode.btw" state.plugin_disabled))
+      || List.exists
+           (fun (o : Tui_input.completion_option) ->
+             o.takes_arguments
+             && (o.value = name || List.mem name o.aliases))
+           (candidates_for state).commands
+
+(* prompt/index.tsx clearPrompt retention, on a submitted entry:
+   trimmed text of 20+ UTF-16 units, pasted chips, files, or
+   agents (file/reference mentions are file parts; a skill-only
+   mention does not retain). *)
+let clear_retains_entry (entry : Tui_input.history_entry) =
+  Tui_input.utf16_length (Tui_input.trim_unicode entry.text)
+  >= Tui_input.draft_retention_min_chars
+  || entry.pasted <> [] || entry.files <> []
+  || List.exists
+       (fun (m : Tui_input.mention) ->
+         m.kind = Tui_input.File || m.kind = Tui_input.Agent
+         || m.kind = Tui_input.Reference)
+       entry.mentions
+
+(* prompt/index.tsx promptModelWarning: no model selection ->
+   warning toast (3000ms); DialogIntegration opens only when no
+   provider is connected (useConnected). The composer keeps its
+   draft and nothing is submitted or recorded. *)
+let prompt_model_warning state =
+  let connected =
+    List.exists
+      (fun (item : Connect.integration) -> item.connections <> [])
+      state.integrations
+    || List.exists
+         (fun (model : Tui_dialog.model_entry) ->
+           model.provider_id <> "opencode")
+         state.models
+  in
+  let state =
+    show_toast state
+      (Tui_screens.toast_make ~variant:Tui_screens.Toast_warning
+         ~duration_ms:3000 "Connect an integration to send prompts")
+  in
+  if connected then (state, Continue)
+  else (open_dialog state Connect, Connect_prompt_warning)
+
 (* dialog-session-list.tsx rebuilds its options from the search
    signal, scope preference, pins and delete arm; DialogSelect
    preserveSelection keeps the selected row by value across those
@@ -9384,30 +9440,21 @@ and dispatch_command state command =
          prompt text. *)
       let raw = Tui_input.expanded_text state.input in
       let text = Tui_input.trim_unicode raw in
-      let argument_slash =
-        match Tui_input.slash_head_js raw with
-        | None -> false
-        | Some (name, _) ->
-            name = "cd"
-            || (name = "rename" && not (is_home state))
-            || (name = "btw"
-                && not (List.mem "opencode.btw" state.plugin_disabled))
-            || List.exists
-                 (fun (o : Tui_input.completion_option) ->
-                   o.takes_arguments
-                   && (o.value = name || List.mem name o.aliases))
-                 (candidates_for state).commands
-      in
       if text = "" then (state, Continue)
       else if
         state.input.Tui_input.mode = Tui_input.Shell
         || text = "exit" || text = "quit" || text = ":q"
-        || argument_slash
+        || argument_slash state raw
       then
         ( show_toast state
             (Tui_screens.toast_make ~variant:Tui_screens.Toast_warning
                "This prompt cannot be queued"),
           Continue )
+      else if (tui state).Tui.agent = "" then
+        (* submitInner: no current agent returns silently, the
+           draft stays in the composer *)
+        (state, Continue)
+      else if (tui state).Tui.model = "" then prompt_model_warning state
       else
         (* server commands are queueable (autocomplete queueable):
            session.command with delivery queue admits the
@@ -11223,28 +11270,8 @@ let submit_prompt_inner ?(files = []) ?(mentions = []) ?(admit = true) state tex
   | Some [] ->
       ( set_toast state (Some "Usage: /secret <NAME>"), Continue )
   | None ->
-  if (tui state).Tui.model = "" then
-    (* prompt/index.tsx promptModelWarning: no model selection ->
-       warning toast (3000ms); DialogIntegration opens only when
-       no provider is connected (useConnected), and signing in
-       there just closes (no model-picker return). The prompt is
-       not submitted and no user message is added. *)
-    let connected =
-      List.exists
-        (fun (item : Connect.integration) -> item.connections <> [])
-        state.integrations
-      || List.exists
-           (fun (model : Tui_dialog.model_entry) ->
-             model.provider_id <> "opencode")
-           state.models
-    in
-    let state =
-      show_toast state
-        (Tui_screens.toast_make ~variant:Tui_screens.Toast_warning
-           ~duration_ms:3000 "Connect an integration to send prompts")
-    in
-    if connected then (state, Continue)
-    else (open_dialog state Connect, Connect_prompt_warning)
+  if (tui state).Tui.agent = "" then (state, Continue)
+  else if (tui state).Tui.model = "" then prompt_model_warning state
   else if is_running state then
     (* prompt/index.tsx submit() defaults to steer: admitted at
        once as a pending row, delivered before the agent's next
@@ -11303,15 +11330,27 @@ let parse_slash_head trimmed =
 
 let submit_prompt ?(files = []) ?(mentions = []) state text =
   let trimmed = Tui_input.trim_unicode text in
+  (* prompt/index.tsx submitInner parses the slash head on the
+     untrimmed inputText: a leading space or newline makes
+     "/cd /tmp" an ordinary prompt, not a command. /secret is
+     an ococ-only masked entry and keeps its trimmed match, so
+     a stray leading space cannot send it to the model. *)
+  let secret_like =
+    match parse_slash_head trimmed with
+    | Some ("secret", _) -> true
+    | _ -> false
+  in
   (* Reply-with-quote fold: ordinary prompts carry the quote;
      resolvable slash/plugin commands run bare and keep the
      card for the next prompt. No model -> warning path in
      submit_prompt_inner must not eat the card either. *)
   let command_like =
-    match parse_slash_head trimmed with
+    secret_like
+    ||
+    match parse_slash_head text with
     | None -> false
     | Some (name, _) ->
-        name = "secret" || name = "goal" || name = "reply"
+        name = "goal" || name = "reply"
         || name = "reply-clear"
         || Tui_slash.resolve name <> None
         || List.exists
@@ -11325,8 +11364,9 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
       (state, text)
     else fold_reply_target state text
   in
-  let trimmed = Tui_input.trim_unicode text in
-  match parse_slash_head trimmed with
+  match
+    if secret_like then Some ("secret", "") else parse_slash_head text
+  with
   | Some (name, _) when name = "secret" ->
       submit_prompt_inner ~files state text
   | Some ("reply", _) -> dispatch_command state "messages.reply"
@@ -13274,7 +13314,18 @@ and step_input state key =
     when Tui_input.trim_unicode state.input.Tui_input.text = ""
          && state.input.Tui_input.autocomplete = None
          && queued_for_current state <> [] ->
-      (* onEmptySubmit: blank Enter steers the next queued prompt *)
+      (* onEmptySubmit: blank Enter steers the next queued
+         prompt. In normal mode submitInner runs the agent/model
+         checks first; a blank shell Enter promotes directly. *)
+      if
+        state.input.Tui_input.mode = Tui_input.Normal
+        && (tui state).Tui.agent = ""
+      then (state, Continue)
+      else if
+        state.input.Tui_input.mode = Tui_input.Normal
+        && (tui state).Tui.model = ""
+      then prompt_model_warning state
+      else
       let index, entry = List.hd (queued_for_current state) in
       !pending_update_hook entry.pending_session_id entry.pending_id
         `Steer;
@@ -13362,34 +13413,121 @@ and step_input state key =
   | Tui_input.Open_editor text -> (state, Open_editor text)
   | Tui_input.Run_command name -> dispatch_slash state name
   | Tui_input.Submit { text; mode; files } -> (
-      (* prompt-history.jsonl append (history.tsx append) *)
-      (match List.rev state.input.Tui_input.history with
-       | entry :: _ ->
-           ignore
-             (Prompt_attach.append_history
-                (Platform.Paths.current ()).Platform.Paths.state
-                (List.rev (List.tl (List.rev state.input.Tui_input.history)))
-                entry)
-       | [] -> ());
-      match mode with
-      | Tui_input.Shell -> (state, Shell_command text)
-      | Tui_input.Normal ->
-          (* sendable: kept attachments that cannot be read again
-             are dropped from the submit and named in a warning *)
-          let state =
-            match Prompt_attach.unreadable_names files with
-            | [] -> state
-            | names ->
-                show_toast state
-                  (Tui_screens.toast_make
-                     ~variant:Tui_screens.Toast_warning
-                     (Printf.sprintf
-                        "Could not read %s again, so the prompt was sent \
-                         without %s"
-                        (String.concat ", " names)
-                        (if List.length names = 1 then "it" else "them")))
-          in
-          submit_prompt ~files ~mentions:submitted_mentions state text)
+      (* The submitted entry Tui_input.submit appended (or the
+         identical previous one a consecutive duplicate kept). *)
+      let entry : Tui_input.history_entry =
+        match List.rev state.input.Tui_input.history with
+        | entry :: _ -> entry
+        | [] ->
+            {
+              text;
+              mode;
+              pasted = [];
+              mentions = submitted_mentions;
+              files;
+            }
+      in
+      let appended =
+        match List.rev history_before with
+        | last :: _ -> last <> entry
+        | [] -> true
+      in
+      let secret_like =
+        match parse_slash_head (Tui_input.trim_unicode text) with
+        | Some ("secret", _) -> true
+        | _ -> false
+      in
+      let drop_appended state =
+        sync_input
+          {
+            state with
+            input =
+              { state.input with Tui_input.history = history_before };
+          }
+      in
+      let record_history () =
+        (* prompt-history.jsonl append (history.tsx append) *)
+        if appended then
+          ignore
+            (Prompt_attach.append_history
+               (Platform.Paths.current ()).Platform.Paths.state
+               history_before entry)
+      in
+      if argument_slash state text then begin
+        (* submitInner argument slash: clearPrompt, then run --
+           in shell mode too, never as a shell command, and the
+           mode survives clearPrompt. History keeps the draft
+           only under clearPrompt retention, and the agent/model
+           checks do not gate it. *)
+        let state =
+          if clear_retains_entry entry then begin
+            record_history ();
+            state
+          end
+          else drop_appended state
+        in
+        let state =
+          sync_input
+            {
+              state with
+              input = { state.input with Tui_input.mode = entry.mode };
+            }
+        in
+        submit_prompt ~files ~mentions:submitted_mentions state text
+      end
+      else if secret_like then
+        (* /secret is masked write-only: the typed line (name and
+           any discarded value) never lands in prompt history *)
+        submit_prompt ~files ~mentions:submitted_mentions
+          (drop_appended state) text
+      else if (tui state).Tui.agent = "" || (tui state).Tui.model = ""
+      then begin
+        (* submitInner agent/model checks run before the snapshot
+           clear and history.append: the draft stays in the
+           composer, cursor at the end, nothing recorded *)
+        let input =
+          {
+            state.input with
+            Tui_input.text = entry.text;
+            cursor = String.length entry.text;
+            anchor = None;
+            mode = entry.mode;
+            pasted = entry.pasted;
+            mentions = entry.mentions;
+            files = entry.files;
+            history = history_before;
+            history_index = 0;
+            draft = None;
+          }
+        in
+        let state = sync_input { state with input } in
+        if (tui state).Tui.agent = "" then (state, Continue)
+        else prompt_model_warning state
+      end
+      else begin
+        record_history ();
+        match mode with
+        | Tui_input.Shell -> (state, Shell_command text)
+        | Tui_input.Normal ->
+            (* sendable: kept attachments that cannot be read
+               again are dropped from the submit and named in a
+               warning *)
+            let state =
+              match Prompt_attach.unreadable_names files with
+              | [] -> state
+              | names ->
+                  show_toast state
+                    (Tui_screens.toast_make
+                       ~variant:Tui_screens.Toast_warning
+                       (Printf.sprintf
+                          "Could not read %s again, so the prompt was \
+                           sent without %s"
+                          (String.concat ", " names)
+                          (if List.length names = 1 then "it"
+                           else "them")))
+            in
+            submit_prompt ~files ~mentions:submitted_mentions state text
+      end)
 
 (* --- connect subview key handling --- *)
 

@@ -453,20 +453,29 @@ let adjust_chips state a b len =
         | None -> None)
       state.pasted
   in
+  (* A mentionless agent/skill (empty mention text) and a
+     mentionless attachment (empty label) carry no extmark:
+     syncExtmarksWithPromptParts keeps them through any edit
+     (attachment.ts preserveMentionlessPromptAttachments), so an
+     edit spanning their placeholder range never drops them. *)
   let mentions =
     List.filter_map
       (fun (m : mention) ->
-        match adjust_range a b len (m.start, m.stop) with
-        | Some (start, stop) -> Some { m with start; stop }
-        | None -> None)
+        if m.text = "" then Some m
+        else
+          match adjust_range a b len (m.start, m.stop) with
+          | Some (start, stop) -> Some { m with start; stop }
+          | None -> None)
       state.mentions
   in
   let files =
     List.filter_map
       (fun (f : file_chip) ->
-        match adjust_range a b len (f.start, f.stop) with
-        | Some (start, stop) -> Some { f with start; stop }
-        | None -> None)
+        if f.label = "" then Some f
+        else
+          match adjust_range a b len (f.start, f.stop) with
+          | Some (start, stop) -> Some { f with start; stop }
+          | None -> None)
       state.files
   in
   (pasted, mentions, files)

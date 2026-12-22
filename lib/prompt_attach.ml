@@ -273,29 +273,55 @@ let read_local ?(video = false) path max_bytes =
 let decode_file_url value =
   if String.length value < 7 || String.sub value 0 7 <> "file://" then None
   else
+    (* new URL(value) semantics for the file scheme: ASCII tab
+       and newline are removed anywhere, the host is lowercased
+       (LOCALHOST is local), a backslash separates path segments
+       like a slash, dot segments fold (the %2e spellings too),
+       and the query/fragment are not part of the pathname. *)
+    let value =
+      String.concat ""
+        (String.split_on_char '\t' value
+        |> List.map (fun part ->
+               String.concat "" (String.split_on_char '\n' part)
+               |> String.split_on_char '\r'
+               |> String.concat ""))
+    in
     let rest = String.sub value 7 (String.length value - 7) in
+    let rest =
+      let stop =
+        match (String.index_opt rest '?', String.index_opt rest '#') with
+        | Some a, Some b -> min a b
+        | Some a, None -> a
+        | None, Some b -> b
+        | None, None -> String.length rest
+      in
+      String.sub rest 0 stop
+    in
+    let separator =
+      match (String.index_opt rest '/', String.index_opt rest '\\') with
+      | Some a, Some b -> Some (min a b)
+      | Some _ as found, None -> found
+      | None, found -> found
+    in
     let path =
-      match String.index_opt rest '/' with
-      | None -> if rest = "" || rest = "localhost" then Some "/" else None
+      match separator with
+      | None ->
+          let host = String.lowercase_ascii rest in
+          if host = "" || host = "localhost" then Some "/" else None
       | Some slash ->
-          let host = String.sub rest 0 slash in
+          let host =
+            String.lowercase_ascii (String.sub rest 0 slash)
+          in
           if host = "" || host = "localhost" then
-            Some (String.sub rest slash (String.length rest - slash))
+            Some
+              (String.map
+                 (fun c -> if c = '\\' then '/' else c)
+                 (String.sub rest slash (String.length rest - slash)))
           else None
     in
     match path with
     | None -> None
     | Some path ->
-        let path =
-          let stop =
-            match (String.index_opt path '?', String.index_opt path '#') with
-            | Some a, Some b -> min a b
-            | Some a, None -> a
-            | None, Some b -> b
-            | None, None -> String.length path
-          in
-          String.sub path 0 stop
-        in
         let lower = String.lowercase_ascii path in
         let contains sub =
           let rec go i =
@@ -306,6 +332,38 @@ let decode_file_url value =
         in
         if contains "%2f" || contains "%5c" then None
         else
+          (* WHATWG path normalization: "." and ".." segments
+             (including %2e spellings) fold, never past the root;
+             a trailing dot segment keeps the trailing slash *)
+          let path =
+            let segments = String.split_on_char '/' path in
+            let is_dot segment =
+              let segment = String.lowercase_ascii segment in
+              segment = "." || segment = "%2e"
+            in
+            let is_dotdot segment =
+              let segment = String.lowercase_ascii segment in
+              segment = ".." || segment = ".%2e" || segment = "%2e."
+              || segment = "%2e%2e"
+            in
+            let trailing =
+              match List.rev segments with
+              | last :: _ -> last = "" || is_dot last || is_dotdot last
+              | [] -> false
+            in
+            let kept =
+              List.fold_left
+                (fun acc segment ->
+                  if segment = "" || is_dot segment then acc
+                  else if is_dotdot segment then
+                    match acc with _ :: rest -> rest | [] -> []
+                  else segment :: acc)
+                [] segments
+            in
+            "/"
+            ^ String.concat "/" (List.rev kept)
+            ^ if trailing && kept <> [] then "/" else ""
+          in
           let buf = Buffer.create (String.length path) in
           let hex c =
             if c >= '0' && c <= '9' then Some (Char.code c - Char.code '0')
