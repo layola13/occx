@@ -1358,9 +1358,10 @@ let dialog_open state =
 (* dialog-help.tsx: shortcut label from the keybind registry;
    unbound (shortcuts.get undefined) renders as nothing *)
 let palette_shortcut state =
-  match Tui_keybind.keys_for state.screens.keybinds "command.palette.show" with
-  | key :: _ -> key
-  | [] -> ""
+  Option.value
+    (Tui_dialog.shortcut_label state.screens.keybinds
+       "command.palette.show")
+    ~default:""
 
 let new_designs state =
   List.assoc_opt "new-designs" state.screens.experiments_config
@@ -2865,6 +2866,26 @@ let model_favorite_toggled state value enabled =
    an open list rebuilds in place, preserveSelection by value *)
 let set_mcp_servers state mcp_servers =
   let state = { state with mcp_servers } in
+  (* dialog-status.tsx reads the live MCP list: an open Status
+     panel re-renders as servers connect/fail, not a snapshot *)
+  let state =
+    match state.panel with
+    | Some (Status, panel) ->
+        let tui = tui state in
+        {
+          state with
+          panel =
+            Some
+              ( Status,
+                {
+                  (Tui_dialogs.status_panel ~theme:tui.Tui.theme
+                     ~color_enabled:tui.Tui.color_enabled mcp_servers)
+                  with
+                  Tui_dialogs.new_designs = panel.Tui_dialogs.new_designs;
+                } );
+        }
+    | _ -> state
+  in
   match state.dialog with
   | Some (Mcps, dialog) when state.panel = None ->
       let selected =
@@ -5032,19 +5053,36 @@ let palette_dialog_of state ?(filter = "") ?remote_session
   Tui_dialog.command_palette ~theme:tui.Tui.theme
     ~color_enabled:tui.Tui.color_enabled
     ~commands:
-      (List.filter
-         (fun (c : Tui_dialog.command) ->
-           match c.id with
-           | "diff.open" ->
-               not (List.mem "opencode.diff" state.plugin_disabled)
-           | "stats.open" ->
-               not (List.mem "opencode.stats" state.plugin_disabled)
-           | "session.aside" ->
-               not (List.mem "opencode.btw" state.plugin_disabled)
-           | "plugins.list" ->
-               not (List.mem "opencode.plugins" state.plugin_disabled)
-           | _ -> true)
-         state.commands)
+      (state.commands
+      |> List.filter (fun (c : Tui_dialog.command) ->
+             match c.id with
+             | "diff.open" ->
+                 not (List.mem "opencode.diff" state.plugin_disabled)
+             | "stats.open" ->
+                 not (List.mem "opencode.stats" state.plugin_disabled)
+             | "session.aside" ->
+                 not (List.mem "opencode.btw" state.plugin_disabled)
+             | "plugins.list" ->
+                 not (List.mem "opencode.plugins" state.plugin_disabled)
+             | _ -> true)
+      (* command-palette.tsx footer = shortcuts.all(command.id):
+         the live keybind registry, leader expanded, every bound
+         key -- a rebind (or "none") changes the footer, and
+         commands whose binding was never hardcoded (rename
+         ctrl+r, find ctrl+x f,super+f, ...) show theirs.
+         Commands with no registry entry keep their own bind. *)
+      |> List.map (fun (c : Tui_dialog.command) ->
+             if Tui_keybind.keys_for state.screens.keybinds c.id = []
+             then c
+             else
+               {
+                 c with
+                 Tui_dialog.shortcut =
+                   Option.value
+                     (Tui_dialog.shortcut_labels_all
+                        state.screens.keybinds c.id)
+                     ~default:"";
+               }))
     ~home:(is_home state)
     ~settings:
       (List.map
@@ -8467,8 +8505,14 @@ and dispatch_command state command =
       (* themes.setMode returns false when the theme does not
          support the requested mode (single-mode documents) *)
       if Tui_themes.supports_mode state.themes state.theme_name next then
-        let state, action = toggle_theme_mode state in
-        (close_dialog state, action)
+        (* context/theme.tsx setMode pins and persists
+           config theme.mode (pin persist=true), like lock *)
+        let state, _action = toggle_theme_mode state in
+        toggle_setting state "theme.mode"
+          (Tui_dialogs.SString
+             (match next with
+              | Tui_theme.Dark -> "dark"
+              | Tui_theme.Light -> "light"))
       else (close_dialog state, Continue)
   | "theme.mode.lock" ->
       (* app.tsx theme.mode.lock: locked when config theme.mode is
@@ -18531,7 +18575,25 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                        | _ -> state
                    in
                    (state, Continue)
-               | Tui_dialog.Mouse_close -> (close_dialog state, Continue)
+               | Tui_dialog.Mouse_close ->
+                   (* backdrop/esc-label click is dialog.clear():
+                      DialogThemeList onCleanup restores the
+                      initial theme when unconfirmed, and a
+                      Settings-opened picker returns to Settings,
+                      exactly like the escape Close path *)
+                   if dialog_kind = Themes then
+                     let state =
+                       match dialog.Tui_dialog.current with
+                       | Some initial -> fst (set_theme state initial)
+                       | None -> state
+                     in
+                     if state.themes_return_settings then
+                       ( open_dialog
+                           { state with themes_return_settings = false }
+                           Settings,
+                         Continue )
+                     else (close_dialog state, Continue)
+                   else (close_dialog state, Continue)
                | Tui_dialog.Mouse_select value ->
                    select_dialog
                      { state with dialog = Some (dialog_kind, dialog) }
