@@ -4910,7 +4910,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                       Tui_app.terminal_pane_size !state
                     in
                     state :=
-                      Tui_app.open_terminal_pane !state
+                      Tui_app.open_terminal_pane ~id:info.Pty.id !state
                         ~title:info.Pty.title ~cols:(cols + 2) ~rows;
                     if !attach_failed then
                       state :=
