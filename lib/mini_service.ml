@@ -151,6 +151,7 @@ type prompt = {
   (* Prompt file attachments (RunPrompt parts file entries),
      carried through queue/admit so promotion sends them once. *)
   files : Tui_input.file_chip list;
+  mentions : Tui_input.mention list;
   delivery : delivery option;
   skill_command : bool;
   (* Durable admission identity (runtime.queue Admit): the user
@@ -161,13 +162,15 @@ type prompt = {
   admitted_at : int64 option;
 }
 
-let prompt ?(shell = false) ?has_file ?(files = []) ?delivery
-    ?(skill_command = false) ?message_id ?admitted_at text =
+let prompt ?(shell = false) ?has_file ?(files = []) ?(mentions = [])
+    ?delivery ?(skill_command = false) ?message_id ?admitted_at text =
   {
     text;
     shell;
-    has_file = Option.value has_file ~default:(files <> []);
+    has_file =
+      Option.value has_file ~default:(files <> [] || mentions <> []);
     files;
+    mentions;
     delivery;
     skill_command;
     message_id;
@@ -266,6 +269,7 @@ type queued_prompt = {
   delivery : delivery;
   admitted_at : int64;
   files : Tui_input.file_chip list;
+  mentions : Tui_input.mention list;
 }
 
 let pending_label queued =
@@ -1057,24 +1061,46 @@ type menu_state = { selected : int; offset : int; limit : int }
 let menu_create ?(limit = footer_menu_rows) () =
   { selected = 0; offset = 0; limit = max 1 limit }
 
+(* ui/select-controller.ts reconcileSelection/revealSelectionOffset:
+   selection clamps into count, offset reveals it with the window
+   capped at count-limit. *)
 let menu_reconcile state count =
   let selected =
     if count <= 0 then 0 else max 0 (min (count - 1) state.selected)
   in
+  let max_offset = max 0 (count - state.limit) in
   let offset =
-    if selected < state.offset then selected
+    if selected < state.offset then min max_offset selected
     else if selected >= state.offset + state.limit then
-      selected - state.limit + 1
-    else state.offset
+      min max_offset (selected - state.limit + 1)
+    else max 0 (min max_offset state.offset)
   in
-  { state with selected; offset = max 0 offset }
+  { state with selected; offset }
 
+(* moveSelection clamp + moveSelectionOffset: a margin of up to two
+   rows is kept between the selection and the window edge. *)
 let menu_move state count dir =
-  if count <= 0 then menu_reconcile state count
+  if count <= 0 then menu_reconcile state 0
   else
-    menu_reconcile
-      { state with selected = max 0 (min (count - 1) (state.selected + dir)) }
-      count
+    let selected =
+      max 0 (min (count - 1) (state.selected + if dir < 0 then -1 else 1))
+    in
+    let max_offset = max 0 (count - state.limit) in
+    let margin = max 0 (min 2 ((state.limit - 1) / 2)) in
+    let offset =
+      if dir < 0 && selected < state.offset + margin then
+        max 0 (min max_offset (selected - margin))
+      else if dir > 0 && selected > state.offset + state.limit - margin - 1
+      then min max_offset (selected - state.limit + margin + 1)
+      else max 0 (min max_offset state.offset)
+    in
+    { state with selected; offset }
+
+(* createFooterMenuState.reveal (panel page/home/end/isCurrent) *)
+let menu_reveal state count index =
+  menu_reconcile { state with selected = index } count
+
+let menu_rows state count = max 1 (min state.limit count)
 
 let menu_visible state items =
   items
@@ -1118,6 +1144,9 @@ type mention_candidate = {
   description : string option;
   directory : bool;
   mime : string option;
+  (* reference root path (file part url); files resolve [value]
+     against the session directory at select time *)
+  path : string option;
 }
 
 (* Agents: not hidden, mode is not primary (subagents are mentionable);
@@ -1132,9 +1161,11 @@ let agent_mentions agents =
             kind = Mention_agent;
             display = "@" ^ agent.name;
             value = agent.id;
-            description = agent.description;
+            (* footer.prompt.tsx agents carry no description *)
+            description = None;
             directory = false;
             mime = None;
+            path = None;
           })
     agents
 
@@ -1154,10 +1185,16 @@ let file_mentions files =
         directory;
         mime =
           Some (if directory then "application/x-directory" else "text/plain");
+        path = None;
       })
     files
 
-type reference = { name : string; description : string option; source : string }
+type reference = {
+  name : string;
+  description : string option;
+  source : string;
+  path : string;
+}
 
 let reference_mentions references =
   List.map
@@ -1168,8 +1205,11 @@ let reference_mentions references =
         value = reference.name;
         description =
           Some (Option.value reference.description ~default:reference.source);
-        directory = true;
+        (* footer.prompt.tsx references: directory flag is unset
+           (tab selects, never expands) *)
+        directory = false;
         mime = Some "application/x-directory";
+        path = Some reference.path;
       })
     references
 
@@ -1208,6 +1248,718 @@ let apply_mention text cursor candidate =
       in
       ( String.sub text 0 index ^ inserted ^ after,
         index + String.length inserted )
+
+(* ---------- slash completion (footer.prompt.tsx slashOptions) ---------- *)
+
+type slash_command = {
+  name : string;
+  description : string option;
+  source : string option;
+}
+
+type completion_option =
+  | Mention_option of mention_candidate
+  | Slash_option of {
+      name : string;
+      display : string;
+      description : string option;
+      action : [ `Editor | `Settings ] option;
+    }
+
+let completion_display = function
+  | Mention_option candidate -> candidate.display
+  | Slash_option { display; _ } -> display
+
+let completion_description = function
+  | Mention_option candidate -> candidate.description
+  | Slash_option { description; _ } -> description
+
+(* prompt/display.ts slashTriggerIndex: scan slashes from the end;
+   the first whose preceding char is start/whitespace decides, and
+   a query holding whitespace or another slash hides the menu.
+   Byte offsets (the caller converts the codepoint cursor). *)
+let slash_query text cursor =
+  let before = String.sub text 0 (min cursor (String.length text)) in
+  let is_space c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+  let rec find index =
+    if index < 0 then None
+    else if before.[index] <> '/' then find (index - 1)
+    else if index > 0 && not (is_space before.[index - 1]) then
+      find (index - 1)
+    else
+      let query =
+        String.sub before index (String.length before - index)
+      in
+      if
+        String.exists is_space query
+        || String.contains
+             (String.sub query 1 (String.length query - 1))
+             '/'
+      then None
+      else Some (index, String.sub query 1 (String.length query - 1))
+  in
+  find (String.length before - 1)
+
+(* slashOptions: server commands (minus the builtins they would
+   shadow, mcp source suffixed in the display) plus the builtins,
+   sorted by display (localeCompare; byte order for ASCII names).
+   [None] commands = catalog not loaded yet: builtins only, and a
+   typed slash submit waits with "loading commands". *)
+let slash_options commands =
+  let builtin name description action =
+    Slash_option
+      { name; display = "/" ^ name; description = Some description; action }
+  in
+  let builtins =
+    [
+      builtin "editor" "compose in your external editor" (Some `Editor);
+      builtin "settings" "configure Mini transcript output"
+        (Some `Settings);
+      builtin "new" "start a new session" None;
+      builtin "compact" "compact older session context to free space" None;
+    ]
+    @ List.map
+        (fun name -> builtin name "close OpenCode" None)
+        [ "exit"; "quit"; "q" ]
+  in
+  let hidden =
+    List.map
+      (function Slash_option { name; _ } -> name | Mention_option _ -> "")
+      builtins
+  in
+  let server =
+    Option.value commands ~default:[]
+    |> List.filter (fun command -> not (List.mem command.name hidden))
+    |> List.map (fun command ->
+           Slash_option
+             {
+               name = command.name;
+               display =
+                 "/" ^ command.name
+                 ^ if command.source = Some "mcp" then ":mcp" else "";
+               description = command.description;
+               action = None;
+             })
+  in
+  List.sort
+    (fun a b -> String.compare (completion_display a) (completion_display b))
+    (server @ builtins)
+
+(* options memo, slash mode: fuzzysort over name (trimEnd) /
+   display / description with the #line-range stripped from the
+   query; no limit, threshold 0. *)
+let slash_candidates ~query commands =
+  let all = slash_options commands in
+  if query = "" then all
+  else
+    let search = Tui_util.strip_file_line_range query in
+    let arr = Array.of_list all in
+    Fuzzy.go
+      ~keys:(fun option ->
+        [
+          Some
+            (match option with
+             | Slash_option { name; _ } -> Tui_input.trim_end name
+             | Mention_option candidate -> candidate.value);
+          Some (completion_display option);
+          completion_description option;
+        ])
+      ~score_fn:(fun _scores combined _index -> combined)
+      search all
+    |> List.map (fun i -> arr.(i))
+
+(* files memo: a file display is the shortest @path suffix that
+   fits the menu width (directory values drop the trailing empty
+   segment first). *)
+let file_display ~width candidate =
+  let parts = String.split_on_char '/' candidate.value in
+  let parts =
+    if candidate.directory then
+      match List.rev parts with _ :: rest -> List.rev rest | [] -> []
+    else parts
+  in
+  let rec suffixes = function
+    | [] -> []
+    | (_ :: rest) as all ->
+        ("@" ^ String.concat "/" all) :: suffixes rest
+  in
+  let paths = suffixes parts in
+  match
+    List.find_opt (fun path -> Tui_util.string_width path <= width) paths
+  with
+  | Some path -> path
+  | None -> (
+      match List.rev paths with
+      | last :: _ -> last
+      | [] -> candidate.display)
+
+let mention_options ~width ~query ~agents ~files ~references =
+  let candidates = mention_candidates ~query ~agents ~files ~references in
+  List.map
+    (fun candidate ->
+      let candidate =
+        match candidate.kind with
+        | Mention_file ->
+            { candidate with display = file_display ~width candidate }
+        | _ -> candidate
+      in
+      Mention_option candidate)
+    candidates
+
+(* footer.prompt.tsx footerPromptLayout: padding rows when the
+   terminal is tall enough, the menu takes what the textarea
+   leaves (at least one row while options show). Returns
+   (padding, textarea_rows, menu_rows). *)
+let footer_prompt_layout ~height ~lines ~options ~status_rows =
+  let padding = if height >= Mini.textarea_max_rows + footer_menu_rows + 4 then 1 else 0 in
+  let available = max 1 (height - 1 - status_rows - (padding * 2)) in
+  let textarea =
+    max 1
+      (min Mini.textarea_max_rows (available - if options > 0 then 1 else 0))
+  in
+  let rows = min textarea (max 1 lines) in
+  let menu =
+    if options > 0 then
+      max 1 (min footer_menu_rows (min options (available - rows)))
+    else 0
+  in
+  (padding, textarea, menu)
+
+(* ---------- command palette panels (footer.command.tsx) ---------- *)
+
+let panel_list_rows = 10
+let panel_frame_rows = 6
+let subagent_list_rows = 12
+
+(* footerPanelLayout: compact below limit+frame available rows *)
+let panel_layout ~height ?(limit = panel_list_rows) () =
+  let available = max 3 (height - 1) in
+  let compact = available < limit + panel_frame_rows in
+  let frame = if compact then 2 else panel_frame_rows in
+  (compact, frame, max 1 (min limit (available - frame)))
+
+type panel_entry = { item : menu_item; action : string }
+
+let panel_entry ?description ?category ?footer ?current ?keywords ~display
+    ~value ~action () =
+  {
+    item =
+      menu_item ?description ?category ?footer ?current ?keywords ~display
+        ~value ();
+    action;
+  }
+
+(* RunCommandMenuBody entries: Session, Agent, System groups; the
+   subagent/queued rows appear only with live items, variant.list
+   only with variants. *)
+let command_panel_entries ~subagents ~queued_count ~queued_keywords
+    ~variants ~variant_cycle ~clear_shortcut =
+  let session =
+    [
+      panel_entry ~category:"Session" ~display:"Open editor" ~value:""
+        ~footer:"/editor" ~keywords:"editor compose draft external editor"
+        ~action:"editor" ();
+      panel_entry ~category:"Session" ~display:"Show status" ~value:""
+        ~keywords:"status activity model context usage footer"
+        ~action:"status" ();
+    ]
+    @ (match subagents with
+       | Some (footer, keywords) ->
+           [
+             panel_entry ~category:"Session" ~display:"View subagents"
+               ~value:"" ~footer ~keywords ~action:"subagent" ();
+           ]
+       | None -> [])
+    @ [
+        panel_entry ~category:"Session" ~display:"Compact session"
+          ~value:"compact" ~footer:"/compact"
+          ~keywords:"compact session context" ~action:"slash" ();
+        panel_entry ~category:"Session" ~display:"New session" ~value:"new"
+          ~footer:"/new" ~keywords:"new session clear" ~action:"slash" ();
+      ]
+  in
+  let agent =
+    [
+      panel_entry ~category:"Agent" ~display:"Switch agent" ~value:""
+        ~action:"agent" ();
+      panel_entry ~category:"Agent" ~display:"Switch model" ~value:""
+        ~action:"model" ();
+    ]
+    @ (if queued_count > 0 then
+         [
+           panel_entry ~category:"Agent" ~display:"View pending prompts"
+             ~value:""
+             ~footer:(string_of_int queued_count ^ " pending")
+             ~keywords:queued_keywords ~action:"queued" ();
+         ]
+       else [])
+    @ [
+        panel_entry ~category:"Agent" ~display:"Variant cycle" ~value:""
+          ~footer:variant_cycle ~keywords:"variant cycle"
+          ~action:"variant.cycle" ();
+      ]
+    @
+    if variants <> [] then
+      [
+        panel_entry ~category:"Agent" ~display:"Switch model variant"
+          ~value:""
+          ~keywords:("variant variants " ^ String.concat " " variants)
+          ~action:"variant.list" ();
+      ]
+    else []
+  in
+  session @ agent
+  @ [
+      panel_entry ~category:"System" ~display:"Clear screen" ~value:""
+        ?footer:clear_shortcut ~keywords:"clear screen cls redraw"
+        ~action:"clear" ();
+      panel_entry ~category:"System" ~display:"Settings" ~value:""
+        ~footer:"/settings"
+        ~keywords:"/settings settings preferences configuration"
+        ~action:"settings" ();
+      panel_entry ~category:"System" ~display:"Exit" ~value:""
+        ~footer:"/exit" ~keywords:"/exit exit" ~action:"exit" ();
+    ]
+
+(* verbosity.ts presets over the five transcript knobs *)
+type verbosity = Quiet | Default_verbosity | Everything | Custom_verbosity
+
+let verbosity_label = function
+  | Quiet -> "Quiet"
+  | Default_verbosity -> "Default"
+  | Everything -> "Everything"
+  | Custom_verbosity -> "Custom"
+
+let verbosity_knobs (options : Mini.options) =
+  [
+    options.thinking_show;
+    options.tools_show;
+    options.shell_output_show;
+    options.turn_summary_show;
+    options.footer_show;
+  ]
+
+let verbosity_preset = function
+  | Quiet -> [ false; false; false; false; false ]
+  | Default_verbosity -> [ true; false; false; true; true ]
+  | Everything -> [ true; true; true; true; true ]
+  | Custom_verbosity -> []
+
+let match_verbosity options =
+  let knobs = verbosity_knobs options in
+  match
+    List.find_opt
+      (fun level -> verbosity_preset level = knobs)
+      [ Quiet; Default_verbosity; Everything ]
+  with
+  | Some level -> level
+  | None -> Custom_verbosity
+
+let apply_verbosity options level =
+  match verbosity_preset level with
+  | [ thinking; tools; shell; summary; footer ] ->
+      {
+        options with
+        Mini.thinking_show = thinking;
+        tools_show = tools;
+        shell_output_show = shell;
+        turn_summary_show = summary;
+        footer_show = footer;
+      }
+  | _ -> options
+
+(* cycleMiniVerbosity: custom starts from the nearest preset,
+   clamped at both ends; verbosityChange is None when the cycle
+   lands back on the matched level. *)
+let cycle_verbosity options direction =
+  let levels = [ Quiet; Default_verbosity; Everything ] in
+  let current = match_verbosity options in
+  let index =
+    match current with
+    | Custom_verbosity ->
+        let knobs = verbosity_knobs options in
+        let distance level =
+          List.fold_left2
+            (fun acc a b -> if a = b then acc else acc + 1)
+            0 knobs (verbosity_preset level)
+        in
+        let best =
+          List.fold_left
+            (fun (best_index, best_distance) (index, level) ->
+              let d = distance level in
+              if d < best_distance then (index, d)
+              else (best_index, best_distance))
+            (0, max_int)
+            (List.mapi (fun i level -> (i, level)) levels)
+        in
+        fst best
+    | _ ->
+        let rec find i = function
+          | [] -> 0
+          | level :: _ when level = current -> i
+          | _ :: rest -> find (i + 1) rest
+        in
+        find 0 levels
+  in
+  let next = index + direction in
+  if next < 0 then Quiet
+  else if next >= List.length levels then Everything
+  else List.nth levels next
+
+let verbosity_change options direction =
+  let value = cycle_verbosity options direction in
+  if match_verbosity options = value then None else Some value
+
+(* RunSettingsBody entries; [work_spinner] is the configured
+   spinner id (footer drops the block- prefix, dashes to spaces).
+   Saving state is the caller's (the change applies locally). *)
+let settings_panel_entries (options : Mini.options) =
+  let show value = if value then "show" else "hide" in
+  let entry category display footer keywords key =
+    panel_entry ~category ~display ~value:key ~footer ~keywords
+      ~action:("setting:" ^ key) ()
+  in
+  [
+    entry "Transcript" "Verbosity"
+      (verbosity_label (match_verbosity options))
+      ("verbosity quiet default everything custom noise "
+      ^ verbosity_label (match_verbosity options))
+      "verbosity";
+    entry "Transcript" "Thinking" (show options.thinking_show)
+      ("thinking reasoning " ^ show options.thinking_show) "thinking";
+    entry "Transcript" "Tools" (show options.tools_show)
+      ("tools files skills activity work steps intermediate "
+      ^ show options.tools_show)
+      "tools";
+    entry "Transcript" "Shell" (show options.shell_output_show)
+      ("shell tool command output " ^ show options.shell_output_show)
+      "shell_output";
+    entry "Transcript" "Turn summary" (show options.turn_summary_show)
+      ("turn summary agent model duration "
+      ^ show options.turn_summary_show)
+      "turn_summary";
+    entry "Terminal" "Footer details" (show options.footer_show)
+      ("footer status activity model context usage "
+      ^ show options.footer_show)
+      "footer";
+    entry "Terminal" "Splash" (show options.splash_show)
+      ("splash entry exit banner " ^ show options.splash_show) "splash";
+    entry "Terminal" "Monochrome UI"
+      (if options.mono then "on" else "off")
+      ("mono monochrome ascii legacy compat terminal "
+      ^ if options.mono then "on" else "off")
+      "mono";
+    entry "Terminal" "Work spinner"
+      (let spinner = options.work_spinner in
+       let name =
+         if
+           String.length spinner > 6
+           && String.sub spinner 0 6 = "block-"
+         then String.sub spinner 6 (String.length spinner - 6)
+         else spinner
+       in
+       String.map (fun c -> if c = '-' then ' ' else c) name)
+      ("work spinner animation " ^ options.work_spinner) "work_spinner";
+  ]
+
+(* applyMiniSettingChange for one settings row; direction only
+   matters for verbosity/work_spinner (left/right), the show/hide
+   rows toggle, mono flips. [spinners] is the spinner id list. *)
+let apply_setting (options : Mini.options) key direction =
+  match key with
+  | "verbosity" -> (
+      match verbosity_change options direction with
+      | Some level -> apply_verbosity options level
+      | None -> options)
+  | "work_spinner" ->
+      let spinners = Mini.work_spinners in
+      let count = List.length spinners in
+      let rec find index = function
+        | [] -> 0
+        | name :: _ when name = options.work_spinner -> index
+        | _ :: rest -> find (index + 1) rest
+      in
+      let index = find 0 spinners in
+      {
+        options with
+        Mini.work_spinner =
+          List.nth spinners ((index + direction + count) mod count);
+      }
+  | "mono" -> { options with Mini.mono = not options.mono }
+  | "thinking" ->
+      { options with Mini.thinking_show = not options.thinking_show }
+  | "tools" -> { options with Mini.tools_show = not options.tools_show }
+  | "shell_output" ->
+      { options with Mini.shell_output_show = not options.shell_output_show }
+  | "turn_summary" ->
+      { options with Mini.turn_summary_show = not options.turn_summary_show }
+  | "footer" -> { options with Mini.footer_show = not options.footer_show }
+  | "splash" -> { options with Mini.splash_show = not options.splash_show }
+  | _ -> options
+
+(* RunQueuedPromptSelectBody entries *)
+let queued_panel_entries (queued : queued_prompt list) =
+  List.map
+    (fun prompt ->
+      panel_entry
+        ~display:
+          (String.map (fun c -> if c = '\n' then ' ' else c) prompt.text)
+        ~value:prompt.message_id
+        ~footer:
+          (match prompt.delivery with Queue -> "queued" | Steer -> "steering")
+        ~keywords:prompt.text ~action:"queued.select" ())
+    queued
+
+(* footer.command.tsx match(): trimmed empty query keeps order,
+   otherwise fuzzysort over display/category/description/keywords *)
+let match_panel query entries =
+  let text = trim query in
+  if text = "" then entries
+  else
+    let arr = Array.of_list entries in
+    Fuzzy.go
+      ~keys:(fun entry ->
+        [
+          Some entry.item.display;
+          Some entry.item.category;
+          entry.item.description;
+          Some entry.item.keywords;
+        ])
+      ~score_fn:(fun _scores combined _index -> combined)
+      text entries
+    |> List.map (fun i -> arr.(i))
+
+(* ---------- footer menu / panel rendering (footer.menu.tsx) ---------- *)
+
+(* footerMenuText: truncateWidth, three dots in mono *)
+let footer_menu_text ~mono text width =
+  if Tui_util.string_width text <= width then text
+  else if mono then
+    let suffix = String.make (min 3 (max 0 width)) '.' in
+    Tui_util.take_width text (width - String.length suffix) ^ suffix
+  else Tui_util.truncate_width text width
+
+type menu_tone =
+  | Menu_header
+  | Menu_active
+  | Menu_normal
+  | Menu_empty
+  | Menu_title
+  | Menu_search
+  | Menu_border
+
+(* RunFooterMenu rows (border=false): grouped headers/spacers
+   when [grouped], description column aligned past the widest
+   described display, footer right-aligned when it fits. Rows
+   are (tone, plain line) padded to [width]; the caller styles.
+   [rows] is the window height; grouped rows scroll so the
+   selected item stays visible (groupOffset reveal). *)
+let menu_lines ~width ~mono ~grouped ~empty ~selected ~offset ~rows items =
+  let pad = if width < footer_compact_width then 1 else 2 in
+  let available = max 0 (width - (pad * 2)) in
+  let indent = String.make pad ' ' in
+  let line tone text =
+    (tone, Mini.pad width (indent ^ footer_menu_text ~mono text available))
+  in
+  if items = [] then
+    [ line Menu_empty empty ]
+    @ List.init (max 0 (rows - 1)) (fun _ -> (Menu_normal, Mini.pad width ""))
+  else
+    let description_column =
+      let widest =
+        List.fold_left
+          (fun acc (item : menu_item) ->
+            match item.description with
+            | Some _ -> max acc (Tui_util.string_width item.display)
+            | None -> acc)
+          0 items
+      in
+      if widest = 0 then 0 else widest + 2
+    in
+    let item_line index (item : menu_item) =
+      let active = index = selected in
+      let footer =
+        match item.footer with
+        | None -> None
+        | Some footer ->
+            let title = Tui_util.string_width item.display in
+            let primary =
+              not (item.current && footer = "current")
+            in
+            let head = if primary then min 8 title else title in
+            if head + 1 + Tui_util.string_width footer <= available then
+              Some footer
+            else None
+      in
+      let footer_width =
+        match footer with
+        | Some footer -> Tui_util.string_width footer + 1
+        | None -> 0
+      in
+      let display =
+        footer_menu_text ~mono item.display (available - footer_width)
+      in
+      let description =
+        match item.description with
+        | None -> None
+        | Some description ->
+            let remaining = available - description_column - footer_width in
+            if remaining < min 12 (Tui_util.string_width description) then
+              None
+            else Some (footer_menu_text ~mono description remaining)
+      in
+      let left =
+        display
+        ^
+        match description with
+        | None -> ""
+        | Some description ->
+            String.make
+              (max 1
+                 (description_column - Tui_util.string_width item.display))
+              ' '
+            ^ description
+      in
+      let text =
+        match footer with
+        | None -> left
+        | Some footer ->
+            let gap =
+              available - Tui_util.string_width left
+              - Tui_util.string_width footer
+            in
+            if gap < 1 then
+              footer_menu_text ~mono left (available - footer_width)
+              ^ " " ^ footer
+            else left ^ String.make gap ' ' ^ footer
+      in
+      ( (if active then Menu_active else Menu_normal),
+        Mini.pad width (indent ^ text) )
+    in
+    let all_rows =
+      if not grouped then
+        List.mapi (fun index item -> `Item (index, item)) items
+      else
+        let rec build category acc index = function
+          | [] -> List.rev acc
+          | (item : menu_item) :: rest ->
+              let acc, category =
+                if item.category <> "" && item.category <> category then
+                  let acc =
+                    if acc <> [] then `Spacer :: acc else acc
+                  in
+                  (`Header item.category :: acc, item.category)
+                else (acc, category)
+              in
+              build category (`Item (index, item) :: acc) (index + 1) rest
+        in
+        build "" [] 0 items
+    in
+    let start =
+      if grouped then
+        let selected_row =
+          let rec find index = function
+            | [] -> 0
+            | `Item (item_index, _) :: _ when item_index = selected -> index
+            | _ :: rest -> find (index + 1) rest
+          in
+          find 0 all_rows
+        in
+        let max_start = max 0 (List.length all_rows - rows) in
+        if selected_row < offset then min max_start selected_row
+        else if selected_row >= offset + rows then
+          min max_start (selected_row - rows + 1)
+        else min max_start offset
+      else offset
+    in
+    let visible =
+      all_rows
+      |> List.filteri (fun i _ -> i >= start && i < start + rows)
+      |> List.map (function
+           | `Spacer -> (Menu_normal, Mini.pad width "")
+           | `Header label -> line Menu_header label
+           | `Item (index, item) -> item_line index item)
+    in
+    visible
+    @ List.init
+        (max 0 (rows - List.length visible))
+        (fun _ -> (Menu_normal, Mini.pad width ""))
+
+(* PanelShell: blank, title+count+hint/esc header, blank, search
+   input, blank, menu rows, half-block bottom border (omitted in
+   compact/mono). The search field shows the query or the
+   placeholder; the caller parks the cursor on it. *)
+let panel_lines ~width ~height ~mono ~title ~count_visible ~query ~count
+    ~total ~placeholder ~hint ~grouped ~empty ~selected ~offset
+    ?(limit = panel_list_rows) ?rows entries =
+  let compact, frame, limit = panel_layout ~height ~limit () in
+  let rows = Option.value rows ~default:limit in
+  let pad = if width < footer_compact_width || mono then 1 else 2 in
+  let indent = String.make pad ' ' in
+  let count_label =
+    if trim query = "" then string_of_int total
+    else string_of_int count ^ "/" ^ string_of_int total
+  in
+  let header_width = max 0 (width - (pad * 2) - 4) in
+  let show_count =
+    count_visible
+    && Tui_util.string_width title + Tui_util.string_width count_label + 1
+       <= header_width
+  in
+  let left =
+    footer_menu_text ~mono title header_width
+    ^ if show_count then " " ^ count_label else ""
+  in
+  let right =
+    let hint_text =
+      match hint with
+      | Some hint
+        when Tui_util.string_width left + Tui_util.string_width hint + 3
+             <= header_width ->
+          hint ^ (if mono then " - " else " · ")
+      | _ -> ""
+    in
+    hint_text ^ "esc"
+  in
+  let header =
+    let gap =
+      width - (pad * 2) - Tui_util.string_width left
+      - Tui_util.string_width right
+    in
+    Mini.pad width
+      (indent ^ left ^ String.make (max 1 gap) ' ' ^ right)
+  in
+  let search =
+    Mini.pad width
+      (indent ^ if query = "" then placeholder else query)
+  in
+  let blank = Mini.pad width "" in
+  let menu =
+    menu_lines ~width ~mono ~grouped ~empty ~selected ~offset ~rows
+      (List.map (fun entry -> entry.item) entries)
+  in
+  let top =
+    if compact then [ (Menu_title, header); (Menu_search, search) ]
+    else
+      [
+        (Menu_normal, blank);
+        (Menu_title, header);
+        (Menu_normal, blank);
+        (Menu_search, search);
+        (Menu_normal, blank);
+      ]
+  in
+  let bottom =
+    if compact then []
+    else if mono then [ (Menu_normal, blank) ]
+    else
+      [
+        ( Menu_border,
+          String.concat "" (List.init width (fun _ -> "\u{2580}")) );
+      ]
+  in
+  ignore frame;
+  (top @ menu @ bottom, limit, if compact then 1 else 3)
 
 (* ---------- theme application (mini/theme.ts map) ---------- *)
 
