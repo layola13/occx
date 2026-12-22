@@ -40,3 +40,19 @@ macOS notes: XDG layout under `$HOME` (original behaviour),
 `/bin/zsh` shell fallback, system `sqlite3` satisfies the deps
 gate, `forkpty` from `<util.h>`/`-lutil`. Not yet done: code
 signing/notarization, Intel macOS runner, bundled zstd.
+
+## Focus switching (all platforms)
+
+Mode 1004 focus reporting is enabled on every raw surface
+(main TUI, mini, mini-live/plugin frontend) on Linux, macOS,
+Linux arm64 and Windows alike. On focus-in the surface
+re-asserts mouse/paste/focus DECSET (throttled) and flags a
+full repaint; while focus-out is reported the main TUI skips
+painting and ticks at idle rate, so no frame debt accumulates
+on a hidden terminal to chew through on refocus. The input
+decoder queue is O(1) enqueue/dequeue with hover coalescing,
+so a motion/drag flood queued while unfocused cannot make
+the key behind it wait O(n^2). The gate injects focus out/in
++ hover and drag floods + a resize storm on POSIX PTY and
+ConPTY and asserts post-flood echo, idle CPU, and the 1004
+re-assert (POSIX).

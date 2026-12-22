@@ -1310,6 +1310,8 @@ type key =
   | Function_key of int
   | Wheel_up
   | Wheel_down
+  | Focus_in (* mode 1004 CSI I *)
+  | Focus_out (* mode 1004 CSI O *)
   (* SGR mouse: button, x, y (1-based), pressed (M) vs release (m);
      drag motion carries button+32. Wheel stays Wheel_up/down. *)
   | Mouse of int * int * int * bool
@@ -1771,6 +1773,7 @@ let step state key =
       ({ state with mode = Shell }, Continue)
   | Char text -> (insert_at_cursor state text, Continue)
   | Other | Ctrl_f | Ctrl_n | Ctrl_space | Wheel_up | Wheel_down
+  | Focus_in | Focus_out
   | Mouse _ | Shift_up | Shift_down | Shift_left | Shift_right
   | Function_key _ ->
       (state, Continue)
@@ -1942,6 +1945,8 @@ let csi_key params final =
   let ctrl = (modifier - 1) land 4 <> 0 in
   let shift = (modifier - 1) land 1 <> 0 in
   match final with
+  | 'I' when params = "" -> Focus_in
+  | 'O' when params = "" -> Focus_out
   | 'A' -> if shift then Shift_up else Up
   | 'B' -> if shift then Shift_down else Down
   | 'C' -> if ctrl then Word_right else if shift then Shift_right else Right
@@ -2284,10 +2289,10 @@ let run ?(options = default_options) session =
             paint_footer ()
           in
           Platform.Terminal.apply term_mode;
-          print_string "\027[?2004h";
+          print_string "\027[?2004h\027[?1004h";
           flush stdout;
           let restore () =
-            print_string "\027[?2004l";
+            print_string "\027[?2004l\027[?1004l";
             flush stdout;
             Platform.Terminal.restore term_mode;
             close_input ()
@@ -2297,7 +2302,15 @@ let run ?(options = default_options) session =
              List.iter print_endline (scrollback_lines ~width !state);
              paint_footer ();
              let rec loop () =
-               let next, action = step !state (read_key input_fd) in
+               let key = read_key input_fd in
+               (* Focus-in after switching away: re-assert paste/
+                  focus modes a terminal may have dropped while
+                  unfocused; the footer repaint below follows. *)
+               if key = Focus_in then begin
+                 print_string "\027[?2004h\027[?1004h";
+                 flush stdout
+               end;
+               let next, action = step !state key in
                let submitted =
                  match action with
                  | Submit text | Shell_submit text -> Some text
