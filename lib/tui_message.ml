@@ -5369,8 +5369,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 block
             in
             go None false None (List.rev_append rendered acc) remaining
-        | None
-          when mode = Rendered && ref_def_state line <> `Invalid ->
+        | None when ref_def_state line <> `Invalid ->
             (* reference/footnote definition: verbatim, with a
                destination/title continuation line consumed
                verbatim too.  A footnote definition also owns
@@ -5494,7 +5493,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                   rest
             | _ -> go None false None acc rest)
         | None
-          when mode = Rendered && list_block_content line rest <> None ->
+          when list_block_content line rest <> None ->
             let indent, kind, content_indent, inner, remaining =
               match list_block_content line rest with
               | Some v -> v
@@ -5683,11 +5682,18 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 match (setext_level line, last_para) with
                 | Some level, Some (para_source, para_count, refs_after)
                   when mode = Rendered && not prev_blank ->
-                    (* replace the paragraph rendering with a heading;
-                       source mode keeps both lines verbatim *)
+                    (* replace the paragraph rendering with a heading *)
                     go None false None
                       (setext_replace level para_source para_count
                          refs_after acc)
+                      rest
+                | Some _, Some _ when mode = Source && not prev_blank ->
+                    (* conceal=false keeps the underline verbatim:
+                       a "---" setext underline is not a thematic
+                       break and a lone "-" is not a list item, just
+                       as "===" already showed as typed *)
+                    go None false None
+                      (List.rev_append (verbatim_wrap_lines line) acc)
                       rest
                 | _ ->
                     go_line prev_blank acc line rest)))
