@@ -2268,10 +2268,16 @@ let move_section (state : state) direction =
   | _ ->
       let count = List.length sections in
       let current_index =
+        (* moveSection findIndex compares the section name with
+           selected()?.category itself: an uncategorized row
+           (undefined) matches no section, not even the unnamed
+           "" group its rows render under, so it counts as
+           section -1 like a missing selection. Only an explicit
+           "" category finds that section. *)
         match selected_option state with
         | None -> -1
-        | Some current ->
-            let category = Option.value current.category ~default:"" in
+        | Some { category = None; _ } -> -1
+        | Some { category = Some category; _ } ->
             let rec find index = function
               | [] -> -1
               | (name, _) :: rest ->
