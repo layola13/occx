@@ -305,8 +305,10 @@ let open_dialog ?theme ?color_enabled ?(gutters = []) ?session_list_shortcut
       sessions
     |> List.map (fun session ->
            let label = open_session_label session in
+           (* dialogs/open.rs: select::truncate(&label, 30)
+              counts characters, not UTF-16 units *)
            let footer =
-             (if label = "" then "" else truncate_locale 30 label ^ " · ")
+             (if label = "" then "" else Tui_dialog.truncate_chars 30 label ^ " · ")
              ^ open_time_ago ~now_ms session.updated_ms
            in
            (* dialog-session-list.tsx sessionStatusGutter:
@@ -1045,6 +1047,19 @@ let update_confirm state active =
 let update_move state active step =
   let count = List.length (update_buttons state) in
   if count = 0 then active else (active + step + count) mod count
+
+(* dialogs/update.rs draw(): every redraw builds a fresh button
+   row starting on its last button, so a state change under the
+   open dialog (checking lands as available, installing ends
+   installed/failed) refocuses the last button -- Enter after
+   the check must hit Update, not the Skip that was alone while
+   checking. An unchanged state keeps the reader's step. *)
+let update_active_initial state =
+  max 0 (List.length (update_buttons state) - 1)
+
+let update_active_on_change ~old_state ~new_state active =
+  if old_state = new_state then active
+  else update_active_initial new_state
 
 (* routes/home.tsx UpdateNotification state from the update
    check: available/installed with version; remote flag is set
@@ -1930,9 +1945,11 @@ let stash_preview ?(max_length = 50) text =
     | Some index -> String.sub text 0 index
     | None -> text
   in
-  (* dialog-stash.tsx firstLine.trim() is JS trim: U+FEFF goes,
-     U+0085 (NEL, Rust trim) stays *)
-  truncate_locale max_length (Tui_input.trim_unicode first_line)
+  (* dialogs/stash.rs preview: Rust trim (U+0085 NEL goes,
+     U+FEFF stays) and select::truncate counting characters,
+     not Locale.truncate UTF-16 units -- an astral character
+     counts once toward the 50 *)
+  Tui_dialog.truncate_chars max_length (Fuzzy.trim_rust first_line)
 
 let stash_line_count text =
   List.length (String.split_on_char '\n' text)

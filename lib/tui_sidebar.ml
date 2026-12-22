@@ -778,28 +778,23 @@ let sidebar_hit ?terminal_height ~width ~height s ~x ~y =
       | _ -> Hit_none
 
 
-(* Drop the last visible cell of a styled line, keeping ANSI
-   sequences (the scrollbox thumb overwrites the reserved right
-   padding cell). *)
+(* Drop the last visible cell of a painted line, so the
+   scrollbar thumb replaces it instead of widening the row:
+   ANSI escapes are zero-width and stay, the final grapheme
+   codepoint goes. The old scan mistook the '[' of a CSI for
+   its final byte, counted the SGR parameters as visible and
+   dropped only the closing 'm', leaving a colored thumb row
+   one cell wider than the sidebar. *)
 let drop_last_cell line =
   let n = String.length line in
-  let rec scan i last_visible =
-    if i >= n then last_visible
-    else if line.[i] = '\027' then begin
-      let rec skip j =
-        if j >= n then j
-        else if line.[j] >= '@' && line.[j] <= '~' then j + 1
-        else skip (j + 1)
-      in
-      scan (skip (i + 1)) last_visible
-    end
+  let rec scan i last =
+    if i >= n then last
     else
-      let len =
-        let c = Char.code line.[i] in
-        if c < 0x80 then 1 else if c < 0xE0 then 2
-        else if c < 0xF0 then 3 else 4
-      in
-      scan (i + len) (Some i)
+      match Tui_util.ansi_escape_end line i with
+      | Some after -> scan after last
+      | None ->
+          let _, step = Tui_util.decode line i in
+          scan (i + step) (Some i)
   in
   match scan 0 None with
   | None -> line

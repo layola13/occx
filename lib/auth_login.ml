@@ -1135,61 +1135,181 @@ let form_url_error value =
 let form_valid_url value = form_url_error value = None
 
 let form_valid_date_time value =
-  (* util/form.ts date-time: new Date(value) parses; ui/form.rs
-     date_time() accepts RFC 3339, "YYYY-MM-DDTHH:MM[:SS[.f]]",
-     "YYYY-MM-DD HH:MM:SS" and a bare date. Both reject a bare
-     separator or trailing garbage ("2026-01-01T", "...Tgarbage",
-     "2026-01-01 25:99"), so the time part is fully checked:
-     HH:MM with optional :SS, fractional seconds, and a Z or
-     +-HH:MM / +-HHMM zone. *)
+  (* ui/form.rs date_time(): parse_rfc3339, else the chrono-style
+     "%Y-%m-%dT%H:%M:%S%.f" / "%Y-%m-%dT%H:%M" /
+     "%Y-%m-%d %H:%M:%S" / bare "%Y-%m-%d" of util/time.rs
+     fields(). That parser trims Pattern_White_Space before
+     every number, takes 1-2 digits per field (the year 1-4,
+     or signed with any length), bounds second at 60 (a leap
+     second counts), and the space literal trims any amount,
+     none included; a fraction point needs a digit after it.
+     The RFC 3339 arm is strict-width and is the only zoned
+     shape (Z/z or +-HH:MM, a U+2212 minus counts, offset
+     hours below 24), so "2026-01-01T12:00Z",
+     "2026-01-01 12:00" and a "-0530" offset do not validate,
+     while "2026-1-1", "2026-01-01T1:2" and ":60" do. *)
   let len = String.length value in
   let digit i = i < len && value.[i] >= '0' && value.[i] <= '9' in
-  let num i n =
-    if List.for_all digit (List.init n (fun k -> i + k)) then
-      Some (int_of_string (String.sub value i n))
-    else None
+  let pattern_ws cp =
+    (cp >= 0x09 && cp <= 0x0d)
+    || cp = 0x20 || cp = 0x85 || cp = 0x200e || cp = 0x200f
+    || cp = 0x2028 || cp = 0x2029
   in
-  if len < 10 || not (valid_date (String.sub value 0 10)) then false
-  else if len = 10 then true
-  else if not (List.mem value.[10] [ 'T'; 't'; ' ' ]) then false
-  else
-    match (num 11 2, num 14 2) with
-    | Some hour, Some minute
-      when len >= 16 && value.[13] = ':' && hour <= 23 && minute <= 59
-      ->
-        let zone i =
-          if i = len then true
-          else if (value.[i] = 'Z' || value.[i] = 'z') && i + 1 = len
-          then true
-          else if value.[i] = '+' || value.[i] = '-' then
-            match (num (i + 1) 2, num (i + 4) 2, num (i + 3) 2) with
-            | Some zh, Some zm, _
-              when i + 6 = len && value.[i + 3] = ':' && zh <= 23
-                   && zm <= 59 ->
-                true
-            | Some zh, _, Some zm
-              when i + 5 = len && zh <= 23 && zm <= 59 ->
-                true
-            | _ -> false
-          else false
-        in
-        let fraction i =
+  let rec trim_ws i =
+    if i >= len then i
+    else
+      let cp, step = Tui_util.decode value i in
+      if pattern_ws cp then trim_ws (i + step) else i
+  in
+  (* util/time.rs number(): at least [min], at most [max] ASCII
+     digits, the i64 accumulation checked *)
+  let number i min max =
+    let rec go j count acc =
+      if count < max && digit j then
+        let d = Int64.of_int (Char.code value.[j] - 48) in
+        if acc > Int64.div (Int64.sub Int64.max_int d) 10L then None
+        else go (j + 1) (count + 1) (Int64.add (Int64.mul acc 10L) d)
+      else if count >= min then Some (j, acc)
+      else None
+    in
+    go i 0 0L
+  in
+  (* Date::new: the chrono year range and the month's last day *)
+  let valid_ymd year month day =
+    let leap = year mod 4 = 0 && (year mod 100 <> 0 || year mod 400 = 0) in
+    let last =
+      match month with
+      | 2 -> if leap then 29 else 28
+      | 4 | 6 | 9 | 11 -> 30
+      | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+      | _ -> 0
+    in
+    year >= -262143 && year <= 262142 && day >= 1 && day <= last
+  in
+  (* fields() over a format of numeric fields, literals, the
+     trimming space literal and the optional %.f fraction *)
+  let fields format =
+    let rec go i year month day = function
+      | [] -> i = len && valid_ymd year month day
+      | `Lit c :: rest ->
+          i < len && value.[i] = c && go (i + 1) year month day rest
+      | `Space :: rest -> go (trim_ws i) year month day rest
+      | `Frac :: rest ->
+          (* nanosecond(): a digit, then any number more *)
           if i < len && value.[i] = '.' then
-            let rec digits j =
-              if digit j then digits (j + 1) else j
-            in
-            let stop = digits (i + 1) in
-            stop > i + 1 && zone stop
-          else zone i
+            let rec digits j = if digit j then digits (j + 1) else j in
+            let j = digits (i + 1) in
+            j > i + 1 && go j year month day rest
+          else go i year month day rest
+      | `Year :: rest -> (
+          let i = trim_ws i in
+          let signed =
+            if i < len && value.[i] = '-' then Some (i + 1, -1L)
+            else if i < len && value.[i] = '+' then Some (i + 1, 1L)
+            else None
+          in
+          match signed with
+          | Some (start, sign) -> (
+              match number start 1 max_int with
+              | Some (j, v) ->
+                  let v = Int64.mul sign v in
+                  v >= -2147483648L && v <= 2147483647L
+                  && go j (Int64.to_int v) month day rest
+              | None -> false)
+          | None -> (
+              match number i 1 4 with
+              | Some (j, v) -> go j (Int64.to_int v) month day rest
+              | None -> false))
+      | (`Month | `Day | `Hour | `Minute | `Second) as field :: rest -> (
+          let lo, hi =
+            match field with
+            | `Month -> (1, 12)
+            | `Day -> (1, 31)
+            | `Hour -> (0, 23)
+            | `Minute -> (0, 59)
+            | _ -> (0, 60)
+          in
+          match number (trim_ws i) 1 2 with
+          | Some (j, v) ->
+              let v = Int64.to_int v in
+              v >= lo && v <= hi
+              && go j year
+                   (if field = `Month then v else month)
+                   (if field = `Day then v else day)
+                   rest
+          | None -> false)
+    in
+    go 0 0 0 0 format
+  in
+  let date = [ `Year; `Lit '-'; `Month; `Lit '-'; `Day ] in
+  let rfc3339 =
+    let fixed i n =
+      match number i n n with
+      | Some (_, v) -> Some (Int64.to_int v)
+      | None -> None
+    in
+    len >= 19
+    && List.mem value.[10] [ 'T'; 't'; ' ' ]
+    && value.[4] = '-' && value.[7] = '-' && value.[13] = ':'
+    && value.[16] = ':'
+    &&
+    match
+      ( fixed 0 4,
+        fixed 5 2,
+        fixed 8 2,
+        fixed 11 2,
+        fixed 14 2,
+        fixed 17 2 )
+    with
+    | Some year, Some month, Some day, Some hour, Some minute, Some second
+      when valid_ymd year month day && hour <= 23 && minute <= 59
+           && second <= 60 ->
+        let rest =
+          if 19 < len && value.[19] = '.' then
+            let rec digits j = if digit j then digits (j + 1) else j in
+            let j = digits 20 in
+            if j > 20 then Some j else None
+          else Some 19
         in
-        if len = 16 then true
-        else if value.[16] = ':' then
-          match num 17 2 with
-          | Some second when second <= 59 -> fraction 19
-          | _ -> false
-        else zone 16
+        (match rest with
+         | None -> false
+         | Some i ->
+             if i + 1 = len && (value.[i] = 'Z' || value.[i] = 'z') then
+               true
+             else
+               let start =
+                 if i < len && (value.[i] = '+' || value.[i] = '-') then
+                   Some (i + 1)
+                 else if
+                   i + 2 < len
+                   && Char.code value.[i] = 0xe2
+                   && Char.code value.[i + 1] = 0x88
+                   && Char.code value.[i + 2] = 0x92
+                 then Some (i + 3)
+                 else None
+               in
+               (match start with
+                | Some start ->
+                    start + 5 = len
+                    && value.[start + 2] = ':'
+                    && digit start && digit (start + 1)
+                    && digit (start + 3) && digit (start + 4)
+                    && value.[start + 3] <= '5'
+                    && (Char.code value.[start] - 48) * 10
+                       + Char.code value.[start + 1]
+                       - 48
+                       < 24
+                | None -> false))
     | _ -> false
-
+  in
+  rfc3339
+  || fields
+       (date
+       @ [ `Lit 'T'; `Hour; `Lit ':'; `Minute; `Lit ':'; `Second; `Frac ])
+  || fields (date @ [ `Lit 'T'; `Hour; `Lit ':'; `Minute ])
+  || fields
+       (date @ [ `Space; `Hour; `Lit ':'; `Minute; `Lit ':'; `Second ])
+  || fields date
 
 (* JS string length counts UTF-16 code units; minLength/
    maxLength compare against that, not UTF-8 bytes. *)

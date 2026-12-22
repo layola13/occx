@@ -3,13 +3,10 @@
    only; markdown rescanned, no further gap found there).
 
    Gaps fixed:
-   - Generic tool details clickability (the toggle span) used
-     the JS trim set while the details paint Rust-trims the
-     output (par356): a U+FEFF-only output painted in the
-     details but had no span to open them, and a U+0085-only
-     output had a span opening details with no output row.
-     generic.rs clickable is !shown_output(output).is_empty()
-     over the same Rust-trimmed text.
+   - Generic tool details clickability (the toggle span)
+     must use the same trimmed output the details paint;
+     par448 aligned both to the TS JS trim (U+0085-only
+     clickable, U+FEFF-only not).
    - A background shell call (completed, metadata status still
      running) with a shell ID showed its collapsed output;
      shell.rs output_text hides it until expanded.  Without a
@@ -98,7 +95,7 @@ let () =
   check "finished shell shows output"
     (contains (lines done_shell) "final output")
 
-(* --- generic details span: Rust trim, as painted --- *)
+(* --- generic details span: JS trim, as painted (par448) --- *)
 let () =
   let nel = "\194\133" (* U+0085 *) in
   let bom = "\239\187\191" (* U+FEFF *) in
@@ -106,10 +103,10 @@ let () =
     tool "custom_tool"
       (completed ~content:(text_content output) [])
   in
-  check "generic bom-only output clickable"
-    (List.mem "details tool-1" (span_keys (generic bom)));
-  check "generic nel-only output not clickable"
-    (not (List.mem "details tool-1" (span_keys (generic nel))));
+  check "generic bom-only output not clickable"
+    (not (List.mem "details tool-1" (span_keys (generic bom))));
+  check "generic nel-only output clickable"
+    (List.mem "details tool-1" (span_keys (generic nel)));
   check "generic plain output clickable"
     (List.mem "details tool-1" (span_keys (generic "hello")));
   check "generic empty output not clickable"
@@ -118,7 +115,7 @@ let () =
     (List.mem "details tool-1"
        (span_keys
           (tool "custom_tool"
-             (completed ~content:(text_content nel)
+             (completed ~content:(text_content bom)
                 [ str "arg" "v" ]))))
 
 (* --- shell toggle span: stopped output, empty shell id --- *)

@@ -11011,10 +11011,7 @@ and dispatch_command state command =
       (open_panel { state with screen_scroll = 0 } Highlights, Continue)
   | "opencode.update" ->
       let active =
-        max 0
-          (List.length
-             (Tui_screens.update_buttons state.screens.update_state)
-           - 1)
+        Tui_screens.update_active_initial state.screens.update_state
       in
       (open_panel { state with update_active = active } Update, Continue)
   | "server.pair" -> (open_panel state Pair, Continue)

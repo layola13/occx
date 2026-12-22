@@ -1795,6 +1795,7 @@ let usage_alert_state state =
    data (open_panel's guards keep diff expansion, plugin
    selection and stats scroll). *)
 let refresh_data state data =
+  let old_update_state = state.Tui_app.screens.Tui_screens.update_state in
   let screens =
     let fresh = data.screens and old = state.Tui_app.screens in
     {
@@ -1980,6 +1981,17 @@ let refresh_data state data =
       | Some (Tui_app.Models, _) | Some (Tui_app.Connect, _) ->
           Tui_app.refresh_model_connect_dialog state
         | _ -> state)
+  in
+  (* dialogs/update.rs draw(): a check landing under the open
+     update dialog rebuilds the button row on its last button *)
+  let state =
+    {
+      state with
+      Tui_app.update_active =
+        Tui_screens.update_active_on_change ~old_state:old_update_state
+          ~new_state:screens.Tui_screens.update_state
+          state.Tui_app.update_active;
+    }
   in
   usage_alert_state state
 
@@ -6057,6 +6069,13 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                             state :=
                               {
                                 !state with
+                                Tui_app.update_active =
+                                  Tui_screens.update_active_on_change
+                                    ~old_state:
+                                      !state.Tui_app.screens
+                                        .Tui_screens.update_state
+                                    ~new_state:update_state
+                                    !state.Tui_app.update_active;
                                 Tui_app.screens =
                                   {
                                     !state.Tui_app.screens with
