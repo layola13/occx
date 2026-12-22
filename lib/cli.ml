@@ -6625,7 +6625,7 @@ let form_field_json (field : form_field) =
     @ (if field.custom then [ ("custom", Json.Bool true) ] else [])
     @ opt_string "url" field.url
     @
-    if field.options = [] then []
+    if not field.has_options then []
     else
       [
         ( "options",
@@ -6840,6 +6840,10 @@ let form_ask_deep deep ~session_id ~title ~metadata ~fields ?form_id
              question forms hung with no dialog shown. *)
           match
             Form_present.present ~session_id:(Some session_id) ~title
+              ~message:
+                (match Json.find "message" metadata with
+                 | Some (Json.String message) -> Some message
+                 | _ -> None)
               ~fields ~timeout_ms
           with
           | Some (Form_present.Answered answer) ->
@@ -6944,7 +6948,7 @@ let question_ask_of ctx =
           (* question.ts toField: not required, may submit unanswered *)
           Form_present.make_field ~key:field.key ~title:field.title
             ~description:field.description ~custom:field.custom
-            ~options:
+            ~has_options:true ~options:
               (List.map
                  (fun (value, label, description) ->
                    (value, label, Some description))

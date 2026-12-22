@@ -29,6 +29,11 @@ type field = {
   hidden : bool;
   default : Json.t option;
   options : (string * string * string option) list;
+  has_options : bool;
+      (* schema StringField options is optional: a present but
+         empty options array is still an options field in
+         form.tsx (not textual, single submits directly, custom
+         row when custom), unlike an absent one *)
   format : string option;
   min_length : int option;
   max_length : int option;
@@ -43,7 +48,7 @@ type field = {
 }
 
 let make_field ?title ?description ?(required = false) ?(custom = false)
-    ?(hidden = false) ?default ?(options = []) ?format ?min_length
+    ?(hidden = false) ?default ?(options = []) ?has_options ?format ?min_length
     ?max_length ?pattern ?placeholder ?minimum ?maximum ?min_items
     ?max_items ?(when_ = []) ?url ~key type_ =
   {
@@ -56,6 +61,7 @@ let make_field ?title ?description ?(required = false) ?(custom = false)
     hidden;
     default;
     options;
+    has_options = Option.value has_options ~default:(options <> []);
     format;
     min_length;
     max_length;
@@ -76,16 +82,19 @@ type outcome =
 type presenter =
   session_id:string option ->
   title:string ->
+  message:string option ->
   fields:field list ->
   timeout_ms:int option ->
   outcome option
 
 let presenter : presenter option ref = ref None
 
-let present ~session_id ~title ~fields ~timeout_ms =
+(* form.tsx message memo: metadata.message, shown under the
+   title when it is a non-empty string *)
+let present ~session_id ~title ~message ~fields ~timeout_ms =
   match !presenter with
   | None -> None
-  | Some present -> present ~session_id ~title ~fields ~timeout_ms
+  | Some present -> present ~session_id ~title ~message ~fields ~timeout_ms
 
 (* routes/session/form.tsx FormPrompt view state: the form
    replaces the prompt in the session route (not a dialog).
@@ -96,6 +105,7 @@ let present ~session_id ~title ~fields ~timeout_ms =
    current field's textarea buffer (textual or custom edit). *)
 type view = {
   view_title : string;
+  view_message : string option;
   view_fields : field list;
   tab : int; (* fields index, or List.length fields = review *)
   answers : (string * Json.t) list;
@@ -132,7 +142,7 @@ type view_key =
 
 let textual (field : field) =
   field.type_ = "number" || field.type_ = "integer"
-  || (field.type_ = "string" && field.options = [])
+  || (field.type_ = "string" && not field.has_options)
 
 let rows (field : field) =
   if field.type_ = "boolean" then
@@ -146,7 +156,7 @@ let rows (field : field) =
 let has_custom (field : field) =
   field.custom
   && (field.type_ = "multiselect"
-     || (field.type_ = "string" && field.options <> []))
+     || (field.type_ = "string" && field.has_options))
 
 let answer_of view key = List.assoc_opt key view.answers
 
@@ -197,7 +207,7 @@ let single view =
   match active_fields view with
   | [ field ] ->
       field.type_ = "boolean"
-      || (field.type_ = "string" && field.options <> [])
+      || (field.type_ = "string" && field.has_options)
   | _ -> false
 
 let confirm view =
@@ -309,19 +319,34 @@ let selected_for view (field : field) =
       in
       find 0 (rows_of view field)
 
+(* util/form.ts formDisplayValue label fallback String(item):
+   a number answer renders as JS prints it (1e2 -> "100",
+   1.50 -> "1.5"), not its raw JSON text *)
+let scalar_text = function
+  | Json.String value -> value
+  | Json.Bool value -> string_of_bool value
+  | Json.Number value -> (
+      match float_of_string_opt value with
+      | Some number -> Json.js_number_text number
+      | None -> value)
+  | _ -> ""
+
 let text_for view (field : field) =
   if textual field then
+    (* form.tsx textarea initialValue: input() || displayValue
+       (answer) -- an empty custom entry (commitInput stores
+       custom "" after committing) falls back to the committed
+       answer, and a cleared answer shows empty instead of
+       resurrecting the field default *)
     match List.assoc_opt field.key view.custom with
-    | Some text -> text
-    | None -> (
+    | Some text when text <> "" -> text
+    | _ -> (
         match answer_of view field.key with
-        | Some (Json.String value) -> value
-        | Some (Json.Number value) -> value
-        | _ -> (
-            match field.default with
-            | Some (Json.String value) -> value
-            | Some (Json.Number value) -> value
-            | _ -> ""))
+        | Some (Json.Array values) ->
+            if values = [] then "(none)"
+            else String.concat ", " (List.map scalar_text values)
+        | Some value -> scalar_text value
+        | None -> "")
   else custom_input view field
 
 let focus_tab view tab =
@@ -362,7 +387,7 @@ let create_view ~title ~fields =
       (fun (field : field) ->
         match field.default with
         | Some (Json.String default)
-          when field.type_ = "string" && field.options <> []
+          when field.type_ = "string" && field.has_options
                && field.custom
                && not
                     (List.exists
@@ -375,6 +400,7 @@ let create_view ~title ~fields =
   focus_tab
     {
       view_title = title;
+      view_message = None;
       view_fields = fields;
       tab = 0;
       answers;
@@ -465,7 +491,7 @@ let validate_field view (field : field) =
               && not (Auth_login.form_valid_date_time text)
             then Some "Expected a date and time"
             else if
-              field.options <> [] && not field.custom
+              field.has_options && not field.custom
               && not
                    (List.exists
                       (fun (option, _, _) -> option = text)
@@ -1055,8 +1081,10 @@ let action_label view =
 let placeholder (field : field) =
   if field.type_ = "string" then
     match field.placeholder with
-    | Some placeholder -> placeholder
-    | None -> (
+    (* placeholder memo: if (current.placeholder) -- an empty
+       placeholder is falsy and falls through to the format *)
+    | Some placeholder when placeholder <> "" -> placeholder
+    | _ -> (
         match field.format with
         | Some "email" -> "name@example.com"
         | Some "uri" -> "https://example.com"
@@ -1099,12 +1127,7 @@ let display_value view (field : field) =
                        (rows field)
                    with
                    | Some (_, label, _) -> label
-                   | None -> (
-                       match value with
-                       | Json.String s -> s
-                       | Json.Bool b -> string_of_bool b
-                       | Json.Number n -> n
-                       | _ -> ""))
+                   | None -> scalar_text value)
                  values)
       | Some value -> (
           match
@@ -1113,12 +1136,7 @@ let display_value view (field : field) =
               (rows field)
           with
           | Some (_, label, _) -> label
-          | None -> (
-              match value with
-              | Json.String s -> s
-              | Json.Bool b -> string_of_bool b
-              | Json.Number n -> n
-              | _ -> "")))
+          | None -> scalar_text value))
 
 (* form.tsx mouse layer: option onMouseMove/onMouseDown selects,
    onMouseUp selectOption (the Enter semantics); tab onMouseUp

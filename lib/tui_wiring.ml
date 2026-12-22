@@ -4569,7 +4569,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
        starves. Fields present sequentially; esc cancels the
        whole form; [timeout_ms] bounds the wait (websearch
        provider selection: 1 minute) via the dialog clear poll. *)
-    let form_presenter ~session_id ~title ~fields ~timeout_ms =
+    let form_presenter ~session_id ~title ~message ~fields ~timeout_ms =
       Tui_app.begin_terminal_ask ();
       Fun.protect ~finally:Tui_app.end_terminal_ask (fun () ->
       (* FormPrompt replaces the prompt (form.tsx); the view
@@ -4580,7 +4580,13 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
           (fun ms -> Unix.gettimeofday () +. (float_of_int ms /. 1000.))
           timeout_ms
       in
-      let view = ref (Form_present.create_view ~title ~fields) in
+      let view =
+        ref
+          {
+            (Form_present.create_view ~title ~fields) with
+            Form_present.view_message = message;
+          }
+      in
       let pasting = ref false in
       let paste_buffer = ref "" in
       state := Tui_app.set_form_prompt !state (Some !view);

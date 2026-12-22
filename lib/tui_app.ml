@@ -15573,6 +15573,19 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
                ];
            ]
        | None -> [])
+    @
+    (* form.tsx: metadata.message under the title, in text.base;
+       an empty message is falsy and shows nothing *)
+    (match view.view_message with
+     | Some message when message <> "" ->
+         [
+           row
+             [
+               seg "  " base;
+               seg (Tui.truncate (max 1 (width - 4)) message) base;
+             ];
+         ]
+     | _ -> [])
   in
   let tabs_row =
     if Form_present.single view then []
@@ -15685,12 +15698,14 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
           if field.type_ = "external" then
             (* form.tsx external body: title, description, the
                URL in the action color, then the state line *)
+            (* form.tsx Show when={external().title}: an empty
+               title/description is falsy and renders no row *)
             (match field.title with
-             | Some title ->
+             | Some title when title <> "" ->
                  [ row [ seg "  " base; seg (Tui.truncate (max 1 (width - 4)) title) base ] ]
-             | None -> [])
+             | _ -> [])
             @ (match field.description with
-               | Some description ->
+               | Some description when description <> "" ->
                    [
                      row
                        [
@@ -15698,7 +15713,7 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
                          seg (Tui.truncate (max 1 (width - 4)) description) muted;
                        ];
                    ]
-               | None -> [])
+               | _ -> [])
             @ [
                 row
                   [
@@ -15915,7 +15930,14 @@ let form_mouse_step_action state kind ~x ~y =
           | Some owner -> ask_origin state owner
           | None -> None
         in
-        let title_rows = 2 + if origin <> None then 1 else 0 in
+        let title_rows =
+          2
+          + (if origin <> None then 1 else 0)
+          +
+          match view.view_message with
+          | Some message when message <> "" -> 1
+          | _ -> 0
+        in
         let tabs_row = 1 + title_rows in
         let has_tabs = not (Form_present.single view) in
         let body_top = tabs_row + if has_tabs then 2 else 0 in

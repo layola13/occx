@@ -31,6 +31,7 @@ let field ?(type_ = "multiselect") ?(required = false) ?(custom = true)
     custom;
     default = None;
     options;
+    has_options = options <> [];
     hidden = false;
     format = None;
     min_length = None;

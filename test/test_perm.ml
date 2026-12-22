@@ -31,13 +31,13 @@ let () =
   (* Form presenter seam: no presenter -> None (caller fallback);
      installed presenter receives title/fields/timeout verbatim. *)
   assert (
-    Form_present.present ~session_id:None ~title:"Web Search" ~fields:[]
+    Form_present.present ~session_id:None ~title:"Web Search" ~message:None ~fields:[]
       ~timeout_ms:(Some 60_000)
     = None);
   let seen = ref None in
   Form_present.presenter :=
     Some
-      (fun ~session_id:_ ~title ~fields ~timeout_ms ->
+      (fun ~session_id:_ ~title ~message:_ ~fields ~timeout_ms ->
         seen := Some (title, fields, timeout_ms);
         Some
           (Form_present.Answered
@@ -58,6 +58,7 @@ let () =
           ("choose", "Choose another provider", None);
           ("disable", "Disable web search", None);
         ];
+      has_options = true;
       hidden = false;
       format = None;
       min_length = None;
@@ -73,7 +74,7 @@ let () =
     }
   in
   (match
-     Form_present.present ~session_id:None ~title:"Web Search"
+     Form_present.present ~session_id:None ~title:"Web Search" ~message:None
        ~fields:[ field ] ~timeout_ms:(Some 60_000)
    with
   | Some (Form_present.Answered [ ("choice", Json.String "allow") ]) -> ()

@@ -975,7 +975,12 @@ let form_lines ~width state =
 let form_view_lines ~width (view : Form_present.view) =
   let pad_line line = Mini.pad width (Mini.truncate width line) in
   let title =
-    if view.view_title = "" then [] else [ pad_line view.view_title ]
+    (if view.view_title = "" then [] else [ pad_line view.view_title ])
+    @
+    (* mini/footer.form.tsx: metadata.message under the title *)
+    (match view.view_message with
+     | Some message when message <> "" -> [ pad_line message ]
+     | _ -> [])
   in
   let tabs =
     if Form_present.single view then []
@@ -2658,7 +2663,7 @@ let engine_ask engine request =
     reply
   end
 
-let engine_present_form engine ~session_id:_ ~title ~fields ~timeout_ms =
+let engine_present_form engine ~session_id:_ ~title ~message ~fields ~timeout_ms =
   Mutex.lock engine.mutex;
   if engine.closed then begin
     Mutex.unlock engine.mutex;
@@ -2667,7 +2672,11 @@ let engine_present_form engine ~session_id:_ ~title ~fields ~timeout_ms =
   else begin
     let waiter =
       {
-        f_view = Form_present.create_view ~title ~fields;
+        f_view =
+          {
+            (Form_present.create_view ~title ~fields) with
+            Form_present.view_message = message;
+          };
         f_outcome = ref None;
       }
     in

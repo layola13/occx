@@ -31,6 +31,7 @@ let field ?(custom = false) ?(type_ = "string") key options :
     custom;
     default = None;
     options;
+    has_options = options <> [];
     hidden = false;
     format = None;
     min_length = None;
