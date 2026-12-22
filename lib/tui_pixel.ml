@@ -2911,12 +2911,24 @@ let execute_image ?base ?(new_designs = true) ~theme ~width ~height
     | None -> 0
     | Some text -> List.length (String.split_on_char '\n' text)
   in
+  (* digits: shared gutter sized by code and the indented JSON
+     output only (dialog-execute.tsx); a plain output or the
+     Warnings/Logs rest does not widen it *)
+  let formatted_output =
+    match view.execute_output with
+    | Some output when output <> "" ->
+        Some (Tui_screens.format_execute_output output)
+    | _ -> None
+  in
   let digits =
     String.length
       (string_of_int
          (max 1
             (max (line_count view.execute_code)
-               (line_count view.execute_output))))
+               (line_count
+                  (match formatted_output with
+                   | Some (json, _) -> json
+                   | None -> None)))))
   in
   let guttered body =
     let code_width = max 1 (inner - digits - 1) in
@@ -2973,14 +2985,43 @@ let execute_image ?base ?(new_designs = true) ~theme ~width ~height
   let output_section =
     section "Output"
       (match view.execute_output with
-       | Some output when output <> "" ->
-           if view.execute_failed then
-             output |> String.split_on_char '\n'
-             |> List.map
-                  (paragraph ~fg:theme.text_feedback_error.base ~bg:band
-                     ~width:inner)
-             |> I.vcat
-           else guttered output
+       | Some output when output <> "" -> (
+           let fg =
+             if view.execute_failed then theme.text_feedback_error.base
+             else theme.text_base
+           in
+           match formatted_output with
+           | Some (Some json, rest) ->
+               (* JSON result guttered like the code; the
+                  Warnings/Logs rest indented to the content
+                  column, word-wrapped, error fg when failed *)
+               I.vcat
+                 (guttered json
+                  ::
+                  (match rest with
+                   | Some rest when rest <> "" ->
+                       let rest_image =
+                         rest |> String.split_on_char '\n'
+                         |> List.map
+                              (paragraph ~fg ~bg:band
+                                 ~width:(max 1 (inner - digits - 1)))
+                         |> I.vcat
+                       in
+                       [
+                         I.hcat
+                           [
+                             fill ~width:(digits + 1)
+                               ~height:(I.height rest_image) band;
+                             rest_image;
+                           ];
+                       ]
+                   | _ -> []))
+           | _ ->
+               (* non-JSON output: plain word-wrapped text, no
+                  gutter (dialog-execute.tsx fallback) *)
+               output |> String.split_on_char '\n'
+               |> List.map (paragraph ~fg ~bg:band ~width:inner)
+               |> I.vcat)
        | _ ->
            row ~bg:band ~width:inner
              (text ~fg:theme.text_muted ~bg:band ~width:inner

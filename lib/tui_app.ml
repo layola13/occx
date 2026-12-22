@@ -556,6 +556,10 @@ type state = {
   (* execute.rs show_given: (title, label) over Execute_panel,
      escape returns to the automation detail *)
   execute_given : (string * string) option;
+  (* DialogExecute over a transcript execute part: the part id,
+     so the dialog follows the live part while it streams
+     (dialog-execute.tsx reads the store object) *)
+  execute_part : string option;
 }
 
 type action =
@@ -3151,6 +3155,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       pending_directory = None;
       location_hovered = false;
       execute_given = None;
+      execute_part = None;
     }
   in
   let state, _ = set_theme state theme_name in
@@ -7207,6 +7212,31 @@ let refresh_diff_previews state =
   if previews = state.diff_previews then state
   else { state with diff_previews = previews }
 
+(* The execute part [part_id] in the current history, if present *)
+let execute_part_of state part_id =
+  Session.history (tui state).Tui.session
+  |> List.find_map (function
+       | Message.Assistant { content; _ } ->
+           List.find_opt
+             (function
+               | Message.Tool { id; _ } -> id = part_id | _ -> false)
+             content
+       | _ -> None)
+
+(* DialogExecute view: rebuilt from the live part each frame
+   while a transcript execute dialog is open, else the given
+   snapshot (automations show_given) *)
+let execute_view_of state =
+  match state.execute_part with
+  | Some part_id -> (
+      match execute_part_of state part_id with
+      | Some part -> (
+          match Tui_message.execute_view_of_part part with
+          | Some _ as view -> view
+          | None -> state.execute_view)
+      | None -> state.execute_view)
+  | None -> state.execute_view
+
 let open_panel state kind =
   let state =
     match kind with
@@ -7372,7 +7402,7 @@ let open_panel state kind =
             Tui_dialogs.make_panel ~theme ~color_enabled
               ~title:Tui_screens.goal_title [])
     | Execute_panel -> (
-        match state.execute_view with
+        match execute_view_of state with
         | Some view ->
             Tui_dialogs.make_panel ~theme ~color_enabled
               ~title:Tui_screens.execute_title
@@ -7690,12 +7720,31 @@ let open_execute state view =
     {
       state with
       execute_view = Some view;
+      execute_part = None;
       execute_copied = None;
       screen_scroll = 0;
     }
     Execute_panel
 
 let set_execute state view = { state with execute_view = Some view }
+
+let open_execute_part state part_id =
+  match execute_part_of state part_id with
+  | Some part -> (
+      match Tui_message.execute_view_of_part part with
+      | Some view ->
+          open_panel
+            {
+              state with
+              execute_view = Some view;
+              execute_part = Some part_id;
+              execute_given = None;
+              execute_copied = None;
+              screen_scroll = 0;
+            }
+            Execute_panel
+      | None -> state)
+  | None -> state
 
 (* automations/mod.rs draft(): close, navigate home, fill the
    composer unsent with the cursor at the end, history reset.
@@ -19839,7 +19888,7 @@ let feature_panel_lines state kind =
               ~offset:state.screen_scroll goal
         | None -> Notty.I.empty)
     | Execute_panel -> (
-        match state.execute_view with
+        match execute_view_of state with
         | Some view ->
             Tui_pixel.execute_image ~new_designs:nd ~theme ~width
               ~height ~offset:state.screen_scroll
@@ -24374,17 +24423,35 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       clears Find's held-open. The sticky copy
                       closes through unstick (view to the header
                       first) *)
-                   let state =
-                     if stuck then collapse_stuck state
-                     else if
-                       String.length key > 11
-                       && String.sub key 0 11 = "compaction:"
-                     then
-                       toggle_compaction state
-                         (String.sub key 11 (String.length key - 11))
-                     else toggle_group state key
-                   in
-                   (state, Continue)
+                   if
+                     String.length key > 15
+                     && String.sub key 0 15 = "execute-dialog:"
+                   then
+                     (* Execute row click opens DialogExecute *)
+                     ( open_execute_part state
+                         (String.sub key 15 (String.length key - 15)),
+                       Continue )
+                   else if
+                     String.length key > 9
+                     && String.sub key 0 9 = "subagent:"
+                   then
+                     (* Subagent row / completion notice click
+                        navigates to the child session *)
+                     ( state,
+                       Activate_session
+                         (String.sub key 9 (String.length key - 9)) )
+                   else
+                     let state =
+                       if stuck then collapse_stuck state
+                       else if
+                         String.length key > 11
+                         && String.sub key 0 11 = "compaction:"
+                       then
+                         toggle_compaction state
+                           (String.sub key 11 (String.length key - 11))
+                       else toggle_group state key
+                     in
+                     (state, Continue)
                | None -> (
                match user_click with
                | Some message_id ->
@@ -25349,7 +25416,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     (close_dialog { state with execute_given = None },
                      Continue)
                 | Tui_dialog.Char "c" | Tui_dialog.Char "o" -> (
-                    match state.execute_view with
+                    match execute_view_of state with
                     | None -> (state, Continue)
                     | Some view ->
                         let kind, value =
@@ -25369,7 +25436,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          | _ -> (state, Continue)))
                 | _ ->
                     let total =
-                      match state.execute_view with
+                      match execute_view_of state with
                       | Some view ->
                           let lines = function
                             | None -> 0
@@ -28312,7 +28379,7 @@ let image_of_state state =
         ~max_body_height:(max 3 (height - (height / 4) - 10))
         panel
   | Some (Execute_panel, _) -> (
-      match state.execute_view with
+      match execute_view_of state with
       | Some view ->
           Tui_pixel.execute_image ~base:(base ())
             ~new_designs:(new_designs state) ~theme ~width ~height
