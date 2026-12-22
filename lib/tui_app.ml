@@ -16994,9 +16994,13 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
                let description =
                  if confirming then ""
                  else
+                   (* Show when={description}: an empty description
+                      renders no segment at all, a whitespace-only
+                      one still renders its leading space *)
                    match option.description with
-                   | Some description -> " " ^ collapse description
-                   | None -> ""
+                   | Some description when description <> "" ->
+                       " " ^ collapse description
+                   | _ -> ""
                in
                let kind =
                  if confirming then ""

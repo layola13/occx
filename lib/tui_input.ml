@@ -1393,11 +1393,22 @@ let directory_options candidates query =
   in
   let subdirectories =
     entries
-    |> List.sort String.compare
     |> List.filter (fun name ->
-           (try Sys.is_directory (Filename.concat directory name)
-            with Sys_error _ -> false)
+           (* file.list keeps only file/directory entries: a
+              symlinked directory is a symlink entry there, so
+              /cd never offers one (Sys.is_directory follows) *)
+           (try
+              (Unix.lstat (Filename.concat directory name)).Unix.st_kind
+              = Unix.S_DIR
+            with Unix.Unix_error _ -> false)
            && directory_matches name leaf)
+    (* file.list sorts directories by path localeCompare, not
+       bytes: apple before Banana before Zebra *)
+    |> List.sort (fun a b ->
+           let sep = String.make 1 Platform.path_sep in
+           Fuzzy.locale_compare
+             (directory ^ sep ^ a ^ sep)
+             (directory ^ sep ^ b ^ sep))
     |> List.map (fun name ->
            let value = prefix ^ name ^ "/" in
            completion_option ~is_directory:true ~kind:OFile ~display:value

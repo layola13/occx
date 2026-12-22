@@ -3169,30 +3169,37 @@ let parse_file_line_range input =
 let strip_file_line_range input = (parse_file_line_range input).base
 
 (* Default separator is space/tab/newline; [any_whitespace] widens it
-   to all \s (the frontend-specific separator argument). *)
+   to all \s (the frontend-specific separator argument), the full JS
+   whitespace set (NBSP/U+3000/U+FEFF included, U+0085 not). The end
+   index counts UTF-16 code units, as the JS string index does. *)
 let parse_slash_head ?(any_whitespace = false) text =
   if not (starts_with "/" text) then None
   else
-    let is_sep c =
-      c = ' ' || c = '\t' || c = '\n'
-      || (any_whitespace && (c = '\r' || c = '\x0B' || c = '\x0C'))
+    let is_sep cp =
+      cp = 0x20 || cp = 0x09 || cp = 0x0A
+      || (any_whitespace && is_js_whitespace cp)
     in
-    let rec find i =
+    let rec find i units =
       if i >= String.length text then None
-      else if is_sep text.[i] then Some i
-      else find (i + 1)
+      else
+        let cp, step = decode text i in
+        if is_sep cp then Some (i, step, units)
+        else find (i + step) (units + if cp >= 0x10000 then 2 else 1)
     in
-    match find 1 with
+    match find 1 1 with
     | None ->
-        Some
-          ( String.sub text 1 (String.length text - 1),
-            "",
-            String.length text )
-    | Some split ->
+        let units =
+          List.fold_left
+            (fun acc (cp, _) -> acc + if cp >= 0x10000 then 2 else 1)
+            0 (codepoints text)
+        in
+        Some (String.sub text 1 (String.length text - 1), "", units)
+    | Some (split, step, units) ->
         Some
           ( String.sub text 1 (split - 1),
-            String.sub text (split + 1) (String.length text - split - 1),
-            split )
+            String.sub text (split + step)
+              (String.length text - split - step),
+            units )
 
 (* --- prompt/traits.ts --- *)
 

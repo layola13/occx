@@ -405,10 +405,17 @@ let decode_file_url value =
         if contains "%2f" || contains "%5c" then None
         else
           (* WHATWG path normalization: "." and ".." segments
-             (including %2e spellings) fold, never past the root;
-             a trailing dot segment keeps the trailing slash *)
+             (including %2e spellings) fold, never past the root,
+             and a trailing dot segment keeps the trailing slash;
+             empty segments stay, so the pathname of
+             file:///a//b.png is /a//b.png and file:////a is //a
+             (a ".." after an empty segment pops that segment) *)
           let path =
-            let segments = String.split_on_char '/' path in
+            let segments =
+              match String.split_on_char '/' path with
+              | "" :: rest -> rest
+              | segments -> segments
+            in
             let is_dot segment =
               let segment = String.lowercase_ascii segment in
               segment = "." || segment = "%2e"
@@ -418,23 +425,18 @@ let decode_file_url value =
               segment = ".." || segment = ".%2e" || segment = "%2e."
               || segment = "%2e%2e"
             in
-            let trailing =
-              match List.rev segments with
-              | last :: _ -> last = "" || is_dot last || is_dotdot last
-              | [] -> false
+            let pop = function _ :: rest -> rest | [] -> [] in
+            let rec go acc = function
+              | [] -> List.rev acc
+              | [ last ] when is_dot last || is_dotdot last ->
+                  let acc = if is_dotdot last then pop acc else acc in
+                  List.rev ("" :: acc)
+              | segment :: rest ->
+                  if is_dot segment then go acc rest
+                  else if is_dotdot segment then go (pop acc) rest
+                  else go (segment :: acc) rest
             in
-            let kept =
-              List.fold_left
-                (fun acc segment ->
-                  if segment = "" || is_dot segment then acc
-                  else if is_dotdot segment then
-                    match acc with _ :: rest -> rest | [] -> []
-                  else segment :: acc)
-                [] segments
-            in
-            "/"
-            ^ String.concat "/" (List.rev kept)
-            ^ if trailing && kept <> [] then "/" else ""
+            "/" ^ String.concat "/" (go [] segments)
           in
           let buf = Buffer.create (String.length path) in
           let hex c =

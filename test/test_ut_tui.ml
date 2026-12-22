@@ -545,6 +545,6 @@ let () =
   (* tui/test/keybind.test.ts:
      "binds agent cycling only to shift+tab by default" (footer hint
      surface; full keybind config resolution not yet in lib) *)
-  assert (contains Tui.footer_hints "shift+tab agents");
+  assert (contains (Tui.footer_hints ()) "shift+tab agents");
 
   print_endline "test_ut_tui ok"
