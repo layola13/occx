@@ -626,7 +626,8 @@ let pair_content_image ~theme ~terminal_width ~width info =
     in
     I.vcat [ left; fill ~width ~height:2 bg; qr_centered ]
 
-let pair_image ?base ~theme ~width ~height ?(scroll = 0) load =
+let pair_image ?base ?(new_designs = true) ~theme ~width ~height
+    ?(scroll = 0) load =
   let bg = theme.Tui_theme.dialog_background_base in
   let bw = box_width ~width Tui_dialog.Large in
   let inner = max 0 (bw - (2 * inset)) in
@@ -647,8 +648,9 @@ let pair_image ?base ~theme ~width ~height ?(scroll = 0) load =
             (I.vcrop offset (max 0 (I.height content - offset - view)) content)
     | _ -> pair_body_image ~theme ~width:inner ~height load
   in
-  dialog_image ?base ~theme ~width ~height ~size:Tui_dialog.Large
-    ~centered:true ~title:Tui_screens.pair_title ~body ()
+  dialog_image ?base ~new_designs ~theme ~width ~height
+    ~size:Tui_dialog.Large ~centered:true ~title:Tui_screens.pair_title
+    ~body ()
 
 (* ---------- component/dialog-update.tsx ---------- *)
 
@@ -1992,10 +1994,13 @@ let status_image ?base ~theme ~width ~height servers =
   dialog_image ?base ~theme ~width ~height ~size:Tui_dialog.Medium
     ~centered:false ~title:Tui_dialogs.status_title ~body ()
 
-(* DialogDebug: large, description under the title (new-designs),
-   label padEnd(10) muted + gap 1 + value base word-wrapped,
-   primary copy/c (success-colored once copied, key kept). *)
-let debug_image ?base ~theme ~width ~height ~copied entries =
+(* DialogDebug: large, description under the title (new-designs
+   only; legacy puts "Share this when reporting an issue." in the
+   footer instead), label padEnd(10) muted + gap 1 + value base
+   word-wrapped, primary copy (success-colored once copied, key
+   kept): c in new designs, enter in legacy. *)
+let debug_image ?base ?(new_designs = true) ~theme ~width ~height ~copied
+    entries =
   let bg = theme.Tui_theme.dialog_background_base in
   let bw = box_width ~width Tui_dialog.Large in
   let inner = max 0 (bw - (2 * inset)) in
@@ -2018,21 +2023,53 @@ let debug_image ?base ~theme ~width ~height ~copied entries =
              ])
     |> I.vcat
   in
-  let footer =
-    footer_band_actions_image ~theme ~box_width:bw
-      ~primary:
-        [
-          footer_action
-            ?color:
-              (if copied then Some theme.text_feedback_success.base else None)
-            (if copied then "✓ copied" else "copy")
-            "c";
-        ]
-      ()
+  let copy_action =
+    footer_action
+      ?color:
+        (if copied then Some theme.text_feedback_success.base else None)
+      (if copied then "✓ copied" else "copy")
+      (if new_designs then "c" else "enter")
   in
-  dialog_image ?base ~theme ~width ~height ~size:Tui_dialog.Large
-    ~centered:false ~title:Tui_dialogs.debug_title
-    ~description:Tui_dialogs.debug_description ~body ~footer ()
+  let footer =
+    footer_band_actions_image ~theme ~box_width:bw ~primary:[ copy_action ] ()
+  in
+  let legacy_footer =
+    (* footer children text left, primary copy/enter right, no band *)
+    let note = Tui_dialogs.debug_description ^ "." in
+    let right =
+      legacy_footer_actions_image ~theme ~width:inner ~primary:[ copy_action ]
+        ()
+    in
+    let right_w =
+      Tui.text_width copy_action.action_title + 1
+      + Tui.text_width copy_action.action_key
+    in
+    if width < 60 then
+      I.vcat
+        [
+          row ~bg ~width:inner
+            (text ~fg:theme.text_muted ~bg ~width:inner note);
+          right;
+        ]
+    else
+      row ~bg ~width:inner
+        (I.hcat
+           [
+             text ~fg:theme.text_muted ~bg
+               ~width:(Tui.text_width note) note;
+             fill
+               ~width:
+                 (max 2 (inner - Tui.text_width note - right_w))
+               ~height:1 bg;
+             exact ~bg ~width:right_w ~height:1
+               (I.hsnap ~align:`Right right_w right);
+           ])
+  in
+  dialog_image ?base ~new_designs ~theme ~width ~height
+    ~size:Tui_dialog.Large ~centered:false
+    ~title:Tui_dialogs.debug_title
+    ~description:Tui_dialogs.debug_description ~body ~footer
+    ~legacy_footer_custom:legacy_footer ()
 
 (* DialogUsage over the flattened lines the caller feeds:
    loading / signed-out / empty are muted word-wrapped text;
@@ -2451,7 +2488,13 @@ let go_upsell_image ?base ~theme ~width ~height ?(selected = "subscribe")
     ?reset ?(elapsed_ms = 2300.) ?(animate = true) () =
   let bg = theme.Tui_theme.dialog_background_base in
   let bw = box_width ~width Tui_dialog.Medium in
+  (* dialog-go-upsell.tsx: narrow < 52, short < 22, compact when
+     short or under 26 rows narrow / 22 rows wide; compact drops
+     the art for a scrolling text + link body and stops the
+     animation; short centers and drops the gaps/bottom pad *)
   let narrow = width < 52 in
+  let short = height < 22 in
+  let compact = short || height < if narrow then 26 else 22 in
   let inset = if narrow then 2 else inset in
   let inner = max 0 (bw - (2 * inset)) in
   let button action =
@@ -2480,92 +2523,89 @@ let go_upsell_image ?base ~theme ~width ~height ?(selected = "subscribe")
              right;
            ])
   in
-  let _centered fg value =
-    let w = Tui.text_width value in
-    row ~bg ~width:inner
-      (I.hcat
-         [
-           fill ~width:(max 0 ((inner - w) / 2)) ~height:1 bg;
-           text ~fg ~bg ~width:w value;
-         ])
+  let texts =
+    I.vcat
+      (List.map
+         (paragraph ~fg:theme.text_muted ~bg ~width:inner)
+         (Tui_screens.go_upsell_body_with_reset reset))
   in
   let body =
-    if narrow then
-      gap_rows ~bg ~width:inner
-        [
-          I.vcat
-            (List.map
-               (paragraph ~fg:theme.text_muted ~bg ~width:inner)
-               (Tui_screens.go_upsell_body_with_reset reset));
-          row ~bg ~width:inner
-            (text ~fg:theme.background_action_primary.focused ~bg
-               ~width:(Tui.text_width Tui_screens.go_url)
-               Tui_screens.go_url);
-          buttons;
-        ]
+    if compact then
+      (* scrollbox maxHeight bodyMaxHeight(): the link follows
+         the texts, rows past the cap scroll out of view *)
+      let top_inset = if short then 1 else height / 4 + 1 in
+      let footer_rows = if narrow then 3 else 1 in
+      let gaps = if short then 1 else 4 in
+      let max_height = max 2 (height - top_inset - footer_rows - gaps) in
+      let content =
+        I.vcat
+          [
+            texts;
+            row ~bg ~width:inner
+              (text ~fg:theme.background_action_primary.focused ~bg
+                 ~width:(Tui.text_width Tui_screens.go_url)
+                 Tui_screens.go_url);
+          ]
+      in
+      exact ~bg ~width:inner
+        ~height:(min max_height (I.height content))
+        content
     else
-      (* dialog-go-upsell.tsx: body, 7-row anchor (art rings +
-         centered link at its bottom), gap 2, actions *)
+      (* body, 7-row anchor (art rings + centered link at its
+         bottom), gap rows, actions follow in the shell *)
       I.vcat
-        (List.map
-           (paragraph ~fg:theme.text_muted ~bg ~width:inner)
-           (Tui_screens.go_upsell_body_with_reset reset)
-        @ [
-            (* go-upsell-art.ts rings + logo pulse behind the
-               anchor/link/gap rows; compact (height<22) or
-               animations off renders the still frame *)
-            (let compact = height < 22 in
-             let time =
-               if animate && not compact then mod_float elapsed_ms 4600.
-               else 2300.
-             in
-             let logo_x = max 0 ((inner - 9) / 2) in
-             let row ?text ?fg y =
-               go_art_row ~theme ~width:inner ~height:9 ~time ~logo_x
-                 ~logo_y:1 ?text ?fg y
-             in
-             I.vcat
-               [
-                 row 0;
-                 row 1;
-                 row 2;
-                 row 3;
-                 row 4;
-                 row 5;
-                 row ~text:Tui_screens.go_url
-                   ~fg:theme.background_action_primary.focused 6;
-                 row 7;
-                 row 8;
-               ]);
-            buttons;
-          ])
+        [
+          texts;
+          (let time =
+             if animate then mod_float elapsed_ms 4600. else 2300.
+           in
+           let logo_x = max 0 ((inner - 9) / 2) in
+           let row ?text ?fg y =
+             go_art_row ~theme ~width:inner ~height:9 ~time ~logo_x
+               ~logo_y:1 ?text ?fg y
+           in
+           I.vcat
+             [
+               row 0;
+               row 1;
+               row 2;
+               row 3;
+               row 4;
+               row 5;
+               row ~text:Tui_screens.go_url
+                 ~fg:theme.background_action_primary.focused 6;
+               row 7;
+               row 8;
+             ]);
+        ]
+  in
+  let gap = if short then [] else [ fill ~width:bw ~height:1 bg ] in
+  let inset_row img =
+    I.hcat
+      [
+        fill ~width:inset ~height:(I.height img) bg;
+        exact ~bg ~width:inner ~height:(I.height img) img;
+        fill ~width:inset ~height:(I.height img) bg;
+      ]
   in
   (* custom shell: inset 2 when narrow, no footer band *)
   let box =
     I.vcat
-      [
-        fill ~width:bw ~height:1 bg;
-        I.hcat
-          [
-            fill ~width:inset ~height:1 bg;
-            exact ~bg ~width:inner ~height:1
-              (header_image ~new_designs:true ~theme ~width:inner
-                 Tui_screens.go_upsell_title);
-            fill ~width:inset ~height:1 bg;
-          ];
-        fill ~width:bw ~height:1 bg;
-        I.hcat
-          [
-            fill ~width:inset ~height:(I.height body) bg;
-            exact ~bg ~width:inner ~height:(I.height body) body;
-            fill ~width:inset ~height:(I.height body) bg;
-          ];
-        fill ~width:bw ~height:1 bg;
-      ]
+      ([
+         fill ~width:bw ~height:1 bg;
+         inset_row
+           (header_image ~new_designs:true ~theme ~width:inner
+              Tui_screens.go_upsell_title);
+       ]
+      @ gap
+      @ [ inset_row body ]
+      @ (if compact then gap else [])
+      @ [ inset_row buttons ]
+      @ if short then [] else [ fill ~width:bw ~height:1 bg ])
   in
   let x = max 0 ((width - bw) / 2) in
   let y =
-    if height < 22 then max 0 ((height - I.height box) / 2)
+    if short then max 0 ((height - I.height box) / 2)
     else int_of_float (Float.ceil (float_of_int height /. 4.0))
   in
   let base =
@@ -3545,7 +3585,10 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
     if lay.detail_height = 0 then []
     else
       let text =
-        Option.value (Tui_dialog.detail_text state) ~default:" "
+        Option.value
+          (Tui_dialog.detail_text ~width ~height
+             ~list_height:lay.list_height state)
+          ~default:" "
       in
       [
         fill ~width:bw ~height:1 bg;

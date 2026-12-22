@@ -119,6 +119,9 @@ type state = {
   footer_text : string option; (* muted footer line *)
   hide_list : bool; (* alert/confirm/prompt body, no select list *)
   centered : bool; (* ui/dialog.tsx centered: justifyContent center *)
+  clipped_description_detail : bool; (* DialogSelect
+    clippedDescriptionDetail: a selected row whose description
+    clips on the row shows it in the detail area *)
   fit : bool; (* ui/dialog.tsx fit: raise top gap, then tight *)
   new_designs : bool; (* config useNewDesigns: on unless turned off *)
   theme : Tui_theme.t;
@@ -150,7 +153,8 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     ?empty_view ?no_match_view ?(empty_error = false) ?(skip_filter = false)
     ?(focus_current = true) ?(section_navigation = false)
     ?(buttons = []) ?footer_text ?(hide_list = false) ?(centered = false)
-    ?(fit = false) ?(new_designs = true)
+    ?(fit = false) ?(clipped_description_detail = false)
+    ?(new_designs = true)
     ?(theme = Tui_theme.default)
     ?(color_enabled = true) ~kind ~title ~title_placeholder options =
   let selected =
@@ -198,6 +202,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     hide_list;
     centered;
     fit;
+    clipped_description_detail;
     new_designs;
     theme;
     color_enabled;
@@ -1766,14 +1771,131 @@ let wrap_words width text =
                in
                lines @ [ current ])
 
-let detail_text (state : state) =
+(* dialog-select.tsx detail area: an explicit detail always
+   reserves it; with clippedDescriptionDetail a row also reserves
+   it when its description does not fit beside the (61-cell
+   truncated) title, and the selected row's clipped description
+   shows there, clamped to the rows left below the list. *)
+let detail_row_text_width ~width (state : state) =
+  min (dialog_width state.size) (max 0 (width - 2))
+  - (2 * dialog_list_inset)
+
+let detail_max_rows ~width ~height ~list_height (state : state) =
+  let top =
+    if state.centered then 0
+    else int_of_float (Float.ceil (float_of_int height /. 4.0))
+  in
+  let header =
+    if search_in_title state then 1
+    else
+      1
+      + (if state.new_designs && state.description <> None then 1 else 0)
+      + if state.render_filter then 2 else 0
+  in
+  let footer =
+    if state.footer_actions <> [] || state.footer_text <> None then 3 else 0
+  in
+  let chrome = 3 + header + footer + 1 in
+  ignore width;
+  height - top - chrome - list_height
+
+let clipped_detail ~width ~height ~list_height (state : state)
+    (item : item) =
+  let row_width = detail_row_text_width ~width state in
+  let limit = height / 2 - 6 in
+  if
+    (not state.clipped_description_detail)
+    || row_width < 10 || limit <= 0
+    || detail_max_rows ~width ~height ~list_height state <= 0
+    || item.detail <> None
+  then None
+  else
+    match item.description with
+    | None -> None
+    | Some description ->
+        let trailing =
+          match item.footer with
+          | Some footer when footer <> "" ->
+              max 0 (text_width footer - item.footer_overhang) + 1
+          | _ -> 0
+        in
+        let title = truncate 61 item.title in
+        if
+          text_width title + 1 + text_width description
+          <= row_width - trailing
+        then None
+        else Some description
+
+(* dialog-select.tsx clampDetail: word-split into at most
+   maxLines rows, the last truncated with an ellipsis *)
+let clamp_detail text width max_lines =
+  let truncate_width text =
+    if text_width text <= width then text
+    else if width <= 0 then ""
+    else truncate (width - 1) text ^ "\xe2\x80\xa6"
+  in
+  let rec go lines rest =
+    if rest = "" then text
+    else if text_width rest <= width then
+      String.concat "\n" (lines @ [ rest ])
+    else if List.length lines = max_lines - 1 then
+      String.concat "\n" (lines @ [ truncate_width rest ])
+    else
+      let fit = truncate width rest in
+      let space =
+        if
+          String.length fit < String.length rest
+          && rest.[String.length fit] = ' '
+        then String.length fit
+        else
+          match String.rindex_opt fit ' ' with
+          | Some index -> index
+          | None -> -1
+      in
+      let split = if space > 0 then space else max 1 (String.length fit) in
+      let line =
+        let raw = String.sub rest 0 split in
+        let stop = ref (String.length raw) in
+        while !stop > 0 && raw.[!stop - 1] = ' ' do
+          decr stop
+        done;
+        String.sub raw 0 !stop
+      in
+      let rest =
+        let raw =
+          String.sub rest split (String.length rest - split)
+        in
+        let start = ref 0 in
+        while !start < String.length raw && raw.[!start] = ' ' do
+          incr start
+        done;
+        String.sub raw !start (String.length raw - !start)
+      in
+      go (lines @ [ line ]) rest
+  in
+  go [] text
+
+let detail_text ~width ~height ~list_height (state : state) =
   match selected_option state with
-  | Some (item : item) -> item.detail
+  | Some (item : item) -> (
+      match item.detail with
+      | Some _ as detail -> detail
+      | None ->
+          Option.map
+            (fun description ->
+              clamp_detail description
+                (detail_row_text_width ~width state)
+                (detail_max_rows ~width ~height ~list_height state))
+            (clipped_detail ~width ~height ~list_height state item))
   | None -> None
 
-let has_detail (state : state) =
+let has_detail ~width ~height ~list_height (state : state) =
   state.new_designs
-  && List.exists (fun (item : item) -> item.detail <> None) (visible_options state)
+  && List.exists
+       (fun (item : item) ->
+         item.detail <> None
+         || clipped_detail ~width ~height ~list_height state item <> None)
+       (visible_options state)
 
 (* --- DialogFooter geometry (ui/dialog.tsx) ---
    secondary actions left, primary right. New designs: raised
@@ -1890,9 +2012,9 @@ let layout ~width ~height (state : state) =
         else min total_rows limit
   in
   let detail_height =
-    if has_detail state then
+    if has_detail ~width ~height ~list_height state then
       1
-      + (match detail_text state with
+      + (match detail_text ~width ~height ~list_height state with
          | Some text ->
              let inner = max 1 (bw - (2 * dialog_list_inset)) in
              max 1 (wrap_line_count inner text)

@@ -367,12 +367,15 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
     ?selected members choices =
   let integration = List.hd members in
   let adding = adding_account members choices in
+  (* manageConnections selected signal starts at "add" or the
+     first credential in member order (not the sorted row order);
+     it drives the rename/delete footer visibility until a move *)
   let selected =
     Option.value selected
       ~default:
         (if adding then "add"
          else
-           match sorted_accounts members with
+           match accounts members with
            | account :: _ -> account.credential_id
            | [] -> "add")
   in

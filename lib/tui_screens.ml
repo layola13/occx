@@ -502,44 +502,50 @@ let pair_error_hint = "Close and reopen Pair to try again."
 let pair_loopback_hint =
   "Run `opencode service set hostname 0.0.0.0` to access the service remotely."
 
-let pair_link ~code url =
-  let base =
-    if String.length url > 0 && url.[String.length url - 1] = '/' then
-      String.sub url 0 (String.length url - 1)
-    else url
+(* dialog-pair.tsx link(): new URL("/auth/connect/" + code, url)
+   replaces the whole path/query/fragment, keeping scheme and
+   authority (userinfo, host, port). *)
+let url_authority url =
+  let rec find_scheme i =
+    if i + 2 < String.length url && String.sub url i 3 = "://" then
+      Some (i + 3)
+    else if i + 2 < String.length url then find_scheme (i + 1)
+    else None
   in
-  base ^ "/auth/connect/" ^ code
+  match find_scheme 0 with
+  | None -> (0, url)
+  | Some start ->
+      let rest = String.sub url start (String.length url - start) in
+      let stop =
+        let rec scan i =
+          if i >= String.length rest then i
+          else if List.mem rest.[i] [ '/'; '?'; '#' ] then i
+          else scan (i + 1)
+        in
+        scan 0
+      in
+      (start, String.sub rest 0 stop)
+
+let pair_link ~code url =
+  let start, authority = url_authority url in
+  String.sub url 0 start ^ authority ^ "/auth/connect/" ^ code
 
 let url_hostname url =
-  match String.index_opt url '/' with
-  | None -> url
-  | Some _ -> (
-      let after_scheme =
-        match
-          let rec find i =
-            if i + 2 < String.length url && String.sub url i 3 = "://" then
-              Some (i + 3)
-            else if i + 2 < String.length url then find (i + 1)
-            else None
-          in
-          find 0
-        with
-        | Some index -> String.sub url index (String.length url - index)
-        | None -> url
-      in
-      let hostport =
-        match String.index_opt after_scheme '/' with
-        | Some index -> String.sub after_scheme 0 index
-        | None -> after_scheme
-      in
-      if String.length hostport > 0 && hostport.[0] = '[' then
-        match String.index_opt hostport ']' with
-        | Some index -> String.sub hostport 0 (index + 1)
-        | None -> hostport
-      else
-        match String.index_opt hostport ':' with
-        | Some index -> String.sub hostport 0 index
-        | None -> hostport)
+  let _, authority = url_authority url in
+  let hostport =
+    match String.rindex_opt authority '@' with
+    | Some index ->
+        String.sub authority (index + 1) (String.length authority - index - 1)
+    | None -> authority
+  in
+  if String.length hostport > 0 && hostport.[0] = '[' then
+    match String.index_opt hostport ']' with
+    | Some index -> String.sub hostport 0 (index + 1)
+    | None -> hostport
+  else
+    match String.index_opt hostport ':' with
+    | Some index -> String.sub hostport 0 index
+    | None -> hostport
 
 let pair_info_of ~urls ~code ~expires_in =
   let links = List.map (pair_link ~code) urls in
@@ -547,18 +553,24 @@ let pair_info_of ~urls ~code ~expires_in =
     match urls with
     | [] -> None
     | first :: _ ->
+        (* local.hostname = "localhost": only the host inside the
+           authority changes, userinfo and port survive *)
+        let start, authority = url_authority first in
+        let userinfo, hostport =
+          match String.rindex_opt authority '@' with
+          | Some index ->
+              ( String.sub authority 0 (index + 1),
+                String.sub authority (index + 1)
+                  (String.length authority - index - 1) )
+          | None -> ("", authority)
+        in
         let hostname = url_hostname first in
+        let port =
+          String.sub hostport (String.length hostname)
+            (String.length hostport - String.length hostname)
+        in
         let replaced =
-          let rec find i =
-            if i + String.length hostname <= String.length first
-               && String.sub first i (String.length hostname) = hostname
-            then i
-            else find (i + 1)
-          in
-          let index = find 0 in
-          String.sub first 0 index ^ "localhost"
-          ^ String.sub first (index + String.length hostname)
-              (String.length first - index - String.length hostname)
+          String.sub first 0 start ^ userinfo ^ "localhost" ^ port
         in
         Some (pair_link ~code replaced)
   in
@@ -1390,7 +1402,8 @@ let experiment_change ~config ~flag_enabled ~flag_source_env ~saving experiment 
       ( experiment.experiment_id,
         not (experiment_enabled ~config ~flag_enabled experiment) )
 
-let experiments_dialog ?theme ?color_enabled ~config ~flag_enabled () =
+let experiments_dialog ?theme ?color_enabled ?(new_designs = true) ~config
+    ~flag_enabled () =
   let items =
     experiments
     |> List.map (fun experiment ->
@@ -1402,8 +1415,14 @@ let experiments_dialog ?theme ?color_enabled ~config ~flag_enabled () =
                 else "off")
              ())
   in
-  Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
-    ~title:experiments_title ~title_placeholder:(I18n.tr "Search") items
+  (* dialog-experiments.tsx: footerHints change ←/→ only while
+     new designs are off; renderFilter on (registry non-empty) *)
+  Tui_dialog.create ?theme ?color_enabled ~new_designs
+    ~kind:Tui_dialog.Commands ~title:experiments_title
+    ~title_placeholder:(I18n.tr "Search")
+    ~footer_actions:
+      (if new_designs then [] else [ ("change", "←/→") ])
+    items
 
 (* ---------- DialogStash ---------- *)
 
@@ -1453,7 +1472,18 @@ let stash_dialog ?theme ?color_enabled
     |> List.map (fun entry ->
            let deleting = to_delete = Some entry.stash_id in
            let lines = stash_line_count entry.text in
-           Tui_dialog.make_item ~value:entry.stash_id
+           (* dialog-stash.tsx: the armed row draws in the
+              destructive focused colors *)
+           let row_bg, row_fg =
+             if deleting then
+               let theme =
+                 Option.value theme ~default:Tui_theme.default
+               in
+               ( Some theme.Tui_theme.background_action_destructive.focused,
+                 Some theme.Tui_theme.text_action_destructive.focused )
+             else (None, None)
+           in
+           Tui_dialog.make_item ~value:entry.stash_id ?row_bg ?row_fg
              ~title:
                (if deleting then
                   "Press " ^ shortcut ^ " again to confirm"
@@ -3138,28 +3168,37 @@ type go_upsell_attempt = {
 }
 
 (* OAUTH_CODE /[A-Z0-9]{4}-[A-Z0-9]{4,5}/ in the instructions
-   switches the copy action from copy link to copy code *)
-let go_upsell_has_code instructions =
+   switches the copy action from copy link to copy code, and the
+   match itself is what gets copied: exactly four chars, the
+   dash, then four or five (greedy), wherever it starts — a
+   longer run on either side still matches its first window. *)
+let go_upsell_code instructions =
+  let len = String.length instructions in
   let is_code_char c =
     (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
   in
-  let n = String.length instructions in
-  let run i =
-    let rec go j = if j < n && is_code_char instructions.[j] then go (j + 1) else j in
-    go i - i
+  let rec scan i =
+    if i + 9 > len then None
+    else if
+      is_code_char instructions.[i]
+      && is_code_char instructions.[i + 1]
+      && is_code_char instructions.[i + 2]
+      && is_code_char instructions.[i + 3]
+      && instructions.[i + 4] = '-'
+      && is_code_char instructions.[i + 5]
+      && is_code_char instructions.[i + 6]
+      && is_code_char instructions.[i + 7]
+      && is_code_char instructions.[i + 8]
+    then
+      let tail =
+        if i + 9 < len && is_code_char instructions.[i + 9] then 10 else 9
+      in
+      Some (String.sub instructions i tail)
+    else scan (i + 1)
   in
-  let rec search i =
-    if i >= n then false
-    else if is_code_char instructions.[i] then
-      let first = run i in
-      if
-        first >= 4 && i + first < n && instructions.[i + first] = '-'
-        && (let second = run (i + first + 1) in second >= 4 && second <= 5)
-      then true
-      else search (i + first)
-    else search (i + 1)
-  in
-  search 0
+  scan 0
+
+let go_upsell_has_code instructions = go_upsell_code instructions <> None
 
 (* ---------- UsageLimitNotice (component/usage.tsx useLimitNotice
    + goNotice, util/usage-limits.ts) ----------
