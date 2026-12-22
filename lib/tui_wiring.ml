@@ -590,78 +590,86 @@ let save_pinned pinned =
 (* prompt/directory-recents.ts over context/storage.tsx:
    state/latest/tui/directory-recents.json
    {"projects":{projectID:[{"directory","usedAt"}]}}; list is
-   most-recent-first, touch dedups and caps at 10. *)
+   most-recent-first, touch dedups and caps at 10. The stored
+   value is edited in place (autocomplete/mod.rs update_recents):
+   entries the list cannot read -- no string directory, a
+   missing or non-number usedAt (read as 0), extra fields --
+   survive a touch/remove of another directory, as do other
+   projects, extra top-level fields, and key order. *)
 let directory_recents_path () =
   Filename.concat
     (Platform.Paths.current ()).state
     "latest/tui/directory-recents.json"
 
-let directory_recents_projects () =
+let directory_recents_root () =
   match read_json_file (directory_recents_path ()) with
-  | Some json -> (
-      match Json.find "projects" json with
-      | Some (Json.Object projects) -> projects
-      | _ -> [])
-  | None -> []
+  | Some (Json.Object fields) -> fields
+  | _ -> []
 
-let directory_recents_entries project_id =
-  match List.assoc_opt project_id (directory_recents_projects ()) with
-  | Some (Json.Array items) ->
-      List.filter_map
-        (function
-          | Json.Object fields -> (
-              match
-                ( List.assoc_opt "directory" fields,
-                  List.assoc_opt "usedAt" fields )
-              with
-              | Some (Json.String directory), Some (Json.Number used_at) ->
-                  Some
-                    ( directory,
-                      float_of_string_opt used_at
-                      |> Option.value ~default:0. )
-              | _ -> None)
-          | _ -> None)
-        items
+let directory_recents_items project_id =
+  match List.assoc_opt "projects" (directory_recents_root ()) with
+  | Some (Json.Object projects) -> (
+      match List.assoc_opt project_id projects with
+      | Some (Json.Array items) -> items
+      | _ -> [])
   | _ -> []
 
 let directory_recents_list project_id =
-  directory_recents_entries project_id
-  |> List.sort (fun (_, a) (_, b) -> compare b a)
+  directory_recents_items project_id
+  |> List.filter_map (fun item ->
+         match Json.find "directory" item with
+         | Some (Json.String directory) ->
+             let used_at =
+               match Json.find "usedAt" item with
+               | Some (Json.Number text) ->
+                   float_of_string_opt text |> Option.value ~default:0.
+               | _ -> 0.
+             in
+             Some (directory, used_at)
+         | _ -> None)
+  |> List.stable_sort (fun (_, a) (_, b) -> compare b a)
   |> List.map fst
 
-let directory_recents_write project_id entries =
-  let projects =
-    ( project_id,
-      Json.Array
-        (List.map
-           (fun (directory, used_at) ->
-             Json.Object
-               [
-                 ("directory", Json.String directory);
-                 ("usedAt", Json.Number (Printf.sprintf "%.0f" used_at));
-               ])
-           entries) )
-    :: List.remove_assoc project_id (directory_recents_projects ())
+let directory_recents_write project_id items =
+  let replace key value fields =
+    if List.mem_assoc key fields then
+      List.map
+        (fun (name, old) -> if name = key then (name, value) else (name, old))
+        fields
+    else fields @ [ (key, value) ]
   in
+  let root = directory_recents_root () in
+  let projects =
+    match List.assoc_opt "projects" root with
+    | Some (Json.Object projects) -> projects
+    | _ -> []
+  in
+  let projects = replace project_id (Json.Array items) projects in
   write_json_file (directory_recents_path ())
-    (Json.Object [ ("projects", Json.Object projects) ])
+    (Json.Object (replace "projects" (Json.Object projects) root))
 
 let directory_recents_touch project_id directory =
   let now = Unix.gettimeofday () *. 1000. in
-  let entries =
-    (directory, now)
+  let items =
+    Json.Object
+      [
+        ("directory", Json.String directory);
+        ("usedAt", Json.Number (Printf.sprintf "%.0f" now));
+      ]
     :: List.filter
-         (fun (existing, _) -> existing <> directory)
-         (directory_recents_entries project_id)
+         (fun item ->
+           Json.find "directory" item <> Some (Json.String directory))
+         (directory_recents_items project_id)
   in
   directory_recents_write project_id
-    (List.filteri (fun i _ -> i < 10) entries)
+    (List.filteri (fun i _ -> i < 10) items)
 
 let directory_recents_remove project_id directory =
   directory_recents_write project_id
     (List.filter
-       (fun (existing, _) -> existing <> directory)
-       (directory_recents_entries project_id))
+       (fun item ->
+         Json.find "directory" item <> Some (Json.String directory))
+       (directory_recents_items project_id))
 
 let tabs_enabled_of settings_stored =
   match

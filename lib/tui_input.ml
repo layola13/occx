@@ -1488,11 +1488,14 @@ let refresh_autocomplete state candidates =
           else take 10 (filter_options Command query commands)
       | Reference -> (
           (* reference-completion.ts matchReferenceQuery: exact
-             @alias lists only that reference; @alias/... lists
-             direct entries inside it (leaf substring, limit 20). *)
+             @alias lists only that reference -- every row the
+             alias names, when references repeat a name (the
+             options memo filters referenceAliases by display);
+             @alias/... lists direct entries inside it (leaf
+             substring, limit 20). *)
           let base = mention_search_base query in
           let exact =
-            List.find_opt
+            List.filter
               (fun (o : completion_option) -> o.value = base)
               candidates.references
           in
@@ -1505,8 +1508,8 @@ let refresh_autocomplete state candidates =
             |> (function [] -> None | first :: _ -> Some first)
           in
           match (exact, nested) with
-          | Some reference, _ -> [ reference ]
-          | None, Some reference ->
+          | _ :: _, _ -> exact
+          | [], Some reference ->
               let subquery =
                 String.sub base
                   (String.length reference.value + 1)
@@ -1574,7 +1577,7 @@ let refresh_autocomplete state candidates =
                    only the alias row is labelled "reference" *)
                 |> List.map (fun (o : completion_option) -> { o with kind = OFile })
                 |> take 20 |> with_line_range query
-          | None, None ->
+          | [], None ->
               let non_file =
                 candidates.skills @ candidates.references @ candidates.agents
               in
