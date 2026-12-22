@@ -176,14 +176,19 @@ let is_exact_root_fallback session =
 (* util/session-title-fallback.ts withTimestampedFallback:
    title, else "New|Child session - <created ISO8601 UTC ms>".
    The sidebar title (routes/session/sidebar.tsx) uses this,
-   not "Untitled session". *)
+   not "Untitled session". The original picks the word by
+   parentID truthiness, so an empty parentID is a root ("New"),
+   matching sidebar_is_child / family_costs; an empty title is
+   kept as-is (title ?? fallback). *)
 let with_timestamped_fallback session =
   match session.title with
   | Some title -> title
   | None ->
       let tm = Unix.gmtime (Int64.to_float session.time_created /. 1000.) in
       Printf.sprintf "%s session - %04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
-        (if session.parentID = None then "New" else "Child")
+        (match session.parentID with
+         | None | Some "" -> "New"
+         | Some _ -> "Child")
         (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday tm.tm_hour
         tm.tm_min tm.tm_sec
         (Int64.to_int (Int64.rem session.time_created 1000L))
