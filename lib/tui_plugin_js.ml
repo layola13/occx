@@ -47,7 +47,17 @@ type layer_binding = {
   binding_target_active : bool;
 }
 
-type toast = { title : string option; message : string; variant : string option }
+(* ui.toast.show options (plugin/tui/context.ts ToastOptions):
+   variant defaults to info and duration to 5000 in the host
+   (ui/toast.tsx); sessionID drives the title-default + Open
+   action adaptation in plugin/api.tsx. *)
+type toast = {
+  title : string option;
+  message : string;
+  variant : string option;
+  duration_ms : int option;
+  session_id : string option;
+}
 
 (* ui.dialog request from the plugin: confirm/prompt/select/alert
    block the plugin until the TUI answers (dialog_result). *)
@@ -131,7 +141,7 @@ type loaded = {
   mutable pending_layout : Json.t option;
   mutable pending_mode : string option;
   mutable pending_permission : string option;
-  toasts : toast list;
+  mutable toasts : toast list; (* setup toasts, drained once by the host *)
   slots : string list; (* "placement:path" claims *)
   mutable slot_texts : (string * string * string) list;
   pages : string list;
@@ -160,6 +170,12 @@ let toasts_of_json = function
                     title = string_field fields "title";
                     message;
                     variant = string_field fields "variant";
+                    duration_ms =
+                      (match List.assoc_opt "duration" fields with
+                       | Some (Json.Number n) ->
+                           Option.map int_of_float (float_of_string_opt n)
+                       | _ -> None);
+                    session_id = string_field fields "sessionID";
                   })
                 (string_field fields "message")
           | _ -> None)
@@ -350,6 +366,21 @@ let strings_of_json = function
   | Json.Array items ->
       List.filter_map (function Json.String s -> Some s | _ -> None) items
   | _ -> []
+
+(* Plugin enable order (plugin/context.tsx registrations are an
+   ordered record; slot claims compose in enable order, the
+   first matching command host dispatches): sort [items] by
+   their key's position in [order]; unknown keys keep their
+   relative order after the known ones. *)
+let in_enable_order order key items =
+  let rank item =
+    let rec go index = function
+      | [] -> List.length order
+      | id :: rest -> if id = key item then index else go (index + 1) rest
+    in
+    go 0 order
+  in
+  List.stable_sort (fun a b -> compare (rank a) (rank b)) items
 
 (* Entry resolution: a directory plugin resolves its OCaml
    [tui] executable first; failing that, package.json
@@ -554,6 +585,8 @@ let load ?(version = "2.6.6") entry =
          at once instead of deadlocking; dialog.set records
          presentation *)
       let pending_dialogs = ref [] in
+      let panel_state = ref None in
+      let panel_events = ref [] in
       let inbuf = ref "" in
       let pending_lines = ref [] in
       let dialog_size = ref "medium" in
@@ -591,8 +624,38 @@ let load ?(version = "2.6.6") entry =
                 end;
                 read_ready ()
             | Ok (Json.Object fields)
-              when string_field fields "type" = Some "panel_open"
-                   || string_field fields "type" = Some "panel_close" ->
+              when string_field fields "type" = Some "panel_open" ->
+                (* ui.panel.open during setup: record it like the
+                   mid-run path instead of dropping it *)
+                panel_state :=
+                  Some
+                    ( Option.value (string_field fields "name")
+                        ~default:"",
+                      Option.value
+                        (string_field fields "presentation")
+                        ~default:"panel" );
+                read_ready ()
+            | Ok (Json.Object fields)
+              when string_field fields "type" = Some "panel_close" ->
+                panel_state := None;
+                panel_events := !panel_events @ [ Panel_close ];
+                read_ready ()
+            | Ok (Json.Object fields)
+              when string_field fields "type" = Some "panel_focus" ->
+                panel_events := !panel_events @ [ Panel_focus ];
+                read_ready ()
+            | Ok (Json.Object fields)
+              when string_field fields "type" = Some "panel_toggle" ->
+                let presentation =
+                  Option.value (string_field fields "presentation")
+                    ~default:"panel"
+                in
+                (match !panel_state with
+                 | Some (name, _) ->
+                     panel_state := Some (name, presentation)
+                 | None -> ());
+                panel_events :=
+                  !panel_events @ [ Panel_toggle presentation ];
                 read_ready ()
             | Ok (Json.Object fields)
               when string_field fields "type" = Some "dialog_set" ->
@@ -657,8 +720,8 @@ let load ?(version = "2.6.6") entry =
                        pending_dialogs = !pending_dialogs;
                        dialog_size = !dialog_size;
                        dialog_centered = !dialog_centered;
-                       panel_state = None;
-                       panel_events = [];
+                       panel_state = !panel_state;
+                       panel_events = !panel_events;
                        pending_theme = None;
                        pending_layout = None;
                        pending_mode = None;
@@ -778,7 +841,29 @@ let request ?on_dialog loaded payload =
                        | Some (Json.Bool b) -> b
                        | _ -> false);
                     read ()
-                | Some "dialog_clear" -> read ()
+                | Some "dialog_clear" ->
+                    (* clear with no dialog presenting closes a
+                       queued dialog.show (dialog.tsx clear) *)
+                    (match List.rev loaded.pending_dialogs with
+                     | (seq, _) :: rest ->
+                         loaded.pending_dialogs <- List.rev rest;
+                         send_dialog_result loaded seq Json.Null
+                     | [] -> ());
+                    read ()
+                | Some "dialog"
+                  when string_field fields "kind" = Some "show" ->
+                    (* ui.dialog.show is fire-and-forget
+                       (plugin/api.tsx): queue it for the TUI to
+                       present after this round-trip instead of
+                       blocking the command on dismissal *)
+                    let seq = seq_of fields in
+                    let request =
+                      dialog_request_of_fields ~size:loaded.dialog_size
+                        ~centered:loaded.dialog_centered fields
+                    in
+                    loaded.pending_dialogs <-
+                      loaded.pending_dialogs @ [ (seq, request) ];
+                    read ()
                 | Some "dialog" ->
                     let seq = seq_of fields in
                     let request =

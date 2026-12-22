@@ -3750,10 +3750,21 @@ type toast = {
   variant : toast_variant;
   duration_ms : int;
   action_label : string option;
+  (* plugin/api.tsx toast sessionID adaptation: the Open
+     action navigates to this session *)
+  action_session : string option;
 }
 
-let toast_make ?title ?(duration_ms = 5000) ?action_label ~variant message =
-  { toast_title = title; message; variant; duration_ms; action_label }
+let toast_make ?title ?(duration_ms = 5000) ?action_label ?action_session
+    ~variant message =
+  {
+    toast_title = title;
+    message;
+    variant;
+    duration_ms;
+    action_label;
+    action_session;
+  }
 
 (* ---------- component/theme-error-toast.tsx ---------- *)
 
@@ -3787,6 +3798,7 @@ let toast_show ~now_ms state toast =
     a.toast_title = b.toast_title && a.message = b.message
     && a.variant = b.variant
     && a.action_label = b.action_label
+    && a.action_session = b.action_session
   in
   match state.current with
   | Some current when same current toast ->
@@ -3827,7 +3839,10 @@ let toast_activate ~now_ms state =
   let action =
     Option.bind state.current (fun toast -> toast.action_label)
   in
-  (toast_dismiss ~now_ms state, action)
+  let session =
+    Option.bind state.current (fun toast -> toast.action_session)
+  in
+  (toast_dismiss ~now_ms state, action, session)
 
 let toast_pause ~now_ms state =
   match state.current with
