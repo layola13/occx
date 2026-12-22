@@ -39,7 +39,7 @@ let entry ~provider_id ~provider_name id name ?(favorite = false)
     free;
     detail_text = None;
     recent_rank;
-    favorite_rank;
+    favorite_rank; family = None; variants = []; facts_text = ""; deprecated = false;
   }
 
 let rows dialog =

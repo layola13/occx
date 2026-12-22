@@ -22,7 +22,7 @@ let entry id name : Tui_dialog.model_entry =
     free = true;
     detail_text = None;
     recent_rank = None;
-    favorite_rank = None;
+    favorite_rank = None; family = None; variants = []; facts_text = ""; deprecated = false;
   }
 
 let () =

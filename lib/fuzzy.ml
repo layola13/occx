@@ -150,6 +150,42 @@ let trim_js s =
   List.iter (encode_cp buf) kept;
   Buffer.contents buf
 
+(* Rust char::is_whitespace (the Unicode White_Space property):
+   JS whitespace except U+FEFF, plus U+0085. The cli-rs dialogs
+   trim and split with it (str::trim / split_whitespace). *)
+let is_rust_whitespace cp =
+  (cp >= 0x09 && cp <= 0x0D)
+  || cp = 0x20 || cp = 0x85 || cp = 0xA0 || cp = 0x1680
+  || (cp >= 0x2000 && cp <= 0x200A)
+  || cp = 0x2028 || cp = 0x2029 || cp = 0x202F || cp = 0x205F
+  || cp = 0x3000
+
+let trim_rust s =
+  let cps = codepoints s in
+  let rec drop = function
+    | cp :: rest when is_rust_whitespace cp -> drop rest
+    | rest -> rest
+  in
+  let kept = drop cps |> List.rev |> drop |> List.rev in
+  let buf = Buffer.create (String.length s) in
+  List.iter (encode_cp buf) kept;
+  Buffer.contents buf
+
+let split_rust_whitespace s =
+  let buf = Buffer.create 16 in
+  let words = ref [] in
+  let flush () =
+    if Buffer.length buf > 0 then begin
+      words := Buffer.contents buf :: !words;
+      Buffer.clear buf
+    end
+  in
+  List.iter
+    (fun cp -> if is_rust_whitespace cp then flush () else encode_cp buf cp)
+    (codepoints s);
+  flush ();
+  List.rev !words
+
 let split_js_whitespace s =
   let buf = Buffer.create 16 in
   let words = ref [] in

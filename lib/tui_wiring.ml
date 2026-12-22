@@ -155,6 +155,68 @@ let model_detail (model : Models_catalog.model_info) =
   in
   match facts with [] -> None | _ -> Some (String.concat " · " facts)
 
+(* dialogs/model.rs facts: the line under the connected model
+   list for the highlighted model, each part only when the model
+   has it: context window, price per 1M tokens or Free, release
+   month (UTC), beta/alpha status. *)
+let model_facts (model : Models_catalog.model_info) =
+  let tokens value =
+    if value >= 1_000_000 then
+      let scaled = Float.round (float_of_int value /. 100_000.) /. 10. in
+      (if Float.is_integer scaled then string_of_int (int_of_float scaled)
+       else Printf.sprintf "%.1f" scaled)
+      ^ "M"
+    else if value >= 1_000 then
+      Printf.sprintf "%dK"
+        (int_of_float (Float.round (float_of_int value /. 1000.)))
+    else string_of_int value
+  in
+  let free =
+    model.cost <> []
+    && List.for_all
+         (fun (cost : Models_catalog.cost) -> cost.input = 0.)
+         model.cost
+  in
+  let dollars value =
+    Json.js_number_text (Float.round (value *. 100.) /. 100.)
+  in
+  let context =
+    if model.limit_context > 0 then
+      Some (tokens model.limit_context ^ " context")
+    else None
+  in
+  let price =
+    if free then Some "Free"
+    else
+      match model.cost with
+      | cost :: _ ->
+          Some
+            (Printf.sprintf "$%s/$%s per 1M tokens" (dollars cost.input)
+               (dollars cost.output))
+      | [] -> None
+  in
+  let released =
+    if model.released > 0. then
+      let tm = Unix.gmtime (model.released /. 1000.) in
+      let month =
+        [|
+          "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep";
+          "Oct"; "Nov"; "Dec";
+        |].(tm.Unix.tm_mon)
+      in
+      Some (Printf.sprintf "%s %d" month (tm.Unix.tm_year + 1900))
+    else None
+  in
+  let tag =
+    match model.status with
+    | "beta" -> Some "beta"
+    | "alpha" -> Some "alpha"
+    | _ -> None
+  in
+  [ context; price; released; tag ]
+  |> List.filter_map (fun part -> part)
+  |> String.concat " · "
+
 let models_of_catalog ?workspace_name (catalog : Models_catalog.catalog) =
   let preference = Model_preference.load () in
   let favorite_rank provider_id model_id =
@@ -200,7 +262,12 @@ let models_of_catalog ?workspace_name (catalog : Models_catalog.catalog) =
   in
   Models_catalog.available_models catalog
   |> List.filter (fun (model : Models_catalog.model_info) ->
-         model.status <> "deprecated")
+         (* dialogs/model.rs: a deprecated model leaves the catalog
+            rows but keeps its Favorites/Recent row, so keep it
+            here only while it is favorited or recent *)
+         model.status <> "deprecated"
+         || favorite_rank model.provider_id model.model_id <> None
+         || recent_rank model.provider_id model.model_id <> None)
   |> List.map (fun (model : Models_catalog.model_info) ->
              {
                Tui_dialog.provider_id = model.provider_id;
@@ -218,6 +285,13 @@ let models_of_catalog ?workspace_name (catalog : Models_catalog.catalog) =
                  && List.for_all
                       (fun (cost : Models_catalog.cost) -> cost.input = 0.)
                       model.cost;
+               family = model.family;
+               variants =
+                 List.map
+                   (fun (variant : Models_catalog.variant) -> variant.id)
+                   model.variants;
+               facts_text = model_facts model;
+               deprecated = model.status = "deprecated";
              })
 
 (* Agent dialog / cycle list: selectable agents only (primary,
@@ -5399,6 +5473,27 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                         String.sub value (slash + 1)
                           (String.length value - slash - 1);
                     };
+                  state := Tui_app.with_recent_model !state value
+              | None -> ());
+             hooks.on_model_selected value;
+             true
+         | Model_selected_variant (value, variant) ->
+             (* dialogs/model.rs choose_variant: recent entry, the
+                variant saved under the model's own key, then the
+                model selection hook *)
+             (match String.index_opt value '/' with
+              | Some slash ->
+                  let model =
+                    {
+                      Model_preference.provider_id =
+                        String.sub value 0 slash;
+                      model_id =
+                        String.sub value (slash + 1)
+                          (String.length value - slash - 1);
+                    }
+                  in
+                  Model_preference.add_recent model;
+                  Model_preference.save_variant model (Some variant);
                   state := Tui_app.with_recent_model !state value
               | None -> ());
              hooks.on_model_selected value;

@@ -3476,7 +3476,8 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
       else bg
     in
     let title_fg =
-      if active then
+      if item.title_muted then theme.text_muted
+      else if active then
         Option.value item.row_fg ~default:theme.text_action_primary.focused
       else if current && not new_designs then
         theme.text_formfield.selected
