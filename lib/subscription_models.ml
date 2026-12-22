@@ -592,8 +592,11 @@ end
 
 (* ---------- Google AI plan ---------- *)
 
+(* google-ai-plan.ts models, in order: Helium first, Google's
+   recommended default and the sign-in preset model *)
 let google_plan_models =
   [
+    ("gemini-helium", "Gemini Helium");
     ("gemini-4-hydrogen", "Gemini 4 Hydrogen");
     ("gemini-4-neon", "Gemini 4 Neon");
     ("gemini-4-carbon", "Gemini 4 Carbon");

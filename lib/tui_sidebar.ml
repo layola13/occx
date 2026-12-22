@@ -55,9 +55,12 @@ let panel_split_min_width = content_preferred_width + content_min_width
 let tabs_fit_vertically ?(width = sidebar_width) total =
   total >= width + content_preferred_width
 
+(* frame/layout.rs clamp_tabs_width: the rail leaves the
+   session its preferred 64, not its minimum 44 (the pane
+   clamp below is the one that uses the minimum) *)
 let clamp_tabs_width width total =
   max tabs_compact_width
-    (min width (min sidebar_max_width (total - content_min_width)))
+    (min width (min sidebar_max_width (total - content_preferred_width)))
 
 let clamp_pane_width width total =
   let half = max 1 (total / 2) in

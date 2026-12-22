@@ -110,7 +110,7 @@ let () =
   in
   let dialog = Tui_dialog.model_dialog models in
   let snapshot = dialog.Tui_dialog.model_favorites_at_open in
-  check "snapshot captured at open" (snapshot = Some [ "zzz/m" ]);
+  check "snapshot captured at open" (snapshot = Some [ ("zzz", "m") ]);
   let models =
     [
       model ~favorite:true ~favorite_rank:0 "aaa" "Aaa" "m" "Model";

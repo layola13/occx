@@ -5009,6 +5009,134 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
       | `Dest_next -> ref_dest_title line pos <> `Invalid
       | _ -> false
   in
+  (* A definition whose label or title itself spans lines
+     ("[a\nb]: /u", "[a]: /u \"title\nmore\""): CommonMark
+     allows both (no blank line inside), and the definition
+     renders verbatim line by line like the destination/title
+     on the next line already does.  Without this the lines
+     reflowed as one paragraph -- joined with spaces, escapes
+     in the title processed, and a following paragraph line
+     or a preceding one swallowed the definition whole.
+     Returns the number of lines consumed, only when the
+     definition is complete and well-formed (destination,
+     optional title, nothing after it on its line); an
+     unclosed title, a blank line inside, or junk after the
+     title is paragraph text as before.  Definitions that fit
+     the single/next-line forms above return None here. *)
+  let ref_def_span lines =
+    match lines with
+    | [] -> None
+    | first :: _ ->
+        let indent = leading_spaces first in
+        if
+          indent > 3 || indent >= String.length first
+          || first.[indent] <> '['
+          (* cheap bail before joining the chunk: a spanning
+             label has no ']' on the first line, every other
+             form has "]:" there, and a definition already
+             complete on the first line cannot span *)
+          || (contains first "]" && not (contains first "]:"))
+          || ref_def_state first = `Complete
+          || ref_def_state first = `Footnote
+        then None
+        else
+          let rec take acc = function
+            | [] -> List.rev acc
+            | l :: _ when trim l = "" -> List.rev acc
+            | l :: tl -> take (l :: acc) tl
+          in
+          let s = String.concat "\n" (take [] lines) in
+          let len = String.length s in
+          let rec label_end q =
+            if q >= len then None
+            else if s.[q] = '\\' && q + 1 < len then label_end (q + 2)
+            else if s.[q] = '[' then None
+            else if s.[q] = ']' then Some q
+            else label_end (q + 1)
+          in
+          (* destination in the joined text: a line ending
+             terminates a bare destination and may not sit
+             inside an angle destination *)
+          let dest_end pos =
+            if pos >= len then None
+            else if s.[pos] = '<' then
+              let rec go q =
+                if q >= len then None
+                else if s.[q] = '\\' && q + 1 < len then go (q + 2)
+                else if s.[q] = '<' || s.[q] = '\n' then None
+                else if s.[q] = '>' then Some (q + 1)
+                else go (q + 1)
+              in
+              go (pos + 1)
+            else
+              let rec go q depth =
+                if
+                  q >= len || s.[q] = ' ' || s.[q] = '\t'
+                  || s.[q] = '\n'
+                then if q > pos && depth = 0 then Some q else None
+                else if s.[q] = '\\' && q + 1 < len then go (q + 2) depth
+                else if s.[q] = '(' then go (q + 1) (depth + 1)
+                else if s.[q] = ')' then
+                  if depth = 0 then None else go (q + 1) (depth - 1)
+                else if Char.code s.[q] < 0x20 || s.[q] = '<'
+                        || s.[q] = '>'
+                then None
+                else go (q + 1) depth
+              in
+              go pos 0
+          in
+          (* whitespace holding at most one line ending *)
+          let skip_ws1 pos =
+            let q = ref_skip_ws s pos in
+            if q < len && s.[q] = '\n' then ref_skip_ws s (q + 1)
+            else q
+          in
+          let line_clean after =
+            let q = ref_skip_ws s after in
+            q >= len || s.[q] = '\n'
+          in
+          let consumed after =
+            let rec count q acc =
+              if q >= after then acc
+              else count (q + 1) (if s.[q] = '\n' then acc + 1 else acc)
+            in
+            count 0 1
+          in
+          (match label_end (indent + 1) with
+           | Some close when close + 1 < len && s.[close + 1] = ':' ->
+               let label =
+                 String.sub s (indent + 1) (close - indent - 1)
+               in
+               if
+                 trim label = ""
+                 || (String.length label > 0 && label.[0] = '^')
+               then None
+               else
+                 let label_multiline = contains label "\n" in
+                 let pos = skip_ws1 (close + 2) in
+                 (match dest_end pos with
+                  | None -> None
+                  | Some after ->
+                      let q = skip_ws1 after in
+                      if q < len && q > after
+                         && (s.[q] = '"' || s.[q] = '\''
+                            || s.[q] = '(')
+                      then
+                        (match ref_title_end s q with
+                         | Some title_after
+                           when line_clean title_after
+                                && (label_multiline
+                                   || contains
+                                        (String.sub s q
+                                           (title_after - q))
+                                        "\n") ->
+                             Some (consumed title_after)
+                         | _ -> None)
+                      else if label_multiline && line_clean after then
+                        Some (consumed after)
+                      else None)
+           | _ -> None)
+  in
   let is_para_line line =
     let t = trim line in
     t <> "" && fence_open line = None && heading_level line = None
@@ -5045,10 +5173,12 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     | [] -> true
   in
   let is_para_line_ctx line rest =
-    is_para_line line || dest_next_incomplete line rest
+    (is_para_line line && ref_def_span (line :: rest) = None)
+    || dest_next_incomplete line rest
   in
   let is_para_continuation_ctx line rest =
-    is_para_continuation line || dest_next_incomplete line rest
+    (is_para_continuation line && ref_def_span (line :: rest) = None)
+    || dest_next_incomplete line rest
   in
   let is_table_start line rest =
     contains line "|"
@@ -5242,7 +5372,13 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
        continuation, footnote verbatim continuation *)
     let rec scan fence html table prev_kind prev_stripped ref_state footnote =
       function
-      | [] -> prev_kind = `Para && fence = None && html = None && not table
+      | [] ->
+          (* an unclosed multiline definition is still the
+             paragraph it will be extracted from, so its next
+             line may join lazily; a completed one may not *)
+          (prev_kind = `Para
+          || (match ref_state with Some (`Span _) -> true | _ -> false))
+          && fence = None && html = None && not table
       | line :: rest ->
           let stripped = strip_containers line in
           if fence <> None then
@@ -5268,10 +5404,17 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             scan fence html false `Blank stripped ref_state footnote rest
           else if
             (match ref_state with
+             | Some (`Span _) -> true
              | Some state -> ref_def_continuation state stripped
              | None -> false)
             || (footnote && leading_spaces line >= 4)
-          then scan fence html false `Other stripped None footnote rest
+          then
+            scan fence html false `Other stripped
+              (match ref_state with
+               | Some (`Span remaining) when remaining > 1 ->
+                   Some (`Span (remaining - 1))
+               | _ -> None)
+              footnote rest
           else
             let is_delimiter =
               prev_kind = `Para && contains prev_stripped "|"
@@ -5289,8 +5432,12 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               && quote_strip stripped = None
               && html_block_start stripped = None
             in
+            let span =
+              ref_def_span (stripped :: map_tail strip_containers rest)
+            in
             let kind =
               if is_delimiter || table_row then `Table
+              else if span <> None then `Other
               else if fence_open stripped <> None then `Other
               else if
                 html_block_start stripped <> None
@@ -5334,13 +5481,16 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                   if html_block_type7 stripped then Some "" else None
             in
             scan fence html (kind = `Table) kind stripped
-              (match ref_def_state stripped with
-               | `Invalid -> None
-               | `Dest_next
-                 when dest_next_incomplete stripped
-                        (map_tail strip_containers rest) ->
-                   None
-               | state -> Some state)
+              (match span with
+               | Some count when count > 1 -> Some (`Span (count - 1))
+               | _ -> (
+                   match ref_def_state stripped with
+                   | `Invalid -> None
+                   | `Dest_next
+                     when dest_next_incomplete stripped
+                            (map_tail strip_containers rest) ->
+                       None
+                   | state -> Some state))
               (ref_def_state stripped = `Footnote
               || (footnote && leading_spaces line >= 4))
               rest
@@ -5776,11 +5926,14 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             in
             go None false None (List.rev_append rendered acc) remaining
         | None
-          when ref_def_state line <> `Invalid
-               && not (dest_next_incomplete line rest) ->
+          when (ref_def_state line <> `Invalid
+                && not (dest_next_incomplete line rest))
+               || ref_def_span (line :: rest) <> None ->
             (* reference/footnote definition: verbatim, with a
                destination/title continuation line consumed
-               verbatim too.  A footnote definition also owns
+               verbatim too, and every line of a definition
+               whose label or title spans lines.  A footnote
+               definition also owns
                its indented continuation: lines indented >= 4,
                and blank lines that an indented line follows
                (further paragraphs of the footnote), all
@@ -5827,20 +5980,35 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                     Some (source, count, refs_after + added)
                 | None -> None
               in
-              (match rest with
-               | next :: tl when ref_def_continuation state next ->
-                   let continuation = verbatim_wrap_lines next in
+              (match ref_def_span (line :: rest) with
+               | Some count ->
+                   let rec take k acc = function
+                     | l :: tl when k > 0 -> take (k - 1) (l :: acc) tl
+                     | remaining -> (List.rev acc, remaining)
+                   in
+                   let span_lines, remaining = take count [] (line :: rest) in
+                   let rendered_span =
+                     concat_map_tail verbatim_wrap_lines span_lines
+                   in
                    go None false
-                     (keep_para
-                        (List.length rendered
-                        + List.length continuation))
-                     (List.rev_append continuation
-                        (List.rev_append rendered acc))
-                     tl
-               | _ ->
-                   go None false
-                     (keep_para (List.length rendered))
-                     (List.rev_append rendered acc) rest)
+                     (keep_para (List.length rendered_span))
+                     (List.rev_append rendered_span acc)
+                     remaining
+               | None -> (
+                   match rest with
+                   | next :: tl when ref_def_continuation state next ->
+                       let continuation = verbatim_wrap_lines next in
+                       go None false
+                         (keep_para
+                            (List.length rendered
+                            + List.length continuation))
+                         (List.rev_append continuation
+                            (List.rev_append rendered acc))
+                         tl
+                   | _ ->
+                       go None false
+                         (keep_para (List.length rendered))
+                         (List.rev_append rendered acc) rest))
         | None when mode = Rendered && quote_strip line <> None ->
             (* blockquote: inner blocks parse as markdown (heading,
                list, fence, nested quote), soft lines reflow, a
