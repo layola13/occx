@@ -743,7 +743,7 @@ let footer_location_label directory =
     | Some branch -> shown ^ ":" ^ branch
     | None -> shown
 
-let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
+let footer_line ?color ?(prefix = []) ?(live_width = 0) ?cost ?(hints = true)
     ?(show_cost = false) ?(sidebar_open = false) ?(home = false)
     ?(show_details = true) ?(interactive = true)
     ?(agents_key = Some "shift+tab") ?(commands_key = Some "ctrl+p")
@@ -761,7 +761,9 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
   let prefix_visible = String.concat "  " (List.map fst prefix) in
   (* prompt_footer.rs view(): the palette hint keeps its place
      before the indicator does; the pill keeps its own, and the
-     hint goes only when it cannot fit beside it *)
+     hint goes only when it cannot fit beside it. The budget
+     subtracts only the live pill ([live_width]: spinner cell,
+     gap, label), never the goal status beside it. *)
   let commands =
     match commands_key with
     | Some key when hints -> Some (key, key ^ " " ^ I18n.tr "commands")
@@ -772,7 +774,7 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
   in
   let budget =
     Tui_util.prompt_footer_room terminal_width
-    - (if prefix_visible = "" then 0 else text_width prefix_visible + 2)
+    - (if live_width > 0 then live_width + 2 else 0)
   in
   let hint_fits = commands <> None && hint_width <= budget in
   let usage_room = if hint_fits then budget - hint_width - 2 else budget in

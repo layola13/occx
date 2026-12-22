@@ -8234,7 +8234,8 @@ let fork_settled ?restored_entry state session ~restored_prompt =
         {
           state with
           input =
-            Tui_input.append_entry (Tui_input.fresh state.input) entry;
+            Tui_input.append_entry ~redoable:false
+              (Tui_input.fresh state.input) entry;
         }
     | _, Some text when text <> "" ->
         {
@@ -8270,16 +8271,19 @@ let revert_settled ?restored_entry state ~restored_prompt =
       { state with input = Tui_input.append_entry state.input entry }
   | _, Some text when text <> "" ->
       let draft = state.input.text in
-      let text = Tui_feature.append_prompt draft text in
+      let merged = Tui_feature.append_prompt draft text in
       {
         state with
         input =
-          {
-            state.input with
-            text;
-            cursor = String.length text;
-            mode = Tui_input.Normal;
-          };
+          Tui_input.record_restored
+            {
+              state.input with
+              text = merged;
+              cursor = String.length merged;
+              mode = Tui_input.Normal;
+            }
+            text
+            (if draft = "" then 0 else String.length draft + 2);
       }
   | _ -> state
 
@@ -8901,12 +8905,16 @@ let apply_interrupt_revert state session =
                        let merged =
                          Tui_feature.append_prompt draft.Tui_input.text text
                        in
-                       {
-                         draft with
-                         Tui_input.text = merged;
-                         cursor = String.length merged;
-                         mode = Tui_input.Normal;
-                       }
+                       Tui_input.record_restored
+                         {
+                           draft with
+                           Tui_input.text = merged;
+                           cursor = String.length merged;
+                           mode = Tui_input.Normal;
+                         }
+                         text
+                         (if draft.Tui_input.text = "" then 0
+                          else String.length draft.Tui_input.text + 2)
                    | _ -> draft
                  in
                  if draft.Tui_input.text = "" then state
@@ -9857,30 +9865,15 @@ and dispatch_command state command =
            (* revert.clear rejects a busy session (BusyError):
               the staged revert and the restored prompt stay *)
            (session_busy_toast state, Continue)
-       | Some revert ->
-           let restored =
-             Session.history session
-             |> List.find_opt (fun message ->
-                    Message.id message = revert.Session.messageID)
-             |> Option.map Prompt_attach.restored_prompt_entry
-             |> Option.join
-           in
+       | Some _revert ->
            session.Session.revert <- None;
            Session.touch session;
-           let state =
-             match restored with
-             | Some entry ->
-                 (* clearRestoredSessionPrompt/removePrompt: only
-                    the restored segment leaves; text typed after
-                    it (and its chips) stays, an edited segment
-                    is left alone *)
-                 {
-                   state with
-                   input = Tui_input.remove_restored state.input entry;
-                 }
-             | None -> state
-           in
-           (state, Continue))
+           (* clearRestoredSessionPrompt/removePrompt: every
+              recorded restored segment leaves, newest first;
+              text typed after them (and its chips) stays, an
+              edited segment is left alone *)
+           ( { state with input = Tui_input.clear_restored state.input },
+             Continue ))
   | "session.compact" ->
       (* routes/session session.compact: no confirm panel;
          optimistic pending compaction row, duplicate gesture
@@ -10331,7 +10324,8 @@ and dispatch_command state command =
   | "messages.copy" ->
       (* routes/session/index.tsx messages.copy: last assistant (or
          completed compaction summary) before the revert boundary,
-         text parts joined with newline, trimmed *)
+         text parts joined with newline, JS-trimmed (NBSP/U+3000/
+         U+FEFF-only text is empty, a blank summary is skipped) *)
       let session = (tui state).Tui.session in
       let history = Session.history session in
       let boundary =
@@ -10361,11 +10355,11 @@ and dispatch_command state command =
                         |> List.filter_map (function
                              | Message.Text t -> Some t.text
                              | _ -> None)
-                        |> String.concat "\n" |> String.trim)
+                        |> String.concat "\n" |> Fuzzy.trim_js)
                   | Message.Compaction
                       { status = Message.Compaction_completed { summary; _ }; _ }
-                    when String.trim summary <> "" ->
-                      Some (String.trim summary)
+                    when Fuzzy.trim_js summary <> "" ->
+                      Some (Fuzzy.trim_js summary)
                   | _ -> None)
       in
       (match last 0 history with
@@ -17367,7 +17361,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
     let prompt_footer =
       (* prompt_footer.rs right cluster prefix: live pill then
          goal, left of the indicator/commands *)
-      let footer_prefix =
+      let footer_prefix, footer_live_width =
         let theme = (tui state).Tui.theme in
         let shells = List.length (running_shell_jobs state) in
         let scripts = List.length (running_script_jobs state) in
@@ -17425,7 +17419,12 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
               let label = Tui_screens.goal_footer_label goal.goal_status in
               [ (label, styled ?color state ~fg label) ]
         in
-        live_item @ goal_item
+        (* prompt_footer.rs budget: only the pill's width (spinner
+           cell + gap + label) is subtracted, not the goal's *)
+        ( live_item @ goal_item,
+          match live_item with
+          | (visible, _) :: _ -> Tui.text_width visible
+          | [] -> 0 )
       in
       let prompt_footer =
         let setting_bool path default =
@@ -17476,6 +17475,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
         in
         [
           Tui.footer_line ?color ~prefix:footer_prefix
+            ~live_width:footer_live_width
             ~hints:(setting_bool [ "prompt"; "hints" ] true)
             ~cost:
               ( state.sidebar.Tui_sidebar.cost,
