@@ -7012,6 +7012,20 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                     included *)
                  (output, error_message)
            in
+           (* tools/shell.rs output_text: a background call (a
+              completed call whose metadata status is still
+              running) with a shell ID hides its output while
+              collapsed; expanding reads it.  Without a shell ID
+              the printed output shows as usual. *)
+           let shown_output =
+             if
+               status = "completed"
+               && json_string metadata "status" = Some "running"
+               && json_string metadata "shellID" <> None
+               && not shell_expanded
+             then ""
+             else shown_output
+           in
            let body =
              match command with
              | None | Some "" ->
@@ -9902,12 +9916,58 @@ let tool_toggle_spans ctx level entry lines =
                  let shown =
                    (if running then "" else "$ ") ^ workdir ^ command
                  in
+                 (* the output the row collapses (tools/shell.rs
+                    output_text): a stopped call's output comes
+                    from its error message ahead of the notice,
+                    not from its content, and a collapsed
+                    background call with a shell ID shows none *)
+                 let stopped_output =
+                   match error_message with
+                   | Some message
+                     when status = "error"
+                          && List.assoc_opt "interrupted" metadata
+                             = Some (Message.Bool true) -> (
+                       match json_string metadata "notice" with
+                       | Some notice
+                         when notice <> ""
+                              && String.length message
+                                 >= String.length notice
+                              && String.sub message
+                                   (String.length message
+                                  - String.length notice)
+                                   (String.length notice)
+                                 = notice ->
+                           let out =
+                             String.sub message 0
+                               (String.length message
+                              - String.length notice)
+                           in
+                           let len = ref (String.length out) in
+                           while !len > 0 && out.[!len - 1] = '\n' do
+                             decr len
+                           done;
+                           Some (String.sub out 0 !len)
+                       | _ -> None)
+                   | _ -> None
+                 in
+                 let background_hidden =
+                   status = "completed"
+                   && json_string metadata "status" = Some "running"
+                   && json_string metadata "shellID" <> None
+                   && not
+                        (List.mem (tool_shell_key id)
+                           ctx.rc_expanded_groups)
+                 in
                  let out =
-                   if status = "streaming" then ""
+                   if status = "streaming" || background_hidden then ""
                    else
                      Tui_util.strip_ansi
                        (js_trim
-                          (Option.value (tool_output state) ~default:""))
+                          (match stopped_output with
+                           | Some out -> out
+                           | None ->
+                               Option.value (tool_output state)
+                                 ~default:""))
                  in
                  let max_chars =
                    10 * max 20 (ctx.rc_width - 8 - if running then 2 else 0)
@@ -9918,10 +9978,10 @@ let tool_toggle_spans ctx level entry lines =
                  overflow
              | _ -> false
            in
-           if (match json_string metadata "shellID" with
-               | Some id -> id <> ""
-               | None -> false)
-             || overflow then
+           (* tools/shell.rs clickable: shell.is_some() -- an
+              empty shell ID still counts -- or the collapsed
+              output overflows *)
+           if json_string metadata "shellID" <> None || overflow then
              whole (tool_shell_key id)
            else []
        | "execute" ->
@@ -9990,9 +10050,13 @@ let tool_toggle_spans ctx level entry lines =
        | "generic" ->
            if failed then whole (tool_error_key id)
            else
+             (* generic.rs clickable: shows_output is the same
+                Rust-trimmed output the details paint (par356),
+                so a U+FEFF-only output is clickable and a
+                U+0085-only one is not *)
              let shown_output =
                Tui_util.strip_ansi
-                 (js_trim (Option.value (tool_output state) ~default:""))
+                 (rust_trim (Option.value (tool_output state) ~default:""))
              in
              if input <> [] || shown_output <> "" then
                whole (tool_details_key id)

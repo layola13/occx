@@ -2801,9 +2801,10 @@ type composer_action =
   | Interrupt_entry of composer_tab_id * int
 
 (* The tab components clamp the selection when their list shrinks
-   (createEffect selected >= length) and scroll the 5-row window:
-   subagents moveTo centers, shell/jobs center only when the
-   selection leaves the viewport. *)
+   (createEffect selected >= length). The scrollbox offset is
+   independent state: clamping only bounds it to the list, it
+   never drags the window back to the selection (a wheel scroll
+   away from the selected row stays, dialog-select style). *)
 let composer_clamp composer =
   let count = List.length (composer_entries composer) in
   (* terminals-tab.tsx selection may be undefined (-1): no row is
@@ -2812,20 +2813,19 @@ let composer_clamp composer =
     if composer.selected < 0 then -1
     else min composer.selected (max 0 (count - 1))
   in
-  let scroll =
-    let max_scroll = max 0 (count - 5) in
-    let scroll = min (max 0 composer.scroll) max_scroll in
-    if selected < 0 then scroll
-    else if selected < scroll then selected
-    else if selected >= scroll + 5 then min max_scroll (selected - 4)
-    else scroll
-  in
+  let scroll = min (max 0 composer.scroll) (max 0 (count - 5)) in
   { composer with selected; scroll }
 
+(* Keyboard movement scrolls per tab component: subagents
+   moveTo centers, shell/jobs center only when the selection
+   leaves the viewport, terminals has no scroll effect at all
+   (its selection can walk off the 5-row window). *)
 let composer_move composer selected =
   let count = List.length (composer_entries composer) in
   let scroll =
-    if composer.active_tab = Subagents then
+    if composer.active_tab = Terminals then
+      min (max 0 composer.scroll) (max 0 (count - 5))
+    else if composer.active_tab = Subagents then
       min (max 0 (count - 5)) (max 0 (selected - 2))
     else if selected < composer.scroll || selected >= composer.scroll + 5
     then min (max 0 (count - 5)) (max 0 (selected - 2))
@@ -2952,35 +2952,71 @@ let render_composer ?color ~width composer =
            (truncate inner visible))
         (truncate inner visible)
     in
-    let header_visible =
-      let labels =
-        List.map (composer_tab_label ~mixed:composer.jobs_mixed) composer.registered
-        |> String.concat "  "
+    (* Header/footer pieces clipped to the inner width: the
+       header row is space-between (labels left, esc right), so
+       a narrow box clips the labels before the esc, and the
+       footer hints hard-clip at the right edge; neither row
+       may paint past the box width. *)
+    let clip_pieces pieces =
+      let rec go room = function
+        | [] -> ("", "")
+        | (text, fg, bold) :: rest ->
+            if room <= 0 then ("", "")
+            else
+              let shown = truncate room text in
+              let styled_rest, visible_rest =
+                go (room - text_width shown) rest
+              in
+              ( Tui_theme.style ~enabled ~fg ~bg ~bold shown
+                ^ styled_rest,
+                shown ^ visible_rest )
       in
-      let gap = max 1 (inner - 1 - text_width labels - 3) in
-      " " ^ labels ^ String.make gap ' ' ^ "esc"
+      go inner pieces
     in
     let header =
-      let labels =
+      let label_pieces =
         composer.registered
-        |> List.map (fun id ->
+        |> List.mapi (fun i id ->
                let active = id = composer.active_tab in
-               Tui_theme.style ~enabled
-                 ~fg:(if active then theme.text_base else theme.text_muted)
-                 ~bg ~bold:active (composer_tab_label ~mixed:composer.jobs_mixed id))
-        |> String.concat
-             (Tui_theme.style ~enabled ~bg "  ")
+               (if i = 0 then []
+                else [ ("  ", theme.text_base, false) ])
+               @ [
+                   ( composer_tab_label ~mixed:composer.jobs_mixed id,
+                     (if active then theme.text_base
+                      else theme.text_muted),
+                     active );
+                 ])
+        |> List.concat
       in
-      let labels_visible =
-        List.map (composer_tab_label ~mixed:composer.jobs_mixed) composer.registered
-        |> String.concat "  "
+      let labels_width =
+        List.fold_left
+          (fun acc (text, _, _) -> acc + text_width text)
+          0 label_pieces
       in
-      let gap = max 1 (inner - 1 - text_width labels_visible - 3) in
-      line
-        (Tui_theme.style ~enabled ~bg " " ^ labels
-         ^ Tui_theme.style ~enabled ~bg (String.make gap ' ')
-         ^ Tui_theme.style ~enabled ~fg:theme.text_muted ~bg "esc")
-        header_visible
+      (* esc keeps its right-edge cell: labels get what is left
+         after the leading space, a one-cell gap and esc *)
+      let labels_room = max 0 (inner - 1 - 1 - 3) in
+      let gap =
+        max 1 (inner - 1 - min labels_width labels_room - 3)
+      in
+      let rec clip_labels room = function
+        | [] -> []
+        | ((text, fg, bold) as piece) :: rest ->
+            if room <= 0 then []
+            else if text_width text <= room then
+              piece :: clip_labels (room - text_width text) rest
+            else [ (truncate room text, fg, bold) ]
+      in
+      let pieces =
+        (" ", theme.text_base, false)
+        :: clip_labels labels_room label_pieces
+        @ [
+            (String.make gap ' ', theme.text_base, false);
+            ("esc", theme.text_muted, false);
+          ]
+      in
+      let styled, visible = clip_pieces pieces in
+      line styled visible
     in
     let composer = composer_clamp composer in
     let entries = composer_entries composer in
@@ -3097,24 +3133,22 @@ let render_composer ?color ~width composer =
            [ ("tabs", "←/→") ]
          else [])
     in
-    let footer_visible =
-      " "
-      ^ (hints
-         |> List.map (fun (label, shortcut) -> label ^ " " ^ shortcut)
-         |> String.concat "  ")
-    in
     let footer =
-      line
-        (Tui_theme.style ~enabled ~bg " "
-         ^ (hints
-            |> List.map (fun (label, shortcut) ->
-                   Tui_theme.style ~enabled ~fg:theme.text_base ~bg
-                     ~bold:true label
-                   ^ Tui_theme.style ~enabled ~bg " "
-                   ^ Tui_theme.style ~enabled ~fg:theme.text_muted ~bg
-                       shortcut)
-            |> String.concat (Tui_theme.style ~enabled ~bg "  ")))
-        footer_visible
+      let pieces =
+        (" ", theme.text_base, false)
+        :: (hints
+           |> List.mapi (fun i (label, shortcut) ->
+                  (if i = 0 then []
+                   else [ ("  ", theme.text_base, false) ])
+                  @ [
+                      (label, theme.text_base, true);
+                      (" ", theme.text_base, false);
+                      (shortcut, theme.text_muted, false);
+                    ])
+           |> List.concat)
+      in
+      let styled, visible = clip_pieces pieces in
+      line styled visible
     in
     [ plain theme.text_base false ""; header; plain theme.text_base false "" ]
     @ entry_lines

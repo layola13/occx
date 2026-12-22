@@ -41,6 +41,7 @@ type item = {
   gutter : string option; (* marker cell glyph (connect check) *)
   footer_warning : bool; (* footerColor = feedback warning *)
   footer_success : bool; (* footerColor = feedback success (mcp connected) *)
+  footer_info : bool; (* footerColor = feedback info (plugins update available) *)
   footer_bold : bool; (* footer span TextAttributes.BOLD (mcp connected) *)
   footer_overhang : int; (* footerOverhang: cells into right padding *)
   row_bg : Tui_theme.color option; (* activeBackground override *)
@@ -81,7 +82,7 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     ?(suggested = false) ?footer_fg ?(footer_danger = false)
     ?(footer_selected_only = false) ?(details = []) ?detail ?gutter
     ?(footer_warning = false) ?(footer_success = false)
-    ?(footer_bold = false) ?(footer_overhang = 0) ?row_bg ?row_fg
+    ?(footer_bold = false) ?(footer_info = false) ?(footer_overhang = 0) ?row_bg ?row_fg
     ?search_category
     ?(free = false) ?(favorite_priority = false) ?recent_rank ?order_rank
     ?(model_variants = []) ?picked_variant ?model_hidden ?model_more
@@ -109,6 +110,7 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     gutter;
     footer_warning;
     footer_success;
+    footer_info;
     footer_bold;
     footer_overhang;
     row_bg;
@@ -314,6 +316,30 @@ let visible_scored needle threshold items =
    then all commands grouped; filtering flattens. *)
 let is_setting_option item =
   String.length item.value > 8 && String.sub item.value 0 8 = "setting:"
+
+(* dialogs/model.rs tier/unversioned read Rust
+   char::is_alphanumeric: Unicode letters and numbers, so a
+   multibyte punctuation mark (an em dash, a middle dot) is a
+   separator, not a word character. The ranges below cover the
+   punctuation/symbol blocks; letters and digits outside them
+   (CJK, accented Latin, other scripts) stay alphanumeric. *)
+let is_unicode_alphanumeric cp =
+  (cp >= 0x30 && cp <= 0x39)
+  || (cp >= 0x41 && cp <= 0x5A)
+  || (cp >= 0x61 && cp <= 0x7A)
+  || (cp >= 0x80
+      && not
+           ((cp >= 0xA1 && cp <= 0xBF && cp <> 0xAA && cp <> 0xB5
+             && cp <> 0xBA)
+            || cp = 0xD7 || cp = 0xF7
+            || (cp >= 0x2000 && cp <= 0x2BFF)
+            || (cp >= 0x3000 && cp <= 0x303F)
+            || (cp >= 0xFE30 && cp <= 0xFE6F)
+            || (cp >= 0xFF01 && cp <= 0xFF0F)
+            || (cp >= 0xFF1A && cp <= 0xFF20)
+            || (cp >= 0xFF3B && cp <= 0xFF40)
+            || (cp >= 0xFF5B && cp <= 0xFF65)
+            || (cp >= 0x1F000 && cp <= 0x1FAFF)))
 
 let visible_options (state : state) =
   let enabled = List.filter (fun item -> not item.disabled) state.options in
@@ -559,25 +585,27 @@ let visible_options (state : state) =
             else
               let title = Fuzzy.lowercase_string item.title in
               let words =
-                let rec split index start acc =
-                  if index = String.length title then
-                    if start < index then
-                      String.sub title start (index - start) :: acc
-                    else acc
-                  else
-                    let c = title.[index] in
-                    let word_char =
-                      (c >= 'a' && c <= 'z')
-                      || (c >= '0' && c <= '9')
-                      || c = '.' || Char.code c >= 0x80
-                    in
-                    if word_char then split (index + 1) start acc
-                    else if start < index then
-                      split (index + 1) (index + 1)
-                        (String.sub title start (index - start) :: acc)
-                    else split (index + 1) (index + 1) acc
+                (* dialogs/model.rs tier: title words split on
+                   chars that are neither alphanumeric nor '.' *)
+                let cps = Fuzzy.codepoints title in
+                let word_of cps =
+                  let buf = Buffer.create 16 in
+                  List.iter (Fuzzy.encode_cp buf) cps;
+                  Buffer.contents buf
                 in
-                split 0 0 []
+                let rec split acc word = function
+                  | [] ->
+                      List.rev
+                        (if word = [] then acc
+                         else word_of (List.rev word) :: acc)
+                  | cp :: rest ->
+                      if is_unicode_alphanumeric cp || cp = 0x2E then
+                        split acc (cp :: word) rest
+                      else if word = [] then split acc [] rest
+                      else
+                        split (word_of (List.rev word) :: acc) [] rest
+                in
+                split [] [] cps
               in
               let parts = Fuzzy.split_rust_whitespace search in
               if
@@ -595,16 +623,11 @@ let visible_options (state : state) =
               then 1
               else
                 let squash text =
-                  let text = Fuzzy.lowercase_string text in
                   let buffer = Buffer.create (String.length text) in
-                  String.iter
-                    (fun c ->
-                      if
-                        (c >= 'a' && c <= 'z')
-                        || (c >= '0' && c <= '9')
-                        || Char.code c >= 0x80
-                      then Buffer.add_char buffer c)
-                    text;
+                  Fuzzy.lowercase_string text |> Fuzzy.codepoints
+                  |> List.iter (fun cp ->
+                         if is_unicode_alphanumeric cp then
+                           Fuzzy.encode_cp buffer cp);
                   Buffer.contents buffer
                 in
                 let haystack = squash item.title in
@@ -1317,9 +1340,7 @@ type model_entry = {
 let model_unversioned title =
   let chars = Array.of_list (Fuzzy.codepoints (Fuzzy.lowercase_string title)) in
   let is_digit cp = cp >= 0x30 && cp <= 0x39 in
-  let is_alnum cp =
-    is_digit cp || (cp >= 0x61 && cp <= 0x7A) || cp >= 0x80
-  in
+  let is_alnum = is_unicode_alphanumeric in
   let kept = Buffer.create (String.length title) in
   let at = ref 0 in
   while !at < Array.length chars do
@@ -3271,6 +3292,7 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
           else if item.footer_danger then theme.text_feedback_error.base
           else if item.footer_warning then theme.text_feedback_warning.base
           else if item.footer_success then theme.text_feedback_success.base
+          else if item.footer_info then theme.text_feedback_info.base
           else secondary_fg
     in
     (* legacy rows have no selection bar (1-cell scroll pad) and
@@ -3308,7 +3330,20 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
              check's gutter ignores the row color, always
              feedback success *)
           ("\u{2713}", theme.text_feedback_success.base, false)
-      | Some glyph -> (glyph, theme.text_formfield.selected, false)
+      | Some "x" ->
+          (* feature-plugins/system/plugins.tsx: a failed
+             plugin's gutter x is feedback error, kept on the
+             highlighted row *)
+          ("x", theme.text_feedback_error.base, false)
+      | Some glyph ->
+          (* ui/select.rs option_row: a gutter draws in the row
+             color it is handed -- formfield.selected for the
+             current row off the highlight, else the row text *)
+          ( glyph,
+            (if current && not active then
+               theme.text_formfield.selected
+             else title_fg),
+            false )
       | None ->
           if current then
             ( (if state.new_designs then "▪" else "●"),

@@ -275,13 +275,24 @@ let is_url text =
   in
   starts "http://" || starts "https://"
 
+(* util/form.ts email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/ -- the
+   domain dot needs text on both sides of SOME dot (".a.b" and
+   "a.." pass, ".com" / "com." / "." do not), and \s is the JS
+   whitespace set (tab, NBSP, FEFF, ...), not just the space.
+   ui/form.rs email() agrees on the dot rule. *)
 let valid_email text =
   match String.split_on_char '@' text with
   | [ local; domain ] ->
       local <> ""
-      && (match String.split_on_char '.' domain with
-          | _ :: _ :: _ -> not (String.contains text ' ')
-          | _ -> false)
+      && (let len = String.length domain in
+          let rec dot i =
+            i < len - 1 && ((domain.[i] = '.' && i > 0) || dot (i + 1))
+          in
+          dot 0)
+      && not
+           (List.exists
+              (fun (cp, _) -> Tui_util.is_js_whitespace cp)
+              (Tui_util.codepoints text))
   | _ -> false
 
 let valid_date text =
@@ -537,37 +548,181 @@ let form_pattern_match pattern value =
     Some (search 0)
 
 let form_valid_url value =
-  (* validURL: new URL succeeds (any scheme with an authority or
-     opaque part); the replica accepts scheme:rest with a non-empty
-     rest and no whitespace. *)
-  let len = String.length value in
+  (* util/form.ts validURL: new URL(value) succeeds. The WHATWG
+     parser trims leading/trailing C0-or-space and drops tab/LF/CR
+     anywhere; a scheme is required; the special schemes
+     (http/https/ws/wss/ftp) need a non-empty host (any run of
+     slashes/backslashes, or none, before the authority) with a
+     numeric port <= 65535 when present; other schemes accept an
+     opaque rest, even empty ("a:") or with spaces. ui/form.rs
+     goes through the same WHATWG parser (url crate). *)
+  let normalized =
+    let len = String.length value in
+    let rec first i =
+      if i < len && value.[i] <= ' ' then first (i + 1) else i
+    in
+    let rec last i =
+      if i > 0 && value.[i - 1] <= ' ' then last (i - 1) else i
+    in
+    let lo = first 0 and hi = last len in
+    if lo >= hi then ""
+    else
+      String.sub value lo (hi - lo)
+      |> String.to_seq
+      |> Seq.filter (fun c -> c <> '\t' && c <> '\n' && c <> '\r')
+      |> String.of_seq
+  in
+  let len = String.length normalized in
   let rec scheme_end i =
     if i >= len then None
-    else if value.[i] = ':' then Some i
+    else if normalized.[i] = ':' then Some i
     else if
-      (value.[i] >= 'a' && value.[i] <= 'z')
-      || (value.[i] >= 'A' && value.[i] <= 'Z')
+      (normalized.[i] >= 'a' && normalized.[i] <= 'z')
+      || (normalized.[i] >= 'A' && normalized.[i] <= 'Z')
       || (i > 0
-          && ((value.[i] >= '0' && value.[i] <= '9')
-             || value.[i] = '+' || value.[i] = '-' || value.[i] = '.'))
+          && ((normalized.[i] >= '0' && normalized.[i] <= '9')
+             || normalized.[i] = '+' || normalized.[i] = '-'
+             || normalized.[i] = '.'))
     then scheme_end (i + 1)
     else None
   in
   match scheme_end 0 with
-  | Some index when index > 0 && index + 1 < len ->
-      not
-        (String.exists
-           (fun c -> c = ' ' || c = '\t' || c = '\n')
-           value)
+  | Some index when index > 0 ->
+      let scheme =
+        String.lowercase_ascii (String.sub normalized 0 index)
+      in
+      if
+        not
+          (List.mem scheme [ "http"; "https"; "ws"; "wss"; "ftp" ])
+      then true
+      else
+        let rest =
+          String.sub normalized (index + 1) (len - index - 1)
+        in
+        let rec skip_slashes i =
+          if i < String.length rest && (rest.[i] = '/' || rest.[i] = '\\')
+          then skip_slashes (i + 1)
+          else i
+        in
+        let authority_start = skip_slashes 0 in
+        let authority =
+          let rec stop i =
+            if
+              i < String.length rest
+              && not
+                   (List.mem rest.[i] [ '/'; '\\'; '?'; '#' ])
+            then stop (i + 1)
+            else i
+          in
+          String.sub rest authority_start
+            (stop authority_start - authority_start)
+        in
+        let host_port =
+          match String.rindex_opt authority '@' with
+          | Some at ->
+              String.sub authority (at + 1)
+                (String.length authority - at - 1)
+          | None -> authority
+        in
+        let host, port =
+          if String.starts_with ~prefix:"[" host_port then
+            match String.index_opt host_port ']' with
+            | Some close ->
+                let host = String.sub host_port 0 (close + 1) in
+                let tail =
+                  String.sub host_port (close + 1)
+                    (String.length host_port - close - 1)
+                in
+                if tail = "" then (host, None)
+                else if String.starts_with ~prefix:":" tail then
+                  ( host,
+                    Some
+                      (String.sub tail 1 (String.length tail - 1)) )
+                else (host, Some tail)
+            | None -> (host_port, Some "invalid")
+          else
+            match String.rindex_opt host_port ':' with
+            | Some colon ->
+                ( String.sub host_port 0 colon,
+                  Some
+                    (String.sub host_port (colon + 1)
+                       (String.length host_port - colon - 1)) )
+            | None -> (host_port, None)
+        in
+        host <> "" && host <> "[]"
+        && not
+             (String.exists
+                (fun c ->
+                  c <= ' ' || List.mem c [ '<'; '>'; '^'; '`'; '{'; '|'; '}' ])
+                host)
+        &&
+        (match port with
+         | None | Some "" -> true
+         | Some digits ->
+             String.for_all
+               (fun c -> c >= '0' && c <= '9')
+               digits
+             &&
+             (match int_of_string_opt digits with
+              | Some number -> number <= 65535
+              | None -> false))
   | _ -> false
 
 let form_valid_date_time value =
-  (* new Date(value) parses ISO-ish date-times; accept
-     YYYY-MM-DD with an optional time part. *)
-  String.length value >= 10
-  && valid_date (String.sub value 0 10)
-  && (String.length value = 10
-     || value.[10] = 'T' || value.[10] = ' ')
+  (* util/form.ts date-time: new Date(value) parses; ui/form.rs
+     date_time() accepts RFC 3339, "YYYY-MM-DDTHH:MM[:SS[.f]]",
+     "YYYY-MM-DD HH:MM:SS" and a bare date. Both reject a bare
+     separator or trailing garbage ("2026-01-01T", "...Tgarbage",
+     "2026-01-01 25:99"), so the time part is fully checked:
+     HH:MM with optional :SS, fractional seconds, and a Z or
+     +-HH:MM / +-HHMM zone. *)
+  let len = String.length value in
+  let digit i = i < len && value.[i] >= '0' && value.[i] <= '9' in
+  let num i n =
+    if List.for_all digit (List.init n (fun k -> i + k)) then
+      Some (int_of_string (String.sub value i n))
+    else None
+  in
+  if len < 10 || not (valid_date (String.sub value 0 10)) then false
+  else if len = 10 then true
+  else if not (List.mem value.[10] [ 'T'; 't'; ' ' ]) then false
+  else
+    match (num 11 2, num 14 2) with
+    | Some hour, Some minute
+      when len >= 16 && value.[13] = ':' && hour <= 23 && minute <= 59
+      ->
+        let zone i =
+          if i = len then true
+          else if (value.[i] = 'Z' || value.[i] = 'z') && i + 1 = len
+          then true
+          else if value.[i] = '+' || value.[i] = '-' then
+            match (num (i + 1) 2, num (i + 4) 2, num (i + 3) 2) with
+            | Some zh, Some zm, _
+              when i + 6 = len && value.[i + 3] = ':' && zh <= 23
+                   && zm <= 59 ->
+                true
+            | Some zh, _, Some zm
+              when i + 5 = len && zh <= 23 && zm <= 59 ->
+                true
+            | _ -> false
+          else false
+        in
+        let fraction i =
+          if i < len && value.[i] = '.' then
+            let rec digits j =
+              if digit j then digits (j + 1) else j
+            in
+            let stop = digits (i + 1) in
+            stop > i + 1 && zone stop
+          else zone i
+        in
+        if len = 16 then true
+        else if value.[16] = ':' then
+          match num 17 2 with
+          | Some second when second <= 59 -> fraction 19
+          | _ -> false
+        else zone 16
+    | _ -> false
 
 
 (* JS string length counts UTF-16 code units; minLength/

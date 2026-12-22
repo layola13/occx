@@ -3372,8 +3372,9 @@ let panel_image ?base ?(offset = 0) ?max_body_height ~theme ~width ~height
    kept visible, reserved detail area, footer band (bandInset 3 so
    labels keep the list column) or one blank bottom row. Geometry
    comes from Tui_dialog.layout, shared with mouse hit-testing. *)
-let select_image ?base ?(new_designs = true) ~theme ~width ~height
-    ?footer_hovered (state : Tui_dialog.state) =
+let select_image ?base ?(new_designs = true) ?(frame = 0)
+    ?(animations = true) ~theme ~width ~height ?footer_hovered
+    (state : Tui_dialog.state) =
   let bg = theme.Tui_theme.dialog_background_base in
   (* legacy: no search-in-title, no reserved detail area *)
   let state =
@@ -3517,6 +3518,7 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
             theme.text_feedback_warning.base
           else if item.footer_success then
             theme.text_feedback_success.base
+          else if item.footer_info then theme.text_feedback_info.base
           else secondary_fg
     in
     let description = Tui_dialog.option_description state item in
@@ -3559,12 +3561,18 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
              !/? warning (focused color on the active row), pin
              slot digit accent[200], current/open-tab ●/▪
              formfield.selected, running spinner takes the row
-             color; the connect ✓ stays success *)
-          ( glyph,
+             color; the connect ✓ stays success; a failed
+             plugin's x is feedback error (plugins.tsx). The
+             ◐ sentinel is the running spinner, never drawn
+             itself (dialog-session-list sessionStatusGutter). *)
+          ( (if glyph = "\u{25d0}" then
+               Tui_dialog.spinner_glyph ~frame ~animations
+             else glyph),
             if glyph = "\u{2713}" then
               (* dialogs/integration: the connected check is
                  always feedback success *)
               theme.text_feedback_success.base
+            else if glyph = "x" then theme.text_feedback_error.base
             else if glyph = "!" || glyph = "?" then
               if active then theme.text_action_primary.focused
               else theme.text_feedback_warning.base
@@ -3576,8 +3584,7 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
               theme.text_formfield.selected
             else if current && not active then
               theme.text_formfield.selected
-            else if active then title_fg
-            else theme.text_feedback_success.base )
+            else title_fg )
       | None ->
           if current then
             ( (if new_designs then "▪" else "●"),
