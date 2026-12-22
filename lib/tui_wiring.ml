@@ -2220,27 +2220,8 @@ let hooks_of_env (env : Tui_data.env) =
   (* promptServer(client.url): the server origin a server file is
      recorded under, "" when there is none *)
   let prompt_server =
-    match env.server_urls with
-    | [] -> ""
-    | url :: _ -> (
-        match String.index_opt url '/' with
-        | _ -> (
-            let scheme_end =
-              let rec find i =
-                if i + 2 < String.length url
-                   && String.sub url i 3 = "://"
-                then Some (i + 3)
-                else if i < String.length url then find (i + 1)
-                else None
-              in
-              find 0
-            in
-            match scheme_end with
-            | None -> ""
-            | Some start -> (
-                match String.index_from_opt url start '/' with
-                | Some stop -> String.sub url 0 stop
-                | None -> url)))
+    Prompt_attach.prompt_server
+      (match env.server_urls with [] -> None | url :: _ -> Some url)
   in
   let stash_entry_of_prompt (entry : Tui_screens.stash_entry) =
     match Prompt_attach.entry_of_json entry.prompt with

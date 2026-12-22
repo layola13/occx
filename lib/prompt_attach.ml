@@ -84,9 +84,11 @@ let file_url_of_path path =
         || (path.[0] = '/' && path.[1] = '/'
             && String.length path > 2 && path.[2] <> '/'))
   in
-  (* pathToFileURL's encode set: control bytes, non-ASCII bytes and
-     the quote, hash, percent, angle, question, backtick, brace and
-     backslash characters; the rest stays literal. *)
+  (* The URL path percent-encode set (serverFileURL's pathname
+     setter, pathToFileURL): control bytes, non-ASCII bytes and
+     the quote, hash, percent, angle, question, caret, backtick,
+     brace and backslash characters; the rest (pipe included)
+     stays literal. *)
   let encode text =
     let buf = Buffer.create (String.length text + 8) in
     String.iter
@@ -94,7 +96,7 @@ let file_url_of_path path =
         let code = Char.code c in
         if
           code <= 0x20 || code >= 0x7f
-          || String.contains "\"#%<>?`{}\\" c
+          || String.contains "\"#%<>?^`{}\\" c
         then Buffer.add_string buf (Printf.sprintf "%%%02X" code)
         else Buffer.add_char buf c)
       text;
@@ -136,9 +138,10 @@ let file_url_of_path path =
     in
     let rest = String.sub normalized 2 (String.length normalized - 2) in
     (match String.index_opt rest '/' with
-     | None -> "file://" ^ encode rest ^ "/"
+     | None -> "file://" ^ encode (String.lowercase_ascii rest) ^ "/"
      | Some slash ->
-         let host = String.sub rest 0 slash in
+         (* url.hostname lowercases the UNC host *)
+         let host = String.lowercase_ascii (String.sub rest 0 slash) in
          let tail =
            String.sub rest slash (String.length rest - slash)
          in
@@ -1074,6 +1077,220 @@ let is_server_file (f : Tui_input.file_chip) =
   (* !file.path: an empty path is no local path *)
   && (f.path = None || f.path = Some "")
   && not (String.length f.label > 0 && f.label.[0] = '@')
+
+(* history.tsx promptServer: (url && URL.parse(url)?.origin) || "".
+   A tuple origin (http/https/ws/wss/ftp) is scheme://host[:port]
+   with scheme and host lowercased, credentials and path dropped,
+   and a default (or empty) port omitted; every other parseable
+   scheme (file:, a custom scheme) has the opaque origin "null";
+   an unparseable or absent url is "". URL.parse first strips
+   leading/trailing C0 controls and spaces and removes every
+   tab/LF/CR, and a special scheme treats backslashes as slashes
+   and tolerates missing slashes after the colon. *)
+let prompt_server url =
+  match url with
+  | None | Some "" -> ""
+  | Some raw ->
+      let cleaned =
+        let buf = Buffer.create (String.length raw) in
+        String.iter
+          (fun c ->
+            if c <> '\t' && c <> '\n' && c <> '\r' then
+              Buffer.add_char buf c)
+          raw;
+        Buffer.contents buf
+      in
+      let trim_c0 text =
+        let start = ref 0 in
+        let stop = ref (String.length text) in
+        while !start < !stop && Char.code text.[!start] <= 0x20 do
+          incr start
+        done;
+        while !stop > !start && Char.code text.[!stop - 1] <= 0x20 do
+          decr stop
+        done;
+        String.sub text !start (!stop - !start)
+      in
+      let text = trim_c0 cleaned in
+      let scheme_end =
+        let rec go i =
+          if i >= String.length text then None
+          else
+            let c = text.[i] in
+            if c = ':' && i > 0 then Some i
+            else if
+              (c >= 'a' && c <= 'z')
+              || (c >= 'A' && c <= 'Z')
+              || (i > 0
+                  && ((c >= '0' && c <= '9') || c = '+' || c = '-'
+                      || c = '.'))
+            then go (i + 1)
+            else None
+        in
+        go 0
+      in
+      (match scheme_end with
+       | None -> ""
+       | Some colon ->
+           let scheme =
+             String.lowercase_ascii (String.sub text 0 colon)
+           in
+           let rest =
+             String.sub text (colon + 1)
+               (String.length text - colon - 1)
+           in
+           let default_port =
+             match scheme with
+             | "http" | "ws" -> Some 80
+             | "https" | "wss" -> Some 443
+             | "ftp" -> Some 21
+             | _ -> None
+           in
+           (match default_port with
+            | None -> "null"
+            | Some default_port ->
+                let rest =
+                  String.map (fun c -> if c = '\\' then '/' else c) rest
+                in
+                (* authority: after any leading slashes, up to the
+                   first /, ? or # *)
+                let start =
+                  let rec go i =
+                    if i < String.length rest && rest.[i] = '/' then
+                      go (i + 1)
+                    else i
+                  in
+                  go 0
+                in
+                let stop =
+                  let rec go i =
+                    if i >= String.length rest then i
+                    else if
+                      rest.[i] = '/' || rest.[i] = '?' || rest.[i] = '#'
+                    then i
+                    else go (i + 1)
+                  in
+                  go start
+                in
+                let authority = String.sub rest start (stop - start) in
+                let authority =
+                  match String.rindex_opt authority '@' with
+                  | Some at ->
+                      String.sub authority (at + 1)
+                        (String.length authority - at - 1)
+                  | None -> authority
+                in
+                let host, port_text =
+                  if
+                    String.length authority > 0 && authority.[0] = '['
+                  then
+                    match String.index_opt authority ']' with
+                    | None -> ("", None)
+                    | Some close ->
+                        let host =
+                          String.sub authority 0 (close + 1)
+                        in
+                        let tail =
+                          String.sub authority (close + 1)
+                            (String.length authority - close - 1)
+                        in
+                        if tail = "" then (host, Some "")
+                        else if
+                          String.length tail > 0 && tail.[0] = ':'
+                        then
+                          ( host,
+                            Some
+                              (String.sub tail 1
+                                 (String.length tail - 1)) )
+                        else ("", None)
+                  else
+                    match String.rindex_opt authority ':' with
+                    | None -> (authority, Some "")
+                    | Some split ->
+                        ( String.sub authority 0 split,
+                          Some
+                            (String.sub authority (split + 1)
+                               (String.length authority - split - 1))
+                        )
+                in
+                (* percent-decode the host before validating it:
+                   %65xample.com is example.com *)
+                let host =
+                  let buf = Buffer.create (String.length host) in
+                  let rec go i =
+                    if i >= String.length host then
+                      Some (Buffer.contents buf)
+                    else if host.[i] = '%' then
+                      if i + 2 < String.length host then
+                        match
+                          ( int_of_string_opt
+                              ("0x" ^ String.make 1 host.[i + 1]),
+                            int_of_string_opt
+                              ("0x" ^ String.make 1 host.[i + 2]) )
+                        with
+                        | Some hi, Some lo ->
+                            Buffer.add_char buf
+                              (Char.chr ((hi * 16) + lo));
+                            go (i + 3)
+                        | _ -> None
+                      else None
+                    else begin
+                      Buffer.add_char buf host.[i];
+                      go (i + 1)
+                    end
+                  in
+                  go 0
+                in
+                (match (host, port_text) with
+                 | None, _ | _, None -> ""
+                 | Some host, Some port_text ->
+                     let host_valid =
+                       if
+                         String.length host > 2 && host.[0] = '['
+                         && host.[String.length host - 1] = ']'
+                       then
+                         String.for_all
+                           (fun c ->
+                             (c >= '0' && c <= '9')
+                             || (c >= 'a' && c <= 'f')
+                             || (c >= 'A' && c <= 'F')
+                             || c = ':' || c = '.')
+                           (String.sub host 1
+                              (String.length host - 2))
+                       else
+                         host <> ""
+                         && String.for_all
+                              (fun c ->
+                                Char.code c > 0x20
+                                && not
+                                     (String.contains "#/:<>?@[\\]^|"
+                                        c))
+                              host
+                     in
+                     let port =
+                       if port_text = "" then Some None
+                       else if
+                         String.for_all
+                           (fun c -> c >= '0' && c <= '9')
+                           port_text
+                       then
+                         match int_of_string_opt port_text with
+                         | Some port when port <= 65535 ->
+                             Some
+                               (if port = default_port then None
+                                else Some port)
+                         | _ -> None
+                       else None
+                     in
+                     (match (host_valid, port) with
+                      | false, _ | _, None -> ""
+                      | true, Some port ->
+                          scheme ^ "://"
+                          ^ String.lowercase_ascii host
+                          ^
+                          match port with
+                          | None -> ""
+                          | Some port -> ":" ^ string_of_int port))))
 
 (* history.tsx persistablePrompt: a server's own file keeps the
    server it came from, [server] (the current origin) unless it

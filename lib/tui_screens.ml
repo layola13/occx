@@ -1897,16 +1897,20 @@ let stash_title = "Stash"
 let stash_delete_shortcut = "ctrl+d"
 
 (* getRelativeTime; >= 7d falls back to Locale.datetime (caller text) *)
+(* JS numbers throughout: a timestamp past the int range (a
+   JSON 1e999 parses to Infinity) still compares, where
+   int_of_float saturated and read as "just now" *)
 let stash_relative_time ~now_ms ~datetime timestamp_ms =
   let diff = now_ms -. timestamp_ms in
-  let seconds = int_of_float (diff /. 1000.0) in
-  let minutes = seconds / 60 in
-  let hours = minutes / 60 in
-  let days = hours / 24 in
-  if seconds < 60 then "just now"
-  else if minutes < 60 then string_of_int minutes ^ "m ago"
-  else if hours < 24 then string_of_int hours ^ "h ago"
-  else if days < 7 then string_of_int days ^ "d ago"
+  let seconds = floor (diff /. 1000.0) in
+  let minutes = floor (seconds /. 60.0) in
+  let hours = floor (minutes /. 60.0) in
+  let days = floor (hours /. 24.0) in
+  if seconds < 60.0 then "just now"
+  else if minutes < 60.0 then
+    string_of_int (int_of_float minutes) ^ "m ago"
+  else if hours < 24.0 then string_of_int (int_of_float hours) ^ "h ago"
+  else if days < 7.0 then string_of_int (int_of_float days) ^ "d ago"
   else datetime timestamp_ms
 
 let stash_preview ?(max_length = 50) text =
@@ -1915,7 +1919,9 @@ let stash_preview ?(max_length = 50) text =
     | Some index -> String.sub text 0 index
     | None -> text
   in
-  truncate_locale max_length (trim_unicode first_line)
+  (* dialog-stash.tsx firstLine.trim() is JS trim: U+FEFF goes,
+     U+0085 (NEL, Rust trim) stays *)
+  truncate_locale max_length (Tui_input.trim_unicode first_line)
 
 let stash_line_count text =
   List.length (String.split_on_char '\n' text)
@@ -2077,7 +2083,7 @@ let media_mime_of_name ?flavor name =
          else Codemode_path.Posix)
   in
   let ext =
-    String.lowercase_ascii (Codemode_path.extname flavor name)
+    Tui_input.lowercase_unicode (Codemode_path.extname flavor name)
   in
   List.assoc_opt ext
     [
@@ -2106,7 +2112,7 @@ let media_hash_of_uri uri =
 (* model.ts mediaKind: mime wins; a missing/generic mime sniffs the
    name's extension; any other concrete mime is "other" *)
 let media_kind_of ~mime ?name () =
-  let type_ = String.lowercase_ascii mime in
+  let type_ = Tui_input.lowercase_unicode mime in
   let starts prefix =
     String.length type_ >= String.length prefix
     && String.sub type_ 0 (String.length prefix) = prefix
@@ -2127,7 +2133,7 @@ let media_is_playable item =
   item.kind = Media_video
   && List.exists
        (fun mime -> List.mem mime media_playable_mimes)
-       (String.lowercase_ascii item.mime
+       (Tui_input.lowercase_unicode item.mime
        :: (match media_mime_of_name (Option.value item.path ~default:(Option.value item.name ~default:"")) with
            | Some mime -> [ mime ]
            | None -> []))
