@@ -208,6 +208,104 @@ CAMLprim value caml_spawn_console_available(value fd) {
   return Val_false;
 }
 
+
+
+/* Tri-state console readiness for resize wake: 1 = byte
+   records queued, 2 = only non-byte records (resize/focus/
+   key-up) were queued and discarded, 0 = nothing queued.
+   Select surfaces 2 as exceptional so the TUI re-checks the
+   console size immediately instead of at the 100ms slice. */
+CAMLprim value caml_spawn_console_event_kind(value fd) {
+  HANDLE h = Spawn_handle_val(fd);
+  INPUT_RECORD records[64];
+  DWORD count = 0;
+  DWORD i;
+  if (!PeekConsoleInputW(h, records, 64, &count)) return Val_int(1);
+  if (count == 0) return Val_int(0);
+  for (i = 0; i < count; i++)
+    if (record_produces_bytes(&records[i])) return Val_int(1);
+  {
+    DWORD read_count = 0;
+    ReadConsoleInputW(h, records, count, &read_count);
+  }
+  return Val_int(2);
+}
+
+/* Blocking wait for Spawn.select (lag fix 2026-12-22).
+   The old Windows select polled every 5ms with Thread.delay,
+   which the default Windows timer resolution rounds to
+   ~15.6ms: key presses, sqrequest wake-pipe chunks and
+   sqlite replies were each detected up to ~15ms late, which
+   read as conversation lag vs Linux's blocking select.
+
+   caml_spawn_wait(handles, timeout_ms):
+     handles = console input fds (waitable: signaled when the
+       input queue is non-empty).  Anonymous pipes are NOT
+       waitable for data, so pipe readiness stays PeekNamedPipe
+       polling in OCaml, but the slice sleep goes through here
+       too (empty handles) on a high-resolution waitable timer,
+       so a 1-2ms slice is really 1-2ms, not 15.6ms.
+     timeout_ms < 0 waits forever (console handles only).
+   Returns the signaled handle index, -1 on timeout, -2 on
+   error (caller falls back to a short sleep, never spins).
+   The runtime lock is released for the wait so other OCaml
+   threads (render, transport reader) keep running. */
+#include <caml/threads.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+#ifndef TIMER_ALL_ACCESS
+#define TIMER_ALL_ACCESS 0x1F0003
+#endif
+CAMLprim value caml_spawn_wait(value fds, value timeout_ms) {
+  CAMLparam2(fds, timeout_ms);
+  int count = Wosize_val(fds);
+  int ms = Int_val(timeout_ms);
+  HANDLE handles[MAXIMUM_WAIT_OBJECTS];
+  int i;
+  if (count > MAXIMUM_WAIT_OBJECTS - 1) CAMLreturn(Val_int(-2));
+  for (i = 0; i < count; i++)
+    handles[i] = Spawn_handle_val(Field(fds, i));
+  HANDLE timer = NULL;
+  if (ms >= 0) {
+    timer = CreateWaitableTimerExW(
+        NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+        TIMER_ALL_ACCESS);
+    if (!timer) timer = CreateWaitableTimerW(NULL, FALSE, NULL);
+    if (timer) {
+      LARGE_INTEGER due;
+      due.QuadPart = -(LONGLONG)ms * 10000; /* 100ns units */
+      if (!SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
+        CloseHandle(timer);
+        timer = NULL;
+      }
+    }
+  }
+  DWORD result;
+  caml_release_runtime_system();
+  if (count == 0 && timer) {
+    result = WaitForSingleObject(timer, INFINITE);
+    result = (result == WAIT_OBJECT_0) ? WAIT_TIMEOUT : WAIT_FAILED;
+  } else if (timer) {
+    handles[count] = timer;
+    result = WaitForMultipleObjects(count + 1, handles, FALSE, INFINITE);
+  } else if (count > 0) {
+    result = WaitForMultipleObjects(
+        count, handles, FALSE, ms < 0 ? INFINITE : (DWORD)ms);
+  } else {
+    Sleep(ms < 0 ? INFINITE : (DWORD)ms);
+    result = WAIT_TIMEOUT;
+  }
+  caml_acquire_runtime_system();
+  if (timer) CloseHandle(timer);
+  if (result >= WAIT_OBJECT_0 && result < WAIT_OBJECT_0 + (DWORD)count)
+    CAMLreturn(Val_int((int)(result - WAIT_OBJECT_0)));
+  if (result == WAIT_TIMEOUT ||
+      (timer && result == WAIT_OBJECT_0 + (DWORD)count))
+    CAMLreturn(Val_int(-1));
+  CAMLreturn(Val_int(-2));
+}
+
 #else
 #include <errno.h>
 #include <signal.h>
@@ -276,6 +374,26 @@ CAMLprim value caml_spawn_console_available(value fd) {
      when select says so.  Spawn.select does not call this on
      POSIX (it is Unix.select verbatim there). */
   return caml_spawn_pipe_available(fd);
+}
+
+
+/* POSIX: Spawn.select is Unix.select verbatim and never calls
+   this; a plain sleep keeps the symbol present. */
+CAMLprim value caml_spawn_wait(value fds, value timeout_ms) {
+  CAMLparam2(fds, timeout_ms);
+  int ms = Int_val(timeout_ms);
+  if (ms > 0) {
+    struct timeval tv;
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    select(0, NULL, NULL, NULL, &tv);
+  }
+  CAMLreturn(Val_int(-1));
+}
+
+
+CAMLprim value caml_spawn_console_event_kind(value fd) {
+  return Val_int(Val_bool(caml_spawn_pipe_available(fd)) ? 1 : 0);
 }
 
 #endif

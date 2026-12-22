@@ -150,7 +150,7 @@ def tui_posix(exe, cwd, env):
         os.killpg(p.pid, signal.SIGKILL)
         p.wait()
     os.close(master)
-    return ok_render, replied, screen.decode(errors='replace')
+    return ok_render, replied, screen.decode(errors='replace'), None
 
 
 def tui_windows(exe, cwd, env):
@@ -260,12 +260,42 @@ def tui_windows(exe, cwd, env):
                     return True
             if k32.WaitForSingleObject(pi.hProcess, 0) == 0:
                 return False
-            time.sleep(0.2)
+            time.sleep(0.005)
         return False
 
+    t0 = time.time()
     wait_for(b'\x1b[', 30)
+    print(f'TIMING tui-render-ms={int((time.time()-t0)*1000)}', flush=True)
     with lock:
         rendered = len(screen) > 200 and b'\x1b[' in bytes(screen)
+    # Input echo latency: type a probe string, measure until it
+    # appears in the ConPTY output (input -> step -> frame ->
+    # console write).  Median of 5 probes.
+    echo_samples = []
+    written = wintypes.DWORD(0)
+    for probe in [b'zqxj', b'wkvp', b'bmnd', b'fghj', b'rtyu']:
+        with lock:
+            offset = len(screen)
+        start = time.time()
+        k32.WriteFile(in_write, probe, len(probe),
+                      ctypes.byref(written), None)
+        end = start + 5
+        while time.time() < end:
+            with lock:
+                tail = bytes(screen[offset:])
+            if probe in tail:
+                break
+            time.sleep(0.002)
+        echo_samples.append(int((time.time() - start) * 1000))
+        # clear the probe before the next one
+        for _ in probe:
+            k32.WriteFile(in_write, b'\x7f', 1,
+                          ctypes.byref(written), None)
+        time.sleep(0.05)
+    echo_samples.sort()
+    echo_ms = echo_samples[len(echo_samples) // 2]
+    print(f'TIMING input-echo-ms median={echo_ms} '
+          f'samples={echo_samples}', flush=True)
     data = b'hi\r'
     written = wintypes.DWORD(0)
     k32.WriteFile(in_write, data, len(data), ctypes.byref(written), None)
@@ -284,7 +314,7 @@ def tui_windows(exe, cwd, env):
     k32.CloseHandle(pi.hThread)
     with lock:
         text = bytes(screen).decode(errors='replace')
-    return rendered, replied, text
+    return rendered, replied, text, echo_ms
 
 
 def main():
@@ -380,25 +410,31 @@ def main():
         except Exception as e:
             print('sqrequest-probe exception', repr(e))
 
+    t0 = time.time()
     code, out = run_case(exe, ['run', '-m', 'mock/mock-1', 'hi'], proj, env, 60)
+    print(f'TIMING run-hi-ms={int((time.time()-t0)*1000)}', flush=True)
     check('run-hi', code == 0 and 'hello from mock' in out
           and not CRASH.search(out), f'exit={code}')
     if FAILED:
         print(out[-12000:])
 
+    t0 = time.time()
     code, out = run_case(exe, ['run', '-m', 'mock/mock-1',
                                'CMD:echo windows-tool-ok'], proj, env, 60)
+    print(f'TIMING tool-round-ms={int((time.time()-t0)*1000)}', flush=True)
     check('tool-round', code == 0 and 'DONE-OK' in out
           and not CRASH.search(out), f'exit={code}')
     if 'tool-round' in FAILED:
         print(out[-12000:])
 
     try:
-        rendered, replied, screen = (tui_windows if os.name == 'nt'
-                                     else tui_posix)(exe, proj, env)
+        rendered, replied, screen, echo_ms = (
+            tui_windows if os.name == 'nt' else tui_posix)(exe, proj, env)
         check('tui-render', rendered and not CRASH.search(screen),
               f'screen={len(screen)}B')
         check('tui-hi-reply', replied)
+        if echo_ms is not None:
+            check('input-echo', echo_ms < 500, f'median={echo_ms}ms')
         if not (rendered and replied):
             print(repr(screen[-3000:]))
     except Exception as e:

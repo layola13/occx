@@ -95,7 +95,7 @@ let has_exe_suffix path =
    [sqrequest.exe] in discovery. *)
 let executable path =
   is_regular_file path
-  && (not (is_win32 Sys.os_type) || has_exe_suffix path)
+  && (not (Platform.is_windows) || has_exe_suffix path)
   &&
   try
     Unix.access path [ Unix.X_OK ];
@@ -129,7 +129,7 @@ let path_dirs_for ~os_type = function
       String.split_on_char (if is_win32 os_type then ';' else ':') path
       |> List.map (fun dir -> if dir = "" then "." else dir)
 
-let path_dirs_of path = path_dirs_for ~os_type:Sys.os_type path
+let path_dirs_of path = path_dirs_for ~os_type:Platform.os_type_string path
 
 (* Release asset names users download side by side without
    renaming (WSL report: sqrequest-linux-x64 next to
@@ -164,7 +164,7 @@ let candidate_names_for ~os_type =
   in
   "sqrequest" :: ordered
 
-let candidate_names = candidate_names_for ~os_type:Sys.os_type
+let candidate_names = candidate_names_for ~os_type:Platform.os_type_string
 
 (* Generic [sqrequest-*] fallback accepts platform-suffixed
    binaries only, never sidecar files a release download may
@@ -191,7 +191,7 @@ let generic_candidate_name_for ~os_type name =
           [ ".sha256"; ".txt"; ".md"; ".json"; ".tgz"; ".tar.gz"; ".zip" ])
 
 let generic_candidate_name name =
-  generic_candidate_name_for ~os_type:Sys.os_type name
+  generic_candidate_name_for ~os_type:Platform.os_type_string name
 
 let find_in_dir dir =
   match
@@ -221,7 +221,7 @@ let find_nonexec_in_dir dir =
       is_regular_file candidate && not (executable candidate)
       (* On win32 a non-[.exe] candidate is not a chmod away
          from running; do not report it as found-but-stuck. *)
-      && (not (is_win32 Sys.os_type) || has_exe_suffix name)
+      && (not (Platform.is_windows) || has_exe_suffix name)
     then Some candidate
     else None
   in
@@ -332,7 +332,7 @@ let strip_deleted_suffix path =
    relative names resolve against [cwd]; a bare name resolves
    through PATH (renamed binary invoked as [occ] from PATH).
    [None] when a bare name is not on PATH. *)
-let exe_dir_of ?(os_type = Sys.os_type) ~cwd ~path name =
+let exe_dir_of ?(os_type = Platform.os_type_string) ~cwd ~path name =
   if name = "" then None
   else if is_win32 os_type then begin
     let has_sep = String.contains name '\\' || String.contains name '/' in
@@ -403,7 +403,7 @@ let exe_dirs_of_for ~os_type ~proc_exe ~executable_name ~argv0 ~cwd ~path =
        []
 
 let exe_dirs_of ~proc_exe ~executable_name ~argv0 ~cwd ~path =
-  exe_dirs_of_for ~os_type:Sys.os_type ~proc_exe ~executable_name ~argv0
+  exe_dirs_of_for ~os_type:Platform.os_type_string ~proc_exe ~executable_name ~argv0
     ~cwd ~path
 
 let search_dirs () =
@@ -475,11 +475,11 @@ let extra_search_dirs_of_for ~os_type ~appdata ~localappdata ~cwd ~home
        []
 
 let extra_search_dirs_of ~cwd ~home ~xdg_config ~xdg_cache =
-  extra_search_dirs_of_for ~os_type:Sys.os_type ~appdata:None
+  extra_search_dirs_of_for ~os_type:Platform.os_type_string ~appdata:None
     ~localappdata:None ~cwd ~home ~xdg_config ~xdg_cache
 
 let extra_search_dirs () =
-  let win32 = is_win32 Sys.os_type in
+  let win32 = Platform.is_windows in
   let home =
     if win32 then
       match Sys.getenv_opt "USERPROFILE" with
@@ -487,7 +487,7 @@ let extra_search_dirs () =
       | _ -> Sys.getenv_opt "HOME"
     else Sys.getenv_opt "HOME"
   in
-  extra_search_dirs_of_for ~os_type:Sys.os_type ~cwd:(Sys.getcwd ()) ~home
+  extra_search_dirs_of_for ~os_type:Platform.os_type_string ~cwd:(Sys.getcwd ()) ~home
     ~xdg_config:(Sys.getenv_opt "XDG_CONFIG_HOME")
     ~xdg_cache:(Sys.getenv_opt "XDG_CACHE_HOME")
     ~appdata:(if win32 then Sys.getenv_opt "APPDATA" else None)
@@ -549,7 +549,7 @@ let missing_message_of_for ~os_type ~searched ~path_dirs ~nonexecutable =
         Set OPENCODE_TRANSPORT=curl to force curl anyway.")
 
 let missing_message_of ~searched ~path_dirs ~nonexecutable =
-  missing_message_of_for ~os_type:Sys.os_type ~searched ~path_dirs
+  missing_message_of_for ~os_type:Platform.os_type_string ~searched ~path_dirs
     ~nonexecutable
 
 let missing_message () =
@@ -599,7 +599,7 @@ let find_uncached () =
         (* A bare name (OPENCODE_SQREQUEST=sqrequest-linux-x64)
            resolves through PATH like any command name, not
            only against the current directory. *)
-        let win32 = is_win32 Sys.os_type in
+        let win32 = Platform.is_windows in
         let resolved =
           if
             String.contains path '/'
@@ -745,7 +745,7 @@ let resolve ~curl_path =
                  spawn failure is loud, never a silent curl
                  request. *)
               Sqrequest
-                (if is_win32 Sys.os_type then "sqrequest.exe"
+                (if Platform.is_windows then "sqrequest.exe"
                  else "sqrequest"))
       | Auto -> (
           match find () with Some path -> Sqrequest path | None -> Curl)

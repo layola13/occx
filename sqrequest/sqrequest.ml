@@ -2597,7 +2597,7 @@ let ws_base64 s =
   go 0;
   Buffer.contents buf
 
-external sq_random_bytes : int -> bytes = "caml_sq_random_bytes"
+let sq_random_bytes = Sq_platform.Random.bytes
 
 let ws_random_bytes n = Bytes.to_string (sq_random_bytes n)
 

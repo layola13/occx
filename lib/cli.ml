@@ -2425,7 +2425,7 @@ let filewatcher_enabled () =
    fff-off layer), so the gate is recorded for parity. *)
 let fff_enabled () =
   match Sys.getenv_opt "OPENCODE_DISABLE_FFF" with
-  | None -> Sys.os_type <> "Win32"
+  | None -> not Platform.is_windows
   | Some _ -> not (truthy_env "OPENCODE_DISABLE_FFF")
 
 (* server-process.ts simulation: truthy(OPENCODE_SIMULATE) swaps
@@ -5940,7 +5940,7 @@ let builtin_skills ctx =
               ~default:"Unavailable: shell environment variable is not set")
   in
   let uname args =
-    Shell_select.uname_field
+    Platform.uname_field
       (match args with "-m" -> 1 | "-r" -> 2 | _ -> 0)
   in
   let os_type =

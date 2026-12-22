@@ -473,7 +473,7 @@ let classify_ip input =
 (* --- OS hosts file loopback aliases --- *)
 
 let default_hosts_file_path () =
-  if Sys.os_type = "Win32" then
+  if Platform.is_windows then
     let root =
       match Sys.getenv_opt "SystemRoot" with
       | Some root -> root

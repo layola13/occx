@@ -31,7 +31,7 @@ exception Tls_error of string
 
 let fail fmt = Printf.ksprintf (fun s -> raise (Tls_error s)) fmt
 
-external sq_random_bytes : int -> bytes = "caml_sq_random_bytes"
+let sq_random_bytes = Sq_platform.Random.bytes
 
 let random_bytes n = Bytes.to_string (sq_random_bytes n)
 
@@ -1797,10 +1797,7 @@ let set_fd_timeouts fd secs =
      count: it reads tv_sec as milliseconds, so 60.0 became a
      60ms timeout and every local request ETIMEDOUT (CI gate).
      Encode the millisecond count in the tv_sec field. *)
-  let value =
-    if Sys.os_type = "Win32" then float_of_int (int_of_float (secs *. 1000.))
-    else secs
-  in
+  let value = Sq_platform.sockopt_timeout_value secs in
   (try Unix.setsockopt_float fd Unix.SO_RCVTIMEO value with _ -> ());
   try Unix.setsockopt_float fd Unix.SO_SNDTIMEO value with _ -> ()
 

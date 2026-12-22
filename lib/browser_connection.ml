@@ -1786,7 +1786,7 @@ let reconcile_browser_permissions current allow =
     whose action and resource patterns both match, as core's
     Permission.evaluate picks it. *)
 let select_browser_rule (rules : Permission.rule list) operation =
-  let ignore_case = Sys.os_type = "Win32" in
+  let ignore_case = Platform.is_windows in
   List.fold_left
     (fun found (rule : Permission.rule) ->
       if

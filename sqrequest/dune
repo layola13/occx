@@ -1,6 +1,6 @@
 (executable
  (name sqrequest)
- (modules sqrequest sq_tls bear_mlkem bear_chacha bear_tls_server)
+ (modules sqrequest sq_tls sq_platform bear_mlkem bear_chacha bear_tls_server)
  (libraries unix threads)
  (foreign_stubs
   (language c)
@@ -20,12 +20,12 @@
 
 (test
  (name test_tls3)
- (modules test_tls3 bear_tls_server bear_chacha bear_mlkem)
+ (modules test_tls3 sq_platform bear_tls_server bear_chacha bear_mlkem)
  (libraries unix threads))
 
 (test
  (name test_emberhang)
- (modules test_emberhang sq_tls bear_tls_server bear_chacha bear_mlkem)
+ (modules test_emberhang sq_tls sq_platform bear_tls_server bear_chacha bear_mlkem)
  (libraries unix threads))
 
 (rule

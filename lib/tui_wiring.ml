@@ -4904,12 +4904,42 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              loop ()
          | Some event ->
          last_activity := Unix.gettimeofday ();
+         (* Input batching (Windows input lag, 2026-12-22): keys
+            already queued in the decoder -- fast typing, key
+            repeat (backspace hold), bracketed-paste text -- step
+            together and paint once, instead of one full frame
+            render+console write per key.  Only plain key events
+            coalesce, only while the action stays Continue, and
+            the batch is capped so a huge paste still paints
+            progressively. *)
          let before_event, next, action =
-           Tui_app.with_state_lock (fun () ->
-               let before = !state in
-               let next, action = Tui_app.step_term_event before event in
-               state := next;
-               (before, next, action))
+           let rec step_batch event budget =
+             let before, next, action =
+               Tui_app.with_state_lock (fun () ->
+                   let before = !state in
+                   let next, action =
+                     Tui_app.step_term_event before event
+                   in
+                   state := next;
+                   (before, next, action))
+             in
+             match (event, action) with
+             | `Key _, Tui_app.Continue when budget > 0 -> (
+                 match
+                   Tui_notty.reader_event ~timeout:0. !reader !term
+                 with
+                 | Some (`Key _ as queued) ->
+                     let _, next, action =
+                       step_batch queued (budget - 1)
+                     in
+                     (before, next, action)
+                 | Some other ->
+                     pending_event := Some other;
+                     (before, next, action)
+                 | None -> (before, next, action))
+             | _ -> (before, next, action)
+           in
+           step_batch event 128
          in
          (* hover that changed nothing visible returns the same
             state physically; do not repaint for it *)

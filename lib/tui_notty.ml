@@ -2095,12 +2095,13 @@ let reader_pending reader =
      consumes terminal input at all (esc/mouse sat in the tty
      buffer until the turn ended) *)
   (try
-     (* Spawn.select: Spawn.select verbatim on POSIX; on Windows
-        console stdin readiness via PeekConsoleInput, since
-        Spawn.select there only works on sockets *)
-     match Spawn.select [ Unix.stdin ] [] [] 0. with
-     | [], _, _ -> false
-     | _ -> true
+     (* Windows: PeekConsoleInput directly (no select probe
+        exception per poll); POSIX: zero-timeout select. *)
+     if Platform.is_windows then Spawn.console_available Unix.stdin
+     else
+       match Spawn.select [ Unix.stdin ] [] [] 0. with
+       | [], _, _ -> false
+       | _ -> true
    with Unix.Unix_error _ -> false)
 
 let reader_event ?timeout reader term : term_event option =

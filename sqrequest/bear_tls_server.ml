@@ -28,8 +28,8 @@ let status_json () =
   "{\"module\":\"tls_server\",\"backend\":\"native-ocaml\",\
    \"supported\":true,\"protocolMachine\":true}"
 
-external sq_random_bytes : int -> bytes = "caml_sq_random_bytes"
-external sq_system_ca_pem : unit -> string option = "caml_sq_system_ca_pem"
+let sq_random_bytes = Sq_platform.Random.bytes
+let sq_system_ca_pem = Sq_platform.Ca.system_store_pem
 
 let random_bytes n =
   try Bytes.to_string (sq_random_bytes n)

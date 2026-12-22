@@ -22,7 +22,7 @@ let truthy_env name =
 let fff_enabled ~directory =
   let gate =
     match Sys.getenv_opt "OPENCODE_DISABLE_FFF" with
-    | None -> Sys.os_type <> "Win32"
+    | None -> not Platform.is_windows
     | Some _ -> not (truthy_env "OPENCODE_DISABLE_FFF")
   in
   gate

@@ -351,12 +351,12 @@ let is_machine_rest s =
    plus an explicit case_insensitive option. *)
 let platform_ignores_case =
   lazy
-    (Sys.os_type = "Win32" || Sys.os_type = "Cygwin"
+    (Platform.case_insensitive_fs
      || Sys.file_exists "/System/Library/CoreServices")
 
 let ignores_case ?(options = default_options) action resource =
   if not (List.mem action path_actions) then
-    Sys.os_type = "Win32" || Sys.os_type = "Cygwin"
+    Platform.case_insensitive_fs
   else
     match resource with
     | Some resource when is_windows_rest resource -> true
@@ -447,7 +447,7 @@ let matches_action rule action =
   then false
   else
     wildcard_match
-      ~ignore_case:(Sys.os_type = "Win32" || Sys.os_type = "Cygwin")
+      ~ignore_case:(Platform.case_insensitive_fs)
       action rule.action
 
 let match_last ?(options = default_options) rules action resource =

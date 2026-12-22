@@ -33,13 +33,10 @@ let max_lines = 2_000
 let max_bytes = 50 * 1024
 
 let os_name =
-  match Sys.os_type with
-  | "Win32" | "Cygwin" -> "Windows"
-  | _ -> (
-      match Shell_select.platform with
-      | Shell_select.Darwin -> "macOS"
-      | Shell_select.Win32 -> "Windows"
-      | Shell_select.Unix -> "Linux")
+  match Platform.os with
+  | Platform.Windows | Platform.Cygwin -> "Windows"
+  | Platform.Darwin -> "macOS"
+  | Platform.Linux | Platform.Other_unix -> "Linux"
 
 let description ?shell ?(persistent = false) () =
   String.concat " "

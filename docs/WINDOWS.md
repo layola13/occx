@@ -277,3 +277,30 @@ requires a positive pid on every platform. The one exception
 is a ConPTY terminal (stage 4): killing it terminates its job
 object instead of taskkilling the tree, and on Unix the same
 path is `Spawn.kill_tree pid Hup`.
+
+## Platform interface (2026-12-22, after real-hardware acceptance)
+
+All platform conditions in the main program now go through
+`lib/platform.ml`: identity (`os`/`is_windows`/`is_darwin`/
+`arch`, with the Cygwin split), `Paths`, `Which` (PATH/PATHEXT/
+bundled-exe discovery), `Process` (spawn/kill/select/random),
+`Terminal`, `Shell`, `Deps`, and the `Ca` anchor policy
+contract. The old modules (`Spawn`, `Global_paths`, ...) are
+one-line aliases. sqrequest is a separate binary and mirrors
+the contract in `sqrequest/sq_platform.ml` (identity, CSPRNG,
+CA system store, socket timeout encoding). No `Sys.os_type`
+checks remain outside those two files. This is the Mac/ARM
+on-ramp: Darwin identity and arm64 arch normalization already
+resolve; bundle/CA candidates include the macOS paths.
+
+Input lag fix in the same change: Windows `Process.select`
+used to poll every 5ms via `Thread.delay` (rounded to ~15.6ms
+by the default timer resolution) and re-probe every fd through
+a raising zero-timeout select per slice. Now fds classify
+once, pure-socket waits block in `Unix.select`, console
+readers block in `WaitForMultipleObjects` (wake on the key;
+resize records wake via the exceptional set), and pipe
+readers poll on a precise 2ms high-resolution timer slice.
+Queued key events (fast typing, backspace repeat, paste)
+step together and paint once. The CI gate measures input
+echo latency (type -> ConPTY output) and stage timings.
