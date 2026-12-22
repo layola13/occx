@@ -245,17 +245,19 @@ let completion_options ?(server = []) ?(plugin = []) ?(in_session = true)
       plugin
   in
   let all =
+    (* command_items: localeCompare order, displays padded to the
+       widest name or alias in UTF-16 units, plus two *)
     List.sort
       (fun (a : Tui_input.completion_option) b ->
-        String.compare a.display b.display)
+        Fuzzy.locale_compare a.display b.display)
       (builtin @ plugin_options @ server_options)
   in
   let max_len =
     List.fold_left
       (fun acc (o : Tui_input.completion_option) ->
         List.fold_left
-          (fun acc alias -> max acc (String.length alias + 1))
-          (max acc (String.length o.display))
+          (fun acc alias -> max acc (Tui_input.utf16_length alias + 1))
+          (max acc (Tui_input.utf16_length o.display))
           o.aliases)
       0 all
   in
@@ -264,7 +266,9 @@ let completion_options ?(server = []) ?(plugin = []) ?(in_session = true)
       { o with
         Tui_input.display =
           o.display
-          ^ String.make (max_len + 2 - String.length o.display) ' '
+          ^ String.make
+              (max_len + 2 - Tui_input.utf16_length o.display)
+              ' '
       })
     all
 

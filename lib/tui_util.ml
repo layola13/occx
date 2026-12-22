@@ -2574,16 +2574,30 @@ let parse_file_line_range input =
         s <> ""
         && String.for_all (fun c -> c >= '0' && c <= '9') s
       in
+      (* parseFileLineRange: u32 fields, an overflowing field
+         saturates at u32::MAX instead of failing; "#0-" keeps
+         end = 0 (Number("")), so it is the single line 0, while
+         "#7-" runs to the end of the file. *)
+      let number text =
+        let value = ref 0 in
+        String.iter
+          (fun c ->
+            value :=
+              min 4294967295 (!value * 10 + (Char.code c - Char.code '0')))
+          text;
+        !value
+      in
       let parsed =
         match String.split_on_char '-' tail with
         | [ start ] when digits start ->
-            let start = int_of_string start in
+            let start = number start in
             Some (start, Some start)
         | [ start; "" ] when digits start ->
-            Some (int_of_string start, None)
+            let start = number start in
+            Some (start, if start = 0 then Some 0 else None)
         | [ start; end_ ] when digits start && digits end_ ->
-            let start = int_of_string start in
-            let end_ = int_of_string end_ in
+            let start = number start in
+            let end_ = number end_ in
             Some (start, if end_ >= start then Some end_ else None)
         | _ -> None
       in
