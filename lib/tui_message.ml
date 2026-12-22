@@ -5535,7 +5535,19 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             let n = min content_indent (leading_spaces l) in
             String.sub l n (String.length l - n)
           in
-          let rec collect fence acc saw_indented = function
+          (* an HTML block with a terminator (script/pre/comment
+             and kin) owns its blank lines like a fence does;
+             type 6/7 blocks end at the first blank, so they
+             never shield the two-blank rule below *)
+          let html_open line =
+            match html_block_start line with
+            | Some terminator
+              when terminator <> ""
+                   && not (html_block_ends terminator line) ->
+                Some terminator
+            | _ -> None
+          in
+          let rec collect fence html acc saw_indented = function
             | [] -> (List.rev acc, saw_indented, [])
             | next :: tl -> (
                 match fence with
@@ -5554,7 +5566,8 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                       let fence =
                         if fence_close f stripped then None else Some f
                       in
-                      collect fence ((stripped, true) :: acc) true tl
+                      collect fence None ((stripped, true) :: acc) true
+                        tl
                 | None ->
                     if trim next = "" then
                       let rec peek = function
@@ -5563,13 +5576,37 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                             leading_spaces l >= content_indent
                         | _ :: rest -> peek rest
                       in
-                      if peek tl then
-                        collect None (("", true) :: acc) saw_indented tl
+                      (* two blank lines end all containing lists:
+                         an indented line after them is outside the
+                         item (a top-level paragraph or indented
+                         code), not a loose item continuation --
+                         unless a fence/HTML block inside the item
+                         owns the blanks *)
+                      if
+                        html = None
+                        && (match tl with
+                            | following :: _ -> trim following = ""
+                            | [] -> false)
+                      then (List.rev acc, saw_indented, next :: tl)
+                      else if peek tl then
+                        collect None html (("", true) :: acc)
+                          saw_indented tl
                       else (List.rev acc, saw_indented, next :: tl)
                     else if leading_spaces next >= content_indent then
                       let stripped = strip_indent next in
-                      collect (fence_open stripped)
-                        ((stripped, true) :: acc) true tl
+                      let fence = fence_open stripped in
+                      let html =
+                        match html with
+                        | Some terminator ->
+                            if html_block_ends terminator stripped then
+                              None
+                            else html
+                        | None ->
+                            if fence = None then html_open stripped
+                            else None
+                      in
+                      collect fence html ((stripped, true) :: acc) true
+                        tl
                     else if list_item next <> None then
                       (List.rev acc, saw_indented, next :: tl)
                     else if
@@ -5577,11 +5614,15 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                       && inner_open_para
                            (inner
                            :: map_tail fst (List.rev acc))
-                    then collect None ((next, false) :: acc) saw_indented tl
+                    then
+                      collect None None ((next, false) :: acc)
+                        saw_indented tl
                     else (List.rev acc, saw_indented, next :: tl))
           in
           let collected, saw_indented, remaining =
-            collect (fence_open inner) [] false rest
+            collect (fence_open inner)
+              (if fence_open inner = None then html_open inner else None)
+              [] false rest
           in
           if item_opener || saw_indented then
             Some
@@ -5662,11 +5703,18 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 (* type 7: verbatim until the next blank line *)
                 go_html "" (List.rev_append rendered acc) rest)
         | None
-          when prev_blank && leading_spaces line >= 4 && trim line <> "" ->
+          when (prev_blank || last_para = None)
+               && leading_spaces line >= 4 && trim line <> "" ->
             (* indented code block: consecutive >=4-indent lines,
                verbatim (a 4-indent fence or list marker is code,
                not a fence/list; a nested list under an item is
-               collected by list_block_content before this) *)
+               collected by list_block_content before this).  It
+               cannot interrupt a paragraph (last_para set, so an
+               indented line there is paragraph continuation),
+               but a closed block before it -- heading, thematic
+               break, fence, table, quote, definition -- needs no
+               blank line: "# head" then an indented line is code,
+               not a paragraph joining the next indented line *)
             let rec collect acc = function
               | next :: tl
                 when leading_spaces next >= 4 && trim next <> "" ->
