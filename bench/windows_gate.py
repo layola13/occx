@@ -174,7 +174,10 @@ def tui_posix(exe, cwd, env):
     # steady-state and idle CPU must not spin.
     flood = b'\x1b[O\x1b[I' + b''.join(
         b'\x1b[<35;%d;%dM' % (i % 160 + 1, i % 45 + 1)
+        for i in range(3000)) + b''.join(
+        b'\x1b[<32;%d;%dM' % (i % 160 + 1, i % 45 + 1)
         for i in range(3000)) + b'\x1b[O\x1b[I'
+    focus_mark = len(screen)
     os.write(master, flood)
     for cols in [161, 160] * 5:
         fcntl.ioctl(master, termios.TIOCSWINSZ,
@@ -185,10 +188,28 @@ def tui_posix(exe, cwd, env):
                            [b'zqxj', b'wkvp', b'bmnd', b'fghj', b'rtyu'])
     flood_echo_ms = flood_samples[len(flood_samples) // 2]
     def cpu_s():
-        with open(f'/proc/{p.pid}/stat') as f:
-            fields = f.read().rsplit(')', 1)[1].split()
-        ticks = int(fields[11]) + int(fields[12])  # utime+stime
-        return ticks / os.sysconf('SC_CLK_TCK')
+        try:
+            with open(f'/proc/{p.pid}/stat') as f:
+                fields = f.read().rsplit(')', 1)[1].split()
+            ticks = int(fields[11]) + int(fields[12])  # utime+stime
+            return ticks / os.sysconf('SC_CLK_TCK')
+        except OSError:
+            # macOS has no /proc: ps cputime [[dd-]hh:]mm:ss
+            import subprocess
+            out = subprocess.run(['ps', '-o', 'cputime=', '-p', str(p.pid)],
+                                 capture_output=True, text=True).stdout.strip()
+            days = 0
+            if '-' in out:
+                d, out = out.split('-', 1); days = int(d)
+            parts = [float(x) for x in out.split(':')]
+            secs = 0.0
+            for x in parts:
+                secs = secs * 60 + x
+            return days * 86400 + secs
+    reasserted = b'?1004h' in screen[focus_mark:]
+    print(f'TIMING focus-reassert-1004={reasserted}', flush=True)
+    if not reasserted:
+        raise AssertionError('no mode 1004 re-assert after focus-in')
     cpu0 = cpu_s()
     pump(2.0)
     idle_cpu_s = cpu_s() - cpu0

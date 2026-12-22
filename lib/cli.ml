@@ -52,7 +52,7 @@ let root_help =
   String.concat "\n"
     [
       "DESCRIPTION";
-      "  OpenCode command line interface (opencode-fast 0.1.187)";
+      "  OpenCode command line interface (opencode-fast 0.1.188)";
       "";
       "USAGE";
       "  opencode <subcommand> [flags] [<directory>]";
@@ -16267,14 +16267,14 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                  let oc = open_out file in
                  output_string oc draft;
                  close_out oc;
-                 print_string "\027[?2004l";
+                 print_string "\027[?2004l\027[?1004l";
                  flush stdout;
                  Platform.Terminal.restore term_mode;
                  let code =
                    Sys.command (editor ^ " " ^ Filename.quote file)
                  in
                  Platform.Terminal.apply term_mode;
-                 print_string "\027[?2004h";
+                 print_string "\027[?2004h\027[?1004h";
                  flush stdout;
                  if code = 0 then begin
                    let ic = open_in file in
@@ -16313,7 +16313,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                        })
                with _ ->
                  (try Platform.Terminal.apply term_mode with _ -> ());
-                 print_string "\027[?2004h";
+                 print_string "\027[?2004h\027[?1004h";
                  flush stdout;
                  Mini_live.engine_update engine (fun state ->
                      {
@@ -17402,7 +17402,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
             close_input ()
           in
           Platform.Terminal.apply term_mode;
-          print_string "\027[?2004h";
+          print_string "\027[?2004h\027[?1004h";
           flush stdout;
           (* one bounded OSC 10/11 probe for plugin frontends;
              terminals that do not answer keep the empty fields *)

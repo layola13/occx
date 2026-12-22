@@ -1796,26 +1796,37 @@ let is_release_sentinel = function
 type input_decoder = {
   filter : Notty.Unescape.t;
   mutable pending : string;
-  mutable queue : term_event list;
+  (* Two-list queue: [queue_front] in arrival order,
+     [queue_back] reversed.  Enqueue/dequeue are O(1); the old
+     single list appended with [@] and hover replacement
+     walked the whole queue, so a motion/paste flood queued
+     behind a focus switch cost O(n^2) before the first key
+     behind it could step -- on every platform, not just
+     Windows. *)
+  mutable queue_front : term_event list;
+  mutable queue_back : term_event list;
 }
 
 let create_input_decoder () =
-  { filter = Notty.Unescape.create (); pending = ""; queue = [] }
+  {
+    filter = Notty.Unescape.create ();
+    pending = "";
+    queue_front = [];
+    queue_back = [];
+  }
 
 let decoder_enqueue decoder event =
-  decoder.queue <- decoder.queue @ [ event ]
+  decoder.queue_back <- event :: decoder.queue_back
 
 (* Any-event tracking (1003) floods motion reports; only the
    latest hover position matters. Replace a trailing queued
    Hover instead of appending, so a motion burst in one read
-   becomes one event (and queue append stays O(1)-ish). *)
+   becomes one event.  The trailing event is the head of the
+   reversed back list during a burst, so this stays O(1). *)
 let decoder_enqueue_hover decoder pos =
-  let rec replace_last = function
-    | [] -> [ `Hover pos ]
-    | [ `Hover _ ] -> [ `Hover pos ]
-    | event :: rest -> event :: replace_last rest
-  in
-  decoder.queue <- replace_last decoder.queue
+  match decoder.queue_back with
+  | `Hover _ :: rest -> decoder.queue_back <- `Hover pos :: rest
+  | _ -> decoder_enqueue decoder (`Hover pos)
 
 let decoder_feed decoder bytes =
   let text = decoder.pending ^ bytes in
@@ -2041,9 +2052,14 @@ let decoder_feed decoder bytes =
     ()
 
 let decoder_next decoder =
-  match decoder.queue with
+  (match decoder.queue_front with
+   | [] ->
+       decoder.queue_front <- List.rev decoder.queue_back;
+       decoder.queue_back <- []
+   | _ :: _ -> ());
+  match decoder.queue_front with
   | event :: rest ->
-      decoder.queue <- rest;
+      decoder.queue_front <- rest;
       Some event
   | [] -> (
       match Notty.Unescape.next decoder.filter with
@@ -2052,7 +2068,8 @@ let decoder_next decoder =
       | #Notty.Unescape.event as event -> Some (event :> term_event))
 
 let decoder_pending decoder =
-  decoder.queue <> [] || Notty.Unescape.pending decoder.filter
+  decoder.queue_front <> [] || decoder.queue_back <> []
+  || Notty.Unescape.pending decoder.filter
 
 (* Push kitty progressive-enhancement flags (disambiguate +
    report event types) on term creation, pop on release.
@@ -2192,7 +2209,9 @@ let reader_event ?timeout reader term : term_event option =
         reader.exceptional_streak <- 0;
         (* useKeyboard(onFocus): a key proves the terminal has
            focus even if no focus-in report ever arrived *)
-        (match event with `Key _ -> note_terminal_focus true | _ -> ());
+        (match event with
+         | `Key _ | `Mouse _ | `Paste _ -> note_terminal_focus true
+         | _ -> ());
         Some event
     | None -> (
         match take_resize reader term with

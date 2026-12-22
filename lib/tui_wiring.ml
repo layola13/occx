@@ -2189,6 +2189,14 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
        happens solely on the placeholder<->typed transition, not
        on every spinner tick. *)
     let draw_locked ?(force = false) () =
+      (* Unfocused (mode 1004 reported focus-out): painting a
+         hidden terminal only queues frames the terminal must
+         chew through on refocus, which reads as lag after
+         switching back -- every platform, web terminals worst.
+         Skip paint until focus-in (which flags a full repaint)
+         or a key/mouse/paste proves focus.  State still steps. *)
+      if Tui_notty.terminal_focused_value () = Some false then ()
+      else begin
       if Tui_notty.take_focus_repaint () then begin
         Tui_notty.invalidate_frame frame_diff;
         last_drawn_state := None
@@ -2260,6 +2268,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
       if frame_ms > 30. then
         Debug_log.logf "slow input draw ms=%.0f" frame_ms;
       Tui_app.set_frame_stats ~fps:!fps_ema ~frame_ms
+      end
       end
     in
     (* draw_mutex only: since upstream b43c007 the drive registry has
@@ -4811,7 +4820,16 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
          if !drive_queue = [] then drive_consumed := true;
          Mutex.unlock drive_mutex;
          let timeout =
-           if !drive_active then Some 0.05 else timeout
+           if !drive_active then Some 0.05
+           else if
+             Tui_notty.terminal_focused_value () = Some false
+             && not !state.Tui_app.terminal_active
+           then
+             (* Unfocused: animation/toast cadence buys nothing
+                on a hidden terminal; tick at idle rate so no
+                frame debt accumulates for the refocus. *)
+             Some (max 1.0 (Option.value timeout ~default:1.0))
+           else timeout
          in
          let event =
            let raw =
