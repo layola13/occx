@@ -129,7 +129,10 @@ int main(int argc, char **argv) {
       fprintf(stderr, "[linker-sim] RELRO mprotect R %zx..%zx\n", ra, rb);
     }
   }
-  /* Stack: argc, argv, envp (empty), auxv like linker64. */
+  /* Stack: argc, argv, envp, auxv like linker64.  envp is
+   * the caller's environment, as linker64 passes it through;
+   * an empty envp made the spawn gate lose PATH/PREFIX and
+   * report every bundled dep missing (2026-12-22). */
   size_t stacksz = 8 * 1024 * 1024;
   char *stack = mmap(NULL, stacksz, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_GROWSDOWN, -1, 0);
@@ -145,6 +148,15 @@ int main(int argc, char **argv) {
     const char *a = argv[i == 0 ? 1 : i];
     size_t l = strlen(a) + 1;
     sp -= l; memcpy(sp, a, l); argstr[i] = sp;
+  }
+  extern char **environ;
+  int nenv = 0;
+  while (environ[nenv]) nenv++;
+  if (nenv > 1024) return 2;
+  static char *envstr[1024];
+  for (int i = nenv - 1; i >= 0; i--) {
+    size_t l = strlen(environ[i]) + 1;
+    sp -= l; memcpy(sp, environ[i], l); envstr[i] = sp;
   }
   sp -= 16;
   unsigned char *rnd = (unsigned char *)sp;
@@ -172,14 +184,16 @@ int main(int argc, char **argv) {
     {AT_CLKTCK, 100}, {AT_HWCAP, 0}, {AT_NULL, 0}
   };
   int naux = sizeof(aux) / sizeof(aux[0]);
-  int words = 1 + (nargs + 1) + 1 + naux * 2;
+  int words = 1 + (nargs + 1) + (nenv + 1) + naux * 2;
   sp -= words * 8;
   sp = (char *)((size_t)sp & ~(size_t)15);
   size_t *w = (size_t *)sp;
   int idx = 0;
   w[idx++] = nargs;
   for (int i = 0; i < nargs; i++) w[idx++] = (size_t)argstr[i];
-  w[idx++] = 0; w[idx++] = 0;
+  w[idx++] = 0;
+  for (int i = 0; i < nenv; i++) w[idx++] = (size_t)envstr[i];
+  w[idx++] = 0;
   for (int i = 0; i < naux; i++) { w[idx++] = aux[i].k; w[idx++] = aux[i].v; }
   void *entry = base + eh.e_entry;
   fprintf(stderr, "[linker-sim] jumping entry=%p\n", entry);
