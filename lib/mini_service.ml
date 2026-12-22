@@ -294,7 +294,13 @@ let undo_queued_shell_status =
 
 type permission_stage = Permission | Always | Reject_stage
 
-type permission_option = Once | Always_option | Reject_option | Confirm | Cancel
+type permission_option =
+  | Once
+  | Always_option
+  | Reject_option
+  | Confirm
+  | Cancel
+  | View_option
 
 type permission_state = {
   request_id : string;
@@ -340,6 +346,7 @@ let permission_label = function
   | Reject_option -> "Reject"
   | Confirm -> "Confirm"
   | Cancel -> "Cancel"
+  | View_option -> "View"
 
 (* util/permission.ts permissionAlwaysLines *)
 let permission_always_lines ~action ~save =
@@ -393,6 +400,7 @@ let permission_run state option =
             ({ state with stage = Always; selected = Confirm }, None)
         | Reject_option ->
             ({ state with stage = Reject_stage; selected = Reject_option }, None)
+        | View_option -> (state, None)
         | _ -> (state, Some (make_reply state Permission.Once None)))
     | Always -> (
         match option with

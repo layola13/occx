@@ -53,6 +53,7 @@ type view = {
   editing : bool; (* custom-answer textarea focused *)
   text : string; (* textual / custom input *)
   error : string;
+  review_scroll : int; (* Submit review scrollbox offset, rows *)
 }
 
 type view_key =
@@ -180,7 +181,14 @@ let selected_for view (field : field) =
   | None | Some (Json.Array _) -> 0
   | Some value ->
       let rec find i = function
-        | [] -> if has_custom field then List.length (rows_of view field) else 0
+        | [] ->
+            (* formSelected: only a custom *string* answer lands
+               on the custom row; any other unmatched value
+               selects the first row *)
+            if has_custom field
+               && (match value with Json.String _ -> true | _ -> false)
+            then List.length (rows_of view field)
+            else 0
         | (row_value, _, _) :: rest ->
             if row_value = value then i else find (i + 1) rest
       in
@@ -205,7 +213,7 @@ let focus_tab view tab =
     if single view then 0
     else ((tab mod (count + 1)) + count + 1) mod (count + 1)
   in
-  let view = { view with tab; editing = false; error = "" } in
+  let view = { view with tab; editing = false; error = ""; review_scroll = 0 } in
   match current_field view with
   | None -> view
   | Some field ->
@@ -258,6 +266,7 @@ let create_view ~title ~fields =
       editing = false;
       text = "";
       error = "";
+      review_scroll = 0;
     }
     0
 
@@ -544,12 +553,20 @@ let step_view view key =
   | _ -> (
       match field with
       | None -> (
-          (* review / Submit tab *)
+          (* review / Submit tab: enter submits, up/k down/j
+             scroll the review (form.rs confirm layer) *)
           match key with
           | Enter_key -> (
               match validate view with
               | Some error -> ({ view with error }, None)
               | None -> (view, Some (Answered view.answers)))
+          | Up_key | Char_key "k" ->
+              ( { view with
+                  review_scroll = max 0 (view.review_scroll - 1)
+                },
+                None )
+          | Down_key | Char_key "j" ->
+              ({ view with review_scroll = view.review_scroll + 1 }, None)
           | _ -> (view, None))
       | Some field ->
           let field_rows = rows_of view field in
@@ -713,3 +730,28 @@ let select_tab view tab =
     if ok || tab < view.tab then focus_tab view tab else view
 
 let confirm_option view = step_view view Enter_key
+
+(* form.rs paste (bracketed paste and prompt.paste alike): a
+   textual field or an open custom edit takes the text into its
+   textarea (newlines kept); otherwise the paste jumps to the
+   custom row, appends to the custom answer and opens the edit.
+   A confirm tab, or a choice field without custom, takes
+   nothing -- a pasted "1" or "j" must never pick/move. *)
+let paste_view view text =
+  match current_field view with
+  | None -> (view, None)
+  | Some field ->
+      if textual field then ({ view with text = view.text ^ text }, None)
+      else if view.editing then
+        (update_custom view field (view.text ^ text), None)
+      else if has_custom field then
+        let view =
+          {
+            view with
+            selected = List.length (rows_of view field);
+            editing = true;
+            text = custom_input view field;
+          }
+        in
+        (update_custom view field (view.text ^ text), None)
+      else (view, None)
