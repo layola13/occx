@@ -256,8 +256,11 @@ let () =
         { view with error = long })
   in
   check "long error own row" (contains (render state) (String.make 40 'x'));
-  check "long error not on hint row"
-    (has_line state "↑↓ select   enter choose   tab next   esc dismiss")
+  (* par373: long error also truncated on the hint row *)
+  check "long error also on hint row"
+    (List.exists
+       (fun line -> contains line "esc dismiss" && contains line "xxxx")
+       (lines state))
 
 (* --- description wraps under the label when it cannot fit --- *)
 let () =
