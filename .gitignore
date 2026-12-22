@@ -7,3 +7,4 @@ sqrequest/sqrequest
 *.cmi
 *.cmx
 *.o
+test_spawn-diag.log
