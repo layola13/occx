@@ -143,8 +143,8 @@ let make_state ?(width = 160) ?(height = 30) ?settings_stored ?screens
   let tabs =
     Tui_sidebar.create_tabs ~color_enabled:false
       [
-        Tui_sidebar.make_tab
-          ?title:(if home then None else Some "Fix the parser")
+        Tui_sidebar.make_tab ~draft:home
+          ?title:(if home then Some "New session" else Some "Fix the parser")
           (Session.id session);
       ]
       (Session.id session)

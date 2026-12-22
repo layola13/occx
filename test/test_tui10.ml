@@ -105,6 +105,6 @@ let () =
   let strip =
     Tui_sidebar.render_tabs_horizontal ~color:false ~width:120 tabs
   in
-  assert (String.starts_with ~prefix:"   New session" strip);
+  assert (String.starts_with ~prefix:"   Untitled session" strip);
   assert (String.contains strip '+');
   print_endline "test_tui10 ok"

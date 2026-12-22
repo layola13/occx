@@ -3,27 +3,31 @@ open Ocaml_opencode_lib
 let assert_ cond msg = if not cond then failwith msg
 
 let () =
-  (* pin_active: current first, rest stable, identity when already *)
+  (* selection navigates only: stored order never changes *)
   let tabs =
     List.map
       (fun id -> Tui_sidebar.make_tab ~title:id id)
       [ "ses_a"; "ses_b"; "ses_c" ]
   in
-  let pinned = Tui_sidebar.pin_active tabs "ses_c" in
+  let state0 = Tui_sidebar.create_tabs ~color_enabled:false tabs "ses_a" in
+  let state0, _ = Tui_sidebar.activate state0 "ses_c" in
   assert_
-    (List.map (fun (t : Tui_sidebar.tab) -> t.session_id) pinned
-     = [ "ses_c"; "ses_a"; "ses_b" ])
-    "pin_active order";
-  assert_ (Tui_sidebar.pin_active pinned "ses_c" == pinned) "pin identity";
-  (* activate pins *)
+    (List.map
+       (fun (t : Tui_sidebar.tab) -> t.session_id)
+       state0.Tui_sidebar.tabs
+     = [ "ses_a"; "ses_b"; "ses_c" ])
+    "activate keeps order";
   let state =
     Tui_sidebar.create_tabs ~color_enabled:false tabs
       "ses_a"
   in
   let state, _ = Tui_sidebar.activate state "ses_b" in
   assert_
-    ((List.hd state.Tui_sidebar.tabs).session_id = "ses_b")
-    "activate pins first";
+    (List.map
+       (fun (t : Tui_sidebar.tab) -> t.session_id)
+       state.Tui_sidebar.tabs
+     = [ "ses_a"; "ses_b"; "ses_c" ])
+    "activate keeps stored order";
   (* tick folds generated title into the tab snapshot *)
   let session = Session.create_new () in
   Session.add_user session "hello penguins";

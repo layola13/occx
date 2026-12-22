@@ -185,7 +185,7 @@ let () =
   let state, _ = mouse (`Press `Left) 5 4 state in
   let state, action = mouse `Release 5 4 state in
   check "tab menu close action"
-    (action = Tui_app.Command ("session.tab.closed:" ^ Session.id a));
+    (action = Tui_app.Activate_session (Session.id b));
   check "closed recorded"
     (List.length state.tabs.Tui_sidebar.closed = 1);
   (* right-click the + add tab: Recently closed list *)

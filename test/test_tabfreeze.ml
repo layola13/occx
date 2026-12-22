@@ -78,12 +78,12 @@ let () =
     Printf.printf "warm switch B->A %.1fms %d bytes\n%!" ms bytes
   done;
   assert_ (!worst < 100.) "warm tab switch frame under 100ms";
-  (* pinning never duplicates: single tab stays one, physically
+  (* dedupe never duplicates: single tab stays one, physically
      identical so tick/refresh identity checks skip repaints *)
   let single = [ Tui_sidebar.make_tab ~title:"Only" "ses_only" ] in
-  let pinned = Tui_sidebar.pin_active single "ses_only" in
-  assert_ (List.length pinned = 1) "single tab pin keeps one tab";
-  assert_ (pinned == single) "single tab pin is identity";
+  let pinned = Tui_sidebar.dedupe_tabs single in
+  assert_ (List.length pinned = 1) "single tab dedupe keeps one tab";
+  assert_ (pinned == single) "single tab dedupe is identity";
   let dup =
     [
       Tui_sidebar.make_tab ~title:"Only" "ses_only";
@@ -91,8 +91,8 @@ let () =
     ]
   in
   assert_
-    (List.length (Tui_sidebar.pin_active dup "ses_only") = 1)
-    "pin dedupes stored duplicates";
+    (List.length (Tui_sidebar.dedupe_tabs dup) = 1)
+    "dedupe stored duplicates";
   (* switching within a one-tab state keeps one tab *)
   let only = big_session "Only" 3 in
   let tui =

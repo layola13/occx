@@ -4853,7 +4853,12 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                (* routes/session session.compact: no success
                   toast, only the queued compaction row (errors
                   toast from the compact call itself) *)
-               if command <> "session.compact" then
+               if
+                 command <> "session.compact"
+                 && not
+                      (String.starts_with
+                         ~prefix:"session.tab.closed:" command)
+               then
                  state := Tui_app.set_toast !state (Some title);
                draw ~force:true ();
                hooks.on_command command

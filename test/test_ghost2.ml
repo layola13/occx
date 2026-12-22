@@ -96,7 +96,7 @@ let () =
       "ses_a"
   in
   let layout = Tui_sidebar.horizontal_layout ~width:220 tabs in
-  let plus_x = layout.hl_markers + (layout.hl_cell_width * layout.hl_count) in
+  let plus_x = layout.hl_markers + layout.hl_total in
   assert (Tui_sidebar.add_at_horizontal ~width:220 tabs (plus_x + 1));
   assert (not (Tui_sidebar.add_at_horizontal ~width:220 tabs 1));
   assert (not (Tui_sidebar.add_at_horizontal ~width:220 tabs (plus_x + 5)));
