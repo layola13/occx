@@ -1402,10 +1402,31 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
      [a](/url "t" extra) are not links at all, and a title-only
      [a]( "t") links to the empty destination. Source mode shows
      the raw inside verbatim (angle brackets and title kept). *)
+  (* a code span inside a link label: brackets in it are literal,
+     so [a `]` b](/url) labels "a `]` b"; an unmatched backtick
+     run protects nothing *)
+  let skip_code_span j =
+    let rec ticks k =
+      if k < n && text.[k] = '`' then ticks (k + 1) else k
+    in
+    let count = ticks j - j in
+    let rec go k =
+      if k >= n then None
+      else if text.[k] = '`' then
+        let e = ticks k in
+        if e - k = count then Some e else go e
+      else go (k + 1)
+    in
+    go (j + count)
+  in
   let parse_link i =
     let rec label_end j depth =
       if j >= n then None
       else if text.[j] = '\\' && j + 1 < n then label_end (j + 2) depth
+      else if text.[j] = '`' then (
+        match skip_code_span j with
+        | Some after -> label_end after depth
+        | None -> label_end (j + 1) depth)
       else if text.[j] = '[' then label_end (j + 1) (depth + 1)
       else if text.[j] = ']' then
         if depth = 0 then Some j else label_end (j + 1) (depth - 1)
@@ -1524,8 +1545,22 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
 
   (* bracket span starting at i: (label, after) *)
   let bracket i =
-    let rec go j d = if j>=n then None else if text.[j]='\\'&&j+1<n then go (j+2) d else if text.[j]='[' then go (j+1) (d+1) else if text.[j]=']' then if d=0 then Some j else go (j+1) (d-1) else go (j+1) d in
-    match go (i+1) 0 with Some j -> Some (String.sub text (i+1) (j-i-1), j+1) | None -> None in
+    let rec go j d =
+      if j >= n then None
+      else if text.[j] = '\\' && j + 1 < n then go (j + 2) d
+      else if text.[j] = '`' then (
+        match skip_code_span j with
+        | Some after -> go after d
+        | None -> go (j + 1) d)
+      else if text.[j] = '[' then go (j + 1) (d + 1)
+      else if text.[j] = ']' then
+        if d = 0 then Some j else go (j + 1) (d - 1)
+      else go (j + 1) d
+    in
+    match go (i + 1) 0 with
+    | Some j -> Some (String.sub text (i + 1) (j - i - 1), j + 1)
+    | None -> None
+  in
   let entity_at i =
     (* CommonMark entity references: numeric (decimal/hex, with
        the spec's replacement rules) and named. &nbsp; is U+00A0,
@@ -3563,8 +3598,8 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     if leading_spaces line > 3 || t = "" || t.[0] <> '<' then None
     else
     let lower = String.lowercase_ascii t in
-    (* CommonMark HTML block types 1-6 (type 7, a complete custom
-       tag, is not modelled): a block that opens and closes on
+    (* CommonMark HTML block types 1-6 here, type 7 in
+       html_block_type7 below: a block that opens and closes on
        one line is still a block, so the next line is not folded
        into it as paragraph text *)
     if starts_with "<!--" t then Some "-->"
@@ -3616,6 +3651,105 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     then Some ""
     else None
   in
+  (* CommonMark HTML block type 7: a line holding only a complete
+     open tag (attributes and all) or closing tag, for a tag that
+     is not script/pre/style/textarea, runs verbatim to the next
+     blank line.  Unlike types 1-6 it cannot interrupt a
+     paragraph, so is_para_line deliberately does not consult it:
+     paragraph/quote/list collection swallows such a line as
+     continuation text, and only the block dispatch in [go]
+     opens the block. *)
+  let html_block_type7 line =
+    let t = trim line in
+    let n = String.length t in
+    if leading_spaces line > 3 || n < 3 || t.[0] <> '<' then false
+    else
+      let closing = t.[1] = '/' in
+      let name_start = if closing then 2 else 1 in
+      let is_alpha c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      in
+      let rec name_end j =
+        if
+          j < n
+          && (is_alpha t.[j]
+             || (t.[j] >= '0' && t.[j] <= '9')
+             || t.[j] = '-')
+        then name_end (j + 1)
+        else j
+      in
+      if name_start >= n || not (is_alpha t.[name_start]) then false
+      else
+        let e = name_end (name_start + 1) in
+        let name =
+          String.lowercase_ascii (String.sub t name_start (e - name_start))
+        in
+        if List.mem name [ "pre"; "script"; "style"; "textarea" ] then
+          false
+        else
+          let is_ws c = c = ' ' || c = '\t' in
+          let rec skip_ws j =
+            if j < n && is_ws t.[j] then skip_ws (j + 1) else j
+          in
+          if closing then
+            let j = skip_ws e in
+            j = n - 1 && t.[j] = '>'
+          else
+            (* attribute name with an optional = value: quoted,
+               or unquoted without whitespace or quote/equals/
+               angle/backtick characters *)
+            let attr_end j =
+              let is_name_start c = is_alpha c || c = '_' || c = ':' in
+              let is_name c =
+                is_name_start c
+                || (c >= '0' && c <= '9')
+                || c = '.' || c = '-'
+              in
+              if j >= n || not (is_name_start t.[j]) then None
+              else
+                let rec scan k =
+                  if k < n && is_name t.[k] then scan (k + 1) else k
+                in
+                let k = scan (j + 1) in
+                let eq = skip_ws k in
+                if eq < n && t.[eq] = '=' then
+                  let v = skip_ws (eq + 1) in
+                  if v >= n then None
+                  else if t.[v] = '"' || t.[v] = '\'' then
+                    match String.index_from_opt t (v + 1) t.[v] with
+                    | Some close -> Some (close + 1)
+                    | None -> None
+                  else
+                    let rec scan_value k =
+                      if
+                        k < n
+                        && not
+                             (is_ws t.[k]
+                             || String.contains "\"'=<>`" t.[k])
+                      then scan_value (k + 1)
+                      else k
+                    in
+                    let vend = scan_value v in
+                    if vend = v then None else Some vend
+                else Some k
+            in
+            let rec attrs j =
+              if j < n && t.[j] = '>' then j = n - 1
+              else if j + 1 < n && t.[j] = '/' && t.[j + 1] = '>' then
+                j + 1 = n - 1
+              else if j < n && is_ws t.[j] then
+                let q = skip_ws j in
+                if q < n && t.[q] = '>' then q = n - 1
+                else if q + 1 < n && t.[q] = '/' && t.[q + 1] = '>' then
+                  q + 1 = n - 1
+                else (
+                  match attr_end q with
+                  | Some after -> attrs after
+                  | None -> false)
+              else false
+            in
+            attrs e
+  in
   let html_block_ends terminator line =
     if terminator = "\000type1" then
       let lower = String.lowercase_ascii line in
@@ -3642,15 +3776,19 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     && not (is_ref_def line) && html_block_start line = None
   in
   (* a line that continues a paragraph instead of interrupting
-     it: paragraph text, plus an ordered list item that does not
-     start at 1 or is empty (CommonMark list interruption rules) *)
+     it: paragraph text, plus a list item that does not start an
+     ordered list at 1, or an empty list item of either kind
+     (CommonMark list interruption rules; a lone "-" is a setext
+     underline first, not an empty bullet) *)
   let is_para_continuation line =
     is_para_line line
     ||
     match list_item line with
     | Some (_, `Number label, item) ->
         (label <> "1." && label <> "1)") || trim item = ""
-    | _ -> false
+    | Some (_, `Bullet _, item) ->
+        trim item = "" && setext_level line = None
+    | None -> false
   in
   let is_table_start line rest =
     contains line "|"
@@ -3833,16 +3971,19 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 (syntax_line ?lang ~color ~theme (Tui.truncate width line)
                  :: acc)
                 rest
-        | None when html_block_start line <> None -> (
+        | None
+          when html_block_start line <> None || html_block_type7 line -> (
+            let rendered =
+              styled ~color base_fg (Tui.truncate width line)
+            in
             match html_block_start line with
             | Some terminator ->
-                let rendered =
-                  styled ~color base_fg (Tui.truncate width line)
-                in
                 if html_block_ends terminator line
                 then go None false None (rendered :: acc) rest
                 else go_html terminator (rendered :: acc) rest
-            | None -> go_line prev_blank acc line rest)
+            | None ->
+                (* type 7: verbatim until the next blank line *)
+                go_html "" (rendered :: acc) rest)
         | None
           when prev_blank && leading_spaces line >= 4 && trim line <> ""
                && list_item line = None ->
@@ -3874,7 +4015,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                   match quote_strip next with
                   | Some stripped -> collect (stripped :: inner) tl
                   | None
-                    when is_para_line next
+                    when is_para_continuation next
                          && (match inner with
                              | last :: _ -> trim last <> ""
                              | [] -> false) ->
@@ -5860,13 +6001,21 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                           theme.Tui_theme.diff.text_removed
                         else theme.Tui_theme.text_muted
                       in
+                      (* ApplyPatch applied: the header path is
+                         formatted, the body FilePath shows the
+                         resource verbatim (truncated to
+                         width - 5); BlockTool carries the part,
+                         so a failed patch repeats its error in
+                         every applied block *)
                       "" :: block_tool_lines ~color ~theme ~width
                               ~header_path:
                                 (label, format_path (Some resource))
-                              (plain_body ~color ~theme ~fg
-                                 [ Tui_util.truncate_file_path
-                                     (format_path (Some resource))
-                                     (max 2 (width - 5)) ]))
+                              (append_tail
+                                 (plain_body ~color ~theme ~fg
+                                    [ Tui_util.truncate_file_path
+                                        resource
+                                        (max 2 (width - 5)) ])
+                                 (block_error ())))
                |> (function "" :: rest -> rest | lines -> lines)
            | [] ->
                let label =
@@ -5923,10 +6072,15 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                               plain_body ~color ~theme [ counts ]
                           | None -> []
                       in
+                      (* PatchedFiles passes the part to every
+                         BlockTool, so a failed patch repeats its
+                         error row in each file block (the execute
+                         script changes above pass no part and
+                         stay error-free) *)
                       "" :: block_tool_lines ~color ~theme ~width
                               ~header_path:
                                 (label, format_path (Some path))
-                              body)
+                              (append_tail body (block_error ())))
                |> (function "" :: rest -> rest | lines -> lines))
        | "subagent" ->
            (* routes/session Subagent: child session from metadata
@@ -6878,7 +7032,11 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
               (titlecase agent)
         | _ -> "Switched agent to " ^ titlecase agent
       in
-      [ "   " ^ styled ~color theme.Tui_theme.text_muted text ]
+      (* SessionSwitchMessageV2: paddingLeft 3, the text word-wraps
+         in that column *)
+      wrap (max 1 (width - 3)) text
+      |> map_tail (fun l ->
+             "   " ^ styled ~color theme.Tui_theme.text_muted l)
   | Message.ModelSelected { model; previous; _ } ->
       (* util/model.ts switchLabel: the catalog display name when
          the model is known (variant in parentheses, "default"
@@ -6894,7 +7052,9 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
         Tui_util.switch_label ~models:model_names
           ?previous:(Option.map to_ref previous) (to_ref model)
       in
-      [ "   " ^ styled ~color theme.Tui_theme.text_muted text ]
+      wrap (max 1 (width - 3)) text
+      |> map_tail (fun l ->
+             "   " ^ styled ~color theme.Tui_theme.text_muted l)
   | Message.System { description; _ } ->
       let text = Option.value description ~default:"Instructions updated" in
       inline_tool_row ~color ~theme ~width ~icon:"◈" ~pending:"Notice"
@@ -6974,14 +7134,14 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
       | None -> [])
   | Message.LocationSwitched { location; _ } ->
       (* SessionSwitchMessageV2 location branch: paddingLeft 3,
-         muted arrow label, info-colored directory *)
-      [
-        "   "
-        ^ styled ~color theme.Tui_theme.text_muted
-            "\xe2\x86\xb3 Moved to "
+         muted arrow label, info-colored directory, word-wrapped
+         in the padded column *)
+      wrap_styled (max 1 (width - 3))
+        (styled ~color theme.Tui_theme.text_muted
+           "\xe2\x86\xb3 Moved to "
         ^ styled ~color theme.Tui_theme.text_feedback_info.base
-            location.directory;
-      ]
+            location.directory)
+      |> map_tail (fun l -> "   " ^ l)
   | Message.Skill { name; _ } ->
       (* SessionSkillMessage: InlineToolRow icon ->, muted *)
       inline_tool_row ~color ~theme ~width ~icon:"\xe2\x86\x92" ~pending:"Skill"

@@ -86,7 +86,11 @@ let () =
     (md "<![CDATA[\n*x*\n]]>\n\nafter" = "<![CDATA[\n*x*\n]]>\n\nafter");
   check "html doctype block"
     (md "<!DOCTYPE html>\n*x*" = "<!DOCTYPE html>\nx");
-  check "closing tag needs boundary" (md "</divx>\n*x*" = "</divx> x");
+  (* par328: </divx> is not a type 6 block (no boundary after
+     div), but a lone complete closing tag is a type 7 block, so
+     it runs verbatim to the blank line *)
+  check "closing custom tag is type7 block"
+    (md "</divx>\n*x*" = "</divx>\n*x*");
   check "pre same line block" (md "<pre>*x*</pre>\n*y*" = "<pre>*x*</pre>\ny");
 
   (* --- autolink email validation --- *)
