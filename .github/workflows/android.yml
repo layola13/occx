@@ -198,6 +198,11 @@ jobs:
       - name: Alpine musl static build + bundle
         run: |
           docker run --rm -v "$PWD:/work" -w /work -e OCC_STATIC=1 alpine:3.21 sh -e /work/.github/scripts/android-musl-build.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: special-opencode-fast-android-termux-musl-arm64
+          path: opencode-fast-android-termux-musl-arm64.tar.gz
       - name: Termux gate, Play-style (no pkg deps, 44x24)
         run: |
           docker run --rm -v "$PWD:/work" \
@@ -223,8 +228,3 @@ jobs:
               export OCC_DNS_FALLBACK=1
               python3 /work/bench/windows_gate.py $PREFIX/bin/opencode-fast
             '
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: special-opencode-fast-android-termux-musl-arm64
-          path: opencode-fast-android-termux-musl-arm64.tar.gz
