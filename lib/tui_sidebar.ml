@@ -223,13 +223,15 @@ let create_sidebar ?(visible = true) ?(open_ = false) ?(animations = true)
     color_enabled;
   }
 
-(* component/session-frame.tsx sidebarVisible: a child session
-   never shows the sidebar; an explicit open always does;
-   otherwise config session.sidebar "auto" (default) shows it
-   only when wide (width - verticalTabsWidth > 120). The
-   overlay form is shown && not wide. *)
-let sidebar_shown ~is_child ~config_hide ~wide s =
-  (not is_child) && (s.open_ || ((not config_hide) && wide))
+(* routes/session/sidebar.rs wanted(): a child view keeps the
+   sidebar where the root would show it, with its own numbers;
+   an explicit open always shows it, otherwise the auto setting
+   shows it only when wide (the session keeps as much room
+   beside it as beside the default width at 120 columns). The
+   overlay form is shown && not wide. [is_child] no longer gates
+   it and is kept for callers. *)
+let sidebar_shown ~is_child:_ ~config_hide ~wide s =
+  s.open_ || ((not config_hide) && wide)
 
 let styled ?color (s : sidebar) =
   Tui_theme.style
@@ -261,8 +263,31 @@ let sidebar_line ?color ?(dim = false) ?(strike_from = -1) ~width s fg bold
 let sidebar_blank ?color ~width s =
   sidebar_line ?color ~width s s.theme.text_base false ""
 
+(* A section header of mixed spans (sidebar_mcp.rs section():
+   the fold arrow in text.base, the title bold, a collapsed
+   suffix in text.muted), on the raised background *)
+let sidebar_header ?color ~width s segments =
+  let bg = s.theme.background_raised_base in
+  let inner = max 0 (width - 4) in
+  let visible =
+    truncate inner (String.concat "" (List.map (fun (text, _, _) -> text) segments))
+  in
+  let rec paint room = function
+    | [] -> ""
+    | (text, fg, bold) :: rest ->
+        let text = truncate room text in
+        styled ?color s ~fg ~bg ~bold text
+        ^ paint (max 0 (room - text_width text)) rest
+  in
+  styled ?color s ~bg (String.make (min 2 width) ' ')
+  ^ paint inner segments
+  ^ styled ?color s ~bg
+      (String.make (max 0 (width - 2 - text_width visible)) ' ')
+
 let context_section ?color ~width s =
-  if s.tokens = None && s.cost <= 0. then []
+  (* sidebar_context.rs view(): spend rows only for a finite
+     positive cost *)
+  if s.tokens = None && not (Float.is_finite s.cost && s.cost > 0.) then []
   else
     let muted = s.theme.text_muted in
     [ sidebar_line ?color ~width s s.theme.text_base true "Context" ]
@@ -282,9 +307,9 @@ let context_section ?color ~width s =
                   [ sidebar_line ?color ~width s muted false
                       (if s.cold_start then "cold start \u{00b7} 0% cached"
                        else cached ^ "% cached") ]))
-    @ (if s.cost > 0. then
+    @ (if Float.is_finite s.cost && s.cost > 0. then
          [ sidebar_line ?color ~width s muted false (money s.cost ^ " spent") ]
-         @ (if s.subagent_cost > 0. then
+         @ (if Float.is_finite s.subagent_cost && s.subagent_cost > 0. then
               [
                 sidebar_line ?color ~width s muted false
                   (money s.subagent_cost ^ " subagents");
@@ -294,8 +319,7 @@ let context_section ?color ~width s =
 
 let limit_section ?color ~width s =
   match s.limit_left with
-  | None -> []
-  | Some left ->
+  | Some left when Float.is_finite left ->
       let fg =
         if s.limit_danger then s.theme.text_feedback_error.base
         else s.theme.text_muted
@@ -305,6 +329,7 @@ let limit_section ?color ~width s =
         sidebar_line ?color ~width s fg false
           (Tui_util.format_dollars left ^ " remaining");
       ]
+  | _ -> []
 
 let mcp_section ?color ~width s =
   let list = s.mcp in
@@ -321,15 +346,21 @@ let mcp_section ?color ~width s =
            list)
     in
     let header =
-      (if many then (if s.mcp_open then "▼ " else "▶ ") else "")
-      ^ "MCP"
-      ^ (if not s.mcp_open then
-           Printf.sprintf " (%d active%s)" on
-             (if bad > 0 then
-                Printf.sprintf ", %d error%s" bad
-                  (if bad > 1 then "s" else "")
-              else "")
-         else "")
+      (if many then
+         [ ((if s.mcp_open then "▼" else "▶") ^ " ", s.theme.text_base, false) ]
+       else [])
+      @ [ ("MCP", s.theme.text_base, true) ]
+      @ (if not s.mcp_open then
+           [
+             ( Printf.sprintf " (%d active%s)" on
+                 (if bad > 0 then
+                    Printf.sprintf ", %d error%s" bad
+                      (if bad > 1 then "s" else "")
+                  else ""),
+               s.theme.text_muted,
+               false );
+           ]
+         else [])
     in
     let rows =
       if many && not s.mcp_open then []
@@ -363,7 +394,7 @@ let mcp_section ?color ~width s =
             ^ styled ?color s ~bg "  ")
           list
     in
-    sidebar_line ?color ~width s s.theme.text_base true header :: rows
+    sidebar_header ?color ~width s header :: rows
 
 let todo_section ?color ~width s =
   let list = s.todos in
@@ -377,11 +408,17 @@ let todo_section ?color ~width s =
            list)
     in
     let header =
-      (if many then (if s.todo_open then "▼ " else "▶ ") else "")
-      ^ "Todo"
-      ^ (if many && not s.todo_open then
-           Printf.sprintf " (%d remaining)" remaining
-         else "")
+      (if many then
+         [ ((if s.todo_open then "▼" else "▶") ^ " ", s.theme.text_base, false) ]
+       else [])
+      @ [ ("Todo", s.theme.text_base, true) ]
+      @ (if many && not s.todo_open then
+           [
+             ( Printf.sprintf " (%d remaining)" remaining,
+               s.theme.text_muted,
+               false );
+           ]
+         else [])
     in
     let rows =
       if many && not s.todo_open then []
@@ -394,7 +431,9 @@ let todo_section ?color ~width s =
               | Cancelled -> s.theme.text_faint
               | Pending | Completed -> s.theme.text_muted
             in
-            let inner = max 0 (width - 2 - 4) in
+            (* marker + space take 4 of the width-4 inner row;
+               wrapping wider would truncate content away *)
+            let inner = max 0 (width - 4 - 4) in
             wrap inner t.content
             |> List.mapi (fun i line ->
                    sidebar_line ?color ~width s fg false
@@ -405,7 +444,7 @@ let todo_section ?color ~width s =
                       ^ line)))
           list
     in
-    sidebar_line ?color ~width s s.theme.text_base true header :: rows
+    sidebar_header ?color ~width s header :: rows
 
 let onboarding_lines ?color ~width ~height s =
   if (not s.onboarding) || height < 22 then []
@@ -452,8 +491,16 @@ let onboarding_lines ?color ~width ~height s =
            "Connect from 75+ providers to use other models, including Claude, GPT, Gemini etc")
     @ [
         blank;
-        body_line s.theme.text_base false
-          (pad (max 0 (inner - 8)) (I18n.tr "Connect provider") ^ "/connect");
+        (* sidebar_footer.rs card(): "Connect provider" in
+           text.base, "/connect" in text.muted, space between *)
+        (let label = truncate (max 0 (inner - 8)) (I18n.tr "Connect provider") in
+         styled ?color s ~bg:base_bg "  "
+         ^ styled ?color s ~bg "    "
+         ^ styled ?color s ~fg:s.theme.text_base ~bg
+             (pad (max 0 (inner - 8)) label)
+         ^ styled ?color s ~fg:s.theme.text_muted ~bg "/connect"
+         ^ styled ?color s ~bg "  "
+         ^ styled ?color s ~bg:base_bg "  ");
         blank;
       ]
 

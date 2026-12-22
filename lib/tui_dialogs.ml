@@ -579,6 +579,11 @@ let settings =
       ~description:"Whether tokens per second are shown for responses"
       ~default:(SBool true) ~values:bool_values ~labels:bool_labels
       ~keywords:[ "tokens per second"; "throughput" ] ();
+    setting ~title:"Session cost" ~category:(I18n.tr "Session")
+      ~path:[ "session"; "footer_cost" ]
+      ~description:"Whether the session's cost is shown in the footer"
+      ~default:(SBool false) ~values:bool_values ~labels:bool_labels
+      ~keywords:[ "spend"; "cost"; "price"; "footer"; "money" ] ();
     setting ~title:"New session location" ~category:(I18n.tr "Session")
       ~path:[ "session"; "new_location" ]
       ~description:"Directory new sessions start in"

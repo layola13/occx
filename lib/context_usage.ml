@@ -26,6 +26,8 @@ type t = {
 }
 
 let last_assistant_with_usage ?boundary messages =
+  (* sidebar_context.rs usage(): an empty boundary is no boundary *)
+  let boundary = match boundary with Some "" -> None | other -> other in
   let boundary_index =
     match boundary with
     | None -> None

@@ -76,8 +76,8 @@ let () =
     (shown ~is_child:false ~config_hide:false ~wide:false opened);
   check "open beats hide"
     (shown ~is_child:false ~config_hide:true ~wide:true opened);
-  check "child never shown"
-    (not (shown ~is_child:true ~config_hide:false ~wide:true opened))
+  check "child keeps sidebar"
+    (shown ~is_child:true ~config_hide:false ~wide:true opened)
 
 (* --- sidebar title: pending dim only when animations off --- *)
 let () =
@@ -190,11 +190,12 @@ let () =
   let state, _ = leader_b state in
   check "config hide toggle on"
     ((Tui_app.layout state).sidebar_width = 42);
-  (* child session: never, even wide + toggle *)
+  (* child session: keeps the sidebar where the root would
+     show it (sidebar.rs wanted) *)
   let state = make_state ~child:true () in
-  check "child wide hidden" ((Tui_app.layout state).sidebar_width = 0);
+  check "child wide shown" ((Tui_app.layout state).sidebar_width = 42);
   let state, _ = leader_b state in
-  check "child toggle still hidden"
+  check "child toggle hides"
     ((Tui_app.layout state).sidebar_width = 0
     && not (Tui_app.layout state).sidebar_overlay)
 
@@ -239,8 +240,8 @@ let () =
     (not (Tui_app.layout state).sidebar_overlay)
 
 let () =
-  (* home footer: 3 rows from height 16, 1 row at 14-15, hidden
-     under 14 (feature-plugins/home/footer.tsx) *)
+  (* home footer: top padding from height 16, bottom 0, hidden
+     under 14 (plugins/home_footer.rs) *)
   let version_row height =
     let state = make_state ~width:80 ~height ~home:true () in
     let lines = render state in
@@ -251,7 +252,7 @@ let () =
     |> List.find_opt (fun (_, line) -> contains line "2.6.6")
     |> Option.map fst
   in
-  check "home footer h16 second-last" (version_row 16 = Some 14);
+  check "home footer h16 last" (version_row 16 = Some 15);
   check "home footer h15 last" (version_row 15 = Some 14);
   check "home footer h14 last" (version_row 14 = Some 13);
   check "home footer h13 hidden" (version_row 13 = None);

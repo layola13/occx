@@ -1955,11 +1955,19 @@ let script_label codes job =
    between 99% and 100% (floor) so near-full hits stay distinct
    from 100%; otherwise rounded. Formatted as shown. *)
 let cache_hit_percent ~input ~cache_read ~cache_write =
+  (* locale.rs: non-finite inputs and an overflowing prompt sum
+     yield None, never a rendered NaN *)
+  if
+    not
+      (Float.is_finite input && Float.is_finite cache_read
+     && Float.is_finite cache_write)
+  then None
+  else
   let read = max 0. cache_read in
   let write = max 0. cache_write in
   let input = max 0. input in
   let prompt = input +. read +. write in
-  if prompt <= 0. then None
+  if (not (Float.is_finite prompt)) || prompt <= 0. then None
   else
     let raw = read /. prompt *. 100. in
     if raw >= 99. && raw < 100. then
@@ -2043,6 +2051,125 @@ let format_context_usage tokens percent =
   match percent with
   | None -> value
   | Some percent -> Printf.sprintf "%s (%d%%)" value percent
+
+(* plugins/prompt_footer.rs (2.6.6): the context indicator beside
+   the prompt. A ring filled to the nearest quarter of the
+   percent, the percent itself only from 80% (warning, error from
+   95%), compact tokens, the session cost only when
+   session.footer_cost is on and the terminal is at least 60
+   wide, then the warm cache hit and the subagent spend, each
+   behind a two-space gap. While the sidebar shows the numbers
+   the indicator keeps only its ring. Extras shed first
+   (subagent spend, cache, cost, tokens, percent+ring) to fit
+   [room]. Segments carry their role for the caller to paint. *)
+type footer_role = Footer_muted | Footer_warning | Footer_error
+
+let compact_tokens tokens =
+  if tokens >= 999500. then Printf.sprintf "%.1fM" (tokens /. 1000000.)
+  else if tokens >= 9950. then Printf.sprintf "%.0fk" (tokens /. 1000.)
+  else if tokens >= 1000. then Printf.sprintf "%.1fk" (tokens /. 1000.)
+  else Printf.sprintf "%.0f" tokens
+
+let short_money cost =
+  if Float.round (cost *. 100.) < 10000. then
+    Printf.sprintf "$%.2f" (Float.round (cost *. 100.) /. 100.)
+  else if Float.round cost < 1000. then
+    Printf.sprintf "$%.0f" (Float.round cost)
+  else if Float.round (cost /. 100.) < 1000. then
+    Printf.sprintf "$%.1fk" (Float.round (cost /. 100.) /. 10.)
+  else Printf.sprintf "$%.0fk" (Float.round (cost /. 1000.))
+
+let context_ring percent =
+  let rings = [| "○"; "◔"; "◑"; "◕"; "●" |] in
+  rings.((max 0 (min 100 percent) + 12) / 25)
+
+(* prompt_footer.rs room(): the cells the footer leaves the
+   indicator in a terminal [width] columns wide *)
+let prompt_footer_room width =
+  let width = max 0 (width - 8) in
+  width - min 28 (width / 2)
+
+let footer_indicator ?tokens ?percent ?cache_percent ?(cold_start = false)
+    ?(cost = 0.) ?(subagent_cost = 0.) ?(show_cost = false)
+    ?(sidebar_open = false) ~width ~room () =
+  let allow_cost = show_cost && width >= 60 in
+  let cost =
+    if allow_cost && Float.is_finite cost && cost > 0. then cost else 0.
+  in
+  let subagent_cost =
+    if allow_cost && cost > 0. && Float.is_finite subagent_cost then
+      max 0. subagent_cost
+    else 0.
+  in
+  (* detail levels, each adding to the ones before it:
+     0 ring, 1 percent, 2 tokens, 3 cost, 4 cache, 5 sub *)
+  let segments detail =
+    let ring =
+      Option.map
+        (fun percent -> (context_ring percent, Footer_muted))
+        percent
+    in
+    let lead =
+      match percent with
+      | Some percent when detail >= 1 && percent >= 80 ->
+          Some
+            ( Printf.sprintf "%d%%" percent,
+              if percent >= 95 then Footer_error else Footer_warning )
+      | _ -> None
+    in
+    let figures =
+      let parts =
+        List.filter_map
+          (fun part -> part)
+          [
+            (match tokens with
+             | Some tokens when detail >= 2 ->
+                 Some (compact_tokens (float_of_int tokens))
+             | _ -> None);
+            (if detail >= 3 && cost > 0. then Some (short_money cost)
+             else None);
+          ]
+      in
+      match parts with
+      | [] -> None
+      | _ -> Some (String.concat " " parts, Footer_muted)
+    in
+    let cache =
+      match cache_percent with
+      | Some cached when detail >= 4 && not cold_start ->
+          Some (cached ^ "% cache", Footer_muted)
+      | _ -> None
+    in
+    let sub =
+      if detail >= 5 && subagent_cost > 0. then
+        Some (short_money subagent_cost ^ " sub", Footer_muted)
+      else None
+    in
+    let push acc gap segment =
+      match segment with
+      | None -> acc
+      | Some segment ->
+          if acc = [] then [ segment ] else acc @ [ (gap, Footer_muted); segment ]
+    in
+    [] |> (fun acc -> push acc " " ring)
+    |> (fun acc -> push acc " " lead)
+    |> (fun acc -> push acc " " figures)
+    |> (fun acc -> push acc "  " cache)
+    |> fun acc -> push acc "  " sub
+  in
+  let visible segments =
+    String.concat "" (List.map fst segments)
+  in
+  let levels = if sidebar_open then [ 0 ] else [ 5; 4; 3; 2; 1; 0 ] in
+  match
+    List.find_opt
+      (fun detail ->
+        let segments = segments detail in
+        segments <> [] && string_width (visible segments) <= room)
+      levels
+  with
+  | Some detail -> segments detail
+  | None -> []
 
 (* --- util/diff.ts splitAddedPatch --- *)
 

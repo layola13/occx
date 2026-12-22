@@ -215,7 +215,7 @@ let () =
   let line = Tui.footer_line ~width:40 tui in
   check "narrow footer keeps commands shortcut"
     (contains line "ctrl+p" && contains line "commands");
-  check "narrow footer sheds usage core" (not (contains line "999.9K"));
+  check "narrow footer sheds usage core" (not (contains line "1.0M"));
   let tui =
     Tui.create ~agent:"build" ~model:"other" ~provider:"p" ~directory:""
       ~color_enabled:false ~context_limit:1000 ~context_limits:[]
@@ -223,7 +223,7 @@ let () =
   in
   let line = Tui.footer_line ~width:120 tui in
   check "footer percent absent when model unlisted"
-    (contains line "999.9K" && not (contains line "(100%)")
+    (contains line "1.0M" && not (contains line "(100%)")
    && not (contains line "%"));
 
   (* --- cancelled todo strikethrough on content only --- *)

@@ -362,6 +362,7 @@ let decode_cli_config json =
             ("verbosity", v_literals [ "low"; "medium"; "high" ]);
             ("image_preview", v_bool);
             ("tps", v_bool);
+            ("footer_cost", v_bool);
             ("markdown", v_literals [ "source"; "rendered" ]);
             ("new_location", v_literals [ "launch"; "inherit" ]);
             ("permissions", v_literals [ "prompt"; "autoaccept" ]);

@@ -564,31 +564,43 @@ let git_branch directory =
   up directory 0
 
 (* [prefix] items are (visible, styled) footer-slot segments shown
-   left of the usage in the right cluster: live counts
-   ("\u{2193} 6 subagents") and goal status (footer.tsx order:
-   live, goal, usage/cost, ctrl+p commands); location stays left. *)
-(* feature-plugins/prompt/footer.tsx hints = config.prompt.hints
-   (default on): off hides the agents/commands shortcut hints,
-   usage and live counts stay *)
-let footer_line ?color ?(prefix = []) ?cost ?(hints = true) ~width state =
+   left of the usage in the right cluster: the live-work pill
+   ("⠋ 3 working") and goal status (prompt_footer.rs order: pill,
+   goal, context indicator, ctrl+p commands, two spaces apart);
+   location stays left. *)
+(* prompt_footer.rs hints = config.prompt.hints (default on): off
+   hides the agents/commands shortcut hints, the pill and the
+   indicator stay; a child session's strip keeps only its numbers,
+   so its hints hide too. [show_cost] is session.footer_cost
+   (default off); [sidebar_open] keeps only the indicator's ring
+   while the sidebar shows the numbers. *)
+let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
+    ?(show_cost = false) ?(sidebar_open = false) ~width state =
   let theme = state.theme in
-  (* feature-plugins/prompt/footer.tsx: core = context usage +
-     family total cost, extras = cache % (hidden on cold start)
-     + "$<sub> sub"; promptFooterLayout sheds extras first.
-     [cost] is (family total, subagent cost) from the caller's
-     sessions snapshot; without it the session's own summed cost
-     is the total. Usage/cost replace the agents hint; ctrl+p
-     commands stays right. *)
+  let hints = hints && state.session.Session.parentID = None in
+  let prefix_visible = String.concat "  " (List.map fst prefix) in
+  (* prompt_footer.rs view(): the palette hint keeps its place
+     before the indicator does; the pill keeps its own, and the
+     hint goes only when it cannot fit beside it *)
+  let commands_hint = "ctrl+p " ^ I18n.tr "commands" in
+  let budget =
+    Tui_util.prompt_footer_room width
+    - (if prefix_visible = "" then 0 else text_width prefix_visible + 2)
+  in
+  let hint_fits = hints && text_width commands_hint <= budget in
+  let usage_room =
+    if hint_fits then budget - text_width commands_hint - 2 else budget
+  in
   let usage =
     match state.mode with
     | Shell -> None
     | Normal ->
         let history = Session.history state.session in
-        (* util/session.ts contextUsage: last assistant with usage
+        (* sidebar_context.rs usage(): last assistant with usage
            after the last completed compaction, before the revert
-           boundary; percent vs that model's limit.context; cache
-           extra only with cache support (history or cost tiers),
-           hidden on cold start *)
+           boundary; percent vs that model's limit.context; the
+           cache extra only with cache support, hidden on a cold
+           start *)
         let usage =
           Context_usage.of_messages
             ?boundary:
@@ -597,13 +609,13 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true) ~width state =
                  state.session.revert)
             ~cache_support:state.cache_support_models history
         in
-        let usage_item, cache_extra =
+        let tokens, percent, cache_percent, cold_start =
           match usage with
-          | None -> (None, None)
+          | None -> (None, None, None, false)
           | Some usage ->
-              (* util/session.ts contextUsage: percent only vs
-                 the last assistant model's own limit.context;
-                 the selected model's limit is not a fallback *)
+              (* percent only vs the last assistant model's own
+                 limit.context; the selected model's limit is not
+                 a fallback *)
               let limit =
                 List.assoc_opt
                   (Context_usage.model_key usage.model)
@@ -619,12 +631,10 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true) ~width state =
                             /. float_of_int limit *. 100.)))
                 | _ -> None
               in
-              ( Some (Tui_util.format_context_usage usage.tokens percent),
-                if usage.cold_start then None
-                else
-                  Option.map
-                    (fun cached -> cached ^ "% cache")
-                    usage.cached_percent )
+              ( Some usage.tokens,
+                percent,
+                usage.cached_percent,
+                usage.cold_start )
         in
         let total_cost, subagent_cost =
           match cost with
@@ -650,89 +660,70 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true) ~width state =
               in
               (max state.session.cost own, 0.)
         in
-        let core =
-          List.filter_map
-            (fun item -> item)
-            [
-              usage_item;
-              (if total_cost > 0. then Some (Tui_util.money total_cost)
-               else None);
-            ]
+        let segments =
+          Tui_util.footer_indicator ?tokens ?percent ?cache_percent
+            ~cold_start ~cost:total_cost ~subagent_cost ~show_cost
+            ~sidebar_open ~width ~room:(max 0 usage_room) ()
         in
-        let extras =
-          List.filter_map
-            (fun item -> item)
-            [
-              cache_extra;
-              (if subagent_cost > 0. then
-                 Some (Tui_util.money subagent_cost ^ " sub")
-               else None);
-            ]
-        in
-        if core = [] && extras = [] then None
+        (* a snapshot whose indicator shed to nothing still
+           counts as a status row: the agents hint does not come
+           back, and the commands hint follows [hint_fits] *)
+        if
+          segments = [] && prefix = [] && usage = None
+          && not (show_cost && Float.is_finite total_cost && total_cost > 0.)
+        then None
         else
-          (* promptFooterLayout: usage and the commands shortcut
-             compete for the row; when neither fits both hide
-             (items = [] still counts as a status row, so the
-             agents hint does not come back) *)
-          let items, shortcuts =
-            Tui_util.prompt_footer_layout ~width:(max 0 (width - 8))
-              ~core ~extras
-              ~shortcuts:
-                (if hints then [ "ctrl+p " ^ I18n.tr "commands" ] else [])
+          let visible = String.concat "" (List.map fst segments) in
+          let styled_segments =
+            segments
+            |> List.map (fun (text, role) ->
+                   let fg =
+                     match role with
+                     | Tui_util.Footer_muted -> theme.text_muted
+                     | Tui_util.Footer_warning ->
+                         theme.text_feedback_warning.base
+                     | Tui_util.Footer_error ->
+                         theme.text_feedback_error.base
+                   in
+                   styled ?color state ~fg text)
+            |> String.concat ""
           in
-          Some (String.concat " \u{00b7} " items, shortcuts)
-  in
-  let prefix_visible =
-    String.concat " \u{00b7} " (List.map fst prefix)
+          Some (visible, styled_segments, hint_fits)
   in
   let hints_visible =
     match (state.mode, usage) with
-    | Normal, Some (usage, shortcuts) ->
+    | Normal, Some (usage, _, shortcuts) ->
         let right =
           match (prefix_visible, usage) with
           | "", usage -> usage
           | prefix, "" -> prefix
-          | prefix, usage -> prefix ^ " \u{00b7} " ^ usage
+          | prefix, usage -> prefix ^ "  " ^ usage
         in
-        (* footer.tsx layout(): with a status row the shortcuts
-           survive whenever promptFooterLayout fits them; the
-           width >= 44 gate applies only to the no-status hints *)
         if shortcuts then
-          (if right = "" then "" else right ^ "  ")
-          ^ "ctrl+p " ^ I18n.tr "commands"
+          (if right = "" then "" else right ^ "  ") ^ commands_hint
         else right
     | Normal, None ->
         if prefix_visible <> "" then
           if hints && width >= 44 then
-            prefix_visible ^ "  ctrl+p " ^ I18n.tr "commands"
+            prefix_visible ^ "  " ^ commands_hint
           else prefix_visible
         else if hints && width >= 44 then footer_hints ()
         else ""
     | Shell, _ -> shell_footer_hints width
   in
-  let prefix_styled =
-    String.concat
-      (styled ?color state ~fg:theme.text_muted " \u{00b7} ")
-      (List.map snd prefix)
-  in
+  let prefix_styled = String.concat "  " (List.map snd prefix) in
   let with_prefix styled_usage =
     if prefix = [] then styled_usage
-    else
-      prefix_styled
-      ^ styled ?color state ~fg:theme.text_muted " \u{00b7} "
-      ^ styled_usage
+    else prefix_styled ^ "  " ^ styled_usage
   in
-  (* footer.tsx: shortcut keys text.base, labels text.muted *)
+  (* prompt_footer.rs: shortcut keys text.base, labels text.muted *)
   let hints =
     match state.mode with
     | Normal -> (
         match usage with
-        | Some (usage, shortcuts) ->
+        | Some (usage, styled_usage, shortcuts) ->
             let left =
-              if usage = "" then prefix_styled
-              else
-                with_prefix (styled ?color state ~fg:theme.text_muted usage)
+              if usage = "" then prefix_styled else with_prefix styled_usage
             in
             left
             ^ if not shortcuts then ""

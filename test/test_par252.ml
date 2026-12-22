@@ -235,11 +235,11 @@ let () =
   check "labels: agent from title stripped, tree prefix"
     (List.assoc Tui_sidebar.Subagents state.composer.entries
     = [ "Explore: scan the tree ()"; "└─ General: nested work" ]);
-  (* footer busy count: both chain members own the running job *)
+  (* footer pill: the direct child counts once for the chain *)
   let text =
     join (Tui_app.render_lines ~color:false ~width:100 ~height:30 state)
   in
-  check "footer counts owned-job chain" (contains text "2 subagents");
+  check "footer pill counts direct chain once" (contains text "1 working");
   (* ctrl+a through the event layer shows the idle sibling *)
   let state, _ =
     Tui_app.step_term_event state (`Key (`ASCII 'a', [ `Ctrl ]))
