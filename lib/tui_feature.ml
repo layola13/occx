@@ -600,21 +600,24 @@ let diff_heading_line ~width ~compact ~reviewed (file : diff_file) =
   String.make left ' ' ^ path ^ String.make gap ' ' ^ counts
   ^ String.make right ' '
 
-(* diff-viewer-file-tree.tsx fileTreeRowStatus *)
+(* diffs/tree.rs pane row status: the item is looked up first,
+   so a row whose file index is out of range shows no status at
+   all -- the reviewed checkmark only replaces a real file's
+   M/A/D/?, it never stands alone. *)
 let tree_row_status (files : diff_file list) row ~reviewed =
   match row.row_file_index with
   | None -> ""
-  | Some index ->
-      if reviewed then "✓"
-      else
-        match List.nth_opt files index with
-        | Some file -> (
+  | Some index -> (
+      match List.nth_opt files index with
+      | None -> ""
+      | Some file ->
+          if reviewed then "✓"
+          else
             match file.status with
             | "modified" -> "M"
             | "added" -> "A"
             | "deleted" -> "D"
             | _ -> "?")
-        | None -> "?"
 
 (* diff-viewer.tsx layout constants: FILE_TREE_MIN_WIDTH 30,
    FULL_INSET 2, SESSION_PANEL_SPLIT_MIN_WIDTH 108 (64+44);

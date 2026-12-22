@@ -24546,17 +24546,23 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      in
                      go 0 lines
                    in
+                   (* sidebar/footer.tsx + sidebar_footer.rs card:
+                      the dismiss onMouseUp is the ✕ text alone
+                      (sidebar padding 2 + card padding 2 in from
+                      the right edge), and the connect row is the
+                      card body box (past sidebar/card padding,
+                      the icon column and its gap, short of the
+                      card/sidebar right padding) -- clicks on
+                      the surrounding padding hit neither. *)
                    match find_row "Getting started" with
                    | Some row
-                     when y = row
-                          && x >= sidebar_x + sidebar_w - 5
-                          && x < sidebar_x + sidebar_w ->
+                     when y = row && x = sidebar_x + sidebar_w - 5 ->
                        Some `Dismiss
                    | _ -> (
                        match find_row (I18n.tr "Connect provider") with
                        | Some row
-                         when y = row && x >= sidebar_x
-                              && x < sidebar_x + sidebar_w ->
+                         when y = row && x >= sidebar_x + 6
+                              && x < sidebar_x + sidebar_w - 4 ->
                            Some `Connect
                        | _ -> None)
                in
