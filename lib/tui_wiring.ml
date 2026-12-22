@@ -2346,14 +2346,29 @@ let hooks_of_env (env : Tui_data.env) =
             Error ("Message not found: " ^ id));
     on_diff_source =
       (fun state mode ->
-        let turn_files =
-          if mode = "turn" then
-            Tui_data.turn_files_of_messages ~directory:env.directory
-              (Session.history (Tui_app.tui state).Tui.session)
-          else []
-        in
-        Tui_data.diff_files_of_source ~directory:env.directory ~mode
-          ~turn_files ?base:state.screens.diff_base ());
+        if mode = "turn" then
+          (* diffs/load.rs: session.diff of the shown session *)
+          let session = (Tui_app.tui state).Tui.session in
+          let deep =
+            Option.value env.deep ~default:(Session_deep.make_state ())
+          in
+          if env.deep = None then
+            Session_deep.attach_snapshot deep
+              (Snapshot.create ~directory:env.directory
+                 ~project_directory:env.directory
+                 ~data:(Platform.Paths.current ()).data
+                 ~project_id:(Project_id.resolve env.directory)
+                 ~vcs_git:(System_prompt.is_git_directory env.directory)
+                 ());
+          Tui_data.turn_diff_files
+            ~history:(Session.history session)
+            ~active:
+              (Session_deep.is_active deep (Session.id session)
+              || Tui_app.is_running state)
+            ~snapshot:(Session_deep.snapshot_of deep) ()
+        else
+          Tui_data.diff_files_of_source ~directory:env.directory ~mode
+            ?base:state.screens.diff_base ());
     on_diff_base =
       (fun state base ->
         let mode = state.screens.diff_source in
@@ -3056,6 +3071,13 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               ~has_running_child event
           in
           notifications_state := next;
+          (* opencode.notifications deactivated: the tracker
+             still steps, nothing is emitted *)
+          if
+            List.mem "opencode.notifications"
+              (!state).Tui_app.plugin_disabled
+          then ()
+          else begin
           List.iter
             (fun request ->
               ignore
@@ -3083,6 +3105,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                       (Tui_screens.toast_make ~title
                          ~variant:Tui_screens.Toast_error message))
           | None -> ()
+          end
         in
         List.iter
           (fun (status : Tui_program_status.session_status) ->
@@ -6201,12 +6224,16 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
              let before_tick = !state in
              state := Tui_app.tick !state;
              if !state != before_tick then needs_draw := true;
-             (* session-terminals refresh: the terminals tab and
-                the visible pane track exits/foreground changes
-                even while the pane is hidden behind the composer *)
+             (* session-terminals refresh: the terminals tab label
+                is foregroundProcess ?? title, so entries track
+                exits/foreground changes whenever a terminal
+                exists -- not only while the pane or composer is
+                open, or terminal.select preselects from a stale
+                list and the tab shows the old process *)
              if
                !state.Tui_app.terminal_active
                || !state.Tui_app.composer.Tui_sidebar.open_
+               || !state.Tui_app.terminal_entries <> []
              then begin
                let entries = running_terminal_entries () in
                if entries <> !state.Tui_app.terminal_entries then begin

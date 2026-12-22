@@ -967,6 +967,21 @@ let builtin_enabled operations id =
             if remove_matches target id then true else enabled)
       true operations
 
+(* Ids ococ shipped for built-in TUI plugins before the table was
+   aligned with the original; a config entry naming the old
+   spelling still toggles the plugin it meant. *)
+let legacy_tui_plugin_id = function
+  | "opencode.diff" -> Some "opencode.diffs"
+  | "opencode.home" -> Some "opencode.home.footer"
+  | _ -> None
+
+let tui_target_matches target id =
+  remove_matches target id
+  ||
+  match legacy_tui_plugin_id target with
+  | Some current -> current = id
+  | None -> false
+
 (* tui plugin/context.tsx reconcile: cli config entries fold in
    order over desired plugins; "-target" disables matching ids
    (exact/"<prefix>.*"/"*"), a later add of the id re-enables. *)
@@ -975,8 +990,8 @@ let tui_enabled_of_targets targets id =
     (fun enabled target ->
       if String.starts_with ~prefix:"-" target then
         let name = String.sub target 1 (String.length target - 1) in
-        if remove_matches name id then false else enabled
-      else if remove_matches target id then true
+        if tui_target_matches name id then false else enabled
+      else if tui_target_matches target id then true
       else enabled)
     true targets
 

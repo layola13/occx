@@ -196,6 +196,9 @@ type sidebar = {
   directory_hovered : bool;
       (* sidebar footer location hover: text.base, click opens
          Working directory (feature-plugins/sidebar/footer.tsx) *)
+  (* deactivated built-in sidebar plugin ids: the
+     section/footer surface is not mounted *)
+  disabled_sections : string list;
   theme : Tui_theme.t;
   color_enabled : bool;
 }
@@ -207,7 +210,7 @@ let create_sidebar ?(visible = true) ?(open_ = false) ?(animations = true)
     ?limit_left
     ?(limit_danger = false) ?(mcp = []) ?(mcp_open = true) ?(todos = [])
     ?(todo_open = true) ?(onboarding = false) ?(scroll = 0) ?directory
-    ?(directory_hovered = false)
+    ?(directory_hovered = false) ?(disabled_sections = [])
     ?(theme = Tui_theme.default) ?(color_enabled = true) () =
   {
     visible;
@@ -231,6 +234,7 @@ let create_sidebar ?(visible = true) ?(open_ = false) ?(animations = true)
     scroll;
     directory;
     directory_hovered;
+    disabled_sections;
     theme;
     color_enabled;
   }
@@ -534,18 +538,31 @@ let onboarding_lines ?color ?terminal_height ~width ~height s =
         blank;
       ]
 
+let section_enabled s id = not (List.mem id s.disabled_sections)
+
+(* The builtin sections in registration order, each present
+   only while its sidebar plugin is active. *)
+let builtin_sections ?color ~width s =
+  List.filter (fun section -> section <> [])
+    [
+      (if section_enabled s "opencode.sidebar.context" then
+         context_section ?color ~width s
+       else []);
+      (if section_enabled s "opencode.sidebar.limit" then
+         limit_section ?color ~width s
+       else []);
+      (if section_enabled s "opencode.sidebar.mcp" then
+         mcp_section ?color ~width s
+       else []);
+      (if section_enabled s "opencode.sidebar.todo" then
+         todo_section ?color ~width s
+       else []);
+    ]
+
 (* Content rows of the builtin sections (sidebar.content host
    children), gap 1 between sections. *)
 let content_rows ?color ~width s =
-  let sections =
-    List.filter (fun section -> section <> [])
-      [
-        context_section ?color ~width s;
-        limit_section ?color ~width s;
-        mcp_section ?color ~width s;
-        todo_section ?color ~width s;
-      ]
-  in
+  let sections = builtin_sections ?color ~width s in
   List.concat
     (List.mapi
        (fun i section ->
@@ -583,12 +600,18 @@ let sidebar_hit ?terminal_height ~width ~height s ~x ~y =
   if (not s.visible) || x < 0 || x >= width || y < 0 || y >= height then
     Hit_none
   else
-    let onboarding = onboarding_lines ?terminal_height ~width ~height s in
+    let onboarding =
+      if section_enabled s "opencode.sidebar.footer" then
+        onboarding_lines ?terminal_height ~width ~height s
+      else []
+    in
     let footer_rows =
-      List.length onboarding
-      + (match s.directory with
-         | None -> 0
-         | Some _ -> if onboarding = [] then 1 else 2)
+      if not (section_enabled s "opencode.sidebar.footer") then 0
+      else
+        List.length onboarding
+        + (match s.directory with
+           | None -> 0
+           | Some _ -> if onboarding = [] then 1 else 2)
     in
     let tail = if footer_rows = 0 then 1 else footer_rows + 2 in
     let head = 2 + List.length (wrap_chars (max 1 (width - 8)) s.title) in
@@ -611,10 +634,21 @@ let sidebar_hit ?terminal_height ~width ~height s ~x ~y =
             [ (name, start, rows) ]
           end
         in
-        let context = add "context" (List.length (context_section ~width s)) in
-        let limit = add "limit" (List.length (limit_section ~width s)) in
-        let mcp = add "mcp" (List.length (mcp_section ~width s)) in
-        let todo = add "todo" (List.length (todo_section ~width s)) in
+        let rows id section =
+          if section_enabled s id then
+            List.length (section ?color:None ~width s)
+          else 0
+        in
+        let context =
+          add "context" (rows "opencode.sidebar.context" context_section)
+        in
+        let limit =
+          add "limit" (rows "opencode.sidebar.limit" limit_section)
+        in
+        let mcp = add "mcp" (rows "opencode.sidebar.mcp" mcp_section) in
+        let todo =
+          add "todo" (rows "opencode.sidebar.todo" todo_section)
+        in
         context @ limit @ mcp @ todo
       in
       match
@@ -665,15 +699,7 @@ let render_sidebar ?color ?terminal_height ?(width = sidebar_width) ~height s =
   let width = max 1 width and height = max 1 height in
   if not s.visible then List.init height (fun _ -> pad width "")
   else
-    let sections =
-      List.filter (fun section -> section <> [])
-        [
-          context_section ?color ~width s;
-          limit_section ?color ~width s;
-          mcp_section ?color ~width s;
-          todo_section ?color ~width s;
-        ]
-    in
+    let sections = builtin_sections ?color ~width s in
     let content =
       List.concat
         (List.mapi
@@ -683,7 +709,9 @@ let render_sidebar ?color ?terminal_height ?(width = sidebar_width) ~height s =
            sections)
     in
     let footer =
-      onboarding_lines ?color ?terminal_height ~width ~height s
+      if not (section_enabled s "opencode.sidebar.footer") then []
+      else
+        onboarding_lines ?color ?terminal_height ~width ~height s
       @ (match s.directory with
          | None -> []
          | Some directory ->

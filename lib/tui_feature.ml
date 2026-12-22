@@ -1142,16 +1142,28 @@ let plugin_entries_of_infos (infos : Plugin.info list) =
            [ { base with key = "server:" ^ label } ]
          else [])
 
-(* Built-in TUI feature plugins registered by the original
-   (feature-plugins/system + home); opencode.plugins itself is
-   excluded from its own list. *)
+(* Built-in TUI plugins in the original's registration (palette)
+   order (tui plugins/host.rs builtins(): the in-crate plugins,
+   then the external renderers supplied by the cli -- mermaid as
+   opencode.merman and latex -- then diffs last).
+   opencode.plugins (the manager) is registered too but excluded
+   from its own list (manager.rs rows()). *)
 let builtin_tui_plugins =
   [
-    "opencode.diffs";
+    "opencode.home.footer";
+    "opencode.prompt.footer";
+    "opencode.btw";
+    "opencode.sidebar.context";
+    "opencode.sidebar.limit";
+    "opencode.sidebar.mcp";
+    "opencode.sidebar.todo";
+    "opencode.sidebar.footer";
+    "opencode.notifications";
+    "opencode.plugins";
     "opencode.stats";
-    "opencode.home";
-    "opencode.session";
-    "opencode.system";
+    "opencode.merman";
+    "opencode.latex";
+    "opencode.diffs";
   ]
 
 let builtin_plugin_entries ~active =
