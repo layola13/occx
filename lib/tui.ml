@@ -603,8 +603,9 @@ let metadata_segments ?color state =
 let prompt_lines ?color ?terminal_width ~width state =
   let terminal_width = Option.value terminal_width ~default:width in
   let theme = state.theme in
-  let padding = if width < 44 then 1 else 2 in
-  let inner = max 0 (width - 1 - padding) in
+  (* paddingLeft/paddingRight key off the terminal width *)
+  let padding = if terminal_width < 44 then 1 else 2 in
+  let inner = max 0 (width - 1 - (2 * padding)) in
   (* prompt/index.tsx: promptBg = decrease(background.raised.base);
      border highlight is the agent color, categorical purple in shell
      mode under new designs, else border.base. *)
@@ -618,7 +619,9 @@ let prompt_lines ?color ?terminal_width ~width state =
     styled ?color state ~fg:border_color ~bg "┃"
     ^ styled ?color state ~bg
         (String.make padding ' ' ^ rendered
-         ^ String.make (max 0 (inner - text_width visible)) ' ')
+         ^ String.make
+             (max 0 (inner - text_width visible) + padding)
+             ' ')
   in
   let text_lines =
     if state.input = "" then

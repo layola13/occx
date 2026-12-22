@@ -84,8 +84,9 @@ let () =
   (match Tui_app.cursor_of_state state with
   | Some (x, y) ->
       (* session column pad 2, prompt width 76, border+padding 3,
-         textarea inner 73; url 87 chars wraps 73+14, col 14 *)
-      assert (x = 2 + 1 + 2 + 14);
+         textarea inner 71 (paddingRight too); url 87 chars
+         wraps 71+16, col 16 *)
+      assert (x = 2 + 1 + 2 + 16);
       assert (y = 34)
   | None -> assert false);
 

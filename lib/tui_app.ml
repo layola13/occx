@@ -2214,6 +2214,12 @@ let layout_of ~width state =
 
 let layout state = layout_of ~width:(width state) state
 
+(* routes/session/index.tsx + component/prompt/index.tsx +
+   find-view.tsx: the narrow padding threshold reads the
+   terminal width (dimensions().width), not the content or
+   prompt width left after tabs/sidebar. *)
+let narrow_pad terminal_width = if terminal_width < 44 then 1 else 2
+
 (* routes/home.tsx UpdateNotification: a box as wide as the
    logo (never narrower than its text, capped by the content
    column), centered under it; hover fills the box with
@@ -2628,11 +2634,21 @@ let split_refresh ?now ?(force = false) state =
               };
         }
 
-(* Prompt textarea inner width: content minus border and padding
-   (component/prompt padding 2, narrow <44 padding 1). *)
-let input_width_of content_width =
-  let padding = if content_width < 44 then 1 else 2 in
-  max 1 (content_width - 1 - padding)
+(* Prompt textarea inner width: prompt box minus the left
+   border and paddingLeft+paddingRight (component/prompt
+   padding 2, narrow terminal <44 padding 1). *)
+let input_width_of ~terminal_width prompt_width =
+  let padding = narrow_pad terminal_width in
+  max 1 (prompt_width - 1 - (2 * padding))
+
+(* Prompt box width: home is the centered maxWidth-75 box inside
+   the page padding, session spans the column inside the session
+   padding (both paddings terminal-narrow). *)
+let prompt_box_width state =
+  let content = (layout state).content_width in
+  let pad = narrow_pad (width state) in
+  if is_home state then min 75 (max 1 (content - (2 * pad)))
+  else max 1 (content - (2 * pad))
 
 (* Prompt textarea visual rows (component/prompt textarea soft
    wrap): long input wraps at the inner width instead of
@@ -2647,8 +2663,8 @@ type prompt_visual = {
   pv_cursor_col : int;
 }
 
-let prompt_visual ~prompt_width ~height state =
-  let inner = input_width_of prompt_width in
+let prompt_visual ~terminal_width ~prompt_width ~height state =
+  let inner = input_width_of ~terminal_width prompt_width in
   let text = state.input.text in
   let ranges = Tui_util.wrap_rows inner text in
   let cursor_row, cursor_col =
@@ -3089,15 +3105,14 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
     }
   in
   let state, _ = set_theme state theme_name in
-  let content = (layout state).content_width in
   {
     state with
     input =
       {
         state.input with
         width =
-          input_width_of
-            (if is_home state then min content 75 else content);
+          input_width_of ~terminal_width:state.live.app.width
+            (prompt_box_width state);
       };
   }
 
@@ -3829,7 +3844,7 @@ let find_view_of state =
    later transcript_inner_width is the same formula. *)
 let transcript_width_of state =
   let content = (layout state).content_width in
-  let pad = if content < 44 then 1 else 2 in
+  let pad = narrow_pad (width state) in
   max 1 (content - (2 * pad))
 
 (* Bottom block height: composer + prompt box (text rows + 4) +
@@ -3845,7 +3860,8 @@ let transcript_bottom_of state =
     let prompt_text =
       if state.find_open then 1
       else
-        (prompt_visual ~prompt_width:width ~height:(height state) state)
+        (prompt_visual ~terminal_width:state.live.app.width
+           ~prompt_width:width ~height:(height state) state)
           .pv_shown
     in
     prompt_text + 4 + 1 + 1 + 1
@@ -7836,7 +7852,10 @@ let transcript_bottom_height ~width ~height state =
     let prompt_text =
       (* FindBar takes the prompt's place at one text row *)
       if state.find_open then 1
-      else (prompt_visual ~prompt_width:width ~height state).pv_shown
+      else
+        (prompt_visual ~terminal_width:state.live.app.width
+           ~prompt_width:width ~height state)
+          .pv_shown
     in
     (* prompt box (text + padding/metadata/border 4) + footer row
        + trailing pad row, matching content_lines_inner bottom *)
@@ -7847,7 +7866,7 @@ let transcript_bottom_height ~width ~height state =
    (1 under width 44); transcript wraps at the inner width. *)
 let transcript_inner_width state =
   let content = (layout state).content_width in
-  let pad = if content < 44 then 1 else 2 in
+  let pad = narrow_pad (width state) in
   max 1 (content - (2 * pad))
 
 let transcript_metrics state =
@@ -15894,8 +15913,8 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
 let prompt_lines ?color ~width ~height state =
   let tui = tui state in
   let theme = tui.Tui.theme in
-  let padding = if width < 44 then 1 else 2 in
-  let inner = max 0 (width - 1 - padding) in
+  let padding = narrow_pad state.live.app.width in
+  let inner = max 0 (width - 1 - (2 * padding)) in
   let bg = Tui_theme.decrease theme theme.background_raised_base 1 in
   (* prompt/index.tsx muted: leader pending mutes border + text *)
   let leader_muted = leader_pending state in
@@ -15910,7 +15929,9 @@ let prompt_lines ?color ~width ~height state =
     styled ?color state ~fg:border_color ~bg "┃"
     ^ styled ?color state ~bg
         (String.make padding ' ' ^ rendered
-         ^ String.make (max 0 (inner - Tui.text_width visible)) ' ')
+         ^ String.make
+             (max 0 (inner - Tui.text_width visible) + padding)
+             ' ')
   in
   let text_lines =
     if state.input.text = "" then
@@ -15928,9 +15949,14 @@ let prompt_lines ?color ~width ~height state =
              (Tui.truncate inner placeholder));
       ]
     else
-      let visual = prompt_visual ~prompt_width:width ~height state in
+      let visual =
+        prompt_visual ~terminal_width:state.live.app.width
+          ~prompt_width:width ~height state
+      in
       let ranges =
-        Tui_util.wrap_rows (input_width_of width) state.input.text
+        Tui_util.wrap_rows
+          (input_width_of ~terminal_width:state.live.app.width width)
+          state.input.text
       in
       visual.pv_rows
       |> List.mapi (fun i visible -> (i, visible))
@@ -16050,14 +16076,16 @@ let prompt_lines ?color ~width ~height state =
 let find_bar_lines ?color ~width state =
   let tui = tui state in
   let theme = tui.Tui.theme in
-  let padding = if width < 44 then 1 else 2 in
-  let inner = max 0 (width - 1 - padding) in
+  let padding = narrow_pad state.live.app.width in
+  let inner = max 0 (width - 1 - (2 * padding)) in
   let bg = Tui_theme.decrease theme theme.background_raised_base 1 in
   let line visible rendered =
     styled ?color state ~fg:theme.border_base ~bg "┃"
     ^ styled ?color state ~bg
         (String.make padding ' ' ^ rendered
-        ^ String.make (max 0 (inner - Tui.text_width visible)) ' ')
+        ^ String.make
+            (max 0 (inner - Tui.text_width visible) + padding)
+            ' ')
   in
   let query = state.find_query in
   let query_visible, query_rendered =
@@ -16677,9 +16705,7 @@ let form_mouse_step_action state kind ~x ~y =
       let strip = if layout.tabs_horizontal then 1 else 0 in
       (* home overlay padding is a fixed 2 (routes/home.tsx) *)
       let pad =
-        if is_home state then 2
-        else if layout.content_width < 44 then 1
-        else 2
+        if is_home state then 2 else narrow_pad (width state)
       in
       let inner = max 1 (layout.content_width - (2 * pad)) in
       let form_len =
@@ -17517,14 +17543,15 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
         | last :: _ -> last
         | [] -> Tui.pad width ""
       in
-      (* plugins/home_footer.rs: hidden under height 14 or
-         width 44; padding top 1 only from height 16, sides 2,
-         bottom 0, so the builtin footer is 2 rows, then 1,
-         then 0 (additive home.footer claims still show) *)
+      (* feature-plugins/home/footer.tsx View: hidden under
+         height 14 or width 44; paddingTop/paddingBottom 1 from
+         height 16, sides 2, so the builtin footer is 3 rows,
+         then 1, then 0 (additive home.footer claims still
+         show) *)
       let footer_rows =
         if home_footer_disabled then []
         else if terminal_height >= 16 && terminal_width >= 44 then
-          [ Tui.pad width ""; home_footer ]
+          [ Tui.pad width ""; home_footer; Tui.pad width "" ]
         else if terminal_height >= 14 && terminal_width >= 44 then
           [ home_footer ]
         else []
@@ -17756,7 +17783,9 @@ let content_lines ?color ?terminal_width ?terminal_height ~width ~height
     content_lines_inner ?color ?terminal_width ?terminal_height ~width
       ~height state
   else
-    let pad = if width < 44 then 1 else 2 in
+    let pad =
+      narrow_pad (Option.value terminal_width ~default:width)
+    in
     let inner = max 1 (width - (2 * pad)) in
     let pad_str = String.make pad ' ' in
     content_lines_inner ?color ?terminal_width ?terminal_height
@@ -20029,7 +20058,7 @@ let prompt_mouse_geometry state =
     let body_height = max 1 (height state - strip - app_rows) in
     let home = is_home state in
     let session_pad =
-      if home then 0 else if content < 44 then 1 else 2
+      if home then 0 else narrow_pad (width state)
     in
     let inner_width =
       if home then content else max 1 (content - (2 * session_pad))
@@ -20043,9 +20072,10 @@ let prompt_mouse_geometry state =
       else inner_width
     in
     let prompt_left = (inner_width - prompt_width + 1) / 2 in
-    let padding = if prompt_width < 44 then 1 else 2 in
+    let padding = narrow_pad (width state) in
     let visual =
-      prompt_visual ~prompt_width ~height:body_height state
+      prompt_visual ~terminal_width:(width state) ~prompt_width
+        ~height:body_height state
     in
     let shown = visual.pv_shown in
     let visible_index = visual.pv_cursor_row - visual.pv_start in
@@ -20096,7 +20126,7 @@ let prompt_mouse_geometry state =
         in
         let home_footer_rows =
           if builtin_disabled state "opencode.home.footer" then 0
-          else if height state >= 16 && width state >= 44 then 2
+          else if height state >= 16 && width state >= 44 then 3
           else if height state >= 14 && width state >= 44 then 1
           else 0
         in
@@ -20145,7 +20175,9 @@ let prompt_mouse_geometry state =
 
 (* Cell -> editor offset inside the textarea visual rows. *)
 let prompt_offset_at geom state x y =
-  let inner = input_width_of geom.pm_width in
+  let inner =
+    input_width_of ~terminal_width:(width state) geom.pm_width
+  in
   let text = state.input.text in
   let ranges = Tui_util.wrap_rows inner text in
   let ranges =
@@ -20361,7 +20393,6 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             };
         }
       in
-      let content = (layout state).content_width in
       let state =
         {
           state with
@@ -20369,8 +20400,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       {
         state.input with
         width =
-          input_width_of
-            (if is_home state then min content 75 else content);
+          input_width_of ~terminal_width:state.live.app.width
+            (prompt_box_width state);
       };
         }
       in
@@ -22038,7 +22069,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   })
         in
         let perm_to state grab =
-          let pad = if layout.content_width < 44 then 1 else 2 in
+          let pad = narrow_pad (width state) in
           let inner = max 1 (layout.content_width - (2 * pad)) in
           let metrics = ref (0, 0, 0, 0) in
           let box =
@@ -22144,7 +22175,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         &&
         (* permission edit-diff scrollbox track press *)
         (let layout = layout_of ~width:w state in
-         let pad = if layout.content_width < 44 then 1 else 2 in
+         let pad = narrow_pad (width state) in
          let inner = max 1 (layout.content_width - (2 * pad)) in
          let metrics = ref (0, 0, 0, 0) in
          let box =
@@ -22164,7 +22195,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
          && y < box_top + header_len + room)
       then
         let layout = layout_of ~width:w state in
-        let pad = if layout.content_width < 44 then 1 else 2 in
+        let pad = narrow_pad (width state) in
         let inner = max 1 (layout.content_width - (2 * pad)) in
         let metrics = ref (0, 0, 0, 0) in
         let box =
@@ -22207,7 +22238,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         (match kind with
          | `Drag | `Release ->
              let layout = layout_of ~width:w state in
-             let pad = if layout.content_width < 44 then 1 else 2 in
+             let pad = narrow_pad (width state) in
              let inner = max 1 (layout.content_width - (2 * pad)) in
              let live = enrich_permission state in
              let fullscreen_key = permission_fullscreen_key state in
@@ -22241,7 +22272,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
            sits above the bottom pad row; a stacked footer puts
            the actions row one above the hints row. *)
         let layout = layout_of ~width:w state in
-        let pad = if layout.content_width < 44 then 1 else 2 in
+        let pad = narrow_pad (width state) in
         let inner = max 1 (layout.content_width - (2 * pad)) in
         let live = enrich_permission state in
         let fullscreen_key = permission_fullscreen_key state in
@@ -23276,9 +23307,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    || is_home state
                  then false
                  else
-                   let pad =
-                     if layout.content_width < 44 then 1 else 2
-                   in
+                   let pad = narrow_pad (width state) in
                    let inner =
                      max 1 (layout.content_width - (2 * pad))
                    in
@@ -23554,7 +23583,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  in
                  if
                    (not (is_home state)) || h < 14 || w < 44
-                   || y <> strip + body_h - 1
+                   (* paddingBottom row under the footer from
+                      height 16 *)
+                   || y <> strip + body_h - 1 - (if h >= 16 then 1 else 0)
                    (* a deactivated opencode.home.footer mounts
                       no segments, so its row clicks nothing *)
                    || builtin_disabled state "opencode.home.footer"
@@ -27737,9 +27768,7 @@ let form_cursor state =
             let layout = layout state in
             let strip = if layout.tabs_horizontal then 1 else 0 in
             let pad =
-              if is_home state then 2
-              else if layout.content_width < 44 then 1
-              else 2
+              if is_home state then 2 else narrow_pad (width state)
             in
             let inner = max 1 (layout.content_width - (2 * pad)) in
             let form_len =
@@ -27932,7 +27961,7 @@ let cursor_of_state state =
     let app_rows = List.length (app_slot_lines state) in
     let body_height = max 1 (height state - strip - app_rows) in
     let home = is_home state in
-    let session_pad = if home then 0 else if content < 44 then 1 else 2 in
+    let session_pad = if home then 0 else narrow_pad (width state) in
     let inner_width =
       if home then content else max 1 (content - (2 * session_pad))
     in
@@ -27946,13 +27975,14 @@ let cursor_of_state state =
       else inner_width
     in
     let prompt_left = (inner_width - prompt_width + 1) / 2 in
-    let padding = if prompt_width < 44 then 1 else 2 in
-    let visual = prompt_visual ~prompt_width ~height:body_height state in
+    let padding = narrow_pad (width state) in
+    let visual = prompt_visual ~terminal_width:(width state) ~prompt_width
+      ~height:body_height state in
     (* FindBar input row: one shown row, cursor after the query
        prefix (tail-windowed like the bar) *)
     let col, shown, visible_index =
       if state.find_open && not home then
-        let inner = max 0 (prompt_width - 1 - padding) in
+        let inner = max 0 (prompt_width - 1 - (2 * padding)) in
         let cursor =
           max 0 (min state.find_cursor (String.length state.find_query))
         in
@@ -28013,10 +28043,10 @@ let cursor_of_state state =
           + (if state.reply_target <> None then 2 else 0)
         in
         (* same footer row count as content_lines_inner: the
-           builtin home footer is 2/1/0 rows by terminal size *)
+           builtin home footer is 3/1/0 rows by terminal size *)
         let home_footer_rows =
           if builtin_disabled state "opencode.home.footer" then 0
-          else if height state >= 16 && width state >= 44 then 2
+          else if height state >= 16 && width state >= 44 then 3
           else if height state >= 14 && width state >= 44 then 1
           else 0
         in
