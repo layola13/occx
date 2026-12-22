@@ -83,12 +83,8 @@ let placeholder_visible ~terminal_width state =
   let shown =
     Tui_util.take_width (placeholder_text state) (max 1 width)
   in
-  let rec trim_end i =
-    if i > 0 && (shown.[i - 1] = ' ' || shown.[i - 1] = '\t') then
-      trim_end (i - 1)
-    else i
-  in
-  String.sub shown 0 (trim_end (String.length shown))
+  (* .trimEnd() is JS whitespace, NBSP/U+3000/U+FEFF included *)
+  Tui_input.trim_end_unicode shown
 
 (* config/keybind.ts: leader ctrl+x, app.exit ctrl+c/ctrl+d/<leader>q,
    command.palette.show ctrl+p, agent.cycle shift+tab,
@@ -194,6 +190,24 @@ let metadata_layout_text layout =
   in
   String.concat " " parts
 
+(* metadata.tsx text(): the fit measure counts provider/variant
+   even with no model (the render gates them on the model box,
+   the layout measure does not) *)
+let metadata_measure_text layout =
+  let parts =
+    (if layout.m_agent <> "" then [ layout.m_agent ] else [])
+    @ (if layout.m_auto then [ "auto" ] else [])
+    @ (if layout.m_model <> "" then
+         (if layout.m_agent <> "" then [ "\u{00b7}" ] else [])
+         @ [ layout.m_model ]
+       else [])
+    @ (if layout.m_provider <> "" then [ layout.m_provider ] else [])
+    @ (match layout.m_variant with
+       | Some variant -> [ "\u{00b7}"; variant ]
+       | None -> [])
+  in
+  String.concat " " parts
+
 let metadata_layout ~width ~terminal_width state =
   match state.mode with
   | Shell ->
@@ -230,7 +244,7 @@ let metadata_layout ~width ~terminal_width state =
       match
         List.find_opt
           (fun layout ->
-            Tui_util.string_width (metadata_layout_text layout) <= width)
+            Tui_util.string_width (metadata_measure_text layout) <= width)
           candidates
       with
       | Some layout -> layout

@@ -1168,6 +1168,13 @@ let entry_to_json (entry : Tui_input.history_entry) =
     | Tui_input.Normal -> [])
 
 let entry_of_json json =
+  (* parsePromptInfo keeps whatever JSON numbers the file holds;
+     a float/exponent offset (1.5, 1e3) must not crash the load *)
+  let offset = function
+    | Json.Number raw ->
+        Option.map int_of_float (float_of_string_opt raw)
+    | _ -> None
+  in
   match (Json.find "text" json, Json.find "pasted" json) with
   | Some (Json.String text), Some (Json.Array pasted_items) ->
       let pasted =
@@ -1180,14 +1187,11 @@ let entry_of_json json =
                     Json.find "end" source,
                     Json.find "text" source )
                 with
-                | Some (Json.Number start), Some (Json.Number stop), Some (Json.String label) ->
-                    Some
-                      {
-                        Tui_input.text;
-                        label;
-                        start = int_of_string start;
-                        stop = int_of_string stop;
-                      }
+                | Some start, Some stop, Some (Json.String label) -> (
+                    match (offset start, offset stop) with
+                    | Some start, Some stop ->
+                        Some { Tui_input.text; label; start; stop }
+                    | _ -> None)
                 | _ -> None)
             | _ -> None)
           pasted_items
@@ -1207,13 +1211,14 @@ let entry_of_json json =
                     in
                     let start =
                       match get "start" with
-                      | Some (Json.Number n) -> int_of_string n
-                      | _ -> 0
+                      | Some value -> Option.value (offset value) ~default:0
+                      | None -> 0
                     in
                     let stop =
                       match get "end" with
-                      | Some (Json.Number n) -> int_of_string n
-                      | _ -> start
+                      | Some value ->
+                          Option.value (offset value) ~default:start
+                      | None -> start
                     in
                     let label =
                       match get "text" with
@@ -1246,8 +1251,10 @@ let entry_of_json json =
                 Json.find "end" mention,
                 Json.find "text" mention )
             with
-            | Some (Json.Number start), Some (Json.Number stop), Some (Json.String text) ->
-                Some (int_of_string start, int_of_string stop, text)
+            | Some start, Some stop, Some (Json.String text) -> (
+                match (offset start, offset stop) with
+                | Some start, Some stop -> Some (start, stop, text)
+                | _ -> None)
             | _ -> None)
         | None -> None
       in

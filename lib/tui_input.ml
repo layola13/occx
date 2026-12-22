@@ -897,6 +897,25 @@ let slash_trigger text cursor =
   in
   find (String.length before - 1)
 
+(* prompt/parse.ts parseSlashHead(text, /\s/): the head must start
+   at offset 0 (a leading space makes it an ordinary prompt), the
+   separator is any JS whitespace, and arguments are verbatim
+   after that one separator. "/" alone has an empty name. *)
+let slash_head_js text =
+  if text = "" || text.[0] <> '/' then None
+  else
+    let rec find i =
+      if i >= String.length text then None
+      else if is_whitespace_cp (cp_at text i) then Some (i, next_cp text i)
+      else find (next_cp text i)
+    in
+    match find 1 with
+    | None -> Some (String.sub text 1 (String.length text - 1), "")
+    | Some (split, after) ->
+        Some
+          ( String.sub text 1 (split - 1),
+            String.sub text after (String.length text - after) )
+
 (* prompt/autocomplete.tsx: fuzzysort.go over value (trimEnd),
    description for slash commands only, and aliases joined with a
    space; threshold 0.5 for references, 0 for commands, limit 10;

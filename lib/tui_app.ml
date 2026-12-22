@@ -8996,21 +8996,34 @@ and dispatch_command state command =
       in
       if blocked then (state, Continue)
       else
-      (* submit("queue"): shell mode, exit words and slash
-         commands cannot be queued; the admitted text is the
-         expanded prompt (pasted chips unfolded), untrimmed *)
+      (* submit("queue"): shell mode, exit words and argument
+         slash commands cannot be queued (prompt/index.tsx
+         argumentSlash: only keymap commands with slash.arguments
+         -- cd/rename/btw and plugin equivalents, head at offset 0
+         of the untrimmed expanded text, /\s/ separator). A
+         non-argument slash (/new, /quit) queues as a literal
+         prompt text. *)
       let raw = Tui_input.expanded_text state.input in
       let text = Tui_input.trim_unicode raw in
+      let argument_slash =
+        match Tui_input.slash_head_js raw with
+        | None -> false
+        | Some (name, _) ->
+            name = "cd"
+            || (name = "rename" && not (is_home state))
+            || (name = "btw"
+                && not (List.mem "opencode.btw" state.plugin_disabled))
+            || List.exists
+                 (fun (o : Tui_input.completion_option) ->
+                   o.takes_arguments
+                   && (o.value = name || List.mem name o.aliases))
+                 (candidates_for state).commands
+      in
       if text = "" then (state, Continue)
       else if
         state.input.Tui_input.mode = Tui_input.Shell
         || text = "exit" || text = "quit" || text = ":q"
-        || (String.length text > 1 && text.[0] = '/'
-            && Tui_slash.resolve
-                 (match String.index_opt text ' ' with
-                  | Some i -> String.sub text 1 (i - 1)
-                  | None -> String.sub text 1 (String.length text - 1))
-               <> None)
+        || argument_slash
       then
         ( show_toast state
             (Tui_screens.toast_make ~variant:Tui_screens.Toast_warning
@@ -9021,16 +9034,10 @@ and dispatch_command state command =
            session.command with delivery queue admits the
            expanded prompt text parked until the turn ends *)
         let expanded =
-          if String.length text > 1 && text.[0] = '/' then
-            let body = String.sub text 1 (String.length text - 1) in
-            let name, raw_args =
-              match String.index_opt body ' ' with
-              | Some i ->
-                  ( String.sub body 0 i,
-                    String.sub body (i + 1)
-                      (String.length body - i - 1) )
-              | None -> (body, "")
-            in
+          (* slashHead on the untrimmed inputText (/\s/): a leading
+             space or a tab/NBSP separator decides command-ness *)
+          match Tui_input.slash_head_js raw with
+          | Some (name, raw_args) when name <> "" -> (
             match
               !server_command_hook
                 ~session_id:(Session.id (tui state).Tui.session)
@@ -9039,8 +9046,8 @@ and dispatch_command state command =
             | Some (Ok (Some expanded)) -> `Text expanded
             | Some (Ok None) -> `Handled
             | Some (Error message) -> `Error message
-            | None -> `Text raw
-          else `Text raw
+            | None -> `Text raw)
+          | _ -> `Text raw
         in
         (match expanded with
         | `Handled -> (state, Continue)
@@ -14273,10 +14280,6 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
                    | Some description -> " " ^ collapse description
                    | None -> ""
                in
-               let display =
-                 if confirming then "Press ctrl+d to confirm"
-                 else option.display
-               in
                let kind =
                  if confirming then ""
                  else
@@ -14285,6 +14288,21 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
                    | Tui_input.OAgent -> "agent"
                    | Tui_input.OReference -> "reference"
                    | Tui_input.OFile | Tui_input.OCommand -> ""
+               in
+               (* autocomplete.tsx row: display is
+                  Locale.truncateMiddle(display, contentWidth),
+                  contentWidth = width - 4 - (label + 2), so a long
+                  @file path keeps its tail instead of only its head *)
+               let content_width =
+                 max 1
+                   (width - 4
+                   - if kind = "" then 0 else Tui.text_width kind + 2)
+               in
+               let display =
+                 Tui_util.truncate_middle
+                   (if confirming then "Press ctrl+d to confirm"
+                    else option.display)
+                   content_width
                in
                let bg =
                  if confirming then
@@ -15270,8 +15288,11 @@ let queued_dock_lines ?color ~width state =
       in
       let label = Printf.sprintf "%d queued" count in
       let inner = max 1 (width - 1 - 4) in
+      (* QueuedPromptDock: the " · next" suffix only shows for a
+         non-empty next text *)
       let visible =
-        Tui.truncate inner (label ^ " \u{00b7} " ^ next)
+        Tui.truncate inner
+          (if next = "" then label else label ^ " \u{00b7} " ^ next)
       in
       let rendered =
         styled ?color state ~fg:theme.Tui_theme.text_base label

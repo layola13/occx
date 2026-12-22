@@ -8,7 +8,8 @@ open Ocaml_opencode_lib
    - leader+return = queue: parked, "N queued · next" dock above
      the composer, delivered one at a time after the turn.
    - Blank Enter steers the next queued prompt.
-   - Shell/exit/slash cannot be queued. *)
+   - Shell/exit/argument-slash cannot be queued (par294:
+     non-argument slash queues as a literal prompt). *)
 
 let assert_ cond msg = if not cond then failwith msg
 
@@ -156,16 +157,16 @@ let () =
     (List.length (List.filter (fun t -> t = "steer me") texts) = 1)
     "steer admitted once";
 
-  (* slash cannot be queued *)
+  (* argument slash cannot be queued *)
   let _session, state = make_state () in
   let state, _ = Tui_app.submit_prompt state "busy" in
   let state =
     { state with
-      input = { state.input with text = "/models"; cursor = 7 };
+      input = { state.input with text = "/cd /tmp"; cursor = 8 };
     }
   in
   let state, _ = Tui_app.dispatch_command state "prompt.queue" in
-  assert_ (state.queued = []) "slash not queued";
+  assert_ (state.queued = []) "argument slash not queued";
   assert_ (contains (render state) "This prompt cannot be queued")
     "cannot queue toast";
 
