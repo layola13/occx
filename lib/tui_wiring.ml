@@ -915,12 +915,13 @@ let todos_of_session session =
                                     }
                               | _ -> None)
                             items
-                    (* sidebar_todo.rs todo_input(): a completed
-                       call without a "todos" key is skipped, the
-                       earlier list stands; a non-array value
-                       clears it *)
-                    | Some _ -> found := []
-                    | None -> ())
+                    (* util/todo.ts sessionTodos + parseTodos: the
+                       latest completed call supplies the list, so
+                       a missing "todos" key (parseTodos of
+                       undefined) or a non-array value clears it.
+                       cli-rs sidebar_todo.rs skips a missing key;
+                       TS is the shipped surface and wins. *)
+                    | Some _ | None -> found := [])
                 | _ -> ())
               content
         | _ -> ())

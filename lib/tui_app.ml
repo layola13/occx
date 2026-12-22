@@ -1508,7 +1508,7 @@ let subagent_label _state (entry : Tui_dialog.session_entry) prefix =
     List.filter_map
       (fun item -> item)
       [
-        (if Float.is_finite cost && cost > 0. then
+        (if cost > 0. then
            Some (Tui_util.money cost)
          else None);
         (if drive_running entry.id then Some (I18n.tr "Running") else None);
