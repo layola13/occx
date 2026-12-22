@@ -1639,6 +1639,7 @@ let transcript_lines ?color ?diff_view ?diff_wrap ?find ?subagent_costs
       ~verbosity:(verbosity_of_tui tui) ~grouping:(grouping_of_tui tui)
       ~markdown:(markdown_of_tui tui)
       ~tps:tui.tps_show
+      ~turn_tokens:(Tui_message.turn_tokens_of_string tui.debug_turn_tokens)
       ~expanded_groups:state.expanded_reasoning_groups
       ~compaction_fold:tui.compaction_fold ?find ?subagent_costs
       ?model_names ?subagent_running ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory)
@@ -1690,6 +1691,7 @@ let transcript_total ?color ?diff_view ?diff_wrap ?find ?subagent_costs
       ~verbosity:(verbosity_of_tui tui) ~grouping:(grouping_of_tui tui)
       ~markdown:(markdown_of_tui tui)
         ~tps:tui.tps_show
+        ~turn_tokens:(Tui_message.turn_tokens_of_string tui.debug_turn_tokens)
         ~expanded_groups:state.expanded_reasoning_groups
         ~compaction_fold:tui.compaction_fold ?find ?subagent_costs
         ?model_names ?subagent_running ?directory:(match directory with Some _ as v -> v | None -> Some tui.directory)
@@ -1752,6 +1754,7 @@ let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lin
       ~verbosity:(verbosity_of_tui tui) ~grouping:(grouping_of_tui tui)
       ~markdown:(markdown_of_tui tui)
       ~tps:tui.tps_show
+      ~turn_tokens:(Tui_message.turn_tokens_of_string tui.debug_turn_tokens)
       ~expanded_groups:state.expanded_reasoning_groups
       ~compaction_fold:tui.compaction_fold ?find ?subagent_costs
       ?model_names ?subagent_running ~frame:state.frame

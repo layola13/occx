@@ -1305,6 +1305,7 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
       ~context_limits:data.context_limits
       ~cache_support_models:data.cache_support
       ~tps_show:data.screens.session_tps
+      ~debug_turn_tokens:data.screens.debug_turn_tokens
       ~animations:
         (match
            List.find_opt

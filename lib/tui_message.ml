@@ -36,6 +36,22 @@ type verbosity = Low | Medium | High
    individually. Default auto (grouping !== "none"). *)
 type grouping_mode = Grouping_auto | Grouping_none
 
+(* config debug.turn_tokens (rows.ts turnTokens +
+   routes/session/index.tsx TurnTokenUsage): off by default,
+   true shows the per-turn token row, "verbose" also lists
+   each tool-call step's tools when expanded. *)
+type turn_tokens_mode = Turn_tokens_off | Turn_tokens_on | Turn_tokens_verbose
+
+let turn_tokens_of_string = function
+  | "verbose" -> Turn_tokens_verbose
+  | "on" | "true" -> Turn_tokens_on
+  | _ -> Turn_tokens_off
+
+let string_of_turn_tokens = function
+  | Turn_tokens_off -> "off"
+  | Turn_tokens_on -> "on"
+  | Turn_tokens_verbose -> "verbose"
+
 let verbosity_of_string = function
   | "medium" -> Medium
   | "high" -> High
@@ -6558,6 +6574,10 @@ type transcript_entry = {
   te_part_index : int;
   te_part : Message.assistant_content option;
   te_footer : bool;
+  (* rows.ts turn-usage row: the turn's assistant steps plus
+     the previous turn's last cache usage (read, model) *)
+  te_turn_usage :
+    (Message.t list * (float * Message.model_ref) option) option;
 }
 
 type transcript_node =
@@ -6605,13 +6625,353 @@ let part_group_path ~verbosity (part : Message.assistant_content) =
       else [ GExploration ]
   | Message.Tool _ -> if verbosity = Low then [ GActivity ] else []
 
-let entries_of_messages ~verbosity messages =
+
+(* routes/session/rows.ts cacheReuseDrop: fewer cached tokens
+   than the previous step of the same model (provider/id/variant)
+   is a likely cache bust; OpenAI reads moving between one and
+   two 1,024-token buckets are not a material loss. *)
+let cache_reuse_drop previous current =
+  match previous with
+  | None -> None
+  | Some (previous_read, (previous_model : Message.model_ref)) ->
+      let current_read, (current_model : Message.model_ref) = current in
+      if
+        previous_model.providerID <> current_model.providerID
+        || previous_model.id <> current_model.id
+        || previous_model.variant <> current_model.variant
+      then None
+      else
+        let drop = previous_read -. current_read in
+        if
+          current_model.providerID = "openai" && drop >= 1024.
+          && drop <= 2048.
+        then None
+        else if drop > 0. then Some drop
+        else None
+
+(* Number.toLocaleString for token counts: thousands separators *)
+let locale_int value =
+  let rounded = int_of_float (Float.round value) in
+  let sign = if rounded < 0 then "-" else "" in
+  let digits = string_of_int (abs rounded) in
+  let length = String.length digits in
+  let buf = Buffer.create (length + (length / 3) + 1) in
+  Buffer.add_string buf sign;
+  String.iteri
+    (fun index char ->
+      if index > 0 && (length - index) mod 3 = 0 then Buffer.add_char buf ',';
+      Buffer.add_char buf char)
+    digits;
+  Buffer.contents buf
+
+let turn_usage_key first_message_id = "turn-usage:" ^ first_message_id
+
+(* routes/session/index.tsx turnTokenToolSummary *)
+let turn_token_tool_summary (part : Message.assistant_content) =
+  match part with
+  | Message.Tool { state; _ } -> (
+      match state with
+      | Message.Streaming { input } -> input
+      | _ ->
+          let input = tool_input state in
+          let primitive = function
+            | Message.String value -> Some value
+            | Message.Int value -> Some (string_of_int value)
+            | Message.Float value ->
+                Some
+                  (if Float.is_integer value then
+                     string_of_int (int_of_float value)
+                   else string_of_float value)
+            | Message.Bool value -> Some (string_of_bool value)
+            | _ -> None
+          in
+          let entries =
+            List.filter_map
+              (fun (key, value) ->
+                Option.map (fun text -> (key, text)) (primitive value))
+              input
+          in
+          let primary_key =
+            List.find_opt
+              (fun key -> List.mem_assoc key input)
+              [
+                "command";
+                "id";
+                "pattern";
+                "url";
+                "query";
+                "path";
+                "description";
+                "code";
+              ]
+          in
+          let primary =
+            match primary_key with
+            | Some key -> List.assoc_opt key entries
+            | None -> None
+          in
+          let details =
+            entries
+            |> List.filter (fun (key, _) -> Some key <> primary_key)
+            |> List.map (fun (key, value) -> key ^ ": " ^ value)
+          in
+          (match primary with Some value -> [ value ] | None -> [])
+          @ details
+          |> List.filter (fun text -> text <> "")
+          |> String.concat "  ")
+  | _ -> ""
+
+(* routes/session/index.tsx TurnTokenUsage: collapsed one-line
+   summary (paddingLeft 3, "+/- Tokens: N steps - latest: X new
+   - Y cached (Z%) - T total", cache-bust warning), expanded
+   per-step table; verbose lists a tool-call step's tools.
+   [steps] are the turn's assistant messages, [previous_cache]
+   the previous turn's last (cache.read, model). *)
+let turn_usage_lines ?(color = true) ?(theme = Tui_theme.default)
+    ?(expanded = false) ?(verbose = false) ~width ~steps ~previous_cache ()
+    =
+  let muted = theme.Tui_theme.text_muted in
+  let warning = theme.Tui_theme.text_feedback_warning.base in
+  let previous = ref previous_cache in
+  let rows =
+    List.filter_map
+      (fun message ->
+        match message with
+        | Message.Assistant { tokens = Some tokens; finish; model; content; _ }
+          ->
+            let total =
+              tokens.Message.input +. tokens.output +. tokens.reasoning
+              +. tokens.cache_read +. tokens.cache_write
+            in
+            if total = 0. then None
+            else
+              let current = (tokens.cache_read, model) in
+              let reuse_drop = cache_reuse_drop !previous current in
+              previous := Some current;
+              Some
+                ( (match finish with
+                   | Some "tool-calls" -> "tool-call"
+                   | Some finish -> finish
+                   | None -> "unknown"),
+                  total -. tokens.cache_read,
+                  tokens.cache_read,
+                  (match
+                     Tui_util.cache_hit_percent ~input:tokens.input
+                       ~cache_read:tokens.cache_read
+                       ~cache_write:tokens.cache_write
+                   with
+                   | Some percent -> percent ^ "%"
+                   | None -> "\u{2014}"),
+                  total,
+                  reuse_drop,
+                  if verbose && finish = Some "tool-calls" then
+                    List.filter
+                      (function Message.Tool _ -> true | _ -> false)
+                      content
+                  else [] )
+        | _ -> None)
+      steps
+  in
+  match rows with
+  | [] -> []
+  | _ ->
+      let count = List.length rows in
+      let _, latest_new, latest_cached, latest_hit, latest_total, _, _ =
+        List.nth rows (count - 1)
+      in
+      let busts =
+        List.fold_left
+          (fun acc (_, _, _, _, _, drop, _) ->
+            if drop <> None then acc + 1 else acc)
+          0 rows
+      in
+      let header =
+        "   "
+        ^ styled ~color muted (if expanded then "- " else "+ ")
+        ^ Tui_theme.style ~enabled:color ~fg:muted ~bold:true "Tokens"
+        ^ styled ~color muted
+            (Printf.sprintf
+               ": %d %s \u{00b7} latest: %s new \u{00b7} %s cached%s \
+                \u{00b7} %s total"
+               count
+               (if count = 1 then "step" else "steps")
+               (locale_int latest_new) (locale_int latest_cached)
+               (if latest_hit = "\u{2014}" then ""
+                else " (" ^ latest_hit ^ ")")
+               (locale_int latest_total))
+        ^ (if busts = 0 then ""
+           else
+             styled ~color warning
+               (Printf.sprintf " \u{00b7} ! %d likely cache %s" busts
+                  (if busts = 1 then "bust" else "busts")))
+      in
+      if not expanded then [ header ]
+      else
+        let column label values =
+          List.fold_left
+            (fun acc value -> max acc (String.length value))
+            (String.length label) values
+        in
+        let step_w =
+          column "Step" (List.map (fun (finish, _, _, _, _, _, _) -> finish) rows)
+        in
+        let new_w =
+          column "New"
+            (List.map (fun (_, value, _, _, _, _, _) -> locale_int value) rows)
+        in
+        let cached_w =
+          column "Cached"
+            (List.map (fun (_, _, value, _, _, _, _) -> locale_int value) rows)
+        in
+        let hit_w =
+          column "Hit" (List.map (fun (_, _, _, hit, _, _, _) -> hit) rows)
+        in
+        let total_w =
+          column "Total"
+            (List.map (fun (_, _, _, _, value, _, _) -> locale_int value) rows)
+        in
+        let pad_end width text =
+          text ^ String.make (max 0 (width - String.length text)) ' '
+        in
+        let pad_start width text =
+          String.make (max 0 (width - String.length text)) ' ' ^ text
+        in
+        let table_header =
+          "     "
+          ^ Tui_theme.style ~enabled:color ~fg:muted ~italic:true
+              (pad_end (step_w + 2) "Step"
+              ^ pad_start new_w "New" ^ "  " ^ pad_start cached_w "Cached"
+              ^ "  " ^ pad_start hit_w "Hit" ^ "  "
+              ^ pad_start total_w "Total")
+        in
+        let step_lines =
+          List.concat_map
+            (fun (finish, new_tokens, cached, hit, total, drop, tools) ->
+              let row =
+                "     " ^ styled ~color muted (pad_end (step_w + 2) finish)
+                ^ Tui_theme.style ~enabled:color ~fg:muted ~bold:true
+                    (pad_start new_w (locale_int new_tokens))
+                ^ styled ~color muted
+                    ("  "
+                    ^ pad_start cached_w (locale_int cached)
+                    ^ "  " ^ pad_start hit_w hit ^ "  "
+                    ^ pad_start total_w (locale_int total))
+              in
+              let tool_lines =
+                match tools with
+                | [] -> []
+                | _ ->
+                    let name_width =
+                      List.fold_left
+                        (fun acc part ->
+                          match part with
+                          | Message.Tool { name; _ } ->
+                              max acc (String.length name)
+                          | _ -> acc)
+                        0 tools
+                      + 2
+                    in
+                    List.concat_map
+                      (fun part ->
+                        match part with
+                        | Message.Tool { name; _ } ->
+                            let summary = turn_token_tool_summary part in
+                            let indent = String.make (7 + name_width) ' ' in
+                            let wrapped =
+                              wrap
+                                (max 1 (width - 7 - name_width))
+                                summary
+                            in
+                            List.mapi
+                              (fun index line ->
+                                if index = 0 then
+                                  "       "
+                                  ^ Tui_theme.style ~enabled:color ~fg:muted
+                                      ~bold:true (pad_end name_width name)
+                                  ^ styled ~color muted line
+                                else indent ^ styled ~color muted line)
+                              wrapped
+                        | _ -> [])
+                      tools
+              in
+              let bust_line =
+                match drop with
+                | None -> []
+                | Some drop ->
+                    [
+                      "     "
+                      ^ styled ~color warning
+                          (Printf.sprintf
+                             "! Likely cache bust: %s fewer cached tokens \
+                              than the previous step"
+                             (locale_int drop));
+                    ]
+              in
+              row :: (tool_lines @ bust_line))
+            rows
+        in
+        header :: table_header :: step_lines
+
+let entries_of_messages ~verbosity ?(turn_tokens = Turn_tokens_off) messages =
   let entries = ref [] in
   let push entry path = entries := (entry, path) :: !entries in
+  let plain message =
+    {
+      te_message = message;
+      te_part_index = -1;
+      te_part = None;
+      te_footer = false;
+      te_turn_usage = None;
+    }
+  in
+  (* rows.ts reduceSessionRows: turn-usage accumulation (only
+     with debug.turn_tokens) and shownError, the error already on
+     screen from the turn's last step or compaction, which an
+     idle marker repeating it must not show again. Without any
+     idle marker, history predates markers and a turn ends with
+     its terminal step; with markers, steers keep the turn open
+     until the marker closes it. *)
+  let legacy =
+    not
+      (List.exists (function Message.Idle _ -> true | _ -> false) messages)
+  in
+  let usage_steps = ref [] in
+  let previous_turn_cache = ref None in
+  let shown_error = ref None in
+  let flush_turn owner =
+    if turn_tokens <> Turn_tokens_off then begin
+      let steps =
+        List.rev !usage_steps
+        |> List.filter (fun message ->
+               match message with
+               | Message.Assistant { tokens = Some tokens; _ } ->
+                   tokens.Message.input +. tokens.output +. tokens.reasoning
+                   +. tokens.cache_read +. tokens.cache_write
+                   > 0.
+               | _ -> false)
+      in
+      usage_steps := [];
+      match List.rev steps with
+      | [] -> ()
+      | last :: _ ->
+          push
+            {
+              (plain owner) with
+              te_turn_usage = Some (steps, !previous_turn_cache);
+            }
+            [];
+          (match last with
+           | Message.Assistant { tokens = Some tokens; model; _ } ->
+               previous_turn_cache := Some (tokens.cache_read, model)
+           | _ -> ())
+    end
+  in
   List.iter
     (fun message ->
       match message with
       | Message.Assistant { content; finish; error; retry; _ } ->
+          usage_steps := message :: !usage_steps;
+          shown_error := error;
           List.iteri
             (fun index part ->
               let skip =
@@ -6628,6 +6988,7 @@ let entries_of_messages ~verbosity messages =
                     te_part_index = index;
                     te_part = Some part;
                     te_footer = false;
+                    te_turn_usage = None;
                   }
                   (part_group_path ~verbosity part))
             content;
@@ -6639,14 +7000,19 @@ let entries_of_messages ~verbosity messages =
                | None -> false
           in
           if terminal || retry <> None then
-            push
-              {
-                te_message = message;
-                te_part_index = -1;
-                te_part = None;
-                te_footer = true;
-              }
-              []
+            push { (plain message) with te_footer = true } [];
+          if terminal && legacy then flush_turn message
+      | Message.Idle { error; _ } ->
+          let repeats_shown =
+            match (error, !shown_error) with
+            | Some error, Some shown ->
+                error.Message.type_ = shown.Message.type_
+                && error.message = shown.message
+            | _ -> false
+          in
+          if error <> None && not repeats_shown then push (plain message) [];
+          shown_error := None;
+          flush_turn message
       | Message.Synthetic { description; _ } ->
           (* rows.ts: synthetic without a description is dropped *)
           let described =
@@ -6660,23 +7026,18 @@ let entries_of_messages ~verbosity messages =
               else if verbosity = Low then [ GActivity; GInstructions ]
               else [ GInstructions ]
             in
-            push
-              {
-                te_message = message;
-                te_part_index = -1;
-                te_part = None;
-                te_footer = false;
-              }
-              path
-      | _ ->
-          push
-            {
-              te_message = message;
-              te_part_index = -1;
-              te_part = None;
-              te_footer = false;
-            }
-            [])
+            push (plain message) path
+      | Message.Compaction { status; _ } ->
+          (match status with
+           | Message.Compaction_running _ -> ()
+           | Message.Compaction_failed { error; _ } ->
+               shown_error := Some error
+           | Message.Compaction_completed _ ->
+               shown_error := None;
+               (* a completed compaction breaks cache continuity *)
+               previous_turn_cache := None);
+          push (plain message) []
+      | _ -> push (plain message) [])
     messages;
   List.rev !entries
 
@@ -6739,6 +7100,7 @@ type render_ctx = {
   rc_theme : Tui_theme.t;
   rc_thinking : thinking_mode;
   rc_tps : bool;
+  rc_turn_tokens : turn_tokens_mode;
   rc_expanded_reasoning : bool;
   rc_expanded_groups : string list;
   rc_markdown : markdown_mode;
@@ -6805,6 +7167,19 @@ let message_completed_of = function
 
 let render_entry ctx entry =
   let color = ctx.rc_color and theme = ctx.rc_theme and width = ctx.rc_width in
+  match entry.te_turn_usage with
+  | Some (steps, previous_cache) ->
+      let key =
+        turn_usage_key
+          (match steps with
+           | first :: _ -> Message.id first
+           | [] -> Message.id entry.te_message)
+      in
+      turn_usage_lines ~color ~theme
+        ~expanded:(List.mem key ctx.rc_expanded_groups)
+        ~verbose:(ctx.rc_turn_tokens = Turn_tokens_verbose)
+        ~width ~steps ~previous_cache ()
+  | None ->
   if entry.te_footer then
     let message = entry.te_message in
     let metric_duration, tokens_per_second =
@@ -7103,7 +7478,9 @@ let part_id_of_entry entry =
           Some (kind ^ ":" ^ string_of_int ordinal)
       | _ -> None)
   | Some (Message.Compaction_part _) -> None
-  | None -> if entry.te_footer then None else Some "message"
+  | None ->
+      if entry.te_footer || entry.te_turn_usage <> None then None
+      else Some "message"
 
 (* anchors.ts entryRef *)
 let entry_anchor_target entry =
@@ -7321,6 +7698,25 @@ let rec render_node ?(level = 0) ctx node =
       let lines = render_entry ctx entry in
       ( lines,
         (tool_toggle_spans ctx level entry lines
+        @ (match entry.te_turn_usage with
+           | Some (steps, _) when lines <> [] ->
+               let key =
+                 turn_usage_key
+                   (match steps with
+                    | first :: _ -> Message.id first
+                    | [] -> Message.id entry.te_message)
+               in
+               [
+                 {
+                   span_key = key;
+                   span_offset = 0;
+                   span_height = 1;
+                   span_expanded = List.mem key ctx.rc_expanded_groups;
+                   (* header click only; never the sticky header *)
+                   span_level = level + 1;
+                 };
+               ]
+           | _ -> [])
         @
         if compaction_foldable ctx entry.te_message then
            [
@@ -7634,7 +8030,10 @@ let rec render_node ?(level = 0) ctx node =
    Returns chunks in message order plus summary rows as
    (key, chunk_index, offset_in_chunk). *)
 let render_projection ctx messages =
-  let entries = entries_of_messages ~verbosity:ctx.rc_verbosity messages in
+  let entries =
+    entries_of_messages ~verbosity:ctx.rc_verbosity
+      ~turn_tokens:ctx.rc_turn_tokens messages
+  in
   let nodes = build_nodes entries in
   let chunk_of_message =
     let table = Hashtbl.create 64 in
@@ -7657,12 +8056,16 @@ let render_projection ctx messages =
           | [] -> assert false
         in
         let chunk_index = chunk_of_message first_entry.te_message in
-        let lines =
-          if first_entry.te_footer && chunks.(chunk_index) <> [] then
-            "" :: lines
-          else lines
+        (* SessionRowView marginTop 1: footer and turn-usage
+           rows keep a blank row above them inside a chunk *)
+        let separated =
+          (first_entry.te_footer || first_entry.te_turn_usage <> None)
+          && chunks.(chunk_index) <> []
         in
-        let offset = List.length chunks.(chunk_index) in
+        let lines = if separated then "" :: lines else lines in
+        let offset =
+          List.length chunks.(chunk_index) + if separated then 1 else 0
+        in
         chunks.(chunk_index) <- append_tail chunks.(chunk_index) lines;
         List.iter
           (fun span ->
@@ -7683,7 +8086,8 @@ let render_projection ctx messages =
   (Array.to_list chunks, List.rev !summaries, List.rev !anchors)
 
 let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
-    ?(thinking = Hide) ?(tps = true) ?(expanded_reasoning = false)
+    ?(thinking = Hide) ?(tps = true) ?(turn_tokens = Turn_tokens_off)
+    ?(expanded_reasoning = false)
     ?(expanded_groups = []) ?(markdown = Rendered) ?(animations = not (Gc_policy.minimal_ui ()))
     ?(frame = 0) ?(agent_index = 0) ?model_name ?duration
     ?(copy_icons = false) ?copied_id ?diff_view ?diff_wrap ?(pending = false)
@@ -7695,6 +8099,7 @@ let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
     rc_theme = theme;
     rc_thinking = thinking;
     rc_tps = tps;
+    rc_turn_tokens = turn_tokens;
     rc_expanded_reasoning = expanded_reasoning;
     rc_expanded_groups = expanded_groups;
     rc_markdown = markdown;
@@ -7720,12 +8125,12 @@ let make_render_ctx ?(color = true) ?(theme = Tui_theme.default)
     rc_metrics = turn_metrics_map messages;
   }
 
-let message_lines ?color ?theme ?thinking ?tps ?expanded_reasoning
+let message_lines ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
     ?duration ?tokens_per_second ?copy_icon ?diff_view ?diff_wrap ?pending
     ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width (message : Message.t) =
   let ctx =
-    make_render_ctx ?color ?theme ?thinking ?tps ?expanded_reasoning
+    make_render_ctx ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
       ?duration ~copy_icons:(copy_icon <> None)
       ?copied_id:
@@ -7764,11 +8169,11 @@ let chunk_height lines =
 (* Summary rows in history-body coordinates (each non-empty chunk
    followed by one blank separator): (group key, row). The app
    maps a click on a summary row back to its disclosure key. *)
-let group_summary_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
+let group_summary_rows ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
     ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages =
   let ctx =
-    make_render_ctx ?color ?theme ?thinking ?tps ?expanded_reasoning
+    make_render_ctx ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
       ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages
   in
@@ -7803,7 +8208,7 @@ let group_summary_spans_cache :
     (Message.t list * string * summary_span list) option ref =
   ref None
 
-let group_summary_spans ?color ?theme ?thinking ?tps ?expanded_reasoning
+let group_summary_spans ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
     ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages =
   let cache_key =
@@ -7830,6 +8235,9 @@ let group_summary_spans ?color ?theme ?thinking ?tps ?expanded_reasoning
        | Some find -> Option.value find.fv_found ~default:""
        | None -> "")
       (Option.value directory ~default:"")
+    ^ "|"
+    ^ string_of_turn_tokens
+        (Option.value turn_tokens ~default:Turn_tokens_off)
   in
   match !group_summary_spans_cache with
   | Some (cached_messages, cached_key, spans)
@@ -7837,7 +8245,7 @@ let group_summary_spans ?color ?theme ?thinking ?tps ?expanded_reasoning
       spans
   | _ ->
       let ctx =
-        make_render_ctx ?color ?theme ?thinking ?tps ?expanded_reasoning
+        make_render_ctx ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
           ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
           ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages
       in
@@ -7875,7 +8283,7 @@ let timeline_anchors_cache :
     (Message.t list * string * timeline_anchor list) option ref =
   ref None
 
-let timeline_anchors ?color ?theme ?thinking ?tps ?expanded_reasoning
+let timeline_anchors ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
     ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages =
   let cache_key =
@@ -7902,6 +8310,9 @@ let timeline_anchors ?color ?theme ?thinking ?tps ?expanded_reasoning
        | Some find -> Option.value find.fv_found ~default:""
        | None -> "")
       (Option.value directory ~default:"")
+    ^ "|"
+    ^ string_of_turn_tokens
+        (Option.value turn_tokens ~default:Turn_tokens_off)
   in
   match !timeline_anchors_cache with
   | Some (cached_messages, cached_key, anchors)
@@ -7909,7 +8320,7 @@ let timeline_anchors ?color ?theme ?thinking ?tps ?expanded_reasoning
       anchors
   | _ ->
   let ctx =
-    make_render_ctx ?color ?theme ?thinking ?tps ?expanded_reasoning
+    make_render_ctx ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
       ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages
   in
@@ -8040,14 +8451,14 @@ let message_cache_id = Message.id
    assignment/signatures are built once per (messages, verbosity).
    Disclosure state rides in the per-chunk cache params. *)
 let projection_cache :
-    (Message.t list * verbosity * transcript_node list array * string array
-     * bool array)
+    (Message.t list * verbosity * turn_tokens_mode
+     * transcript_node list array * string array * bool array)
     option
     ref =
   ref None
 
 let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
-    ?expanded_reasoning
+    ?(turn_tokens = Turn_tokens_off) ?expanded_reasoning
     ?(expanded_groups = []) ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?(copy_icons = false) ?copied_id ?diff_view ?diff_wrap
     ?(verbosity = Low) ?(grouping = Grouping_auto)
@@ -8056,7 +8467,8 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
   let thinking_mode = Option.value thinking ~default:Hide in
   let theme_value = Option.value theme ~default:Tui_theme.default in
   let ctx =
-    make_render_ctx ?color ?theme ?thinking ~tps ?expanded_reasoning
+    make_render_ctx ?color ?theme ?thinking ~tps ~turn_tokens
+      ?expanded_reasoning
       ~expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
       ?duration ~copy_icons ?copied_id ?diff_view ?diff_wrap ~verbosity
       ~grouping ~compaction_fold ?find ~subagent_costs ~model_names
@@ -8086,6 +8498,7 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
     ^ "|"
     ^ (match diff_wrap with Some Wrap_none -> "nowrap" | _ -> "wrap")
     ^ "|dir:" ^ Option.value directory ~default:""
+    ^ "|turn_tokens:" ^ string_of_turn_tokens turn_tokens
   in
   let metric_of message =
     Option.value
@@ -8248,9 +8661,39 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
       | Some (Message.Text _) -> "text"
       | _ -> "message"
     in
-    Printf.sprintf "%s:%d:%b:%s:%s" (Message.id entry.te_message)
+    let usage_sig =
+      match entry.te_turn_usage with
+      | None -> ""
+      | Some (steps, previous) ->
+          let step_sig message =
+            match message with
+            | Message.Assistant { tokens; model; finish; _ } ->
+                Printf.sprintf "%s:%s/%s/%s:%s:%s" (Message.id message)
+                  model.Message.providerID model.id
+                  (Option.value model.variant ~default:"")
+                  (Option.value finish ~default:"")
+                  (match tokens with
+                   | Some tokens ->
+                       Printf.sprintf "%.0f,%.0f,%.0f,%.0f,%.0f"
+                         tokens.Message.input tokens.output tokens.reasoning
+                         tokens.cache_read tokens.cache_write
+                   | None -> "-")
+            | _ -> Message.id message
+          in
+          "|usage:"
+          ^ String.concat ";" (List.map step_sig steps)
+          ^ ":"
+          ^ (match previous with
+             | Some (read, model) ->
+                 Printf.sprintf "%.0f:%s/%s/%s" read model.Message.providerID
+                   model.id
+                   (Option.value model.variant ~default:"")
+             | None -> "-")
+    in
+    Printf.sprintf "%s:%d:%b:%s:%s%s" (Message.id entry.te_message)
       entry.te_part_index entry.te_footer part_sig
       (String.concat "," (instruction_paths_of_message entry.te_message))
+      usage_sig
   in
   let node_signature node =
     match node with
@@ -8269,12 +8712,21 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
   in
   let chunk_nodes, chunk_signatures, chunk_static =
     match !projection_cache with
-    | Some (cached_messages, cached_verbosity, nodes, signatures, static)
+    | Some
+        ( cached_messages,
+          cached_verbosity,
+          cached_turn_tokens,
+          nodes,
+          signatures,
+          static )
       when cached_messages == messages && cached_verbosity = verbosity
+           && cached_turn_tokens = turn_tokens
            && Array.length nodes = List.length messages ->
         (nodes, signatures, static)
     | _ ->
-        let entries = entries_of_messages ~verbosity messages in
+        let entries =
+          entries_of_messages ~verbosity ~turn_tokens messages
+        in
         let nodes = build_nodes entries in
         let chunk_nodes = Array.make (List.length messages) [] in
         let chunk_signatures = Array.make (List.length messages) [] in
@@ -8327,7 +8779,12 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
         in
         projection_cache :=
           Some
-            (messages, verbosity, chunk_nodes, chunk_contexts, chunk_static);
+            ( messages,
+              verbosity,
+              turn_tokens,
+              chunk_nodes,
+              chunk_contexts,
+              chunk_static );
         (chunk_nodes, chunk_contexts, chunk_static)
   in
   (* Hoisted out of the per-message loop: a render_chunk /
@@ -8345,8 +8802,10 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
             | [] -> assert false
           in
           let node_lines =
-            if first_entry.te_footer && !lines <> [] then
-              "" :: node_lines
+            if
+              (first_entry.te_footer || first_entry.te_turn_usage <> None)
+              && !lines <> []
+            then "" :: node_lines
             else node_lines
           in
           lines := append_tail !lines node_lines
@@ -8491,21 +8950,21 @@ let message_chunks_lazy ?color ?theme ?thinking ?(tps = true)
   in
   chunks_loop 0 [] messages
 
-let message_chunks_tagged ?color ?theme ?thinking ?tps ?expanded_reasoning
+let message_chunks_tagged ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
     ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages =
-  message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
+  message_chunks_lazy ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
     ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages
   |> map_tail (fun (message, _, lines) -> (message, Lazy.force lines))
 
-let message_chunks ?color ?theme ?thinking ?tps ?expanded_reasoning
+let message_chunks ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
     ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages =
-  message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
+  message_chunks_lazy ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
     ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages
@@ -8515,12 +8974,12 @@ let message_chunks ?color ?theme ?thinking ?tps ?expanded_reasoning
    0-based within the history body (each non-empty chunk followed
    by one blank separator). The app layer maps a click on the
    copy glyph back to its message with this. *)
-let assistant_footer_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
+let assistant_footer_rows ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width
     messages =
   let chunks =
-    message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
+    message_chunks_lazy ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index
       ?model_name ?duration ~copy_icons:true ?diff_view ?diff_wrap ?verbosity
       ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages
@@ -8546,13 +9005,13 @@ let assistant_footer_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
    disclosure toggles / verbosity changes / auto-folds with
    these (routes/session setGroupExpanded + the fold effect keep
    the header, or the reader's place, on its viewport row). *)
-let message_row_starts ?color ?theme ?thinking ?tps ?expanded_reasoning
+let message_row_starts ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
     ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs
     ?model_names ?subagent_running ?directory ~width messages =
   let chunks =
-    message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
+    message_chunks_lazy ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index
       ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
       ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs
@@ -8566,11 +9025,11 @@ let message_row_starts ?color ?theme ?thinking ?tps ?expanded_reasoning
   in
   List.rev rows
 
-let render_messages ?color ?theme ?thinking ?tps ?expanded_reasoning
+let render_messages ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
     ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages =
-  message_chunks ?color ?theme ?thinking ?tps ?expanded_reasoning
+  message_chunks ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
     ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages
@@ -8584,14 +9043,14 @@ let render_messages ?color ?theme ?thinking ?tps ?expanded_reasoning
    visible_lines). [offset] None sticks to the bottom. Only
    visible lines are concatenated; off-screen chunks cost one
    cache lookup + length each. *)
-let render_messages_window ?color ?theme ?thinking ?tps
+let render_messages_window ?color ?theme ?thinking ?tps ?turn_tokens
     ?expanded_reasoning
     ?expanded_groups ?markdown ?animations ?frame ?agent_index
     ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
     ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width ~height ~offset messages =
   (* heights for all, lines only for the chunks the window shows *)
   let chunks =
-    message_chunks_lazy ?color ?theme ?thinking ?tps ?expanded_reasoning
+    message_chunks_lazy ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reasoning
       ?expanded_groups ?markdown ?animations ?frame ?agent_index
       ?model_name ?duration ?copy_icons ?copied_id ?diff_view ?diff_wrap
       ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ?directory ~width messages
