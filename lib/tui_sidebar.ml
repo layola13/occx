@@ -2644,6 +2644,13 @@ type composer = {
   open_ : bool;
   registered : composer_tab_id list;
   active_tab : composer_tab_id;
+  (* tabs.ts defaultTab: the tab requested when the picker
+     opened (openingTab / the footer pill's tab / a child's
+     "subagents"). pick() falls back to it -- not always to the
+     first tab -- when the active tab unregisters (the jobs tab
+     leaving as its last job ends) or when it registers late
+     and the user has not chosen a tab yet. *)
+  default_tab : composer_tab_id option;
   chosen : bool;
   entries : (composer_tab_id * string list) list;
   entry_ids : (composer_tab_id * string list) list;
@@ -2730,6 +2737,7 @@ let create_composer ?(open_ = false) ?(registered = [ Subagents; Shell ])
       open_;
       registered;
       active_tab;
+      default_tab;
       chosen = false;
       jobs_mixed = false;
       entries;

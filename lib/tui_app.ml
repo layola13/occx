@@ -1701,10 +1701,34 @@ let composer_with_live_jobs state =
       @ (if listed = [] then [] else [ Tui_sidebar.Jobs ])
       @ (if is_home state then [] else [ Tui_sidebar.Terminals ])
     in
-    let active_tab =
-      if List.mem composer.active_tab registered then composer.active_tab
-      else Tui_sidebar.Subagents
+    (* tabs.ts createComposerTabs: pick() lands on defaultTab
+       when it is registered, else the first tab. It runs when
+       the active tab unregisters (the jobs tab leaving as its
+       last job ends -- back to the requested tab, not always
+       Subagents) and when the requested tab registers late
+       before the user has chosen one. *)
+    let pick_tab =
+      match composer.default_tab with
+      | Some tab when List.mem tab registered -> tab
+      | _ -> (
+          match registered with
+          | [] -> Tui_sidebar.Subagents
+          | first :: _ -> first)
     in
+    let late_tab =
+      (not composer.chosen)
+      &&
+      match composer.default_tab with
+      | Some tab ->
+          tab <> composer.active_tab && List.mem tab registered
+      | None -> false
+    in
+    let active_tab =
+      if late_tab || not (List.mem composer.active_tab registered)
+      then pick_tab
+      else composer.active_tab
+    in
+    let tab_switched = active_tab <> composer.active_tab in
     (* subagents-tab entries are a live memo over the family:
        status/cost/filter membership refresh while the picker is
        open; a hand-built composer (no family snapshot) keeps its
@@ -1741,10 +1765,59 @@ let composer_with_live_jobs state =
            else composer.subagent_all);
       }
     in
-    Tui_sidebar.composer_clamp
-      (if family <> [] || had_family then
-         Tui_sidebar.apply_subagent_filter composer
-       else composer)
+    let composer =
+      Tui_sidebar.composer_clamp
+        (if family <> [] || had_family then
+           Tui_sidebar.apply_subagent_filter composer
+         else composer)
+    in
+    if not tab_switched then composer
+    else
+      (* the tab components own their selection stores: landing
+         on a tab by pick() restores its row (shell/scripts), or
+         re-lands like an activation (subagents on the current
+         session, terminals on the visible terminal) *)
+      match active_tab with
+      | Tui_sidebar.Subagents ->
+          let session_id = Session.id (tui state).Tui.session in
+          let visible_ids =
+            Option.value
+              (List.assoc_opt Tui_sidebar.Subagents
+                 composer.entry_ids)
+              ~default:[]
+          in
+          let rec go index = function
+            | [] -> 0
+            | id :: _ when id = session_id -> index
+            | _ :: rest -> go (index + 1) rest
+          in
+          Tui_sidebar.composer_move composer (go 0 visible_ids)
+      | Tui_sidebar.Terminals ->
+          let selected =
+            match composer.current_terminal_id with
+            | Some id ->
+                let rec find i = function
+                  | [] -> -1
+                  | (entry_id, _) :: _ when entry_id = id -> i
+                  | _ :: rest -> find (i + 1) rest
+                in
+                find 0 state.terminal_entries
+            | None -> -1
+          in
+          Tui_sidebar.composer_clamp
+            {
+              composer with
+              selected;
+              scroll = (if selected >= 5 then selected - 4 else 0);
+            }
+      | Tui_sidebar.Shell | Tui_sidebar.Jobs ->
+          let selected, scroll =
+            Option.value
+              (List.assoc_opt active_tab composer.saved_selected)
+              ~default:(0, 0)
+          in
+          Tui_sidebar.composer_clamp
+            { composer with selected; scroll }
 
 let leader_pending state =
   match state.live.app.leader with
@@ -3826,6 +3899,12 @@ let composer_route_reset state =
         state.composer with
         open_ = false;
         active_tab = Tui_sidebar.Subagents;
+        default_tab =
+          (match session.Session.parentID with
+           | Some parent when parent <> "" ->
+               Some Tui_sidebar.Subagents
+           | _ -> None);
+        chosen = false;
         subagent_all = subagent_all_entries state;
         saved_selected = [];
         current_entry_id = Some (Session.id session);
@@ -9201,6 +9280,8 @@ let open_terminals_composer state =
       state.composer with
       open_ = true;
       active_tab = Tui_sidebar.Terminals;
+      default_tab = Some Tui_sidebar.Terminals;
+      chosen = false;
       selected;
       scroll = (if selected >= 5 then selected - 4 else 0);
     }
@@ -9282,6 +9363,10 @@ let open_subagents_composer ?tab state =
           state.composer with
           open_ = true;
           active_tab;
+          (* tabs.ts: opening (or a new defaultTab) resets
+             chosen and re-picks the requested tab *)
+          default_tab = Some active_tab;
+          chosen = false;
           subagent_all = all;
           current_entry_id = Some (Session.id session);
         }
@@ -16361,6 +16446,24 @@ let styled ?color state =
   Tui_theme.style
     ~enabled:(Option.value color ~default:(tui state).Tui.color_enabled)
 
+(* autocomplete/mod.rs refresh()/complete(): a search change or a
+   directory expansion resets both the selection and the scroll
+   offset, so the window shown for the new list starts at the
+   revealed selection. The stored wheel offset can therefore be
+   stale after the query changes (selected back at 0 while the
+   offset still points into the old list); every consumer --
+   render, mouse rows, and the next wheel step -- must start
+   from this effective window start, not the raw offset, or the
+   next wheel-down jumps past a windowful of options. *)
+let autocomplete_window_start state (ac : Tui_input.autocomplete)
+    ~total ~size =
+  let offset =
+    max 0 (min state.autocomplete_offset (max 0 (total - size)))
+  in
+  if ac.selected < offset then ac.selected
+  else if ac.selected >= offset + size then ac.selected - size + 1
+  else offset
+
 let autocomplete_lines ?color ?(max_rows = 10) ~width state =
   match state.input.autocomplete with
   | None -> []
@@ -16407,14 +16510,8 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
         let size = max 1 (min 10 max_rows) in
         (* scrollbox offset (wheel) with moveTo reveal: the
            selected row is always inside the window *)
-        let offset =
-          max 0 (min state.autocomplete_offset (max 0 (total - size)))
-        in
         let start =
-          if ac.selected < offset then ac.selected
-          else if ac.selected >= offset + size then
-            ac.selected - size + 1
-          else offset
+          autocomplete_window_start state ac ~total ~size
         in
         ac.options
         |> List.filteri (fun i _ -> i >= start && i < start + size)
@@ -20931,15 +21028,8 @@ let autocomplete_mouse_row state x y =
       in
       let max_rows = max 0 (geom.pm_box_y - strip) in
       let size = max 1 (min 10 (min max_rows total)) in
-      let offset =
-        max 0
-          (min state.autocomplete_offset (max 0 (total - size)))
-      in
       let start =
-        if ac.selected < offset then ac.selected
-        else if ac.selected >= offset + size then
-          ac.selected - size + 1
-        else offset
+        autocomplete_window_start state ac ~total ~size
       in
       if
         x >= geom.pm_box_x
@@ -21601,10 +21691,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   | None -> 10
                 in
                 let size = max 1 (min 10 (min max_rows total)) in
+                (* scroll from the window actually shown: after a
+                   query change reset the selection to 0, the
+                   stored offset is stale and scrolling from it
+                   would skip a windowful (mod.rs refresh resets
+                   offset alongside selected) *)
+                let start =
+                  autocomplete_window_start state ac ~total ~size
+                in
                 let offset =
                   max 0
-                    (min (state.autocomplete_offset + delta)
-                       (max 0 (total - size)))
+                    (min (start + delta) (max 0 (total - size)))
                 in
                 let selected =
                   if ac.selected < offset then offset
