@@ -189,6 +189,14 @@ type state = {
   model_expanded : string list;
       (* dialogs/model.rs Catalog.expanded: model groups whose
          older versions show; kept while the dialog is open *)
+  free_models : bool;
+      (* dialogs/free_models.rs: the no-connection picker, whose
+         search reads titles only; not the title text, which the
+         i18n catalog translates *)
+  empty_spinner : bool;
+      (* dialogs/model.rs empty view while discovering: a spinner
+         glyph and gap before the empty text (motion/spinner.rs),
+         never on the no-match text *)
   theme : Tui_theme.t;
   color_enabled : bool;
 }
@@ -234,7 +242,8 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     ?(section_navigation = false) ?(locked = false)
     ?(buttons = []) ?footer_text ?(hide_list = false) ?(centered = false)
     ?(fit = false) ?(clipped_description_detail = false)
-    ?(new_designs = true) ?(model_expanded = [])
+    ?(new_designs = true) ?(model_expanded = []) ?(free_models = false)
+    ?(empty_spinner = false)
     ?(theme = Tui_theme.default)
     ?(color_enabled = true) ~kind ~title ~title_placeholder options =
   let selected =
@@ -290,6 +299,8 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     clipped_description_detail;
     new_designs;
     model_expanded;
+    free_models;
+    empty_spinner;
     theme;
     color_enabled;
   }
@@ -402,7 +413,7 @@ let visible_options (state : state) =
     if needle = "" then
       ordered (model_collapsed_visible state.model_expanded enabled)
     else
-      let free_dialog = state.title = "Free models" in
+      let free_dialog = state.free_models in
       let rows =
         if free_dialog then enabled
         else
@@ -1476,7 +1487,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                ~favorite_priority:model.favorite
                ?recent_rank:model.recent_rank ())
     in
-    create ?theme ?color_enabled ?current ~kind:Model
+    create ?theme ?color_enabled ?current ~kind:Model ~free_models:true
       ~title:(I18n.tr "Free models") ~title_placeholder:(I18n.tr "Search") ~flat:true
       ~description:"Connect a provider for access to more models"
       ~footer_actions:(footer_actions "connect provider" options)
@@ -1689,6 +1700,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       ~title_placeholder:"Search models" ~flat:true ~search_in_title:true
       ?empty_view:
         (if discovering then Some "Loading models\u{2026}" else None)
+      ~empty_spinner:discovering
       ~footer_actions:
         (footer_actions
            (if connected then "connect integration"
@@ -2194,7 +2206,15 @@ let drop_last_char s =
 let with_filter (state : state) filter =
   if filter = state.filter then state
   else if filter <> "" then
-    { state with filter; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
+    (* ui/select.rs filter_changed: a nonempty filter moves to
+       the first row only when a row matches; with no match the
+       selected index stands, so clearing the filter reconciles
+       back to it (options_changed) instead of the top *)
+    let selected =
+      if visible_options { state with filter } = [] then state.selected
+      else 0
+    in
+    { state with filter; selected; navigated = true; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
   else
     (* ui/select.rs filter_changed(""): options_changed first
        (preserveSelection keeps the row by value), then the
@@ -2292,10 +2312,12 @@ let step_bound bindings key_string (state : state) key =
     else
       ({ state with selected = 0; navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
   else if bound "dialog.select.end" then
-    if state.locked then (state, Continue)
-    else
+    (* ui/select.rs dialog.select.end: no row, no move -- the
+       selected index stands, as on a no-match filter *)
     let count = List.length (visible_options state) in
-    ({ state with selected = max 0 (count - 1); navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
+    if state.locked || count = 0 then (state, Continue)
+    else
+    ({ state with selected = count - 1; navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
   else if bound "dialog.select.submit" then
     if state.locked then (state, Continue)
     else
@@ -2330,7 +2352,9 @@ let step (state : state) key =
   | End when state.locked -> (state, Continue)
   | End ->
       let count = List.length (visible_options state) in
-      ({ state with selected = max 0 (count - 1); navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
+      if count = 0 then (state, Continue)
+      else
+        ({ state with selected = count - 1; navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
   | Enter when state.locked -> (state, Continue)
   | Enter -> (
       match selected_option state with
@@ -2599,17 +2623,19 @@ let header_height ~width (state : state) =
   else
     1
     + (match
+         (* ui/dialog.rs header: an empty description draws no
+            row under the title *)
          if state.hide_list || state.new_designs then state.description
          else None
        with
-       | Some text ->
+       | Some text when text <> "" ->
            let inner =
              max 1
                (min (dialog_width state.size) (max 1 (width - 2))
                - (2 * inset_of state))
            in
            max 1 (wrap_line_count inner text)
-       | None -> 0)
+       | Some _ | None -> 0)
     + (if state.render_filter then 2 else 0)
 
 (* word-wrap (wrapMode="word"), same algorithm as
@@ -2660,7 +2686,9 @@ let detail_max_rows ~width ~height ~list_height (state : state) =
     if search_in_title state then 1
     else
       1
-      + (if state.new_designs && state.description <> None then 1 else 0)
+      + (match state.description with
+         | Some text when state.new_designs && text <> "" -> 1
+         | _ -> 0)
       + if state.render_filter then 2 else 0
   in
   let footer =
@@ -3484,7 +3512,14 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
     else if options = [] then
       [
         inset_line
-          (empty_message state)
+          (* dialogs/model.rs empty view: Spinner glyph, a gap,
+             then the label; the no-match text has no spinner *)
+          ((if
+              state.empty_spinner
+              && not (state.render_filter && state.filter <> "")
+            then spinner_glyph ~frame ~animations ^ " "
+            else "")
+           ^ empty_message state)
           (if state.empty_error then theme.text_feedback_error.base
            else theme.text_muted)
           false;
@@ -3645,13 +3680,13 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
               state.description
             else None
           with
-          | Some text ->
+          | Some text when text <> "" ->
               wrap_words
                 (max 1 (box_width - (2 * inset_of state)))
                 text
               |> List.map (fun line ->
                      inset_line line theme.text_muted false)
-          | None -> [])
+          | Some _ | None -> [])
       @
       if state.render_filter then
         [

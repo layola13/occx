@@ -3439,9 +3439,9 @@ let select_image ?base ?(new_designs = true) ?(frame = 0)
           else if state.hide_list || new_designs then state.description
           else None
         with
-        | Some text ->
+        | Some text when text <> "" ->
             [ paragraph ~fg:theme.text_muted ~bg ~width:inner text ]
-        | None -> []
+        | Some _ | None -> []
       in
       inset_row
         (I.vcat
@@ -3717,7 +3717,14 @@ let select_image ?base ?(new_designs = true) ?(frame = 0)
       | None -> fill ~width:bw ~height:0 bg
     else if entry_images = [] then
       let message =
-        Tui_dialog.empty_message state
+        (* dialogs/model.rs empty view spinner, as the line
+           renderer draws it *)
+        (if
+           state.empty_spinner
+           && not (state.render_filter && state.filter <> "")
+         then Tui_dialog.spinner_glyph ~frame ~animations ^ " "
+         else "")
+        ^ Tui_dialog.empty_message state
       in
       inset_row
         (paragraph
