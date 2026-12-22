@@ -381,7 +381,6 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
     ?(rename_shortcut = rename_key) ?(delete_shortcut = delete_key) members choices =
   let integration = List.hd members in
   let adding = adding_account members choices in
-  let explicit_selected = selected <> None in
   (* dialogs/integration build_manage: the focus is "add" while
      adding shows, else no focus target, so the select starts on
      its first row -- the first account in sorted row order *)
@@ -461,23 +460,14 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
     | Some item -> item.Tui_dialog.value
     | None -> selected
   in
-  (* dialog-integration.tsx manageConnections: the footer
-     actions read the selected signal, which starts at "add" or
-     the first credential in member order -- not the sorted row
-     the select highlights -- and only follows the highlight
-     once a move reports it (the caller then passes ~selected).
-     With no credential at all the signal is undefined, so
-     neither action hides. *)
-  let footer_selected =
-    match selected with
-    | _ when explicit_selected -> actual
-    | _ ->
-        if adding then "add"
-        else
-          match accounts members with
-          | account :: _ -> account.credential_id
-          | [] -> ""
-  in
+  (* dialogs/integration build_manage: the rename action's
+     hidden_when reads the highlighted row (the sorted first
+     account on open, "add" while adding), and both actions hide
+     while "add" is the built selection; a move across that line
+     reopens the dialog, so the footer always follows the
+     highlighted row, never the first credential in member
+     order. *)
+  let footer_selected = actual in
   let identity =
     match
       List.find_opt

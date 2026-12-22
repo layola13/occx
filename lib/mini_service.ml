@@ -10,7 +10,12 @@
    Everything here is pure data/state so the terminal loop and the
    HTTP client can be wired on top without changing semantics. *)
 
-let trim = String.trim
+(* cli-rs mini trims with Rust str::trim (Unicode
+   Pattern_White_Space: U+0085/U+00A0/U+3000 count, U+FEFF
+   does not), not ASCII-only String.trim: permission reject
+   message (footers/permission.rs reply), panel query
+   (footers/panel.rs match/count/grouped). *)
+let trim = Form_present.rust_trim
 let lower = String.lowercase_ascii
 
 let take_last limit list =

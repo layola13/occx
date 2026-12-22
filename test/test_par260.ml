@@ -18,7 +18,9 @@
    - go-upsell compact (short, or narrow under 26 rows) drops
      the art; narrow-but-tall keeps it with stacked buttons.
    - integration accounts initial selected is the first
-     credential in member order, driving footer visibility. *)
+     credential in member order, driving footer visibility
+     (superseded by par379: dialogs/integration build_manage
+     reads the highlighted sorted row). *)
 
 open Ocaml_opencode_lib
 
@@ -237,17 +239,17 @@ let () =
   in
   let members = [ integration ] in
   let choices = Connect.choices members in
-  (* identity present: no Add account; selected starts at cred-z
-     (member order) even though apple sorts first, so rename is
-     hidden for the identity row *)
+  (* identity present: no Add account; the highlight opens on
+     apple (sorted first, no identity), so rename shows even
+     though the member-order first credential has an identity
+     (par379, dialogs/integration build_manage) *)
   let dialog =
     Connect.accounts_dialog ~theme ~new_designs:true members choices
   in
-  check "accounts rename hidden for initial identity"
-    (not
-       (List.exists
-          (fun (title, _) -> title = "rename")
-          dialog.Tui_dialog.footer_actions));
+  check "accounts rename shown for highlighted row"
+    (List.exists
+       (fun (title, _) -> title = "rename")
+       dialog.Tui_dialog.footer_actions);
   check "accounts remove shown"
     (List.exists
        (fun (title, _) -> title = "remove account")

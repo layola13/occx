@@ -556,6 +556,10 @@ type state = {
   (* execute.rs show_given: (title, label) over Execute_panel,
      escape returns to the automation detail *)
   execute_given : (string * string) option;
+  (* DialogExecute over a transcript execute part: the part id,
+     so the dialog follows the live part while it streams
+     (dialog-execute.tsx reads the store object) *)
+  execute_part : string option;
 }
 
 type action =
@@ -3151,6 +3155,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       pending_directory = None;
       location_hovered = false;
       execute_given = None;
+      execute_part = None;
     }
   in
   let state, _ = set_theme state theme_name in
@@ -5942,18 +5947,7 @@ let user_message_options state =
    "Remembered until the TUI exits", current strips
    refs/heads|remotes/. *)
 let diff_base_current state name =
-  let strip_ref value =
-    List.fold_left
-      (fun value prefix ->
-        if
-          String.length value > String.length prefix
-          && String.sub value 0 (String.length prefix) = prefix
-        then
-          String.sub value (String.length prefix)
-            (String.length value - String.length prefix)
-        else value)
-      value [ "refs/heads/"; "refs/remotes/" ]
-  in
+  let strip_ref = Tui_feature.diff_base_short in
   (match state.screens.diff_base with
    | Some base -> strip_ref base = name
    | None -> false)
@@ -7254,6 +7248,31 @@ let refresh_diff_previews state =
   if previews = state.diff_previews then state
   else { state with diff_previews = previews }
 
+(* The execute part [part_id] in the current history, if present *)
+let execute_part_of state part_id =
+  Session.history (tui state).Tui.session
+  |> List.find_map (function
+       | Message.Assistant { content; _ } ->
+           List.find_opt
+             (function
+               | Message.Tool { id; _ } -> id = part_id | _ -> false)
+             content
+       | _ -> None)
+
+(* DialogExecute view: rebuilt from the live part each frame
+   while a transcript execute dialog is open, else the given
+   snapshot (automations show_given) *)
+let execute_view_of state =
+  match state.execute_part with
+  | Some part_id -> (
+      match execute_part_of state part_id with
+      | Some part -> (
+          match Tui_message.execute_view_of_part part with
+          | Some _ as view -> view
+          | None -> state.execute_view)
+      | None -> state.execute_view)
+  | None -> state.execute_view
+
 let open_panel state kind =
   let state =
     match kind with
@@ -7419,7 +7438,7 @@ let open_panel state kind =
             Tui_dialogs.make_panel ~theme ~color_enabled
               ~title:Tui_screens.goal_title [])
     | Execute_panel -> (
-        match state.execute_view with
+        match execute_view_of state with
         | Some view ->
             Tui_dialogs.make_panel ~theme ~color_enabled
               ~title:Tui_screens.execute_title
@@ -7737,12 +7756,31 @@ let open_execute state view =
     {
       state with
       execute_view = Some view;
+      execute_part = None;
       execute_copied = None;
       screen_scroll = 0;
     }
     Execute_panel
 
 let set_execute state view = { state with execute_view = Some view }
+
+let open_execute_part state part_id =
+  match execute_part_of state part_id with
+  | Some part -> (
+      match Tui_message.execute_view_of_part part with
+      | Some view ->
+          open_panel
+            {
+              state with
+              execute_view = Some view;
+              execute_part = Some part_id;
+              execute_given = None;
+              execute_copied = None;
+              screen_scroll = 0;
+            }
+            Execute_panel
+      | None -> state)
+  | None -> state
 
 (* automations/mod.rs draft(): close, navigate home, fill the
    composer unsent with the cursor at the end, history reset.
@@ -11219,14 +11257,16 @@ let rec open_connect_method state (choice : Connect.choice) =
   in
   match form with
   | Some fields
-    when fields <> []
-         && not
-              (List.exists
-                 (function `Ask _ -> true | `Default _ -> false)
-                 (Connect.form_plan fields [])) ->
-      (* Hidden-only form (the OpenCode account server field):
-         the original submits the defaults immediately instead
-         of showing a form. Parking in Connect_form rendered
+    when not
+           (List.exists
+              (function `Ask _ -> true | `Default _ -> false)
+              (Connect.form_plan fields [])) ->
+      (* Hidden-only form (the OpenCode account server field), and
+         an empty form list alike: dialogs/integration with_form
+         answers Some(fields) even when it is empty, so the
+         connect request carries an empty answer object rather
+         than none. The original submits the defaults immediately
+         instead of showing a form. Parking in Connect_form rendered
          (I18n.tr "Connecting...") and only finished on the next keypress,
          so the login panel appeared seconds late (or never
          until input). Open the method view now and hand the
@@ -14490,14 +14530,20 @@ let connect_form_answer state form value =
         connect_form_finish state form
       else (set_connect_view state (Some (Connect_form form)), Continue)
 
-(* util/form.ts formLabel: title ?? (external ? url : key) *)
+(* ui/form.rs label: title (even empty) ?? (external ? url : key);
+   dialogs/integration/form.rs ask then falls back to the method
+   title when the label is empty, never to the key. *)
 let form_field_label (field : Auth_login.form_field) =
   match field.title with
-  | Some title when title <> "" -> title
-  | _ ->
+  | Some title -> title
+  | None ->
       if field.field_type = "external" then
         Option.value field.url ~default:field.key
       else field.key
+
+let form_dialog_title form (field : Auth_login.form_field) =
+  let label = form_field_label field in
+  if label = "" then form.cf_title else label
 
 (* DialogSelect filter for form select fields: fuzzy over row
    titles, returns original indices in result order *)
@@ -14524,17 +14570,79 @@ let form_default_index (field : Auth_login.form_field) =
         find 0 field.options
     | _ -> None
 
-let form_row_count (field : Auth_login.form_field) =
-  match field.field_type with
-  | "boolean" -> 2 + if field.required then 0 else 1
-  | "string" ->
-      List.length field.options
-      + (if field.custom then 1 else 0)
-      + if field.required then 0 else 1
-  | "multiselect" ->
-      List.length field.options + (if field.custom then 1 else 0) + 1
-  | "external" -> 2
-  | _ -> 0
+(* How many rows a form select shows for [filter]: the enabled
+   rows only (ui/select.rs recompute drops disabled rows), fuzzy
+   over their titles. ui/select.rs filter_changed moves to the
+   first row only when a row matches; with no match the selected
+   index stands, and clearing the filter reconciles it back
+   (options_changed) instead of jumping to the top. *)
+let form_filter_visible_count form (field : Auth_login.form_field) filter =
+  let titles =
+    match field.field_type with
+    | "boolean" ->
+        List.map fst (Connect.boolean_options ~default:field.default)
+        @ if field.required then [] else [ Connect.skip_title ]
+    | "string" ->
+        List.map snd field.options
+        @ (if field.custom then [ Connect.type_your_own_title ] else [])
+        @ if field.required then [] else [ Connect.skip_title ]
+    | "multiselect" ->
+        let invalid =
+          Connect.form_validate_value field
+            (Some
+               (Json.Array
+                  (List.map (fun value -> Json.String value) form.cf_multi)))
+        in
+        let rows =
+          List.map
+            (fun (value, label) ->
+              ( Printf.sprintf "[%s] %s"
+                  (if List.mem value form.cf_multi then "x" else " ")
+                  label,
+                List.mem value form.cf_multi
+                || (match field.max_items with
+                    | Some max -> List.length form.cf_multi < max
+                    | None -> true) ))
+            field.options
+          @ (if field.custom then [ (Connect.type_your_own_title, true) ]
+             else [])
+          @ [ (Connect.continue_title, invalid = None) ]
+        in
+        List.filter_map
+          (fun (title, enabled) -> if enabled then Some title else None)
+          rows
+    | "external" ->
+        Connect.open_link_title ~opened:form.cf_opened
+        :: (if form.cf_opened then [ Connect.i_finished_title ] else [])
+    | _ -> []
+  in
+  List.length (form_filter_indices titles filter)
+
+let form_filter_typed form (field : Auth_login.form_field) text =
+  let cf_filter = form.cf_filter ^ text in
+  let cf_selected =
+    if form_filter_visible_count form field cf_filter > 0 then 0
+    else form.cf_selected
+  in
+  { form with cf_filter; cf_selected }
+
+let form_filter_backspace form (field : Auth_login.form_field) =
+  if form.cf_filter = "" then form
+  else
+    let cf_filter = Tui_dialog.drop_last_char form.cf_filter in
+    let cf_selected =
+      if cf_filter <> "" then
+        if form_filter_visible_count form field cf_filter > 0 then 0
+        else form.cf_selected
+      else
+        match form_default_index field with
+        | Some index -> index
+        | None ->
+            max 0
+              (min form.cf_selected
+                 (max 0 (form_filter_visible_count form field "" - 1)))
+    in
+    { form with cf_filter; cf_selected }
 
 (* dialog-select.tsx page keys: moveSelection wrap jumps to the
    opposite end past either end, not modulo. *)
@@ -14575,7 +14683,7 @@ let step_connect_form state form key =
             | None ->
                 max 0
                   (min form.cf_selected
-                     (max 0 (form_row_count field - 1)))
+                     (max 0 (form_filter_visible_count form field "" - 1)))
           in
           ( set_connect_view state
               (Some
@@ -14759,28 +14867,13 @@ let step_connect_form state form key =
                      ( set_connect_view state
                          (Some
                             (Connect_form
-                               {
-                                 form with
-                                 cf_filter = form.cf_filter ^ text;
-                                 cf_selected = 0;
-                               })),
+                               (form_filter_typed form field text))),
                        Continue )
                  | Tui_dialog.Backspace when not custom_choice ->
-                     let cf_filter =
-                       Tui_dialog.drop_last_char form.cf_filter
-                     in
-                     (* clearing the filter reselects current: a
-                        string field's default row *)
-                     let cf_selected =
-                       if cf_filter = "" then
-                         Option.value (form_default_index field)
-                           ~default:0
-                       else 0
-                     in
                      ( set_connect_view state
                          (Some
                             (Connect_form
-                               { form with cf_filter; cf_selected })),
+                               (form_filter_backspace form field))),
                        Continue )
                  | _ -> (state, Continue))
           | "multiselect" ->
@@ -14998,22 +15091,13 @@ let step_connect_form state form key =
                      ( set_connect_view state
                          (Some
                             (Connect_form
-                               {
-                                 form with
-                                 cf_filter = form.cf_filter ^ text;
-                                 cf_selected = 0;
-                               })),
+                               (form_filter_typed form field text))),
                        Continue )
                  | Tui_dialog.Backspace ->
                      ( set_connect_view state
                          (Some
                             (Connect_form
-                               {
-                                 form with
-                                 cf_filter =
-                                   Tui_dialog.drop_last_char form.cf_filter;
-                                 cf_selected = 0;
-                               })),
+                               (form_filter_backspace form field))),
                        Continue )
                  | _ -> (state, Continue))
           | "external" -> (
@@ -15123,23 +15207,13 @@ let step_connect_form state form key =
                     ( set_connect_view state
                         (Some
                            (Connect_form
-                              {
-                                form with
-                                cf_filter = form.cf_filter ^ text;
-                                cf_selected = 0;
-                              })),
+                              (form_filter_typed form field text))),
                       Continue )
                 | Tui_dialog.Backspace ->
                     ( set_connect_view state
                         (Some
                            (Connect_form
-                              {
-                                form with
-                                cf_filter =
-                                  Tui_dialog.drop_last_char
-                                    form.cf_filter;
-                                cf_selected = 0;
-                              })),
+                              (form_filter_backspace form field))),
                       Continue )
                 | _ -> (state, Continue))
           | _ ->
@@ -15200,7 +15274,7 @@ let step_connect_form state form key =
    the mouse layer so geometry cannot drift. String-choice custom
    and text fields render as their own views (None here). *)
 let connect_form_dialog state form (field : Auth_login.form_field) =
-  let title = form_field_label field in
+  let title = form_dialog_title form field in
   let tui = tui state in
   let build ?current options =
     let dialog =
@@ -19899,7 +19973,7 @@ let feature_panel_lines state kind =
               ~offset:state.screen_scroll goal
         | None -> Notty.I.empty)
     | Execute_panel -> (
-        match state.execute_view with
+        match execute_view_of state with
         | Some view ->
             Tui_pixel.execute_image ~new_designs:nd ~theme ~width
               ~height ~offset:state.screen_scroll
@@ -24434,17 +24508,35 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       clears Find's held-open. The sticky copy
                       closes through unstick (view to the header
                       first) *)
-                   let state =
-                     if stuck then collapse_stuck state
-                     else if
-                       String.length key > 11
-                       && String.sub key 0 11 = "compaction:"
-                     then
-                       toggle_compaction state
-                         (String.sub key 11 (String.length key - 11))
-                     else toggle_group state key
-                   in
-                   (state, Continue)
+                   if
+                     String.length key > 15
+                     && String.sub key 0 15 = "execute-dialog:"
+                   then
+                     (* Execute row click opens DialogExecute *)
+                     ( open_execute_part state
+                         (String.sub key 15 (String.length key - 15)),
+                       Continue )
+                   else if
+                     String.length key > 9
+                     && String.sub key 0 9 = "subagent:"
+                   then
+                     (* Subagent row / completion notice click
+                        navigates to the child session *)
+                     ( state,
+                       Activate_session
+                         (String.sub key 9 (String.length key - 9)) )
+                   else
+                     let state =
+                       if stuck then collapse_stuck state
+                       else if
+                         String.length key > 11
+                         && String.sub key 0 11 = "compaction:"
+                       then
+                         toggle_compaction state
+                           (String.sub key 11 (String.length key - 11))
+                       else toggle_group state key
+                     in
+                     (state, Continue)
                | None -> (
                match user_click with
                | Some message_id ->
@@ -25409,7 +25501,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     (close_dialog { state with execute_given = None },
                      Continue)
                 | Tui_dialog.Char "c" | Tui_dialog.Char "o" -> (
-                    match state.execute_view with
+                    match execute_view_of state with
                     | None -> (state, Continue)
                     | Some view ->
                         let kind, value =
@@ -25429,7 +25521,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          | _ -> (state, Continue)))
                 | _ ->
                     let total =
-                      match state.execute_view with
+                      match execute_view_of state with
                       | Some view ->
                           let lines = function
                             | None -> 0
@@ -28075,12 +28167,10 @@ let connect_view_image state view =
              openUrl settles, then back to the select *)
           Tui_pixel.connect_oauth_view_image ~base ~new_designs ~theme
             ~width ~height
-            ~title:
-              (let label = form_field_label field in
-               if label = "" then form.cf_title else label)
+            ~title:(form_dialog_title form field)
             ~message:Connect.opening_link ()
       | Some field ->
-          let title = form_field_label field in
+          let title = form_dialog_title form field in
           (match connect_form_dialog state form field with
            | Some dialog ->
                Tui_pixel.connect_form_select_image ~base ~new_designs
@@ -28372,7 +28462,7 @@ let image_of_state state =
         ~max_body_height:(max 3 (height - (height / 4) - 10))
         panel
   | Some (Execute_panel, _) -> (
-      match state.execute_view with
+      match execute_view_of state with
       | Some view ->
           Tui_pixel.execute_image ~base:(base ())
             ~new_designs:(new_designs state) ~theme ~width ~height

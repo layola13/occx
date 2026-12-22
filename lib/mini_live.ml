@@ -1428,7 +1428,7 @@ let panel_empty state = function
 let panel_grouped panel =
   match panel.panel_kind with
   | Panel_command | Panel_model | Panel_settings ->
-      String.trim panel.panel_query = ""
+      Form_present.rust_trim panel.panel_query = ""
   | Panel_agent | Panel_variant | Panel_queued -> false
 
 (* footer.menu.tsx groupOffset effect: runs while grouped, on
@@ -1474,7 +1474,7 @@ let panel_footer_lines ~width ~height state panel =
   in
   let entries =
     if panel.panel_kind = Panel_model
-       && String.trim panel.panel_query <> ""
+       && Form_present.rust_trim panel.panel_query <> ""
     then
       List.map
         (fun (entry : Mini_service.panel_entry) ->

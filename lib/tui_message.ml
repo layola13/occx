@@ -4259,6 +4259,26 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
        | Some c -> Printf.sprintf "%d,%d,%d" c.Tui_theme.r c.g c.b
        | None -> "-")
   in
+  (* OpenTUI <code>/<text> wrap, never truncate: a code line
+     longer than the column char-wraps (continuation rows keep
+     no extra indent), verbatim text (HTML block, reference /
+     footnote definition, source-mode fence markers) word-wraps
+     preserving leading indentation.  Truncating here dropped
+     the tail of long code lines from the transcript. *)
+  let code_wrap_lines ?lang line =
+    char_wrap width line
+    |> map_tail (fun segment -> syntax_line ?lang ~color ~theme segment)
+  in
+  let verbatim_wrap_lines ?(fg = base_fg) line =
+    Tui_util.wrap_rows width line
+    |> map_tail (fun (start, stop) ->
+           let segment = String.sub line start (stop - start) in
+           let len = ref (String.length segment) in
+           while !len > 0 && segment.[!len - 1] = ' ' do
+             decr len
+           done;
+           styled ~color fg (String.sub segment 0 !len))
+  in
   (* Line endings are \n, \r\n or a lone \r (CommonMark): a
      CR-only document is lines, not one line with embedded CRs.
      [at_eof] is false for a container chunk followed by more
@@ -5290,10 +5310,10 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
         if terminator = "" && trim line = "" then
           go None true None ("" :: acc) rest
         else
-          let rendered = styled ~color base_fg (Tui.truncate width line) in
+          let rendered = verbatim_wrap_lines line in
           if html_block_ends terminator line
-          then go None false None (rendered :: acc) rest
-          else go_html terminator (rendered :: acc) rest
+          then go None false None (List.rev_append rendered acc) rest
+          else go_html terminator (List.rev_append rendered acc) rest
   and go fence prev_blank last_para acc = function
     | [] -> List.rev acc
     | line :: rest -> (
@@ -5304,7 +5324,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 (List.rev_append
                    (match mode with
                     | Rendered -> []
-                    | Source -> [ styled ~color md.code line ])
+                    | Source -> verbatim_wrap_lines ~fg:md.code line)
                    acc)
                 rest
             else
@@ -5315,22 +5335,19 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 String.sub line strip (String.length line - strip)
               in
               go fence false None
-                (syntax_line ?lang ~color ~theme (Tui.truncate width line)
-                 :: acc)
+                (List.rev_append (code_wrap_lines ?lang line) acc)
                 rest
         | None
           when html_block_start line <> None || html_block_type7 line -> (
-            let rendered =
-              styled ~color base_fg (Tui.truncate width line)
-            in
+            let rendered = verbatim_wrap_lines line in
             match html_block_start line with
             | Some terminator ->
                 if html_block_ends terminator line
-                then go None false None (rendered :: acc) rest
-                else go_html terminator (rendered :: acc) rest
+                then go None false None (List.rev_append rendered acc) rest
+                else go_html terminator (List.rev_append rendered acc) rest
             | None ->
                 (* type 7: verbatim until the next blank line *)
-                go_html "" (rendered :: acc) rest)
+                go_html "" (List.rev_append rendered acc) rest)
         | None
           when prev_blank && leading_spaces line >= 4 && trim line <> "" ->
             (* indented code block: consecutive >=4-indent lines,
@@ -5345,11 +5362,10 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             in
             let block, remaining = collect [ line ] rest in
             let rendered =
-              map_tail
+              concat_map_tail
                 (fun l ->
-                  syntax_line ~color ~theme
-                    (Tui.truncate width
-                       (String.sub l 4 (String.length l - 4))))
+                  code_wrap_lines
+                    (String.sub l 4 (String.length l - 4)))
                 block
             in
             go None false None (List.rev_append rendered acc) remaining
@@ -5363,9 +5379,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                (further paragraphs of the footnote), all
                verbatim; an unindented line ends it. *)
             let state = ref_def_state line in
-            let rendered =
-              styled ~color base_fg (Tui.truncate width line)
-            in
+            let rendered = verbatim_wrap_lines line in
             if state = `Footnote then
               let indented l =
                 trim l <> "" && leading_spaces l >= 4
@@ -5385,14 +5399,15 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               in
               let continuation, remaining = collect [] rest in
               let rendered_continuation =
-                map_tail
+                concat_map_tail
                   (fun l ->
-                    if trim l = "" then ""
-                    else styled ~color base_fg (Tui.truncate width l))
+                    if trim l = "" then [ "" ]
+                    else verbatim_wrap_lines l)
                   continuation
               in
               go None false None
-                (List.rev_append rendered_continuation (rendered :: acc))
+                (List.rev_append rendered_continuation
+                   (List.rev_append rendered acc))
                 remaining
             else
               (* a definition inside a paragraph chunk does not
@@ -5407,12 +5422,18 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               in
               (match rest with
                | next :: tl when ref_def_continuation state next ->
-                   go None false (keep_para 2)
-                     (styled ~color base_fg (Tui.truncate width next)
-                      :: rendered :: acc)
+                   let continuation = verbatim_wrap_lines next in
+                   go None false
+                     (keep_para
+                        (List.length rendered
+                        + List.length continuation))
+                     (List.rev_append continuation
+                        (List.rev_append rendered acc))
                      tl
                | _ ->
-                   go None false (keep_para 1) (rendered :: acc) rest)
+                   go None false
+                     (keep_para (List.length rendered))
+                     (List.rev_append rendered acc) rest)
         | None when mode = Rendered && quote_strip line <> None ->
             (* blockquote: inner blocks parse as markdown (heading,
                list, fence, nested quote), soft lines reflow, a
@@ -5705,7 +5726,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             finish (Some f) false None
               (match mode with
                | Rendered -> []
-               | Source -> [ styled ~color md.code line ])
+               | Source -> verbatim_wrap_lines ~fg:md.code line)
         | None ->
             if t = "" then finish None true None [ "" ]
             else
@@ -5766,12 +5787,9 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                         then
                           (* indented code block *)
                           finish None false None
-                            [
-                              syntax_line ~color ~theme
-                                (Tui.truncate width
-                                   (String.sub line 4
-                                      (String.length line - 4)));
-                            ]
+                            (code_wrap_lines
+                               (String.sub line 4
+                                  (String.length line - 4)))
                         else
                           let line =
                             (* hard break: the unescaped trailing
@@ -7014,6 +7032,71 @@ let rec message_json_to_json = function
         (map_tail
            (fun (k, v) -> (k, message_json_to_json v))
            (Json.js_entries fields))
+
+(* routes/session/dialog-execute.tsx DialogExecute view of a
+   part: code from input.code, output text (error message, or
+   completed text content joined and trimmed, ANSI stripped),
+   status with duration from ran/created to completed, failed
+   on error status or metadata.error (streaming never failed).
+   The dialog follows the live part, so the app rebuilds this
+   from the current history on every frame it shows. *)
+let execute_view_of_part (part : Message.assistant_content) =
+  match part with
+  | Message.Tool { state; time_created; time_ran; time_completed; _ } ->
+      let input = tool_input state in
+      let metadata = tool_metadata state in
+      let status = Message.tool_state_status state in
+      let failed =
+        status = "error"
+        || (status <> "streaming"
+           && List.assoc_opt "error" metadata = Some (Message.Bool true))
+      in
+      let output =
+        match state with
+        | Message.Error { error; _ } -> (
+            match Tui_util.strip_ansi error.message with
+            | "" -> None
+            | text -> Some text)
+        | Message.Completed { content; _ } -> (
+            let text =
+              content
+              |> filter_map_tail (function
+                   | Message.ToolText { text } -> Some text
+                   | Message.ToolFile _ -> None)
+              |> String.concat "\n" |> js_trim
+              |> Tui_util.strip_ansi
+            in
+            match text with "" -> None | text -> Some text)
+        | _ -> None
+      in
+      let status_text =
+        if status = "streaming" then "Receiving code\u{2026}"
+        else if status = "running" then "Running"
+        else
+          let duration =
+            match time_completed with
+            | Some completed ->
+                " \u{00b7} "
+                ^ duration_ms
+                    (Int64.to_int
+                       (Int64.sub completed
+                          (Option.value time_ran ~default:time_created)))
+            | None -> ""
+          in
+          (if failed then "Failed" else "Completed") ^ duration
+      in
+      Some
+        {
+          Tui_screens.execute_code =
+            (match json_string input "code" with
+             | Some code when code <> "" -> Some code
+             | _ -> None);
+          execute_output = output;
+          execute_status = status_text;
+          execute_failed = failed;
+          execute_completed = status = "completed";
+        }
+  | _ -> None
 
 (* A tool call's disclosure keys (dispatch.rs Switch keys): the
    reader's toggles ride in expanded_groups under these names. *)
@@ -8808,7 +8891,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
       (* SessionSkillMessage: InlineToolRow icon ->, muted *)
       inline_tool_row ~color ~theme ~width ~icon:"\xe2\x86\x92" ~pending:"Skill"
         ~complete:true ("Skill " ^ name)
-  | Message.Shell { command; status; exit; output; _ } ->
+  | Message.Shell { base; command; status; exit; output; _ } ->
       (* ShellMessage -> ShellDisplay: command block, output
          collapsed, status error line *)
       let running = status = "running" in
@@ -8829,9 +8912,17 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
         Tui_util.strip_ansi
           (js_trim (match output with Some o -> o.output | None -> ""))
       in
+      (* ShellMessage -> ShellDisplay: always expandable (it
+         carries a shell ID); clicking toggles the full
+         command/output, word-wrapped, like the shell tool *)
+      let shell_expanded =
+        List.mem ("shellmsg " ^ base.id) expanded_groups
+      in
       let collapsed_input, collapsed_output, _overflow =
-        Tui_util.collapse_shell_output shown out 10
-          (10 * max 20 (width - 8 - if running then 2 else 0))
+        if shell_expanded then (shown, out, false)
+        else
+          Tui_util.collapse_shell_output shown out 10
+            (10 * max 20 (width - 8 - if running then 2 else 0))
       in
       let command_lines =
         if writing then
@@ -8845,9 +8936,13 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
                   "Writing command\u{2026}" );
           ]
         else
-          char_wrap (max 1 (width - if running then 7 else 5))
-            collapsed_input
-          |> filteri_tail (fun i _ -> i < 2)
+          (if shell_expanded then
+             wrap (max 1 (width - if running then 7 else 5))
+               collapsed_input
+           else
+             char_wrap (max 1 (width - if running then 7 else 5))
+               collapsed_input)
+          |> filteri_tail (fun i _ -> shell_expanded || i < 2)
           |> mapi_tail (fun i l ->
                  ( l,
                    if running && i = 0 then
@@ -10304,10 +10399,17 @@ let tool_toggle_spans ctx level entry lines =
                      in
                      acc
                      + List.length
-                         (wrap_styled
-                            (max 1
-                               (ctx.rc_width - 5
-                               - Tui.text_width (key ^ ": ")))
+                         (* the painted detail value splits on
+                            explicit newlines (detail_value_lines);
+                            wrap_styled alone counted a multiline
+                            value as one row, so the click span
+                            ended above the painted details *)
+                         (detail_value_lines ~color:ctx.rc_color
+                            ~theme:ctx.rc_theme
+                            ~width:
+                              (max 1
+                                 (ctx.rc_width - 5
+                                 - Tui.text_width (key ^ ": ")))
                             value))
                    0 call_input
            in
@@ -10319,7 +10421,10 @@ let tool_toggle_spans ctx level entry lines =
                    if call_input = [] then spans
                    else span (tool_execute_key id index) offset height
                         :: spans ))
-               (1, [])
+               (1,
+                (* Execute row onClick/onErrorClick opens
+                   DialogExecute (routes/session/index.tsx) *)
+                [ span ("execute-dialog:" ^ id) 0 1 ])
                (mapi_tail (fun i input -> (i, input)) calls)
            in
            List.rev spans
@@ -10345,7 +10450,14 @@ let tool_toggle_spans ctx level entry lines =
              | None -> false
            in
            if failed && not running then whole (tool_error_key id)
-           else []
+           else
+             (* Subagent onClick navigates to the child session;
+                a failed row's click expands its error instead
+                (InlineTool onMouseUp), handled above *)
+             (match child_id with
+              | Some child when child <> "" ->
+                  whole ("subagent:" ^ child)
+              | _ -> [])
        | "generic" ->
            (* Only the InlineTool row itself is clickable
               (GenericTool's onClick); the expanded details box
@@ -10448,6 +10560,41 @@ let rec render_node ?(level = 0) ctx node =
                  };
                ]
            | _ -> [])
+        @
+        (match entry.te_message with
+         | Message.Shell { base; _ } when lines <> [] ->
+             let key = "shellmsg " ^ base.id in
+             [
+               {
+                 span_key = key;
+                 span_offset = 0;
+                 span_height = List.length lines;
+                 span_expanded = List.mem key ctx.rc_expanded_groups;
+                 span_level = level + 1;
+               };
+             ]
+         | Message.Synthetic { base; _ } when lines <> [] -> (
+             (* SessionNoticeMessageV2 completion row: click
+                navigates to the subagent child session *)
+             let metadata = Option.value base.Message.metadata ~default:[] in
+             let meta key =
+               match List.assoc_opt key metadata with
+               | Some (Message.String value) -> Some value
+               | _ -> None
+             in
+             match (meta "source", meta "childID") with
+             | Some "subagent", Some child when child <> "" ->
+                 [
+                   {
+                     span_key = "subagent:" ^ child;
+                     span_offset = 0;
+                     span_height = List.length lines;
+                     span_expanded = false;
+                     span_level = level + 1;
+                   };
+                 ]
+             | _ -> [])
+         | _ -> [])
         @
         if compaction_foldable ctx entry.te_message then
            [
@@ -10931,7 +11078,14 @@ let group_summary_rows ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reaso
          let tool_key =
            List.exists
              (fun prefix -> starts_with prefix span.span_key)
-             [ "error "; "details "; "shell "; "execute " ]
+             [
+               "error ";
+               "details ";
+               "shell ";
+               "execute ";
+               "shellmsg ";
+               "subagent:";
+             ]
          in
          if tool_key && span.span_height > 1 then
            List.init span.span_height (fun i -> (span.span_key, first + i))

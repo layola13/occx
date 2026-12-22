@@ -4035,6 +4035,86 @@ let execute_title = "execute"
 let execute_max_height ~terminal_height =
   max 3 (terminal_height * 70 / 100 - 6)
 
+(* util/execute-output.ts formatExecuteOutput: a JSON result
+   (compact, first line) comes back indented as [json], the
+   optional Warnings:/Logs: sections after a blank line as
+   [rest]; anything else has no json.  DialogExecute gutters
+   the json, indents the rest under it, and shows a non-JSON
+   output as plain wrapped text with no gutter. *)
+let format_execute_output output =
+  let find needle =
+    let n = String.length output and m = String.length needle in
+    let rec go i =
+      if i + m > n then None
+      else if String.sub output i m = needle then Some i
+      else go (i + 1)
+    in
+    go 0
+  in
+  let end_ =
+    match (find "\n\nWarnings:\n", find "\n\nLogs:\n") with
+    | Some a, Some b -> Some (min a b)
+    | Some _ as v, None | None, (Some _ as v) -> v
+    | None, None -> None
+  in
+  let result, rest =
+    match end_ with
+    | None -> (output, None)
+    | Some index ->
+        let js_trim text =
+          let whitespace cp =
+            List.mem cp
+              [
+                0x09; 0x0a; 0x0b; 0x0c; 0x0d; 0x20; 0xa0; 0x1680; 0x2000;
+                0x2001; 0x2002; 0x2003; 0x2004; 0x2005; 0x2006; 0x2007;
+                0x2008; 0x2009; 0x200a; 0x2028; 0x2029; 0x202f; 0x205f;
+                0x3000; 0xfeff;
+              ]
+          in
+          let rec drop = function
+            | cp :: rest when whitespace cp -> drop rest
+            | codepoints -> codepoints
+          in
+          let buffer = Buffer.create (String.length text) in
+          Fuzzy.codepoints text |> drop |> List.rev |> drop |> List.rev
+          |> List.iter (Fuzzy.encode_cp buffer);
+          Buffer.contents buffer
+        in
+        ( String.sub output 0 index,
+          Some
+            (js_trim
+               (String.sub output index (String.length output - index)))
+        )
+  in
+  let json =
+    if
+      String.length result = 0
+      || (result.[0] <> '{' && result.[0] <> '[')
+    then None
+    else
+      match Json.parse_strict result with
+      | Error _ -> None
+      | Ok value ->
+          (* JSON.stringify(JSON.parse x, null, 2): JS own-key
+             order, non-finite numbers (1e400) as null *)
+          let rec normalize = function
+            | Json.Number text -> (
+                match float_of_string_opt text with
+                | Some value when Float.is_finite value ->
+                    Json.Number (Json.js_number_text value)
+                | _ -> Json.Null)
+            | Json.Array items -> Json.Array (List.map normalize items)
+            | Json.Object fields ->
+                Json.Object
+                  (List.map
+                     (fun (key, item) -> (key, normalize item))
+                     (Json.js_entries fields))
+            | value -> value
+          in
+          Some (Json.to_string_pretty (normalize value))
+  in
+  (json, rest)
+
 let execute_copy_action ?(label = "Code") ~copied kind =
   let name =
     match kind with
