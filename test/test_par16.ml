@@ -26,6 +26,7 @@ let mention kind name start =
     start;
     stop = start + String.length name + 1;
     text = "@" ^ name;
+    path = None;
   }
 
 let () =

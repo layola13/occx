@@ -9702,96 +9702,6 @@ let drive ?shared_state ?on_render ?ask ?poll_interrupt ?poll_event
 
 (* --- notty event -> prompt key --- *)
 
-let input_key_of_event (event : Notty.Unescape.event) : Tui_input.key =
-  let ctrl letter = Tui_notty.is_ctrl letter event in
-  (* config/keybind.ts input.* defaults. Shift/alt variants must be
-     checked before the plain ctrl/alt letter: is_ctrl lowercases,
-     so ctrl+shift+a would otherwise read as ctrl+a. *)
-  let ascii =
-    match event with
-    | `Key (`ASCII c, mods) -> Some (Char.lowercase_ascii c, mods)
-    | _ -> None
-  in
-  let has mods m = Tui_notty.has_mod mods m in
-  match ascii with
-  | Some ('a', mods) when has mods `Ctrl && has mods `Shift ->
-      Tui_input.Select_line_home
-  | Some ('e', mods) when has mods `Ctrl && has mods `Shift ->
-      Tui_input.Select_line_end
-  | Some ('d', mods) when has mods `Ctrl && has mods `Shift ->
-      Tui_input.Delete_line
-  | Some ('a', mods) when has mods `Meta && has mods `Shift ->
-      Tui_input.Select_visual_line_home
-  | Some ('e', mods) when has mods `Meta && has mods `Shift ->
-      Tui_input.Select_visual_line_end
-  | Some ('f', mods) when has mods `Meta && has mods `Shift ->
-      Tui_input.Select_word_forward
-  | Some ('b', mods) when has mods `Meta && has mods `Shift ->
-      Tui_input.Select_word_backward
-  | Some ('f', mods) when has mods `Meta -> Tui_input.Word_forward
-  | Some ('b', mods) when has mods `Meta -> Tui_input.Word_backward
-  | Some ('d', mods) when has mods `Meta -> Tui_input.Delete_word_forward
-  | Some ('a', mods) when has mods `Meta -> Tui_input.Visual_line_home
-  | Some ('e', mods) when has mods `Meta -> Tui_input.Visual_line_end
-  | Some ('-', mods) when has mods `Ctrl -> Tui_input.Undo
-  | Some ('.', mods) when has mods `Ctrl -> Tui_input.Redo
-  | _ ->
-      if Tui_notty.is_return event then Tui_input.Enter
-      else if Tui_notty.is_newline event then Tui_input.Newline
-      else if ctrl 'c' then Tui_input.Ctrl_c
-      else if ctrl 'p' then Tui_input.Ctrl_p
-      else if ctrl 'n' then Tui_input.Ctrl_n
-      else if ctrl 'a' then Tui_input.Line_home
-      else if ctrl 'e' then Tui_input.Line_end
-      else if ctrl 'k' then Tui_input.Delete_to_line_end
-      else if ctrl 'u' then Tui_input.Delete_to_line_start
-      else if ctrl 'w' then Tui_input.Delete_word_backward
-      else if ctrl 'b' then Tui_input.Left
-      else if ctrl 'f' then Tui_input.Right
-      (* input.delete ctrl+d; app.exit claims it first only on an
-         empty normal-mode prompt (dispatch above) *)
-      else if ctrl 'd' then Tui_input.Delete
-      else
-        match event with
-        | `Key (`Escape, []) -> Tui_input.Escape
-        | `Key (`Backspace, mods) ->
-            if has mods `Meta || has mods `Ctrl then
-              Tui_input.Delete_word_backward
-            else Tui_input.Backspace
-        | `Key (`Delete, mods) ->
-            if has mods `Meta || has mods `Ctrl then
-              Tui_input.Delete_word_forward
-            else Tui_input.Delete
-        | `Key (`Tab, _) -> Tui_input.Tab
-        | `Key (`Home, mods) ->
-            if has mods `Shift then Tui_input.Select_buffer_home
-            else Tui_input.Line_home
-        | `Key (`End, mods) ->
-            if has mods `Shift then Tui_input.Select_buffer_end
-            else Tui_input.Line_end
-        | `Key (`Arrow `Left, mods) ->
-            if has mods `Meta && has mods `Shift then
-              Tui_input.Select_word_backward
-            else if has mods `Meta || has mods `Ctrl then
-              Tui_input.Word_backward
-            else if has mods `Shift then Tui_input.Select_left
-            else Tui_input.Left
-        | `Key (`Arrow `Right, mods) ->
-            if has mods `Meta && has mods `Shift then
-              Tui_input.Select_word_forward
-            else if has mods `Meta || has mods `Ctrl then
-              Tui_input.Word_forward
-            else if has mods `Shift then Tui_input.Select_right
-            else Tui_input.Right
-        | `Key (`Arrow `Up, mods) ->
-            if has mods `Shift then Tui_input.Select_up else Tui_input.Up
-        | `Key (`Arrow `Down, mods) ->
-            if has mods `Shift then Tui_input.Select_down else Tui_input.Down
-        | _ -> (
-            match Tui_notty.text_of_event event with
-            | Some text -> Tui_input.Char text
-            | None -> Tui_input.Other)
-
 let composer_key_of_event (event : Notty.Unescape.event) =
   if Tui_notty.is_return event then Tui_sidebar.Return
   else if Tui_notty.is_ctrl 'd' event then Tui_sidebar.Ctrl_d
@@ -9852,7 +9762,8 @@ let event_key_string (event : Notty.Unescape.event) =
   match event with
   | `Key (`ASCII ('M' | 'm'), mods)
     when Tui_notty.has_mod mods `Ctrl
-         && not (Tui_notty.has_mod mods `Meta) ->
+         && not (Tui_notty.has_mod mods `Meta)
+         && not (Tui_notty.has_mod mods `Shift) ->
       Some "return"
   | `Key (`ASCII c, mods) ->
       let base =
@@ -9894,6 +9805,118 @@ let bound state name event =
   match event_key_string event with
   | Some key -> Tui_keybind.matches state.screens.keybinds name key
   | None -> false
+
+(* Prompt input dispatch through the resolved keybinds
+   (config/keybind.ts input.* / prompt.* + context/keymap.tsx
+   TextareaBindings): a user override rebinds or disables ("none")
+   every editing key, it does not merely add to the defaults.
+   Layer order mirrors the original: the autocomplete layer claims
+   its keys while visible, prompt.history.previous/next (priority
+   1) claim up/down before input.move.up/down, then prompt.clear /
+   prompt.submit, then the textarea input.* list in
+   TextareaBindings order. Hardcoded shell layers in
+   component/prompt/index.tsx (escape and empty-prompt ctrl+c exit
+   shell mode, backspace at offset 0 exits shell mode) are not
+   keybind-configurable and stay as fallbacks. *)
+let input_key_of_event_with bindings (input : Tui_input.state) event =
+  let matches name =
+    match event_key_string event with
+    | Some key -> Tui_keybind.matches bindings name key
+    | None -> false
+  in
+  let table =
+    (if input.autocomplete <> None then
+       [
+         ("prompt.autocomplete.prev", Tui_input.Ctrl_p);
+         ("prompt.autocomplete.next", Tui_input.Ctrl_n);
+         ("prompt.autocomplete.hide", Tui_input.Escape);
+         ("prompt.autocomplete.select", Tui_input.Enter);
+         ("prompt.autocomplete.complete", Tui_input.Tab);
+       ]
+     else [])
+    @ [
+        ("prompt.history.previous", Tui_input.Up);
+        ("prompt.history.next", Tui_input.Down);
+        ("prompt.clear", Tui_input.Ctrl_c);
+        ("prompt.submit", Tui_input.Enter);
+        ("input.move.left", Tui_input.Left);
+        ("input.move.right", Tui_input.Right);
+        ("input.move.up", Tui_input.Move_up);
+        ("input.move.down", Tui_input.Move_down);
+        ("input.select.left", Tui_input.Select_left);
+        ("input.select.right", Tui_input.Select_right);
+        ("input.select.up", Tui_input.Select_up);
+        ("input.select.down", Tui_input.Select_down);
+        ("input.line.home", Tui_input.Line_home);
+        ("input.line.end", Tui_input.Line_end);
+        ("input.select.line.home", Tui_input.Select_line_home);
+        ("input.select.line.end", Tui_input.Select_line_end);
+        ("input.visual.line.home", Tui_input.Visual_line_home);
+        ("input.visual.line.end", Tui_input.Visual_line_end);
+        ("input.select.visual.line.home", Tui_input.Select_visual_line_home);
+        ("input.select.visual.line.end", Tui_input.Select_visual_line_end);
+        ("input.buffer.home", Tui_input.Buffer_home);
+        ("input.buffer.end", Tui_input.Buffer_end);
+        ("input.select.buffer.home", Tui_input.Select_buffer_home);
+        ("input.select.buffer.end", Tui_input.Select_buffer_end);
+        ("input.delete.line", Tui_input.Delete_line);
+        ("input.delete.to.line.end", Tui_input.Delete_to_line_end);
+        ("input.delete.to.line.start", Tui_input.Delete_to_line_start);
+        ("input.backspace", Tui_input.Backspace);
+        ("input.delete", Tui_input.Delete);
+        ("input.newline", Tui_input.Newline);
+        ("input.undo", Tui_input.Undo);
+        ("input.redo", Tui_input.Redo);
+        ("input.word.forward", Tui_input.Word_forward);
+        ("input.word.backward", Tui_input.Word_backward);
+        ("input.select.word.forward", Tui_input.Select_word_forward);
+        ("input.select.word.backward", Tui_input.Select_word_backward);
+        ("input.delete.word.forward", Tui_input.Delete_word_forward);
+        ("input.delete.word.backward", Tui_input.Delete_word_backward);
+        ("input.select.all", Tui_input.Select_all);
+        ("input.submit", Tui_input.Enter);
+      ]
+  in
+  let table =
+    if input.autocomplete = None then table
+    else
+      List.filter
+        (fun (name, _) ->
+          not
+            (List.mem name
+               [
+                 "prompt.history.previous";
+                 "prompt.history.next";
+                 "input.move.up";
+                 "input.move.down";
+                 "prompt.submit";
+                 "input.submit";
+               ]))
+        table
+  in
+  match List.find_opt (fun (name, _) -> matches name) table with
+  | Some (_, key) -> key
+  | None -> (
+      match event with
+      | `Key (`Escape, []) when input.mode = Tui_input.Shell ->
+          Tui_input.Escape
+      | `Key (`Backspace, [])
+        when input.mode = Tui_input.Shell && input.cursor = 0
+             && Tui_input.selection_range input = None ->
+          Tui_input.Backspace
+      | _ when Tui_notty.is_ctrl 'c' event && input.mode = Tui_input.Shell
+               && input.text = "" ->
+          Tui_input.Ctrl_c
+      | _ -> (
+          match Tui_notty.text_of_event event with
+          | Some text -> Tui_input.Char text
+          | None -> Tui_input.Other))
+
+(* Default-bindings form (tests / callers without a config). *)
+let input_key_of_event event =
+  input_key_of_event_with
+    (Tui_keybind.resolve (Json.Object []))
+    (Tui_input.create ()) event
 
 (* While a question form is pending, navigation keys still
    reach the session layer (original: the form is pending
@@ -18624,7 +18647,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     (state, Paste_clipboard)
                   else if bound state "session.find" event then
                     dispatch_command state "session.find"
-                  else step_input state (input_key_of_event event))
+                  else
+                    step_input state
+                      (input_key_of_event_with state.screens.keybinds
+                         state.input event))
 
 (* --- rendering --- *)
 
