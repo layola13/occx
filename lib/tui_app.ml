@@ -1761,6 +1761,23 @@ let animations_stored settings_stored =
       | _ -> None)
   | None -> None
 
+(* config.prompt.paste = "full": large pastes stay unfolded
+   (prompt/index.tsx pasteInputText). The setting was stored and
+   toggled but never reached the composer, so "full" folded
+   exactly like "compact". *)
+let paste_full_stored settings_stored =
+  match
+    List.find_opt
+      (fun (setting : Tui_dialogs.setting) ->
+        setting.path = [ "prompt"; "paste" ])
+      Tui_dialogs.settings
+  with
+  | Some setting -> (
+      match settings_stored setting with
+      | Some (Tui_dialogs.SString "full") -> true
+      | _ -> false)
+  | None -> false
+
 (* Live-apply config.animations: Tui.state carries it for the
    transcript/prompt spinners, the sidebar for its title shimmer
    (dialog-config.tsx change / app.toggle.animations take effect
@@ -2787,6 +2804,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       live = Tui_live.create ~width ~height tui;
       input =
         Tui_input.create ~width:(max 1 (width - 3))
+          ~paste_full:(paste_full_stored settings_stored)
           ~history:
             (Prompt_attach.load_history
                (Platform.Paths.current ()).Platform.Paths.state)
@@ -3317,7 +3335,18 @@ let set_mcp_servers state mcp_servers =
 let set_plugin_failed state plugin_failed = { state with plugin_failed }
 let set_skills state skills = { state with skills }
 let set_settings_stored state settings_stored =
-  apply_animations { state with settings_stored }
+  let state =
+    {
+      state with
+      settings_stored;
+      input =
+        {
+          state.input with
+          Tui_input.paste_full = paste_full_stored settings_stored;
+        };
+    }
+  in
+  apply_animations state
     (Option.value (animations_stored settings_stored) ~default:true)
 let set_form_prompt state form_prompt =
   {
@@ -4876,10 +4905,12 @@ let switch_session state (session : Session.t) =
   let input =
     match List.assoc_opt (Session.id session) tab_drafts with
     | Some draft when Session.id session <> outgoing ->
-        { draft with Tui_input.width = state.input.width }
-    | _ ->
-        Tui_input.create ~width:state.input.width
-          ~history:state.input.history ()
+        {
+          draft with
+          Tui_input.width = state.input.width;
+          paste_full = state.input.paste_full;
+        }
+    | _ -> Tui_input.fresh state.input
   in
   (* stash the outgoing session's live turn (it may still be
      running concurrently) and restore the target's *)
@@ -6483,8 +6514,7 @@ let restore_stash_prompt state (entry : Tui_input.history_entry) =
     state with
     input =
       {
-        (Tui_input.create ~width:state.input.width
-           ~history:state.input.history ()) with
+        (Tui_input.fresh state.input) with
         text = entry.text;
         cursor = String.length entry.text;
         mode = entry.mode;
@@ -7201,8 +7231,7 @@ let draft_home state text =
       state with
       input =
         {
-          (Tui_input.create ~width:state.input.width
-             ~history:state.input.history ()) with
+          (Tui_input.fresh state.input) with
           text;
           cursor = String.length text;
         };
@@ -7760,7 +7789,7 @@ let fork_settled state session ~restored_prompt =
           state with
           input =
             {
-              (Tui_input.create ~width:state.input.width ()) with
+              (Tui_input.fresh state.input) with
               text;
               cursor = String.length text;
             };
@@ -8909,6 +8938,12 @@ let toggle_setting state id next =
   let state =
     match (id, next) with
     | "animations", Tui_dialogs.SBool value -> apply_animations state value
+    | "prompt.paste", Tui_dialogs.SString value ->
+        {
+          state with
+          input =
+            { state.input with Tui_input.paste_full = value = "full" };
+        }
     | _ -> state
   in
   (close_dialog state, Setting_changed (id, next))
@@ -9091,7 +9126,7 @@ and dispatch_command state command =
                  {
                    state with
                    input =
-                     Tui_input.create ~width:state.input.Tui_input.width ();
+                     Tui_input.fresh state.input;
                  }
              | _ -> state
            in
@@ -24687,18 +24722,47 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                           let state = { state with queued } in
                           let state =
                             if undo then
+                              (* undoPending appends the restored
+                                 prompt after anything already typed
+                                 (appendToSessionPrompt/appendPrompt),
+                                 it does not replace the draft; the
+                                 restored file chips shift by the
+                                 separator, existing chips stay *)
+                              let draft = state.input.text in
+                              let offset =
+                                if draft = "" then 0
+                                else String.length draft + 2
+                              in
+                              let text =
+                                Tui_feature.append_prompt draft
+                                  entry.pending_text
+                              in
+                              let files =
+                                state.input.files
+                                @ List.map
+                                    (fun (f : Tui_input.file_chip) ->
+                                      {
+                                        f with
+                                        Tui_input.start =
+                                          f.Tui_input.start + offset;
+                                        stop = f.Tui_input.stop + offset;
+                                      })
+                                    entry.pending_files
+                              in
                               sync_input
                                 {
                                   state with
                                   input =
                                     {
-                                      (Tui_input.create
-                                         ~width:state.input.width ())
-                                      with
-                                      text = entry.pending_text;
-                                      cursor =
-                                        String.length entry.pending_text;
-                                      files = entry.pending_files;
+                                      state.input with
+                                      text;
+                                      cursor = String.length text;
+                                      mode = Tui_input.Normal;
+                                      files;
+                                      anchor = None;
+                                      autocomplete = None;
+                                      history_index = 0;
+                                      draft = None;
                                     };
                                 }
                             else state

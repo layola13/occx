@@ -5614,9 +5614,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                      {
                        !state with
                        input =
-                         Tui_input.create
-                           ~width:!state.Tui_app.input.width
-                           ~history:!state.Tui_app.input.history ();
+                         Tui_input.fresh !state.Tui_app.input;
                      }
                      entries;
                  true
@@ -6108,7 +6106,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                  !state with
                  input =
                    {
-                     (Tui_input.create ~width:!state.input.width ()) with
+                     (Tui_input.fresh !state.input) with
                      text = prompt;
                      cursor = String.length prompt;
                    };

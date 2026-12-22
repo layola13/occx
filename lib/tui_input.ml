@@ -191,6 +191,14 @@ let of_text ?width ?paste_full ?history text =
   let s = create ?width ?paste_full ?history () in
   { s with text; cursor = String.length text }
 
+(* A fresh composer in place of [state] (ref.set/reset, stash
+   restore, fork/undo restore): the prompt history provider and
+   the prompt.paste config live outside the composer in the
+   original, so replacing the draft keeps both. *)
+let fresh state =
+  create ~width:state.width ~paste_full:state.paste_full
+    ~history:state.history ()
+
 (* --- UTF-8 helpers --- *)
 
 let cp_len s i =
@@ -2372,7 +2380,12 @@ let step_with_candidates state candidates key =
     | Ctrl_d when before_ac <> None -> state
     | (Enter | Tab) when before_ac <> None && action = Continue ->
         recheck state
-    | (Undo | Redo) when state.text <> before_text -> recheck state
+    | (Undo | Redo) when state.text <> before_text ->
+        (* hide() sets no dismissedValue in the original (only a
+           directory select does, and any different value on the
+           way here already cleared that), so an undo/redo landing
+           back on the escape-hidden text reopens the popup *)
+        recheck { state with dismissed = None }
     | _ -> state
   in
   (state, action)

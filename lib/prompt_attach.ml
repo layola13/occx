@@ -960,7 +960,9 @@ let data_media_uri uri =
         let mime = String.sub uri 5 (semi - 5) in
         let rest = String.sub uri semi (String.length uri - semi) in
         if
-          (String.length mime >= 6
+          (* [^;,]+ after the slash: "data:image/;base64," is
+             not a media uri the original keeps *)
+          (String.length mime > 6
            && (String.sub mime 0 6 = "video/"
               || String.sub mime 0 6 = "image/"))
           && String.length rest >= 8
