@@ -1073,6 +1073,79 @@ let turn_metrics_map messages =
 
 let styled ~color theme = Tui_theme.style ~enabled:color ~fg:theme
 
+(* routes/session/thinking-syntax.ts generateThinkingSyntax:
+   every registered syntax style keeps its attributes (bold,
+   italic, underline) but its foreground becomes text.muted, so
+   a reasoning body is muted throughout -- headings, inline
+   code, links and fenced-code tokens included -- while the
+   table grid keeps tableOptions.borderColor (border.base).
+   Rewrite the SGR foreground of each rendered span to muted,
+   sparing an exact border.base foreground and every
+   background. *)
+let thinking_recolor ~color ~theme line =
+  if not color then line
+  else
+    let muted = theme.Tui_theme.text_muted in
+    let border = theme.Tui_theme.border_base in
+    let muted_params =
+      [ "38"; "2"; string_of_int muted.Tui_theme.r;
+        string_of_int muted.g; string_of_int muted.b ]
+    in
+    let rewrite params =
+      let rec go acc = function
+        | "38" :: "2" :: r :: g :: b :: rest ->
+            if
+              r = string_of_int border.Tui_theme.r
+              && g = string_of_int border.g
+              && b = string_of_int border.b
+            then go (List.rev_append [ "38"; "2"; r; g; b ] acc) rest
+            else go (List.rev_append muted_params acc) rest
+        | "38" :: "5" :: _ :: rest ->
+            go (List.rev_append muted_params acc) rest
+        | p :: rest
+          when (match int_of_string_opt p with
+                | Some n -> (n >= 30 && n <= 37) || (n >= 90 && n <= 97)
+                | None -> false) ->
+            go (List.rev_append muted_params acc) rest
+        | p :: rest -> go (p :: acc) rest
+        | [] -> List.rev acc
+      in
+      go [] params
+    in
+    let buf = Buffer.create (String.length line + 16) in
+    let len = String.length line in
+    let rec scan i =
+      if i >= len then ()
+      else if line.[i] = '\027' && i + 1 < len && line.[i + 1] = '[' then
+        let rec find_m j =
+          if j >= len then None
+          else if line.[j] = 'm' then Some j
+          else if
+            (line.[j] >= '0' && line.[j] <= '9') || line.[j] = ';'
+          then find_m (j + 1)
+          else None
+        in
+        match find_m (i + 2) with
+        | Some j ->
+            let params =
+              String.split_on_char ';'
+                (String.sub line (i + 2) (j - i - 2))
+            in
+            Buffer.add_string buf "\027[";
+            Buffer.add_string buf (String.concat ";" (rewrite params));
+            Buffer.add_char buf 'm';
+            scan (j + 1)
+        | None ->
+            Buffer.add_char buf line.[i];
+            scan (i + 1)
+      else begin
+        Buffer.add_char buf line.[i];
+        scan (i + 1)
+      end
+    in
+    scan 0;
+    Buffer.contents buf
+
 (* Plain transcript text (tool rows, shell/write/diff bodies, user
    prompts) reads line endings the way markdown does (par348) and
    the shell-output dialog does (shell_text): \r\n and a lone \r
@@ -6628,7 +6701,8 @@ let reasoning_part_lines ?(color = true) ?(theme = Tui_theme.default)
               ~fg:theme.Tui_theme.text_muted ~width:body_width content
             |> map_tail (fun l ->
                    "   " ^ styled ~color border_fg "┃"
-                   ^ String.make body_pad ' ' ^ l)
+                   ^ String.make body_pad ' '
+                   ^ thinking_recolor ~color ~theme l)
           in
           header_line :: "" :: body
   | _ -> []
@@ -7373,14 +7447,17 @@ let execute_view_of_part (part : Message.assistant_content) =
         else if status = "running" then "Running"
         else
           let duration =
+            (* dialog-execute.tsx: [time.completed ? ... : ""]
+               -- a completed stamp of 0 is falsy and shows no
+               duration, not a negative one *)
             match time_completed with
-            | Some completed ->
+            | Some completed when completed <> 0L ->
                 " \u{00b7} "
                 ^ duration_ms
                     (Int64.to_int
                        (Int64.sub completed
                           (Option.value time_ran ~default:time_created)))
-            | None -> ""
+            | _ -> ""
           in
           (if failed then "Failed" else "Completed") ^ duration
       in
@@ -11060,7 +11137,10 @@ let rec render_node ?(level = 0) ctx node =
                                        "   "
                                        ^ styled ~color:ctx.rc_color border_fg
                                            "\u{2503}"
-                                       ^ " " ^ line))
+                                       ^ " "
+                                       ^ thinking_recolor
+                                           ~color:ctx.rc_color
+                                           ~theme:ctx.rc_theme line))
                           in
                           ignore time_completed;
                           let anchors =

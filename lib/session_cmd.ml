@@ -512,18 +512,11 @@ let export entry ?(sanitize = false) () =
    [thinking]), and tool blocks (Tool/Input headings,
    fenced json, then output: error message, "" while streaming,
    else toolDisplayContent text / file name-or-uri lines). *)
+(* The one implementation lives in Session (empty parentID
+   reads as a root, empty title is kept); the transcript export
+   title is withTimestampedFallback, same as the sidebar. *)
 let session_title_fallback (session : Session.t) =
-  match session.title with
-  | Some title -> title
-  | None ->
-      let tm =
-        Unix.gmtime (Int64.to_float session.time_created /. 1000.)
-      in
-      Printf.sprintf "%s session - %04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
-        (if session.parentID = None then "New" else "Child")
-        (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday tm.tm_hour
-        tm.tm_min tm.tm_sec
-        (Int64.to_int (Int64.rem session.time_created 1000L))
+  Session.with_timestamped_fallback session
 
 let format_session_transcript ?(thinking = true) ?(tools = true)
     (session : Session.t) messages =
