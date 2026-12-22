@@ -10089,8 +10089,16 @@ let json_mention fields =
    session directory (~/ against $HOME on this machine); the
    caller keeps the ones that exist *)
 let mentioned_videos ~directory text =
-  Tui_screens.media_mentioned_videos ~directory
-    ?home:(Sys.getenv_opt "HOME") text
+  (* gallery.ts MentionedFiles.home is paths.home
+     (Global.Path.home), not $HOME alone *)
+  (* an empty paths.home is falsy in mentionPath: ~/ names
+     no file rather than a directory-relative one *)
+  let home =
+    match (Platform.Paths.current ()).Platform.Paths.home with
+    | "" -> None
+    | home -> Some home
+  in
+  Tui_screens.media_mentioned_videos ~directory ?home text
 
 (* model.ts collectSessionMedia over galleryMessages: rich only,
    queued and reverted-away messages hidden *)
