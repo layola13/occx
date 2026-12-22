@@ -18,8 +18,11 @@
 for a in "$@"; do
   if [ "$a" = "-c" ]; then exec clang "$@"; fi
 done
+echo "android-cc-wrapper: $*" >&2
 exec clang -fuse-ld=lld -static-pie "$@" \
   -Wl,--start-group \
+  -Wl,--whole-archive \
   /usr/lib/libbrotlidec.a /usr/lib/libbrotlicommon.a \
   /usr/lib/libzstd.a \
+  -Wl,--no-whole-archive \
   -Wl,--end-group
