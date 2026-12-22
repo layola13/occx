@@ -584,12 +584,47 @@ let content_rows ?color ~width s =
          else sidebar_blank ?color ~width s :: section)
        sections)
 
-let clamp_sidebar_scroll ~body_height s =
-  let total = List.length (content_rows ~width:sidebar_width s) in
+(* The content rows wrap at the painted width: a narrow
+   overlay (terminal under the 42 docked width) wraps todo
+   rows taller, so the scroll clamp must count rows at that
+   width, not always at sidebar_width. *)
+let clamp_sidebar_scroll ?(width = sidebar_width) ~body_height s =
+  let total = List.length (content_rows ~width s) in
   max 0 (min s.scroll (max 0 (total - max 0 body_height)))
 
-let scroll_sidebar ~body_height ~delta s =
-  { s with scroll = clamp_sidebar_scroll ~body_height { s with scroll = s.scroll + delta } }
+let scroll_sidebar ?width ~body_height ~delta s =
+  {
+    s with
+    scroll =
+      clamp_sidebar_scroll ?width ~body_height
+        { s with scroll = s.scroll + delta };
+  }
+
+(* sidebar.tsx panel geometry: paddingTop 1, the wrapped title,
+   paddingBottom 1, then the scrollbox, then the footer pinned
+   with paddingTop 1 / paddingBottom 1 (one blank row when the
+   footer plugin is disabled or empty). Returns (head rows,
+   scrollbox body rows) for a panel [height] tall, mirroring
+   render_sidebar; the wheel and hit tests read the same rows
+   the paint uses, so a wrapped title or the onboarding card
+   shrinks the scrollbox instead of a fixed allowance. *)
+let sidebar_scroll_area ?terminal_height ~width ~height s =
+  let onboarding =
+    if section_enabled s "opencode.sidebar.footer" then
+      onboarding_lines ?terminal_height ~width ~height s
+    else []
+  in
+  let footer_rows =
+    if not (section_enabled s "opencode.sidebar.footer") then 0
+    else
+      List.length onboarding
+      + (match s.directory with
+         | None -> 0
+         | Some _ -> if onboarding = [] then 1 else 2)
+  in
+  let tail = if footer_rows = 0 then 1 else footer_rows + 2 in
+  let head = 2 + List.length (wrap_chars (max 1 (width - 7)) s.title) in
+  (head, max 0 (height - head - tail))
 
 (* sidebar.tsx scrollbox scrollbar geometry for thumb drag /
    track press (opentui ScrollBar), mirroring render_sidebar:
@@ -598,32 +633,13 @@ let scroll_sidebar ~body_height ~delta s =
 let scrollbar_geometry ?terminal_height ~width ~height s =
   if not s.visible then None
   else
-    (* mirror render_sidebar: the footer (onboarding card and
-       directory) mounts only while its plugin is enabled, and
-       the card gate reads the terminal height, not the body
-       rows under the tab strip *)
-    let onboarding =
-      if section_enabled s "opencode.sidebar.footer" then
-        onboarding_lines ?terminal_height ~width ~height s
-      else []
+    let head, body_height =
+      sidebar_scroll_area ?terminal_height ~width ~height s
     in
-    let footer_rows =
-      if not (section_enabled s "opencode.sidebar.footer") then 0
-      else
-        List.length onboarding
-        + (match s.directory with
-           | None -> 0
-           | Some _ -> if onboarding = [] then 1 else 2)
-    in
-    let tail = if footer_rows = 0 then 1 else footer_rows + 2 in
-    let head = 2 + List.length (wrap_chars (max 1 (width - 7)) s.title) in
-    let body_height = max 0 (height - head - tail) in
     let total = List.length (content_rows ~width s) in
     if total <= body_height || body_height <= 0 then None
     else
-      let offset =
-        max 0 (min s.scroll (total - body_height))
-      in
+      let offset = max 0 (min s.scroll (total - body_height)) in
       let thumb_h = max 1 (body_height * body_height / total) in
       let thumb_y =
         offset * (body_height - thumb_h) / (total - body_height)
@@ -656,22 +672,9 @@ let sidebar_hit ?terminal_height ~width ~height s ~x ~y =
   if (not s.visible) || x < 0 || x >= width || y < 0 || y >= height then
     Hit_none
   else
-    let onboarding =
-      if section_enabled s "opencode.sidebar.footer" then
-        onboarding_lines ?terminal_height ~width ~height s
-      else []
+    let head, body_height =
+      sidebar_scroll_area ?terminal_height ~width ~height s
     in
-    let footer_rows =
-      if not (section_enabled s "opencode.sidebar.footer") then 0
-      else
-        List.length onboarding
-        + (match s.directory with
-           | None -> 0
-           | Some _ -> if onboarding = [] then 1 else 2)
-    in
-    let tail = if footer_rows = 0 then 1 else footer_rows + 2 in
-    let head = 2 + List.length (wrap_chars (max 1 (width - 7)) s.title) in
-    let body_height = max 0 (height - head - tail) in
     let row = y - head in
     (* footer location row: pinned above the bottom padding;
        render_sidebar mounts it only while the sidebar.footer
@@ -682,7 +685,7 @@ let sidebar_hit ?terminal_height ~width ~height s ~x ~y =
     then Hit_location
     else if row < 0 || row >= body_height then Hit_none
     else
-      let offset = clamp_sidebar_scroll ~body_height s in
+      let offset = clamp_sidebar_scroll ~width ~body_height s in
       let target = offset + row in
       (* walk sections in render order with their row spans *)
       let spans =
@@ -814,7 +817,7 @@ let render_sidebar ?color ?terminal_height ?(width = sidebar_width) ~height s =
     in
     let body_height = max 0 (height - List.length head - List.length tail) in
     let total = List.length content in
-    let offset = clamp_sidebar_scroll ~body_height s in
+    let offset = clamp_sidebar_scroll ~width ~body_height s in
     let window =
       content
       |> List.filteri (fun i _ -> i >= offset && i < offset + body_height)

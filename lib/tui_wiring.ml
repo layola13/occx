@@ -5388,6 +5388,10 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                        diff_loading = false;
                      };
                  };
+               (* viewer.rs loaded() reset: the new file list
+                  starts fully expanded, nothing reviewed or
+                  selected, previews re-read *)
+               state := Tui_app.diff_reset_loaded !state;
                state := Tui_app.open_panel !state Tui_app.Diff;
                true
              end

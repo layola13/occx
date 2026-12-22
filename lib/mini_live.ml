@@ -1801,9 +1801,54 @@ let rec step_form_view state key =
           | Some field -> Form_present.textual field
           | None -> false
         in
-        (* mini external has no copy key: enter opens, then
-           acknowledges (the session form's c copies the URL) *)
-        if
+        (* mini footers/form.rs commit: a multiselect custom
+           commit validates the resulting selections
+           (required/min/max items) and a failure stays in the
+           edit with the error; the session form's commit_input
+           deliberately does not validate a multiselect, so
+           mini checks the candidate before delegating. The
+           live-typed answer already carries the untrimmed
+           custom text, so replacing it with the trimmed text
+           is the candidate; an empty result is validated as
+           [] even on an optional field (set_answer would drop
+           it and hide a min_items failure). *)
+        let multi_commit_problem =
+          if key = Mini.Enter && view.editing then
+            match current with
+            | Some field when field.type_ = "multiselect" ->
+                let candidate =
+                  Form_present.set_multiselect_custom view field
+                    (Form_present.rust_trim view.text)
+                in
+                let candidate =
+                  match Form_present.answer_of candidate field.key with
+                  | Some _ -> candidate
+                  | None ->
+                      {
+                        candidate with
+                        Form_present.answers =
+                          (field.key, Json.Array [])
+                          :: candidate.Form_present.answers;
+                      }
+                in
+                Form_present.validate_field candidate field
+            | _ -> None
+          else None
+        in
+        if multi_commit_problem <> None then
+          ( {
+              state with
+              form_view =
+                Some
+                  {
+                    view with
+                    error = Option.value multi_commit_problem ~default:"";
+                  };
+            },
+            Continue )
+        else if
+          (* mini external has no copy key: enter opens, then
+             acknowledges (the session form's c copies the URL) *)
           key = Mini.Char "c"
           && match current with
              | Some field -> field.type_ = "external"

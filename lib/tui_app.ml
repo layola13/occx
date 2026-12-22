@@ -7273,6 +7273,28 @@ let execute_view_of state =
       | None -> state.execute_view)
   | None -> state.execute_view
 
+(* diffs viewer.rs reset(), run by load() and again by
+   loaded(): a source/base load rebuilds the tree fully
+   expanded and clears selection, reviewed, exhausted, the
+   file menu and image previews, and forgets the scroll.
+   open_panel's already-open arm only refreshes previews, so
+   the wiring must run this after replacing the files. *)
+let diff_reset_loaded state =
+  let tree = Tui_feature.build_file_tree state.screens.diff_files in
+  {
+    state with
+    diff_expanded = Tui_feature.all_expanded_directories tree;
+    diff_tree_scroll = 0;
+    diff_g_pending = false;
+    diff_scroll = 0;
+    diff_selected = None;
+    diff_hunk = None;
+    diff_reviewed = [];
+    diff_exhausted = None;
+    diff_menu = None;
+    diff_previews = [];
+  }
+
 let open_panel state kind =
   let state =
     match kind with
@@ -11840,6 +11862,11 @@ let select_dialog state kind value =
             diff_scroll = 0;
             diff_reviewed = [];
             diff_hunk = None;
+            diff_exhausted = None;
+            diff_menu = None;
+            diff_previews = [];
+            diff_tree_scroll = 0;
+            diff_g_pending = false;
           }
           |> fun state -> open_panel state Diff,
           Command ("diff.base:" ^ value) )
@@ -11858,6 +11885,11 @@ let select_dialog state kind value =
             diff_scroll = 0;
             diff_reviewed = [];
             diff_hunk = None;
+            diff_exhausted = None;
+            diff_menu = None;
+            diff_previews = [];
+            diff_tree_scroll = 0;
+            diff_g_pending = false;
           }
           |> fun state -> open_panel state Diff,
           Command ("diff.source:" ^ value) )
@@ -24207,11 +24239,32 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                let layout = layout_of ~width:w state in
                let strip = if layout.tabs_horizontal then 1 else 0 in
                let sidebar_geom = sidebar_geometry ~width:w layout in
-               let over_sidebar =
+               (* sidebar.tsx: the wheel reaches only the
+                  scrollbox between the title and the footer,
+                  whose rows shrink with a wrapped title or the
+                  onboarding card *)
+               let sidebar_area =
                  match sidebar_geom with
                  | Some (sidebar_x, sidebar_w) ->
+                     let head, body_height =
+                       Tui_sidebar.sidebar_scroll_area
+                         ~terminal_height:h ~width:sidebar_w
+                         ~height:(max 1 (h - strip))
+                         {
+                           state.sidebar with
+                           visible = true;
+                           disabled_sections = state.plugin_disabled;
+                         }
+                     in
+                     Some (sidebar_x, sidebar_w, head, body_height)
+                 | None -> None
+               in
+               let over_sidebar =
+                 match sidebar_area with
+                 | Some (sidebar_x, sidebar_w, head, body_height) ->
                      x >= sidebar_x && x < sidebar_x + sidebar_w
-                     && y >= strip
+                     && y >= strip + head
+                     && y < strip + head + body_height
                  | None -> false
                in
                let _, view, _, _ = transcript_metrics state in
@@ -24261,13 +24314,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                else if over_sidebar then
                  (* sidebar.tsx scrollbox wheel *)
                  let state, delta = scroll_step state direction in
-                 let body_height = max 1 (h - strip) in
+                 let sidebar_w, body_height =
+                   match sidebar_area with
+                   | Some (_, sidebar_w, _, body_height) ->
+                       (sidebar_w, body_height)
+                   | None -> (Tui_sidebar.sidebar_width, 0)
+                 in
                  ( {
                      state with
                      sidebar =
-                       Tui_sidebar.scroll_sidebar
-                         ~body_height:(max 0 (body_height - 5))
-                         ~delta
+                       Tui_sidebar.scroll_sidebar ~width:sidebar_w
+                         ~body_height ~delta
                          {
                            state.sidebar with
                            disabled_sections = state.plugin_disabled;
