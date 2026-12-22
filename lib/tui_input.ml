@@ -374,6 +374,8 @@ let snapshot_of state =
   }
 
 let replace state a b insert =
+  if a = b && insert = "" then state
+  else
   let text =
     String.sub state.text 0 a ^ insert
     ^ String.sub state.text b (String.length state.text - b)
@@ -511,6 +513,10 @@ let apply_history_entry state (entry : history_entry) cursor_at_end =
     anchor = None;
     autocomplete = None;
     goal_col = None;
+    (* history recall is input.setText(item.text): the textarea
+       undo/redo stacks do not survive it *)
+    undo = [];
+    redo = [];
   }
 
 (* prompt.history.previous: up first moves within the textarea; only at
@@ -664,9 +670,9 @@ let paste state raw =
     in
     match adjacent with
     | Some p ->
-        let state = delete_range state p.start p.stop in
-        let state = { state with cursor = p.start } in
-        insert_text state p.text
+        (* expandPastedText: setSelection(start, end) then one
+           insertText, so one undo restores the folded chip *)
+        replace state p.start p.stop p.text
     | None ->
         let label = Printf.sprintf "[Pasted ~%d lines]" line_count in
         let start =
@@ -1430,7 +1436,9 @@ let apply_editor_result state = function
           pasted = [];
           mentions;
           autocomplete = None;
-          undo = snapshot_of state :: state.undo;
+          (* prompt.editor applies the result with input.setText:
+             undo/redo do not survive it *)
+          undo = [];
           redo = [];
         }
 
@@ -1494,6 +1502,10 @@ let reset_composer state =
     draft = None;
     autocomplete = None;
     goal_col = None;
+    (* resetComposer is input.clear(): undo must not resurrect a
+       submitted/cleared prompt *)
+    undo = [];
+    redo = [];
   }
 
 let submit state =
@@ -1721,7 +1733,7 @@ let step state key =
       | Select_word_backward ->
           (move_to state (word_backward state.text state.cursor) true, Continue)
       | Backspace ->
-          if state.mode = Shell && state.cursor = 0 && selection_range state = None
+          if state.mode = Shell && state.cursor = 0
           then ({ state with mode = Normal }, Continue)
           else
             let state =
@@ -1743,20 +1755,35 @@ let step state key =
                 else state
           in
           (state, Continue)
-      | Delete_line ->
-          let a = line_start state.text state.cursor in
-          let b = line_end state.text state.cursor in
-          let b = if b < String.length state.text then b + 1 else b in
-          let a = if b = String.length state.text && a > 0 then a - 1 else a in
-          (delete_range state a b, Continue)
-      | Delete_to_line_end ->
-          (delete_range state state.cursor (line_end state.text state.cursor), Continue)
-      | Delete_to_line_start ->
-          (delete_range state (line_start state.text state.cursor) state.cursor, Continue)
-      | Delete_word_forward ->
-          (delete_range state state.cursor (word_forward state.text state.cursor), Continue)
-      | Delete_word_backward ->
-          (delete_range state (word_backward state.text state.cursor) state.cursor, Continue)
+      | Delete_line -> (
+          match selection_range state with
+          | Some (a, b) -> (delete_range state a b, Continue)
+          | None ->
+              let a = line_start state.text state.cursor in
+              let b = line_end state.text state.cursor in
+              let b = if b < String.length state.text then b + 1 else b in
+              let a = if b = String.length state.text && a > 0 then a - 1 else a in
+              (delete_range state a b, Continue))
+      | Delete_to_line_end -> (
+          match selection_range state with
+          | Some (a, b) -> (delete_range state a b, Continue)
+          | None ->
+              (delete_range state state.cursor (line_end state.text state.cursor), Continue))
+      | Delete_to_line_start -> (
+          match selection_range state with
+          | Some (a, b) -> (delete_range state a b, Continue)
+          | None ->
+              (delete_range state (line_start state.text state.cursor) state.cursor, Continue))
+      | Delete_word_forward -> (
+          match selection_range state with
+          | Some (a, b) -> (delete_range state a b, Continue)
+          | None ->
+              (delete_range state state.cursor (word_forward state.text state.cursor), Continue))
+      | Delete_word_backward -> (
+          match selection_range state with
+          | Some (a, b) -> (delete_range state a b, Continue)
+          | None ->
+              (delete_range state (word_backward state.text state.cursor) state.cursor, Continue))
       | Undo -> (
           match state.undo with
           | [] -> (state, Continue)
@@ -1772,6 +1799,7 @@ let step state key =
                   undo;
                   redo = snapshot_of state :: state.redo;
                   autocomplete = None;
+                  goal_col = None;
                 },
                 Continue ))
       | Redo -> (
@@ -1789,6 +1817,7 @@ let step state key =
                   redo;
                   undo = snapshot_of state :: state.undo;
                   autocomplete = None;
+                  goal_col = None;
                 },
                 Continue ))
       | Tab | Ctrl_p | Ctrl_n | Other -> (state, Continue))

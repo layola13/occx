@@ -10473,8 +10473,7 @@ let input_key_of_event_with bindings (input : Tui_input.state) event =
       | `Key (`Escape, []) when input.mode = Tui_input.Shell ->
           Tui_input.Escape
       | `Key (`Backspace, [])
-        when input.mode = Tui_input.Shell && input.cursor = 0
-             && Tui_input.selection_range input = None ->
+        when input.mode = Tui_input.Shell && input.cursor = 0 ->
           Tui_input.Backspace
       | _ when Tui_notty.is_ctrl 'c' event && input.mode = Tui_input.Shell
                && input.text = "" ->
