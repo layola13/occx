@@ -1376,7 +1376,10 @@ let record_history history session_id =
 let move_history ?active history tabs direction =
   match active with
   | None | Some "" ->
-      let session_id = List.nth_opt history.entries history.index in
+      let session_id =
+        if history.index < 0 then None
+        else List.nth_opt history.entries history.index
+      in
       ( history,
         match session_id with
         | Some id
@@ -1495,14 +1498,20 @@ let close_tab_by_id state session_id =
    (component/session-tabs.tsx ordered() is the stored order,
    drag preview aside). *)
 let activate state session_id =
-  if List.exists (fun t -> t.session_id = session_id) state.tabs then
-    ( {
-        state with
-        active = session_id;
-        history = record_history state.history session_id;
-      },
-      Activate session_id )
-  else (state, No_tab_action)
+  match List.find_opt (fun t -> t.session_id = session_id) state.tabs with
+  | Some tab ->
+      ( {
+          state with
+          active = session_id;
+          (* the promoted new-session slot is not a stored tab:
+             navigating home records no tab history
+             (context/session-tabs.tsx route effect) *)
+          history =
+            (if tab.draft then state.history
+             else record_history state.history session_id);
+        },
+        Activate session_id )
+  | None -> (state, No_tab_action)
 
 let activate_cyclic = activate
 
@@ -1518,24 +1527,33 @@ type key =
   | Alt_shift_up
   | Ctrl_shift_t
   | Ctrl_i
+  | History_back
   | Escape
   | Ctrl_c
   | Other_key
 
+(* context/session-tabs.tsx cycle/cycleUnread/selectIndex run
+   over the stored tabs only: the promoted new-session (draft)
+   slot is not in that list, so cycling from the last tab wraps
+   to the first instead of landing home, cycling from home
+   (current undefined) enters at the first/last tab, and
+   selectIndex counts real tabs only. *)
+let real_tabs state = List.filter (fun tab -> not tab.draft) state.tabs
+
 let step_tabs state = function
   | Ctrl_tab | Alt_down -> (
-      match cycle_tab state.tabs state.active 1 with
+      match cycle_tab (real_tabs state) state.active 1 with
       | Some tab -> activate state tab.session_id
       | None -> (state, No_tab_action))
   | Ctrl_shift_tab | Alt_up -> (
-      match cycle_tab state.tabs state.active (-1) with
+      match cycle_tab (real_tabs state) state.active (-1) with
       | Some tab -> activate state tab.session_id
       | None -> (state, No_tab_action))
   | Alt_shift_down -> (
       match
         cycle_tab
           ~matches:(fun t -> t.unread <> None || t.attention <> None)
-          state.tabs state.active 1
+          (real_tabs state) state.active 1
       with
       | Some tab -> activate state tab.session_id
       | None -> (state, No_tab_action))
@@ -1543,15 +1561,39 @@ let step_tabs state = function
       match
         cycle_tab
           ~matches:(fun t -> t.unread <> None || t.attention <> None)
-          state.tabs state.active (-1)
+          (real_tabs state) state.active (-1)
       with
       | Some tab -> activate state tab.session_id
       | None -> (state, No_tab_action))
   | Leader_digit n -> (
-      match (if n < 1 then None else List.nth_opt state.tabs (n - 1)) with
+      match
+        (if n < 1 then None else List.nth_opt (real_tabs state) (n - 1))
+      with
       | Some tab -> activate state tab.session_id
       | None -> (state, No_tab_action))
-  | Leader_w -> close_tab_by_id state state.active
+  | Leader_w ->
+      if List.exists (fun t -> t.session_id = state.active) state.tabs
+      then close_tab_by_id state state.active
+      else
+        (* context/session-tabs.tsx close() with no current tab
+           (home without the promoted slot): return to the
+           latest history entry still open, else the last tab *)
+        let history, previous =
+          move_history state.history (real_tabs state) (-1)
+        in
+        let next =
+          match previous with
+          | Some _ as previous -> previous
+          | None ->
+              Option.map
+                (fun (t : tab) -> t.session_id)
+                (List.nth_opt (List.rev (real_tabs state)) 0)
+        in
+        (match next with
+         | Some session_id ->
+             ( { state with history; active = session_id },
+               Activate session_id )
+         | None -> ({ state with history }, No_tab_action))
   | Ctrl_shift_t -> (
       match reopen_tab state.closed state.tabs with
       | closed, Some tabs, Some session_id ->
@@ -1560,7 +1602,21 @@ let step_tabs state = function
       | closed, _, _ -> ({ state with closed }, No_tab_action))
   | Ctrl_i -> (
       match
-        move_history ~active:state.active state.history state.tabs 1
+        move_history ~active:state.active state.history (real_tabs state) 1
+      with
+      | history, Some session_id ->
+          ({ state with history; active = session_id }, Activate session_id)
+      | history, None -> ({ state with history }, No_tab_action))
+  | History_back -> (
+      match
+        if
+          List.exists
+            (fun t -> t.session_id = state.active)
+            (real_tabs state)
+        then
+          move_history ~active:state.active state.history (real_tabs state)
+            (-1)
+        else move_history state.history (real_tabs state) (-1)
       with
       | history, Some session_id ->
           ({ state with history; active = session_id }, Activate session_id)
@@ -1672,8 +1728,13 @@ let render_tabs ?color ?hovered ?dragging ?(frame = 0)
   let bg = theme.background_raised_base in
   let enabled = Option.value color ~default:state.color_enabled in
   let compact = width < tabs_compact_breakpoint in
+  (* VerticalSessionTabs numberWidth counts the stored tabs
+     only; the promoted new-session slot is not an item *)
   let number_width =
-    max 2 (String.length (string_of_int (List.length state.tabs)))
+    max 2
+      (String.length
+         (string_of_int
+            (List.length (List.filter (fun tab -> not tab.draft) state.tabs))))
   in
   let highlighted tab =
     tab.session_id = state.active
@@ -2069,15 +2130,32 @@ let tab_at_horizontal ?previous_start ~width state x =
    marker, add button) still target the last visible slot. *)
 let drag_target_horizontal ?previous_start ~width state x =
   let layout = horizontal_layout ?previous_start ~width state in
-  if layout.hl_count = 0 then None
-  else
-    let rec go slot edge = function
-      | [] -> layout.hl_start + layout.hl_count - 1
-      | cell_width :: rest ->
-          if x < edge + cell_width then layout.hl_start + slot
-          else go (slot + 1) (edge + cell_width) rest
+  (* session-tabs.tsx drag(): the target clamps to the last
+     stored tab, never the promoted new-session slot *)
+  let last_real =
+    let rec go index = function
+      | [] -> None
+      | tab :: rest ->
+          if tab.draft then go (index + 1) rest
+          else
+            (match go (index + 1) rest with
+             | Some _ as later -> later
+             | None -> Some index)
     in
-    Some (go 0 layout.hl_before_width layout.hl_widths)
+    go 0 state.tabs
+  in
+  match last_real with
+  | None -> None
+  | Some last_real ->
+      if layout.hl_count = 0 then None
+      else
+        let rec go slot edge = function
+          | [] -> layout.hl_start + layout.hl_count - 1
+          | cell_width :: rest ->
+              if x < edge + cell_width then layout.hl_start + slot
+              else go (slot + 1) (edge + cell_width) rest
+        in
+        Some (min last_real (go 0 layout.hl_before_width layout.hl_widths))
 
 (* Tab under vertical-rail row [y], sharing render_tabs
    geometry: head rows (compact 3, else 1), then per tab
@@ -2107,17 +2185,25 @@ let tab_at_vertical ?(height = max_int) ~width state y =
    so separator rows target their own tab group instead of
    jumping to the last tab. *)
 let drag_target_vertical ?(height = max_int) ~width state y =
-  let count = List.length state.tabs in
-  if count = 0 then None
-  else
-    let head = vertical_head_rows width in
-    let scroll =
-      if height = max_int then 0
-      else vertical_scroll_top ~width ~height state
-    in
-    let stride = if width < tabs_compact_breakpoint then 2 else 3 in
-    let target = (y - head + scroll) / stride in
-    Some (max 0 (min (count - 1) target))
+  (* session-tabs.tsx drag(): clamped to the last stored tab;
+     the promoted new-session slot below them is not a target *)
+  let last_real =
+    List.fold_left
+      (fun acc (index, tab) -> if tab.draft then acc else Some index)
+      None
+      (List.mapi (fun index tab -> (index, tab)) state.tabs)
+  in
+  match last_real with
+  | None -> None
+  | Some last_real ->
+      let head = vertical_head_rows width in
+      let scroll =
+        if height = max_int then 0
+        else vertical_scroll_top ~width ~height state
+      in
+      let stride = if width < tabs_compact_breakpoint then 2 else 3 in
+      let target = (y - head + scroll) / stride in
+      Some (max 0 (min last_real target))
 
 (* The add slot row in the vertical rail, if any: row index of
    "+ New session" (compact: centered "+"). *)
@@ -2345,7 +2431,9 @@ let hover_marquee_active_vertical ~width state hovered =
             let number_width =
               max 2
                 (String.length
-                   (string_of_int (List.length state.tabs)))
+                   (string_of_int
+                      (List.length
+                         (List.filter (fun tab -> not tab.draft) state.tabs))))
             in
             let title_width =
               max 1 (width - (number_width + 1) - 1 - 1)
