@@ -462,25 +462,15 @@ let mcp_dialog ?theme ?color_enabled ?initial ?(loading = [])
         | server :: _ -> Some server.name
         | [] -> None)
   in
-  let dialog =
-    Tui_dialog.create ?theme ?color_enabled ~new_designs
-      ~preserve_selection:true
-      ~kind:Tui_dialog.Commands ~title:(I18n.tr "MCP servers")
-      ~title_placeholder:"Search MCP servers" ~search_in_title:true
-      ~footer_actions:(mcp_footer_actions ?toggle_key servers focused)
-      options
-  in
-  match initial with
-  | None -> dialog
-  | Some name ->
-      let rec find index = function
-        | [] -> dialog
-        | (item : Tui_dialog.item) :: rest ->
-            if item.value = name then
-              { dialog with Tui_dialog.selected = index }
-            else find (index + 1) rest
-      in
-      find 0 (Tui_dialog.visible_options dialog)
+  (* dialog-mcp.tsx focusTarget=initialServer: selected and
+     centered on open (dialogs/mcp.rs move_to), and reselected
+     when the filter clears *)
+  Tui_dialog.create ?theme ?color_enabled ~new_designs
+    ~preserve_selection:true ?focus_target:initial
+    ~kind:Tui_dialog.Commands ~title:(I18n.tr "MCP servers")
+    ~title_placeholder:"Search MCP servers" ~search_in_title:true
+    ~footer_actions:(mcp_footer_actions ?toggle_key servers focused)
+    options
 
 type mcp_select =
   | Mcp_sign_in of string (* integrationID *)
@@ -728,10 +718,15 @@ let settings =
       ~min_value:0.0 ~max_value:1.0
       ~format:(function
         | SNumber value when Float.is_nan value -> "NaN%"
+        | SNumber value when value = Float.infinity -> "inf%"
+        | SNumber value when value = Float.neg_infinity -> "-inf%"
         | SNumber value ->
-            (* Math.round rounds halves up: floor(x * 100 + 0.5) *)
-            Printf.sprintf "%d%%"
-              (int_of_float (Float.floor ((value *. 100.0) +. 0.5)))
+            (* dialogs/settings.rs: format!("{}%", (value * 100.0
+               + 0.5).floor()) -- Math.round halves up, and the
+               f64 Display of the integral result, which keeps
+               every digit past int range instead of wrapping *)
+            Printf.sprintf "%.0f%%"
+              (Float.floor ((value *. 100.0) +. 0.5))
         | _ -> "NaN%")
       ~keywords:[ "sound volume"; "audio volume" ] ();
     setting ~title:"Release highlights" ~category:(I18n.tr "Alerts")
@@ -863,16 +858,26 @@ let config_dialog ?theme ?color_enabled ?current ?selected_id
      footer (selected: \xe2\x80\xb9 value \xe2\x80\xba, theme: value \xe2\x86\xb5;
      unselected padded), no current marker, no footer hints.
      Legacy: current marker + change \xe2\x86\x90/\xe2\x86\x92 hint. *)
-  (* selected signal starts at the current index (0 when the
-     current id is absent), so its choice footer is active on
-     open, before any move *)
+  (* dialog-config.tsx current index is
+     max(0, findIndex(id)) and dialogs/settings.rs show() is
+     position(...).unwrap_or(0): an absent or unknown current
+     id opens on the first setting, focused (and marked
+     current in the legacy design), and clearing the filter
+     reselects it. The selected signal starts there too, so
+     its choice footer is active on open, before any move. *)
+  let current_index =
+    let rec find index = function
+      | [] -> 0
+      | setting :: rest ->
+          if Some (setting_id setting) = current then index
+          else find (index + 1) rest
+    in
+    find 0 settings
+  in
   let selected_id =
     match selected_id with
     | Some _ as value -> value
-    | None -> (
-        match current with
-        | Some _ as value -> value
-        | None -> Some (setting_id (List.hd settings)))
+    | None -> Some (setting_id (List.nth settings current_index))
   in
   let options =
     settings
@@ -900,40 +905,19 @@ let config_dialog ?theme ?color_enabled ?current ?selected_id
                (if new_designs then Some setting.description else None)
              ())
   in
-  let current_index =
-    match current with
-    | None -> None
-    | Some id ->
-        let rec find index = function
-          | [] -> None
-          | setting :: rest ->
-              if setting_id setting = id then Some (string_of_int index)
-              else find (index + 1) rest
-        in
-        find 0 settings
-  in
+  (* focusTarget=current in both designs, centered on open:
+     create selects it in grouped order and navigated stays
+     false, so the layout centers it like scrollAfterLayout *)
   Tui_dialog.create ?theme ?color_enabled ~new_designs
-    ?current:(if new_designs then None else current_index)
-    ?focus_target:current_index ~preserve_selection:true
+    ?current:
+      (if new_designs then None else Some (string_of_int current_index))
+    ~focus_target:(string_of_int current_index) ~preserve_selection:true
     ~kind:Tui_dialog.Commands ~title:(I18n.tr "Settings")
     ~title_placeholder:"Search settings" ~filter_threshold:0.7
     ~search_in_title:true
     ~footer_actions:
       (if new_designs then [] else [ ("change", "\xe2\x86\x90/\xe2\x86\x92") ])
     options
-  |> fun dialog ->
-  (* focusTarget=current in both designs *)
-  match current_index with
-  | None -> dialog
-  | Some value ->
-      let rec find index = function
-        | [] -> dialog
-        | (item : Tui_dialog.item) :: rest ->
-            if item.value = value then
-              { dialog with Tui_dialog.selected = index; navigated = true }
-            else find (index + 1) rest
-      in
-      find 0 (Tui_dialog.visible_options dialog)
 
 (* --- DialogSessionRename (ui/dialog-prompt) --- *)
 

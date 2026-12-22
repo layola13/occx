@@ -1075,7 +1075,9 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
              ?description:item.description ~category:item.group
              ~search_text:
                (item.id
-               ^ Option.fold ~none:"" ~some:(fun d -> " " ^ d) item.description)
+               ^ Option.fold ~none:""
+                   ~some:(fun d -> if d = "" then "" else " " ^ d)
+                   item.description)
             ~search_footer:
               (String.concat " \u{00b7} "
                  (List.filter (fun part -> part <> "")
@@ -2244,11 +2246,14 @@ let grouped (state : state) =
 (* dialog-select.tsx optionDescription / optionFooter *)
 let flatten (state : state) = state.flat && state.filter <> ""
 
-(* ui/select.rs look: an empty search description falls back to
-   a non-empty description, a grouped description equal to its
-   category ("" when uncategorized) is suppressed, and an empty
-   footer -- including an empty search footer, which blocks the
-   category/footer fallback -- shows nothing. *)
+(* ui/select.rs look / dialog-select.tsx optionDescription: an
+   empty search description falls back to a non-empty
+   description; grouped, only a description equal to its
+   category ("" when uncategorized) is suppressed, so an empty
+   description under a named category still shows (the row
+   carries the separating space). An empty footer -- including
+   an empty search footer, which blocks the category/footer
+   fallback -- shows nothing. *)
 let option_description (state : state) (item : item) =
   let nonempty = function Some text when text <> "" -> Some text | _ -> None in
   if flatten state then
@@ -2257,8 +2262,7 @@ let option_description (state : state) (item : item) =
     | None -> nonempty item.description
   else
     match item.description with
-    | Some text
-      when text <> "" && text <> Option.value item.category ~default:"" ->
+    | Some text when text <> Option.value item.category ~default:"" ->
         Some text
     | _ -> None
 
@@ -2494,14 +2498,19 @@ let clipped_detail ~width ~height ~list_height (state : state)
     || item.detail <> None
   then None
   else
-    match item.description with
-    | None -> None
+    (* dialog-select.tsx optionClippedDetail reads
+       optionDescription/optionFooter, so a description equal
+       to its category (suppressed on the row) never clips into
+       the detail area, and a flattened row's search
+       description/footer are what count *)
+    match option_description state item with
+    | None | Some "" -> None
     | Some description ->
         let trailing =
-          match item.footer with
-          | Some footer when footer <> "" ->
+          match option_footer state item with
+          | Some footer ->
               max 0 (text_width footer - item.footer_overhang) + 1
-          | _ -> 0
+          | None -> 0
         in
         let title = shown_title item in
         if
@@ -2573,13 +2582,17 @@ let detail_text ~width ~height ~list_height (state : state) =
             (clipped_detail ~width ~height ~list_height state item))
   | None -> None
 
+(* dialog-select.tsx hasDetail / ui/select.rs detailed: the
+   detail area reserves whenever an option carries a detail or
+   a clipped description, in either design (the settings and
+   model callers only set detail under new designs; the skill
+   dialog's clippedDescriptionDetail is unconditional) *)
 let has_detail ~width ~height ~list_height (state : state) =
-  state.new_designs
-  && List.exists
-       (fun (item : item) ->
-         item.detail <> None
-         || clipped_detail ~width ~height ~list_height state item <> None)
-       (visible_options state)
+  List.exists
+    (fun (item : item) ->
+      item.detail <> None
+      || clipped_detail ~width ~height ~list_height state item <> None)
+    (visible_options state)
 
 (* --- DialogFooter geometry (ui/dialog.tsx) ---
    secondary actions left, primary right. New designs: raised
@@ -2762,8 +2775,14 @@ let layout ~width ~height (state : state) =
     if list_height <= 0 then 0
     else
       let base =
-        if (not state.navigated) && state.current <> None then
-          (* dialog-select.tsx scrollAfterLayout(center=true) on open *)
+        if
+          (not state.navigated) && state.focus_current
+          && (state.focus_target <> None || state.current <> None)
+        then
+          (* dialog-select.tsx scrollAfterLayout(center=true) on
+             open, for focusTarget as well as current
+             (ui/select.rs focus_initial); clearing the filter
+             reselects it centered too (with_filter) *)
           selected_row - (list_height / 2)
         else state.scroll_offset
       in

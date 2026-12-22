@@ -134,8 +134,12 @@ let () =
   in
   check "empty status url reconnects"
     (Connect.account_select account = Connect.Reconnect "anthropic");
-  check "empty identity rename shown"
-    (not (Connect.rename_hidden ~selected:"cred_1" ~identity:(Some "")));
+  (* par311 correction: rename hidden reads identity !==
+     undefined (dialog-integration.tsx) / is_some
+     (dialogs/integration), so an empty identity still hides
+     rename, unlike the truthiness reads below *)
+  check "empty identity rename hidden"
+    (Connect.rename_hidden ~selected:"cred_1" ~identity:(Some ""));
   check "empty identity confirm wording"
     (Connect.confirm_delete_title ~delete_shortcut:"ctrl+d" account
      = "Press ctrl+d again to confirm");

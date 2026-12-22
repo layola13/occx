@@ -142,9 +142,12 @@ let () =
   check "canonical root unnamed"
     (footer_of ~projects:[ ("proj_1", Some "Root", Some "/") ] "/elsewhere"
      = Some "Session \u{00b7} elsewhere");
-  check "missing project dot label"
+  (* par295 superseded the "." label: session_list.rs
+     session_label with no project name is the directory
+     basename alone *)
+  check "missing project basename label"
     (footer_of ~projects:[] "/work/repo"
-     = Some "Session \u{00b7} . \u{00b7} repo");
+     = Some "Session \u{00b7} repo");
   check "named project at canonical"
     (footer_of
        ~projects:[ ("proj_1", Some "Repo", Some "/work/repo") ]
