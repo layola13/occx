@@ -108,7 +108,19 @@ let () =
   let state = type_text state "/new" in
   let state, action = Mini.step state Mini.Enter in
   assert (action = Mini.New_session);
-  assert (state.Mini.first && state.Mini.entries = []);
+  (* scrollback is append-only: the old conversation stays and a
+     "new session <id>" system row marks the switch (runtime.ts) *)
+  assert (state.Mini.first);
+  assert (
+    List.exists
+      (fun (entry : Mini.entry) -> entry.text = "hi")
+      state.Mini.entries);
+  assert (
+    match List.rev state.Mini.entries with
+    | last :: _ ->
+        last.kind = Mini.System
+        && last.text = "new session " ^ Session.id state.Mini.session
+    | [] -> false);
   (* Interrupt is two-press while running *)
   let state = { state with Mini.phase = Mini.Running } in
   let state, action = Mini.step state Mini.Escape in

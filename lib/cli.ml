@@ -16207,6 +16207,53 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                   ignore
                     (Session_deep.change_delivery ctx.deep ~session_id
                        ~inbox_id ~delivery:"queue"));
+          (* Catalog slash commands execute like session.command
+             (footer.prompt.tsx parseSlashCommand), sharing the
+             main TUI's server-command execution; the MCP
+             registry builds lazily on first command so plain
+             mini startup stays untouched. Register the live
+             session first: after /new it is a draft the store
+             has never seen, and template execution resolves it
+             by id. *)
+          let mini_mcp_registry = ref None in
+          Mini_live.set_server_command_hook
+            (fun ~session ~name ~args ->
+              match !tui_server_command_hook with
+              | None -> None
+              | Some execute ->
+                  ignore (Session_store.put ctx.store session);
+                  let directory =
+                    session.Session.location.Session.directory
+                  in
+                  let registry =
+                    match !mini_mcp_registry with
+                    | Some registry -> registry
+                    | None ->
+                        let registry =
+                          Mcp_wiring.of_config
+                            ~refresh_send:mcp_refresh_send ~directory
+                            ~version
+                            ~managed:
+                              (Managed_policy.statements_of_entries
+                                 ctx.config_entries)
+                            ~apps:(flag_enabled ctx "mcp_apps")
+                            ~form_state:ctx.deep
+                            ?kv_db:
+                              (Option.map Store_wiring.db ctx.wired)
+                            ?workspace_id:None
+                            ~credentials:ctx.credentials
+                            ?identity_service:(identity_service_of ctx)
+                            ~identities:
+                              (Identity_wire.configured
+                                 (Cli_wire.entries_configs
+                                    ctx.config_entries))
+                            ctx.config
+                        in
+                        mini_mcp_registry := Some registry;
+                        registry
+                  in
+                  execute ctx ~directory ~mcp_registry:registry
+                    ~session_id:session.Session.id ~name ~args);
           let engine =
             Mini_live.create_engine ~on_frame:paint_state ~shell
               ~on_settle:(persist_session ctx) transport
@@ -17446,7 +17493,11 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
             | Mini_live.Agent_cycle -> cycle_agent ()
             | Mini_live.Settings -> show_settings ()
             | Mini_live.Editor -> open_editor ()
-            | Mini_live.New_session -> clear_and_repaint ()
+            | Mini_live.New_session ->
+                (* scrollback is append-only (runtime.ts): /new
+                   appends its system row below the old
+                   conversation, never clears the terminal *)
+                paint_current ()
             | Mini_live.Compact ->
                 compact_session_now ctx
                   (Mini_live.engine_state engine).Mini_live.mini.Mini

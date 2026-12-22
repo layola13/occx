@@ -1516,7 +1516,18 @@ let submit ?message_id ?admitted_at state =
         input = "";
         cursor = 0;
         first = true;
-        entries = [];
+        (* runtime.ts onNewSession: scrollback is append-only and
+           keeps the old conversation; a system row marks the
+           switch. Only the prompt history ring resets. *)
+        entries =
+          state.entries
+          @ [
+              {
+                kind = System;
+                text = "new session " ^ Session.id fresh;
+                detail = "";
+              };
+            ];
         history = [];
         history_index = None;
         history_draft = "";

@@ -158,6 +158,50 @@ let set_pending_hooks ~admit ~update =
   pending_admit_hook := admit;
   pending_update_hook := update
 
+(* Catalog slash commands (footer.prompt.tsx parseSlashCommand ->
+   stream-v2.transport.ts admitPrompt session.command): a typed
+   name in the location command list (init/review/automation,
+   config/markdown commands, MCP prompts, plugin transform)
+   executes server-side and the prompt text it admits drives the
+   turn / steer / queue exactly like a typed prompt. The host
+   installs the hook; [None] = not a catalog command (the typed
+   text is an ordinary prompt, like the original), [Ok (Some
+   text)] = admitted prompt text, [Ok None] = admitted elsewhere
+   (subagent command), [Error message] = command failed. The
+   mini builtins (editor/settings/new/compact/exit) stay local
+   and never reach the hook; a config command named goal does,
+   replacing the goal plugin as in the main TUI. *)
+let server_command_hook :
+    (session:Session.t ->
+     name:string ->
+     args:string ->
+     (string option, string) result option)
+    ref =
+  ref (fun ~session:_ ~name:_ ~args:_ -> None)
+
+let set_server_command_hook hook = server_command_hook := hook
+
+(* prompt/parse.ts parseSlashHead: no trim, the name runs to the
+   first space/tab/newline and arguments are verbatim after that
+   one separator character. *)
+let parse_slash_head text =
+  if String.length text < 2 || text.[0] <> '/' then None
+  else
+    let body = String.sub text 1 (String.length text - 1) in
+    let rec find i =
+      if i >= String.length body then None
+      else if body.[i] = ' ' || body.[i] = '\t' || body.[i] = '\n'
+      then Some i
+      else find (i + 1)
+    in
+    match find 0 with
+    | Some 0 -> None
+    | Some i ->
+        Some
+          ( String.sub body 0 i,
+            String.sub body (i + 1) (String.length body - i - 1) )
+    | None -> Some (body, "")
+
 let is_running state = state.mini.Mini.phase = Mini.Running
 let pending_count state = List.length state.pending
 
@@ -530,6 +574,75 @@ let submit_text state ?delivery ?(shell = false) ?files text =
     ( { state with mini },
       if Mini.is_settings_command text then Settings else Editor )
   else
+  (* Catalog slash execution happens at admission, before the
+     queue decision, so a mid-turn command admits its expanded
+     prompt text to the inbox (session.command delivery), never
+     the literal "/name args". *)
+  let expansion =
+    if
+      shell || Mini.is_new_command text || Mini.is_compact_command text
+      || Mini.is_exit_command text
+    then `Text (state, text)
+    else
+      match parse_slash_head text with
+      | None -> `Text (state, text)
+      | Some (name, args) -> (
+          let session = state.mini.Mini.session in
+          let before_agent = session.Session.agent in
+          let before_model = session.Session.model in
+          match !server_command_hook ~session ~name ~args with
+          | None -> `Text (state, text)
+          | Some (Ok (Some expanded)) ->
+              (* command agent/model override (config command
+                 agent/model): execution stamps it on the session;
+                 sync the footer selection so the transport does
+                 not switch back to the pre-command choice *)
+              let mini = state.mini in
+              let mini =
+                match session.Session.agent with
+                | Some agent when session.Session.agent <> before_agent ->
+                    { mini with Mini.agent }
+                | _ -> mini
+              in
+              let mini =
+                match session.Session.model with
+                | Some model when session.Session.model <> before_model ->
+                    {
+                      mini with
+                      Mini.provider = model.Message.providerID;
+                      model = model.Message.id;
+                      variant = model.Message.variant;
+                    }
+                | _ -> mini
+              in
+              `Text ({ state with mini }, expanded)
+          | Some (Ok None) -> `Handled (state, Continue)
+          | Some (Error message) ->
+              (* submitPrompt onSubmit false restores the draft;
+                 the failure lands as an error row, never as a
+                 model prompt *)
+              let mini =
+                {
+                  state.mini with
+                  Mini.input = text;
+                  cursor = List.length (Mini.codepoints text);
+                  notice = message;
+                  entries =
+                    state.mini.Mini.entries
+                    @ [
+                        {
+                          Mini.kind = Mini.Error_entry;
+                          text = message;
+                          detail = "";
+                        };
+                      ];
+                }
+              in
+              `Handled ({ state with mini }, Status message))
+  in
+  match expansion with
+  | `Handled result -> result
+  | `Text (state, text) ->
   let prompt = Mini_service.prompt ~shell ~files ?delivery text in
   match Mini_service.submit_decision state.queue prompt with
   | Mini_service.Ignore ->
