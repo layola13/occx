@@ -74,9 +74,19 @@ let file_url_of_path path =
   let is_alpha c =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
   in
+  (* serverPathFlavor's /^[a-z]:[\\/]/i: the case fold also
+     matches U+212A (Kelvin, folds to k) and U+017F (long s,
+     folds to s), so those spellings are win32-flavored too *)
   let windows_drive =
-    String.length path >= 3 && is_alpha path.[0] && path.[1] = ':'
-    && (path.[2] = '\\' || path.[2] = '/')
+    (String.length path >= 3 && is_alpha path.[0] && path.[1] = ':'
+     && (path.[2] = '\\' || path.[2] = '/'))
+    || List.exists
+         (fun letter ->
+           let prefix = letter ^ ":/" in
+           let prefix_back = letter ^ ":\\" in
+           String.starts_with ~prefix path
+           || String.starts_with ~prefix:prefix_back path)
+         [ "\u{212a}"; "\u{017f}" ]
   in
   let unc =
     String.length path >= 2
@@ -328,16 +338,45 @@ let decode_file_url value =
       | Some _ as found, None -> found
       | None, found -> found
     in
+    (* the URL host parser percent-decodes before comparing, so
+       file://%6cocalhost/... is local; a host that decodes to
+       anything else (localhost. included) stays foreign *)
+    let local_host host =
+      let hex c =
+        if c >= '0' && c <= '9' then Some (Char.code c - Char.code '0')
+        else if c >= 'a' && c <= 'f' then
+          Some (Char.code c - Char.code 'a' + 10)
+        else if c >= 'A' && c <= 'F' then
+          Some (Char.code c - Char.code 'A' + 10)
+        else None
+      in
+      let buf = Buffer.create (String.length host) in
+      let rec go i =
+        if i >= String.length host then Some (Buffer.contents buf)
+        else if host.[i] = '%' then
+          if i + 2 < String.length host then
+            match (hex host.[i + 1], hex host.[i + 2]) with
+            | Some hi, Some lo ->
+                Buffer.add_char buf (Char.chr ((hi * 16) + lo));
+                go (i + 3)
+            | _ -> None
+          else None
+        else begin
+          Buffer.add_char buf host.[i];
+          go (i + 1)
+        end
+      in
+      match go 0 with
+      | Some decoded ->
+          let decoded = String.lowercase_ascii decoded in
+          decoded = "" || decoded = "localhost"
+      | None -> false
+    in
     let path =
       match separator with
-      | None ->
-          let host = String.lowercase_ascii rest in
-          if host = "" || host = "localhost" then Some "/" else None
+      | None -> if local_host rest then Some "/" else None
       | Some slash ->
-          let host =
-            String.lowercase_ascii (String.sub rest 0 slash)
-          in
-          if host = "" || host = "localhost" then
+          if local_host (String.sub rest 0 slash) then
             Some
               (String.map
                  (fun c -> if c = '\\' then '/' else c)
@@ -1213,59 +1252,306 @@ let prompt_server url =
                                (String.length authority - split - 1))
                         )
                 in
-                (* percent-decode the host before validating it:
-                   %65xample.com is example.com *)
-                let host =
-                  let buf = Buffer.create (String.length host) in
-                  let rec go i =
-                    if i >= String.length host then
-                      Some (Buffer.contents buf)
-                    else if host.[i] = '%' then
-                      if i + 2 < String.length host then
-                        match
-                          ( int_of_string_opt
-                              ("0x" ^ String.make 1 host.[i + 1]),
-                            int_of_string_opt
-                              ("0x" ^ String.make 1 host.[i + 2]) )
-                        with
-                        | Some hi, Some lo ->
-                            Buffer.add_char buf
-                              (Char.chr ((hi * 16) + lo));
-                            go (i + 3)
-                        | _ -> None
-                      else None
-                    else begin
-                      Buffer.add_char buf host.[i];
-                      go (i + 1)
-                    end
+                (* WHATWG host parser: a bracketed IPv6 literal is
+                   parsed and reserialized canonically ([0:0::1]
+                   is [::1], an IPv4 tail becomes hex pieces, a
+                   bad literal like [12345::] or [:::] is no URL
+                   at all); a host ending in a number is an IPv4
+                   address in decimal/octal/hex pieces (127.1,
+                   0x7f.1 and 2130706433 are all 127.0.0.1) and
+                   one that does not parse (256.0.0.1,
+                   example.123, 1.2.3.08) is no URL either, where
+                   keeping the spelling recorded a server
+                   identity the original never writes *)
+                let ipv4_number text =
+                  if text = "" then None
+                  else
+                    let radix, digits =
+                      if
+                        String.length text >= 2 && text.[0] = '0'
+                        && (text.[1] = 'x' || text.[1] = 'X')
+                      then
+                        (16, String.sub text 2 (String.length text - 2))
+                      else if String.length text > 1 && text.[0] = '0'
+                      then (8, String.sub text 1 (String.length text - 1))
+                      else (10, text)
+                    in
+                    if digits = "" then Some 0.
+                    else
+                      let digit c =
+                        if c >= '0' && c <= '9' then
+                          Char.code c - Char.code '0'
+                        else if c >= 'a' && c <= 'f' then
+                          Char.code c - Char.code 'a' + 10
+                        else if c >= 'A' && c <= 'F' then
+                          Char.code c - Char.code 'A' + 10
+                        else radix
+                      in
+                      let rec go i acc =
+                        if i >= String.length digits then Some acc
+                        else
+                          let d = digit digits.[i] in
+                          if d >= radix then None
+                          else
+                            go (i + 1)
+                              ((acc *. float_of_int radix)
+                               +. float_of_int d)
+                      in
+                      go 0 0.
+                in
+                let ipv4_host host =
+                  let parts = String.split_on_char '.' host in
+                  let parts =
+                    match List.rev parts with
+                    | "" :: rest when rest <> [] -> List.rev rest
+                    | _ -> parts
                   in
-                  go 0
+                  if List.length parts > 4 then None
+                  else
+                    let numbers = List.map ipv4_number parts in
+                    if List.exists Option.is_none numbers then None
+                    else
+                      let numbers = List.map Option.get numbers in
+                      let rec nonlast_ok = function
+                        | [] | [ _ ] -> true
+                        | n :: rest -> n <= 255. && nonlast_ok rest
+                      in
+                      let last =
+                        List.nth numbers (List.length numbers - 1)
+                      in
+                      let limit =
+                        256. ** float_of_int (5 - List.length numbers)
+                      in
+                      if not (nonlast_ok numbers) || last >= limit
+                      then None
+                      else
+                        let value =
+                          List.fold_left
+                            (fun (acc, counter) n ->
+                              ( acc
+                                +. (n
+                                    *. (256.
+                                        ** float_of_int (3 - counter))),
+                                counter + 1 ))
+                            (last, 0)
+                            (List.filteri
+                               (fun i _ ->
+                                 i < List.length numbers - 1)
+                               numbers)
+                          |> fst
+                        in
+                        let byte shift =
+                          int_of_float
+                            (Float.floor (value /. shift))
+                          mod 256
+                        in
+                        Some
+                          (Printf.sprintf "%d.%d.%d.%d"
+                             (byte 16777216.) (byte 65536.)
+                             (byte 256.) (byte 1.))
+                in
+                let ends_in_number host =
+                  let parts = String.split_on_char '.' host in
+                  let parts =
+                    match List.rev parts with
+                    | "" :: rest when rest <> [] -> List.rev rest
+                    | _ -> parts
+                  in
+                  match List.rev parts with
+                  | [] -> false
+                  | last :: _ ->
+                      last <> ""
+                      && ((String.for_all
+                             (fun c -> c >= '0' && c <= '9')
+                             last)
+                          || ipv4_number last <> None)
+                in
+                let ipv6_host inner =
+                  let piece text =
+                    if
+                      text = "" || String.length text > 4
+                      || not
+                           (String.for_all
+                              (fun c ->
+                                (c >= '0' && c <= '9')
+                                || (c >= 'a' && c <= 'f')
+                                || (c >= 'A' && c <= 'F'))
+                              text)
+                    then None
+                    else int_of_string_opt ("0x" ^ text)
+                  in
+                  let ipv4_tail text =
+                    match String.split_on_char '.' text with
+                    | [ a; b; c; d ] ->
+                        let octet s =
+                          if
+                            s = ""
+                            || (String.length s > 1 && s.[0] = '0')
+                            || not
+                                 (String.for_all
+                                    (fun ch -> ch >= '0' && ch <= '9')
+                                    s)
+                          then None
+                          else
+                            match int_of_string_opt s with
+                            | Some n when n <= 255 -> Some n
+                            | _ -> None
+                        in
+                        (match (octet a, octet b, octet c, octet d) with
+                         | Some a, Some b, Some c, Some d ->
+                             Some [ (a * 256) + b; (c * 256) + d ]
+                         | _ -> None)
+                    | _ -> None
+                  in
+                  let side text allow_tail =
+                    if text = "" then Some []
+                    else
+                      let rec go = function
+                        | [] -> Some []
+                        | [ last ]
+                          when allow_tail && String.contains last '.' ->
+                            ipv4_tail last
+                        | head :: rest -> (
+                            match (piece head, go rest) with
+                            | Some value, Some tail ->
+                                Some (value :: tail)
+                            | _ -> None)
+                      in
+                      go (String.split_on_char ':' text)
+                  in
+                  let rec find_double i =
+                    if i + 1 >= String.length inner then None
+                    else if inner.[i] = ':' && inner.[i + 1] = ':'
+                    then Some i
+                    else find_double (i + 1)
+                  in
+                  let pieces =
+                    match find_double 0 with
+                    | Some at -> (
+                        let left = String.sub inner 0 at in
+                        let right =
+                          String.sub inner (at + 2)
+                            (String.length inner - at - 2)
+                        in
+                        match (side left false, side right true) with
+                        | Some left, Some right
+                          when List.length left + List.length right
+                               <= 7 ->
+                            Some
+                              (left
+                               @ List.init
+                                   (8 - List.length left
+                                    - List.length right)
+                                   (fun _ -> 0)
+                               @ right)
+                        | _ -> None)
+                    | None -> (
+                        match side inner true with
+                        | Some pieces when List.length pieces = 8 ->
+                            Some pieces
+                        | _ -> None)
+                  in
+                  Option.map
+                    (fun pieces ->
+                      let arr = Array.of_list pieces in
+                      let best_start = ref (-1) in
+                      let best_len = ref 0 in
+                      let i = ref 0 in
+                      while !i < 8 do
+                        if arr.(!i) = 0 then begin
+                          let j = ref !i in
+                          while !j < 8 && arr.(!j) = 0 do
+                            incr j
+                          done;
+                          if !j - !i > !best_len then begin
+                            best_start := !i;
+                            best_len := !j - !i
+                          end;
+                          i := !j
+                        end
+                        else incr i
+                      done;
+                      if !best_len < 2 then best_start := -1;
+                      let buf = Buffer.create 40 in
+                      Buffer.add_char buf '[';
+                      let i = ref 0 in
+                      while !i < 8 do
+                        if !i = !best_start then begin
+                          Buffer.add_string buf "::";
+                          i := !i + !best_len
+                        end
+                        else begin
+                          if
+                            !i > 0
+                            && not
+                                 (!best_start >= 0
+                                  && !i = !best_start + !best_len)
+                          then Buffer.add_char buf ':';
+                          Buffer.add_string buf
+                            (Printf.sprintf "%x" arr.(!i));
+                          incr i
+                        end
+                      done;
+                      Buffer.add_char buf ']';
+                      Buffer.contents buf)
+                    pieces
+                in
+                (* percent-decode the host before validating it:
+                   %65xample.com is example.com; a bracketed
+                   literal is not percent-decoded *)
+                let host =
+                  if String.length host > 0 && host.[0] = '[' then
+                    Some host
+                  else
+                    let buf = Buffer.create (String.length host) in
+                    let rec go i =
+                      if i >= String.length host then
+                        Some (Buffer.contents buf)
+                      else if host.[i] = '%' then
+                        if i + 2 < String.length host then
+                          match
+                            ( int_of_string_opt
+                                ("0x" ^ String.make 1 host.[i + 1]),
+                              int_of_string_opt
+                                ("0x" ^ String.make 1 host.[i + 2]) )
+                          with
+                          | Some hi, Some lo ->
+                              Buffer.add_char buf
+                                (Char.chr ((hi * 16) + lo));
+                              go (i + 3)
+                          | _ -> None
+                        else None
+                      else begin
+                        Buffer.add_char buf host.[i];
+                        go (i + 1)
+                      end
+                    in
+                    go 0
                 in
                 (match (host, port_text) with
                  | None, _ | _, None -> ""
                  | Some host, Some port_text ->
-                     let host_valid =
+                     let canonical_host =
                        if
                          String.length host > 2 && host.[0] = '['
                          && host.[String.length host - 1] = ']'
                        then
-                         String.for_all
-                           (fun c ->
-                             (c >= '0' && c <= '9')
-                             || (c >= 'a' && c <= 'f')
-                             || (c >= 'A' && c <= 'F')
-                             || c = ':' || c = '.')
+                         ipv6_host
                            (String.sub host 1
                               (String.length host - 2))
-                       else
+                       else if ends_in_number host then ipv4_host host
+                       else if
                          host <> ""
+                         && not (String.for_all (fun c -> c = '.') host)
                          && String.for_all
                               (fun c ->
                                 Char.code c > 0x20
                                 && not
-                                     (String.contains "#/:<>?@[\\]^|"
+                                     (String.contains "#%/:<>?@[\\]^|"
                                         c))
                               host
+                       then Some (String.lowercase_ascii host)
+                       else None
                      in
                      let port =
                        if port_text = "" then Some None
@@ -1274,19 +1560,33 @@ let prompt_server url =
                            (fun c -> c >= '0' && c <= '9')
                            port_text
                        then
-                         match int_of_string_opt port_text with
-                         | Some port when port <= 65535 ->
-                             Some
-                               (if port = default_port then None
-                                else Some port)
-                         | _ -> None
+                         (* leading zeros do not overflow the
+                            port: :000...080 is port 80 *)
+                         let rec strip i =
+                           if
+                             i < String.length port_text
+                             && port_text.[i] = '0'
+                           then strip (i + 1)
+                           else
+                             String.sub port_text i
+                               (String.length port_text - i)
+                         in
+                         let digits = strip 0 in
+                         if digits = "" then Some (Some 0)
+                         else if String.length digits > 5 then None
+                         else
+                           match int_of_string_opt digits with
+                           | Some port when port <= 65535 ->
+                               Some
+                                 (if port = default_port then None
+                                  else Some port)
+                           | _ -> None
                        else None
                      in
-                     (match (host_valid, port) with
-                      | false, _ | _, None -> ""
-                      | true, Some port ->
-                          scheme ^ "://"
-                          ^ String.lowercase_ascii host
+                     (match (canonical_host, port) with
+                      | None, _ | _, None -> ""
+                      | Some host, Some port ->
+                          scheme ^ "://" ^ host
                           ^
                           match port with
                           | None -> ""
