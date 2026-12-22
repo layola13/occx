@@ -26333,7 +26333,7 @@ let mcp_authorize ctx (plan : Mcp_wiring.auth_plan) =
                  | None -> -1
                  | Some argv -> (
                      try
-                       Unix.create_process argv.(0) argv Unix.stdin
+                       Platform.Process.create_process argv.(0) argv Unix.stdin
                          Unix.stdout Unix.stderr
                      with _ -> -1));
               Ok ());
@@ -26910,7 +26910,7 @@ let run_capture argv =
   let status =
     try
       let pid =
-        Unix.create_process argv.(0) argv Unix.stdin fd fd
+        Platform.Process.create_process argv.(0) argv Unix.stdin fd fd
       in
       snd (Unix.waitpid [] pid)
     with Unix.Unix_error _ -> Unix.WEXITED 127
@@ -28212,7 +28212,7 @@ let run_capture ?(timeout_s = 300) argv =
         let out_r, out_w = Unix.pipe ~cloexec:true () in
         let err_r, err_w = Unix.pipe ~cloexec:true () in
         let pid =
-          Unix.create_process prog (Array.of_list argv) Unix.stdin out_w err_w
+          Platform.Process.create_process prog (Array.of_list argv) Unix.stdin out_w err_w
         in
         Unix.close out_w;
         Unix.close err_w;
@@ -31376,7 +31376,19 @@ let wizard_run ~help_for args =
     if not run then 0
     else begin
       let argv = Array.of_list (Sys.executable_name :: List.tl line) in
-      Unix.execv Sys.executable_name argv
+      if Platform.is_real_android then begin
+        (* Direct execve of the app-data binary is SELinux-
+           denied on real Android/Termux; spawn rewrites to
+           linker64.  Wait and mirror the exit code. *)
+        let pid =
+          Platform.Process.create_process Sys.executable_name argv
+            Unix.stdin Unix.stdout Unix.stderr
+        in
+        match snd (Unix.waitpid [] pid) with
+        | Unix.WEXITED code -> code
+        | Unix.WSIGNALED signal | Unix.WSTOPPED signal -> 128 + signal
+      end
+      else Unix.execv Sys.executable_name argv
     end
   with Wizard_quit ->
     Printf.printf "\n%s\n%!" (wizard_annotate "Wizard cancelled." [ wizard_red ]);

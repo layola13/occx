@@ -189,7 +189,7 @@ let run_openssl args ~stdin =
   List.iter Unix.set_close_on_exec [ in_w; out_r; err_r ];
   match
     (try
-       Ok (Unix.create_process "openssl" (Array.of_list ("openssl" :: args)) in_r out_w err_w)
+       Ok (Platform.Process.create_process "openssl" (Array.of_list ("openssl" :: args)) in_r out_w err_w)
      with Unix.Unix_error _ -> Error ())
   with
   | Error () ->
@@ -5254,7 +5254,7 @@ let worker_handle_process worker json =
               Sys.chdir cwd;
               let pid =
                 try
-                  Unix.create_process_env program (Array.of_list argv) env
+                  Platform.Process.create_process_env program (Array.of_list argv) env
                     stdin_read stdout_write stderr_write
                 with exn ->
                   Sys.chdir previous;

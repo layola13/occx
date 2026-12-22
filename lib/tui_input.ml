@@ -1270,7 +1270,7 @@ let open_editor ?cwd ?(suspend = fun () -> ()) ?(resume = fun () -> ()) value =
           let parts = String.split_on_char ' ' editor |> List.filter (fun p -> p <> "") in
           let argv = Array.of_list (parts @ [ file ]) in
           let pid =
-            Unix.create_process_env argv.(0) argv (Unix.environment ())
+            Platform.Process.create_process_env argv.(0) argv (Unix.environment ())
               Unix.stdin Unix.stdout Unix.stderr
           in
           ignore cwd;

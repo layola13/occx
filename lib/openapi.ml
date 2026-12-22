@@ -337,7 +337,7 @@ let gunzip_text text =
           Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
         in
         let pid =
-          Unix.create_process gzip [| gzip; "-dc" |] in_read out_write devnull
+          Platform.Process.create_process gzip [| gzip; "-dc" |] in_read out_write devnull
         in
         Unix.close devnull;
         Unix.close in_read;

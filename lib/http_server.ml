@@ -1910,7 +1910,7 @@ let gzip_body body =
           Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
         in
         let pid =
-          Unix.create_process gzip [| gzip; "-cn" |] stdin_read stdout_write
+          Platform.Process.create_process gzip [| gzip; "-cn" |] stdin_read stdout_write
             devnull
         in
         Unix.close devnull;

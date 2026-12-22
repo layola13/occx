@@ -873,7 +873,7 @@ let copy_to_clipboard
       in
       let argv = Platform.Clipboard.argv_of_command command in
       let pid =
-        Unix.create_process argv.(0) argv stdin_read devnull devnull
+        Platform.Process.create_process argv.(0) argv stdin_read devnull devnull
       in
       Unix.close stdin_read;
       Unix.close devnull;

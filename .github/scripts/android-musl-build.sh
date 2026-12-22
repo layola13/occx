@@ -116,6 +116,27 @@ if [ "$sq_rc" = 139 ] || [ "$sq_rc" = 134 ]; then
   echo "FAIL: sqrequest crashed under linker64 simulation"; exit 1
 fi
 echo "linker64 simulation gate: all four binaries start"
+# Spawn gate under simulated real Android: fake the device
+# markers Platform checks (PREFIX/TERMUX_VERSION,
+# /system/build.prop, /system/bin/linker64 = simulator,
+# package under /data/data/...) and run two mock turns
+# through the simulator.  The second turn reopens the
+# database: sqlite3 probe spawn died "Permission denied"
+# on the real phone (2026-12-22) because it bypassed
+# Platform.Process; serve/sqlite3/sqrequest/zstd spawns
+# must all rewrite to linker64 here.
+mkdir -p /system/bin /data/data/com.termux/files/home \
+  /data/data/com.termux/files/usr
+touch /system/build.prop
+cp /tmp/bionic-linker-sim /system/bin/linker64
+chmod +x /system/bin/linker64
+rm -rf /data/data/com.termux/files/home/opencode
+cp -r stage-musl/opencode /data/data/com.termux/files/home/opencode
+PREFIX=/data/data/com.termux/files/usr TERMUX_VERSION=sim \
+  PATH="/data/data/com.termux/files/home/opencode/bin:$PATH" \
+  python3 /work/bench/android_sim_gate.py /system/bin/linker64 \
+  /data/data/com.termux/files/home/opencode/bin/opencode-fast
+echo "android sim spawn gate: pass"
 cat > stage-musl/opencode/opencode <<'EOF'
 #!/data/data/com.termux/files/usr/bin/sh
 # Zero-dependency launcher: bundled bin/ first on PATH

@@ -723,7 +723,7 @@ let start_sing_box bin config port =
       in
       let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_RDONLY ] 0 in
       let pid =
-        Unix.create_process bin [| bin; "run"; "-c"; config |] devnull
+        Platform.Process.create_process bin [| bin; "run"; "-c"; config |] devnull
           log_fd log_fd
       in
       Unix.close log_fd;
