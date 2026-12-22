@@ -19884,6 +19884,25 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
         (match connect_executor with
          | Some executor -> Connect_exec.integrations executor
          | None -> [])
+      ~debug_entries:
+        (* dialog-debug.tsx entries(): the snapshot rows; date,
+           session and model refresh at open in Tui_app. Without
+           this feed the Debug dialog rendered (and copied)
+           empty. *)
+        (Tui_dialogs.debug_entries ~version:env.version
+           ~channel:env.channel ~date:(Tui_data.flock_iso_now ())
+           ~os:
+             (Tui_screens.describe_os ~platform:Platform.node_platform
+                ~release:(Platform.uname_field 2) ~arch:Platform.arch
+                ~processor_identifier:
+                  (Sys.getenv_opt "PROCESSOR_IDENTIFIER"))
+           ~terminal:(Tui_screens.describe_terminal ~env:Sys.getenv_opt)
+           ~session_id:(Some !current_session.Session.id)
+           ~model:
+             (Option.map
+                (fun (ref : Message.model_ref) ->
+                  ref.providerID ^ "/" ^ ref.id)
+                (default_model_ref ctx)))
       ()
     in
     Tui_wiring.timing_log

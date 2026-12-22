@@ -214,6 +214,36 @@ let debug_entries ~version ~channel ~date ~os ~terminal ~session_id ~model =
     { label = "Model"; value = Option.value model ~default:"n/a" };
   ]
 
+(* dialog-debug.tsx entries(): Date is new Date().toISOString()
+   at open, Session ID the route session (n/a on home), Model
+   local.model.current() as provider/model (n/a unselected).
+   The snapshot rows (Version/OS/Terminal) come from the data
+   feed; these three refresh when the dialog opens, so a model
+   switch or a tab move since the last refresh still reads
+   current. *)
+let debug_iso_of_ms ms =
+  (* whole milliseconds first: float seconds lose the last
+     millisecond to truncation at current epoch magnitudes *)
+  let total = Int64.of_float (floor ms) in
+  let seconds = Int64.to_float (Int64.div total 1000L) in
+  let millis = Int64.to_int (Int64.rem total 1000L) in
+  let tm = Unix.gmtime seconds in
+  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+    (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+    tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec millis
+
+let debug_entries_live entries ~date ~session_id ~model =
+  List.map
+    (fun entry ->
+      match entry.label with
+      | "Date" -> { entry with value = date }
+      | "Session ID" ->
+          { entry with value = Option.value session_id ~default:"n/a" }
+      | "Model" ->
+          { entry with value = Option.value model ~default:"n/a" }
+      | _ -> entry)
+    entries
+
 let debug_copy_text entries =
   entries
   |> List.map (fun entry -> entry.label ^ ": " ^ entry.value)

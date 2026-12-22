@@ -7934,12 +7934,15 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
               completed call whose metadata status is still
               running) with a shell ID hides its output while
               collapsed; expanding reads it.  Without a shell ID
-              the printed output shows as usual. *)
+              (an empty one is falsy in the original) the
+              printed output shows as usual. *)
            let shown_output =
              if
                status = "completed"
                && json_string metadata "status" = Some "running"
-               && json_string metadata "shellID" <> None
+               && (match json_string metadata "shellID" with
+                   | Some shell_id -> shell_id <> ""
+                   | None -> false)
                && not shell_expanded
              then ""
              else shown_output
@@ -11008,7 +11011,9 @@ let tool_toggle_spans ctx level entry lines =
              let background_hidden =
                status = "completed"
                && json_string metadata "status" = Some "running"
-               && json_string metadata "shellID" <> None
+               && (match json_string metadata "shellID" with
+                   | Some shell_id -> shell_id <> ""
+                   | None -> false)
                && not
                     (List.mem (tool_shell_key id)
                        ctx.rc_expanded_groups)
@@ -11032,10 +11037,15 @@ let tool_toggle_spans ctx level entry lines =
              in
              overflow
            in
-           (* tools/shell.rs clickable: shell.is_some() -- an
-              empty shell ID still counts -- or the collapsed
+           (* ShellDisplay expandable: Boolean(shellID) -- an
+              empty shell ID is falsy -- or the collapsed
               output overflows *)
-           if json_string metadata "shellID" <> None || overflow then
+           if
+             (match json_string metadata "shellID" with
+              | Some shell_id -> shell_id <> ""
+              | None -> false)
+             || overflow
+           then
              whole (tool_shell_key id)
            else []
        | "execute" ->

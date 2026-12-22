@@ -100,7 +100,9 @@ let () =
   let state, action = release state 100 in
   check "release commits width"
     ((Tui_app.layout state).sidebar_width = 60
-    && action = Tui_app.Continue);
+    && action
+       = Tui_app.Layout_changed
+           [ ("sidebarWidth", Json.Number "60") ]);
   (* drag past the collapse threshold hides live; the release
      keeps it hidden, persists hide, and restores the width *)
   let state = press state 99 in
@@ -112,8 +114,7 @@ let () =
   check "release hidden persists hide"
     ((Tui_app.layout state).sidebar_width = 0
     && action
-       = Tui_app.Setting_changed
-           ("session.sidebar", Tui_dialogs.SString "hide"));
+       = Tui_app.Layout_changed [ ("sidebar", Json.String "hide") ]);
   (* a click on the hidden right edge shows it at the width it
      had, persisting auto *)
   let state = press state 159 in
@@ -121,16 +122,14 @@ let () =
   check "edge click shows at restored width"
     ((Tui_app.layout state).sidebar_width = 60
     && action
-       = Tui_app.Setting_changed
-           ("session.sidebar", Tui_dialogs.SString "auto"));
+       = Tui_app.Layout_changed [ ("sidebar", Json.String "auto") ]);
   (* a click on the shown handle hides it, as its key does *)
   let state = press state 99 in
   let state, action = release state 99 in
   check "handle click hides"
     ((Tui_app.layout state).sidebar_width = 0
     && action
-       = Tui_app.Setting_changed
-           ("session.sidebar", Tui_dialogs.SString "hide"));
+       = Tui_app.Layout_changed [ ("sidebar", Json.String "hide") ]);
   (* dragging out from the hidden edge shows and resizes *)
   let state = press state 158 in
   let state = drag state 110 in
@@ -140,8 +139,11 @@ let () =
   check "edge drag release keeps shown"
     ((Tui_app.layout state).sidebar_width = 50
     && action
-       = Tui_app.Setting_changed
-           ("session.sidebar", Tui_dialogs.SString "auto"))
+       = Tui_app.Layout_changed
+           [
+             ("sidebarWidth", Json.Number "50");
+             ("sidebar", Json.String "auto");
+           ])
 
 let () =
   (* home has no handle: the right edge is a no-op and the
@@ -167,8 +169,11 @@ let () =
   check "narrow overlay kept, auto persisted"
     ((Tui_app.layout state).sidebar_overlay
     && action
-       = Tui_app.Setting_changed
-           ("session.sidebar", Tui_dialogs.SString "auto"));
+       = Tui_app.Layout_changed
+           [
+             ("sidebarWidth", Json.Number "36");
+             ("sidebar", Json.String "auto");
+           ]);
   let lines = Tui_app.render_lines ~color:false ~width:100 ~height:30 state in
   (* the sidebar title sits two cells into the 36-wide overlay
      panel at the right edge: column 100 - 36 + 2 = 66 *)
