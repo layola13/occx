@@ -3505,14 +3505,19 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
         else title_fg
       else theme.text_muted
     in
+    (* ui/select.rs option_row: footer_fg wins and stays on the
+       active row; footerColor only off the active row *)
     let footer_fg =
-      if active then secondary_fg
-      else if item.footer_danger then theme.text_feedback_error.base
-      else if item.footer_warning then
-        theme.text_feedback_warning.base
-      else if item.footer_success then
-        theme.text_feedback_success.base
-      else secondary_fg
+      match item.footer_fg with
+      | Some color -> color
+      | None ->
+          if active then secondary_fg
+          else if item.footer_danger then theme.text_feedback_error.base
+          else if item.footer_warning then
+            theme.text_feedback_warning.base
+          else if item.footer_success then
+            theme.text_feedback_success.base
+          else secondary_fg
     in
     let description = Tui_dialog.option_description state item in
     (* ui/select.rs option_row: title (61 chars) and description
@@ -3556,7 +3561,11 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
              formfield.selected, running spinner takes the row
              color; the connect ✓ stays success *)
           ( glyph,
-            if glyph = "!" || glyph = "?" then
+            if glyph = "\u{2713}" then
+              (* dialogs/integration: the connected check is
+                 always feedback success *)
+              theme.text_feedback_success.base
+            else if glyph = "!" || glyph = "?" then
               if active then theme.text_action_primary.focused
               else theme.text_feedback_warning.base
             else if
@@ -3608,9 +3617,11 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
                     let shown = Tui.truncate rest cell in
                     text
                       ~fg:
+                        (* a span color of its own stays on the
+                           highlighted row *)
                         (match color with
-                         | Some color when not active -> color
-                         | _ -> secondary_fg)
+                         | Some color -> color
+                         | None -> secondary_fg)
                       ~bg:row_bg ~width:(Tui.text_width shown) shown
                     :: render (max 0 (rest - Tui.text_width shown)) spans
               in

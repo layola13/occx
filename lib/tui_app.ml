@@ -3301,7 +3301,16 @@ let model_favorite_toggled state value enabled =
               {
                 item with
                 footer = (if enabled then Some "*" else None);
-                search_footer = Some (if enabled then "*" else "");
+                footer_fg =
+                  (if enabled then
+                     Some dialog.Tui_dialog.theme.text_formfield.selected
+                   else None);
+                search_footer =
+                  (* a Favorites/Recent copy keeps no search
+                     footer (dialogs/model.rs section) *)
+                  (match item.search_footer with
+                   | None -> None
+                   | Some _ -> Some (if enabled then "*" else ""));
               }
             else item)
           dialog.Tui_dialog.options
