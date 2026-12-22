@@ -713,53 +713,77 @@ let family_costs ~(sessions : Tui_dialog.session_entry list)
     in
     (own_cost +. subagent, subagent)
 
-(* util/todo.ts sessionTodos: last completed todowrite input. *)
+(* util/todo.ts sessionTodos + parseTodos: the input of the
+   latest completed todowrite before the revert boundary (a
+   boundary id absent from history slices nothing); a latest
+   call whose todos is not an array clears the list, and items
+   without non-empty string content are dropped. *)
 let todos_of_session session =
+  let history = Session.history session in
+  let boundary =
+    match session.revert with
+    | None -> None
+    | Some revert ->
+        let rec go index = function
+          | [] -> None
+          | message :: rest ->
+              if Message.id message = revert.messageID then Some index
+              else go (index + 1) rest
+        in
+        go 0 history
+  in
   let found = ref [] in
-  List.iter
-    (function
-      | Message.Assistant { content; _ } ->
-          List.iter
-            (function
-              | Message.Tool
-                  {
-                    name = "todowrite";
-                    state = Message.Completed { input; _ };
-                    _;
-                  } -> (
-                  match List.assoc_opt "todos" input with
-                  | Some (Message.Array items) ->
-                      found :=
-                        List.filter_map
-                          (fun item ->
-                            let field name =
-                              match item with
-                              | Message.Object fields ->
-                                  List.assoc_opt name fields
-                              | _ -> None
-                            in
-                            match (field "content", field "status") with
-                            | Some (Message.String content), status ->
-                                Some
-                                  {
-                                    Tui_sidebar.content;
-                                    status =
-                                      (match status with
-                                       | Some (Message.String "in_progress") ->
-                                           Tui_sidebar.In_progress
-                                       | Some (Message.String "completed") ->
-                                           Tui_sidebar.Completed
-                                       | Some (Message.String "cancelled") ->
-                                           Tui_sidebar.Cancelled
-                                       | _ -> Tui_sidebar.Pending);
-                                  }
-                            | _ -> None)
-                          items
-                  | _ -> ())
-              | _ -> ())
-            content
-      | _ -> ())
-    (Session.history session);
+  List.iteri
+    (fun index message ->
+      if boundary <> None && index >= Option.get boundary then ()
+      else
+        match message with
+        | Message.Assistant { content; _ } ->
+            List.iter
+              (function
+                | Message.Tool
+                    {
+                      name = "todowrite";
+                      state = Message.Completed { input; _ };
+                      _;
+                    } -> (
+                    match List.assoc_opt "todos" input with
+                    | Some (Message.Array items) ->
+                        found :=
+                          List.filter_map
+                            (fun item ->
+                              let field name =
+                                match item with
+                                | Message.Object fields ->
+                                    List.assoc_opt name fields
+                                | _ -> None
+                              in
+                              match (field "content", field "status") with
+                              | Some (Message.String content), status
+                                when content <> "" ->
+                                  Some
+                                    {
+                                      Tui_sidebar.content;
+                                      status =
+                                        (match status with
+                                         | Some
+                                             (Message.String "in_progress") ->
+                                             Tui_sidebar.In_progress
+                                         | Some
+                                             (Message.String "completed") ->
+                                             Tui_sidebar.Completed
+                                         | Some
+                                             (Message.String "cancelled") ->
+                                             Tui_sidebar.Cancelled
+                                         | _ -> Tui_sidebar.Pending);
+                                    }
+                              | _ -> None)
+                            items
+                    | _ -> found := [])
+                | _ -> ())
+              content
+        | _ -> ())
+    history;
   !found
 
 (* feature-plugins/sidebar/limit.tsx: workspace limit row for the
@@ -772,19 +796,36 @@ let limit_of_usage usage_view provider model =
         (fun (row : Tui_dialogs.usage_row) ->
           if row.usage_value <> value then None
           else
-            match row.usage_footer with
-            | Some footer
-              when String.length footer > 6
-                   && String.sub footer 0 1 = "$"
-                   && String.sub footer (String.length footer - 5) 5
-                      = " left" ->
-                let amount =
-                  String.sub footer 1 (String.length footer - 6)
-                in
-                (match float_of_string_opt amount with
-                 | Some left -> Some (left, row.usage_footer_danger)
-                 | None -> None)
-            | _ -> None)
+            match row.usage_left with
+            | Some left -> Some (left, row.usage_footer_danger)
+            | None -> (
+                (* rows built without the exact amount: parse the
+                   formatDollars footer ("$5 left", "$1,234.50
+                   left", "<$0.01 left") *)
+                match row.usage_footer with
+                | Some footer
+                  when String.length footer > 6
+                       && String.sub footer (String.length footer - 5) 5
+                          = " left" ->
+                    let amount =
+                      String.sub footer 0 (String.length footer - 5)
+                    in
+                    let amount =
+                      if amount = "<$0.01" then Some 0.005
+                      else if
+                        String.length amount > 1 && amount.[0] = '$'
+                      then
+                        float_of_string_opt
+                          (String.concat ""
+                             (String.split_on_char ','
+                                (String.sub amount 1
+                                   (String.length amount - 1))))
+                      else None
+                    in
+                    Option.map
+                      (fun left -> (left, row.usage_footer_danger))
+                      amount
+                | _ -> None))
         rows
   | _ -> None
 
@@ -808,7 +849,10 @@ let sidebar_of ?context_limit ?(context_limits = [])
           context_limits
     | None -> None
   in
-  let limit = match limit with Some _ -> limit | None -> context_limit in
+  (* [context_limit] (the selected model's) is not a fallback:
+     util/session.ts contextUsage looks the last assistant's
+     model up and yields no percent when it is not listed *)
+  ignore context_limit;
   let percent =
     match (tokens, limit) with
     | Some tokens, Some limit when limit > 0 ->
@@ -1260,7 +1304,7 @@ let refresh_sidebar_usage state data =
           data.context_limits
     | None -> None
   in
-  let limit = match limit with Some _ -> limit | None -> tui.Tui.context_limit in
+  (* no selected-model fallback, as in sidebar_of *)
   let percent =
     match (tokens, limit) with
     | Some tokens, Some limit when limit > 0 ->

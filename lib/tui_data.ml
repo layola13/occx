@@ -1034,8 +1034,8 @@ let usage_state_of_json = function
                          match Json.find "left" entry with
                          | Some (Json.Number raw) ->
                              Some
-                               (Printf.sprintf "$%.2f left"
-                                  (float_of_string raw))
+                               (Tui_util.format_dollars (float_of_string raw)
+                                  ^ " left")
                          | _ -> None
                        in
                        Some (name, footer)
@@ -1123,8 +1123,8 @@ let usage_view_of_json = function
                          match Json.find "left" entry with
                          | Some (Json.Number raw) ->
                              Some
-                               (Printf.sprintf "$%.2f left"
-                                  (float_of_string raw))
+                               (Tui_util.format_dollars (float_of_string raw)
+                                  ^ " left")
                          | _ -> None
                        in
                        let danger =
@@ -1134,8 +1134,14 @@ let usage_view_of_json = function
                              Json.find "reached" entry
                              = Some (Json.Bool true)
                        in
+                       let left =
+                         match Json.find "left" entry with
+                         | Some (Json.Number raw) ->
+                             float_of_string_opt raw
+                         | _ -> None
+                       in
                        Some
-                         (Tui_dialogs.usage_row ~value ~title:name
+                         (Tui_dialogs.usage_row ~value ~title:name ?left
                             ?category:
                               (if go <> [] then Some "Console limits"
                                else None)
