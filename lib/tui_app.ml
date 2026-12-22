@@ -502,6 +502,18 @@ type state = {
      or hides the sidebar live past the collapse threshold;
      the release keeps what shows (frame/resize.rs finish). *)
   sidebar_resize_drag : (bool * bool * int option) option;
+  (* frame/mod.rs layout storage, loaded at startup and written
+     back on every commit: the vertical rail hidden by
+     session.tabs.toggle or its handle drag (tabsHidden, with
+     tabsHiddenHinted once the first hide said how to bring it
+     back), the rail drag under way like the sidebar's, and the
+     "sidebar" layout value the sidebar toggle last set, which
+     overrides config session.sidebar until that config changes *)
+  tabs_hidden : bool;
+  tabs_hidden_hinted : bool;
+  tabs_resize_drag : (bool * bool * int) option;
+  layout_sidebar : string option;
+  pane_resize_start : int option;
   pane_resizing : [ `Tabs | `Pane | `Sidebar ] option;
   (* ui/pane-resize.ts: a no-move boundary click arms a 300ms
      window; a second press inside it resets to the default
@@ -703,6 +715,11 @@ type action =
   (* session.sidebar.toggle replacing a panel: the close hook
      and the config persist both fire (toggleSidebar) *)
   | Plugin_panel_close_setting of string * Tui_dialogs.setting_value
+  (* frame/mod.rs save_layout: layout.json keys a drag commit,
+     the tabs toggle or the sidebar toggle wrote; the caller
+     merges each into the stored object *)
+  | Layout_changed of (string * Json.t) list
+  | Plugin_panel_close_layout of (string * Json.t) list
   | Automations_fetch of string (* directory *)
   | Automation_action of string * automation_action
   | Working_directory_copy of string
@@ -1961,19 +1978,25 @@ type layout = {
   content_width : int;
 }
 
-(* config session.sidebar: "hide" | "auto" (default auto) *)
+(* routes/session/sidebar.rs setting(): the layout "sidebar"
+   value the toggle last set ("hide"/"auto") wins over config
+   session.sidebar; anything else stored is no override *)
 let sidebar_config_hide state =
-  match
-    List.find_opt
-      (fun (setting : Tui_dialogs.setting) ->
-        setting.path = [ "session"; "sidebar" ])
-      Tui_dialogs.settings
-  with
-  | Some setting -> (
-      match state.settings_stored setting with
-      | Some (Tui_dialogs.SString "hide") -> true
-      | _ -> false)
-  | None -> false
+  match state.layout_sidebar with
+  | Some "hide" -> true
+  | Some "auto" -> false
+  | _ -> (
+      match
+        List.find_opt
+          (fun (setting : Tui_dialogs.setting) ->
+            setting.path = [ "session"; "sidebar" ])
+          Tui_dialogs.settings
+      with
+      | Some setting -> (
+          match state.settings_stored setting with
+          | Some (Tui_dialogs.SString "hide") -> true
+          | _ -> false)
+      | None -> false)
 
 (* config session.submit_scroll: "keep" leaves the reader where
    they are on submit instead of jumping to the latest
@@ -2340,6 +2363,22 @@ let tabs_available state =
        (fun (tab : Tui_sidebar.tab) -> not tab.draft)
        state.tabs.tabs
 
+(* frame/mod.rs rail_hidden: only the vertical rail hides, by
+   the stored tabsHidden or a handle drag under way past the
+   collapse threshold; the tabs stay on and open *)
+let rail_hidden state =
+  tabs_layout_vertical state
+  &&
+  match state.tabs_resize_drag with
+  | Some (_, hidden_now, _) -> hidden_now
+  | None -> state.tabs_hidden
+
+(* frame/mod.rs tabs_toggle_available: vertical layout, tabs
+   available (on, one open, not a plugin route -- the caller
+   adds the media-viewer gate for the key/palette) *)
+let tabs_toggle_available state =
+  tabs_layout_vertical state && tabs_available state
+
 let tabs_vertical_at ~width state =
   tabs_layout_vertical state
   && Tui_sidebar.tabs_fit_vertically
@@ -2357,8 +2396,10 @@ let panel_presentation_at ~width state =
   | None -> None
   | Some (_, _, requested) ->
       let rail =
-        if tabs_available state && tabs_vertical_at ~width state then
-          Tui_sidebar.clamp_tabs_width state.tab_rail_width width
+        if
+          tabs_available state && tabs_vertical_at ~width state
+          && not (rail_hidden state)
+        then Tui_sidebar.clamp_tabs_width state.tab_rail_width width
         else 0
       in
       Some
@@ -2375,8 +2416,10 @@ let panel_presentation_at ~width state =
    fullscreen below SESSION_PANEL_SPLIT_MIN_WIDTH beside the
    rail (panel presentation), the terminal always splits. *)
 let rail_width_at ~width state =
-  if tabs_available state && tabs_vertical_at ~width state then
-    Tui_sidebar.clamp_tabs_width state.tab_rail_width width
+  if
+    tabs_available state && tabs_vertical_at ~width state
+    && not (rail_hidden state)
+  then Tui_sidebar.clamp_tabs_width state.tab_rail_width width
   else 0
 
 let diff_panel_open state =
@@ -2407,7 +2450,10 @@ let layout_of ~width state =
     (not home) && panel_presentation_at ~width state = Some "fullscreen"
   in
   let tabs_width =
-    if (not available) || not vertical || fullscreen_panel then 0
+    if
+      (not available) || not vertical || fullscreen_panel
+      || rail_hidden state
+    then 0
     else Tui_sidebar.clamp_tabs_width state.tab_rail_width width
   in
   let sidebar_width =
@@ -3050,7 +3096,8 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
     ?(settings_stored = fun _ -> None) ?(usage_lines = []) ?usage_view
     ?(debug_entries = []) ?(screens = Tui_screens.default_data)
     ?(themes = Tui_themes.empty_registry)
-    ?(theme_name = "opencode") ?(theme_mode = Tui_theme.Dark) tui =
+    ?(theme_name = "opencode") ?(theme_mode = Tui_theme.Dark)
+    ?(layout = Tui_sidebar.empty_layout) tui =
   let width, height = Tui_util.clamp_terminal_size width height in
   let session_id = Session.id tui.Tui.session in
   let sidebar =
@@ -3322,10 +3369,17 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       tab_preview = None;
       tab_did_drag = false;
       tab_window_start = 0;
-      tab_rail_width = Tui_sidebar.sidebar_width;
-      pane_width = None;
-      sidebar_custom_width = None;
+      tab_rail_width =
+        Option.value layout.Tui_sidebar.vertical_tabs_width
+          ~default:Tui_sidebar.sidebar_width;
+      pane_width = layout.Tui_sidebar.pane_stored_width;
+      sidebar_custom_width = layout.Tui_sidebar.sidebar_stored_width;
       sidebar_resize_drag = None;
+      tabs_hidden = layout.Tui_sidebar.tabs_hidden;
+      tabs_hidden_hinted = layout.Tui_sidebar.tabs_hidden_hinted;
+      tabs_resize_drag = None;
+      layout_sidebar = layout.Tui_sidebar.sidebar_layout;
+      pane_resize_start = None;
       pane_resizing = None;
       pane_resize_click = None;
       pane_resize_moved = false;
@@ -5324,6 +5378,23 @@ let show_toast_plugin ?now state toast =
     toast = Some toast.Tui_screens.message;
   }
 
+(* frame/mod.rs set_rail_hidden: hiding or showing the vertical
+   tabs, by key, command or handle drag, is layout state; the
+   first hide says how to bring them back, with a Show tabs
+   action, and records that it said so *)
+let set_rail_hidden state hide =
+  let writes = [ ("tabsHidden", Json.Bool hide) ] in
+  let state = { state with tabs_hidden = hide } in
+  if hide && not state.tabs_hidden_hinted then
+    ( show_toast
+        { state with tabs_hidden_hinted = true }
+        (Tui_screens.toast_make ~variant:Tui_screens.Toast_info
+           ~action_label:"Show tabs"
+           ~action_command:"session.tabs.toggle"
+           "Tabs hidden \u{00b7} ctrl+x v"),
+      Layout_changed (writes @ [ ("tabsHiddenHinted", Json.Bool true) ]) )
+  else (state, Layout_changed writes)
+
 (* dialog-config.tsx change() / app.toggle.*: config.update
    rejects -> toast.error and config.data never changed, so the
    optimistic stored value (and the Settings footer showing it)
@@ -6552,6 +6623,9 @@ let palette_dialog_of state ?(filter = "") ?remote_session
        && sidebar_shown_at ~width:(width state)
             ~tabs_width:layout.tabs_width state)
     ~terminal_open:state.terminal_active
+    ~tabs_toggle_available:
+      (tabs_toggle_available state && not state.media_viewer)
+    ~tabs_hidden:(rail_hidden state)
     ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
     ~has_image_attachments:(palette_has_media_attachments state)
     ~has_prompt_text:(state.input.Tui_input.text <> "")
@@ -11200,6 +11274,17 @@ and dispatch_command state command =
       in
       toggle_setting state "terminal.title"
         (Tui_dialogs.SBool (not current))
+  | "session.tabs.toggle" ->
+      (* frame/mod.rs install_rail_command: <leader>v, titled
+         Show/Hide tabs, enabled only while the vertical rail
+         can toggle and no media viewer covers it *)
+      if state.media_viewer || not (tabs_toggle_available state) then
+        (state, Continue)
+      else
+        let state, action =
+          set_rail_hidden (close_dialog state) (not (rail_hidden state))
+        in
+        (state, action)
   | "session.sidebar.toggle" when is_home state ->
       (* session-frame.tsx registers the command on the session
          route only (home palette excludes it too): on home the
@@ -11209,9 +11294,10 @@ and dispatch_command state command =
          the narrow overlay open on entering a session. *)
       (state, Continue)
   | "session.sidebar.toggle" ->
-      (* component/session-frame.tsx toggleSidebar: persist
-         config session.sidebar hide (was shown) / auto (was
-         hidden), flip the explicit open flag, and close any
+      (* routes/session/sidebar.rs set_shown: showing and hiding
+         is layout, kept beside the tabs' widths in layout.json
+         ("sidebar": hide was shown / auto was hidden), not a
+         config edit; flip the explicit open flag and close any
          panel/terminal pane the sidebar replaces. A child
          session keeps its own sidebar (sidebar.rs wanted). *)
       let layout = layout state in
@@ -11226,16 +11312,10 @@ and dispatch_command state command =
         && (layout.sidebar_width > 0 || layout.sidebar_overlay)
       in
       let next = if shown then "hide" else "auto" in
-      let previous = state.settings_stored in
-      let settings_stored candidate =
-        if Tui_dialogs.setting_id candidate = "session.sidebar" then
-          Some (Tui_dialogs.SString next)
-        else previous candidate
-      in
       let state =
         {
           state with
-          settings_stored;
+          layout_sidebar = Some next;
           screens = { state.screens with plugin_panel = None };
           plugin_panel_focused = false;
           sidebar =
@@ -11263,10 +11343,8 @@ and dispatch_command state command =
       in
       ( close_dialog state,
         if had_panel then
-          Plugin_panel_close_setting
-            ("session.sidebar", Tui_dialogs.SString next)
-        else
-          Setting_changed ("session.sidebar", Tui_dialogs.SString next) )
+          Plugin_panel_close_layout [ ("sidebar", Json.String next) ]
+        else Layout_changed [ ("sidebar", Json.String next) ] )
   | "pane.focus.left" ->
       (* frame install_commands: enabled with a right pane
          (panel or terminal) and no dialog; left is disabled
@@ -11637,6 +11715,18 @@ let change_setting state dialog direction =
                            };
                          live =
                            { state.live with app = { app with tui } };
+                       }
+                   | "session.sidebar", Tui_dialogs.SString _ ->
+                       (* frame/mod.rs follow_sidebar_setting: a
+                          change of the config is the user's latest
+                          word; the toggle's layout value stops
+                          overriding it (the caller clears it in
+                          layout.json on Setting_changed) and the
+                          explicit open closes with it *)
+                       {
+                         state with
+                         layout_sidebar = None;
+                         sidebar = { state.sidebar with open_ = false };
                        }
                    | "tabs.scope", Tui_dialogs.SString scope ->
                        let directory = (tui state).Tui.directory in
@@ -13922,7 +14012,8 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                      | Onboarding_dismiss | Sidebar_mcp_open_changed _
                      | Sidebar_todo_open_changed _
                      | Plugin_panel_close
-                     | Plugin_panel_close_setting _ -> (
+                     | Plugin_panel_close_setting _
+                     | Layout_changed _ | Plugin_panel_close_layout _ -> (
                          (* busy !shell runs at once like the
                             original's async session.shell send;
                             deferring to settle put it after the
@@ -20478,21 +20569,14 @@ let render_split ?color ~width ~height state pane =
                   split = None;
                   (* the split main pane never carries the
                      sidebar: clear the explicit open and force
-                     config hide for this render *)
+                     hide for this render *)
                   sidebar =
                     {
                       state.sidebar with
                       visible = false;
                       open_ = false;
                     };
-                  settings_stored =
-                    (let previous = state.settings_stored in
-                     fun candidate ->
-                       if
-                         Tui_dialogs.setting_id candidate
-                         = "session.sidebar"
-                       then Some (Tui_dialogs.SString "hide")
-                       else previous candidate);
+                  layout_sidebar = Some "hide";
                   live =
                     {
                       state.live with
@@ -23356,12 +23440,23 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           if not moved then state
           else
             match resizing with
-            | Some `Tabs ->
-                {
-                  state with
-                  tab_rail_width =
-                    Tui_sidebar.clamp_tabs_width (x + 1) w;
-                }
+            | Some `Tabs -> (
+                (* frame/mod.rs tabs_rules: width from the pointer
+                   column; a drag past the compact rail's middle
+                   (below 3) hides the tabs live instead *)
+                match state.tabs_resize_drag with
+                | None -> state
+                | Some (start_hidden, _, start_width) ->
+                    let wanted = x + 1 in
+                    let hidden_now = wanted < 3 in
+                    {
+                      state with
+                      tabs_resize_drag =
+                        Some (start_hidden, hidden_now, start_width);
+                      tab_rail_width =
+                        (if hidden_now then state.tab_rail_width
+                         else Tui_sidebar.clamp_tabs_width wanted w);
+                    })
             | Some `Pane ->
                 let available = w - layout.tabs_width in
                 {
@@ -23401,14 +23496,34 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
              the shown handle hides, a click on the hidden edge
              shows, a drag keeps what shows; hidden by the drag
              restores the width it had. The show/hide itself is
-             the session-route toggle (config hide/auto), run
-             from the press-time shown state. *)
+             the session-route toggle (layout hide/auto), run
+             from the press-time shown state. A shown drag commits
+             sidebarWidth, unless it lands on the width already
+             stored (resize.rs commit). *)
           let start_hidden, hidden_now, start_width =
             Option.value state.sidebar_resize_drag
               ~default:(false, false, state.sidebar_custom_width)
           in
           let final_hidden =
             if moved then hidden_now else not start_hidden
+          in
+          let final_width =
+            if final_hidden then start_width
+            else if moved then
+              Some
+                (Tui_sidebar.clamp_sidebar_width (w - x)
+                   (w - layout.tabs_width))
+            else state.sidebar_custom_width
+          in
+          let writes =
+            match final_width with
+            | Some width
+              when moved && not final_hidden
+                   && width
+                      <> Option.value start_width
+                           ~default:Tui_sidebar.sidebar_width ->
+                [ ("sidebarWidth", Json.Number (string_of_int width)) ]
+            | _ -> []
           in
           let state =
             {
@@ -23417,24 +23532,88 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               pane_resize_moved = false;
               pane_resize_click = None;
               sidebar_resize_drag = None;
-              sidebar_custom_width =
-                (if final_hidden then start_width
-                 else if moved then
-                   Some
-                     (Tui_sidebar.clamp_sidebar_width (w - x)
-                        (w - layout.tabs_width))
-                 else state.sidebar_custom_width);
+              sidebar_custom_width = final_width;
             }
           in
-          if final_hidden = start_hidden then (state, Continue)
-          else dispatch_command state "session.sidebar.toggle"
+          if final_hidden = start_hidden then
+            (state, if writes = [] then Continue else Layout_changed writes)
+          else
+            let state, action =
+              dispatch_command state "session.sidebar.toggle"
+            in
+            ( state,
+              match action with
+              | Layout_changed more -> Layout_changed (writes @ more)
+              | Plugin_panel_close_layout more ->
+                  Plugin_panel_close_layout (writes @ more)
+              | other -> other )
+        else if kind = `Release && resizing = Some `Tabs then
+          (* frame/resize.rs finish, collapse form, for the rail:
+             a click on the shown handle hides the tabs, a click
+             on the hidden left edge shows them, a drag keeps what
+             shows and commits verticalTabsWidth when it changed *)
+          let start_hidden, hidden_now, start_width =
+            Option.value state.tabs_resize_drag
+              ~default:(false, false, state.tab_rail_width)
+          in
+          let final_hidden =
+            if moved then hidden_now else not start_hidden
+          in
+          let final_width =
+            if final_hidden then start_width
+            else if moved then Tui_sidebar.clamp_tabs_width (x + 1) w
+            else state.tab_rail_width
+          in
+          let writes =
+            if moved && not final_hidden && final_width <> start_width
+            then
+              [
+                ( "verticalTabsWidth",
+                  Json.Number (string_of_int final_width) );
+              ]
+            else []
+          in
+          let state =
+            {
+              state with
+              pane_resizing = None;
+              pane_resize_moved = false;
+              pane_resize_click = None;
+              tabs_resize_drag = None;
+              tab_rail_width = final_width;
+            }
+          in
+          if final_hidden = start_hidden then
+            (state, if writes = [] then Continue else Layout_changed writes)
+          else
+            let state, action = set_rail_hidden state final_hidden in
+            ( state,
+              match action with
+              | Layout_changed more -> Layout_changed (writes @ more)
+              | other -> other )
         else
+          let writes =
+            (* frame/resize.rs commit for the right pane: a moved
+               drag stores paneWidth unless it lands on the width
+               already stored (or the half-frame default) *)
+            match (kind, resizing, state.pane_width) with
+            | `Release, Some `Pane, Some width when moved ->
+                let available = w - layout.tabs_width in
+                let requested =
+                  Option.value state.pane_resize_start
+                    ~default:(max 1 (available / 2))
+                in
+                if width = requested then []
+                else [ ("paneWidth", Json.Number (string_of_int width)) ]
+            | _ -> []
+          in
           let state =
             if kind = `Release then
               {
                 state with
                 pane_resizing = None;
                 pane_resize_moved = false;
+                pane_resize_start = None;
                 pane_resize_click =
                   (if moved then None
                    else
@@ -23449,7 +23628,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             let cols, rows = terminal_pane_size state in
             ( resize_terminal state ~cols:(cols + 2) ~rows,
               Terminal_resize (cols, rows) )
-          else (state, Continue)
+          else
+            ( state,
+              if writes = [] then Continue else Layout_changed writes )
       else if
         kind = `Press `Left && state.dialog = None
         && (state.panel = None
@@ -23460,6 +23641,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
          (layout.tabs_width > 0
           && x >= layout.tabs_width - 1
           && x <= layout.tabs_width)
+         ||
+         (* frame/mod.rs sync: hidden, the rail's handle waits at
+            the screen's left edge, where a click or a drag
+            brings the tabs back *)
+         (rail_hidden state && tabs_toggle_available state && x < 2)
          ||
          (right_pane_at ~width:w state
           && panel_presentation_at ~width:w state <> Some "fullscreen"
@@ -23489,17 +23675,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         let layout = layout_of ~width:w state in
         let which =
           if
-            layout.tabs_width > 0
-            && x >= layout.tabs_width - 1
-            && x <= layout.tabs_width
+            (layout.tabs_width > 0
+             && x >= layout.tabs_width - 1
+             && x <= layout.tabs_width)
+            || (rail_hidden state && tabs_toggle_available state && x < 2)
           then `Tabs
           else if right_pane_at ~width:w state then `Pane
           else `Sidebar
         in
-        (* pane-resize.ts onMouseDown: a second press within
-           300ms of a no-move boundary click resets to the
-           default (rail SESSION_SIDEBAR_WIDTH, pane half the
-           available width) instead of starting a drag *)
+        (* frame/resize.rs down: a second press within 300ms of a
+           no-move boundary click resets to the default (pane
+           half the available width) instead of starting a drag;
+           the rail and sidebar handles never arm it, their click
+           hides/shows *)
         match state.pane_resize_click with
         | Some (clicked, at) when clicked = which && now -. at < 0.3 ->
             let state =
@@ -23542,7 +23730,14 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               let cols, rows = terminal_pane_size state in
               ( resize_terminal state ~cols:(cols + 2) ~rows,
                 Terminal_resize (cols, rows) )
-            else (state, Continue)
+            else
+              ( state,
+                (* resize.rs down commits the reset default *)
+                match (which, state.pane_width) with
+                | `Pane, Some width ->
+                    Layout_changed
+                      [ ("paneWidth", Json.Number (string_of_int width)) ]
+                | _ -> Continue )
         | _ ->
             ( {
                 state with
@@ -23553,6 +23748,14 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      let hidden = layout.sidebar_width = 0 in
                      Some (hidden, hidden, state.sidebar_custom_width)
                    else state.sidebar_resize_drag);
+                tabs_resize_drag =
+                  (if which = `Tabs then
+                     let hidden = rail_hidden state in
+                     Some (hidden, hidden, state.tab_rail_width)
+                   else state.tabs_resize_drag);
+                pane_resize_start =
+                  (if which = `Pane then state.pane_width
+                   else state.pane_resize_start);
               },
               Continue )
       else if
@@ -29006,22 +29209,15 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     && state.input.autocomplete = None
                     && (layout state).sidebar_overlay
                   then
-                    (* routes/session/index.tsx: escape/ctrl+c
-                       close the sidebar overlay (toggleSidebar:
-                       config hide + open cleared); priority 10,
-                       so it also beats exit-shell-mode (priority
-                       1) -- no mode gate here *)
-                    let previous = state.settings_stored in
-                    let settings_stored candidate =
-                      if
-                        Tui_dialogs.setting_id candidate
-                        = "session.sidebar"
-                      then Some (Tui_dialogs.SString "hide")
-                      else previous candidate
-                    in
+                    (* routes/session/sidebar.rs install_layers:
+                       escape/ctrl+c close the sidebar overlay as
+                       its toggle does (layout hide + open
+                       cleared); priority 10, so it also beats
+                       exit-shell-mode (priority 1) -- no mode
+                       gate here *)
                     ( {
                         state with
-                        settings_stored;
+                        layout_sidebar = Some "hide";
                         sidebar =
                           {
                             state.sidebar with
@@ -29029,8 +29225,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                             open_ = false;
                           };
                       },
-                      Setting_changed
-                        ("session.sidebar", Tui_dialogs.SString "hide") )
+                      Layout_changed [ ("sidebar", Json.String "hide") ] )
                   else if
                     bound state "app.exit" event
                     && state.input.text = ""

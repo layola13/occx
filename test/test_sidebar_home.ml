@@ -1,8 +1,10 @@
 (* ctrl+x b (session.sidebar.toggle) route/width gating vs
    upstream 2.6.6: session-frame.tsx registers the command on
-   the session route only, so on home it is a no-op (no config
+   the session route only, so on home it is a no-op (no layout
    persist, no explicit-open flag). In a session it toggles at
-   every width: docked when wide, overlay when narrow. *)
+   every width: docked when wide, overlay when narrow, and the
+   toggle writes layout.json "sidebar", not the config
+   (routes/session/sidebar.rs set_shown, par453). *)
 
 open Ocaml_opencode_lib
 
@@ -57,14 +59,12 @@ let () =
   check "session wide toggle off"
     ((Tui_app.layout state).sidebar_width = 0
     && action
-       = Tui_app.Setting_changed
-           ("session.sidebar", Tui_dialogs.SString "hide"));
+       = Tui_app.Layout_changed [ ("sidebar", Json.String "hide") ]);
   let state, action = leader_b state in
   check "session wide toggle on"
     ((Tui_app.layout state).sidebar_width = 42
     && action
-       = Tui_app.Setting_changed
-           ("session.sidebar", Tui_dialogs.SString "auto"));
+       = Tui_app.Layout_changed [ ("sidebar", Json.String "auto") ]);
   (* session, narrow (phone): auto hidden, toggle opens the
      overlay, toggle again closes it *)
   let state = make_state ~width:44 () in
@@ -75,12 +75,10 @@ let () =
   check "session narrow toggle overlay"
     ((Tui_app.layout state).sidebar_overlay
     && action
-       = Tui_app.Setting_changed
-           ("session.sidebar", Tui_dialogs.SString "auto"));
+       = Tui_app.Layout_changed [ ("sidebar", Json.String "auto") ]);
   let state, action = leader_b state in
   check "session narrow toggle closes"
     (not (Tui_app.layout state).sidebar_overlay
     && action
-       = Tui_app.Setting_changed
-           ("session.sidebar", Tui_dialogs.SString "hide"));
+       = Tui_app.Layout_changed [ ("sidebar", Json.String "hide") ]);
   if !failures > 0 then exit 1
