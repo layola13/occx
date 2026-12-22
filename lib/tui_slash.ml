@@ -4,8 +4,7 @@
      models/agents/usage/mcps/variants/connect/highlights/settings/
      status/update/pair/restart/reload/debug/themes/help/exit.
    - cli-rs tui/src/app.rs install_keys: automations
-     (automations.list, System; the automations dialog itself is
-     not ported yet, dispatch surfaces as Command for the caller).
+     (automations.list, System; opens the automations dialog).
    - packages/tui/src/component/prompt/index.tsx: cd/editor/skills/
      worktrees (note plural; no /worktree).
    - packages/tui/src/routes/session/index.tsx baseCommands (session

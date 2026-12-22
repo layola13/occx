@@ -9631,7 +9631,7 @@ let media_handler_of ctx ~session ~(agent : Agent.info) =
                   if string_field input "path" = None then Ok ()
                   else authorize_target [ stem; stem ^ ".png" ]
                 with
-                | Error message -> Error message
+                | Error error -> Error error
                 | Ok () ->
                 (* Load input images in the foreground so a bad
                    source fails the call, as in the original. *)
@@ -18473,6 +18473,62 @@ let remote_int json name =
   | Some (Json.Number raw) -> int_of_string_opt raw
   | _ -> None
 
+(* dialogs/automations/mod.rs client calls, in-process against
+   the same handler the HTTP server mounts: list for the active
+   directory, pause/resume/run/delete by id. Run executes inline
+   server-side, so callers run these on a thread. *)
+let automation_request ~automations_enabled operation ?(query = [])
+    ?(params = []) () =
+  (* tool_namespace_wire ensure_server_flags: the gate follows
+     config on every call *)
+  let state = Server_gap.default_state in
+  let existing =
+    match state.Server_gap.flags with
+    | Json.Object fields -> fields
+    | _ -> []
+  in
+  state.Server_gap.flags <-
+    Json.Object
+      (("automations", Json.Bool automations_enabled)
+       :: List.remove_assoc "automations" existing);
+  match
+    List.find_opt
+      (fun (route : Protocol.route) -> route.operation = operation)
+      Protocol.routes
+  with
+  | None -> Error ("Unknown operation: " ^ operation)
+  | Some route -> (
+      let request : Http_server.request =
+        {
+          method_ = route.method_;
+          path = route.path;
+          query;
+          headers = [];
+          body = "";
+        }
+      in
+      match
+        Server_gap.handler Server_gap.default_state request route params
+      with
+      | None -> Error "Automations unavailable"
+      | Some response ->
+          if response.status >= 200 && response.status < 300 then
+            if response.body = "" then Ok None
+            else
+              match Json.parse response.body with
+              | Ok json -> Ok (Json.find "data" json)
+              | Error error -> Error (Json.error_to_string error)
+          else
+            let message =
+              match Json.parse response.body with
+              | Ok json -> (
+                  match Json.find "message" json with
+                  | Some (Json.String message) -> message
+                  | _ -> response.body)
+              | Error _ -> response.body
+            in
+            Error message)
+
 let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
   (* Permission mode (permission.ts): --auto/--yolo wins, else
      cli.json session.permissions ("prompt" | "autoaccept").
@@ -19696,6 +19752,56 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
               match !tui_plugin_pending_dialogs_hook with
               | Some present -> present on_dialog
               | None -> (false, []));
+          on_automations_fetch =
+            (fun directory done_ ->
+              ignore
+                (Thread.create
+                   (fun () ->
+                     let creatable =
+                       ctx.config.Config.automations <> Some false
+                     in
+                     let result =
+                       match
+                         automation_request
+                           ~automations_enabled:creatable
+                           "experimental.automation.list"
+                           ~query:[ ("directory", directory) ] ()
+                       with
+                       | Ok (Some (Json.Array items)) ->
+                           Ok
+                             (List.map Tui_automations.row_of_json
+                                items)
+                       | Ok _ -> Ok []
+                       | Error message -> Error message
+                     in
+                     done_ (result, creatable))
+                   ()));
+          on_automation_action =
+            (fun id act done_ ->
+              ignore
+                (Thread.create
+                   (fun () ->
+                     let operation =
+                       match act with
+                       | `Pause -> "experimental.automation.pause"
+                       | `Resume -> "experimental.automation.resume"
+                       | `Run -> "experimental.automation.run"
+                       | `Delete -> "experimental.automation.delete"
+                     in
+                     let result =
+                       automation_request
+                         ~automations_enabled:
+                           (ctx.config.Config.automations <> Some false)
+                         operation ~params:[ ("automationID", id) ] ()
+                     in
+                     done_
+                       (match result with
+                        | Ok data ->
+                            ( Option.map Tui_automations.row_of_json
+                                data,
+                              None )
+                        | Error message -> (None, Some message)))
+                   ()));
           on_permission_mode =
             (fun permission -> auto := permission = "autoaccept");
           on_plugin_panel_close =

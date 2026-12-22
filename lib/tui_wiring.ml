@@ -1830,6 +1830,19 @@ type hooks = {
   on_pending_admit : Tui_app.pending_prompt -> unit;
   on_pending_update :
     string -> string -> [ `Steer | `Queue | `Cancel ] -> unit;
+  (* dialogs/automations/mod.rs: list fetch for a directory
+     (rows or error, creatable) and pause/resume/run/delete;
+     both async, [done] fires on settle (run executes inline
+     server-side and can block) *)
+  on_automations_fetch :
+    string ->
+    ((Tui_automations.row list, string) result * bool -> unit) ->
+    unit;
+  on_automation_action :
+    string ->
+    [ `Pause | `Resume | `Run | `Delete ] ->
+    (Tui_automations.row option * string option -> unit) ->
+    unit;
 }
 
 let default_hooks =
@@ -1906,6 +1919,10 @@ let default_hooks =
     on_resume_prompt = (fun _ -> None);
     on_pending_admit = (fun _ -> ());
     on_pending_update = (fun _ _ _ -> ());
+    on_automations_fetch =
+      (fun _ done_ -> done_ (Error "Automations unavailable", false));
+    on_automation_action =
+      (fun _ _ done_ -> done_ (None, Some "Automations unavailable"));
   }
 
 (* Real hooks over a Tui_data.env: settings/experiments persist to
@@ -3883,6 +3900,28 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
     let mcp_toggles : (string * string option option ref) list ref =
       ref []
     in
+    (* automations fetch/action calls in flight, landed on idle
+       ticks like mcp_toggles *)
+    let automations_mutex = Mutex.create () in
+    let automations_fetches :
+        ((Tui_automations.row list, string) result * bool) option ref
+        list ref =
+      ref []
+    in
+    let automations_actions :
+        (string
+        * (Tui_automations.row option * string option) option ref)
+        list ref =
+      ref []
+    in
+    let start_automations_fetch directory =
+      let slot = ref None in
+      Mutex.lock automations_mutex;
+      automations_fetches := !automations_fetches @ [ slot ];
+      Mutex.unlock automations_mutex;
+      hooks.on_automations_fetch directory (fun result ->
+          slot := Some result)
+    in
     let run_async_command ?(managed = false) ~info ~success action =
       state :=
         Tui_app.show_toast !state
@@ -4028,6 +4067,46 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               refresh ()
           | None -> ())
         done_
+    in
+    (* automations/mod.rs arrived()/acted(): fetch lands in the
+       list (order kept), an action settles its row then the
+       list refetches *)
+    let apply_automations () =
+      Mutex.lock automations_mutex;
+      let fetches = !automations_fetches in
+      let done_fetches, waiting_fetches =
+        List.partition (fun slot -> !slot <> None) fetches
+      in
+      automations_fetches := waiting_fetches;
+      let actions = !automations_actions in
+      let done_actions, waiting_actions =
+        List.partition (fun (_, slot) -> !slot <> None) actions
+      in
+      automations_actions := waiting_actions;
+      Mutex.unlock automations_mutex;
+      List.iter
+        (fun slot ->
+          match !slot with
+          | Some (result, creatable) ->
+              Tui_app.with_state_lock (fun () ->
+                  state :=
+                    Tui_app.set_automations_result !state result
+                      creatable)
+          | None -> ())
+        done_fetches;
+      List.iter
+        (fun (id, slot) ->
+          match !slot with
+          | Some (info, error) ->
+              Tui_app.with_state_lock (fun () ->
+                  state :=
+                    Tui_app.set_automation_acted !state id info error);
+              (match (!state).Tui_app.automations with
+               | Some view ->
+                   start_automations_fetch view.Tui_app.av_directory
+               | None -> ())
+          | None -> ())
+        done_actions
     in
     let surface_of state =
       ( Option.map fst state.Tui_app.panel,
@@ -5566,20 +5645,71 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                          ~variant:Tui_screens.Toast_error message));
              true
          | Cd_directory directory -> (
+             (* prompt/index.tsx pendingDirectory: paint the
+                pending label before the (synchronous) change *)
+             if (!state).Tui_app.pending_directory <> None then
+               draw ~force:true ();
              match hooks.on_cd_directory !state directory with
              | Ok session ->
-                 state := Tui_app.switch_session !state session;
+                 state :=
+                   Tui_app.switch_session
+                     (Tui_app.clear_pending_directory !state) session;
                  (match hooks.on_refresh_data () with
                   | Some data -> state := refresh_data !state data
                   | None -> ());
                  true
              | Error message ->
                  state :=
-                   Tui_app.show_toast !state
+                   Tui_app.show_toast
+                     (Tui_app.clear_pending_directory !state)
                      (Tui_screens.toast_make
                         ~title:"Failed to change directory"
                         ~variant:Tui_screens.Toast_error message);
                  true)
+         | Automations_fetch directory ->
+             start_automations_fetch directory;
+             true
+         | Automation_action (id, act) ->
+             let act =
+               match act with
+               | Tui_app.Automation_run -> `Run
+               | Tui_app.Automation_delete -> `Delete
+               | Tui_app.Automation_toggle -> (
+                   match (!state).Tui_app.automations with
+                   | Some view -> (
+                       match
+                         Tui_automations.row_by_id view.av_list id
+                       with
+                       | Some row
+                         when row.Tui_automations.status
+                              = Tui_automations.Paused ->
+                           `Resume
+                       | _ -> `Pause)
+                   | None -> `Pause)
+             in
+             let slot = ref None in
+             Mutex.lock automations_mutex;
+             automations_actions :=
+               !automations_actions @ [ (id, slot) ];
+             Mutex.unlock automations_mutex;
+             hooks.on_automation_action id act (fun result ->
+                 slot := Some result);
+             true
+         | Working_directory_copy directory ->
+             state :=
+               Tui_app.set_working_directory_copy_result !state
+                 (Tui_effects.copy_to_clipboard directory);
+             true
+         | Working_directory_reveal directory ->
+             (* working_directory.rs: close first, spawn failure
+                toasts the error *)
+             if not (Tui_effects.open_url directory) then
+               state :=
+                 Tui_app.show_toast !state
+                   (Tui_screens.toast_make
+                      ~variant:Tui_screens.Toast_error
+                      ("Failed to open " ^ directory));
+             true
          | Directory_recent_remove directory ->
              hooks.on_directory_recent_remove directory;
              true
@@ -6122,6 +6252,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               | _ -> ());
              apply_async_commands ();
              apply_mcp_toggles ();
+             apply_automations ();
              (match hooks.on_startup_data () with
               | Some data ->
                   incr startup_landings;

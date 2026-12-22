@@ -2901,7 +2901,8 @@ let goal_image ?base ?(new_designs = true) ~theme ~width ~height
    markdown/syntax token layer; the cell model keeps base text
    with the gutter. *)
 let execute_image ?base ?(new_designs = true) ~theme ~width ~height
-    ?(offset = 0) ~copied (view : Tui_screens.execute_view) =
+    ?(offset = 0) ?title ?(label = "Code") ~copied
+    (view : Tui_screens.execute_view) =
   let band = theme.Tui_theme.background_raised_high in
   let bw = box_width ~width Tui_dialog.Xlarge in
   let inner = max 0 (bw - (2 * inset)) in
@@ -2961,7 +2962,7 @@ let execute_image ?base ?(new_designs = true) ~theme ~width ~height
       ]
   in
   let code_section =
-    section "Code"
+    section label
       (match view.execute_code with
        | Some code when code <> "" -> guttered code
        | _ ->
@@ -3040,7 +3041,8 @@ let execute_image ?base ?(new_designs = true) ~theme ~width ~height
   in
   dialog_image ?base ~new_designs ~theme ~width ~height
     ~size:Tui_dialog.Xlarge ~centered:true
-    ~title:Tui_screens.execute_title ~title_bold:true ~header_gap:2
+    ~title:(Option.value title ~default:Tui_screens.execute_title)
+    ~title_bold:true ~header_gap:2
     ~header_extra:
       ( view.execute_status,
         if view.execute_failed then theme.text_feedback_error.base
@@ -3271,7 +3273,8 @@ let export_result_image ?base ?(new_designs = true) ~theme ~width ~height
 
 (* Generic info panel (rename / mcp-detail placeholders) through
    the same shell: lines base, footer actions primary. *)
-let panel_image ?base ~theme ~width ~height (panel : Tui_dialogs.panel) =
+let panel_image ?base ?(offset = 0) ?max_body_height ~theme ~width ~height
+    (panel : Tui_dialogs.panel) =
   let bg = theme.Tui_theme.dialog_background_base in
   let bw = box_width ~width panel.size in
   let inner = max 0 (bw - (2 * inset)) in
@@ -3306,14 +3309,43 @@ let panel_image ?base ~theme ~width ~height (panel : Tui_dialogs.panel) =
             |> List.map (paragraph ~fg:theme.text_base ~bg ~width:inner)
             |> I.vcat)
   in
+  let body =
+    match max_body_height with
+    | None -> body
+    | Some max_height ->
+        (* scrollbox: slice the rendered rows at [offset] *)
+        let rows =
+          List.init (I.height body) (fun i -> I.vcrop i 1 body)
+          |> List.filteri (fun i _ ->
+                 i >= offset && i < offset + max_height)
+        in
+        (match rows with
+         | [] -> blank ~width:inner ~height:0
+         | rows -> I.vcat rows)
+  in
   let footer =
     match panel.footer_actions with
     | [] -> None
     | actions ->
-        Some (footer_band_image ~theme ~box_width:bw ~primary:actions ())
+        let secondary =
+          List.filteri (fun i _ -> i < panel.footer_secondary) actions
+        in
+        let primary =
+          List.filteri (fun i _ -> i >= panel.footer_secondary) actions
+        in
+        let colored =
+          List.map (fun (title, key) ->
+              footer_action
+                ?color:(List.assoc_opt key panel.footer_action_colors)
+                title key)
+        in
+        Some
+          (footer_band_actions_image ~theme ~box_width:bw
+             ~secondary:(colored secondary) ~primary:(colored primary) ())
   in
   dialog_image ?base ~theme ~width ~height ~size:panel.size ~centered:false
-    ~title:panel.title ~close_label:panel.close_label ~body ?footer ()
+    ~title:panel.title ?title_prefix:panel.title_prefix
+    ~close_label:panel.close_label ~body ?footer ()
 
 (* ---------- ui/dialog-select.tsx ---------- *)
 
@@ -3544,9 +3576,36 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
           let rest = budget - Tui.text_width title_shown in
           if rest <= 0 then "" else Tui.truncate rest description_line
         in
+        (* ui/select.rs description spans (automations columns):
+           each span keeps its color; the active row takes the
+           row's secondary color for uncolored spans *)
+        let description_img =
+          match (i, item.description_spans) with
+          | 0, Some spans ->
+              let rest =
+                max 0 (budget - Tui.text_width title_shown - 1)
+              in
+              let rec render rest = function
+                | [] -> []
+                | (cell, color) :: spans ->
+                    let shown = Tui.truncate rest cell in
+                    text
+                      ~fg:
+                        (match color with
+                         | Some color when not active -> color
+                         | _ -> secondary_fg)
+                      ~bg:row_bg ~width:(Tui.text_width shown) shown
+                    :: render (max 0 (rest - Tui.text_width shown)) spans
+              in
+              I.hcat
+                (text ~fg:secondary_fg ~bg:row_bg ~width:1 " "
+                 :: render rest spans)
+          | _ ->
+              text ~fg:secondary_fg ~bg:row_bg
+                ~width:(Tui.text_width description_shown) description_shown
+        in
         let used =
-          list_inset + Tui.text_width title_shown
-          + Tui.text_width description_shown
+          list_inset + Tui.text_width title_shown + I.width description_img
         in
         let gap =
           max 0
@@ -3569,8 +3628,7 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
                text ~fg:title_fg ~bg:row_bg
                  ~bold:(active && not new_designs)
                  ~width:(Tui.text_width title_shown) title_shown;
-               text ~fg:secondary_fg ~bg:row_bg
-                 ~width:(Tui.text_width description_shown) description_shown;
+               description_img;
                fill ~width:gap ~height:1 row_bg;
                text ~fg:footer_fg ~bg:row_bg ~bold:item.footer_bold
                  ~width:(Tui.text_width footer_text) footer_text;

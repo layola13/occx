@@ -619,11 +619,26 @@ let git_branch directory =
    (agent.cycle / command.palette.show); None is unbound, so the
    hint never shows. [left] replaces the location label (the
    running footer's spinner + interrupt status). *)
+(* prompt/index.tsx locationLabel: home-abbreviated directory
+   plus :branch when the directory is in a repo *)
+let footer_location_label directory =
+  if directory = "" then ""
+  else
+    let shown =
+      Tui_util.abbreviate_home
+        ~home:(Option.value (Sys.getenv_opt "HOME") ~default:"")
+        directory
+    in
+    match git_branch directory with
+    | Some branch -> shown ^ ":" ^ branch
+    | None -> shown
+
 let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
     ?(show_cost = false) ?(sidebar_open = false) ?(home = false)
     ?(show_details = true) ?(interactive = true)
     ?(agents_key = Some "shift+tab") ?(commands_key = Some "ctrl+p")
-    ?terminal_width ?left ~width state =
+    ?terminal_width ?left ?location_directory
+    ?(location_hovered = false) ~width state =
   let theme = state.theme in
   (* prompt/footer.tsx + prompt_footer.rs read the terminal
      width for the room budget, the home/shell 44-column gates
@@ -838,20 +853,18 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
     match left with
     | Some (visible, styled_left) -> (visible, styled_left)
     | None ->
-        let directory = state.directory in
-        let location =
-          if directory = "" then ""
-          else
-            let shown =
-              Tui_util.abbreviate_home
-                ~home:(Option.value (Sys.getenv_opt "HOME") ~default:"")
-                directory
-            in
-            match git_branch directory with
-            | Some branch -> shown ^ ":" ^ branch
-            | None -> shown
+        (* prompt/index.tsx locationLabel: a pending /cd
+           directory shows in place of the current location
+           until the change settles; hover lifts it to
+           text.base (the label opens Working directory) *)
+        let directory =
+          Option.value location_directory ~default:state.directory
         in
-        (location, styled ?color state ~fg:theme.text_muted location)
+        let location = footer_location_label directory in
+        ( location,
+          styled ?color state
+            ~fg:(if location_hovered then theme.text_base else theme.text_muted)
+            location )
   in
   if location = "" then
     String.make (max 0 (width - text_width hints_visible)) ' ' ^ hints
@@ -865,7 +878,9 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
       else if left <> None then
         truncate room location_styled ^ "  " ^ hints
       else
-        styled ?color state ~fg:theme.text_muted (truncate room location)
+        styled ?color state
+          ~fg:(if location_hovered then theme.text_base else theme.text_muted)
+          (truncate room location)
         ^ "  " ^ hints
     else location_styled ^ String.make gap ' ' ^ hints
   end

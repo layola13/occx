@@ -193,6 +193,9 @@ type sidebar = {
   onboarding : bool;
   scroll : int; (* sidebar scrollbox offset into content rows *)
   directory : string option; (* already formatted, may carry :branch *)
+  directory_hovered : bool;
+      (* sidebar footer location hover: text.base, click opens
+         Working directory (feature-plugins/sidebar/footer.tsx) *)
   theme : Tui_theme.t;
   color_enabled : bool;
 }
@@ -204,6 +207,7 @@ let create_sidebar ?(visible = true) ?(open_ = false) ?(animations = true)
     ?limit_left
     ?(limit_danger = false) ?(mcp = []) ?(mcp_open = true) ?(todos = [])
     ?(todo_open = true) ?(onboarding = false) ?(scroll = 0) ?directory
+    ?(directory_hovered = false)
     ?(theme = Tui_theme.default) ?(color_enabled = true) () =
   {
     visible;
@@ -226,6 +230,7 @@ let create_sidebar ?(visible = true) ?(open_ = false) ?(animations = true)
     onboarding;
     scroll;
     directory;
+    directory_hovered;
     theme;
     color_enabled;
   }
@@ -565,6 +570,7 @@ let toggle_todo s =
   else { s with todo_open = not s.todo_open }
 
 type sidebar_hit =
+  | Hit_location
   | Hit_mcp_header
   | Hit_todo_header
   | Hit_mcp_row of string
@@ -588,7 +594,9 @@ let sidebar_hit ?terminal_height ~width ~height s ~x ~y =
     let head = 2 + List.length (wrap_chars (max 1 (width - 8)) s.title) in
     let body_height = max 0 (height - head - tail) in
     let row = y - head in
-    if row < 0 || row >= body_height then Hit_none
+    (* footer location row: pinned above the bottom padding *)
+    if s.directory <> None && y = height - 2 then Hit_location
+    else if row < 0 || row >= body_height then Hit_none
     else
       let offset = clamp_sidebar_scroll ~body_height s in
       let target = offset + row in
@@ -684,7 +692,10 @@ let render_sidebar ?color ?terminal_height ?(width = sidebar_width) ~height s =
               then []
               else [ sidebar_blank ?color ~width s ])
              @ [
-                 sidebar_line ?color ~width s s.theme.text_muted false
+                 sidebar_line ?color ~width s
+                   (if s.directory_hovered then s.theme.text_base
+                    else s.theme.text_muted)
+                   false
                    (Tui_util.truncate_file_path directory 38);
                ])
     in

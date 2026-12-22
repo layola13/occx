@@ -28,7 +28,7 @@ type dialog_kind =
   | Open | Workspaces | Experiments | Stash | Usage_select
   | Timeline | Fork | Message_actions | Diff_source | Diff_base
   | Queued_prompts | Pending_steer | Plugin_dialog | Plugins_list
-  | Split_pick
+  | Split_pick | Automations | Working_directory
 
 type panel_kind =
   | Help | Status | Debug | Usage | Rename | Mcp_detail
@@ -37,6 +37,7 @@ type panel_kind =
   | Go_upsell | Go_upsell_connect | Btw | Btw_prompt | Worktree_name | Goal_panel | Execute_panel
   | Alert | Export_options | Export_result | Workspace_changes
   | Compact | Diff | Plugins | Stats | Terminal | Open_new_worktree
+  | Automation_detail
 
 (* dialog-integration.tsx subviews: account management, method
    selection, key/OAuth/command/external flows and form fields.
@@ -170,6 +171,17 @@ type scroll_anchor = {
   anchor_screen_y : int;
   anchor_slack : bool;
 }
+
+(* dialogs/automations/mod.rs: the list snapshot plus the open
+   automation (detail replaces the list in the same frame) *)
+type automations_view = {
+  av_directory : string;
+  av_list : Tui_automations.list_state;
+  av_open : string option;
+  av_scroll : int;
+}
+
+type automation_action = Automation_toggle | Automation_run | Automation_delete
 
 type state = {
   live : Tui_live.state;
@@ -520,6 +532,17 @@ type state = {
   find_cursor : int; (* byte offset in find_query *)
   find_selected : Tui_find.match_ option;
   find_found : string option;
+  automations : automations_view option;
+  (* dialogs/working_directory.rs: the path the menu acts on *)
+  working_directory_path : string option;
+  (* prompt/index.tsx pendingDirectory: home /cd target shown in
+     the footer location label until the change settles *)
+  pending_directory : string option;
+  (* prompt footer location hover (opens Working directory) *)
+  location_hovered : bool;
+  (* execute.rs show_given: (title, label) over Execute_panel,
+     escape returns to the automation detail *)
+  execute_given : (string * string) option;
 }
 
 type action =
@@ -622,6 +645,10 @@ type action =
   (* session.sidebar.toggle replacing a panel: the close hook
      and the config persist both fire (toggleSidebar) *)
   | Plugin_panel_close_setting of string * Tui_dialogs.setting_value
+  | Automations_fetch of string (* directory *)
+  | Automation_action of string * automation_action
+  | Working_directory_copy of string
+  | Working_directory_reveal of string
 
 let tui state = state.live.app.tui
 
@@ -3003,6 +3030,11 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       find_cursor = 0;
       find_selected = None;
       find_found = None;
+      automations = None;
+      working_directory_path = None;
+      pending_directory = None;
+      location_hovered = false;
+      execute_given = None;
     }
   in
   let state, _ = set_theme state theme_name in
@@ -5955,6 +5987,50 @@ let rebuild_open_dialog ?previous_value state =
       }
   | _ -> state
 
+(* dialogs/automations/mod.rs + dialogs/working_directory.rs *)
+let automations_now () = Unix.gettimeofday () *. 1000.0
+
+let automations_view_of state =
+  match state.automations with
+  | Some view -> view
+  | None ->
+      {
+        av_directory = (tui state).Tui.directory;
+        av_list = Tui_automations.empty_list_state;
+        av_open = None;
+        av_scroll = 0;
+      }
+
+let automations_list_dialog state view ?selected ?focus () =
+  let tui = tui state in
+  Tui_automations.list_dialog ~theme:tui.Tui.theme
+    ~color_enabled:tui.Tui.color_enabled ~terminal_width:(width state)
+    ~now:(automations_now ()) ~zone:Tui_automations.Local
+    ~directory:view.av_directory ~selected ~focus view.av_list
+
+let automation_detail_of state view row =
+  let tui = tui state in
+  Tui_automations.detail
+    ~spinner:
+      (Tui_dialog.spinner_glyph ~frame:state.live.frame
+         ~animations:state.sidebar.animations)
+    ~theme:tui.Tui.theme ~terminal_width:(width state)
+    ~terminal_height:(height state) ~now:(automations_now ())
+    ~zone:Tui_automations.Local ~directory:view.av_directory
+    ~home:state.screens.home
+    ~running:(List.mem row.Tui_automations.id view.av_list.running_ids || row.running)
+    ~armed:(view.av_list.armed = Some row.id)
+    ~refused:
+      (match view.av_list.refused with
+       | Some (id, refused) when id = row.id -> Some refused
+       | _ -> None)
+    ~session_title:(fun id ->
+      List.find_opt
+        (fun (entry : Tui_dialog.session_entry) -> entry.id = id)
+        state.sessions
+      |> Option.map (fun (entry : Tui_dialog.session_entry) -> entry.title))
+    row
+
 let open_dialog state kind =
   (* DialogSessionList mounts fresh: toDelete starts unset, an
      arm from a previous open never survives esc + reopen *)
@@ -6214,6 +6290,24 @@ let open_dialog state kind =
             Tui_dialog.make_item ~value:"session.fork" ~title:"Fork"
               ~description:"create a new session" ();
           ]
+    | Automations ->
+        let view = automations_view_of state in
+        let selected =
+          match state.dialog with
+          | Some (Automations, dialog) ->
+              Option.map
+                (fun (item : Tui_dialog.item) -> item.value)
+                (Tui_dialog.selected_option dialog)
+          | _ -> view.av_open
+        in
+        automations_list_dialog state view ?selected ()
+    | Working_directory ->
+        let directory =
+          Option.value state.working_directory_path
+            ~default:tui.Tui.directory
+        in
+        Tui_automations.working_directory_dialog ~theme ~color_enabled
+          ~directory ~exists:(Sys.file_exists directory) ()
     | Split_pick ->
         (* cxu splitView search menu: Search conversations over
            the full history catalog, candidates exclude every
@@ -6773,6 +6867,35 @@ let open_panel state kind =
         | None ->
             Tui_dialogs.make_panel ~theme ~color_enabled
               ~title:Tui_screens.execute_title [])
+    | Automation_detail -> (
+        let view = automations_view_of state in
+        match
+          Option.bind view.av_open
+            (Tui_automations.row_by_id view.av_list)
+        with
+        | Some row ->
+            let detail = automation_detail_of state view row in
+            Tui_dialogs.make_panel ~theme ~color_enabled
+              ~title:detail.title ~title_prefix:detail.title_prefix
+              ~size:(Tui_automations.dialog_size (width state))
+              ~footer_actions:detail.footer_actions
+              ~footer_secondary:detail.footer_secondary
+              ~footer_action_colors:
+                (if view.av_list.armed = Some row.id then
+                   [
+                     ( "ctrl+d",
+                       theme.Tui_theme.text_action_destructive.focused );
+                   ]
+                 else [])
+              ~rich_lines:
+                (List.map
+                   (List.map (fun (text, fg) ->
+                        Tui_dialogs.segment ?fg text))
+                   detail.lines)
+              []
+        | None ->
+            Tui_dialogs.make_panel ~theme ~color_enabled
+              ~title:"Automations" [])
     | Alert ->
         Tui_dialogs.make_panel ~theme ~color_enabled
           ~title:state.alert_title [ state.alert_message ]
@@ -7044,6 +7167,195 @@ let open_execute state view =
     Execute_panel
 
 let set_execute state view = { state with execute_view = Some view }
+
+(* automations/mod.rs draft(): close, navigate home, fill the
+   composer unsent with the cursor at the end, history reset.
+   ococ home is a fresh draft session at the current location
+   (the original navigates to the home route). *)
+let draft_home state text =
+  let state = close_dialog state in
+  let state =
+    if is_home state then state
+    else
+      let current = (tui state).Tui.session in
+      switch_session state
+        (Session.create_new ~projectID:current.Session.projectID
+           ~location:current.Session.location ())
+  in
+  sync_input
+    {
+      state with
+      input =
+        {
+          (Tui_input.create ~width:state.input.width
+             ~history:state.input.history ()) with
+          text;
+          cursor = String.length text;
+        };
+    }
+
+(* automations/mod.rs act(): delete arms first, a busy row
+   ignores, run marks the row running; refused clears. *)
+let automation_act state id act =
+  let view = automations_view_of state in
+  let list = view.av_list in
+  if List.mem id list.busy then (state, Continue)
+  else
+    match act with
+    | Automation_delete when list.armed <> Some id ->
+        let view =
+          {
+            view with
+            av_list = { list with armed = Some id; refused = None };
+          }
+        in
+        let state = { state with automations = Some view } in
+        ( (match state.panel with
+           | Some (Automation_detail, _) ->
+               open_panel state Automation_detail
+           | _ -> reopen_dialog state Automations),
+          Continue )
+    | _ ->
+        let view =
+          {
+            view with
+            av_list =
+              {
+                list with
+                armed = None;
+                refused = None;
+                busy = id :: list.busy;
+                running_ids =
+                  (if act = Automation_run then id :: list.running_ids
+                   else list.running_ids);
+              };
+          }
+        in
+        let state = { state with automations = Some view } in
+        let state =
+          match state.panel with
+          | Some (Automation_detail, _) ->
+              open_panel state Automation_detail
+          | _ -> reopen_dialog state Automations
+        in
+        (state, Automation_action (id, act))
+
+(* opened() on_close: back to the list on the same row *)
+let automations_back state =
+  let view = automations_view_of state in
+  let view =
+    {
+      view with
+      av_open = None;
+      av_scroll = 0;
+      av_list = { view.av_list with armed = None; refused = None };
+    }
+  in
+  let state = { state with automations = Some view; panel = None } in
+  let dialog =
+    automations_list_dialog state view ?selected:view.av_open
+      ?focus:view.av_open ()
+  in
+  { state with dialog = Some (Automations, dialog) }
+
+let open_automation_detail state id =
+  let view = automations_view_of state in
+  let view = { view with av_open = Some id; av_scroll = 0 } in
+  open_panel { state with automations = Some view; dialog = None }
+    Automation_detail
+
+(* wiring: a fetch landed (rows or error, creatable) *)
+let set_automations_result state result creatable =
+  match state.automations with
+  | None -> state
+  | Some view ->
+      let list =
+        {
+          (Tui_automations.arrived view.av_list result) with
+          creatable;
+        }
+      in
+      let view = { view with av_list = list } in
+      let state = { state with automations = Some view } in
+      (match state.dialog with
+       | Some (Automations, _) -> reopen_dialog state Automations
+       | _ -> (
+           match state.panel with
+           | Some (Automation_detail, _) -> (
+               match view.av_open with
+               | Some id
+                 when Tui_automations.row_by_id list id = None ->
+                   automations_back state
+               | _ -> open_panel state Automation_detail)
+           | _ -> state))
+
+(* wiring: an action settled; [info] is the updated row (None
+   after delete), [error] the refusal. The caller refetches. *)
+let set_automation_acted state id info error =
+  match state.automations with
+  | None -> state
+  | Some view ->
+      let list = view.av_list in
+      let rows =
+        match list.rows with
+        | Some (Result.Ok rows) ->
+            let rows =
+              match (info, error) with
+              | Some row, None ->
+                  List.map
+                    (fun (existing : Tui_automations.row) ->
+                      if existing.id = id then row else existing)
+                    rows
+              | None, None ->
+                  List.filter
+                    (fun (existing : Tui_automations.row) ->
+                      existing.id <> id)
+                    rows
+              | _ -> rows
+            in
+            Some (Result.Ok rows)
+        | other -> other
+      in
+      let list =
+        {
+          list with
+          rows;
+          busy = List.filter (fun busy -> busy <> id) list.busy;
+          running_ids =
+            List.filter (fun running -> running <> id) list.running_ids;
+          refused =
+            Option.map
+              (fun error -> (id, Tui_automations.first_line error))
+              error;
+        }
+      in
+      let view = { view with av_list = list } in
+      let state = { state with automations = Some view } in
+      (match state.panel with
+       | Some (Automation_detail, _) -> (
+           match view.av_open with
+           | Some open_id when open_id = id && info = None && error = None ->
+               automations_back state
+           | _ -> open_panel state Automation_detail)
+       | _ -> (
+           match state.dialog with
+           | Some (Automations, _) -> reopen_dialog state Automations
+           | _ -> state))
+
+(* working_directory.rs copy: success closes with an info toast,
+   failure stays open with an error toast *)
+let set_working_directory_copy_result state ok =
+  if ok then
+    show_toast (close_dialog state)
+      (Tui_screens.toast_make ~variant:Tui_screens.Toast_info
+         "Path copied to clipboard")
+  else
+    show_toast state
+      (Tui_screens.toast_make ~variant:Tui_screens.Toast_error
+         "Clipboard write failed")
+
+let clear_pending_directory state =
+  { state with pending_directory = None }
 
 let open_alert state ~title ~message =
   open_panel { state with alert_title = title; alert_message = message }
@@ -9140,6 +9452,30 @@ and dispatch_command state command =
   | "opencode.settings" -> (open_dialog state Settings, Continue)
   | "open.menu" -> (open_dialog state Open, Continue)
   | "session.move" -> (open_dialog state Workspaces, Continue)
+  | "automations.list" ->
+      (* automations/mod.rs show(): fresh list for the active
+         directory, fetched on open *)
+      let directory = (tui state).Tui.directory in
+      let view =
+        {
+          av_directory = directory;
+          av_list = Tui_automations.empty_list_state;
+          av_open = None;
+          av_scroll = 0;
+        }
+      in
+      ( open_dialog { state with automations = Some view } Automations,
+        Automations_fetch directory )
+  | "workspace.directory" ->
+      (* working_directory.rs show(): a live text selection
+         (drag just ended) does not open the menu *)
+      if state.text_selection <> None then (state, Continue)
+      else
+        let directory = (tui state).Tui.directory in
+        ( open_dialog
+            { state with working_directory_path = Some directory }
+            Working_directory,
+          Continue )
   | "opencode.highlights" ->
       (open_panel { state with screen_scroll = 0 } Highlights, Continue)
   | "opencode.update" ->
@@ -10256,6 +10592,20 @@ let select_dialog state kind value =
                   Continue )
               end
               else (state, Continue)))
+  | Automations -> (open_automation_detail state value, Continue)
+  | Working_directory -> (
+      let directory =
+        Option.value state.working_directory_path
+          ~default:(tui state).Tui.directory
+      in
+      match value with
+      | "location.copy" ->
+          (* stays open until the copy lands *)
+          ( open_dialog state Working_directory,
+            Working_directory_copy directory )
+      | "location.open" -> (state, Working_directory_reveal directory)
+      | "session.move" -> dispatch_command state "session.move"
+      | _ -> (state, Continue))
   | Palette ->
       if
         String.length value > 8 && String.sub value 0 8 = "session:"
@@ -10830,7 +11180,36 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
                        ~variant:Tui_screens.Toast_error
                        "Directory is required"),
                   Continue )
-              else (state, Cd_directory args)
+              else
+                (* prompt/index.tsx home /cd: pendingDirectory
+                   shows the resolved target in the footer label
+                   until location.get settles (session /cd moves
+                   without pending) *)
+                let state =
+                  if is_home state then
+                    let home =
+                      Option.value (Sys.getenv_opt "HOME") ~default:""
+                    in
+                    let expanded =
+                      if args = "~" then home
+                      else if
+                        String.length args > 2
+                        && String.sub args 0 2 = "~/"
+                      then
+                        Filename.concat home
+                          (String.sub args 2 (String.length args - 2))
+                      else args
+                    in
+                    let resolved =
+                      if Filename.is_relative expanded then
+                        Filename.concat (tui state).Tui.directory
+                          expanded
+                      else expanded
+                    in
+                    { state with pending_directory = Some resolved }
+                  else state
+                in
+                (state, Cd_directory args)
           | "session.aside" ->
               if List.mem "opencode.btw" state.plugin_disabled then
                 (state, Continue)
@@ -15630,7 +16009,11 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
             ~commands_key:
               (Tui_dialog.shortcut_label state.screens.keybinds
                  "command.palette.show")
-            ~terminal_width ?left ~width:prompt_width (tui state);
+            ~terminal_width ?left
+            ?location_directory:
+              (if home then state.pending_directory else None)
+            ~location_hovered:state.location_hovered
+            ~width:prompt_width (tui state);
         ]
       in
       let status_inline =
@@ -18468,6 +18851,59 @@ let autocomplete_move_to state index =
             };
         }
 
+(* prompt/index.tsx footer location + sidebar footer location:
+   hover lifts to text.base, mouseUp opens Working directory *)
+let location_hit state ~x ~y =
+  let w = width state and h = height state in
+  let layout = layout_of ~width:w state in
+  let sidebar_hit =
+    match sidebar_geometry ~width:w layout with
+    | None -> false
+    | Some (sidebar_x, sidebar_w) ->
+        let strip = if layout.tabs_horizontal then 1 else 0 in
+        Tui_sidebar.sidebar_hit ~width:sidebar_w
+          ~height:(max 1 (h - strip))
+          { state.sidebar with visible = true }
+          ~x:(x - sidebar_x) ~y:(y - strip)
+        = Tui_sidebar.Hit_location
+  in
+  if sidebar_hit then true
+  else if not (is_home state) then false
+  else
+    let directory =
+      Option.value state.pending_directory
+        ~default:(tui state).Tui.directory
+    in
+    let label = Tui.footer_location_label directory in
+    if label = "" then false
+    else
+      let lines = render_lines ~color:false ~width:w ~height:h state in
+      (* the prompt footer sits above the home footer rows;
+         take the lowest match *)
+      let rec find index best = function
+        | [] -> best
+        | line :: rest ->
+            let rec contains j =
+              if j + String.length label > String.length line then None
+              else if String.sub line j (String.length label) = label
+              then Some j
+              else contains (j + 1)
+            in
+            let best =
+              match contains 0 with
+              | Some at ->
+                  let start =
+                    Tui.text_width (String.sub line 0 at)
+                  in
+                  if x >= start && x < start + Tui.text_width label
+                  then Some index
+                  else best
+              | None -> best
+            in
+            find (index + 1) best rest
+      in
+      find 0 None lines = Some y
+
 let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
     state (event : Tui_notty.term_event) =
   match event with
@@ -18505,6 +18941,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           let cols, rows = terminal_pane_size state in
           resize_terminal state ~cols:(cols + 2) ~rows
         else state
+      in
+      (* automations/mod.rs: dialog size follows the terminal
+         (XLarge from 120 columns), columns recompute *)
+      let state =
+        match state.dialog with
+        | Some (Automations, _) -> reopen_dialog state Automations
+        | _ -> (
+            match state.panel with
+            | Some (Automation_detail, _) ->
+                open_panel state Automation_detail
+            | _ -> state)
       in
       (state, Continue)
   | `Key (`Function 6, []) when state.split <> None ->
@@ -18584,6 +19031,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
            flashed in its place *)
         && next.toast_queue == state.toast_queue
         && next.update_hovered = state.update_hovered
+        && next.location_hovered = state.location_hovered
+        && next.sidebar.Tui_sidebar.directory_hovered
+           = state.sidebar.Tui_sidebar.directory_hovered
         && next.latest_hovered = state.latest_hovered
         && next.stuck_hovered = state.stuck_hovered
         && next.go_selected = state.go_selected
@@ -19190,8 +19640,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   in
                   find 0 lines
           in
+          let location_hovered =
+            state.dialog = None && state.panel = None
+            && state.connect_view = None
+            && location_hit state ~x ~y
+          in
           {
             state with
+            location_hovered;
+            sidebar =
+              {
+                state.sidebar with
+                Tui_sidebar.directory_hovered = location_hovered;
+              };
             tab_hover_y =
               (if
                  layout.tabs_width > 0
@@ -21054,6 +21515,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                        ~x:(x - sidebar_x) ~y:(y - strip)
                in
                match sidebar_hit with
+               | Tui_sidebar.Hit_location ->
+                   dispatch_command state "workspace.directory"
                | Tui_sidebar.Hit_mcp_header
                  when List.length state.sidebar.mcp > 2 ->
                    let sidebar = Tui_sidebar.toggle_mcp state.sidebar in
@@ -21378,6 +21841,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                        Copy_selection text ))
                | None, None when reply_close_click ->
                    ({ state with reply_target = None }, Continue)
+               | None, None when location_hit state ~x ~y ->
+                   dispatch_command state "workspace.directory"
                | None, None -> (
                match thought_click with
                | Some (key, stuck) ->
@@ -22242,10 +22707,107 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                         (Tui_screens.goal_max_height
                            ~terminal_height:(height state))
                       ~vim_keys:true key)
+            | Automation_detail -> (
+                (* automations/mod.rs opened() keys: escape back,
+                   f fix / v show all / o open session (secondary),
+                   ctrl+r run, space pause/resume, ctrl+d delete,
+                   up/down/page scroll the body *)
+                let view = automations_view_of state in
+                match
+                  Option.bind view.av_open
+                    (Tui_automations.row_by_id view.av_list)
+                with
+                | None -> (automations_back state, Continue)
+                | Some row -> (
+                    let detail = automation_detail_of state view row in
+                    let offered = Tui_automations.offered row in
+                    let running =
+                      List.mem row.id view.av_list.running_ids
+                      || row.running
+                    in
+                    match key with
+                    | Tui_dialog.Escape -> (automations_back state, Continue)
+                    | Tui_dialog.Ctrl_c -> (close_dialog state, Continue)
+                    | Tui_dialog.Char "f" when detail.failed ->
+                        ( draft_home state
+                            (Tui_automations.fix_prompt row),
+                          Continue )
+                    | Tui_dialog.Char "v" -> (
+                        match detail.whole with
+                        | None -> (state, Continue)
+                        | Some (label, _filetype, body, output, failed) ->
+                            let view_execute : Tui_screens.execute_view =
+                              {
+                                execute_code =
+                                  (if body = "" then None else Some body);
+                                execute_output = output;
+                                execute_status =
+                                  fst
+                                    (Tui_automations.last_line row
+                                       (automations_now ())
+                                       Tui_automations.Local);
+                                execute_failed = failed;
+                                execute_completed = true;
+                              }
+                            in
+                            ( open_execute
+                                {
+                                  state with
+                                  execute_given =
+                                    Some (row.name, label);
+                                }
+                                view_execute,
+                              Continue ))
+                    | Tui_dialog.Char "o" -> (
+                        match detail.session with
+                        | None -> (state, Continue)
+                        | Some session ->
+                            (close_dialog state, Activate_session session))
+                    | Tui_dialog.Ctrl_r when offered.run && not running ->
+                        automation_act state row.id Automation_run
+                    | Tui_dialog.Char " "
+                      when offered.pause || offered.resume ->
+                        automation_act state row.id Automation_toggle
+                    | Tui_dialog.Ctrl_d ->
+                        automation_act state row.id Automation_delete
+                    | Tui_dialog.Up | Tui_dialog.Down
+                    | Tui_dialog.Page_up | Tui_dialog.Page_down ->
+                        let by =
+                          match key with
+                          | Tui_dialog.Up -> -1
+                          | Tui_dialog.Down -> 1
+                          | Tui_dialog.Page_up -> -10
+                          | _ -> 10
+                        in
+                        let most =
+                          max 3 (height state - (height state / 4) - 10)
+                        in
+                        let max_scroll =
+                          max 0 (List.length detail.lines - most)
+                        in
+                        let scroll =
+                          max 0
+                            (min max_scroll (view.av_scroll + by))
+                        in
+                        ( {
+                            state with
+                            automations =
+                              Some { view with av_scroll = scroll };
+                          },
+                          Continue )
+                    | _ -> (state, Continue)))
             | Execute_panel -> (
                 match key with
+                | Tui_dialog.Escape when state.execute_given <> None ->
+                    (* execute.rs show_given back: return to the
+                       automation detail *)
+                    ( open_panel
+                        { state with execute_given = None }
+                        Automation_detail,
+                      Continue )
                 | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
-                    (close_dialog state, Continue)
+                    (close_dialog { state with execute_given = None },
+                     Continue)
                 | Tui_dialog.Char "c" | Tui_dialog.Char "o" -> (
                     match state.execute_view with
                     | None -> (state, Continue)
@@ -24033,6 +24595,39 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     (close_dialog state, Workspace_move directory)
                 | _ -> (state, Continue))
             | None -> (state, Continue))
+        | Some (Automations, dialog)
+          when Tui_notty.is_ctrl 'a' event
+               || Tui_notty.is_ctrl 'r' event
+               || Tui_notty.is_ctrl 'd' event
+               || (Tui_notty.dialog_key_of_event event
+                   = Tui_dialog.Char " "
+                   && dialog.Tui_dialog.filter = "") -> (
+            (* automations/mod.rs actions: ctrl+a new (secondary),
+               space pause/resume (typing key: search text wins),
+               ctrl+r run now, ctrl+d delete (arm, then confirm) *)
+            let view = automations_view_of state in
+            if Tui_notty.is_ctrl 'a' event then
+              if Tui_automations.creatable view.av_list then
+                (draft_home state "/automation ", Continue)
+              else (state, Continue)
+            else
+              match Tui_dialog.selected_option dialog with
+              | None -> (state, Continue)
+              | Some item -> (
+                  let id = item.Tui_dialog.value in
+                  match Tui_automations.row_by_id view.av_list id with
+                  | None -> (state, Continue)
+                  | Some row ->
+                      let offered = Tui_automations.offered row in
+                      if Tui_notty.is_ctrl 'r' event then
+                        if offered.run then
+                          automation_act state id Automation_run
+                        else (state, Continue)
+                      else if Tui_notty.is_ctrl 'd' event then
+                        automation_act state id Automation_delete
+                      else if offered.pause || offered.resume then
+                        automation_act state id Automation_toggle
+                      else (state, Continue)))
         | Some (Experiments, dialog)
           when Tui_notty.dialog_key_of_event event = Tui_dialog.Left
                || Tui_notty.dialog_key_of_event event = Tui_dialog.Right
@@ -24123,6 +24718,36 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       reopen_dialog
                         { state with workspace_to_delete = None }
                         Workspaces
+                  else if kind = Automations then
+                    (* automations/mod.rs on_move: moving clears
+                       the delete arm and refusal; the footer
+                       actions follow the selected row *)
+                    let moved =
+                      dialog.selected <> _dialog_selected_before
+                      || dialog.filter <> _dialog_filter_before
+                    in
+                    let state =
+                      if moved then
+                        match state.automations with
+                        | Some view ->
+                            {
+                              state with
+                              automations =
+                                Some
+                                  {
+                                    view with
+                                    av_list =
+                                      {
+                                        view.av_list with
+                                        armed = None;
+                                        refused = None;
+                                      };
+                                  };
+                            }
+                        | None -> state
+                      else state
+                    in
+                    reopen_dialog state Automations
                   else if kind = Sessions then
                     (* search/scope rebuild; moving selection
                        disarms delete (dialog-session-list.tsx
@@ -24950,12 +25575,23 @@ let image_of_state state =
             ~new_designs:(new_designs state) ~theme ~width ~height
             ~offset:state.screen_scroll goal
       | None -> base ())
+  | Some (Automation_detail, panel) ->
+      let view = automations_view_of state in
+      Tui_pixel.panel_image ~base:(base ()) ~theme ~width ~height
+        ~offset:view.av_scroll
+        ~max_body_height:(max 3 (height - (height / 4) - 10))
+        panel
   | Some (Execute_panel, _) -> (
       match state.execute_view with
       | Some view ->
           Tui_pixel.execute_image ~base:(base ())
             ~new_designs:(new_designs state) ~theme ~width ~height
-            ~offset:state.screen_scroll ~copied:state.execute_copied view
+            ~offset:state.screen_scroll
+            ?title:(Option.map fst state.execute_given)
+            ~label:
+              (Option.value (Option.map snd state.execute_given)
+                 ~default:"Code")
+            ~copied:state.execute_copied view
       | None -> base ())
   | Some (Alert, _) ->
       Tui_pixel.alert_image ~base:(base ())

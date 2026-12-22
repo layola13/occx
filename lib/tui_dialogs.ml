@@ -1010,6 +1010,10 @@ type usage_model_detail = {
 
 type panel = {
   title : string;
+  title_prefix : string option;
+      (* muted title lead-in (automations detail breadcrumb) *)
+  footer_action_colors : (string * Tui_theme.color) list;
+      (* footer action color by key label (armed delete) *)
   close_label : string;
   lines : string list;
   rich_lines : panel_segment list list option;
@@ -1023,11 +1027,14 @@ type panel = {
 }
 
 let make_panel ?(close_label = "esc") ?(footer_actions = [])
-    ?(footer_secondary = 0) ?(muted_lines = []) ?rich_lines
+    ?(footer_secondary = 0) ?(muted_lines = []) ?rich_lines ?title_prefix
+    ?(footer_action_colors = [])
     ?(size = Tui_dialog.Medium) ?(new_designs = true)
     ?(theme = Tui_theme.default) ?(color_enabled = true) ~title lines =
   {
     title;
+    title_prefix;
+    footer_action_colors;
     close_label;
     lines;
     rich_lines;
@@ -1082,13 +1089,24 @@ let render_panel_lines ~width ~height (panel : panel) =
   let inset = Tui_dialog.dialog_inset in
   let header =
     let inner = box_width - (inset * 2) in
-    let shown = Tui.truncate (max 0 (inner - String.length panel.close_label - 1)) panel.title in
+    let prefix = Option.value panel.title_prefix ~default:"" in
+    let shown =
+      Tui.truncate
+        (max 0
+           (inner - String.length panel.close_label - 1
+           - Tui.text_width prefix))
+        panel.title
+    in
     let gap =
-      max 1 (inner - Tui.text_width shown - String.length panel.close_label)
+      max 1
+        (inner - Tui.text_width prefix - Tui.text_width shown
+        - String.length panel.close_label)
     in
     dialog_line
       [
         (inset, styled ~bg (String.make inset ' '));
+        ( Tui.text_width prefix,
+          styled ~fg:theme.text_muted ~bg prefix );
         ( Tui.text_width shown,
           styled ~fg:theme.text_base ~bg ~bold:(not panel.new_designs) shown );
         (gap, styled ~bg (String.make gap ' '));
@@ -1155,11 +1173,21 @@ let render_panel_lines ~width ~height (panel : panel) =
               (fun (segments, cursor) (index, _, cx, w) ->
                 let title, key = List.nth actions index in
                 let gap = max 0 (cx - cursor) in
+                let action_color =
+                  List.assoc_opt key panel.footer_action_colors
+                in
                 let label =
                   styled ~bg:band_bg (String.make pad ' ')
-                  ^ styled ~fg:theme.text_base ~bg:band_bg title
+                  ^ styled
+                      ~fg:(Option.value action_color ~default:theme.text_base)
+                      ~bg:band_bg title
                   ^ (if key = "" then ""
-                     else styled ~fg:theme.text_muted ~bg:band_bg (" " ^ key))
+                     else
+                       styled
+                         ~fg:
+                           (Option.value action_color
+                              ~default:theme.text_muted)
+                         ~bg:band_bg (" " ^ key))
                   ^ styled ~bg:band_bg (String.make pad ' ')
                 in
                 ( segments

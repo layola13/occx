@@ -17,6 +17,11 @@ type item = {
   value : string;
   title : string;
   description : string option;
+  description_spans : (string * Tui_theme.color option) list option;
+      (* ui/select.rs description spans with per-span colors
+         (automations columns); None = plain description *)
+  no_truncate : bool;
+      (* ui/select.rs option.truncate = None: title not cut to 61 *)
   search_description : string option;
   footer : string option;
   search_footer : string option;
@@ -47,7 +52,8 @@ type item = {
       (* dialogs/model.rs catalog position: final search tie-break *)
 }
 
-let make_item ?description ?search_description ?footer ?search_footer ?category
+let make_item ?description ?description_spans ?(no_truncate = false)
+    ?search_description ?footer ?search_footer ?category
     ?(search_text = "") ?(current = false) ?(disabled = false)
     ?(suggested = false) ?(footer_danger = false)
     ?(footer_selected_only = false) ?(details = []) ?detail ?gutter
@@ -59,6 +65,8 @@ let make_item ?description ?search_description ?footer ?search_footer ?category
     value;
     title;
     description;
+    description_spans;
+    no_truncate;
     search_description;
     footer;
     search_footer;
@@ -593,8 +601,7 @@ let default_commands =
     cmd "service.restart" (I18n.tr "Restart service") (I18n.tr "System");
     cmd "location.reload" (I18n.tr "Reload configuration") (I18n.tr "System");
     cmd "opencode.debug" (I18n.tr "View debug info") (I18n.tr "System");
-    (* cli-rs app.rs: automations.list, palette + /automations;
-       the automations dialog itself is not ported yet *)
+    (* cli-rs app.rs: automations.list, palette + /automations *)
     cmd "automations.list" (I18n.tr "Automations") (I18n.tr "System");
     cmd "theme.switch" (I18n.tr "Switch theme") (I18n.tr "System");
     cmd "docs.open" (I18n.tr "Open docs") (I18n.tr "System");
@@ -608,7 +615,7 @@ let default_commands =
       "session.aside" (I18n.tr "Ask a side question") (I18n.tr "Session");
     cmd ~shortcut:"ctrl+x e" "prompt.editor" "Open editor" (I18n.tr "Session");
     (* cli-rs dialogs/working_directory.rs: palette-only, opens
-       the working-directory path menu (not ported yet) *)
+       the working-directory path menu *)
     cmd "workspace.directory" "Working directory" (I18n.tr "Session");
     cmd "session.move" (I18n.tr "Manage workspaces") (I18n.tr "Session");
     cmd ~shortcut:"ctrl+x l" "session.list" "Switch session" (I18n.tr "Session");
@@ -2058,7 +2065,8 @@ let option_footer (state : state) (item : item) =
   match footer with Some text when text <> "" -> Some text | _ -> None
 
 (* ui/select.rs shown_title: the title cut to 61 characters. *)
-let shown_title (item : item) = truncate_chars 61 item.title
+let shown_title (item : item) =
+  if item.no_truncate then item.title else truncate_chars 61 item.title
 
 let breaks text =
   let count = ref 0 in
@@ -2938,8 +2946,41 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
           let budget = title_budget - text_width title_visible in
           if budget <= 0 then "" else truncate budget description_line
         in
+        (* description spans keep their colors (automations
+           columns); width matches the plain description *)
+        let description_segment =
+          match (i, item.description_spans) with
+          | 0, Some spans ->
+              let budget =
+                max 0 (title_budget - text_width title_visible - 1)
+              in
+              let rec render budget = function
+                | [] -> ("", 0)
+                | (cell, span_color) :: spans ->
+                    let shown = truncate budget cell in
+                    let rest, rest_width =
+                      render (max 0 (budget - text_width shown)) spans
+                    in
+                    ( styled ?color state
+                        ~fg:
+                          (match span_color with
+                           | Some span_color when not active -> span_color
+                           | _ -> secondary_fg)
+                        ~bg:row_bg shown
+                      ^ rest,
+                      text_width shown + rest_width )
+              in
+              let rendered, rendered_width = render budget spans in
+              ( 1 + rendered_width,
+                styled ?color state ~fg:secondary_fg ~bg:row_bg " "
+                ^ rendered )
+          | _ ->
+              ( text_width description_visible,
+                styled ?color state ~fg:secondary_fg ~bg:row_bg
+                  description_visible )
+        in
         let used =
-          title_col + text_width title_visible + text_width description_visible
+          title_col + text_width title_visible + fst description_segment
         in
         (* the footer cell is as wide as its widest line; shorter
            lines sit at its left, not right-aligned *)
@@ -2963,8 +3004,7 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
             ( text_width title_visible,
               styled ?color state ~fg:title_fg ~bg:row_bg
                 ~bold:(active && not state.new_designs) title_visible );
-            ( text_width description_visible,
-              styled ?color state ~fg:secondary_fg ~bg:row_bg description_visible );
+            description_segment;
             (gap, styled ?color state ~bg:row_bg (String.make gap ' '));
             ( text_width footer_text,
               styled ?color state ~fg:footer_fg ~bg:row_bg
