@@ -58,6 +58,7 @@ type data = {
   models : Tui_dialog.model_entry list;
   provider_integrations : (string * string) list;
   agents : (string * string option) list;
+  primary_agents : string list;
   agent_colors : (string * string option) list;
   sessions : Tui_dialog.session_entry list;
   session_all_projects : bool;
@@ -93,6 +94,7 @@ let empty_data =
     models = [];
     provider_integrations = [];
     agents = [];
+    primary_agents = [];
     agent_colors = [];
     sessions = [];
     session_all_projects = false;
@@ -360,6 +362,13 @@ let agents_of_registry registry =
          match Agent.selectable (Some agent) with
          | None -> None
          | Some agent -> Some (agent.id, agent.description))
+
+(* local.rs primary(): mode is not Subagent, hidden included;
+   agent() keeps a hidden primary in use outside the list *)
+let primary_agents_of_registry registry =
+  Agent.list registry
+  |> List.filter_map (fun (agent : Agent.info) ->
+         if agent.mode = Agent.Subagent then None else Some agent.id)
 
 (* context/local.tsx visible agents (!hidden, subagents included)
    with config color overrides; color index is into this list *)
@@ -1342,6 +1351,7 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
     models;
     provider_integrations = provider_integrations_of catalog;
     agents = agent_list;
+    primary_agents = primary_agents_of_registry agents;
     agent_colors = agent_colors_of_registry agents;
     sessions;
     session_all_projects =
@@ -1620,6 +1630,7 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
   in
   Tui_app.create ?width ?height ~sidebar ~tabs ~candidates:data.candidates
     ~commands:data.commands ~models:data.models ~agents:data.agents
+    ~primary_agents:data.primary_agents
     ~agent_colors:data.agent_colors
     ~sessions:data.sessions
     ~session_all_projects:data.session_all_projects
@@ -1821,6 +1832,7 @@ let refresh_data state data =
     |> fun s ->
     Tui_app.set_provider_integrations s data.provider_integrations
     |> fun s -> Tui_app.set_agents s data.agents
+    |> fun s -> Tui_app.set_primary_agents s data.primary_agents
     |> fun s -> Tui_app.set_agent_colors s data.agent_colors
     |> fun s -> Tui_app.set_sessions s data.sessions
     |> fun s ->
@@ -5256,14 +5268,10 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                  (String.length command - String.length prefix)
              in
              if starts "model.favorite:" then begin
-              let value = arg "model.favorite:" in
-              (match String.index_opt value '/' with
-               | Some slash ->
-                   let provider_id = String.sub value 0 slash in
-                   let model_id =
-                     String.sub value (slash + 1)
-                       (String.length value - slash - 1)
-                   in
+              (* the command carries the provider/model pair
+                 (dialogs/model.rs toggle_favorite) *)
+              (match Tui_app.parse_model_favorite_command command with
+               | Some (provider_id, model_id) ->
                    let enabled =
                      Model_preference.toggle_favorite
                        { Model_preference.provider_id; model_id }
@@ -5271,7 +5279,8 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                    (* new designs: marker updates in place, the
                       list does not reorder until reopened *)
                    state :=
-                     Tui_app.model_favorite_toggled !state value enabled
+                     Tui_app.model_favorite_toggled_identity !state
+                       (provider_id, model_id) enabled
                | None -> ());
               draw ~force:true ();
               true
@@ -5687,40 +5696,41 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
              true
          | Model_selected value ->
              (* local.model.set(..., { recent: true }) /
-                cycleFavorite: persist + in-memory recent rank *)
-             (match String.index_opt value '/' with
-              | Some slash ->
-                  Model_preference.add_recent
-                    {
-                      Model_preference.provider_id =
-                        String.sub value 0 slash;
-                      model_id =
-                        String.sub value (slash + 1)
-                          (String.length value - slash - 1);
-                    };
-                  state := Tui_app.with_recent_model !state value
-              | None -> ());
+                cycleFavorite: persist + in-memory recent rank.
+                The pair is the state's selected provider/model:
+                the joined value alone cannot split "a/b"+"c"
+                from "a"+"b/c" *)
+             let tui = Tui_app.tui !state in
+             if tui.Tui.provider ^ "/" ^ tui.Tui.model = value then begin
+               Model_preference.add_recent
+                 {
+                   Model_preference.provider_id = tui.Tui.provider;
+                   model_id = tui.Tui.model;
+                 };
+               state :=
+                 Tui_app.with_recent_model_identity !state
+                   (tui.Tui.provider, tui.Tui.model)
+             end;
              hooks.on_model_selected value;
              true
          | Model_selected_variant (value, variant) ->
              (* dialogs/model.rs choose_variant: recent entry, the
                 variant saved under the model's own key, then the
                 model selection hook *)
-             (match String.index_opt value '/' with
-              | Some slash ->
-                  let model =
-                    {
-                      Model_preference.provider_id =
-                        String.sub value 0 slash;
-                      model_id =
-                        String.sub value (slash + 1)
-                          (String.length value - slash - 1);
-                    }
-                  in
-                  Model_preference.add_recent model;
-                  Model_preference.save_variant model (Some variant);
-                  state := Tui_app.with_recent_model !state value
-              | None -> ());
+             let tui = Tui_app.tui !state in
+             if tui.Tui.provider ^ "/" ^ tui.Tui.model = value then begin
+               let model =
+                 {
+                   Model_preference.provider_id = tui.Tui.provider;
+                   model_id = tui.Tui.model;
+                 }
+               in
+               Model_preference.add_recent model;
+               Model_preference.save_variant model (Some variant);
+               state :=
+                 Tui_app.with_recent_model_identity !state
+                   (tui.Tui.provider, tui.Tui.model)
+             end;
              hooks.on_model_selected value;
              true
          | Model_cycled value ->
