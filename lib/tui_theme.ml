@@ -361,23 +361,18 @@ let opencode mode =
   let raised_base = neutral 700 in
   let raised_high = neutral 600 in
   let raised_max = neutral 500 in
-  (* v2.5.1 default theme action primary is the classic primary:
-     dark #fab283 (orange) with #0a0a0a text on it, light #3b7dd8
-     with white text -- the /model dialog selection highlight.
-     The newer blue interactive scale is not the shipped default. *)
-  let primary =
-    of_hex (match mode with Dark -> "#fab283" | Light -> "#3b7dd8")
-  in
-  let on_primary =
-    of_hex (match mode with Dark -> "#0a0a0a" | Light -> "#ffffff")
-  in
+  (* assets/v2/opencode.json base (v2.6.6): text.action.primary
+     $focused is $text.base and $selected is $hue.interactive.400;
+     background.action.primary $focused is $hue.interactive.600.
+     The classic orange/blue primary lives in opencode-classic. *)
+  let primary = interactive 400 in
   let text_action_primary =
-    stateful ~focused:on_primary ~selected:primary ~disabled:text_muted
+    stateful ~focused:text_base ~selected:primary ~disabled:text_muted
       text_base
   in
   let background_action_primary =
-    stateful ~hovered:raised_base ~focused:primary ~selected:transparent
-      transparent
+    stateful ~hovered:raised_base ~focused:(interactive 600)
+      ~selected:transparent transparent
   in
   let feedback base = { base; muted = base } in
   {

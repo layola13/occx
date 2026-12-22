@@ -331,8 +331,11 @@ let hue_reference_angles mode =
   in
   List.map (fun (name, hex) -> (name, (rgb_to_oklch (T.of_hex hex)).h)) references
 
-(* inferHues: nearest chromatic hue by oklch angle; ambiguous (alpha 0
-   or chroma < 0.03) tokens map to no hue. First token wins per hue. *)
+(* inferHues (v1-migrate.ts): nearest chromatic hue by oklch angle;
+   ambiguous (alpha 0 or chroma < 0.03) tokens map to no hue. Tokens
+   are scanned accent, success, warning, primary, error, info,
+   secondary; per hue the closest color wins, then accent and
+   primary unconditionally take ownership of their inferred hues. *)
 let infer_hues resolved =
   let angles_light = hue_reference_angles T.Light
   and angles_dark = hue_reference_angles T.Dark in
@@ -350,26 +353,39 @@ let infer_hues resolved =
           (fun (_, a) (_, b) -> compare (distance a) (distance b))
           references
       in
-      Some (fst (List.hd sorted))
+      let name, angle = List.hd sorted in
+      Some (name, distance angle)
   in
-  let by_token =
-    List.filter_map
-      (fun token ->
-        match infer (v1_get resolved token) with
-        | Some hue -> Some (token, hue)
-        | None -> None)
-      categorical_tokens
+  let scan_order =
+    [ "accent"; "success"; "warning"; "primary"; "error"; "info"; "secondary" ]
   in
-  let by_hue =
+  let by_token, by_hue =
     List.fold_left
-      (fun acc token ->
-        match List.assoc_opt token by_token with
-        | Some hue when not (List.mem_assoc hue acc) ->
-            acc @ [ (hue, v1_get resolved token) ]
-        | _ -> acc)
-      [] categorical_tokens
+      (fun (by_token, by_hue) token ->
+        let color = v1_get resolved token in
+        match infer color with
+        | None -> (by_token, by_hue)
+        | Some (hue, distance) ->
+            let by_hue =
+              match List.assoc_opt hue by_hue with
+              | Some (_, current) when current <= distance -> by_hue
+              | _ -> (hue, (color, distance)) :: List.remove_assoc hue by_hue
+            in
+            ((token, hue) :: by_token, by_hue))
+      ([], []) scan_order
   in
-  (by_token, by_hue)
+  let by_token, by_hue =
+    List.fold_left
+      (fun (by_token, by_hue) token ->
+        let color = v1_get resolved token in
+        match infer color with
+        | None -> (by_token, by_hue)
+        | Some (hue, distance) ->
+            ( (token, hue) :: List.remove_assoc token by_token,
+              (hue, (color, distance)) :: List.remove_assoc hue by_hue ))
+      (by_token, by_hue) [ "accent"; "primary" ]
+  in
+  (by_token, List.map (fun (hue, (color, _)) -> (hue, color)) by_hue)
 
 let dialog_background resolved =
   let panel = v1_get resolved "backgroundPanel" in
@@ -524,9 +540,332 @@ let migrate_v1 ~name resolved mode : T.t =
     dialog_footer_text_muted = text_muted;
   }
 
-(* migrateV1: identical opaque backgrounds in both modes collapse to
-   the detected single mode. *)
-let resolve_v1 ~name document mode =
+(* --- v1 -> v2 migration, new-designs experiment
+   (v1-migrate-new-designs.ts migrateV1NewDesigns; on unless the
+   config turns experimental.new-designs off). V1 colors are laid
+   out on the opencode theme's steps: text 100/200/300, page 900,
+   raised 700/600/500, chromatic anchor 400. --- *)
+
+(* color.ts contrast: WCAG ratio, alpha ignored. *)
+let contrast (first : T.color) (second : T.color) =
+  let luminance (color : T.color) =
+    (0.2126 *. srgb_to_linear (float_of_int color.r /. 255.))
+    +. (0.7152 *. srgb_to_linear (float_of_int color.g /. 255.))
+    +. (0.0722 *. srgb_to_linear (float_of_int color.b /. 255.))
+  in
+  let a = luminance first and b = luminance second in
+  let lighter = max a b and darker = min a b in
+  (lighter +. 0.05) /. (darker +. 0.05)
+
+type new_profile = {
+  surface : (int * float) list;
+  text_steps : (int * float) list;
+  hue_lightness : (int * float) list;
+  hue_chroma : (int * float) list;
+  hue_mid : float;
+  readable : (int * float) list;
+  readable_hue : (int * float) list;
+}
+
+let new_profile = function
+  | T.Dark ->
+      {
+        surface =
+          [ (900, 0.); (800, 0.039); (700, 0.057); (600, 0.11); (500, 0.175); (400, 0.253) ];
+        text_steps = [ (200, 0.719); (300, 0.538) ];
+        hue_lightness =
+          [ (100, -0.035); (200, -0.023); (300, -0.003); (600, 0.095); (700, 0.071); (800, 0.024); (900, 0.012) ];
+        hue_chroma =
+          [ (100, 0.1); (200, 0.24); (300, 0.22); (500, 0.64); (600, 0.2); (700, 0.14); (800, 0.09); (900, 0.07) ];
+        hue_mid = 0.55;
+        readable = [ (800, 0.95); (700, 0.92); (600, 0.81); (500, 0.66); (900, 0.99) ];
+        readable_hue = [ (600, 0.7); (700, 0.82); (800, 0.92); (900, 0.99) ];
+      }
+  | T.Light ->
+      {
+        surface =
+          [ (900, 0.); (800, -0.015); (700, -0.039); (600, -0.102); (500, -0.145); (400, -0.227) ];
+        text_steps = [ (200, 0.688); (300, 0.484) ];
+        hue_lightness =
+          [ (100, 0.083); (200, 0.13); (300, 0.116); (600, 0.021); (700, -0.002); (800, -0.004); (900, -0.008) ];
+        hue_chroma =
+          [ (100, 0.19); (200, 0.12); (300, 0.16); (500, 0.38); (600, 0.17); (700, 0.1); (800, 0.05); (900, 0.02) ];
+        hue_mid = 0.65;
+        readable = [ (800, 0.96); (700, 0.89); (600, 0.74); (500, 0.64); (900, 0.97) ];
+        readable_hue = [ (600, 0.78); (700, 0.88); (800, 0.93); (900, 0.97) ];
+      }
+
+let mix_oklch start finish amount =
+  let start_hue = if start.c > 0.002 then start.h else finish.h in
+  let end_hue = if finish.c > 0.002 then finish.h else start_hue in
+  let delta =
+    Float.rem (Float.rem (end_hue -. start_hue) 360. +. 540.) 360. -. 180.
+  in
+  {
+    l = start.l +. ((finish.l -. start.l) *. amount);
+    c = start.c +. ((finish.c -. start.c) *. amount);
+    h = start_hue +. (delta *. amount);
+  }
+
+type new_neutral = {
+  scale : T.hue_scale;
+  lightness : (int * float) list;
+  readable : oklch -> float -> oklch;
+}
+
+let neutral_scale_new resolved mode =
+  let get = v1_get resolved in
+  let profile = new_profile mode in
+  let opaque (color : T.color) = color.a > 0 in
+  let element =
+    List.find_opt opaque [ get "backgroundElement"; get "backgroundMenu" ]
+  in
+  let sources =
+    [ (900, Some (get "background")); (700, Some (get "backgroundPanel")); (600, element) ]
+  in
+  let reference =
+    List.find_opt
+      (fun (_, color) -> match color with Some c -> opaque c | None -> false)
+      sources
+  in
+  let page =
+    match reference with
+    | Some (step, Some color) ->
+        let value = rgb_to_oklch color in
+        { value with l = value.l -. List.assoc step profile.surface }
+    | _ -> rgb_to_oklch (match mode with T.Dark -> T.rgb 0 0 0 | T.Light -> T.rgb 255 255 255)
+  in
+  let page_lightness = page.l in
+  let tint colors =
+    match List.find_opt opaque colors with
+    | Some color -> rgb_to_oklch color
+    | None -> page
+  in
+  let surface_tint = function
+    | 900 -> tint [ get "background"; get "backgroundPanel"; Option.value element ~default:T.transparent ]
+    | 800 | 700 -> tint [ get "backgroundPanel"; get "background"; Option.value element ~default:T.transparent ]
+    | _ -> tint [ Option.value element ~default:T.transparent; get "backgroundPanel"; get "background" ]
+  in
+  let lightness = ref [] and planned = ref [] and scale = ref [] in
+  let set table step value = table := (step, value) :: List.remove_assoc step !table in
+  let text = rgb_to_oklch (get "text") in
+  let page_color = { (surface_tint 900) with l = page_lightness } in
+  let page_contrast = contrast (get "text") (oklch_to_color page_color) in
+  let readable color share =
+    let target =
+      max (page_contrast *. share) (min 4.5 (page_contrast *. 0.95))
+    in
+    let passes amount =
+      contrast (get "text") (oklch_to_color (mix_oklch color page_color amount))
+      >= target
+    in
+    if passes 0. then color
+    else if not (passes 0.6) then mix_oklch color page_color 0.6
+    else
+      let low = ref 0. and high = ref 0.6 in
+      for _ = 1 to 12 do
+        let amount = (!low +. !high) /. 2. in
+        if passes amount then high := amount else low := amount
+      done;
+      mix_oklch color page_color !high
+  in
+  List.iter
+    (fun step ->
+      let generated =
+        { (surface_tint step) with l = page_lightness +. List.assoc step profile.surface }
+      in
+      let color =
+        if step = 400 then generated
+        else readable generated (List.assoc step profile.readable)
+      in
+      set planned step generated.l;
+      set lightness step color.l;
+      set scale step (oklch_to_color color))
+    [ 800; 700; 600; 500; 400 ];
+  set lightness 900 page_lightness;
+  set scale 900 (get "background");
+  (* Transparent V1 surfaces stay transparent. *)
+  List.iter
+    (fun (step, color) -> if not (opaque color) then set scale step color)
+    [
+      (800, get "backgroundPanel");
+      (700, get "backgroundPanel");
+      (600, get "backgroundElement");
+    ];
+  set lightness 100 text.l;
+  set scale 100 (get "text");
+  List.iter
+    (fun step ->
+      let generated =
+        mix_oklch page_color text (List.assoc step profile.text_steps)
+      in
+      set lightness step generated.l;
+      set scale step (oklch_to_color generated))
+    [ 200; 300 ];
+  let muted = rgb_to_oklch (get "textMuted") in
+  let muted_step =
+    if abs_float (muted.l -. List.assoc 200 !lightness)
+       <= abs_float (muted.l -. List.assoc 300 !lightness)
+    then 200
+    else 300
+  in
+  set lightness muted_step muted.l;
+  set scale muted_step (get "textMuted");
+  {
+    scale = List.map (fun step -> (step, List.assoc step !scale)) steps;
+    (* lightness: {...lightness, ...planned} *)
+    lightness =
+      List.map
+        (fun step ->
+          ( step,
+            match List.assoc_opt step !planned with
+            | Some value -> value
+            | None -> List.assoc step !lightness ))
+        steps;
+    readable;
+  }
+
+let hue_scale_new color mode neutral =
+  let profile = new_profile mode in
+  let anchor = rgb_to_oklch color in
+  let lightness step =
+    List.assoc step neutral.lightness +. List.assoc step profile.hue_lightness
+  in
+  List.map
+    (fun step ->
+      if step = 400 then (step, color)
+      else
+        let generated =
+          {
+            l =
+              (if step = 500 then
+                 anchor.l +. ((lightness 600 -. anchor.l) *. profile.hue_mid)
+               else lightness step);
+            c = anchor.c *. List.assoc step profile.hue_chroma;
+            h = anchor.h;
+          }
+        in
+        let generated =
+          if step >= 600 then
+            neutral.readable generated (List.assoc step profile.readable_hue)
+          else generated
+        in
+        (step, oklch_to_color ~a:color.a generated))
+    steps
+
+let migrate_v1_new_designs ~name resolved mode : T.t =
+  let get = v1_get resolved in
+  let neutral = neutral_scale_new resolved mode in
+  let by_token, by_hue = infer_hues resolved in
+  let hue_scale_of hue_name =
+    match List.assoc_opt hue_name by_hue with
+    | Some color -> hue_scale_new color mode neutral
+    | None -> neutral.scale
+  in
+  let token_scale token =
+    match List.assoc_opt token by_token with
+    | Some hue -> hue_scale_of hue
+    | None -> neutral.scale
+  in
+  let categorical =
+    let hues =
+      List.filter_map (fun token -> List.assoc_opt token by_token) categorical_tokens
+    in
+    let unique =
+      List.fold_left
+        (fun acc hue -> if List.mem hue acc then acc else acc @ [ hue ])
+        [] hues
+    in
+    match unique with [] -> [ neutral.scale ] | _ -> List.map hue_scale_of unique
+  in
+  let neutral_step step = T.hue_get neutral.scale step in
+  let interactive = token_scale "primary" in
+  let text_base = neutral_step 100
+  and text_muted = neutral_step 200
+  and text_faint = neutral_step 300
+  and primary = T.hue_get interactive 400
+  and background_base = neutral_step 900
+  and raised_base = neutral_step 700
+  and raised_high = neutral_step 600
+  and raised_max = neutral_step 500 in
+  let destructive = selected_foreground resolved (get "error") in
+  let feedback color = { T.base = color; muted = color } in
+  let old = migrate_v1 ~name resolved mode in
+  {
+    old with
+    T.hue =
+      {
+        gray = neutral.scale;
+        blue = hue_scale_of "blue";
+        orange = hue_scale_of "orange";
+        purple = hue_scale_of "purple";
+        red = hue_scale_of "red";
+        green = hue_scale_of "green";
+        accent = token_scale "accent";
+        interactive;
+        neutral = neutral.scale;
+      };
+    categorical;
+    text_base;
+    text_muted;
+    text_faint;
+    (* expand.ts selection default: $text.action.primary.$focused *)
+    text_selection = text_base;
+    text_action_primary =
+      T.stateful ~focused:text_base ~selected:primary ~disabled:text_faint
+        text_base;
+    text_action_secondary =
+      T.stateful ~hovered:text_base ~focused:(T.hue_get interactive 200)
+        text_muted;
+    text_action_destructive =
+      T.stateful ~disabled:text_faint destructive;
+    text_formfield =
+      T.stateful ~hovered:primary ~focused:primary ~pressed:primary
+        ~selected:primary ~disabled:text_faint text_base;
+    text_feedback_error = feedback (get "error");
+    text_feedback_warning = feedback (get "warning");
+    text_feedback_success = feedback (get "success");
+    text_feedback_info = feedback (get "info");
+    background_base;
+    background_selection = T.hue_get interactive 600;
+    background_raised_base = raised_base;
+    background_raised_high = raised_high;
+    background_raised_max = raised_max;
+    background_action_primary =
+      T.stateful ~hovered:raised_base ~focused:(T.hue_get interactive 600)
+        ~selected:T.transparent T.transparent;
+    background_action_secondary = T.stateful T.transparent;
+    background_action_destructive = T.stateful (get "error");
+    background_formfield = T.stateful background_base;
+    background_feedback_error = background_base;
+    background_feedback_warning = background_base;
+    background_feedback_success = background_base;
+    background_feedback_info = background_base;
+    find_text_current = text_base;
+    find_background_match = raised_max;
+    find_background_current = T.hue_get interactive 600;
+    (* @dialog from migrateMode, with lightOverrides on light:
+       dialogs sit a step below the page (neutral.800), raised
+       high neutral.700, hovered neutral.600. *)
+    dialog_background_base =
+      (match mode with
+       | T.Dark -> dialog_background resolved
+       | T.Light ->
+           if (get "backgroundPanel").a = 255 then neutral_step 800
+           else dialog_background resolved);
+    dialog_background_raised_high =
+      (match mode with T.Dark -> raised_high | T.Light -> neutral_step 700);
+    dialog_action_hovered =
+      (match mode with T.Dark -> raised_max | T.Light -> neutral_step 600);
+    dialog_footer_text_muted = text_muted;
+  }
+
+(* migrateV1 / migrateV1NewDesigns: identical opaque backgrounds in
+   both modes collapse to the detected single mode. *)
+let resolve_v1 ?(new_designs = true) ~name document mode =
+  let migrate =
+    if new_designs then migrate_v1_new_designs else migrate_v1
+  in
   match (resolve_v1_colors document T.Light, resolve_v1_colors document T.Dark) with
   | Ok light, Ok dark ->
       let light_bg = v1_get light "background"
@@ -536,10 +875,10 @@ let resolve_v1 ~name document mode =
         && detect_mode light = detect_mode dark
       then
         let detected = detect_mode light in
-        Ok (migrate_v1 ~name (if detected = T.Light then light else dark) detected)
+        Ok (migrate ~name (if detected = T.Light then light else dark) detected)
       else
         Ok
-          (migrate_v1 ~name
+          (migrate ~name
              (match mode with T.Light -> light | T.Dark -> dark)
              mode)
   | Error _ as error, _ -> error
@@ -561,147 +900,705 @@ let rec deep_merge base overlay =
            base_fields overlay_fields)
   | _, overlay -> overlay
 
-let resolve_v2 ~name (document : Json.t) (mode : mode) : (T.t, string) result =
-  let base = Option.value (Json.find "base" document) ~default:(Json.Object []) in
-  let mode_doc =
-    Option.value (Json.find (T.mode_to_string mode) document)
-      ~default:(Json.Object [])
+(* v2 documents (schema.ts ThemeDocument, resolve.ts
+   parseThemeDocument): base carries complete tokens, each provided
+   mode carries hues plus partial overrides, and every provided mode
+   must resolve while parsing. A broken document is
+   [Invalid theme: <name> <value> is an invalid value]
+   (themeDecodeError), never a silently transparent token. The
+   requested mode falls back to the available one (select.ts). *)
+exception Invalid_theme of string
+
+let invalid_theme_value = function
+  | Json.String s -> Printf.sprintf "%S" s
+  | Json.Number raw -> raw
+  | Json.Bool b -> string_of_bool b
+  | Json.Null -> "null"
+  | Json.Array [] -> "[]"
+  | json -> Json.to_string json
+
+let invalid json = raise (Invalid_theme (invalid_theme_value json))
+let invalid_word () = raise (Invalid_theme "value")
+
+let is_hex_color s =
+  let digits =
+    if String.length s > 0 && s.[0] = '#' then
+      String.sub s 1 (String.length s - 1)
+    else ""
   in
-  let merged = deep_merge base mode_doc in
-  let rec lookup path =
-    match path with
-    | [] -> Some merged
-    | key :: rest -> (
-        match lookup_prefix key with
-        | Some json -> lookup_in json rest
-        | None -> None)
-  and lookup_prefix key = Json.find key merged
-  and lookup_in json = function
-    | [] -> Some json
-    | key :: rest -> (
-        match json with
-        | Json.String ref_
-          when String.length ref_ > 1 && ref_.[0] = '$' ->
-            let target =
-              String.split_on_char '.'
-                (String.sub ref_ 1 (String.length ref_ - 1))
-            in
-            (match lookup target with
-             | Some resolved -> lookup_in resolved (key :: rest)
-             | None -> None)
-        | _ -> (
-            match Json.find key json with
-            | Some next -> lookup_in next rest
-            | None -> None))
+  List.mem (String.length digits) [ 3; 4; 6; 8 ]
+  && String.for_all
+       (fun c ->
+         (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+         || (c >= 'A' && c <= 'F'))
+       digits
+
+let check_color_value json =
+  match json with
+  | Json.String "transparent" -> ()
+  | Json.String s when is_hex_color s -> ()
+  | Json.String s when String.length s > 1 && s.[0] = '$' -> ()
+  | _ -> invalid json
+
+let hue_step_names = List.map string_of_int steps
+
+let check_hue_color_value json =
+  match json with
+  | Json.String s when is_hex_color s -> ()
+  | Json.String s ->
+      let prefix = "$hue." in
+      let ok =
+        String.length s > String.length prefix
+        && String.sub s 0 (String.length prefix) = prefix
+        &&
+        match String.rindex_opt s '.' with
+        | Some dot ->
+            dot > String.length prefix
+            && List.mem
+                 (String.sub s (dot + 1) (String.length s - dot - 1))
+                 hue_step_names
+        | None -> false
+      in
+      if not ok then invalid json
+  | _ -> invalid json
+
+let fields_of json =
+  match json with Json.Object fields -> fields | _ -> invalid json
+
+let field fields key = List.assoc_opt key fields
+
+let require fields key =
+  match field fields key with
+  | Some value -> value
+  | None -> raise (Invalid_theme "undefined")
+
+let check_stateful ~complete json =
+  let fields = fields_of json in
+  (match field fields "base" with
+   | Some value -> check_color_value value
+   | None -> if complete then raise (Invalid_theme "undefined"));
+  List.iter
+    (fun state ->
+      match field fields ("$" ^ state) with
+      | Some value -> check_color_value value
+      | None -> ())
+    [ "hovered"; "focused"; "pressed"; "selected"; "disabled" ]
+
+let check_action ~complete json =
+  let fields = fields_of json in
+  List.iter
+    (fun variant ->
+      match field fields variant with
+      | Some value -> check_stateful ~complete value
+      | None -> if complete then raise (Invalid_theme "undefined"))
+    [ "primary"; "secondary"; "destructive" ]
+
+let check_feedback ~complete ~muted json =
+  let fields = fields_of json in
+  List.iter
+    (fun kind ->
+      match field fields kind with
+      | Some value ->
+          let kind_fields = fields_of value in
+          (match field kind_fields "base" with
+           | Some base -> check_color_value base
+           | None -> if complete then raise (Invalid_theme "undefined"));
+          if muted then
+            (match field kind_fields "muted" with
+             | Some value -> check_color_value value
+             | None -> ())
+      | None -> if complete then raise (Invalid_theme "undefined"))
+    [ "error"; "warning"; "success"; "info" ]
+
+let syntax_tokens =
+  [ "comment"; "keyword"; "function"; "variable"; "string"; "number"; "type";
+    "operator"; "punctuation" ]
+
+let markdown_tokens =
+  [ "text"; "heading"; "link"; "linkText"; "code"; "blockQuote"; "emphasis";
+    "strong"; "horizontalRule"; "listItem"; "listEnumeration"; "image";
+    "imageText"; "codeBlock" ]
+
+let check_tokens ~complete json =
+  let fields = fields_of json in
+  let section key check =
+    match field fields key with
+    | Some value -> check value
+    | None -> if complete then raise (Invalid_theme "undefined")
   in
-  let rec resolve_ref value chain =
-    match value with
-    | Json.String "transparent" -> Ok T.transparent
-    | Json.String s when String.length s > 0 && s.[0] = '#' -> (
-        try Ok (T.of_hex s) with Invalid_argument _ -> Error ("Invalid hex color: " ^ s))
-    | Json.String s when String.length s > 1 && s.[0] = '$' ->
-        if List.mem s chain then Error ("Circular color reference: " ^ s)
-        else
-          let path = String.split_on_char '.' (String.sub s 1 (String.length s - 1)) in
-          (match lookup path with
-           | Some target -> resolve_ref target (s :: chain)
-           | None -> Error ("Color reference not found: " ^ s))
-    | _ -> Error "Invalid V2 theme color"
+  section "text" (fun value ->
+      let text = fields_of value in
+      let color key required =
+        match field text key with
+        | Some value -> check_color_value value
+        | None -> if required then raise (Invalid_theme "undefined")
+      in
+      color "base" complete;
+      color "muted" complete;
+      color "faint" false;
+      color "selection" false;
+      (match field text "action" with
+       | Some value -> check_action ~complete value
+       | None -> if complete then raise (Invalid_theme "undefined"));
+      (match field text "formfield" with
+       | Some value -> check_stateful ~complete value
+       | None -> if complete then raise (Invalid_theme "undefined"));
+      match field text "feedback" with
+      | Some value -> check_feedback ~complete ~muted:true value
+      | None -> if complete then raise (Invalid_theme "undefined"));
+  section "background" (fun value ->
+      let background = fields_of value in
+      (match field background "base" with
+       | Some value -> check_color_value value
+       | None -> if complete then raise (Invalid_theme "undefined"));
+      (match field background "selection" with
+       | Some value -> check_color_value value
+       | None -> ());
+      (match field background "raised" with
+       | Some value ->
+           let raised = fields_of value in
+           List.iter
+             (fun key ->
+               match field raised key with
+               | Some value -> check_color_value value
+               | None -> if complete then raise (Invalid_theme "undefined"))
+             [ "base"; "high"; "max" ]
+       | None -> if complete then raise (Invalid_theme "undefined"));
+      (match field background "action" with
+       | Some value -> check_action ~complete value
+       | None -> if complete then raise (Invalid_theme "undefined"));
+      (match field background "formfield" with
+       | Some value -> check_stateful ~complete value
+       | None -> if complete then raise (Invalid_theme "undefined"));
+      match field background "feedback" with
+      | Some value -> check_feedback ~complete ~muted:false value
+      | None -> if complete then raise (Invalid_theme "undefined"));
+  List.iter
+    (fun key ->
+      section key (fun value ->
+          let fields = fields_of value in
+          match field fields "base" with
+          | Some value -> check_color_value value
+          | None -> if complete then raise (Invalid_theme "undefined")))
+    [ "border"; "scrollbar" ];
+  section "diff" (fun value ->
+      let diff = fields_of value in
+      let group key keys =
+        match field diff key with
+        | Some value ->
+            let fields = fields_of value in
+            List.iter
+              (fun key ->
+                match field fields key with
+                | Some value -> check_color_value value
+                | None -> if complete then raise (Invalid_theme "undefined"))
+              keys
+        | None -> if complete then raise (Invalid_theme "undefined")
+      in
+      group "text" [ "added"; "removed"; "context"; "hunkHeader" ];
+      group "background" [ "added"; "removed"; "context" ];
+      group "highlight" [ "added"; "removed" ];
+      match field diff "lineNumber" with
+      | Some value ->
+          let fields = fields_of value in
+          (match field fields "text" with
+           | Some value -> check_color_value value
+           | None -> if complete then raise (Invalid_theme "undefined"));
+          (match field fields "background" with
+           | Some value ->
+               let fields = fields_of value in
+               List.iter
+                 (fun key ->
+                   match field fields key with
+                   | Some value -> check_color_value value
+                   | None ->
+                       if complete then raise (Invalid_theme "undefined"))
+                 [ "added"; "removed" ]
+           | None -> if complete then raise (Invalid_theme "undefined"))
+      | None -> if complete then raise (Invalid_theme "undefined"));
+  (match field fields "find" with
+   | Some value ->
+       let find = fields_of value in
+       (match field find "text" with
+        | Some value ->
+            (match field (fields_of value) "current" with
+             | Some value -> check_color_value value
+             | None -> ())
+        | None -> ());
+       (match field find "background" with
+        | Some value ->
+            let fields = fields_of value in
+            List.iter
+              (fun key ->
+                match field fields key with
+                | Some value -> check_color_value value
+                | None -> ())
+              [ "match"; "current" ]
+        | None -> ())
+   | None -> ());
+  let hue_section key tokens =
+    section key (fun value ->
+        let fields = fields_of value in
+        List.iter
+          (fun token ->
+            match field fields token with
+            | Some value -> check_hue_color_value value
+            | None -> if complete then raise (Invalid_theme "undefined"))
+          tokens)
   in
-  let color_at path =
-    match lookup path with
-    | Some value -> resolve_ref value []
-    | None -> Error ("Missing theme token: " ^ String.concat "." path)
+  hue_section "syntax" syntax_tokens;
+  hue_section "markdown" markdown_tokens
+
+let check_dialog json =
+  let fields = fields_of json in
+  check_tokens ~complete:false json;
+  match field fields "@footer" with
+  | Some footer -> check_tokens ~complete:false footer
+  | None -> ()
+
+let check_categorical json =
+  match json with
+  | Json.Array [] -> invalid json
+  | Json.Array items ->
+      List.iter
+        (function
+          | Json.String name when name <> "" -> ()
+          | item -> invalid item)
+        items
+  | _ -> invalid json
+
+let check_hues json =
+  let fields = fields_of json in
+  List.iter
+    (fun name ->
+      if not (List.mem_assoc name fields) then invalid_word ())
+    [ "accent"; "interactive"; "neutral" ];
+  List.iter
+    (fun (name, value) ->
+      if name = "" then invalid_word ();
+      match value with
+      | Json.String s ->
+          let prefix = "$hue." in
+          if
+            not
+              (String.length s > String.length prefix
+              && String.sub s 0 (String.length prefix) = prefix)
+          then invalid value
+      | Json.Object scale ->
+          List.iter
+            (fun (step, color) ->
+              if not (List.mem step hue_step_names) then invalid_word ();
+              match color with
+              | Json.String s when is_hex_color s -> ()
+              | _ -> invalid_word ())
+            scale;
+          List.iter
+            (fun step ->
+              if not (List.mem_assoc step scale) then invalid_word ())
+            hue_step_names
+      | _ -> invalid value)
+    fields
+
+(* expand.ts defaults injected into a token tree before merging /
+   resolving, so references to defaulted tokens resolve too. *)
+let expand_tokens json =
+  let set_missing fields key value =
+    if List.mem_assoc key fields then fields else (key, value) :: fields
   in
-  let color_or path fallback =
-    match color_at path with Ok color -> color | Error _ -> fallback
+  let expand_stateful path json =
+    match json with
+    | Json.Object fields when List.mem_assoc "base" fields ->
+        Json.Object
+          (List.fold_left
+             (fun fields state ->
+               set_missing fields ("$" ^ state)
+                 (Json.String ("$" ^ path ^ ".base")))
+             fields
+             [ "disabled"; "pressed"; "focused"; "selected"; "hovered" ])
+    | _ -> json
   in
-  let scale_of hue_name =
-    match lookup [ "hue"; hue_name ] with
-    | Some (Json.String ref_) ->
-        (* $hue.<name> alias *)
-        let target =
-          String.sub ref_ 5 (String.length ref_ - 5)
-        in
-        let rec follow name seen =
-          if List.mem name seen then []
-          else
-            match lookup [ "hue"; name ] with
-            | Some (Json.String next) ->
-                follow (String.sub next 5 (String.length next - 5)) (name :: seen)
-            | Some (Json.Object fields) ->
-                List.map
-                  (fun step ->
-                    ( step,
-                      match List.assoc_opt (string_of_int step) fields with
-                      | Some value -> (
-                          match resolve_ref value [] with
-                          | Ok color -> color
-                          | Error _ -> T.transparent)
-                      | None -> T.transparent ))
-                  steps
-            | _ -> []
-        in
-        follow target []
-    | Some (Json.Object fields) ->
+  let expand_action path json =
+    match json with
+    | Json.Object fields ->
+        Json.Object
+          (List.map
+             (fun (variant, value) ->
+               (variant, expand_stateful (path ^ "." ^ variant) value))
+             fields)
+    | _ -> json
+  in
+  match json with
+  | Json.Object fields ->
+      let fields =
         List.map
-          (fun step ->
-            ( step,
-              match List.assoc_opt (string_of_int step) fields with
-              | Some value -> (
-                  match resolve_ref value [] with
-                  | Ok color -> color
-                  | Error _ -> T.transparent)
-              | None -> T.transparent ))
-          steps
-    | _ -> []
-  in
-  let stateful_at path =
-    let base = color_or (path @ [ "base" ]) T.transparent in
-    T.stateful
-      ~hovered:(color_or (path @ [ "$hovered" ]) base)
-      ~focused:(color_or (path @ [ "$focused" ]) base)
-      ~pressed:(color_or (path @ [ "$pressed" ]) base)
-      ~selected:(color_or (path @ [ "$selected" ]) base)
-      ~disabled:(color_or (path @ [ "$disabled" ]) base)
-      base
-  in
-  let feedback_at path =
-    let base = color_or (path @ [ "base" ]) T.transparent in
-    { T.base; muted = color_or (path @ [ "muted" ]) base }
-  in
-  match color_at [ "text"; "base" ] with
-  | Error _ as error -> error
-  | Ok text_base ->
-      let text_muted = color_or [ "text"; "muted" ] text_base in
-      let background_base = color_or [ "background"; "base" ] T.transparent in
-      let raised_base = color_or [ "background"; "raised"; "base" ] background_base in
-      let raised_high = color_or [ "background"; "raised"; "high" ] raised_base in
-      let raised_max = color_or [ "background"; "raised"; "max" ] raised_high in
-      let text_action_primary = stateful_at [ "text"; "action"; "primary" ] in
-      let background_action_primary =
-        stateful_at [ "background"; "action"; "primary" ]
+          (fun (key, value) ->
+            match (key, value) with
+            | "text", Json.Object text ->
+                let text =
+                  if List.mem_assoc "base" text then
+                    set_missing text "muted" (Json.String "$text.base")
+                  else text
+                in
+                let text =
+                  if List.mem_assoc "muted" text || List.mem_assoc "base" text
+                  then set_missing text "faint" (Json.String "$text.muted")
+                  else text
+                in
+                let text =
+                  if List.mem_assoc "base" text then
+                    set_missing text "selection"
+                      (Json.String "$text.action.primary.$focused")
+                  else text
+                in
+                let text =
+                  List.map
+                    (fun (key, value) ->
+                      match key with
+                      | "action" -> (key, expand_action "text.action" value)
+                      | "formfield" ->
+                          (key, expand_stateful "text.formfield" value)
+                      | "feedback" -> (
+                          match value with
+                          | Json.Object kinds ->
+                              ( key,
+                                Json.Object
+                                  (List.map
+                                     (fun (kind, feedback) ->
+                                       match feedback with
+                                       | Json.Object feedback
+                                         when List.mem_assoc "base" feedback ->
+                                           ( kind,
+                                             Json.Object
+                                               (set_missing feedback "muted"
+                                                  (Json.String
+                                                     ("$text.feedback." ^ kind
+                                                    ^ ".base"))) )
+                                       | _ -> (kind, feedback))
+                                     kinds) )
+                          | _ -> (key, value))
+                      | _ -> (key, value))
+                    text
+                in
+                (key, Json.Object text)
+            | "background", Json.Object background ->
+                let background =
+                  if List.mem_assoc "base" background then
+                    set_missing background "selection"
+                      (Json.String "$background.action.primary.$focused")
+                  else background
+                in
+                let background =
+                  List.map
+                    (fun (key, value) ->
+                      match key with
+                      | "action" ->
+                          (key, expand_action "background.action" value)
+                      | "formfield" ->
+                          (key, expand_stateful "background.formfield" value)
+                      | _ -> (key, value))
+                    background
+                in
+                (key, Json.Object background)
+            | _ -> (key, value))
+          fields
       in
-      let categorical =
-        match lookup [ "categorical" ] with
+      Json.Object fields
+  | _ -> json
+
+let resolve_v2 ~name (document : Json.t) (mode : mode) : (T.t, string) result =
+  try
+    let document_fields = fields_of document in
+    (match field document_fields "$schema" with
+     | Some (Json.String _) | None -> ()
+     | Some value -> invalid value);
+    let base =
+      match field document_fields "base" with
+      | Some base -> base
+      | None -> invalid_word ()
+    in
+    let base_fields = fields_of base in
+    check_tokens ~complete:true base;
+    check_categorical (require base_fields "categorical");
+    (match field base_fields "@dialog" with
+     | Some dialog -> check_dialog dialog
+     | None -> ());
+    let provided =
+      List.filter_map
+        (fun candidate ->
+          match field document_fields (T.mode_to_string candidate) with
+          | Some mode_doc -> Some (candidate, mode_doc)
+          | None -> None)
+        [ T.Light; T.Dark ]
+    in
+    if provided = [] then invalid_word ();
+    List.iter
+      (fun (_, mode_doc) ->
+        let fields = fields_of mode_doc in
+        (match field fields "hue" with
+         | Some hue -> check_hues hue
+         | None -> invalid_word ());
+        (match field fields "categorical" with
+         | Some categorical -> check_categorical categorical
+         | None -> ());
+        check_tokens ~complete:false mode_doc;
+        match field fields "@dialog" with
+        | Some dialog -> check_dialog dialog
+        | None -> ())
+      provided;
+    let selected_mode =
+      if List.mem_assoc mode provided then mode else fst (List.hd provided)
+    in
+    (* Resolve one provided mode; called for every provided mode so a
+       broken unused mode still fails parsing. *)
+    let resolve_mode candidate mode_doc =
+      let merged = deep_merge base mode_doc in
+      let merged_fields = fields_of merged in
+      let hue_fields =
+        match field merged_fields "hue" with
+        | Some hue -> fields_of hue
+        | None -> invalid_word ()
+      in
+      let rec scale_of hue_name seen =
+        if List.mem hue_name seen then invalid_word ();
+        match List.assoc_opt hue_name hue_fields with
+        | None -> invalid_word ()
+        | Some (Json.String alias) ->
+            let target =
+              String.sub alias 5 (String.length alias - 5)
+            in
+            scale_of target (hue_name :: seen)
+        | Some (Json.Object scale) ->
+            List.map
+              (fun step ->
+                match List.assoc_opt (string_of_int step) scale with
+                | Some (Json.String hex) -> (step, T.of_hex hex)
+                | _ -> invalid_word ())
+              steps
+        | Some _ -> invalid_word ()
+      in
+      let scale_of hue_name = scale_of hue_name [] in
+      (* Every hue resolves, categorical hues exist. *)
+      List.iter (fun (hue_name, _) -> ignore (scale_of hue_name)) hue_fields;
+      let categorical_names =
+        match field merged_fields "categorical" with
         | Some (Json.Array items) ->
-            List.filter_map
-              (function Json.String hue -> Some (scale_of hue) | _ -> None)
+            List.map
+              (function Json.String name -> name | item -> invalid item)
               items
-        | _ -> []
+        | _ -> invalid_word ()
       in
-      Ok
+      let categorical = List.map scale_of categorical_names in
+      let main = expand_tokens merged in
+      (* Dialog/footer views: override expanded, then layered on the
+         main (or dialog) tokens, contextualize() in resolve.ts. *)
+      let dialog_override = field merged_fields "@dialog" in
+      let dialog =
+        match dialog_override with
+        | None -> main
+        | Some override ->
+            let override_fields = fields_of override in
+            let footer = field override_fields "@footer" in
+            let override =
+              Json.Object (List.remove_assoc "@footer" override_fields)
+            in
+            let dialog = deep_merge main (expand_tokens override) in
+            (match footer with
+             | None -> dialog
+             | Some _ -> dialog)
+      in
+      let footer =
+        match dialog_override with
+        | Some override -> (
+            match field (fields_of override) "@footer" with
+            | Some footer -> deep_merge dialog (expand_tokens footer)
+            | None -> dialog)
+        | None -> dialog
+      in
+      let known_path path =
+        let stateful prefix = function
+          | [ "base" ] -> true
+          | [ state ] ->
+              List.mem state
+                [ "$hovered"; "$focused"; "$pressed"; "$selected"; "$disabled" ]
+          | _ -> false
+          |> fun ok -> prefix && ok
+        in
+        match path with
+        | "hue" :: rest -> (
+            match List.rev rest with
+            | step :: name_parts ->
+                name_parts <> [] && List.mem step hue_step_names
+            | [] -> false)
+        | [ "text"; ("base" | "muted" | "faint" | "selection") ] -> true
+        | "text" :: "action" :: variant :: rest ->
+            List.mem variant [ "primary"; "secondary"; "destructive" ]
+            && stateful true rest
+        | "text" :: "formfield" :: rest -> stateful true rest
+        | [ "text"; "feedback"; kind; ("base" | "muted") ] ->
+            List.mem kind [ "error"; "warning"; "success"; "info" ]
+        | [ "background"; ("base" | "selection") ] -> true
+        | [ "background"; "raised"; ("base" | "high" | "max") ] -> true
+        | "background" :: "action" :: variant :: rest ->
+            List.mem variant [ "primary"; "secondary"; "destructive" ]
+            && stateful true rest
+        | "background" :: "formfield" :: rest -> stateful true rest
+        | [ "background"; "feedback"; kind; "base" ] ->
+            List.mem kind [ "error"; "warning"; "success"; "info" ]
+        | [ ("border" | "scrollbar"); "base" ] -> true
+        | [ "diff"; "text"; ("added" | "removed" | "context" | "hunkHeader") ]
+          -> true
+        | [ "diff"; "background"; ("added" | "removed" | "context") ] -> true
+        | [ "diff"; "highlight"; ("added" | "removed") ] -> true
+        | [ "diff"; "lineNumber"; "text" ] -> true
+        | [ "diff"; "lineNumber"; "background"; ("added" | "removed") ] -> true
+        | [ "find"; "text"; "current" ] -> true
+        | [ "find"; "background"; ("match" | "current") ] -> true
+        | [ "syntax"; token ] -> List.mem token syntax_tokens
+        | [ "markdown"; token ] -> List.mem token markdown_tokens
+        | _ -> false
+      in
+      let lookup context path =
+        match path with
+        | "hue" :: rest -> (
+            match List.rev rest with
+            | step :: name_parts ->
+                let hue_name =
+                  String.concat "." (List.rev name_parts)
+                in
+                (match List.assoc_opt (int_of_string step) (scale_of hue_name) with
+                 | Some color -> `Color color
+                 | None -> invalid_word ())
+            | [] -> invalid_word ())
+        | _ ->
+            let rec go json = function
+              | [] -> json
+              | key :: rest -> (
+                  match Json.find key json with
+                  | Some next -> go next rest
+                  | None -> invalid_word ())
+            in
+            `Json (go context path)
+      in
+      let rec resolve_color context value chain =
+        match value with
+        | Json.String "transparent" -> T.transparent
+        | Json.String s when is_hex_color s -> T.of_hex s
+        | Json.String s when String.length s > 1 && s.[0] = '$' ->
+            let target = String.sub s 1 (String.length s - 1) in
+            if List.mem target chain then invalid_word ();
+            let path = String.split_on_char '.' target in
+            if not (known_path path) then invalid_word ();
+            (match lookup context path with
+             | `Color color -> color
+             | `Json target_value ->
+                 resolve_color context target_value (target :: chain))
+        | _ -> invalid value
+      in
+      let color_at context path =
+        match lookup context path with
+        | `Color color -> color
+        | `Json value -> resolve_color context value []
+      in
+      (* Present-but-broken optional colors still fail; only absent
+         find colors take the resolve.ts defaults. *)
+      let color_opt context path =
+        let rec present json = function
+          | [] -> Some json
+          | key :: rest -> (
+              match Json.find key json with
+              | Some next -> present next rest
+              | None -> None)
+        in
+        match present context path with
+        | Some _ -> Some (color_at context path)
+        | None -> None
+      in
+      let stateful_at context path =
+        let base = color_at context (path @ [ "base" ]) in
+        let state name =
+          match color_opt context (path @ [ "$" ^ name ]) with
+          | Some color -> color
+          | None -> base
+        in
+        {
+          T.base;
+          hovered = state "hovered";
+          focused = state "focused";
+          pressed = state "pressed";
+          selected = state "selected";
+          disabled = state "disabled";
+        }
+      in
+      let feedback_at context path =
+        let base = color_at context (path @ [ "base" ]) in
+        {
+          T.base;
+          muted =
+            (match color_opt context (path @ [ "muted" ]) with
+             | Some color -> color
+             | None -> base);
+        }
+      in
+      let text_base = color_at main [ "text"; "base" ] in
+      let text_muted = color_at main [ "text"; "muted" ] in
+      let background_base = color_at main [ "background"; "base" ] in
+      let raised_base = color_at main [ "background"; "raised"; "base" ] in
+      let raised_high = color_at main [ "background"; "raised"; "high" ] in
+      let raised_max = color_at main [ "background"; "raised"; "max" ] in
+      let text_action_primary =
+        stateful_at main [ "text"; "action"; "primary" ]
+      in
+      let background_action_primary =
+        stateful_at main [ "background"; "action"; "primary" ]
+      in
+      let hue_or_neutral hue_name =
+        if List.mem_assoc hue_name hue_fields then scale_of hue_name
+        else scale_of "neutral"
+      in
+      (* Dialog action hovered, contextualActions(): surface
+         $hovered, else surface base, else base $hovered/base. *)
+      let dialog_action_hovered =
+        let surface =
+          match dialog_override with
+          | Some override -> (
+              match
+                Json.find "background" override
+                |> Option.map (Json.find "action")
+                |> Option.join
+                |> Option.map (Json.find "primary")
+                |> Option.join
+              with
+              | Some primary -> Some primary
+              | None -> None)
+          | None -> None
+        in
+        let from_surface key =
+          match surface with
+          | Some primary -> (
+              match Json.find key primary with
+              | Some value -> Some (resolve_color dialog value [])
+              | None -> None)
+          | None -> None
+        in
+        match from_surface "$hovered" with
+        | Some color -> color
+        | None -> (
+            match from_surface "base" with
+            | Some color -> color
+            | None -> background_action_primary.hovered)
+      in
+      let theme =
         {
           T.name;
-          mode;
+          mode = candidate;
           hue =
             {
-              gray = scale_of "gray";
-              blue = scale_of "blue";
-              orange = scale_of "orange";
-              purple = scale_of "purple";
-              red = scale_of "red";
-              green = scale_of "green";
+              gray = hue_or_neutral "gray";
+              blue = hue_or_neutral "blue";
+              orange = hue_or_neutral "orange";
+              purple = hue_or_neutral "purple";
+              red = hue_or_neutral "red";
+              green = hue_or_neutral "green";
               accent = scale_of "accent";
               interactive = scale_of "interactive";
               neutral = scale_of "neutral";
@@ -709,116 +1606,179 @@ let resolve_v2 ~name (document : Json.t) (mode : mode) : (T.t, string) result =
           categorical;
           text_base;
           text_muted;
-          text_faint = color_or [ "text"; "faint" ] text_muted;
-          text_selection =
-            color_or [ "text"; "selection" ] text_action_primary.focused;
+          text_faint = color_at main [ "text"; "faint" ];
+          text_selection = color_at main [ "text"; "selection" ];
           text_action_primary;
-          text_action_secondary = stateful_at [ "text"; "action"; "secondary" ];
+          text_action_secondary =
+            stateful_at main [ "text"; "action"; "secondary" ];
           text_action_destructive =
-            stateful_at [ "text"; "action"; "destructive" ];
-          text_formfield = stateful_at [ "text"; "formfield" ];
-          text_feedback_error = feedback_at [ "text"; "feedback"; "error" ];
-          text_feedback_warning = feedback_at [ "text"; "feedback"; "warning" ];
-          text_feedback_success = feedback_at [ "text"; "feedback"; "success" ];
-          text_feedback_info = feedback_at [ "text"; "feedback"; "info" ];
+            stateful_at main [ "text"; "action"; "destructive" ];
+          text_formfield = stateful_at main [ "text"; "formfield" ];
+          text_feedback_error =
+            feedback_at main [ "text"; "feedback"; "error" ];
+          text_feedback_warning =
+            feedback_at main [ "text"; "feedback"; "warning" ];
+          text_feedback_success =
+            feedback_at main [ "text"; "feedback"; "success" ];
+          text_feedback_info = feedback_at main [ "text"; "feedback"; "info" ];
           background_base;
-          background_selection =
-            color_or [ "background"; "selection" ]
-              background_action_primary.focused;
+          background_selection = color_at main [ "background"; "selection" ];
           background_raised_base = raised_base;
           background_raised_high = raised_high;
           background_raised_max = raised_max;
           background_action_primary;
           background_action_secondary =
-            stateful_at [ "background"; "action"; "secondary" ];
+            stateful_at main [ "background"; "action"; "secondary" ];
           background_action_destructive =
-            stateful_at [ "background"; "action"; "destructive" ];
-          background_formfield = stateful_at [ "background"; "formfield" ];
+            stateful_at main [ "background"; "action"; "destructive" ];
+          background_formfield = stateful_at main [ "background"; "formfield" ];
           background_feedback_error =
-            color_or [ "background"; "feedback"; "error"; "base" ] background_base;
+            color_at main [ "background"; "feedback"; "error"; "base" ];
           background_feedback_warning =
-            color_or [ "background"; "feedback"; "warning"; "base" ] background_base;
+            color_at main [ "background"; "feedback"; "warning"; "base" ];
           background_feedback_success =
-            color_or [ "background"; "feedback"; "success"; "base" ] background_base;
+            color_at main [ "background"; "feedback"; "success"; "base" ];
           background_feedback_info =
-            color_or [ "background"; "feedback"; "info"; "base" ] background_base;
-          border_base = color_or [ "border"; "base" ] T.transparent;
-          scrollbar_base = color_or [ "scrollbar"; "base" ] T.transparent;
+            color_at main [ "background"; "feedback"; "info"; "base" ];
+          border_base = color_at main [ "border"; "base" ];
+          scrollbar_base = color_at main [ "scrollbar"; "base" ];
           diff =
             {
-              text_added = color_or [ "diff"; "text"; "added" ] T.transparent;
-              text_removed = color_or [ "diff"; "text"; "removed" ] T.transparent;
-              text_context = color_or [ "diff"; "text"; "context" ] T.transparent;
+              text_added = color_at main [ "diff"; "text"; "added" ];
+              text_removed = color_at main [ "diff"; "text"; "removed" ];
+              text_context = color_at main [ "diff"; "text"; "context" ];
               text_hunk_header =
-                color_or [ "diff"; "text"; "hunkHeader" ] T.transparent;
+                color_at main [ "diff"; "text"; "hunkHeader" ];
               background_added =
-                color_or [ "diff"; "background"; "added" ] T.transparent;
+                color_at main [ "diff"; "background"; "added" ];
               background_removed =
-                color_or [ "diff"; "background"; "removed" ] T.transparent;
+                color_at main [ "diff"; "background"; "removed" ];
               background_context =
-                color_or [ "diff"; "background"; "context" ] raised_base;
+                color_at main [ "diff"; "background"; "context" ];
               highlight_added =
-                color_or [ "diff"; "highlight"; "added" ] T.transparent;
+                color_at main [ "diff"; "highlight"; "added" ];
               highlight_removed =
-                color_or [ "diff"; "highlight"; "removed" ] T.transparent;
+                color_at main [ "diff"; "highlight"; "removed" ];
               line_number_text =
-                color_or [ "diff"; "lineNumber"; "text" ] T.transparent;
+                color_at main [ "diff"; "lineNumber"; "text" ];
               line_number_background_added =
-                color_or [ "diff"; "lineNumber"; "background"; "added" ]
-                  T.transparent;
+                color_at main
+                  [ "diff"; "lineNumber"; "background"; "added" ];
               line_number_background_removed =
-                color_or [ "diff"; "lineNumber"; "background"; "removed" ]
-                  T.transparent;
+                color_at main
+                  [ "diff"; "lineNumber"; "background"; "removed" ];
             };
           find_text_current =
-            color_or [ "find"; "text"; "current" ] text_action_primary.focused;
+            (match color_opt main [ "find"; "text"; "current" ] with
+             | Some color -> color
+             | None -> text_action_primary.focused);
           find_background_match =
-            color_or [ "find"; "background"; "match" ] raised_max;
+            (match color_opt main [ "find"; "background"; "match" ] with
+             | Some color -> color
+             | None -> raised_max);
           find_background_current =
-            color_or [ "find"; "background"; "current" ]
-              background_action_primary.focused;
+            (match color_opt main [ "find"; "background"; "current" ] with
+             | Some color -> color
+             | None -> background_action_primary.focused);
           syntax =
             {
-              comment = color_or [ "syntax"; "comment" ] T.transparent;
-              keyword = color_or [ "syntax"; "keyword" ] T.transparent;
-              function_ = color_or [ "syntax"; "function" ] T.transparent;
-              variable = color_or [ "syntax"; "variable" ] T.transparent;
-              string_ = color_or [ "syntax"; "string" ] T.transparent;
-              number = color_or [ "syntax"; "number" ] T.transparent;
-              type_ = color_or [ "syntax"; "type" ] T.transparent;
-              operator = color_or [ "syntax"; "operator" ] T.transparent;
-              punctuation = color_or [ "syntax"; "punctuation" ] T.transparent;
+              comment = color_at main [ "syntax"; "comment" ];
+              keyword = color_at main [ "syntax"; "keyword" ];
+              function_ = color_at main [ "syntax"; "function" ];
+              variable = color_at main [ "syntax"; "variable" ];
+              string_ = color_at main [ "syntax"; "string" ];
+              number = color_at main [ "syntax"; "number" ];
+              type_ = color_at main [ "syntax"; "type" ];
+              operator = color_at main [ "syntax"; "operator" ];
+              punctuation = color_at main [ "syntax"; "punctuation" ];
             };
           markdown =
             {
-              text = color_or [ "markdown"; "text" ] text_base;
-              heading = color_or [ "markdown"; "heading" ] T.transparent;
-              link = color_or [ "markdown"; "link" ] T.transparent;
-              link_text = color_or [ "markdown"; "linkText" ] T.transparent;
-              code = color_or [ "markdown"; "code" ] T.transparent;
-              block_quote = color_or [ "markdown"; "blockQuote" ] T.transparent;
-              emphasis = color_or [ "markdown"; "emphasis" ] T.transparent;
-              strong = color_or [ "markdown"; "strong" ] T.transparent;
+              text = color_at main [ "markdown"; "text" ];
+              heading = color_at main [ "markdown"; "heading" ];
+              link = color_at main [ "markdown"; "link" ];
+              link_text = color_at main [ "markdown"; "linkText" ];
+              code = color_at main [ "markdown"; "code" ];
+              block_quote = color_at main [ "markdown"; "blockQuote" ];
+              emphasis = color_at main [ "markdown"; "emphasis" ];
+              strong = color_at main [ "markdown"; "strong" ];
               horizontal_rule =
-                color_or [ "markdown"; "horizontalRule" ] T.transparent;
-              list_item = color_or [ "markdown"; "listItem" ] T.transparent;
+                color_at main [ "markdown"; "horizontalRule" ];
+              list_item = color_at main [ "markdown"; "listItem" ];
               list_enumeration =
-                color_or [ "markdown"; "listEnumeration" ] T.transparent;
-              image = color_or [ "markdown"; "image" ] T.transparent;
-              image_text = color_or [ "markdown"; "imageText" ] T.transparent;
-              code_block = color_or [ "markdown"; "codeBlock" ] text_base;
+                color_at main [ "markdown"; "listEnumeration" ];
+              image = color_at main [ "markdown"; "image" ];
+              image_text = color_at main [ "markdown"; "imageText" ];
+              code_block = color_at main [ "markdown"; "codeBlock" ];
             };
-          dialog_background_base =
-            color_or [ "@dialog"; "background"; "base" ] raised_base;
+          dialog_background_base = color_at dialog [ "background"; "base" ];
           dialog_background_raised_high =
-            color_or [ "@dialog"; "background"; "raised"; "high" ] raised_high;
-          dialog_action_hovered =
-            color_or
-              [ "@dialog"; "background"; "action"; "primary"; "$hovered" ]
-              raised_max;
-          dialog_footer_text_muted =
-            color_or [ "@dialog"; "footer"; "text"; "muted" ] text_muted;
+            color_at dialog [ "background"; "raised"; "high" ];
+          dialog_action_hovered;
+          dialog_footer_text_muted = color_at footer [ "text"; "muted" ];
         }
+      in
+      (* Resolve the dialog/footer surfaces fully, as resolveView
+         does for every view while parsing. *)
+      let all_paths =
+        let stateful prefix =
+          List.map
+            (fun key -> prefix @ [ key ])
+            [ "base"; "$hovered"; "$focused"; "$pressed"; "$selected";
+              "$disabled" ]
+        in
+        [ [ "text"; "base" ]; [ "text"; "muted" ]; [ "text"; "faint" ];
+          [ "text"; "selection" ]; [ "background"; "base" ];
+          [ "background"; "selection" ];
+          [ "background"; "raised"; "base" ];
+          [ "background"; "raised"; "high" ];
+          [ "background"; "raised"; "max" ]; [ "border"; "base" ];
+          [ "scrollbar"; "base" ] ]
+        @ List.concat_map
+            (fun variant ->
+              stateful [ "text"; "action"; variant ]
+              @ stateful [ "background"; "action"; variant ])
+            [ "primary"; "secondary"; "destructive" ]
+        @ stateful [ "text"; "formfield" ]
+        @ stateful [ "background"; "formfield" ]
+        @ List.concat_map
+            (fun kind ->
+              [ [ "text"; "feedback"; kind; "base" ];
+                [ "text"; "feedback"; kind; "muted" ];
+                [ "background"; "feedback"; kind; "base" ] ])
+            [ "error"; "warning"; "success"; "info" ]
+        @ List.map (fun token -> [ "syntax"; token ]) syntax_tokens
+        @ List.map (fun token -> [ "markdown"; token ]) markdown_tokens
+        @ [ [ "diff"; "text"; "added" ]; [ "diff"; "text"; "removed" ];
+            [ "diff"; "text"; "context" ]; [ "diff"; "text"; "hunkHeader" ];
+            [ "diff"; "background"; "added" ];
+            [ "diff"; "background"; "removed" ];
+            [ "diff"; "background"; "context" ];
+            [ "diff"; "highlight"; "added" ];
+            [ "diff"; "highlight"; "removed" ];
+            [ "diff"; "lineNumber"; "text" ];
+            [ "diff"; "lineNumber"; "background"; "added" ];
+            [ "diff"; "lineNumber"; "background"; "removed" ] ]
+      in
+      List.iter
+        (fun context ->
+          List.iter (fun path -> ignore (color_at context path)) all_paths;
+          List.iter
+            (fun path -> ignore (color_opt context path))
+            [ [ "find"; "text"; "current" ];
+              [ "find"; "background"; "match" ];
+              [ "find"; "background"; "current" ] ])
+        [ dialog; footer ];
+      theme
+    in
+    let resolved =
+      List.map (fun (candidate, doc) -> (candidate, resolve_mode candidate doc)) provided
+    in
+    Ok (List.assoc selected_mode resolved)
+  with Invalid_theme value ->
+    Error
+      (Printf.sprintf "Invalid theme: %s %s is an invalid value" name value)
+
 
 (* --- built-in theme data (assets transcribed verbatim) --- *)
 
@@ -937,30 +1897,81 @@ let theme_list_title = "Themes"
 
 let theme_list_placeholder = "Search themes"
 
-let resolve_source ~name source mode =
-  if Json.find "theme" source <> None then resolve_v1 ~name source mode
+(* parseTheme(source, name, {newDesigns}): v1 documents migrate
+   through migrateV1NewDesigns while the experiment is on. *)
+let resolve_source ?(new_designs = true) ~name source mode =
+  if Json.find "theme" source <> None then
+    resolve_v1 ~new_designs ~name source mode
   else resolve_v2 ~name source mode
 
-let rec resolve registry name mode =
+let source_of registry name =
+  let name = alias_name registry name in
+  match name with
+  | "system" -> (
+      match registry.system with
+      | Some _ as source -> source
+      | None -> List.assoc_opt "system" registry.custom)
+  | _ -> (
+      match List.assoc_opt name registry.custom with
+      | Some _ as source -> source
+      | None -> (
+          match name with
+          | "opencode" -> None
+          | "opencode-classic" -> opencode_classic_document
+          | _ -> builtin_v1 name))
+
+(* select.ts themeModes / context/theme.tsx modes(): v2 documents
+   provide the modes they carry; v1 documents provide both unless
+   identical opaque backgrounds collapse to the detected mode. *)
+let theme_modes registry name =
+  let name = alias_name registry name in
+  match source_of registry name with
+  | None ->
+      if name = "opencode" || name = "system" then [ T.Light; T.Dark ]
+      else []
+  | Some source ->
+      if Json.find "theme" source <> None then
+        match
+          (resolve_v1_colors source T.Light, resolve_v1_colors source T.Dark)
+        with
+        | Ok light, Ok dark ->
+            let light_bg = v1_get light "background"
+            and dark_bg = v1_get dark "background" in
+            if
+              light_bg.a > 0 && dark_bg.a > 0 && light_bg = dark_bg
+              && detect_mode light = detect_mode dark
+            then [ detect_mode light ]
+            else [ T.Light; T.Dark ]
+        | _ -> [ T.Light; T.Dark ]
+      else
+        List.filter
+          (fun candidate ->
+            Json.find (T.mode_to_string candidate) source <> None)
+          [ T.Light; T.Dark ]
+
+let supports_mode registry name mode =
+  List.mem mode (theme_modes registry name)
+
+let rec resolve ?(new_designs = true) registry name mode =
   (* theme.tsx onError: a malformed/partial custom document is a
      theme error with fallback, never a crash *)
-  try resolve_inner registry name mode
+  try resolve_inner ~new_designs registry name mode
   with Not_found -> Error ("Theme not found: " ^ name)
 
-and resolve_inner registry name mode =
+and resolve_inner ~new_designs registry name mode =
   let name = alias_name registry name in
   let custom name = List.assoc_opt name registry.custom in
   match name with
   | "system" -> (
       match registry.system with
-      | Some source -> resolve_source ~name source mode
+      | Some source -> resolve_source ~new_designs ~name source mode
       | None -> (
           match custom "system" with
-          | Some source -> resolve_source ~name source mode
+          | Some source -> resolve_source ~new_designs ~name source mode
           | None -> Ok { (T.opencode mode) with T.name = "system" }))
   | _ -> (
       match custom name with
-      | Some source -> resolve_source ~name source mode
+      | Some source -> resolve_source ~new_designs ~name source mode
       | None -> (
           match name with
           | "opencode" -> Ok (T.opencode mode)
@@ -970,7 +1981,7 @@ and resolve_inner registry name mode =
               | None -> Error "opencode-classic theme document unavailable")
           | _ -> (
               match builtin_v1 name with
-              | Some document -> resolve_v1 ~name document mode
+              | Some document -> resolve_v1 ~new_designs ~name document mode
               | None -> Error ("Theme not found: " ^ name))))
 
 (* --- custom theme discovery (discovery.ts) --- *)
@@ -983,27 +1994,45 @@ let discover_themes directories =
     close_in channel;
     content
   in
+  (* discovery.ts: only ENOENT (no themes directory) is empty; any
+     other readdir/read/parse failure rejects the whole discovery.
+     Entries are files or symlinks named *.json, sorted by path. *)
   List.fold_left
     (fun (themes, errors) directory ->
       let theme_directory = Filename.concat directory "themes" in
-      let entries =
-        try Array.to_list (Sys.readdir theme_directory) with Sys_error _ -> []
+      let entries, errors =
+        try (Array.to_list (Sys.readdir theme_directory), errors)
+        with Sys_error message ->
+          if Sys.file_exists theme_directory then
+            ([], (theme_directory, message) :: errors)
+          else ([], errors)
       in
       let files =
         entries
         |> List.filter (fun entry -> Filename.check_suffix entry ".json")
         |> List.map (Filename.concat theme_directory)
         |> List.filter (fun path ->
-               try not (Sys.is_directory path) with Sys_error _ -> false)
+               try
+                 let stats = Unix.lstat path in
+                 stats.Unix.st_kind = Unix.S_REG
+                 || stats.Unix.st_kind = Unix.S_LNK
+               with Unix.Unix_error _ -> false)
         |> List.sort String.compare
       in
       List.fold_left
         (fun (themes, errors) file ->
           let name = Filename.chop_suffix (Filename.basename file) ".json" in
-          match Json.parse (read_file file) with
-          | Ok document ->
-              ((name, document) :: List.remove_assoc name themes, errors)
-          | Error error -> (themes, (file, Json.error_to_string error) :: errors))
+          match
+            (try Ok (read_file file)
+             with Sys_error message -> Error message)
+          with
+          | Error message -> (themes, (file, message) :: errors)
+          | Ok content -> (
+              match Json.parse content with
+              | Ok document ->
+                  ((name, document) :: List.remove_assoc name themes, errors)
+              | Error error ->
+                  (themes, (file, Json.error_to_string error) :: errors)))
         (themes, errors) files)
     ([], []) directories
   |> fun (themes, errors) -> (List.rev themes, List.rev errors)
@@ -1175,5 +2204,6 @@ let select_mode config ~terminal =
 let select_name config =
   match config.name with Some name when name <> "" -> name | _ -> "opencode"
 
-let resolve_configured registry config ~terminal =
-  resolve registry (select_name config) (select_mode config ~terminal)
+let resolve_configured ?(new_designs = true) registry config ~terminal =
+  resolve ~new_designs registry (select_name config)
+    (select_mode config ~terminal)

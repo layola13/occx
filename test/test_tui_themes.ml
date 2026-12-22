@@ -29,8 +29,12 @@ let () =
           | Error message -> failwith (name ^ ": " ^ message))
         [ Tui_theme.Dark; Tui_theme.Light ])
     (Tui_themes.all_names registry);
-  (* dracula dark tokens from assets/dracula.json via migration anchors *)
-  (match Tui_themes.resolve registry "dracula" Tui_theme.Dark with
+  (* dracula dark tokens from assets/dracula.json via the classic
+     migration anchors (new-designs migration is covered in
+     test_par255) *)
+  (match
+     Tui_themes.resolve ~new_designs:false registry "dracula" Tui_theme.Dark
+   with
    | Ok theme ->
        check "dracula text" (hex theme.text_base = "#f8f8f2");
        check "dracula muted" (hex theme.text_muted = "#6272a4");

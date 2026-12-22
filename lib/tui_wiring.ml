@@ -969,9 +969,7 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
      "opencode"; mode is config.theme.mode when dark/light. The
      settings store carries the same cli.json values, so a theme
      picked in /themes (or set for the original) is the theme
-     rendered here -- default opencode, whose dialog selection is
-     background.action.primary.focused (classic primary orange
-     #fab283 in dark mode, as shipped in v2.5.1). *)
+     rendered here -- default opencode (assets/v2/opencode.json). *)
   let setting_string path =
     match
       List.find_opt
@@ -1157,9 +1155,15 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
     | None, _, _ -> None
   in
   let theme =
-    match Tui_themes.resolve data.themes data.theme_name data.theme_mode with
+    match
+      Tui_themes.resolve
+        ~new_designs:
+          (List.assoc_opt "new-designs" data.screens.experiments_config
+          <> Some false)
+        data.themes data.theme_name data.theme_mode
+    with
     | Ok theme -> theme
-    | Error _ -> Tui_theme.default
+    | Error _ -> Tui_theme.opencode data.theme_mode
   in
   (* promptDisplay labels from the catalog (context/local.tsx
      parsed): model/provider display names for the metadata row *)
