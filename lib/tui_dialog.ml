@@ -1036,7 +1036,38 @@ let session_matches query (session : session_entry) =
 
 let session_exact_id = parse_session_id
 
+(* context/keymap.tsx useShortcuts label: first bound key, the
+   leader expanded to its key ("ctrl+x 1"); an unbound ("none")
+   command has no label and its footer action is hidden
+   (dialog-select.tsx visibleActions) *)
+let shortcut_label bindings name =
+  match Tui_keybind.keys_for bindings name with
+  | [] -> None
+  | key :: _ ->
+      if key = "none" || key = "" then None
+      else if
+        String.length key > 8 && String.sub key 0 8 = "<leader>"
+      then
+        let leader = Tui_keybind.leader_key bindings in
+        if leader = "" || leader = "none" then None
+        else
+          Some
+            (leader ^ " "
+            ^ String.sub key 8 (String.length key - 8))
+      else Some key
+
+(* dialog-session-list.tsx quickSwitchRange *)
+let quick_switch_range first last =
+  let prefix = String.sub first 0 (String.length first - 1) in
+  if
+    String.length first > 0
+    && first.[String.length first - 1] = '1'
+    && last = prefix ^ "9"
+  then prefix ^ "1-9"
+  else first ^ " through " ^ last
+
 let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
+    ?(delete_label = "ctrl+d")
     ?(tabs_enabled = true) ?(pinned = []) ?to_delete ~directory ~project_id
     ~filter sessions =
   let query = String.trim filter in
@@ -1120,7 +1151,8 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
     let deleting = to_delete = Some session.id in
     make_item ~value:session.id
       ~title:
-        (if deleting then "Press ctrl+d again to confirm"
+        (if deleting then
+           "Press " ^ delete_label ^ " again to confirm"
          else session.title)
       ~category ?footer:session.footer
       ?gutter:
@@ -1131,14 +1163,14 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
         (if deleting then
            Option.map
              (fun (theme : Tui_theme.t) ->
-               theme.background_action_destructive.base)
+               theme.background_action_destructive.focused)
              theme
          else None)
       ?row_fg:
         (if deleting then
            Option.map
              (fun (theme : Tui_theme.t) ->
-               theme.text_action_destructive.base)
+               theme.text_action_destructive.focused)
              theme
          else None)
       ~search_text:session.id ()
@@ -1155,17 +1187,70 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
 let session_dialog ?theme ?color_enabled ?current ?(all_projects = false)
     ?(tabs_enabled = true) ?(pinned = []) ?to_delete ?(filter = "")
     ?(selected = 0) ?(navigated = false) ?(search_state = `Idle)
+    ?keybinds ?(new_designs = true)
     ~directory ~project_id ?project_name sessions =
+  (* dialog-session-list.tsx: action labels and the delete-arm
+     title read the resolved keybinds (shortcuts.get); without
+     bindings the keybind.ts defaults show *)
+  let label name default =
+    match keybinds with
+    | None -> Some default
+    | Some bindings -> shortcut_label bindings name
+  in
+  let delete_label =
+    Option.value (label "session.delete" "ctrl+d") ~default:"ctrl+d"
+  in
   let options =
     session_options ?theme ~all_projects ~tabs_enabled ~pinned ?to_delete
-      ~directory ~project_id ~filter sessions
+      ~delete_label ~directory ~project_id ~filter sessions
   in
-  (* dialog-session-list.tsx footer: scope toggle left,
-     delete/rename right *)
-  let footer_actions =
-    [ ((if all_projects then "current directory" else "all projects"), "ctrl+a") ]
-    @ (if tabs_enabled then [] else [ ("pin/unpin", "ctrl+f") ])
-    @ [ ("delete", "ctrl+d"); ("rename", "ctrl+r") ]
+  let action title name default =
+    match label name default with
+    | Some key -> [ (title, key) ]
+    | None -> []
+  in
+  let actions =
+    (if tabs_enabled then []
+     else action "pin/unpin" "session.pin.toggle" "ctrl+f")
+    @ action "delete" "session.delete" "ctrl+d"
+    @ action "rename" "session.rename" "ctrl+r"
+  in
+  let scope =
+    ((if all_projects then "current directory" else "all projects"), "ctrl+a")
+  in
+  (* dialog-session-list.tsx footerHints + dialog-select.tsx
+     grouping: new designs put the scope hint in the secondary
+     (left) group and the actions primary (right), and hide the
+     quick-switch hint; legacy groups by side -- actions and the
+     switch hint left, the scope hint (side: "right") right.
+     The switch hint shows only with tabs disabled and at least
+     one quick slot (pinned root, unarchived). *)
+  let switch_hint =
+    if new_designs || tabs_enabled then []
+    else
+      let slots =
+        pinned
+        |> List.filter (fun id ->
+               List.exists
+                 (fun (s : session_entry) ->
+                   s.id = id && s.parent_id = None && not s.archived)
+                 sessions)
+        |> List.filteri (fun i _ -> i < 9)
+      in
+      match
+        ( slots,
+          label "session.quick_switch.1" "ctrl+x 1",
+          label "session.quick_switch.9" "ctrl+x 9" )
+      with
+      | _ :: _, Some first, Some last ->
+          [ ("switch", quick_switch_range first last) ]
+      | _ -> []
+  in
+  let footer_actions, footer_secondary =
+    if new_designs then (scope :: actions, 1)
+    else
+      let left = actions @ switch_hint in
+      (left @ [ scope ], List.length left)
   in
   (* dialog-session-list.tsx searchState wording *)
   let query = String.trim filter in
@@ -1192,9 +1277,10 @@ let session_dialog ?theme ?color_enabled ?current ?(all_projects = false)
              "Search sessions in " ^ name
          | _ -> (I18n.tr "Search sessions"))
       ~size:Large ~search_in_title:true ~skip_filter:true ~focus_current:false
+      ~new_designs
       ~empty_view:message ~no_match_view:message
       ~empty_error:message_error
-      ~footer_actions ~footer_secondary:1 options
+      ~footer_actions ~footer_secondary options
   in
   {
     dialog with

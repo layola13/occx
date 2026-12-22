@@ -4288,7 +4288,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                  | Some c -> c.Tui_slash.title
                  | None -> command
                in
-               state := Tui_app.set_toast !state (Some title);
+               (* routes/session session.compact: no success
+                  toast, only the queued compaction row (errors
+                  toast from the compact call itself) *)
+               if command <> "session.compact" then
+                 state := Tui_app.set_toast !state (Some title);
                draw ~force:true ();
                hooks.on_command command
              end
@@ -4652,9 +4656,23 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              ignore (Tui_effects.open_url Tui_screens.go_url);
              true
          | Go_connect_copy text | Btw_copy text | Copy_selection text
-         | Export_result_copy text | Execute_copy (_, text) ->
+         | Execute_copy (_, text) ->
              ignore (Tui_effects.copy_to_clipboard text);
              true
+         | Export_result_copy text ->
+             (* dialog-export-result.tsx copy(): the copied check
+                only sticks once the clipboard write resolves; a
+                failure toasts the error and stays "copy path" *)
+             if Tui_effects.copy_to_clipboard text then true
+             else begin
+               state :=
+                 Tui_app.show_toast
+                   (Tui_app.set_export_copied !state false)
+                   (Tui_screens.toast_make
+                      ~variant:Tui_screens.Toast_error
+                      "Failed to copy to clipboard");
+               true
+             end
          | Copy_with_toast (text, success, failure) ->
              (* routes/session copy commands toast success only
                 after the clipboard write resolves *)
@@ -4724,7 +4742,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                         ~sanitize:options.export_sanitize ()
                 in
                 if action = "copy" then begin
-                  ignore (Tui_effects.copy_to_clipboard content);
+                  (* routes/session session.export copy: a failed
+                     clipboard write lands in the catch ("Failed
+                     to export session"), never the success toast *)
+                  if not (Tui_effects.copy_to_clipboard content) then
+                    failwith "clipboard";
                   state :=
                     Tui_app.show_toast !state
                       (Tui_screens.toast_make
@@ -4747,6 +4769,18 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                       (Printf.sprintf "session-%s.%s"
                          (Service.random_uuid ()) ext)
                   in
+                  (* writeExport: mkdir(dirname, recursive) first *)
+                  let rec mkdir_p path =
+                    if
+                      path <> "/" && path <> "." && path <> ""
+                      && not (Sys.file_exists path)
+                    then begin
+                      mkdir_p (Filename.dirname path);
+                      try Unix.mkdir path 0o755
+                      with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+                    end
+                  in
+                  mkdir_p dir;
                   let oc = open_out_bin path in
                   output_string oc content;
                   close_out oc;

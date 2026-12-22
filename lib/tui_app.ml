@@ -4605,6 +4605,8 @@ let open_dialog state kind =
           ~current:tui.Tui.agent state.agents
     | Sessions ->
         Tui_dialog.session_dialog ~theme ~color_enabled
+          ~keybinds:state.screens.keybinds
+          ~new_designs:(new_designs state)
           ~current:(Session.id tui.Tui.session)
           ~all_projects:state.session_all_projects
           ~tabs_enabled:state.session_tabs_enabled
@@ -4986,6 +4988,8 @@ let rebuild_sessions_dialog state =
       let rebuilt =
         Tui_dialog.session_dialog ~theme:tui.Tui.theme
           ~color_enabled:tui.Tui.color_enabled
+          ~keybinds:state.screens.keybinds
+          ~new_designs:(new_designs state)
           ~current:(Session.id tui.Tui.session)
           ~all_projects:state.session_all_projects
           ~tabs_enabled:state.session_tabs_enabled
@@ -5533,6 +5537,9 @@ let open_export ?(default_thinking = true) state =
     }
     Export_options
 
+let set_export_copied state copied =
+  { state with export_copied = copied }
+
 let open_export_result state path =
   open_panel { state with export_path = path; export_copied = false }
     Export_result
@@ -5883,7 +5890,11 @@ let dialog_on_move state kind dialog =
 let set_fork_pending state pending = { state with fork_pending = pending }
 
 let fork_settled state session ~restored_prompt =
-  let state = switch_session { state with fork_pending = false } session in
+  (* dialog-fork.tsx: navigate, then dialog.clear() *)
+  let state =
+    close_dialog
+      (switch_session { state with fork_pending = false } session)
+  in
   let state =
     match restored_prompt with
     | Some text when text <> "" ->
@@ -5903,8 +5914,10 @@ let fork_settled state session ~restored_prompt =
        ~duration_ms:4000 "Forked session")
 
 let fork_failed state message =
+  (* dialog-fork.tsx: a failed restore/fork clears the dialog,
+     it does not return to the fork list *)
   show_toast
-    { state with fork_pending = false }
+    (close_dialog { state with fork_pending = false })
     (Tui_screens.toast_make ~variant:Tui_screens.Toast_error
        ~duration_ms:5000 message)
 
@@ -7065,6 +7078,29 @@ let toggle_setting state id next =
   ( close_dialog { state with settings_stored },
     Setting_changed (id, next) )
 
+(* context/local.tsx slots(): pinned sessions that still exist,
+   are roots and unarchived, first 9; quickSwitch navigates to
+   the slot (no-op for an empty slot or the current session) and
+   only registers while session tabs are disabled (app.tsx
+   session.quick_switch.N enabled: !sessionTabs.enabled()) *)
+let quick_switch_slots state =
+  state.session_pinned
+  |> List.filter (fun id ->
+         List.exists
+           (fun (entry : Tui_dialog.session_entry) ->
+             entry.id = id && entry.parent_id = None
+             && not entry.archived)
+           state.sessions)
+  |> List.filteri (fun i _ -> i < 9)
+
+let quick_switch state slot =
+  if state.session_tabs_enabled then (state, Continue)
+  else
+    match List.nth_opt (quick_switch_slots state) (slot - 1) with
+    | Some target when target <> Session.id (tui state).Tui.session ->
+        (state, Activate_session target)
+    | _ -> (state, Continue)
+
 let rec dispatch_command state command =
   if
     String.length command > 8 && String.sub command 0 8 = "setting:"
@@ -7081,15 +7117,40 @@ let rec dispatch_command state command =
       Continue )
   else
   match command with
+  | "session.quick_switch.1" -> quick_switch state 1
+  | "session.quick_switch.2" -> quick_switch state 2
+  | "session.quick_switch.3" -> quick_switch state 3
+  | "session.quick_switch.4" -> quick_switch state 4
+  | "session.quick_switch.5" -> quick_switch state 5
+  | "session.quick_switch.6" -> quick_switch state 6
+  | "session.quick_switch.7" -> quick_switch state 7
+  | "session.quick_switch.8" -> quick_switch state 8
+  | "session.quick_switch.9" -> quick_switch state 9
   | "app.exit" -> (state, Exit)
   | "app.debug" ->
       toggle_debug_fps ();
       (state, Continue)
   | "session.new" | "session.clear" ->
       let current = (tui state).Tui.session in
+      (* app.tsx + config/new-session-location.ts: default
+         "launch" starts home in the launch directory, "inherit"
+         keeps the active session location *)
+      let location, project_id =
+        if
+          state.screens.session_new_location = "inherit"
+          || state.screens.launch_directory = ""
+          || state.screens.launch_directory
+             = current.Session.location.directory
+        then (current.Session.location, current.Session.projectID)
+        else
+          ( {
+              Session.directory = state.screens.launch_directory;
+              workspaceID = None;
+            },
+            Project_id.resolve state.screens.launch_directory )
+      in
       let fresh =
-        Session.create_new ~projectID:current.Session.projectID
-          ~location:current.Session.location ()
+        Session.create_new ~projectID:project_id ~location ()
       in
       (* app.tsx: /clear also closes the current tab
          (sessionTabs.close) before navigating home; /new keeps it *)
@@ -10354,6 +10415,11 @@ let global_bound_commands =
     "session.export"; "session.copy";
     "session.copy.id"; "session.move";
     "session.new"; "session.list"; "open.menu";
+    "session.quick_switch.1"; "session.quick_switch.2";
+    "session.quick_switch.3"; "session.quick_switch.4";
+    "session.quick_switch.5"; "session.quick_switch.6";
+    "session.quick_switch.7"; "session.quick_switch.8";
+    "session.quick_switch.9";
     "session.timeline"; "session.media.view";
     "session.fork"; "session.rename";
     "session.compact"; "session.aside";
@@ -19409,7 +19475,13 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      if digit = "0" then 10
                      else Char.code digit.[0] - Char.code '0'
                    in
-                   step_tabs_key state (Tui_sidebar.Leader_digit n)
+                   (* app.tsx: session.tab.select.N registers only
+                      with tabs enabled, session.quick_switch.N
+                      only without; leader+0 is tab 10 only *)
+                   if state.session_tabs_enabled then
+                     step_tabs_key state (Tui_sidebar.Leader_digit n)
+                   else if n <= 9 then quick_switch state n
+                   else (state, Continue)
                | Some "w" -> step_tabs_key state Tui_sidebar.Leader_w
                | Some key -> (
                    match

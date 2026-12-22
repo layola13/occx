@@ -1870,6 +1870,13 @@ let screens_of_env ?(plugin_lines = []) ?(plugin_infos = [])
       (match Tui_effects.get_path config [ "session"; "tps" ] with
        | Some (Json.Bool value) -> value
        | _ -> true);
+    session_new_location =
+      (match
+         Tui_effects.get_path config [ "session"; "new_location" ]
+       with
+       | Some (Json.String "inherit") -> "inherit"
+       | _ -> "launch");
+    launch_directory = env.directory;
     experiments_flag_enabled =
       flag_enabled_of ~config ~channel:env.channel;
     experiments_flag_source_env = flag_source_env;
