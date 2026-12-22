@@ -546,6 +546,7 @@ type action =
   | Error_investigate of string
   | Error_back
   | Toast_action of string
+  | Toast_open_session of string (* plugin toast Open action *)
   | Open_url of string
   | Go_upsell_action of string
   | Go_connect_copy of string
@@ -10580,7 +10581,7 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                      | Execute_copy _ | Btw_copy _ | Go_connect_copy _
                      | Export_result_copy _ | Debug_copy _
                      | Open_url _ | Go_connect_open _
-                     | Go_upsell_action _ | Toast_action _
+                     | Go_upsell_action _ | Toast_action _ | Toast_open_session _
                      | Error_investigate _ | Paste_clipboard
                      | Mcp_selected _ | Skill_selected _
                      | Setting_open_picker _ | Alert_confirm
@@ -13228,6 +13229,14 @@ let slot_compose state path children =
 let slot_compose_inline state path children =
   Tui_slot.compose_inline (slot_resolved state) path children
 
+(* app.tsx: <Slot path="app" /> has no host children and mounts
+   below the route box inside the content column, so every
+   placement (before/prepend/replace/append/after) renders its
+   claim rows there and the route shrinks by that many rows --
+   a replace claim takes over the empty slot, never the whole
+   frame. *)
+let app_slot_lines state = slot_compose state "app" []
+
 (* panel-host.tsx Slot input for the current frame: panel
    name/presentation from ui.panel.open, focused = activePane
    right. Width: the original passes width only on the
@@ -15054,7 +15063,10 @@ let render_lines_base ?color ~width ~height state =
   | None ->
       let layout = layout_of ~width state in
       let strip = if layout.tabs_horizontal then 1 else 0 in
-      let body_height = max 1 (height - strip) in
+      let app_lines = app_slot_lines state in
+      let body_height =
+        max 1 (height - strip - List.length app_lines)
+      in
       let tabs_lines =
         if layout.tabs_width = 0 then List.init body_height (fun _ -> "")
         else
@@ -15197,28 +15209,11 @@ let render_lines_base ?color ~width ~height state =
         else body
       in
       let lines =
-        let composed = slot_compose state "app" lines in
-        if composed = lines then lines
-        else
-          let claim_rows = List.length composed - List.length lines in
-          if claim_rows >= 0 then
-            (* additive app claims: keep every claim row, trim the
-               host frame from the bottom *)
-            let keep = max 0 (height - claim_rows) in
-            let host_seen = ref 0 in
-            composed
-            |> List.filter (fun line ->
-                   if List.mem line lines then begin
-                     incr host_seen;
-                     !host_seen <= keep
-                   end
-                   else true)
-            |> List.map (fun line ->
-                   if List.mem line lines then line
-                   else pad_line width line)
-          else
-            (* replace takeover of the whole app boundary *)
-            List.map (pad_line width) composed
+        lines
+        @ List.map
+            (fun line ->
+              pad_line width (String.make layout.tabs_width ' ' ^ line))
+            app_lines
       in
       let lines =
         Tui_screens.overlay_toast ~theme:(tui state).Tui.theme
@@ -18079,7 +18074,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    | Some (tx, ty, tw, th)
                      when x >= tx && x < tx + tw && y >= ty
                           && y < ty + th ->
-                       let queue, action =
+                       let queue, action, session =
                          Tui_screens.toast_activate
                            ~now_ms:(now *. 1000.0) state.toast_queue
                        in
@@ -18090,9 +18085,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                            toast_hovered = false;
                          }
                        in
-                       (match action with
-                        | Some label -> (state, Toast_action label)
-                        | None -> (state, Continue))
+                       (match (session, action) with
+                        | Some session_id, _ ->
+                            (state, Toast_open_session session_id)
+                        | None, Some label -> (state, Toast_action label)
+                        | None, None -> (state, Continue))
                    | _ -> (state, Continue)))))))))
            | _ -> (
            (* toast hover pauses, click activates (ui/toast.tsx) *)
@@ -18110,16 +18107,18 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                in
                match kind with
                | `Release ->
-                   let queue, action =
+                   let queue, action, session =
                      Tui_screens.toast_activate
                        ~now_ms:(now *. 1000.0) state.toast_queue
                    in
                    let state =
                      { state with toast_queue = queue; toast_hovered = false }
                    in
-                   (match action with
-                    | Some label -> (state, Toast_action label)
-                    | None -> (state, Continue))
+                   (match (session, action) with
+                    | Some session_id, _ ->
+                        (state, Toast_open_session session_id)
+                    | None, Some label -> (state, Toast_action label)
+                    | None, None -> (state, Continue))
                | _ -> (state, Continue))
            | _ ->
                ( {
@@ -21495,7 +21494,8 @@ let cursor_of_state state =
     let layout = layout state in
     let content = layout.content_width in
     let strip = if layout.tabs_horizontal then 1 else 0 in
-    let body_height = max 1 (height state - strip) in
+    let app_rows = List.length (app_slot_lines state) in
+    let body_height = max 1 (height state - strip - app_rows) in
     let home = is_home state in
     let session_pad = if home then 0 else if content < 44 then 1 else 2 in
     let inner_width =
@@ -21528,14 +21528,10 @@ let cursor_of_state state =
       if state.find_open && not home then 1
       else List.length (slot_compose state "prompt.footer" [ "" ])
     in
-    let app_shift =
-      let slot = Tui_slot.slotted_for (slot_resolved state) "app" in
-      if slot.Tui_slot.replace <> None then 0
-      else
-        List.length
-          (Tui_slot.lines_of_claims
-             (slot.Tui_slot.before @ slot.Tui_slot.prepend))
-    in
+    (* app claims sit below the route box: a session frame's
+       bottom-anchored prompt moves up by their rows; the home
+       block already centers inside the reduced body height *)
+    let app_shift = if home then 0 else -app_rows in
     let row, excess =
       if home then
         let logo = if body_height < 12 then 0 else 4 in

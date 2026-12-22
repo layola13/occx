@@ -1650,8 +1650,8 @@ type hooks = {
     (Tui_plugin_js.dialog_request -> Json.t) ->
     string ->
     string option ->
-    string list * Json.t option * Json.t option * string option
-    * string option;
+    Tui_plugin_js.toast list * Json.t option * Json.t option
+    * string option * string option;
   (* toasts, theme request, layout request, mode request,
      permission-mode request ("prompt" | "autoaccept") *)
   on_permission_mode : string -> unit;
@@ -1678,7 +1678,8 @@ type hooks = {
   on_startup_data : unit -> data option;
   (* setup-time ui.dialog requests queued by plugin hosts *)
   on_plugin_pending_dialogs :
-    (Tui_plugin_js.dialog_request -> Json.t) -> bool;
+    (Tui_plugin_js.dialog_request -> Json.t) ->
+    bool * Tui_plugin_js.toast list;
   (* mid-turn prompt admission (steer/queue) into the session
      inbox, and delivery change / cancel *)
   (* turn settled (final assistant message in session): host
@@ -1761,7 +1762,7 @@ let default_hooks =
     on_diff_base = (fun _ _ -> ([], None));
     on_refresh_data = (fun () -> None);
     on_startup_data = (fun () -> None);
-    on_plugin_pending_dialogs = (fun _ -> false);
+    on_plugin_pending_dialogs = (fun _ -> (false, []));
     on_turn_settled = (fun _ -> ());
     on_turn_started = (fun _ -> ());
     on_turn_released = (fun _ -> ());
@@ -3845,10 +3846,68 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
         Option.map fst state.Tui_app.dialog )
     in
     let prev_surface = ref (surface_of !state) in
+    (* ui.toast.show (plugin/api.tsx toastApi + ui/toast.tsx):
+       variant defaults to info, duration to 5000; with a
+       sessionID whose family is not open, the title defaults
+       to the session title and the toast offers Open. *)
+    let show_plugin_toast (toast : Tui_plugin_js.toast) =
+      let variant =
+        match toast.variant with
+        | Some "success" -> Tui_screens.Toast_success
+        | Some "warning" -> Tui_screens.Toast_warning
+        | Some "error" -> Tui_screens.Toast_error
+        | _ -> Tui_screens.Toast_info
+      in
+      let root_of session_id =
+        let rec go seen id =
+          if List.mem id seen || List.length seen >= 64 then id
+          else
+            match
+              try hooks.on_session_lookup id with _ -> None
+            with
+            | Some entry -> (
+                match entry.Tui_dialog.parent_id with
+                | Some parent -> go (id :: seen) parent
+                | None -> id)
+            | None -> id
+        in
+        go [] session_id
+      in
+      let title, action_label, action_session =
+        match toast.session_id with
+        | None -> (toast.title, None, None)
+        | Some session_id ->
+            let current =
+              Session.id (Tui_app.tui !state).Tui.session
+            in
+            if root_of current = root_of session_id then
+              (toast.title, None, None)
+            else
+              let title =
+                match toast.title with
+                | Some _ as title -> title
+                | None -> (
+                    match
+                      try hooks.on_session_lookup session_id
+                      with _ -> None
+                    with
+                    | Some entry when entry.Tui_dialog.title <> "" ->
+                        Some entry.Tui_dialog.title
+                    | _ -> None)
+              in
+              (title, Some "Open", Some session_id)
+      in
+      state :=
+        Tui_app.show_toast !state
+          (Tui_screens.toast_make ?title
+             ?duration_ms:toast.duration_ms ?action_label
+             ?action_session ~variant toast.message)
+    in
     (* ui.dialog round-trip (plugin/api.tsx createDialogApi):
-       alert/confirm/prompt/select/show presented with the
+       alert/confirm/prompt/select presented with the
        original DialogAlert/DialogConfirm/DialogPrompt/
-       DialogSelect semantics, blocking on keys until answered *)
+       DialogSelect semantics, blocking on keys until answered;
+       show is queued by the host and presented here too *)
     let plugin_dialog_answer (request : Tui_plugin_js.dialog_request) =
       let theme = (!state).live.app.tui.Tui.theme in
       let color_enabled = (!state).live.app.tui.Tui.color_enabled in
@@ -4795,12 +4854,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                         (permission = "autoaccept")
                 | _ -> ());
                refresh ();
-               (match toasts with
-                | [] -> ()
-                | messages ->
-                    state :=
-                      Tui_app.set_toast !state
-                        (Some (List.hd (List.rev messages))));
+               List.iter show_plugin_toast toasts;
                draw ~force:true ();
                (* Generic plugin frontend-mode request: exit the
                   TUI loop; the host re-enters the requested
@@ -5256,6 +5310,14 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                      (Tui_screens.toast_make
                         ~variant:Tui_screens.Toast_error message)
              | None, _ -> ());
+             true
+         | Toast_open_session session_id ->
+             (match hooks.on_activate_session !state session_id with
+              | Some session ->
+                  state := Tui_app.switch_session !state session
+              | None ->
+                  state :=
+                    Tui_app.activation_failed !state session_id);
              true
          | Workspace_new | Error_back | Toast_action _ -> true
          | Shell_copy (_, text) | Error_copy text ->
@@ -5750,7 +5812,10 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
           Tui_app.with_state_lock (fun () ->
               state := refresh_data !state data)
               | None -> ());
-             ignore (hooks.on_plugin_pending_dialogs plugin_dialog_answer);
+             let _presented, setup_toasts =
+               hooks.on_plugin_pending_dialogs plugin_dialog_answer
+             in
+             List.iter show_plugin_toast setup_toasts;
              (* reactive slot re-render: panel input getters and
                 signal reads stay current on the idle tick. Poll
                 unconditionally: gating on existing panel/texts

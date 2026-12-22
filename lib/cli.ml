@@ -5350,15 +5350,18 @@ let tui_plugin_panel_hook :
 let tui_plugin_panel_close_hook : (unit -> unit) option ref = ref None
 
 let tui_plugin_pending_dialogs_hook :
-    ((Tui_plugin_js.dialog_request -> Json.t) -> bool) option ref =
+    ((Tui_plugin_js.dialog_request -> Json.t) ->
+     bool * Tui_plugin_js.toast list)
+    option
+    ref =
   ref None
 
 let tui_plugin_dispatch_hook :
     ((Tui_plugin_js.dialog_request -> Json.t) ->
      string ->
      string option ->
-     string list * Json.t option * Json.t option * string option
-     * string option)
+     Tui_plugin_js.toast list * Json.t option * Json.t option
+     * string option * string option)
     option
     ref =
   ref None
@@ -19625,7 +19628,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
             (fun on_dialog ->
               match !tui_plugin_pending_dialogs_hook with
               | Some present -> present on_dialog
-              | None -> false);
+              | None -> (false, []));
           on_permission_mode =
             (fun permission -> auto := permission = "autoaccept");
           on_plugin_panel_close =
@@ -27738,6 +27741,24 @@ let tui_plugin_registrations :
 let tui_plugin_hosts : (string, Tui_plugin_js.loaded) Hashtbl.t =
   Hashtbl.create 16
 
+(* Enable order of loaded TUI plugin hosts (plugin/context.tsx
+   registrations record order): slot claims compose, commands
+   register, pending dialogs present, and dispatch resolves in
+   this order, never Hashtbl iteration order. *)
+let tui_plugin_order : string list ref = ref []
+
+let tui_plugin_remember id =
+  if not (List.mem id !tui_plugin_order) then
+    tui_plugin_order := !tui_plugin_order @ [ id ]
+
+let tui_plugin_forget id =
+  tui_plugin_order := List.filter (fun other -> other <> id) !tui_plugin_order
+
+let tui_plugin_ordered_hosts () =
+  Hashtbl.fold (fun id loaded acc -> (id, loaded) :: acc) tui_plugin_hosts []
+  |> Tui_plugin_js.in_enable_order !tui_plugin_order fst
+  |> List.map snd
+
 (* Startup activation runs on two threads (early local load,
    then again after deferred package install): serialize the
    hook so both cannot pass the hosts check for the same id
@@ -27794,6 +27815,7 @@ let () =
                           | Ok loaded ->
                               Hashtbl.remove tui_plugin_failed id;
                               Hashtbl.replace tui_plugin_hosts id loaded;
+                              tui_plugin_remember id;
                               let reg =
                                 Tui_feature.tui_plugin_register id
                               in
@@ -27806,8 +27828,8 @@ let () =
   tui_plugin_commands_hook :=
     Some
       (fun () ->
-        Hashtbl.fold
-          (fun _ (loaded : Tui_plugin_js.loaded) acc ->
+        List.fold_left
+          (fun acc (loaded : Tui_plugin_js.loaded) ->
             if not loaded.alive then acc
             else
               (* custom layer modes are reachable only while the
@@ -27850,72 +27872,78 @@ let () =
                     })
                   loaded.bindings
               in
-              commands @ bindings @ acc)
-          tui_plugin_hosts []);
+              acc @ commands @ bindings)
+          [] (tui_plugin_ordered_hosts ()));
   tui_plugin_pending_dialogs_hook :=
     Some
       (fun on_dialog ->
         let presented = ref false in
-        Hashtbl.iter
-          (fun _ (loaded : Tui_plugin_js.loaded) ->
-            if loaded.alive then
+        let setup_toasts = ref [] in
+        List.iter
+          (fun (loaded : Tui_plugin_js.loaded) ->
+            if loaded.alive then begin
+              (* ui.toast.show during setup shows once the TUI
+                 is up, in enable order *)
+              setup_toasts := !setup_toasts @ loaded.toasts;
+              loaded.toasts <- [];
               List.iter
                 (fun (seq, request) ->
                   presented := true;
                   let answer = on_dialog request in
                   Tui_plugin_js.answer_pending_dialog loaded seq answer)
-                loaded.pending_dialogs)
-          tui_plugin_hosts;
-        !presented);
+                loaded.pending_dialogs
+            end)
+          (tui_plugin_ordered_hosts ());
+        (!presented, !setup_toasts));
   tui_plugin_slots_hook :=
     Some
       (fun input ->
-        Hashtbl.fold
-          (fun _ (loaded : Tui_plugin_js.loaded) (texts, events) ->
+        List.fold_left
+          (fun (texts, events) (loaded : Tui_plugin_js.loaded) ->
             if loaded.alive then
               let fresh, raised =
                 Tui_plugin_js.render_slots loaded input
               in
-              (fresh @ texts, events @ raised)
+              (texts @ fresh, events @ raised)
             else (texts, events))
-          tui_plugin_hosts ([], []));
+          ([], []) (tui_plugin_ordered_hosts ()));
   tui_plugin_panel_hook :=
     Some
       (fun () ->
-        Hashtbl.fold
-          (fun _ (loaded : Tui_plugin_js.loaded) acc ->
+        List.fold_left
+          (fun acc (loaded : Tui_plugin_js.loaded) ->
             match (acc, loaded.panel_state) with
             | Some _, _ -> acc
             | None, Some (name, presentation) ->
                 Some (loaded.plugin_id, name, presentation)
             | None, None -> None)
-          tui_plugin_hosts None);
+          None (tui_plugin_ordered_hosts ()));
   tui_plugin_panel_close_hook :=
     Some
       (fun () ->
-        Hashtbl.iter
-          (fun _ (loaded : Tui_plugin_js.loaded) ->
-            loaded.panel_state <- None)
-          tui_plugin_hosts);
+        (* context/panel.tsx release(plugin): closing the
+           current panel clears only its owner's state *)
+        match
+          List.find_opt
+            (fun (loaded : Tui_plugin_js.loaded) ->
+              loaded.panel_state <> None)
+            (tui_plugin_ordered_hosts ())
+        with
+        | Some loaded -> loaded.panel_state <- None
+        | None -> ());
   tui_plugin_dispatch_hook :=
     Some
       (fun on_dialog id input ->
         let host =
-          Hashtbl.fold
-            (fun _ (loaded : Tui_plugin_js.loaded) acc ->
-              match acc with
-              | Some _ -> acc
-              | None ->
-                  if
-                    loaded.alive
-                    && List.exists
-                         (fun (c : Tui_plugin_js.command) ->
-                           c.id = Some id || c.slash_name = Some id
-                           || List.mem id c.slash_aliases)
-                         loaded.commands
-                  then Some loaded
-                  else None)
-            tui_plugin_hosts None
+          List.find_opt
+            (fun (loaded : Tui_plugin_js.loaded) ->
+              loaded.alive
+              && List.exists
+                   (fun (c : Tui_plugin_js.command) ->
+                     c.id = Some id || c.slash_name = Some id
+                     || List.mem id c.slash_aliases)
+                   loaded.commands)
+            (tui_plugin_ordered_hosts ())
         in
         match host with
         | None -> ([], None, None, None, None)
@@ -27924,14 +27952,25 @@ let () =
               Tui_plugin_js.dispatch ~on_dialog loaded ~id ?input ()
             with
             | Ok toasts ->
-                ( List.map
-                    (fun (toast : Tui_plugin_js.toast) -> toast.message)
-                    toasts,
+                ( toasts,
                   loaded.pending_theme,
                   loaded.pending_layout,
                   loaded.pending_mode,
                   loaded.pending_permission )
-            | Error message -> ([ message ], None, None, None, None)));
+            | Error message ->
+                ( [
+                    {
+                      Tui_plugin_js.title = None;
+                      message;
+                      variant = Some "error";
+                      duration_ms = None;
+                      session_id = None;
+                    };
+                  ],
+                  None,
+                  None,
+                  None,
+                  None )));
   plugin_action_hook :=
     Some
       (fun ctx command ->
@@ -27996,7 +28035,8 @@ let () =
                   (match Hashtbl.find_opt tui_plugin_hosts id with
                    | Some loaded ->
                        Tui_plugin_js.deactivate loaded;
-                       Hashtbl.remove tui_plugin_hosts id
+                       Hashtbl.remove tui_plugin_hosts id;
+                       tui_plugin_forget id
                    | None -> ());
                   Ok ())
             else
@@ -28008,6 +28048,7 @@ let () =
                       | Error message -> Error message
                       | Ok loaded ->
                           Hashtbl.replace tui_plugin_hosts id loaded;
+                          tui_plugin_remember id;
                           Ok
                             ( List.filter_map
                                 (fun (c : Tui_plugin_js.command) -> c.id)
