@@ -3160,12 +3160,35 @@ let panel_image ?base ~theme ~width ~height (panel : Tui_dialogs.panel) =
   let bw = box_width ~width panel.size in
   let inner = max 0 (bw - (2 * inset)) in
   let body =
-    match panel.lines with
-    | [] -> blank ~width:inner ~height:0
-    | lines ->
-        lines
-        |> List.map (paragraph ~fg:theme.text_base ~bg ~width:inner)
+    match panel.rich_lines with
+    | Some rich ->
+        (* dialog-status.tsx: colored bullet, bold name, muted
+           detail, wrapMode="word" with hanging indent *)
+        rich
+        |> List.concat_map (fun segments ->
+               Tui_dialogs.wrap_panel_segments ~width:(max 1 inner)
+                 segments)
+        |> List.map (fun segments ->
+               row ~bg ~width:inner
+                 (I.hcat
+                    (List.map
+                       (fun (seg : Tui_dialogs.panel_segment) ->
+                         text
+                           ~fg:
+                             (Option.value seg.seg_fg
+                                ~default:theme.text_base)
+                           ~bg ~bold:seg.seg_bold
+                           ~width:(Tui.text_width seg.seg_text)
+                           seg.seg_text)
+                       segments)))
         |> I.vcat
+    | None -> (
+        match panel.lines with
+        | [] -> blank ~width:inner ~height:0
+        | lines ->
+            lines
+            |> List.map (paragraph ~fg:theme.text_base ~bg ~width:inner)
+            |> I.vcat)
   in
   let footer =
     match panel.footer_actions with

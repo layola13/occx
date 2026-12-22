@@ -1191,6 +1191,22 @@ let animations_stored settings_stored =
       | _ -> None)
   | None -> None
 
+(* Live-apply config.animations: Tui.state carries it for the
+   transcript/prompt spinners, the sidebar for its title shimmer
+   (dialog-config.tsx change / app.toggle.animations take effect
+   without restart in the original). *)
+let apply_animations state animations =
+  let app = state.live.app in
+  {
+    state with
+    live =
+      { state.live with app = { app with tui = { app.tui with Tui.animations } } };
+    sidebar = { state.sidebar with Tui_sidebar.animations };
+  }
+
+let animations_enabled state =
+  (tui state).Tui.animations && not (Gc_policy.minimal_ui ())
+
 let sidebar_shown_at ~width ~tabs_width state =
   Tui_sidebar.sidebar_shown
     ~is_child:((tui state).Tui.session.Session.parentID <> None)
@@ -1531,7 +1547,7 @@ let sidebar_geometry ~width layout =
    while the hovered title overflows its cell; the vertical
    rail has no marquee. Anything else is a static hover. *)
 let tab_marquee_active state =
-  (not (Gc_policy.minimal_ui ()))
+  animations_enabled state
   && (layout state).tabs_horizontal
   && Tui_sidebar.hover_marquee_active ~width:(width state) state.tabs
        state.tab_hovered
@@ -2506,7 +2522,9 @@ let set_mcp_servers state mcp_servers =
   | _ -> state
 let set_plugin_failed state plugin_failed = { state with plugin_failed }
 let set_skills state skills = { state with skills }
-let set_settings_stored state settings_stored = { state with settings_stored }
+let set_settings_stored state settings_stored =
+  apply_animations { state with settings_stored }
+    (Option.value (animations_stored settings_stored) ~default:true)
 let set_form_prompt state form_prompt =
   {
     state with
@@ -3212,6 +3230,7 @@ let center_find_match state (m : Tui_find.match_) =
         | Some message ->
             let lines =
               Tui_message.message_lines ~color:false ~theme:tui.Tui.theme
+                ~animations:(animations_enabled state)
                 ~thinking:
                   (if tui.Tui.thinking_show then Tui_message.Show
                    else Hide)
@@ -3539,6 +3558,55 @@ let show_toast ?now state toast =
     toast_queue = Tui_screens.toast_show ~now_ms:now state.toast_queue toast;
     toast = Some toast.Tui_screens.message;
   }
+
+(* dialog-config.tsx change() / app.toggle.*: config.update
+   rejects -> toast.error and config.data never changed, so the
+   optimistic stored value (and the Settings footer showing it)
+   reverts to the on-disk lookup. The dialog stays open with
+   filter/selection preserved. *)
+let setting_save_failed state settings_stored message =
+  let state = set_settings_stored state settings_stored in
+  let state =
+    match state.dialog with
+    | Some (Settings, dialog) ->
+        let selected_id =
+          match Tui_dialog.selected_option dialog with
+          | Some item -> (
+              match int_of_string_opt item.Tui_dialog.value with
+              | Some index
+                when index >= 0
+                     && index < List.length Tui_dialogs.settings ->
+                  Some
+                    (Tui_dialogs.setting_id
+                       (List.nth Tui_dialogs.settings index))
+              | _ -> None)
+          | None -> None
+        in
+        let tui = tui state in
+        let fresh =
+          Tui_dialogs.config_dialog ~theme:tui.Tui.theme
+            ~color_enabled:tui.Tui.color_enabled
+            ~new_designs:(new_designs state)
+            ~rich_media:(rich_media state) ~theme_name:state.theme_name
+            ?selected_id ~stored:settings_stored ()
+        in
+        {
+          state with
+          dialog =
+            Some
+              ( Settings,
+                {
+                  fresh with
+                  Tui_dialog.filter = dialog.Tui_dialog.filter;
+                  selected = dialog.Tui_dialog.selected;
+                  navigated = dialog.Tui_dialog.navigated;
+                } );
+        }
+    | _ -> state
+  in
+  show_toast state
+    (Tui_screens.toast_make ~variant:Tui_screens.Toast_error message)
+
 
 let set_toast state toast =
   match toast with
@@ -7108,8 +7176,13 @@ let toggle_setting state id next =
     if Tui_dialogs.setting_id candidate = id then Some next
     else previous candidate
   in
-  ( close_dialog { state with settings_stored },
-    Setting_changed (id, next) )
+  let state = { state with settings_stored } in
+  let state =
+    match (id, next) with
+    | "animations", Tui_dialogs.SBool value -> apply_animations state value
+    | _ -> state
+  in
+  (close_dialog state, Setting_changed (id, next))
 
 (* context/local.tsx slots(): pinned sessions that still exist,
    are roots and unarchived, first 9; quickSwitch navigates to
@@ -8114,6 +8187,8 @@ let change_setting state dialog direction =
                        fst (set_theme_mode state Tui_theme.Dark)
                    | "theme.mode", Tui_dialogs.SString "light" ->
                        fst (set_theme_mode state Tui_theme.Light)
+                   | "animations", Tui_dialogs.SBool value ->
+                       apply_animations state value
                    | "session.tps", Tui_dialogs.SBool value ->
                        let app = state.live.app in
                        let tui = { app.tui with Tui.tps_show = value } in
@@ -13447,6 +13522,7 @@ let content_lines_inner ?color ~width ~height state =
                   ~color:(Option.value color
                             ~default:(tui state).Tui.color_enabled)
                   ~theme ~frame:state.live.frame
+                  ~animations:(animations_enabled state)
                   ~fg:(Tui.agent_color (tui state)) ()
               ^ " "
               ^ Tui_message.interrupt_hint
@@ -14445,6 +14521,7 @@ let render_lines_base ?color ~width ~height state =
         if layout.tabs_width = 0 then List.init body_height (fun _ -> "")
         else
           Tui_sidebar.render_tabs ?color ~frame:state.live.frame
+            ~animations:(animations_enabled state)
             ?hovered:
               (match state.tab_dragging with
                | Some _ as dragging -> dragging
@@ -14566,7 +14643,8 @@ let render_lines_base ?color ~width ~height state =
       let lines =
         if strip = 1 then
           Tui_sidebar.render_tabs_horizontal ?color
-            ~frame:state.live.frame ?hovered:
+            ~frame:state.live.frame
+            ~animations:(animations_enabled state) ?hovered:
               (match state.tab_dragging with
                | Some _ as dragging -> dragging
                | None -> state.tab_hovered)

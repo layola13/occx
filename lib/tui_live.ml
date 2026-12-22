@@ -1436,6 +1436,11 @@ let revert_lines ~color ~width (tui : Tui.state) revert =
       Tui_message.revert_message_lines ~color ~theme:tui.theme ~width
         ~count ~files ()
 
+(* config.animations ?? true, carried on Tui.state; the minimal
+   UI tier also stills spinners (spinner.tsx fallback) *)
+let animations_of (tui : Tui.state) =
+  tui.animations && not (Gc_policy.minimal_ui ())
+
 let transcript_lines ?color ?diff_view ?diff_wrap ?find ?subagent_costs
     ?model_names ?subagent_running ~width ~height state =
   let width = max 1 width and height = max 1 height in
@@ -1447,7 +1452,7 @@ let transcript_lines ?color ?diff_view ?diff_wrap ?find ?subagent_costs
     Tui.render_lines ~color ~width ~height tui
     |> List.filteri (fun i _ -> i < max 0 (height - 6))
   else
-    Tui_message.render_messages ~color ~theme:tui.theme
+    Tui_message.render_messages ~color ~theme:tui.theme ~animations:(animations_of tui)
       ?model_name:
         (if tui.model_label <> "" then Some tui.model_label else None)
       ~thinking:(if tui.thinking_show then Tui_message.Show else Hide)
@@ -1467,7 +1472,7 @@ let transcript_lines ?color ?diff_view ?diff_wrap ?find ?subagent_costs
            (* live parts only; the agent/model footer settles
               with the completed message *)
            let lines =
-             Tui_message.message_lines ~color ~theme:tui.theme
+             Tui_message.message_lines ~color ~theme:tui.theme ~animations:(animations_of tui)
                ~thinking:
                  (if tui.thinking_show then Tui_message.Show else Hide)
                ~verbosity:(verbosity_of_tui tui)
@@ -1498,7 +1503,7 @@ let transcript_total ?color ?diff_view ?diff_wrap ?find ?subagent_costs
       |> List.filteri (fun i _ -> i < max 0 (height - 6)))
   else
     let hist_total, _, _ =
-      Tui_message.render_messages_window ~color ~theme:tui.theme
+      Tui_message.render_messages_window ~color ~theme:tui.theme ~animations:(animations_of tui)
         ?model_name:
           (if tui.model_label <> "" then Some tui.model_label else None)
         ~thinking:(if tui.thinking_show then Tui_message.Show else Hide)
@@ -1520,7 +1525,7 @@ let transcript_total ?color ?diff_view ?diff_wrap ?find ?subagent_costs
       | None -> 0
       | Some message ->
           let lines =
-            Tui_message.message_lines ~color ~theme:tui.theme
+            Tui_message.message_lines ~color ~theme:tui.theme ~animations:(animations_of tui)
               ~thinking:
                 (if tui.thinking_show then Tui_message.Show else Hide)
               ~verbosity:(verbosity_of_tui tui)
@@ -1547,7 +1552,7 @@ let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lin
     | None -> []
     | Some message ->
         let lines =
-          Tui_message.message_lines ~color ~theme:tui.theme
+          Tui_message.message_lines ~color ~theme:tui.theme ~animations:(animations_of tui)
             ~thinking:(if tui.thinking_show then Tui_message.Show else Hide)
       ~verbosity:(verbosity_of_tui tui) ~grouping:(grouping_of_tui tui)
       ~markdown:(markdown_of_tui tui)
@@ -1560,7 +1565,7 @@ let transcript_body_window ?color ?copied_id ?diff_view ?diff_wrap ?(pending_lin
      history, then merge the (small) live tail and re-slice:
      total = 1 pad + history_total + live_len *)
   let hist_total, _, hist_window =
-    Tui_message.render_messages_window ~color ~theme:tui.theme
+    Tui_message.render_messages_window ~color ~theme:tui.theme ~animations:(animations_of tui)
       ?model_name:
         (if tui.model_label <> "" then Some tui.model_label else None)
       ~thinking:(if tui.thinking_show then Tui_message.Show else Hide)
@@ -1631,7 +1636,7 @@ let render_lines ?color ~width ~height state =
                        ~armed:(state.interrupt_armed_at <> None) ()
                    in
                    " "
-                   ^ Tui_message.knight_rider_line ~color ~theme:tui.theme
+                   ^ Tui_message.knight_rider_line ~color ~theme:tui.theme ~animations:(animations_of tui)
                        ~frame:state.frame ~fg:(Tui.agent_color tui) ()
                    ^ " " ^ hint
                    ^ String.make

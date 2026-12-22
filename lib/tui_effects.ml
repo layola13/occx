@@ -579,7 +579,12 @@ let rec mkdir_p dir =
    An edit whose result fails decode is not written either.
    Writing goes through a temp file + rename so a crash cannot
    truncate the user's TUI config. *)
-let update_config ~path config apply =
+let update_config_error = "Failed to update CLI config"
+
+(* (config, error): error is the cli config.ts update() failure
+   message; callers toast it (dialog-config.tsx .catch(toast.error),
+   app.toggle.* likewise) and the stored value stays put. *)
+let update_config_result ~path config apply =
   let disk =
     match read_config_file path with
     | `Missing ->
@@ -598,7 +603,7 @@ let update_config ~path config apply =
         | _ -> None)
   in
   match disk with
-  | None -> config
+  | None -> (config, Some update_config_error)
   | Some raw ->
       let content = cli_config_content () in
       let current =
@@ -611,7 +616,7 @@ let update_config ~path config apply =
        | None ->
            (* last was already replaced by the pre-edit load. *)
            ignore (remember_last path current);
-           config
+           (config, Some update_config_error)
        | Some next ->
            let rec edits path before after =
              if before = after then []
@@ -664,24 +669,35 @@ let update_config ~path config apply =
                  | None -> remove_path document edit_path)
                raw (edits [] current next)
            in
-           mkdir_p (Filename.dirname path);
-           let tmp = path ^ ".tmp" in
-           let channel = open_out_bin tmp in
-           Fun.protect
-             ~finally:(fun () -> close_out_noerr channel)
-             (fun () ->
-               output_string channel (Json.to_string_pretty written);
-               output_char channel '\n');
-           Unix.rename tmp path;
-           remember_last path
-             (merge_cli_config
-                (Option.value (decode_cli_config written)
-                   ~default:(Json.Object []))
-                content))
+           match
+             mkdir_p (Filename.dirname path);
+             let tmp = path ^ ".tmp" in
+             let channel = open_out_bin tmp in
+             Fun.protect
+               ~finally:(fun () -> close_out_noerr channel)
+               (fun () ->
+                 output_string channel (Json.to_string_pretty written);
+                 output_char channel '\n');
+             Unix.rename tmp path
+           with
+           | () ->
+               ( remember_last path
+                   (merge_cli_config
+                      (Option.value (decode_cli_config written)
+                         ~default:(Json.Object []))
+                      content),
+                 None )
+           | exception _ -> (config, Some update_config_error))
+
+let update_config ~path config apply =
+  fst (update_config_result ~path config apply)
+
+let save_setting_result ~path config (setting : Tui_dialogs.setting) value =
+  update_config_result ~path config (fun current ->
+      set_path current setting.path (json_of_setting_value value))
 
 let save_setting ~path config (setting : Tui_dialogs.setting) value =
-  update_config ~path config (fun current ->
-      set_path current setting.path (json_of_setting_value value))
+  fst (save_setting_result ~path config setting value)
 
 let find_setting id =
   List.find_opt

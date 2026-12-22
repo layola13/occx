@@ -15,6 +15,106 @@ type mcp_server = {
   integration_id : string option;
 }
 
+(* Rich panel line segment (dialog-status.tsx: colored bullet,
+   bold name, muted detail). fg None = theme text.base. *)
+type panel_segment = {
+  seg_text : string;
+  seg_fg : Tui_theme.color option;
+  seg_bold : bool;
+}
+
+let segment ?fg ?(bold = false) seg_text = { seg_text; seg_fg = fg; seg_bold = bold }
+
+(* Word-wrap rich segments to [width] cells (wrapMode="word"):
+   greedy words, hard-break overlong words, explicit newlines
+   break. A leading segment ending in a space (the status
+   bullet "• ") sets the hanging indent for wrapped lines, so
+   continuations align under the name, not the bullet
+   (dialog-status.tsx row gap=1, bullet flexShrink=0). *)
+let wrap_panel_segments ~width segments =
+  if width <= 0 then [ segments ]
+  else
+    let hang =
+      match segments with
+      | first :: _
+        when String.length first.seg_text > 0
+             && first.seg_text.[String.length first.seg_text - 1] = ' ' ->
+          Tui.text_width first.seg_text
+      | _ -> 0
+    in
+    (* tokens: `Word seg | `Break *)
+    let tokens =
+      segments
+      |> List.concat_map (fun seg ->
+             seg.seg_text |> String.split_on_char '
+'
+             |> List.mapi (fun i part -> (i, part))
+             |> List.concat_map (fun (i, part) ->
+                    (if i > 0 then [ `Break ] else [])
+                    @ (part |> String.split_on_char ' '
+                       |> List.filter (( <> ) "")
+                       |> List.map (fun word ->
+                              `Word { seg with seg_text = word }))))
+    in
+    let rec hard_break word limit acc =
+      if Tui.text_width word.seg_text <= limit then List.rev (word :: acc)
+      else
+        let head = Tui.truncate limit word.seg_text in
+        let head = if head = "" then String.sub word.seg_text 0 1 else head in
+        let rest =
+          String.sub word.seg_text (String.length head)
+            (String.length word.seg_text - String.length head)
+        in
+        hard_break { word with seg_text = rest } (max 1 (width - hang))
+          ({ word with seg_text = head } :: acc)
+    in
+    let lines, current, _ =
+      List.fold_left
+        (fun (lines, current, used) token ->
+          match token with
+          | `Break -> (List.rev current :: lines, [], hang)
+          | `Word word ->
+              let word_width = Tui.text_width word.seg_text in
+              let space = if current = [] then 0 else 1 in
+              if used + space + word_width <= width then
+                let word =
+                  if space = 1 then
+                    { word with seg_text = " " ^ word.seg_text }
+                  else word
+                in
+                (lines, word :: current, used + space + word_width)
+              else if word_width <= width - hang then
+                ( List.rev current :: lines,
+                  [ word ],
+                  hang + word_width )
+              else
+                (* overlong word: fill the current line's rest is
+                   not word-wrap; break to a fresh line and
+                   hard-break there *)
+                let lines =
+                  if current = [] then lines
+                  else List.rev current :: lines
+                in
+                let pieces = hard_break word (max 1 (width - hang)) [] in
+                let rec emit lines = function
+                  | [] -> (lines, [], hang)
+                  | [ last ] ->
+                      ( lines,
+                        [ last ],
+                        hang + Tui.text_width last.seg_text )
+                  | piece :: rest -> emit ([ piece ] :: lines) rest
+                in
+                emit lines pieces)
+        ([], [], 0) tokens
+    in
+    let lines = List.rev (List.rev current :: lines) in
+    (* hanging indent on continuation lines *)
+    List.mapi
+      (fun i line ->
+        if i = 0 || hang = 0 || line = [] then line
+        else segment (String.make hang ' ') :: line)
+      lines
+
 (* --- DialogHelp --- *)
 
 let help_title = "Help"
@@ -33,28 +133,53 @@ let help_step = function
 
 let status_title = "Status"
 
+(* dialog-status.tsx detail Switch: connected / failed error /
+   disabled / needs_auth error, fallback the raw status *)
+let status_detail (server : mcp_server) =
+  match server.status with
+  | "connected" -> I18n.tr "Connected"
+  | "failed" -> Option.value server.error ~default:""
+  | "disabled" -> "Disabled in configuration"
+  | "needs_auth" ->
+      "Needs authentication: " ^ Option.value server.error ~default:""
+  | other -> other
+
+let status_header servers =
+  Printf.sprintf "%d MCP server%s" (List.length servers)
+    (if List.length servers = 1 then "" else "s")
+
 let status_lines servers =
   match servers with
   | [] -> [ "No MCP servers" ]
   | _ ->
-      let header =
-        Printf.sprintf "%d MCP server%s" (List.length servers)
-          (if List.length servers = 1 then "" else "s")
-      in
-      header
+      status_header servers
       :: List.map
            (fun (server : mcp_server) ->
-             let detail =
+             "• " ^ server.name ^ " " ^ status_detail server)
+           servers
+
+(* dialog-status.tsx colors: bullet success/error/warning/muted
+   by status, name bold text.base, detail text.muted *)
+let status_segments theme servers =
+  match servers with
+  | [] -> [ [ segment "No MCP servers" ] ]
+  | _ ->
+      [ segment (status_header servers) ]
+      :: List.map
+           (fun (server : mcp_server) ->
+             let bullet_fg =
                match server.status with
-               | "connected" -> (I18n.tr "Connected")
-               | "failed" -> Option.value server.error ~default:"failed"
-               | "disabled" -> "Disabled in configuration"
-               | "needs_auth" ->
-                   "Needs authentication: "
-                   ^ Option.value server.error ~default:""
-               | other -> other
+               | "connected" -> theme.Tui_theme.text_feedback_success.base
+               | "failed" -> theme.Tui_theme.text_feedback_error.base
+               | "needs_auth" -> theme.Tui_theme.text_feedback_warning.base
+               | _ -> theme.Tui_theme.text_muted
              in
-             "• " ^ server.name ^ " " ^ detail)
+             [
+               segment ~fg:bullet_fg "• ";
+               segment ~bold:true server.name;
+               segment ~fg:theme.Tui_theme.text_muted
+                 (" " ^ status_detail server);
+             ])
            servers
 
 (* --- DialogDebug --- *)
@@ -798,6 +923,7 @@ type panel = {
   title : string;
   close_label : string;
   lines : string list;
+  rich_lines : panel_segment list list option;
   muted_lines : int list; (* line indices in muted color *)
   footer_actions : (string * string) list;
   footer_secondary : int; (* leading actions on the left *)
@@ -808,13 +934,14 @@ type panel = {
 }
 
 let make_panel ?(close_label = "esc") ?(footer_actions = [])
-    ?(footer_secondary = 0) ?(muted_lines = [])
+    ?(footer_secondary = 0) ?(muted_lines = []) ?rich_lines
     ?(size = Tui_dialog.Medium) ?(new_designs = true)
     ?(theme = Tui_theme.default) ?(color_enabled = true) ~title lines =
   {
     title;
     close_label;
     lines;
+    rich_lines;
     muted_lines;
     footer_actions;
     footer_secondary;
@@ -831,7 +958,10 @@ let help_panel ?theme ?color_enabled palette_shortcut =
     [ help_text palette_shortcut ]
 
 let status_panel ?theme ?color_enabled servers =
-  make_panel ?theme ?color_enabled ~title:status_title (status_lines servers)
+  let theme_value = Option.value theme ~default:Tui_theme.default in
+  make_panel ?theme ?color_enabled ~title:status_title
+    ~rich_lines:(status_segments theme_value servers)
+    (status_lines servers)
 
 let debug_panel ?theme ?color_enabled ~new_designs ~copied entries =
   make_panel ?theme ?color_enabled ~title:debug_title
@@ -878,18 +1008,36 @@ let render_panel_lines ~width ~height (panel : panel) =
       ]
   in
   let body =
-    panel.lines
-    |> List.mapi (fun index line ->
-           let visible = Tui.truncate (box_width - (inset * 2)) line in
-           let fg =
-             if List.mem index panel.muted_lines then theme.text_muted
-             else theme.text_base
-           in
-           dialog_line
-             [
-               (inset, styled ~bg (String.make inset ' '));
-               (Tui.text_width visible, styled ~fg ~bg visible);
-             ])
+    match panel.rich_lines with
+    | Some rich ->
+        rich
+        |> List.concat_map (fun segments ->
+               wrap_panel_segments
+                 ~width:(max 1 (box_width - (inset * 2)))
+                 segments)
+        |> List.map (fun segments ->
+               dialog_line
+                 ((inset, styled ~bg (String.make inset ' '))
+                  :: List.map
+                       (fun seg ->
+                         ( Tui.text_width seg.seg_text,
+                           styled
+                             ~fg:(Option.value seg.seg_fg ~default:theme.text_base)
+                             ~bg ~bold:seg.seg_bold seg.seg_text ))
+                       segments))
+    | None ->
+        panel.lines
+        |> List.mapi (fun index line ->
+               let visible = Tui.truncate (box_width - (inset * 2)) line in
+               let fg =
+                 if List.mem index panel.muted_lines then theme.text_muted
+                 else theme.text_base
+               in
+               dialog_line
+                 [
+                   (inset, styled ~bg (String.make inset ' '));
+                   (Tui.text_width visible, styled ~fg ~bg visible);
+                 ])
   in
   let footer =
     match panel.footer_actions with
