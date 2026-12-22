@@ -941,6 +941,21 @@ let step_view view key =
   let is_textual =
     match field with Some field -> textual field | None -> false
   in
+  (* form.tsx keymap interceptor: while the custom row is
+     selected (other()) and the edit is not open, a typed
+     character is consumed as custom input before the plain
+     layer's h/l tab, j/k selection and digit-pick commands
+     can see it -- typing "j" there starts the answer "j",
+     it does not move. Arrows still navigate. Mini keeps its
+     own h/l navigation (mini_live translates them to arrows
+     before delegating), so this is the session form only. *)
+  let on_custom =
+    match field with
+    | Some field ->
+        has_custom field && (not is_textual) && not view.editing
+        && view.selected = List.length (rows_of view field)
+    | None -> false
+  in
   (* form.tsx keymap layers: the editing/textual layer
      (priority 1) owns escape/tab/shift-tab/up/return and
      prompt.clear (ctrl+c); the plain layer owns app.exit
@@ -976,9 +991,15 @@ let step_view view key =
   | Shift_tab_key ->
       if view.editing || is_textual then (submit_input view (-1), None)
       else (focus_tab view (view.tab - 1), None)
-  | Left_key | Char_key "h" when not view.editing && not is_textual ->
+  | Left_key when not view.editing && not is_textual ->
       (focus_tab view (view.tab - 1), None)
-  | Right_key | Char_key "l" when not view.editing && not is_textual ->
+  | Char_key "h"
+    when not view.editing && not is_textual && not on_custom ->
+      (focus_tab view (view.tab - 1), None)
+  | Right_key when not view.editing && not is_textual ->
+      (focus_tab view (view.tab + 1), None)
+  | Char_key "l"
+    when not view.editing && not is_textual && not on_custom ->
       (focus_tab view (view.tab + 1), None)
   | _ -> (
       match field with
@@ -1050,12 +1071,14 @@ let step_view view key =
           | Down_key ->
               if view.editing || is_textual then (view, None)
               else (move 1, None)
-          | Char_key "k" when not is_textual && not view.editing ->
+          | Char_key "k"
+            when not is_textual && not view.editing && not on_custom ->
               (move (-1), None)
-          | Char_key "j" when not is_textual && not view.editing ->
+          | Char_key "j"
+            when not is_textual && not view.editing && not on_custom ->
               (move 1, None)
           | Char_key digit
-            when (not is_textual) && not view.editing
+            when (not is_textual) && not view.editing && not on_custom
                  && String.length digit = 1
                  && digit.[0] >= '1' && digit.[0] <= '9' ->
               let index = Char.code digit.[0] - Char.code '1' in

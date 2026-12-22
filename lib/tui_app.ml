@@ -6349,7 +6349,21 @@ let palette_dialog_of state ?(filter = "") ?remote_session
     ~has_session_media:(!session_gallery_nonempty_hook state)
     ~has_pip:(state.pip_item <> None)
     ~has_highlights:(state.screens.highlights_items <> [])
-    ~sidebar_open:state.sidebar.visible
+    ~sidebar_open:
+      (* routes/session/sidebar.rs toggle_title(place): the
+         palette says what the toggle will do, from where the
+         sidebar actually is -- narrow auto / config hide /
+         child / a right pane holding the slot all read
+         "Show sidebar" even though the legacy visible flag
+         is still true *)
+      (let layout = layout state in
+       (not (is_home state))
+       && state.screens.plugin_panel = None
+       && (not state.terminal_active)
+       && (not (diff_panel_open state))
+       && (layout.sidebar_width > 0 || layout.sidebar_overlay)
+       && sidebar_shown_at ~width:(width state)
+            ~tabs_width:layout.tabs_width state)
     ~terminal_open:state.terminal_active
     ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
     ~has_image_attachments:(palette_has_media_attachments state)
@@ -27267,26 +27281,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                           },
                         Setting_changed
                           ("diffs.fullscreen", Tui_dialogs.SBool (not docked)) )
-                | Tui_dialog.Left | Tui_dialog.Right -> (
-                    (* file tree directory toggle for the selected
-                       file's parent chain *)
-                    match current_file with
-                    | None -> (state, Continue)
-                    | Some index ->
-                        let parents =
-                          Tui_feature.file_parent_directories tree index
-                        in
-                        (match List.rev parents with
-                         | parent :: _ ->
-                             ( reopen
-                                 {
-                                   state with
-                                   diff_expanded =
-                                     Tui_feature.toggle_directory tree
-                                       state.diff_expanded (Some parent);
-                                 },
-                               Continue )
-                         | [] -> (state, Continue)))
+                (* diffs/keys.rs: no left/right action -- the
+                   file tree is mouse-controlled (diff.expand /
+                   diff.collapse are deprecated "none"); an
+                   unbound arrow does nothing here. A user
+                   binding of an arrow to a diff.* command was
+                   already taken by the bound branches above. *)
                 | _ -> (state, Continue))
             | Plugins -> (
                 (* plugins.tsx: DialogSelect + ctrl+a internal,

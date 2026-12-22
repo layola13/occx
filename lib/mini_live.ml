@@ -2069,6 +2069,22 @@ let rec step_form_view state key =
         else step_form_view_step state view key)
 
 and step_form_view_step state view key =
+      (* mini h/l are tab navigation even on the custom row
+         (footers/mod.rs form_key); the session form's typing
+         interceptor would eat them as custom input, so a
+         non-editing, non-textual h/l delegates as an arrow.
+         While editing or on a textual field they are text. *)
+      let key =
+        if view.editing then key
+        else
+          match Form_present.current_field view with
+          | Some field when Form_present.textual field -> key
+          | _ -> (
+              match key with
+              | Mini.Char "h" -> Mini.Left
+              | Mini.Char "l" -> Mini.Right
+              | k -> k)
+      in
       let view_key =
         match key with
         | Mini.Tab -> Some Form_present.Tab_key
