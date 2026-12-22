@@ -524,6 +524,14 @@ type state = {
      base session id, renderer path) *)
   split_pick : (split_direction * string * string option) option;
   pending_steer_target : string option;
+  (* routes/session session.undo while running (interrupt, wait,
+     then revert.stage) and prompt/index.tsx interrupt take-back
+     (stage files:false, then commit): the revert lands when the
+     interrupted drive settles, not at the keypress. (session id,
+     message id, commit); an empty message id is the plain
+     interrupt sentinel, so a repeated press while stopping does
+     not arm a take-back the first press declined. *)
+  interrupt_revert : (string * string * bool) option;
   compaction_queued : (string * int) option;
   location_unavailable : string option;
   workspace_recovery : bool;
@@ -3052,6 +3060,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       split = None;
       split_pick = None;
       pending_steer_target = None;
+      interrupt_revert = None;
       compaction_queued = None;
       location_unavailable = None;
       workspace_recovery = false;
@@ -8462,6 +8471,184 @@ let admit_pending ?(mentions = []) state ~delivery ~text ~files =
   else
     { (clear_message_navigation state) with queued = state.queued @ [ entry ]; transcript_offset = None }
 
+(* undoPending (routes/session): cancel the inbox item and append
+   the restored prompt after anything already typed
+   (appendToSessionPrompt/appendPrompt, redoable:false -- no
+   revert is staged, so redo has nothing to take back). The
+   restored file/mention chips shift by the separator, existing
+   chips stay, and the composer returns to normal mode. *)
+let append_pending_prompt state entry =
+  let draft = state.input.text in
+  let offset = if draft = "" then 0 else String.length draft + 2 in
+  let text = Tui_feature.append_prompt draft entry.pending_text in
+  let files =
+    state.input.files
+    @ List.map
+        (fun (f : Tui_input.file_chip) ->
+          {
+            f with
+            Tui_input.start = f.Tui_input.start + offset;
+            stop = f.Tui_input.stop + offset;
+          })
+        entry.pending_files
+  in
+  let mentions =
+    state.input.mentions
+    @ List.map
+        (fun (m : Tui_input.mention) ->
+          {
+            m with
+            Tui_input.start = m.Tui_input.start + offset;
+            stop = m.Tui_input.stop + offset;
+          })
+        entry.pending_mentions
+  in
+  sync_input
+    {
+      state with
+      input =
+        {
+          state.input with
+          text;
+          cursor = String.length text;
+          mode = Tui_input.Normal;
+          files;
+          mentions;
+          anchor = None;
+          autocomplete = None;
+          history_index = 0;
+          draft = None;
+        };
+    }
+
+let undo_pending_entry state entry =
+  !pending_update_hook entry.pending_session_id entry.pending_id `Cancel;
+  let state =
+    {
+      state with
+      queued =
+        List.filter (fun e -> e.pending_id <> entry.pending_id) state.queued;
+    }
+  in
+  append_pending_prompt state entry
+
+(* prompt/index.tsx interrupt take-back eligibility, judged at
+   the press: an empty composer and no pending prompt means the
+   user has not moved on; the target is the last user message.
+   Whether the model already answered is judged again at settle
+   ([apply_interrupt_revert]), as the original judges it after
+   the wait. *)
+let interrupt_takeback_target state =
+  if
+    Fuzzy.trim_js state.input.text <> ""
+    || pending_for_current state <> []
+  then None
+  else
+    Session.history (tui state).Tui.session
+    |> List.rev
+    |> List.find_opt (fun message -> Message.type_name message = "user")
+    |> Option.map Message.id
+
+(* The settle half of session.undo-while-running and of the
+   interrupt take-back: stage the revert at the armed message
+   (and commit it at once for a take-back, dropping the prompt
+   for good), then append the restored prompt to that session's
+   composer -- or its stashed draft when another tab is current
+   (appendToSessionPrompt). A take-back whose turn answered with
+   text or a tool call (or was a shell/compaction/synthetic run)
+   stages nothing: the plain interrupt stands. *)
+let apply_interrupt_revert state session =
+  match state.interrupt_revert with
+  | Some (session_id, message_id, commit)
+    when session_id = Session.id session ->
+      let state = { state with interrupt_revert = None } in
+      if message_id = "" then state
+      else
+        let history = Session.history session in
+        let rec split index = function
+          | [] -> None
+          | message :: rest ->
+              if Message.id message = message_id then Some (message, rest)
+              else split (index + 1) rest
+        in
+        (match split 0 history with
+         | Some (message, after)
+           when Message.type_name message = "user" ->
+             let answered =
+               commit
+               && List.exists
+                    (fun item ->
+                      match item with
+                      | Message.Shell _ | Message.Compaction _
+                      | Message.Synthetic _ ->
+                          true
+                      | Message.Assistant assistant ->
+                          List.exists
+                            (function
+                              | Message.Tool _ -> true
+                              | Message.Text part ->
+                                  Fuzzy.trim_js part.text <> ""
+                              | _ -> false)
+                            assistant.content
+                      | _ -> false)
+                    after
+             in
+             if answered then state
+             else begin
+               session.Session.revert <-
+                 Some
+                   {
+                     Session.messageID = message_id;
+                     partID = None;
+                     snapshot = None;
+                     files = None;
+                   };
+               Session.touch session;
+               if commit then commit_staged_revert session;
+               let entry = Prompt_attach.restored_prompt_entry message in
+               let text = Tui_feature.restored_prompt_text message in
+               if Session.id (tui state).Tui.session = session_id then
+                 revert_settled state ?restored_entry:entry
+                   ~restored_prompt:text
+               else
+                 (* appendToSessionPrompt on an unmounted composer
+                    writes the session's stashed draft *)
+                 let draft =
+                   match List.assoc_opt session_id state.tab_drafts with
+                   | Some draft -> draft
+                   | None -> Tui_input.fresh state.input
+                 in
+                 let draft =
+                   match (entry, text) with
+                   | Some (entry : Tui_input.history_entry), _
+                     when entry.text <> "" ->
+                       Tui_input.append_entry draft entry
+                   | _, Some text when text <> "" ->
+                       let merged =
+                         Tui_feature.append_prompt draft.Tui_input.text text
+                       in
+                       {
+                         draft with
+                         Tui_input.text = merged;
+                         cursor = String.length merged;
+                         mode = Tui_input.Normal;
+                       }
+                   | _ -> draft
+                 in
+                 if draft.Tui_input.text = "" then state
+                 else
+                   {
+                     state with
+                     tab_drafts =
+                       (session_id, draft)
+                       :: List.filter
+                            (fun (id, _) -> id <> session_id)
+                            state.tab_drafts;
+                   }
+             end
+         | _ -> state)
+  | _ -> state
+
 (* Command dispatch: commands this layer can perform itself
    (dialogs, sidebar, composer, theme, exit, editor) are done;
    everything else is returned for the caller, as Tui_live does. *)
@@ -9230,63 +9417,88 @@ and dispatch_command state command =
   | "session.timeline" -> (open_dialog state Timeline, Continue)
   | "session.fork" -> (open_dialog state Fork, Continue)
   | "session.undo" ->
-      (* session.undo: stage a revert at the last user message
-         before the current boundary (repeated undo walks back),
-         restoring its prompt to the composer. The truncation
-         itself commits at the next prompt admission. *)
-      if is_running state then (state, Continue)
-      else
-        let session = (tui state).Tui.session in
-        let history = Session.history session in
-        let boundary =
-          match session.Session.revert with
-          | None -> List.length history
-          | Some revert ->
-              let rec find index = function
-                | [] -> List.length history
-                | message :: rest ->
-                    if Message.id message = revert.Session.messageID then index
-                    else find (index + 1) rest
-              in
-              find 0 history
-        in
-        let rec last_user index = function
-          | [] -> None
-          | message :: rest ->
-              if index >= boundary then None
-              else
-                match last_user (index + 1) rest with
-                | Some _ as found -> found
-                | None ->
-                    (* routes/session undo: last user message with
-                       non-empty trimmed text *)
-                    if
-                      Message.type_name message = "user"
-                      && Fuzzy.trim_js (Message.text_of message) <> ""
-                    then Some message
-                    else None
-        in
-        (match last_user 0 history with
-         | None ->
-             ( show_toast state
-                 (Tui_screens.toast_make ~duration_ms:3000
-                    ~variant:Tui_screens.Toast_error "Nothing to undo"),
-               Continue )
-         | Some message ->
-             session.Session.revert <-
-               Some
-                 {
-                   Session.messageID = Message.id message;
-                   partID = None;
-                   snapshot = None;
-                   files = None;
-                 };
-             Session.touch session;
-             ( revert_settled state
-                 ?restored_entry:
-                   (Prompt_attach.restored_prompt_entry message)
-                 ~restored_prompt:(Tui_feature.restored_prompt_text message),
-               Continue ))
+      (* routes/session session.undo: the last user message with
+         non-empty trimmed text before the current revert boundary
+         (repeated undo walks back). A pending (queued/steer) one
+         is undone by cancelling its inbox item, never by staging
+         a revert; a settled one stages the revert (truncation
+         commits at the next prompt admission) -- while a turn is
+         running, interrupt first and stage once it settles
+         ([apply_interrupt_revert]), restoring its prompt to the
+         composer either way. *)
+      let session = (tui state).Tui.session in
+      let pending =
+        if session.Session.revert <> None then None
+        else
+          pending_for_current state
+          |> List.map snd
+          |> List.filter (fun entry ->
+                 Fuzzy.trim_js entry.pending_text <> "")
+          |> List.rev
+          |> (function entry :: _ -> Some entry | [] -> None)
+      in
+      (match pending with
+       | Some entry -> (undo_pending_entry state entry, Continue)
+       | None ->
+           let history = Session.history session in
+           let boundary =
+             match session.Session.revert with
+             | None -> List.length history
+             | Some revert ->
+                 let rec find index = function
+                   | [] -> List.length history
+                   | message :: rest ->
+                       if Message.id message = revert.Session.messageID
+                       then index
+                       else find (index + 1) rest
+                 in
+                 find 0 history
+           in
+           let rec last_user index = function
+             | [] -> None
+             | message :: rest ->
+                 if index >= boundary then None
+                 else
+                   match last_user (index + 1) rest with
+                   | Some _ as found -> found
+                   | None ->
+                       if
+                         Message.type_name message = "user"
+                         && Fuzzy.trim_js (Message.text_of message) <> ""
+                       then Some message
+                       else None
+           in
+           (match last_user 0 history with
+            | None ->
+                ( show_toast state
+                    (Tui_screens.toast_make ~duration_ms:3000
+                       ~variant:Tui_screens.Toast_error "Nothing to undo"),
+                  Continue )
+            | Some message ->
+                if is_running state then
+                  ( {
+                      state with
+                      interrupt_revert =
+                        Some (Session.id session, Message.id message, false);
+                    },
+                    Interrupt )
+                else begin
+                  session.Session.revert <-
+                    Some
+                      {
+                        Session.messageID = Message.id message;
+                        partID = None;
+                        snapshot = None;
+                        files = None;
+                      };
+                  Session.touch session;
+                  ( revert_settled state
+                      ?restored_entry:
+                        (Prompt_attach.restored_prompt_entry message)
+                      ~restored_prompt:
+                        (Tui_feature.restored_prompt_text message),
+                    Continue )
+                end))
   | "session.redo" ->
       (* session.redo: clear the staged revert; the restored
          prompt leaves the composer so resubmitting cannot
@@ -12667,6 +12879,25 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                     ~transport live0 prompt)
             in
             ignore (merge_live live);
+            (* session.undo / interrupt take-back: the wait is over,
+               stage (or commit) the armed revert and restore the
+               prompt before parked prompts drain -- their admission
+               commits a staged revert, as in the original. Persist
+               the staged/truncated session, which the settle above
+               saved before the revert landed. *)
+            let applied_revert =
+              with_state_lock (fun () ->
+                  match !state.interrupt_revert with
+                  | Some (armed_id, message_id, _)
+                    when armed_id = session_id ->
+                      state := apply_interrupt_revert !state drive_session;
+                      message_id <> ""
+                  | _ -> false)
+            in
+            if applied_revert then
+              (match on_settle with
+               | Some settle -> (try settle drive_session with _ -> ())
+               | None -> ());
             (* Drain this session's parked prompts (steer first,
                then one queue), admitting against the drive
                session even if another tab is current now. *)
@@ -26212,7 +26443,33 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       in
                       let state = { state with live } in
                       (match action with
-                       | Tui_live.Interrupt -> (state, Interrupt)
+                       | Tui_live.Interrupt ->
+                           (* prompt/index.tsx interrupt(): an early
+                              stop with an empty composer and no
+                              pending prompt takes the prompt back
+                              at settle; otherwise the plain
+                              interrupt stands (sentinel, so a
+                              repeated press while stopping arms
+                              nothing). An undo already armed for
+                              this settle keeps its revert. *)
+                           let state =
+                             if state.interrupt_revert <> None then state
+                             else
+                               let session_id =
+                                 Session.id (tui state).Tui.session
+                               in
+                               {
+                                 state with
+                                 interrupt_revert =
+                                   Some
+                                     ( session_id,
+                                       Option.value
+                                         (interrupt_takeback_target state)
+                                         ~default:"",
+                                       true );
+                               }
+                           in
+                           (state, Interrupt)
                        | _ -> (state, Continue))
                     else
                       (* Foreign-owned turn (reopened session):
