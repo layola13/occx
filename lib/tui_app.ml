@@ -4748,6 +4748,15 @@ let setting_save_failed state settings_stored message =
     (Tui_screens.toast_make ~variant:Tui_screens.Toast_error message)
 
 
+(* dialogs/debug.rs copy(): the copied mark and the info toast
+   are optimistic here, so a failed clipboard write reverts
+   the mark and replaces the toast with the error *)
+let debug_copy_failed state =
+  show_toast
+    { state with debug_copied = false }
+    (Tui_screens.toast_make ~variant:Tui_screens.Toast_error
+       Tui_dialogs.copy_failed_toast)
+
 let set_toast state toast =
   match toast with
   | None ->
@@ -6287,6 +6296,7 @@ let open_dialog state kind =
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Sessions
           ~title:(I18n.tr "Timeline") ~title_placeholder:(I18n.tr "Search timeline")
           ~size:Tui_dialog.Large ~search_in_title:true ~flat:true
+          ~preserve_selection:true
           (user_message_options state)
     | Fork ->
         (* dialog-fork.tsx: Full session first, then user messages

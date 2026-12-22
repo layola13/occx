@@ -1968,6 +1968,7 @@ let session_dialog ?theme ?color_enabled ?current ?(all_projects = false)
              "Search sessions in " ^ name
          | _ -> (I18n.tr "Search sessions"))
       ~size:Large ~search_in_title:true ~skip_filter:true ~focus_current:false
+      ~preserve_selection:true
       ~new_designs
       ~empty_view:message ~no_match_view:message
       ~empty_error:message_error
@@ -2109,19 +2110,43 @@ let with_filter (state : state) filter =
       in
       find 0 options
     in
-    (* ui/select.rs options_changed: a remembered row that is
-       gone reconciles to the clamped index, never past the end
-       of the cleared list; a focusTarget/current that is gone
-       leaves that preserved/clamped selection standing. *)
+    (* ui/select.rs options_changed: the remembered row is kept
+       by value unless preserveSelection is off AND there is no
+       focusTarget/current to reselect (current() is None) --
+       only then does the index merely clamp (palette). A
+       remembered row that is gone reconciles to the clamped
+       index, never past the end of the cleared list; a
+       focusTarget/current that is gone leaves that
+       preserved/clamped selection standing. A value shown in
+       several categories keeps its copy in the remembered
+       category (index_in), not the first copy. *)
     let clamped =
       let count = List.length (visible_options { state with filter = "" }) in
       max 0 (min state.selected (max 0 (count - 1)))
     in
+    let find_in_category (previous : item) =
+      let options = visible_options { state with filter = "" } in
+      let copies =
+        List.filter_map
+          (fun (index, (item : item)) ->
+            if item.value = previous.value then Some (index, item)
+            else None)
+          (List.mapi (fun index item -> (index, item)) options)
+      in
+      match
+        List.find_opt
+          (fun (_, item) -> item.category = previous.category)
+          copies
+      with
+      | Some (index, _) -> Some index
+      | None -> (
+          match copies with (index, _) :: _ -> Some index | [] -> None)
+    in
     let preserved =
-      if state.preserve_selection || not state.focus_current then
+      if state.preserve_selection || target <> None then
         match selected_option state with
         | Some previous -> (
-            match find_value previous.value with
+            match find_in_category previous with
             | Some index -> index
             | None -> clamped)
         | None -> clamped

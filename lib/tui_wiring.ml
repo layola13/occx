@@ -5087,11 +5087,15 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                true
              end
              else if starts "message.copy:" then begin
+               (* dialogs/message.rs copy(): a failed write toasts
+                  the clipboard error and the dialog stays open *)
                if not (hooks.on_copy_message !state (arg "message.copy:"))
                then
                  state :=
-                   Tui_app.set_toast !state
-                     (Some "Failed to copy message");
+                   Tui_app.show_toast !state
+                     (Tui_screens.toast_make
+                        ~variant:Tui_screens.Toast_error
+                        Tui_dialogs.copy_failed_toast);
                true
              end
              else if
@@ -5622,9 +5626,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
              true
          | Debug_copy text ->
              if not (hooks.on_debug_copy text) then
-               state :=
-                 Tui_app.set_toast !state
-                   (Some "Failed to copy debug info");
+               state := Tui_app.debug_copy_failed !state;
              true
          | Rename_submit (session_id, title) ->
              (match hooks.on_rename_submit session_id title with

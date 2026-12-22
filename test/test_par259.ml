@@ -239,7 +239,9 @@ let () =
     = Some "data:image/png;base64,AAAA");
   (* usage-limits *)
   check "format dollars"
-    (Tui_util.format_dollars (-0.) = "-$0"
+    (* dialogs/usage.rs format_dollars: sign is value < 0, so
+       -0 reads $0 (par323) *)
+    (Tui_util.format_dollars (-0.) = "$0"
     && Tui_util.format_dollars 0.005 = "<$0.01"
     && Tui_util.format_dollars 1234.5 = "$1,234.50"
     && Tui_util.format_dollars 5. = "$5");

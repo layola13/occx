@@ -435,7 +435,8 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
   let dialog =
     Tui_dialog.create ?theme ?color_enabled ~new_designs
       ~kind:Tui_dialog.Commands ~title:integration.name
-      ~title_placeholder:"Search" ~focus_current:false options
+      ~title_placeholder:"Search" ~focus_current:false
+      ~preserve_selection:true options
   in
   let dialog = { dialog with Tui_dialog.filter } in
   let visible = Tui_dialog.visible_options dialog in

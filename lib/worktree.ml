@@ -243,9 +243,12 @@ let slug_create () =
   ^ "-"
   ^ slug_nouns.(Random.int (Array.length slug_nouns))
 
-(* dialog-worktree-name.tsx slugify *)
+(* dialogs/worktree_name.rs slugify: trim, then Unicode
+   to_lowercase -- a Kelvin sign becomes the ASCII k it
+   lowercases to, and İ keeps its i, instead of both reading
+   as separators byte-wise *)
 let slugify input =
-  let input = String.lowercase_ascii (trim input) in
+  let input = Fuzzy.lowercase_string (trim input) in
   let buffer = Buffer.create (String.length input) in
   let dash = ref true (* leading dashes are stripped *) in
   String.iter

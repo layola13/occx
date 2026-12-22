@@ -107,7 +107,12 @@ let () =
     { commands with filter = "beta"; selected = 10; preserve_selection = false }
   in
   let cleared = Tui_dialog.with_filter stale "" in
-  check "clear clamps a stale index" (cleared.selected = 2);
+  (* par323: options_changed keeps the remembered row whenever
+     a current exists to reselect, preserveSelection or not;
+     the gone current leaves Beta standing at its cleared
+     index instead of the clamped stale index *)
+  check "clear keeps remembered row over stale index"
+    (cleared.selected = 1);
 
   (* --- connect link rows --- *)
   let wide =
