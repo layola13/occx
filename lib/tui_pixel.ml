@@ -1937,7 +1937,7 @@ let help_image ?base ?(new_designs = true) ~theme ~width ~height
 
 (* DialogStatus: medium; bullet colored by status, bold name,
    muted detail word-wrapped in the column after bullet+gap. *)
-let status_image ?base ~theme ~width ~height servers =
+let status_image ?base ?(new_designs = true) ~theme ~width ~height servers =
   let bg = theme.Tui_theme.dialog_background_base in
   let bw = box_width ~width Tui_dialog.Medium in
   let inner = max 0 (bw - (2 * inset)) in
@@ -1948,15 +1948,10 @@ let status_image ?base ~theme ~width ~height servers =
     | "needs_auth" -> theme.text_feedback_warning.base
     | _ -> theme.text_muted
   in
-  let detail (server : Tui_dialogs.mcp_server) =
-    match server.status with
-    | "connected" -> (I18n.tr "Connected")
-    | "failed" -> Option.value server.error ~default:"failed"
-    | "disabled" -> "Disabled in configuration"
-    | "needs_auth" ->
-        "Needs authentication: " ^ Option.value server.error ~default:""
-    | other -> other
-  in
+  (* dialog-status.tsx detail Switch, shared with the panel
+     rendering: a failed server shows its error text (empty
+     when absent), never an invented "failed" *)
+  let detail = Tui_dialogs.status_detail in
   let body =
     match servers with
     | [] ->
@@ -1991,8 +1986,9 @@ let status_image ?base ~theme ~width ~height servers =
         in
         I.vcat (header :: rows)
   in
-  dialog_image ?base ~theme ~width ~height ~size:Tui_dialog.Medium
-    ~centered:false ~title:Tui_dialogs.status_title ~body ()
+  dialog_image ?base ~new_designs ~theme ~width ~height
+    ~size:Tui_dialog.Medium ~centered:false
+    ~title:Tui_dialogs.status_title ~body ()
 
 (* DialogDebug: large, description under the title (new-designs
    only; legacy puts "Share this when reporting an issue." in the

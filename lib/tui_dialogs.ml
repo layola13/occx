@@ -398,16 +398,21 @@ let mcp_toggle_title (server : mcp_server option) =
   | Some { status = "needs_auth"; _ } -> "sign in"
   | _ -> "connect"
 
-(* dialog-mcp.tsx actions/footerHints: toggle (space, primary,
-   title by focused status) then view error enter when the
-   focused server has an error *)
-let mcp_footer_actions (servers : mcp_server list) focused =
+(* dialog-mcp.tsx actions/footerHints: toggle (dialog.mcp.toggle,
+   primary, title by focused status) then view error enter when
+   the focused server has an error. dialog-select.tsx
+   visibleActions drops an action whose shortcut label is empty
+   (unbound), keeping only the footer hints. *)
+let mcp_footer_actions ?(toggle_key = Some "space")
+    (servers : mcp_server list) focused =
   let server =
     match focused with
     | Some name -> List.find_opt (fun s -> s.name = name) servers
     | None -> List.nth_opt servers 0
   in
-  [ (mcp_toggle_title server, "space") ]
+  (match toggle_key with
+   | Some key -> [ (mcp_toggle_title server, key) ]
+   | None -> [])
   @ (match server with
      (* focusedError: enter starts sign-in for auth-gated
         integrations instead of showing the auth reason *)
@@ -418,7 +423,7 @@ let mcp_footer_actions (servers : mcp_server list) focused =
      | _ -> [])
 
 let mcp_dialog ?theme ?color_enabled ?initial ?(loading = [])
-    ?(new_designs = true) (servers : mcp_server list) =
+    ?(new_designs = true) ?toggle_key (servers : mcp_server list) =
   let servers =
     List.stable_sort (fun (a : mcp_server) (b : mcp_server) -> compare a.name b.name) servers
   in
@@ -443,7 +448,8 @@ let mcp_dialog ?theme ?color_enabled ?initial ?(loading = [])
     Tui_dialog.create ?theme ?color_enabled ~new_designs
       ~kind:Tui_dialog.Commands ~title:(I18n.tr "MCP servers")
       ~title_placeholder:"Search MCP servers" ~search_in_title:true
-      ~footer_actions:(mcp_footer_actions servers initial) options
+      ~footer_actions:(mcp_footer_actions ?toggle_key servers initial)
+      options
   in
   match initial with
   | None -> dialog
@@ -1020,9 +1026,9 @@ let help_panel ?theme ?color_enabled palette_shortcut =
     ~footer_actions:[ ("ok", "enter") ]
     [ help_text palette_shortcut ]
 
-let status_panel ?theme ?color_enabled servers =
+let status_panel ?theme ?color_enabled ?(new_designs = true) servers =
   let theme_value = Option.value theme ~default:Tui_theme.default in
-  make_panel ?theme ?color_enabled ~title:status_title
+  make_panel ?theme ?color_enabled ~new_designs ~title:status_title
     ~rich_lines:(status_segments theme_value servers)
     (status_lines servers)
 

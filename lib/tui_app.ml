@@ -3054,6 +3054,14 @@ let model_favorite_toggled state value enabled =
       in
       { state with dialog = Some (Models, { dialog with options }) }
   | _ -> state
+
+(* dialog-mcp.tsx toggle action label: shortcuts.all of
+   dialog.mcp.toggle (config/keybind.ts, default space);
+   unbound hides the action (dialog-select visibleActions) *)
+let mcp_toggle_key state =
+  Tui_dialog.shortcut_labels_all state.screens.keybinds
+    "dialog.mcp.toggle"
+
 (* dialog-mcp.tsx servers memo is reactive (mcp.status.changed):
    an open list rebuilds in place, preserveSelection by value *)
 let set_mcp_servers state mcp_servers =
@@ -3069,12 +3077,10 @@ let set_mcp_servers state mcp_servers =
           panel =
             Some
               ( Status,
-                {
-                  (Tui_dialogs.status_panel ~theme:tui.Tui.theme
-                     ~color_enabled:tui.Tui.color_enabled mcp_servers)
-                  with
-                  Tui_dialogs.new_designs = panel.Tui_dialogs.new_designs;
-                } );
+                Tui_dialogs.status_panel ~theme:tui.Tui.theme
+                  ~color_enabled:tui.Tui.color_enabled
+                  ~new_designs:panel.Tui_dialogs.new_designs mcp_servers
+              );
         }
     | _ -> state
   in
@@ -3090,7 +3096,8 @@ let set_mcp_servers state mcp_servers =
         Tui_dialogs.mcp_dialog ~theme:tui.Tui.theme
           ~color_enabled:tui.Tui.color_enabled ?initial:selected
           ~loading:state.mcp_loading
-          ~new_designs:(new_designs state) mcp_servers
+          ~new_designs:(new_designs state)
+          ~toggle_key:(mcp_toggle_key state) mcp_servers
       in
       let fresh = { fresh with Tui_dialog.filter = dialog.filter } in
       let options = Tui_dialog.visible_options fresh in
@@ -3110,7 +3117,9 @@ let set_mcp_servers state mcp_servers =
                 Tui_dialog.selected = find 0 options;
                 navigated = dialog.navigated;
                 footer_actions =
-                  Tui_dialogs.mcp_footer_actions mcp_servers selected;
+                  Tui_dialogs.mcp_footer_actions
+                    ~toggle_key:(mcp_toggle_key state) mcp_servers
+                    selected;
               } );
       }
   | _ -> state
@@ -5806,7 +5815,8 @@ let open_dialog state kind =
           state.variants
     | Mcps ->
         Tui_dialogs.mcp_dialog ~theme ~color_enabled
-          ~loading:state.mcp_loading state.mcp_servers
+          ~loading:state.mcp_loading
+          ~toggle_key:(mcp_toggle_key state) state.mcp_servers
     | Skills -> Tui_dialogs.skill_dialog ~theme ~color_enabled state.skills
     | Settings ->
         Tui_dialogs.config_dialog ~theme ~color_enabled
@@ -6382,7 +6392,9 @@ let open_panel state kind =
   let panel =
     match kind with
     | Help -> Tui_dialogs.help_panel ~theme ~color_enabled (palette_shortcut state)
-    | Status -> Tui_dialogs.status_panel ~theme ~color_enabled state.mcp_servers
+    | Status ->
+        Tui_dialogs.status_panel ~theme ~color_enabled
+          ~new_designs:(new_designs state) state.mcp_servers
     | Debug ->
         Tui_dialogs.debug_panel ~theme ~color_enabled ~new_designs:(new_designs state)
           ~copied:state.debug_copied state.debug_entries
@@ -7096,8 +7108,9 @@ let dialog_on_move state kind dialog =
                   {
                     dialog with
                     Tui_dialog.footer_actions =
-                      Tui_dialogs.mcp_footer_actions state.mcp_servers
-                        (Some item.Tui_dialog.value);
+                      Tui_dialogs.mcp_footer_actions
+                        ~toggle_key:(mcp_toggle_key state)
+                        state.mcp_servers (Some item.Tui_dialog.value);
                   } );
           }
       | None -> state)
@@ -9425,6 +9438,7 @@ let change_setting state dialog direction =
                      fresh with
                      Tui_dialog.filter = dialog.Tui_dialog.filter;
                      selected = dialog.Tui_dialog.selected;
+                     navigated = dialog.Tui_dialog.navigated;
                    }
                  in
                  ( { state with dialog = Some (Settings, dialog) },
@@ -9723,7 +9737,8 @@ let open_mcp_focused state name =
                 dialog with
                 Tui_dialog.selected = go 0 options;
                 footer_actions =
-                  Tui_dialogs.mcp_footer_actions state.mcp_servers
+                  Tui_dialogs.mcp_footer_actions
+                    ~toggle_key:(mcp_toggle_key state) state.mcp_servers
                     (Some name);
               } );
       }
@@ -10071,7 +10086,14 @@ let select_dialog state kind value =
               Error_details,
             Continue )
       | Tui_dialogs.Mcp_nothing ->
-          (open_dialog state Mcps, Continue))
+          (* dialog-mcp.tsx select() returns without touching
+             the DialogSelect: filter/selection stay as typed
+             (preserveSelection), no fresh reopen *)
+          ( (match prior_dialog with
+             | Some (Mcps, dialog) ->
+                 { state with dialog = Some (Mcps, dialog) }
+             | _ -> open_dialog state Mcps),
+            Continue ))
   | Skills -> (state, Skill_selected value)
   | Open -> (
       match Tui_screens.open_decode_target value with
@@ -10143,14 +10165,23 @@ let select_dialog state kind value =
           Continue )
   | Settings -> (
       (* Enter = change(1), or open the picker for theme.name;
-         dialog stays open with selection preserved. state here
-         already had the dialog closed by select_dialog, so
-         rebuild it focused on the chosen setting first. *)
+         dialog stays open with selection preserved
+         (dialog-config.tsx preserveSelection under new
+         designs; legacy current marker likewise keeps the
+         typed filter). state here already had the dialog
+         closed by select_dialog, so restore the prior dialog
+         (filter/selection intact) focused on the chosen
+         setting first. *)
       match int_of_string_opt value with
       | Some index
         when index >= 0 && index < List.length Tui_dialogs.settings ->
           let _setting = List.nth Tui_dialogs.settings index in
-          let state = open_dialog state Settings in
+          let state =
+            match prior_dialog with
+            | Some (Settings, dialog) ->
+                { state with dialog = Some (Settings, dialog) }
+            | _ -> open_dialog state Settings
+          in
           (match state.dialog with
            | Some (_, dialog) ->
                let position =
@@ -19589,6 +19620,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                                    Tui_dialog.selected = go 0 options;
                                    footer_actions =
                                      Tui_dialogs.mcp_footer_actions
+                                       ~toggle_key:(mcp_toggle_key state)
                                        state.mcp_servers (Some name);
                                  } );
                          }
@@ -22120,8 +22152,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 Open_new_worktree,
               Continue )
         | Some (Mcps, dialog)
-          when Tui_notty.dialog_key_of_event event = Tui_dialog.Char " " ->
-            (* dialog.mcp.toggle = space *)
+          when bound state "dialog.mcp.toggle" event ->
+            (* dialog.mcp.toggle (config/keybind.ts, default
+               space): a rebound key toggles, an unbound space
+               types into the search filter instead *)
             (match Tui_dialog.selected_option dialog with
              | None -> (state, Continue)
              | Some item ->
@@ -23206,7 +23240,8 @@ let image_of_state state =
         ~new_designs:(new_designs state) ~theme ~width ~height
         (palette_shortcut state)
   | Some (Status, _) ->
-      Tui_pixel.status_image ~base:(base ()) ~theme ~width ~height
+      Tui_pixel.status_image ~base:(base ())
+        ~new_designs:(new_designs state) ~theme ~width ~height
         state.mcp_servers
   | Some (Debug, _) ->
       Tui_pixel.debug_image ~base:(base ())
