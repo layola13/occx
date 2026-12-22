@@ -1125,14 +1125,39 @@ let step_view view key =
                          excluded too and arrives as Space_key *)
                       && (match Tui_util.codepoints text with
                           | [ (cp, _) ] ->
+                              (* \p{C}: Cc, Cf (soft hyphen, Arabic
+                                 format marks, bidi/word-joiner
+                                 controls, interlinear annotation,
+                                 tag characters), Co private use
+                                 in all three planes, and the
+                                 FDD0-FDEF / xFFFE / xFFFF
+                                 noncharacters; Zl/Zp above *)
                               cp >= 0x20
                               && not (cp >= 0x7f && cp < 0xa0)
                               && cp <> 0x2028 && cp <> 0x2029
+                              && cp <> 0x00ad
+                              && not (cp >= 0x0600 && cp <= 0x0605)
+                              && cp <> 0x061c && cp <> 0x06dd
+                              && cp <> 0x070f
+                              && not (cp >= 0x0890 && cp <= 0x0891)
+                              && cp <> 0x08e2 && cp <> 0x180e
                               && not (cp >= 0x200b && cp <= 0x200f)
                               && not (cp >= 0x202a && cp <= 0x202e)
                               && not (cp >= 0x2060 && cp <= 0x2064)
+                              && not (cp >= 0x2066 && cp <= 0x206f)
                               && cp <> 0xfeff
+                              && not (cp >= 0xfff9 && cp <= 0xfffb)
+                              && cp <> 0x110bd && cp <> 0x110cd
+                              && not (cp >= 0x13430 && cp <= 0x1343f)
+                              && not (cp >= 0x1bca0 && cp <= 0x1bca3)
+                              && not (cp >= 0x1d173 && cp <= 0x1d182)
+                              && cp <> 0xe0001
+                              && not (cp >= 0xe0020 && cp <= 0xe007f)
                               && not (cp >= 0xe000 && cp <= 0xf8ff)
+                              && not (cp >= 0xf0000 && cp <= 0xffffd)
+                              && not (cp >= 0x100000 && cp <= 0x10fffd)
+                              && not (cp >= 0xfdd0 && cp <= 0xfdef)
+                              && cp land 0xffff < 0xfffe
                           | _ -> false))
                      (* paste: a multi-grapheme chunk jumps to the
                         custom row from anywhere (pasteCustom) *)
