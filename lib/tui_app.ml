@@ -18728,6 +18728,10 @@ let feature_panel_lines state kind =
         | Some view ->
             Tui_pixel.execute_image ~new_designs:nd ~theme ~width
               ~height ~offset:state.screen_scroll
+              ?title:(Option.map fst state.execute_given)
+              ~label:
+                (Option.value (Option.map snd state.execute_given)
+                   ~default:"Code")
               ~copied:state.execute_copied view
         | None -> Notty.I.empty)
     | Alert ->
@@ -22045,8 +22049,29 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                           [ ("pause", `Char 'p'); ("resume", `Char 'r');
                             ("clear", `Char 'x') ]
                       | Execute_panel ->
-                          [ ("copy code", `Char 'c');
-                            ("copy output", `Char 'o') ]
+                          (* execute.rs footer: each action keeps
+                             its on_trigger after copying, so the
+                             "✓ copied" label still re-copies its
+                             own kind; a given body (automation
+                             prompt) renames copy code to its
+                             label *)
+                          let label =
+                            Option.value
+                              (Option.map snd state.execute_given)
+                              ~default:"Code"
+                          in
+                          [
+                            ( fst
+                                (Tui_screens.execute_copy_action
+                                   ~label ~copied:state.execute_copied
+                                   Tui_screens.Execute_copy_code),
+                              `Char 'c' );
+                            ( fst
+                                (Tui_screens.execute_copy_action
+                                   ~label ~copied:state.execute_copied
+                                   Tui_screens.Execute_copy_output),
+                              `Char 'o' );
+                          ]
                       | Export_result when new_designs state ->
                           [ ("copy path", `Char 'c');
                             ("copied \u{2713}", `Char 'c') ]

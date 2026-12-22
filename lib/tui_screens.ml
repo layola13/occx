@@ -3752,9 +3752,11 @@ let execute_title = "execute"
 let execute_max_height ~terminal_height =
   max 3 (terminal_height * 70 / 100 - 6)
 
-let execute_copy_action ~copied kind =
+let execute_copy_action ?(label = "Code") ~copied kind =
   let name =
-    match kind with Execute_copy_code -> "code" | Execute_copy_output -> "output"
+    match kind with
+    | Execute_copy_code -> String.lowercase_ascii label
+    | Execute_copy_output -> "output"
   in
   if copied = Some kind then ("✓ copied", "")
   else

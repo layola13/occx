@@ -3016,7 +3016,7 @@ let execute_image ?base ?(new_designs = true) ~theme ~width ~height
       ~offset content
   in
   let copy_action kind =
-    let title, key = Tui_screens.execute_copy_action ~copied kind in
+    let title, key = Tui_screens.execute_copy_action ~label ~copied kind in
     footer_action
       ?color:
         (if copied = Some kind then Some theme.text_feedback_success.base

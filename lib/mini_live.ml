@@ -972,6 +972,42 @@ let form_lines ~width state =
 (* Form_present view in the mini footer (form.shared.ts footer
    form): title, field tabs for multi-field forms, option rows
    or the textual input, review rows on the Submit tab. *)
+(* mini footers/form.rs unsupported/single over the production
+   Form_present fields: mini cannot show empty, unknown-type,
+   conditional (when) or pattern-constrained forms, and a lone
+   boolean/number/integer/external/string field submits at once
+   (a lone multiselect still reviews). The session form
+   (Form_present) supports when/pattern and only singles a lone
+   boolean or string-with-options, so production mini must gate
+   on these before delegating keys/rendering to it. *)
+let mini_form_unsupported (view : Form_present.view) =
+  if view.view_fields = [] then Some "This form has no supported fields."
+  else
+    List.find_map
+      (fun (field : Form_present.field) ->
+        if
+          not
+            (List.mem field.type_
+               [ "string"; "number"; "integer"; "boolean"; "multiselect";
+                 "external" ])
+        then
+          Some
+            (Printf.sprintf "Field type %s is not supported in Mini yet."
+               field.type_)
+        else if field.when_ <> [] then
+          Some "Conditional forms are not supported in Mini yet."
+        else if field.type_ = "string" && field.pattern <> None then
+          Some "Pattern-constrained forms are not supported in Mini yet."
+        else None)
+      view.view_fields
+
+let mini_form_single (view : Form_present.view) =
+  match view.view_fields with
+  | [ field ] ->
+      List.mem field.Form_present.type_
+        [ "boolean"; "number"; "integer"; "external"; "string" ]
+  | _ -> false
+
 let form_view_lines ~width (view : Form_present.view) =
   let pad_line line = Mini.pad width (Mini.truncate width line) in
   let title =
@@ -983,7 +1019,7 @@ let form_view_lines ~width (view : Form_present.view) =
      | _ -> [])
   in
   let tabs =
-    if Form_present.single view then []
+    if mini_form_single view then []
     else
       let labels =
         List.map Form_present.field_label (Form_present.active_fields view)
@@ -1081,7 +1117,15 @@ let form_view_lines ~width (view : Form_present.view) =
           label @ row_lines @ custom
   in
   let error = if view.error = "" then [] else [ pad_line view.error ] in
-  title @ tabs @ body @ error
+  match mini_form_unsupported view with
+  | Some reason ->
+      title
+      @ [
+          pad_line reason;
+          pad_line "This request remains pending until you dismiss it.";
+        ]
+      @ error
+  | None -> title @ tabs @ body @ error
 
 let blocker_status = function
   | Permission_blocker -> "awaiting permission"
@@ -1453,10 +1497,82 @@ let step_form state key =
              Continue )
        | _ -> (state, Continue))
 
-let step_form_view state key =
+let rec step_form_view state key =
   match state.form_view with
   | None -> (state, Continue)
-  | Some view ->
+  | Some view -> (
+      (* mini footers/mod.rs form_key: escape dismisses/cancels
+         first, even while editing a custom answer (the session
+         form only leaves the edit); an unsupported form takes
+         no other key *)
+      if key = Mini.Escape then
+        ({ state with form_view = None }, Form_outcome Form_present.Cancelled)
+      else if mini_form_unsupported view <> None then (state, Continue)
+      else
+        let current = Form_present.current_field view in
+        let is_textual =
+          match current with
+          | Some field -> Form_present.textual field
+          | None -> false
+        in
+        (* mini external has no copy key: enter opens, then
+           acknowledges (the session form's c copies the URL) *)
+        if
+          key = Mini.Char "c"
+          && match current with
+             | Some field -> field.type_ = "external"
+             | None -> false
+        then (state, Continue)
+        else if
+          (* mini tab/right/l validates the current field before
+             moving forward; shift-tab/left/h never does *)
+          (key = Mini.Tab || key = Mini.Right || key = Mini.Char "l")
+          && (not view.editing) && not is_textual
+          && current <> None
+        then
+          let problem =
+            match current with
+            | Some field when field.type_ = "external" ->
+                if
+                  Form_present.answer_of view field.key
+                  = Some (Json.Bool true)
+                then None
+                else
+                  Some
+                    ("Acknowledge " ^ Form_present.field_label field)
+            | Some field -> Form_present.validate_field view field
+            | None -> None
+          in
+          match problem with
+          | Some problem ->
+              ( { state with form_view = Some { view with error = problem } },
+                Continue )
+          | None ->
+              (* mini tab wraps over fields+review even for a
+                 single field; Form_present.single pins tab 0 *)
+              if mini_form_single view && Form_present.single view then
+                ( {
+                    state with
+                    form_view = Some { view with tab = 1; error = "" };
+                  },
+                  Continue )
+              else step_form_view_step state view key
+        else if
+          (key = Mini.Shift_tab || key = Mini.Left || key = Mini.Char "h")
+          && (not view.editing) && not is_textual
+          && mini_form_single view && Form_present.single view
+        then
+          ( {
+              state with
+              form_view =
+                Some
+                  { view with tab = (if view.tab = 0 then 1 else 0);
+                    error = "" };
+            },
+            Continue )
+        else step_form_view_step state view key)
+
+and step_form_view_step state view key =
       let view_key =
         match key with
         | Mini.Tab -> Some Form_present.Tab_key
@@ -1490,7 +1606,16 @@ let step_form_view state key =
                  in
                  if Tui_effects.open_url url then
                    Form_present.external_opened view key
-                 else Form_present.external_failed view
+                 else
+                   (* mini external(): ready is marked even when
+                      opening fails, so the next enter
+                      acknowledges instead of retrying the open *)
+                   {
+                     (Form_present.external_opened view key) with
+                     error =
+                       "Could not open the URL. Open it manually, then \
+                        press enter.";
+                   }
              | Some (`Copy_external url) ->
                  let key =
                    match Form_present.external_field view with
@@ -1500,6 +1625,25 @@ let step_form_view state key =
                  if Tui_effects.copy_to_clipboard url then
                    Form_present.external_copied view key
                  else { view with effect = None }
+           in
+           (* mini single: a lone textual/external field submits
+              on the enter that commits/acknowledges it, with no
+              review tab in between (Form_present only singles
+              boolean/string-with-options, so it advanced to
+              review instead) *)
+           let outcome =
+             match outcome with
+             | Some _ -> outcome
+             | None
+               when key = Mini.Enter && mini_form_single view
+                    && view.tab >= 1 && view.error = "" -> (
+                 match Form_present.validate view with
+                 | Some _ -> None
+                 | None ->
+                     Some
+                       (Form_present.Answered
+                          (Form_present.reply_answers view)))
+             | None -> None
            in
            match outcome with
            | Some outcome ->

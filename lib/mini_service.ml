@@ -621,15 +621,17 @@ let form_unsupported (form : form) =
   else
     List.find_map
       (fun field ->
-        if field.conditional then
-          Some "Conditional forms are not supported in Mini yet."
-        else if field.field_type = F_string && field.pattern <> None then
-          Some "Pattern-constrained forms are not supported in Mini yet."
-        else
-          match field.field_type with
-          | F_unknown name ->
-              Some (Printf.sprintf "Field type %s is not supported in Mini yet." name)
-          | _ -> None)
+        (* mini footers/form.rs unsupported: per field, unknown
+           type first, then when, then a string pattern *)
+        match field.field_type with
+        | F_unknown name ->
+            Some (Printf.sprintf "Field type %s is not supported in Mini yet." name)
+        | _ ->
+            if field.conditional then
+              Some "Conditional forms are not supported in Mini yet."
+            else if field.field_type = F_string && field.pattern <> None then
+              Some "Pattern-constrained forms are not supported in Mini yet."
+            else None)
       form.fields
 
 let form_current form state =
