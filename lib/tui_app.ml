@@ -3133,6 +3133,7 @@ let transcript_geometry state =
         ~subagent_costs:(subagent_costs_of state)
         ~model_names:(model_names_of state)
         ~subagent_running:(subagent_running_of state)
+        ~directory:(tui state).Tui.directory
         ~width ~height:(height state) state.live
   in
   let strip = if (layout state).tabs_horizontal then 1 else 0 in
@@ -3219,6 +3220,7 @@ let message_row_starts_of state =
     ~subagent_costs:(subagent_costs_of state)
     ~model_names:(model_names_of state)
     ~subagent_running:(subagent_running_of state)
+        ~directory:tui.Tui.directory
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
@@ -3246,6 +3248,7 @@ let group_summary_rows_of state =
     ~subagent_costs:(subagent_costs_of state)
     ~model_names:(model_names_of state)
     ~subagent_running:(subagent_running_of state)
+        ~directory:tui.Tui.directory
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
@@ -3273,6 +3276,7 @@ let group_summary_spans_of state =
     ~subagent_costs:(subagent_costs_of state)
     ~model_names:(model_names_of state)
     ~subagent_running:(subagent_running_of state)
+        ~directory:tui.Tui.directory
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
@@ -3321,6 +3325,7 @@ let timeline_anchors_of state =
     ~subagent_costs:(subagent_costs_of state)
     ~model_names:(model_names_of state)
     ~subagent_running:(subagent_running_of state)
+        ~directory:tui.Tui.directory
     ~frame:state.live.frame
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
@@ -6464,6 +6469,7 @@ let transcript_metrics state =
         ~subagent_costs:(subagent_costs_of state)
         ~model_names:(model_names_of state)
         ~subagent_running:(subagent_running_of state)
+        ~directory:(tui state).Tui.directory
         ~width ~height state.live
   in
   let strip = if (layout state).tabs_horizontal then 1 else 0 in
@@ -14763,6 +14769,7 @@ let content_lines_inner ?color ~width ~height state =
           ~subagent_costs:(subagent_costs_of state)
           ~model_names:(model_names_of state)
           ~subagent_running:(subagent_running_of state)
+        ~directory:(tui state).Tui.directory
           ~width ~height:body_height ~offset:state.transcript_offset
           state.live
       in
@@ -14782,6 +14789,7 @@ let content_lines_inner ?color ~width ~height state =
                 ~subagent_costs:(subagent_costs_of state)
                 ~model_names:(model_names_of state)
                 ~subagent_running:(subagent_running_of state)
+        ~directory:(tui state).Tui.directory
                 ~width ~height:1
                 ~offset:(Some (span.span_offset + 1))
                 state.live
@@ -16356,6 +16364,7 @@ let copy_icon_hit state ~x ~y =
               ~subagent_costs:(subagent_costs_of state)
               ~model_names:(model_names_of state)
               ~subagent_running:(subagent_running_of state)
+        ~directory:tui.Tui.directory
               ~frame:state.live.frame
               ~diff_view:(diff_view_of_setting state)
               ~diff_wrap:(diff_wrap_of_setting state)
@@ -18898,7 +18907,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   disclosure): click an activity / exploration /
                   instructions / Thought summary row to flip it *)
                let thought_click =
-                 if update_click <> None || copy_click <> None then None
+                 if
+                   update_click <> None || copy_click <> None
+                   || (match state.text_selection with
+                       | Some (start, stop) -> start <> stop
+                       | None -> false)
+                 then None
                  else
                    let layout = layout_of ~width:w state in
                    let strip = if layout.tabs_horizontal then 1 else 0 in
