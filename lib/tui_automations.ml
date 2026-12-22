@@ -102,23 +102,46 @@ let datetime_of_ms ms =
   }
 
 (* Local offset in seconds east of UTC at [ms], from the C library
-   reading (time.rs local_offset via localtime_r). *)
+   reading (time.rs local_offset via localtime_r, which answers 0
+   when localtime_r fails, as it does for a year the C library
+   cannot read). *)
 let local_offset_s ms =
   let seconds = ms /. 1000. in
-  let tm = Unix.localtime seconds in
-  let as_utc =
-    (float_of_int
-       (days_of_date (tm.Unix.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday)
-     *. 86_400.)
-    +. float_of_int ((tm.tm_hour * 3600) + (tm.tm_min * 60) + tm.tm_sec)
-  in
-  int_of_float (as_utc -. Float.floor seconds)
+  match Unix.localtime seconds with
+  | exception Unix.Unix_error _ -> 0
+  | tm ->
+      let as_utc =
+        (float_of_int
+           (days_of_date (tm.Unix.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday)
+         *. 86_400.)
+        +. float_of_int ((tm.tm_hour * 3600) + (tm.tm_min * 60) + tm.tm_sec)
+      in
+      int_of_float (as_utc -. Float.floor seconds)
 
 let zone_offset zone ms =
   match zone with Fixed offset -> offset | Local -> local_offset_s ms
 
 let at zone ms =
   datetime_of_ms (ms +. (float_of_int (zone_offset zone ms) *. 1000.))
+
+(* util/time.rs Zone::at(at as i64): the float truncates toward
+   zero, NaN reads as the epoch, a value past the i64 range
+   saturates, and an instant whose UTC year is outside the years
+   chrono represents (-262143..262142) has no reading at all.
+   The dialogs fall back on that None -- a far relative date
+   reads "", an expiry is absent, a one-off schedule falls
+   through to its wall clock and then its last run -- where
+   reading the float straight through wrapped it to the epoch. *)
+let at_opt zone ms =
+  let ms =
+    if Float.is_nan ms then 0L
+    else if ms >= 9223372036854775808. then Int64.max_int
+    else if ms <= -9223372036854775809. then Int64.min_int
+    else Int64.of_float ms
+  in
+  if Tui_dialog.ms_in_chrono_range ms then
+    Some (at zone (Int64.to_float ms))
+  else None
 
 let short_time (when_ : datetime) =
   let hour12 = ((when_.hour + 11) mod 12) + 1 in
@@ -828,12 +851,15 @@ let schedule row zone =
         | None -> parse_rfc3339 (trim at_text)
       in
       let when_ =
-        match instant with
-        | Some instant -> Some (at zone instant)
+        (* format.rs schedule: instant.and_then(zone.at) falls
+           through to the wall clock, then the last run, when the
+           instant has no reading *)
+        match Option.bind instant (at_opt zone) with
+        | Some _ as reading -> reading
         | None -> (
             match parse_wall_clock (trim at_text) with
             | Some _ as wall -> wall
-            | None -> Option.map (at zone) row.last_run_at)
+            | None -> Option.bind row.last_run_at (at_opt zone))
       in
       (match (when_, trim at_text) with
        | Some when_, _ -> "Once, " ^ date_time when_
@@ -866,7 +892,12 @@ let schedule_in row zone width =
 
 let relative at_ms now zone =
   let delta = at_ms -. now in
-  let far () = month_day (at zone at_ms) in
+  (* format.rs relative: a far date with no reading reads "" *)
+  let far () =
+    match at_opt zone at_ms with
+    | Some when_ -> month_day when_
+    | None -> ""
+  in
   if delta > 0. then
     if delta < hour_ms then
       Printf.sprintf "in %dm" (int_of_float (Float.ceil (delta /. minute_ms)))
@@ -903,7 +934,11 @@ let last_run row now zone =
 let when_next at_ms now zone full =
   if at_ms <= now then "due now"
   else
-    let then_ = at zone at_ms and today = at zone now in
+    (* format.rs when: either reading missing (an instant past
+       the chrono years) leaves the relative wording *)
+    match (at_opt zone at_ms, at_opt zone now) with
+    | None, _ | _, None -> relative at_ms now zone
+    | Some then_, Some today ->
     if at_ms -. now < hour_ms then
       let ago = relative at_ms now zone in
       if full then ago ^ ", at " ^ short_time then_ else ago
@@ -1071,7 +1106,10 @@ let fix_prompt row =
       head ^ "\n\nError:\n" ^ Buffer.contents buf
 
 let expires_text row zone =
-  Option.map (fun at_ms -> date_time (at zone at_ms)) row.expires
+  (* format.rs expires: zone.at, so an expiry past the chrono
+     years is no expiry at all *)
+  Option.bind row.expires (fun at_ms ->
+      Option.map date_time (at_opt zone at_ms))
 
 (* The last output without the server's delivery line. *)
 let output_text row =
@@ -1127,7 +1165,10 @@ let next_width = 12
 let char_count text = List.length (Fuzzy.codepoints text)
 
 (* mod.rs cut: truncate to width chars, ellipsis with no space
-   before it. *)
+   before it -- kept.trim_end() is Rust whitespace, so a
+   no-break space or NEL before the ellipsis goes too, and a
+   text that already ends in an ellipsis is trimmed the same
+   way even when nothing was cut *)
 let cut text width =
   let truncated = Tui_dialog.truncate_chars width text in
   if
@@ -1135,12 +1176,16 @@ let cut text width =
     && String.sub truncated (String.length truncated - 3) 3 = "\xe2\x80\xa6"
   then
     let kept = String.sub truncated 0 (String.length truncated - 3) in
-    let rec strip_end i =
-      if i > 0 && (kept.[i - 1] = ' ' || kept.[i - 1] = '\t') then
-        strip_end (i - 1)
-      else i
+    let rec drop = function
+      | cp :: rest when Fuzzy.is_rust_whitespace cp -> drop rest
+      | rest -> rest
     in
-    String.sub kept 0 (strip_end (String.length kept)) ^ "\xe2\x80\xa6"
+    let kept =
+      Fuzzy.codepoints kept |> List.rev |> drop |> List.rev
+    in
+    let buffer = Buffer.create (String.length text) in
+    List.iter (Fuzzy.encode_cp buffer) kept;
+    Buffer.contents buffer ^ "\xe2\x80\xa6"
   else truncated
 
 let pad_right width text =

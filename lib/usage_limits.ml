@@ -430,6 +430,17 @@ let info_to_json (info : info) =
           Json.Array (List.map budget_to_json info.budgets) );
       ])
 
+(* resetsAt is a finite f64 on the wire (schema Instant); the
+   dialogs read it as i64, saturating, so a value past the int
+   range keeps its sign and magnitude class here instead of
+   wrapping through int_of_float to the epoch -- the usage
+   dialog then reads it as Invalid Date, as dialogs/usage.rs
+   format_reset does *)
+let resets_at_of_wire value =
+  if value >= float_of_int max_int then max_int
+  else if value <= float_of_int min_int then min_int
+  else int_of_float value
+
 let meter_of_wire = function
   | Json.Object fields -> (
       match
@@ -440,7 +451,7 @@ let meter_of_wire = function
       | Some percent, Some limited, Some resets_at
         when percent >= 0. && percent <= 100. ->
           Some
-            { percent; limited; resets_at = int_of_float resets_at }
+            { percent; limited; resets_at = resets_at_of_wire resets_at }
       | _ -> None)
   | _ -> None
 
@@ -521,7 +532,7 @@ let budget_of_wire = function
                 finite_field fields "inputPriceAtLeast";
               picked;
               shared;
-              resets_at = int_of_float resets_at;
+              resets_at = resets_at_of_wire resets_at;
             }
       | _ -> None)
   | _ -> None
