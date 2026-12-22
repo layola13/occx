@@ -195,7 +195,7 @@ jobs:
             alpine:3.21 sh -ec '
               export CFLAGS=-std=gnu17
               apk add --no-cache ocaml dune opam musl-dev gcc build-base linux-headers curl unzip \
-                sqlite zstd git python3 ca-certificates brotli-dev zstd-dev
+                sqlite zstd git python3 ca-certificates brotli-dev brotli-static zstd-dev zstd-static
               opam init --bare --disable-sandboxing -y
               opam switch create musl ocaml-base-compiler.4.14.1 -y
               opam install -y dune uutf
