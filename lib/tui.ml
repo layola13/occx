@@ -587,22 +587,52 @@ let git_branch directory =
    so its hints hide too. [show_cost] is session.footer_cost
    (default off); [sidebar_open] keeps only the indicator's ring
    while the sidebar shows the numbers. *)
+(* [home]: the home prompt's hints show by terminal width alone
+   (prompt_footer.rs shortcuts = hints && width >= 44); a session
+   footer fits them against the room budget instead.
+   [show_details] is footerInput.showDetails (interrupt armed on a
+   narrow terminal hides the indicator and both hints; the pill
+   and goal stay). [interactive] false (a side pane owns input)
+   dims both hints to text.action.primary.disabled.
+   [agents_key]/[commands_key] are the resolved keymap shortcuts
+   (agent.cycle / command.palette.show); None is unbound, so the
+   hint never shows. [left] replaces the location label (the
+   running footer's spinner + interrupt status). *)
 let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
-    ?(show_cost = false) ?(sidebar_open = false) ~width state =
+    ?(show_cost = false) ?(sidebar_open = false) ?(home = false)
+    ?(show_details = true) ?(interactive = true)
+    ?(agents_key = Some "shift+tab") ?(commands_key = Some "ctrl+p")
+    ?left ~width state =
   let theme = state.theme in
   let hints = hints && state.session.Session.parentID = None in
   let prefix_visible = String.concat "  " (List.map fst prefix) in
   (* prompt_footer.rs view(): the palette hint keeps its place
      before the indicator does; the pill keeps its own, and the
      hint goes only when it cannot fit beside it *)
-  let commands_hint = "ctrl+p " ^ I18n.tr "commands" in
+  let commands =
+    match commands_key with
+    | Some key when hints -> Some (key, key ^ " " ^ I18n.tr "commands")
+    | _ -> None
+  in
+  let hint_width =
+    match commands with None -> 0 | Some (_, text) -> text_width text
+  in
   let budget =
     Tui_util.prompt_footer_room width
     - (if prefix_visible = "" then 0 else text_width prefix_visible + 2)
   in
-  let hint_fits = hints && text_width commands_hint <= budget in
-  let usage_room =
-    if hint_fits then budget - text_width commands_hint - 2 else budget
+  let hint_fits = commands <> None && hint_width <= budget in
+  let usage_room = if hint_fits then budget - hint_width - 2 else budget in
+  let shortcuts = if home then hints && width >= 44 else hint_fits in
+  let agents_width =
+    match agents_key with
+    | None -> 0
+    | Some key -> text_width (key ^ " " ^ I18n.tr "agents")
+  in
+  let agents_fit =
+    hints
+    && agents_width + (match commands with None -> 0 | Some _ -> hint_width + 2)
+       <= budget
   in
   let usage =
     match state.mode with
@@ -678,106 +708,118 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
             ~cold_start ~cost:total_cost ~subagent_cost ~show_cost
             ~sidebar_open ~width ~room:(max 0 usage_room) ()
         in
-        (* a snapshot whose indicator shed to nothing still
-           counts as a status row: the agents hint does not come
-           back, and the commands hint follows [hint_fits] *)
-        if
-          segments = [] && prefix = [] && usage = None
-          && not (show_cost && Float.is_finite total_cost && total_cost > 0.)
-        then None
-        else
-          let visible = String.concat "" (List.map fst segments) in
-          let styled_segments =
-            segments
-            |> List.map (fun (text, role) ->
-                   let fg =
-                     match role with
-                     | Tui_util.Footer_muted -> theme.text_muted
-                     | Tui_util.Footer_warning ->
-                         theme.text_feedback_warning.base
-                     | Tui_util.Footer_error ->
-                         theme.text_feedback_error.base
-                   in
-                   styled ?color state ~fg text)
-            |> String.concat ""
-          in
-          Some (visible, styled_segments, hint_fits)
+        (* prompt_footer.rs: usage is the fitted indicator being
+           non-empty; shed to nothing, the row is not busy and the
+           agents hint may return. The indicator itself only
+           renders with showDetails. *)
+        let visible = String.concat "" (List.map fst segments) in
+        let styled_segments =
+          segments
+          |> List.map (fun (text, role) ->
+                 let fg =
+                   match role with
+                   | Tui_util.Footer_muted -> theme.text_muted
+                   | Tui_util.Footer_warning ->
+                       theme.text_feedback_warning.base
+                   | Tui_util.Footer_error ->
+                       theme.text_feedback_error.base
+                 in
+                 styled ?color state ~fg text)
+          |> String.concat ""
+        in
+        Some (visible, styled_segments)
+  in
+  (* prompt_footer.rs view(): busy (pill, goal or a fitted
+     indicator) shows the status cluster; otherwise the agents
+     hint. The commands hint follows [shortcuts]. Both hints
+     need showDetails. *)
+  let usage_visible, usage_styled =
+    match usage with
+    | Some (visible, styled_segments) when show_details ->
+        (visible, styled_segments)
+    | _ -> ("", "")
+  in
+  let busy =
+    prefix <> []
+    || (match usage with Some (visible, _) -> visible <> "" | None -> false)
+  in
+  let hint_text key label = key ^ " " ^ I18n.tr label in
+  let show_agents =
+    (not busy) && show_details && agents_key <> None
+    && if home then shortcuts else agents_fit
+  in
+  let show_commands = show_details && shortcuts && commands <> None in
+  let right_parts =
+    (if busy then
+       List.filter (fun text -> text <> "") [ prefix_visible; usage_visible ]
+     else if show_agents then
+       [ hint_text (Option.get agents_key) "agents" ]
+     else [])
+    @
+    if show_commands then [ snd (Option.get commands) ] else []
   in
   let hints_visible =
-    match (state.mode, usage) with
-    | Normal, Some (usage, _, shortcuts) ->
-        let right =
-          match (prefix_visible, usage) with
-          | "", usage -> usage
-          | prefix, "" -> prefix
-          | prefix, usage -> prefix ^ "  " ^ usage
-        in
-        if shortcuts then
-          (if right = "" then "" else right ^ "  ") ^ commands_hint
-        else right
-    | Normal, None ->
-        if prefix_visible <> "" then
-          if hints && width >= 44 then
-            prefix_visible ^ "  " ^ commands_hint
-          else prefix_visible
-        else if hints && width >= 44 then footer_hints ()
-        else ""
-    | Shell, _ -> shell_footer_hints width
+    match state.mode with
+    | Shell -> shell_footer_hints width
+    | Normal -> String.concat "  " right_parts
   in
   let prefix_styled = String.concat "  " (List.map snd prefix) in
-  let with_prefix styled_usage =
-    if prefix = [] then styled_usage
-    else prefix_styled ^ "  " ^ styled_usage
+  (* prompt_footer.rs hint(): shortcut key text.base, label
+     text.muted; not interactive, the whole hint dims to
+     text.action.primary.disabled *)
+  let hint_styled key label =
+    if interactive then
+      styled ?color state ~fg:theme.text_base (key ^ " ")
+      ^ styled ?color state ~fg:theme.text_muted (I18n.tr label)
+    else
+      styled ?color state ~dim:true
+        ~fg:theme.text_action_primary.disabled (hint_text key label)
   in
-  (* prompt_footer.rs: shortcut keys text.base, labels text.muted *)
   let hints =
     match state.mode with
-    | Normal -> (
-        match usage with
-        | Some (usage, styled_usage, shortcuts) ->
-            let left =
-              if usage = "" then prefix_styled else with_prefix styled_usage
-            in
-            left
-            ^ if not shortcuts then ""
-              else
-                (if left = "" then "" else "  ")
-                ^ styled ?color state ~fg:theme.text_base "ctrl+p"
-                ^ " "
-                ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands")
-        | None ->
-            if prefix <> [] then
-              prefix_styled
-              ^ if (not hints) || width < 44 then ""
-                else
-                  "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
-                  ^ " "
-                  ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands")
-            else if (not hints) || width < 44 then ""
-            else
-              styled ?color state ~fg:theme.text_base "shift+tab"
-              ^ " " ^ styled ?color state ~fg:theme.text_muted (I18n.tr "agents")
-              ^ "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
-              ^ " " ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands"))
     | Shell ->
         styled ?color state ~fg:theme.text_base "esc"
         ^ " "
         ^ styled ?color state ~fg:theme.text_muted
             (if width < 44 then "shell" else I18n.tr "exit shell mode")
+    | Normal ->
+        let parts =
+          (if busy then
+             List.filter
+               (fun text -> text <> "")
+               [
+                 prefix_styled;
+                 (if usage_visible = "" then "" else usage_styled);
+               ]
+           else if show_agents then
+             [ hint_styled (Option.get agents_key) "agents" ]
+           else [])
+          @
+          if show_commands then
+            [ hint_styled (fst (Option.get commands)) "commands" ]
+          else []
+        in
+        String.concat "  " parts
   in
   (* prompt footer: location left, hints right *)
-  let directory = state.directory in
-  let location =
-    if directory = "" then ""
-    else
-      let shown =
-        Tui_util.abbreviate_home
-          ~home:(Option.value (Sys.getenv_opt "HOME") ~default:"")
-          directory
-      in
-      match git_branch directory with
-      | Some branch -> shown ^ ":" ^ branch
-      | None -> shown
+  let location, location_styled =
+    match left with
+    | Some (visible, styled_left) -> (visible, styled_left)
+    | None ->
+        let directory = state.directory in
+        let location =
+          if directory = "" then ""
+          else
+            let shown =
+              Tui_util.abbreviate_home
+                ~home:(Option.value (Sys.getenv_opt "HOME") ~default:"")
+                directory
+            in
+            match git_branch directory with
+            | Some branch -> shown ^ ":" ^ branch
+            | None -> shown
+        in
+        (location, styled ?color state ~fg:theme.text_muted location)
   in
   if location = "" then
     String.make (max 0 (width - text_width hints_visible)) ' ' ^ hints
@@ -788,12 +830,12 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
          usage, cache, commands) is never dropped for it *)
       let room = max 0 (width - text_width hints_visible - 2) in
       if room = 0 then truncate width hints
+      else if left <> None then
+        truncate room location_styled ^ "  " ^ hints
       else
         styled ?color state ~fg:theme.text_muted (truncate room location)
         ^ "  " ^ hints
-    else
-      styled ?color state ~fg:theme.text_muted location
-      ^ String.make gap ' ' ^ hints
+    else location_styled ^ String.make gap ' ' ^ hints
   end
 
 let message_lines ?color ~width state =
@@ -818,7 +860,9 @@ let message_lines ?color ~width state =
 let render_lines ?color ~width ~height state =
   let width, height = Tui_util.clamp_terminal_size width height in
   let prompt = prompt_lines ?color ~width state in
-  let footer = footer_line ?color ~width state in
+  let footer =
+    footer_line ?color ~home:(Session.count state.session = 0) ~width state
+  in
   let bottom = prompt @ [ footer ] in
   let body_height = max 0 (height - List.length bottom) in
   let body =

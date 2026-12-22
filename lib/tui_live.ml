@@ -1833,22 +1833,25 @@ let render_lines ?color ~width ~height state =
             Tui.prompt_lines ~color ~width tui
             @ [
                 (if state.phase = Running then
-                   let hint =
-                     Tui_message.interrupt_hint ~color ~theme:tui.theme
-                       ~armed:(state.interrupt_armed_at <> None) ()
-                   in
-                   " "
-                   ^ Tui_message.knight_rider_line ~color ~theme:tui.theme ~animations:(animations_of tui)
-                       ~frame:state.frame ~fg:(Tui.agent_color tui) ()
-                   ^ " " ^ hint
-                   ^ String.make
-                       (max 0
-                          (width - 10
-                          - Tui.text_width
-                              (if state.interrupt_armed_at <> None then
-                                 "esc again to interrupt"
-                               else "esc interrupt")))
-                       ' '
+                   (* prompt footer: spinner + interrupt left, the
+                      indicator / commands cluster right *)
+                   let armed = state.interrupt_armed_at <> None in
+                   Tui.footer_line ~color
+                     ~show_details:(not armed || width >= 80)
+                     ~left:
+                       ( (if armed then
+                            "         esc again to interrupt"
+                          else "         esc interrupt"),
+                         " "
+                         ^ Tui_message.knight_rider_line ~color
+                             ~theme:tui.theme
+                             ~animations:(animations_of tui)
+                             ~frame:state.frame
+                             ~fg:(Tui.agent_color tui) ()
+                         ^ " "
+                         ^ Tui_message.interrupt_hint ~color
+                             ~theme:tui.theme ~armed () )
+                     ~width tui
                  else Tui.footer_line ~color ~width tui);
               ]
       in
