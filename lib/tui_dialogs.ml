@@ -228,6 +228,7 @@ let debug_footer_action ~new_designs ~copied =
 (* --- DialogVariant --- *)
 
 let variant_dialog ?theme ?color_enabled ?current ?(new_designs = true) variants =
+  ignore new_designs;
   let options =
     Tui_dialog.make_item ~value:"default" ~title:"Default" ()
     :: (variants
@@ -239,8 +240,8 @@ let variant_dialog ?theme ?color_enabled ?current ?(new_designs = true) variants
     ~current:(Option.value current ~default:"default")
     ~kind:Tui_dialog.Commands ~title:"Select variant"
     ~title_placeholder:"Search" ~flat:true
-    (* dialog-variant.tsx renderFilter={!newDesigns()} *)
-    ~render_filter:(not new_designs) options
+    (* dialogs/variant.rs render_filter = false *)
+    ~render_filter:false options
 
 (* variant.set(undefined) for default *)
 let variant_value = function "default" -> None | variant -> Some variant
@@ -363,6 +364,7 @@ let skill_dialog ?theme ?color_enabled load =
     ~title:(I18n.tr "Skills") ~title_placeholder:(I18n.tr "Search")
     ~size:Tui_dialog.Large ~empty_view
     ~no_match_view:"No skills found" ~render_filter
+    ~locked:(match load with Loaded _ -> false | Loading | Failed _ -> true)
     ~clipped_description_detail:true options
 
 let skill_empty_lines = function

@@ -14,10 +14,10 @@ let entry ~provider_id ~provider_name id name ?(favorite = false)
   }
 
 let () =
-  (* dialog-model.tsx connected list: Favorites, Recent, then
-     grouped providers (opencode-go, opencode, provider name),
-     opencode Free group last; favorites/recents are not repeated
-     in the main list *)
+  (* dialogs/model.rs connected list: Favorites, Recent, then
+     grouped providers (POPULAR_PROVIDERS, then provider name),
+     opencode Free group last; favorites/recents stay in their
+     provider group too (par276) *)
   let models =
     [
       entry ~provider_id:"anthropic" ~provider_name:"Anthropic" "claude"
@@ -51,7 +51,10 @@ let () =
         ("Recent", "Recent One");
         ("OpenCode Go", "Go One");
         ("Personal / OpenCode", "Paid One");
+        ("Personal / OpenCode", "Fav One");
+        ("Personal / OpenCode", "Recent One");
         ("Anthropic", "Claude");
+        ("Anthropic", "Recent Two");
         ("Free", "Free One");
       ]);
   (* Model.available order in models_of_catalog: newest release

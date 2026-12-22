@@ -2395,6 +2395,8 @@ let wildcard_directory value =
       in
       let drive_root =
         String.length prefix = 3
+        && ((prefix.[0] >= 'a' && prefix.[0] <= 'z')
+            || (prefix.[0] >= 'A' && prefix.[0] <= 'Z'))
         && prefix.[1] = ':'
         && (prefix.[2] = '\\' || prefix.[2] = '/')
       in

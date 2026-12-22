@@ -5498,6 +5498,30 @@ let palette_dialog_of state ?(filter = "") ?remote_session
     ~sessions:state.sessions ~projects:(palette_projects state) ~filter
     ?remote_session ~searching ()
 
+(* permission.rs waiting: pending requests in the viewed
+   session's subtree, the shown one included *)
+let permission_waiting state =
+  let root_of id =
+    let rec go seen id =
+      if List.mem id seen then id
+      else
+        match
+          List.find_opt
+            (fun (entry : Tui_dialog.session_entry) -> entry.id = id)
+            state.sessions
+        with
+        | Some { parent_id = Some parent; _ } -> go (id :: seen) parent
+        | _ -> id
+    in
+    go [] id
+  in
+  let viewed = root_of (Session.id (tui state).Tui.session) in
+  Permission.pending_requests ()
+  |> List.filter (fun (request : Permission.request) ->
+         root_of request.session_id = viewed)
+  |> List.length
+  |> max 1
+
 (* dialog-session-list.tsx sessionStatusGutter: attention
    (permission "!" over question "?") and running read the whole
    session family, not just the root row; the snapshot gutter only
@@ -5840,7 +5864,7 @@ let open_dialog state kind =
            newest first *)
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Sessions
           ~title:(I18n.tr "Fork session") ~title_placeholder:(I18n.tr "Search")
-          ~size:Tui_dialog.Large ~flat:true
+          ~size:Tui_dialog.Large ~flat:true ~current:""
           (Tui_dialog.make_item ~value:"" ~title:"Full session" ()
            :: user_message_options state)
     | Diff_source ->
@@ -5867,12 +5891,22 @@ let open_dialog state kind =
     | Queued_prompts ->
         let queued = queued_for_current state in
         let count = List.length queued in
+        (* dialogs/queued.rs: delete/undo actions and the steer
+           enter hint, all primary *)
+        let actions =
+          List.filter_map
+            (fun (title, command) ->
+              Option.map
+                (fun key -> (title, key))
+                (Tui_dialog.shortcut_label state.screens.keybinds command))
+            [ ("delete", "queued_prompt.delete");
+              ("undo", "queued_prompt.undo") ]
+        in
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
           ~title:"Queued prompts"
           ~title_placeholder:(I18n.tr "Search queued prompts") ~search_in_title:true
           ~flat:true
-          ~footer_actions:
-            [ ("delete", "ctrl+d"); ("undo", "ctrl+u"); ("steer", "enter") ]
+          ~footer_actions:(actions @ [ ("steer", "enter") ])
           (List.mapi
              (fun i (index, entry) ->
                Tui_dialog.make_item ~value:(string_of_int index) ~title:entry.pending_text
@@ -5881,11 +5915,10 @@ let open_dialog state kind =
                  ())
              queued)
     | Pending_steer ->
-        (* routes/session UserMessage onMouseUp delivery=steer:
-           DialogSelect, no filter under new designs *)
+        (* dialogs/pending_steer.rs: render_filter = false *)
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
-          ~title:"Pending steer" ~title_placeholder:(I18n.tr "Search actions")
-          ~search_in_title:true ~flat:true
+          ~title:"Pending steer" ~title_placeholder:(I18n.tr "Search")
+          ~render_filter:false ~flat:true
           [
             Tui_dialog.make_item ~value:"queue" ~title:"Move to queue" ();
             Tui_dialog.make_item ~value:"cancel" ~title:(I18n.tr "Delete") ();
@@ -15306,7 +15339,7 @@ let content_lines_inner ?color ~width ~height state =
         if awaiting_visible_permission state then
           List.map (Tui.pad width) composer_top
           @ composer
-          @ Tui_live.permission_lines ?color ~diff_view:(diff_view_setting state)
+          @ Tui_live.permission_lines ?color ~waiting:(permission_waiting state) ~diff_view:(diff_view_setting state)
             ~diff_wrap:(diff_wrap_of_setting state)
             ~fullscreen_key:(permission_fullscreen_key state) ~height
             ~width (enrich_permission state)
@@ -18544,7 +18577,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
              let live = enrich_permission state in
              let fullscreen_key = permission_fullscreen_key state in
              let box =
-               Tui_live.permission_lines ~color:false
+               Tui_live.permission_lines ~color:false ~waiting:(permission_waiting state)
                  ~diff_view:(diff_view_setting state)
                  ~diff_wrap:(diff_wrap_of_setting state)
                  ~fullscreen_key ~height:h ~width:inner live
@@ -18578,7 +18611,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         let live = enrich_permission state in
         let fullscreen_key = permission_fullscreen_key state in
         let box =
-          Tui_live.permission_lines ~color:false
+          Tui_live.permission_lines ~color:false ~waiting:(permission_waiting state)
             ~diff_view:(diff_view_setting state)
             ~diff_wrap:(diff_wrap_of_setting state) ~fullscreen_key
             ~height:h ~width:inner live

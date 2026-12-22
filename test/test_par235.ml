@@ -104,16 +104,14 @@ let () =
   check "variant new-designs hides filter" (not dialog.render_filter);
   check_eq "variant placeholder" "Search" dialog.title_placeholder;
   check_eq "variant current" "high" (selected_value dialog);
+  (* par276: dialogs/variant.rs render_filter = false always *)
   let dialog =
     Tui_dialogs.variant_dialog ~current:"high" ~new_designs:false
       [ "default"; "low"; "high" ]
   in
-  check "variant legacy shows filter" dialog.render_filter;
+  check "variant legacy hides filter" (not dialog.render_filter);
   let dialog = step dialog (Tui_dialog.Char "lo") in
-  check_eq "variant legacy filter" "low" (selected_value dialog);
-  let dialog = step dialog Tui_dialog.Backspace in
-  let dialog = step dialog Tui_dialog.Backspace in
-  check_eq "variant clear reselects current" "high" (selected_value dialog)
+  check_eq "variant typing inert" "high" (selected_value dialog)
 
 (* --- model search: trim, Free category, free-first, favorites --- *)
 let model provider_id provider_name model_id name favorite free :
@@ -143,8 +141,9 @@ let () =
   in
   (* whitespace-only needle is the unfiltered list, sections intact *)
   let dialog = { dialog with Tui_dialog.filter = "  " } in
+  (* par276: the favorite also stays in its provider group *)
   check "model blank needle unfiltered"
-    (List.length (values dialog) = 3);
+    (List.length (values dialog) = 4);
   (* trimmed needle matches *)
   let dialog = { dialog with Tui_dialog.filter = "  claude " } in
   check_eq "model needle trimmed" "anthropic/claude-x"
@@ -163,7 +162,7 @@ let () =
   in
   let dialog = Tui_dialog.model_dialog models in
   let dialog = { dialog with Tui_dialog.filter = "alp" } in
-  check_eq "model search favorite>free>rest" "openai/c,opencode/b,anthropic/a"
+  check_eq "model search favorite>tier/list" "openai/c,opencode/b,anthropic/a"
     (String.concat "," (values dialog))
 
 let () =

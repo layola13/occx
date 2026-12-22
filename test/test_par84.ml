@@ -142,7 +142,7 @@ let () =
       ]);
   assert (dialog.Tui_dialog.footer_secondary = 2);
   assert (Tui_dialog.empty_message dialog = "No worktrees available");
-  (* model search: title/provider keys, not model id; favorite first *)
+  (* model search: title/provider/model-id keys (par276); favorite first *)
   let model provider_id provider_name model_id name favorite :
       Tui_dialog.model_entry =
     {
@@ -167,7 +167,9 @@ let () =
   assert (
     List.mem ("unfavorite", "ctrl+f") dialog.Tui_dialog.footer_actions);
   let dialog = { dialog with Tui_dialog.filter = "secret" } in
-  assert (Tui_dialog.visible_options dialog = []);
+  (match Tui_dialog.visible_options dialog with
+   | [ only ] -> assert (only.Tui_dialog.value = "p2/secret-id")
+   | _ -> assert false);
   let dialog = { dialog with Tui_dialog.filter = "alpha" } in
   (match Tui_dialog.visible_options dialog with
    | first :: _ -> assert (first.Tui_dialog.value = "p1/m1")

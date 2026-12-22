@@ -18,11 +18,44 @@ let basename path =
   | Some index -> String.sub path (index + 1) (String.length path - index - 1)
   | None -> path
 
-(* Locale.truncate: ellipsis counts inside the budget *)
+(* ui/select.rs truncate: counts characters, not cells; the
+   ellipsis counts inside the budget *)
 let truncate_locale max_length text =
-  if Tui.text_width text <= max_length then text
-  else if max_length <= 0 then ""
-  else Tui.truncate (max_length - 1) text ^ "…"
+  let codepoints = Fuzzy.codepoints text in
+  if List.length codepoints <= max_length then text
+  else
+    let buffer = Buffer.create (String.length text) in
+    let rec take count = function
+      | [] -> ()
+      | cp :: rest ->
+          if count > 0 then begin
+            Fuzzy.encode_cp buffer cp;
+            take (count - 1) rest
+          end
+    in
+    take (max 0 (max_length - 1)) codepoints;
+    Buffer.contents buffer ^ "…"
+
+(* Rust str::trim: Unicode whitespace on both ends *)
+let trim_unicode text =
+  let whitespace cp =
+    List.mem cp
+      [
+        0x09; 0x0a; 0x0b; 0x0c; 0x0d; 0x20; 0x85; 0xa0; 0x1680; 0x2000;
+        0x2001; 0x2002; 0x2003; 0x2004; 0x2005; 0x2006; 0x2007; 0x2008;
+        0x2009; 0x200a; 0x2028; 0x2029; 0x202f; 0x205f; 0x3000;
+      ]
+  in
+  let rec drop = function
+    | cp :: rest when whitespace cp -> drop rest
+    | codepoints -> codepoints
+  in
+  let codepoints =
+    Fuzzy.codepoints text |> drop |> List.rev |> drop |> List.rev
+  in
+  let buffer = Buffer.create (String.length text) in
+  List.iter (Fuzzy.encode_cp buffer) codepoints;
+  Buffer.contents buffer
 
 (* ui/file-path.tsx truncateFilePath (segment-aware compaction,
    Tui_util.truncate_file_path) *)
@@ -1480,7 +1513,7 @@ let stash_preview ?(max_length = 50) text =
     | Some index -> String.sub text 0 index
     | None -> text
   in
-  truncate_locale max_length (String.trim first_line)
+  truncate_locale max_length (trim_unicode first_line)
 
 let stash_line_count text =
   List.length (String.split_on_char '\n' text)

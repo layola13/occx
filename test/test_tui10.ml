@@ -14,7 +14,7 @@ let entry id name ?(favorite = false) ?recent_rank ?detail_text () :
   }
 
 let () =
-  (* free models dialog: favorites, recent, preferred free order;
+  (* free models dialog: favorites, recent, server order (par276);
      detail line carried *)
   let models =
     [
@@ -30,7 +30,7 @@ let () =
   let titles =
     List.map (fun (item : Tui_dialog.item) -> item.title) dialog.options
   in
-  assert (titles = [ "Fav"; "Other"; "Big Pickle"; "Ember" ]);
+  assert (titles = [ "Fav"; "Other"; "Ember"; "Big Pickle" ]);
   let ember =
     List.find
       (fun (item : Tui_dialog.item) -> item.title = "Ember")
