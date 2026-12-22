@@ -81,7 +81,7 @@ let () =
     (Project_id.resolve "/nonexistent-par86-dir"
      = Project_id.sha1_hex "directory:/nonexistent-par86-dir");
   (* pty.create: shell command as given (/bin/bash, par147). *)
-  (match Shell_select.select (Some "/bin/sh") with
+  (match Platform.Shell.select (Some "/bin/sh") with
    | shell -> check "shell as given" (shell = "/bin/sh"));
   (* integration.list form fields: placeholder, default, options,
      custom order. *)

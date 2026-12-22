@@ -36,7 +36,7 @@ let run ?config ?cwd () =
   let config =
     match config with
     | Some config -> config
-    | None -> (Global_paths.current ()).Global_paths.config
+    | None -> (Platform.Paths.current ()).Platform.Paths.config
   in
   let cwd = Option.value cwd ~default:(Sys.getcwd ()) in
   let stamp = timestamp () in

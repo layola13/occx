@@ -74,7 +74,7 @@ let file_storage path = let load () = match (let ic = open_in_bin path in
                       (String.length key - String.length storage_namespace)) else None)); }
 
 let default_storage () =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   file_storage (Filename.concat paths.state "plugin-storage.json")
 
 (* ---------- session record (sync/record.ts) ---------- *)

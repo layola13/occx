@@ -15,55 +15,55 @@ let has mode bit = mode land bit <> 0
 let () =
   (* Console mode transforms (pure: verifiable on Linux). *)
   let raw =
-    Term_mode.windows_input_mode Term_mode.Raw_no_isig default_in_mode
+    Platform.Terminal.windows_input_mode Platform.Terminal.Raw_no_isig default_in_mode
   in
-  check "raw clears line" (not (has raw Term_mode.enable_line_input));
-  check "raw clears echo" (not (has raw Term_mode.enable_echo_input));
+  check "raw clears line" (not (has raw Platform.Terminal.enable_line_input));
+  check "raw clears echo" (not (has raw Platform.Terminal.enable_echo_input));
   check "raw clears processed (ctrl+c is a byte)"
-    (not (has raw Term_mode.enable_processed_input));
+    (not (has raw Platform.Terminal.enable_processed_input));
   check "raw sets VT input"
-    (has raw Term_mode.enable_virtual_terminal_input);
+    (has raw Platform.Terminal.enable_virtual_terminal_input);
   check "raw keeps window/mouse/quick-edit bits"
     (raw land 0x01f8 = default_in_mode land 0x01f8);
   let raw_isig =
-    Term_mode.windows_input_mode Term_mode.Raw_isig default_in_mode
+    Platform.Terminal.windows_input_mode Platform.Terminal.Raw_isig default_in_mode
   in
   check "raw_isig keeps processed"
-    (has raw_isig Term_mode.enable_processed_input);
+    (has raw_isig Platform.Terminal.enable_processed_input);
   check "raw_isig clears line/echo, sets VT"
-    (not (has raw_isig Term_mode.enable_line_input)
-    && not (has raw_isig Term_mode.enable_echo_input)
-    && has raw_isig Term_mode.enable_virtual_terminal_input);
+    (not (has raw_isig Platform.Terminal.enable_line_input)
+    && not (has raw_isig Platform.Terminal.enable_echo_input)
+    && has raw_isig Platform.Terminal.enable_virtual_terminal_input);
   let echo_off =
-    Term_mode.windows_input_mode Term_mode.Echo_off default_in_mode
+    Platform.Terminal.windows_input_mode Platform.Terminal.Echo_off default_in_mode
   in
   check "echo_off keeps line/processed, no VT input"
-    (has echo_off Term_mode.enable_line_input
-    && has echo_off Term_mode.enable_processed_input
-    && not (has echo_off Term_mode.enable_echo_input)
-    && not (has echo_off Term_mode.enable_virtual_terminal_input));
+    (has echo_off Platform.Terminal.enable_line_input
+    && has echo_off Platform.Terminal.enable_processed_input
+    && not (has echo_off Platform.Terminal.enable_echo_input)
+    && not (has echo_off Platform.Terminal.enable_virtual_terminal_input));
   let no_cr =
-    Term_mode.windows_input_mode Term_mode.No_cr_translation
+    Platform.Terminal.windows_input_mode Platform.Terminal.No_cr_translation
       default_in_mode
   in
   check "no_cr only adds VT input"
-    (no_cr = default_in_mode lor Term_mode.enable_virtual_terminal_input);
-  let out_mode = Term_mode.windows_output_mode 0x0003 in
+    (no_cr = default_in_mode lor Platform.Terminal.enable_virtual_terminal_input);
+  let out_mode = Platform.Terminal.windows_output_mode 0x0003 in
   check "output sets VT processing, keeps auto-return bit as-is"
-    (has out_mode Term_mode.enable_virtual_terminal_processing
-    && not (has out_mode Term_mode.disable_newline_auto_return)
-    && Term_mode.windows_output_mode
-         (0x0003 lor Term_mode.disable_newline_auto_return)
-       land Term_mode.disable_newline_auto_return
+    (has out_mode Platform.Terminal.enable_virtual_terminal_processing
+    && not (has out_mode Platform.Terminal.disable_newline_auto_return)
+    && Platform.Terminal.windows_output_mode
+         (0x0003 lor Platform.Terminal.disable_newline_auto_return)
+       land Platform.Terminal.disable_newline_auto_return
        <> 0);
   check "controlling terminal path"
-    (Term_mode.controlling_terminal_path
-     = if Spawn.is_windows then "CONIN$" else "/dev/tty");
+    (Platform.Terminal.controlling_terminal_path
+     = if Platform.Process.is_windows then "CONIN$" else "/dev/tty");
   check "strip_line_cr identity on POSIX / strips on Windows"
-    (Term_mode.strip_line_cr "secret\r"
-     = if Spawn.is_windows then "secret" else "secret\r");
+    (Platform.Terminal.strip_line_cr "secret\r"
+     = if Platform.Process.is_windows then "secret" else "secret\r");
   check "strip_line_cr keeps plain line"
-    (Term_mode.strip_line_cr "secret" = "secret");
+    (Platform.Terminal.strip_line_cr "secret" = "secret");
 
   (* Enter is CR on a Windows console (VT input): it must submit,
      LF (ctrl+j) must stay a newline, in both decoders. *)
@@ -83,7 +83,7 @@ let () =
          (Tui_notty.is_newline event && not (Tui_notty.is_return event))
    | None -> check "main LF decoded" false);
 
-  (* Spawn.select readiness for non-socket fds: a regular file
+  (* Platform.Process.select readiness for non-socket fds: a regular file
      and the null device are readable immediately on every
      platform (Windows Unix.select would raise on both). *)
   let tmp = Filename.temp_file "win-tui" ".txt" in
@@ -91,20 +91,20 @@ let () =
   output_string oc "x";
   close_out oc;
   let fd = Unix.openfile tmp [ Unix.O_RDONLY ] 0 in
-  let readable, _, _ = Spawn.select [ fd ] [] [] 0. in
+  let readable, _, _ = Platform.Process.select [ fd ] [] [] 0. in
   check "select regular file readable" (readable = [ fd ]);
   Unix.close fd;
   Sys.remove tmp;
-  let devnull = Spawn.open_devnull [ Unix.O_RDONLY ] in
-  let readable, _, _ = Spawn.select [ devnull ] [] [] 0. in
+  let devnull = Platform.Process.open_devnull [ Unix.O_RDONLY ] in
+  let readable, _, _ = Platform.Process.select [ devnull ] [] [] 0. in
   check "select devnull readable" (readable = [ devnull ]);
   Unix.close devnull;
   (* An idle pipe times out empty instead of raising. *)
   let pipe_r, pipe_w = Unix.pipe ~cloexec:true () in
-  let readable, _, _ = Spawn.select [ pipe_r ] [] [] 0.05 in
+  let readable, _, _ = Platform.Process.select [ pipe_r ] [] [] 0.05 in
   check "select idle pipe timeout" (readable = []);
   ignore (Unix.write pipe_w (Bytes.of_string "\r") 0 1);
-  let readable, _, _ = Spawn.select [ pipe_r ] [] [] 1. in
+  let readable, _, _ = Platform.Process.select [ pipe_r ] [] [] 1. in
   check "select pipe readable after write" (readable = [ pipe_r ]);
   Unix.close pipe_r;
   Unix.close pipe_w;
@@ -114,15 +114,15 @@ let () =
      restore are no-ops, so line prompts keep working. *)
   let pipe_r, pipe_w = Unix.pipe ~cloexec:true () in
   (match
-     Term_mode.create pipe_r ~windows:Term_mode.Echo_off (fun tc ->
+     Platform.Terminal.create pipe_r ~windows:Platform.Terminal.Echo_off (fun tc ->
          { tc with Unix.c_echo = false })
    with
    | mode ->
-       check "term_mode non-tty only on windows" Spawn.is_windows;
-       Term_mode.apply mode;
-       Term_mode.restore mode
+       check "term_mode non-tty only on windows" Platform.Process.is_windows;
+       Platform.Terminal.apply mode;
+       Platform.Terminal.restore mode
    | exception Unix.Unix_error _ ->
-       check "term_mode non-tty raises on POSIX" (not Spawn.is_windows));
+       check "term_mode non-tty raises on POSIX" (not Platform.Process.is_windows));
   Unix.close pipe_r;
   Unix.close pipe_w;
   print_endline "test_win_tui ok"

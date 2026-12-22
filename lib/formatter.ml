@@ -51,7 +51,7 @@ type t = {
 
 (* ---------- small filesystem / process helpers ---------- *)
 
-let join = Global_paths.join
+let join = Platform.Paths.join
 
 let contains text needle =
   let length = String.length text and size = String.length needle in
@@ -121,7 +121,7 @@ let which ~getenv ~bin command =
       | Some path -> [ ("Path", path) ]
       | None -> [])
   in
-  Which_util.which ~env ~bin command
+  Platform.Which.which ~env ~bin command
 
 let environment_array ~getenv overrides =
   let base =
@@ -161,9 +161,9 @@ let run_in ~getenv ~cwd ~environment command =
   | [] -> None
   | program :: _ -> (
       try
-        let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666 in
+        let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDWR ] 0o666 in
         match
-          Spawn.spawn ~env:(environment_array ~getenv environment) ~cwd
+          Platform.Process.spawn ~env:(environment_array ~getenv environment) ~cwd
             ~prog:program ~argv:(Array.of_list command) ~stdin:devnull
             ~stdout:devnull ~stderr:devnull ()
         with
@@ -185,10 +185,10 @@ let run_capture ~getenv ~cwd command =
       try
         let read_end, write_end = Unix.pipe ~cloexec:true () in
         let devnull =
-          Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0o666
+          Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0o666
         in
         match
-          Spawn.spawn ~env:(environment_array ~getenv []) ~cwd ~prog:program
+          Platform.Process.spawn ~env:(environment_array ~getenv []) ~cwd ~prog:program
             ~argv:(Array.of_list command) ~stdin:devnull ~stdout:write_end
             ~stderr:write_end ()
         with
@@ -630,7 +630,7 @@ let reload service =
 let create ~directory ?worktree ?bin ?cache_dir
     ?(getenv = Sys.getenv_opt) ?npm_which ?(log = fun _ -> ())
     ?configured () =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let bin = Option.value bin ~default:paths.bin in
   let cache_dir = Option.value cache_dir ~default:paths.cache in
   let service =

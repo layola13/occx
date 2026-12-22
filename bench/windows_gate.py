@@ -121,7 +121,8 @@ def tui_posix(exe, cwd, env):
         while time.time() < end:
             if needle and needle in screen:
                 return True
-            r, _, _ = select.select([master], [], [], 0.2)
+            r, _, _ = select.select([master], [], [],
+                                    max(0.0, min(0.2, end - time.time())))
             if r:
                 try:
                     data = os.read(master, 65536)
@@ -136,6 +137,33 @@ def tui_posix(exe, cwd, env):
 
     rendered = pump(30)
     ok_render = len(screen) > 200 and b'\x1b[' in screen
+    # Input echo latency, same shape as the ConPTY path: one
+    # warmup probe (absorbs first-frame/startup work, reported
+    # separately), then ordered samples; median is the check,
+    # max/order are the long-tail evidence.
+    def probe(data):
+        offset = len(screen)
+        start = time.time()
+        os.write(master, data)
+        end = start + 5
+        while time.time() < end:
+            if data in screen[offset:]:
+                break
+            pump(0.002)
+        ms = int((time.time() - start) * 1000)
+        for _ in data:
+            os.write(master, b'\x7f')
+        pump(0.05)
+        return ms
+    warmup_ms = probe(b'zqxj')
+    samples = [probe(p) for p in
+               [b'wkvp', b'bmnd', b'fghj', b'rtyu', b'qwer',
+                b'asdf', b'zxcv', b'uiop', b'jklm']]
+    ordered = list(samples)
+    samples.sort()
+    echo_ms = samples[len(samples) // 2]
+    print(f'TIMING input-echo-ms median={echo_ms} warmup={warmup_ms} '
+          f'ordered={ordered} max={samples[-1]}', flush=True)
     os.write(master, b'hi\r')
     replied = pump(60, b'hello from mock')
     try:
@@ -150,7 +178,7 @@ def tui_posix(exe, cwd, env):
         os.killpg(p.pid, signal.SIGKILL)
         p.wait()
     os.close(master)
-    return ok_render, replied, screen.decode(errors='replace'), None
+    return ok_render, replied, screen.decode(errors='replace'), echo_ms
 
 
 def tui_windows(exe, cwd, env):
@@ -282,7 +310,8 @@ def tui_windows(exe, cwd, env):
     # console write).  Median of 5 probes.
     echo_samples = []
     written = wintypes.DWORD(0)
-    for probe in [b'zqxj', b'wkvp', b'bmnd', b'fghj', b'rtyu']:
+    for probe in [b'zqxj', b'wkvp', b'bmnd', b'fghj', b'rtyu',
+                  b'qwer', b'asdf', b'zxcv', b'uiop', b'jklm']:
         with lock:
             offset = len(screen)
         start = time.time()
@@ -301,10 +330,12 @@ def tui_windows(exe, cwd, env):
             k32.WriteFile(in_write, b'\x7f', 1,
                           ctypes.byref(written), None)
         time.sleep(0.05)
-    echo_samples.sort()
+    warmup_ms = echo_samples[0]
+    ordered = echo_samples[1:]
+    echo_samples = sorted(ordered)
     echo_ms = echo_samples[len(echo_samples) // 2]
-    print(f'TIMING input-echo-ms median={echo_ms} '
-          f'samples={echo_samples}', flush=True)
+    print(f'TIMING input-echo-ms median={echo_ms} warmup={warmup_ms} '
+          f'ordered={ordered} max={echo_samples[-1]}', flush=True)
     data = b'hi\r'
     written = wintypes.DWORD(0)
     k32.WriteFile(in_write, data, len(data), ctypes.byref(written), None)
@@ -464,6 +495,17 @@ def main():
         check('free-hi', ok, f'exit={code}')
         print(out[-12000:])
 
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            if name.startswith('opencode-debug-'):
+                path = os.path.join(dirpath, name)
+                try:
+                    slow = [l for l in open(path, errors='replace')
+                            if 'slow input' in l or 'timing' in l.lower()]
+                except OSError:
+                    slow = []
+                for line in slow[-20:]:
+                    print('SLOWLOG', line.rstrip()[:300], flush=True)
     if FAILED:
         for dirpath, _dirs, files in os.walk(root):
             for name in files:

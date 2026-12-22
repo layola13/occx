@@ -22,6 +22,9 @@
                         TLS anchors live in the standalone
                         sqrequest program, Sq_platform.Ca there;
                         it cannot link this library)
+     Platform.Git       git executable resolution (macOS shim)
+     Platform.Open      default-browser/file opener
+     Platform.Clipboard host clipboard write commands
 
    Linux behaviour is verbatim: every submodule body is the
    previous module body, moved, with identity predicates now
@@ -30,6 +33,12 @@
 type os = Windows | Cygwin | Darwin | Linux | Other_unix
 
 external uname_field : int -> string = "ocaml_uname_field"
+
+external mem_total_kb_stub : unit -> int = "ocaml_platform_mem_total_kb"
+
+(* Total physical memory KiB; None when the OS will not say. *)
+let mem_total_kb () =
+  match mem_total_kb_stub () with kb when kb > 0 -> Some kb | _ -> None
 
 (* Pure identity decision, testable on any host. *)
 let os_of ~os_type ~uname_sysname =
@@ -58,6 +67,13 @@ let is_posix = not is_windows
 (* Windows-shaped filesystem rules (permission policy): native
    Win32 and Cygwin both ignore case. *)
 let case_insensitive_fs = is_windows || is_cygwin
+
+(* WSL: a Linux userland on a Windows host; clipboard/browser
+   bridges and slow /mnt mounts care, process semantics do not. *)
+let is_wsl =
+  is_linux
+  && (Sys.getenv_opt "WSL_DISTRO_NAME" <> None
+      || Sys.getenv_opt "WSL_INTEROP" <> None)
 
 (* process.platform spelling. *)
 let node_platform =
@@ -556,12 +572,15 @@ let which ?env ?bin cmd =
   let directories =
     String.split_on_char separator base
     @ (match bin with Some bin when bin <> "" -> [ bin ] | _ -> [])
-    (* Bundled dependencies (sqlite3.exe/zstd.exe) ship next to
-       opencode-fast.exe in the Windows zip; CreateProcess also
-       searches the executable directory, so discovery must too
-       or the deps gate reports them missing on a clean machine. *)
+    (* Bundled dependencies ship next to the executable in the
+       Windows zip (sqlite3.exe/zstd.exe) and the macOS tarball;
+       CreateProcess also searches the executable directory on
+       Windows, so discovery must too or the deps gate reports
+       them missing on a clean machine.  Linux keeps PATH+bin
+       only (system deps, never bundled). *)
     @
-    if is_windows then [ Filename.dirname Sys.executable_name ] else []
+    if is_windows || is_darwin then [ Filename.dirname Sys.executable_name ]
+    else []
   in
   let extensions =
     if not is_windows then [ "" ]
@@ -1654,12 +1673,22 @@ let missing ?(path = None) ?(bin = None) ?(getenv = None) deps =
    order matches the manual hint below. *)
 type manager = Apt | Brew | Pacman | Dnf
 
-let detect_manager ?(path = None) () =
-  if present ~path "apt-get" then Some Apt
-  else if present ~path "brew" then Some Brew
-  else if present ~path "pacman" then Some Pacman
-  else if present ~path "dnf" then Some Dnf
-  else None
+(* Manager choice is per-OS: macOS only brew (an apt-get on PATH
+   there is not the system manager), Windows ships bundled deps
+   in the zip so no install prompt, Linux keeps the historical
+   detection order. *)
+let detect_manager_for os ?(path = None) () =
+  match os with
+  | Windows -> None
+  | Darwin -> if present ~path "brew" then Some Brew else None
+  | Linux | Cygwin | Other_unix ->
+      if present ~path "apt-get" then Some Apt
+      else if present ~path "brew" then Some Brew
+      else if present ~path "pacman" then Some Pacman
+      else if present ~path "dnf" then Some Dnf
+      else None
+
+let detect_manager ?(path = None) () = detect_manager_for os ~path ()
 
 (* Tool name -> package name per manager. *)
 let package_name manager name =
@@ -1865,4 +1894,168 @@ let gate ?(path = None) ?(bin = None) ?(getenv = None) ~state_dir ~interactive ~
   let exit_code, message = check ~path ~bin ~getenv () in
   { exit_code; message }
 
+end
+
+module Git = struct
+(* util/git-executable.ts: resolving the git executable per platform.
+   On macOS /usr/bin/git is the Apple shim, which prompts to install
+   developer tools when none exist; resolve through the developer
+   directories instead, and fall back to a PATH lookup ("git") when
+   no real git is found. On Linux the process lookup is left alone. *)
+
+let darwin_shim = "/usr/bin/git"
+let xcode_select_link = "/var/db/xcode_select_link"
+
+let default_developer_dirs =
+  [ "/Applications/Xcode.app/Contents/Developer"; "/Library/Developer/CommandLineTools" ]
+
+(* path.posix.resolve / join / isAbsolute for the shapes used here:
+   absolute paths with "." and ".." segments normalized away. *)
+let posix_normalize path =
+  let absolute = String.length path > 0 && path.[0] = '/' in
+  let segments =
+    List.fold_left
+      (fun acc segment ->
+        match segment with
+        | "" | "." -> acc
+        | ".." -> ( match acc with _ :: rest -> rest | [] -> acc)
+        | segment -> segment :: acc)
+      [] (String.split_on_char '/' path)
+  in
+  let joined = String.concat "/" (List.rev segments) in
+  if absolute then "/" ^ joined else if joined = "" then "." else joined
+
+let posix_is_absolute path = String.length path > 0 && path.[0] = '/'
+let posix_join dir file = posix_normalize (dir ^ "/" ^ file)
+
+(* path.resolve on the host platform. The replica runs on Linux, where
+   resolve is posix; a relative Windows candidate resolves against the
+   working directory the same way. *)
+let host_resolve path =
+  if posix_is_absolute path then posix_normalize path
+  else posix_normalize (Sys.getcwd () ^ "/" ^ path)
+
+let read_xcode_select_link link =
+  if not (Sys.file_exists link) then None
+  else try Some (Unix.realpath link) with Unix.Unix_error _ -> None
+
+(* DEVELOPER_DIR (trimmed) wins outright; otherwise the xcode-select
+   link's target comes first, then the default directories. *)
+let darwin_developer_dirs ?developer_dir ?(read_link = read_xcode_select_link) () =
+  let developer_dir =
+    match developer_dir with
+    | Some _ as given -> given
+    | None -> (
+        match Sys.getenv_opt "DEVELOPER_DIR" with
+        | Some value -> Some (String.trim value)
+        | None -> None)
+  in
+  match developer_dir with
+  | Some dir when dir <> "" -> [ dir ]
+  | _ -> (
+      match read_link xcode_select_link with
+      | Some selected -> selected :: default_developer_dirs
+      | None -> default_developer_dirs)
+
+let resolve_git_executable ?developer_dirs ?exists platform resolved =
+  let exists = match exists with Some exists -> exists | None -> Sys.file_exists in
+  match platform with
+  | "win32" -> ( match resolved with Some resolved -> host_resolve resolved | None -> "git")
+  | "darwin" -> (
+      match resolved with
+      | None -> "git"
+      | Some resolved ->
+          let full = host_resolve resolved in
+          if full <> darwin_shim then full
+          else
+            let dirs =
+              match developer_dirs with
+              | Some dirs -> dirs
+              | None -> darwin_developer_dirs ()
+            in
+            let candidates =
+              dirs
+              |> List.filter (fun dir -> dir <> "" && posix_is_absolute dir)
+              |> List.map (fun dir -> posix_join dir "usr/bin/git")
+            in
+            match
+              List.find_opt
+                (fun candidate -> candidate <> darwin_shim && exists candidate)
+                candidates
+            with
+            | Some candidate -> candidate
+            | None -> "git")
+  | _ -> "git"
+
+(* The lazy process-wide resolution: only win32/darwin consult the PATH
+   lookup result; other platforms leave lookup to the process. *)
+let git_executable platform which_git =
+  let resolved =
+    if platform = "win32" || platform = "darwin" then which_git () else None
+  in
+  resolve_git_executable platform resolved
+
+(* Host resolution, cached: win32/darwin consult the PATH lookup
+   (darwin must dodge the /usr/bin/git shim), Linux leaves lookup
+   to the process. *)
+let host_executable =
+  lazy (git_executable node_platform (fun () -> Which.which "git"))
+
+let executable () = Lazy.force host_executable
+end
+
+module Open = struct
+(* Default opener argv for a URL/path, best effort.  Windows uses
+   explorer.exe, not [cmd /c start]: start re-parses the URL as
+   shell syntax, so the [&] in an OAuth query string would split
+   it into separate commands; explorer takes the URL as one
+   argument.  macOS is [open]; Linux xdg-open, falling back to
+   [open] where xdg-utils is absent. *)
+let argv_for os exists target =
+  let program =
+    match os with
+    | Windows -> Some "explorer.exe"
+    | Darwin -> Some "open"
+    | Cygwin -> Some "cygstart"
+    | Linux | Other_unix ->
+        if exists "/usr/bin/xdg-open" then Some "xdg-open"
+        else if exists "/usr/bin/open" then Some "open"
+        else None
+  in
+  Option.map (fun program -> [| program; target |]) program
+
+let argv target = argv_for os Sys.file_exists target
+end
+
+module Clipboard = struct
+(* Host clipboard write commands in preference order.  The TUI
+   layer owns OSC 52/tmux/remote policy and display filtering;
+   which tools exist per OS, and how a command line becomes an
+   argv without a POSIX shell, lives here.  Windows has no
+   /bin/sh: clip.exe runs directly. *)
+let write_commands_for os ~wsl =
+  if wsl then [ "clip.exe" ]
+  else
+    match os with
+    | Windows -> [ "clip.exe" ]
+    | Darwin -> [ "pbcopy" ]
+    | Cygwin -> [ "clip.exe"; "putclip" ]
+    | Linux | Other_unix ->
+        [
+          "pbcopy";
+          "wl-copy";
+          "xclip -selection clipboard";
+          "xsel --clipboard --input";
+          "clip.exe";
+        ]
+
+let write_commands () = write_commands_for os ~wsl:is_wsl
+
+(* A write command as an argv: single-tool commands exec
+   directly everywhere; the two Linux flag forms keep the
+   historical /bin/sh -c shape. *)
+let argv_of_command command =
+  match String.split_on_char ' ' command with
+  | [ single ] -> [| single |]
+  | _ -> [| "/bin/sh"; "-c"; command |]
 end

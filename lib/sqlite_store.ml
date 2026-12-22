@@ -174,7 +174,7 @@ let spawn store =
      first script reports it exactly like the Unix child did. *)
   let pid =
     try
-      Spawn.spawn ~prog:store.sqlite3
+      Platform.Process.spawn ~prog:store.sqlite3
         ~argv:
           [|
             store.sqlite3; "-batch"; "-noheader"; "-list";
@@ -201,8 +201,8 @@ let spawn store =
   in
   Unix.close in_read;
   Unix.close out_write;
-  Spawn.set_nonblock in_write;
-  Spawn.set_nonblock out_read;
+  Platform.Process.set_nonblock in_write;
+  Platform.Process.set_nonblock out_read;
   store.pid <- (if pid > 0 then Some pid else None);
   store.stdin_fd <- Some in_write;
   store.stdout_fd <- Some out_read
@@ -226,8 +226,8 @@ let run_script_locked store script =
       let written = ref 0 in
       (* Windows pipes cannot select/nonblock: write the payload
          from a thread (blocking) and only poll the read side
-         through Spawn.select. *)
-      if Spawn.is_windows then begin
+         through Platform.Process.select. *)
+      if Platform.Process.is_windows then begin
         written := String.length payload;
         ignore
           (Thread.create
@@ -253,7 +253,7 @@ let run_script_locked store script =
         let remaining = deadline -. Unix.gettimeofday () in
         if remaining <= 0. then begin
           (match store.pid with
-           | Some pid -> ( try Spawn.kill pid Spawn.Kill with _ -> ())
+           | Some pid -> ( try Platform.Process.kill pid Platform.Process.Kill with _ -> ())
            | None -> ());
           mark_dead store;
           Error (Sqlite_error "sqlite3 timed out")
@@ -262,7 +262,7 @@ let run_script_locked store script =
           let want_write = !written < String.length payload in
           let readable, writable, _ =
             try
-              Spawn.select [ stdout_fd ]
+              Platform.Process.select [ stdout_fd ]
                 (if want_write then [ stdin_fd ] else [])
                 [] remaining
             with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], [])
@@ -844,9 +844,9 @@ let open_store ?(sqlite3 = "sqlite3") ?(schema = true) path =
   in
   match connect store with Ok () -> Ok store | Error e -> Error e
 
-(* Global_paths.db already applies OPENCODE_DB / XDG rules. *)
+(* Platform.Paths.db already applies OPENCODE_DB / XDG rules. *)
 let open_default ?sqlite3 () =
-  open_store ?sqlite3 (Global_paths.current ()).Global_paths.db
+  open_store ?sqlite3 (Platform.Paths.current ()).Platform.Paths.db
 
 let close store =
   (match store.stdin_fd with

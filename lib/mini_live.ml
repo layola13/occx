@@ -1200,12 +1200,12 @@ let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
      -Command), then gitbash, COMSPEC/cmd.exe last.  Unix keeps
      the historical /bin/sh -c exactly. *)
   let shell, argv =
-    if Spawn.is_windows then
-      let shell = Shell_select.environment ~compatible_only:true () in
-      (shell, Array.of_list (shell :: Shell_select.args shell command))
+    if Platform.Process.is_windows then
+      let shell = Platform.Shell.environment ~compatible_only:true () in
+      (shell, Array.of_list (shell :: Platform.Shell.args shell command))
     else ("/bin/sh", [| "/bin/sh"; "-c"; command |])
   in
-  let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_RDONLY ] 0 in
+  let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_RDONLY ] 0 in
   (* The old fork child reported a chdir failure on stderr and
      ran the command anyway; Spawn ~cwd_optional keeps the
      run-anyway half and this parent-side access check keeps
@@ -1217,7 +1217,7 @@ let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
         Unix.error_message error ^ "\n"
   in
   match
-    Spawn.spawn ~setsid:true ~cwd:directory ~cwd_optional:true
+    Platform.Process.spawn ~setsid:true ~cwd:directory ~cwd_optional:true
       ~prog:shell ~argv
       ~stdin:devnull ~stdout:out_w ~stderr:err_w ()
   with
@@ -1241,12 +1241,12 @@ let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
       register_kill (fun () ->
           if not !killed then begin
             killed := true;
-            Spawn.kill_tree pid Spawn.Term;
+            Platform.Process.kill_tree pid Platform.Process.Term;
             ignore
               (Thread.create
                  (fun () ->
                    Thread.delay 1.0;
-                   Spawn.kill_tree pid Spawn.Kill)
+                   Platform.Process.kill_tree pid Platform.Process.Kill)
                  ())
           end);
       let read_all fd =

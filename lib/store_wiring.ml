@@ -391,11 +391,11 @@ let open_store ?sqlite3 ?location ?data_dir path =
   let sqlite3 =
     match sqlite3 with
     | Some sqlite3 -> sqlite3
-    | None -> Option.value (Deps.find_tool "sqlite3") ~default:"sqlite3"
+    | None -> Option.value (Platform.Deps.find_tool "sqlite3") ~default:"sqlite3"
   in
   let data_dir =
     Option.value data_dir
-      ~default:(Global_paths.current ()).Global_paths.data
+      ~default:(Platform.Paths.current ()).Platform.Paths.data
   in
   let* pre_tables, pre_completed = probe ~sqlite3 path in
   if
@@ -446,11 +446,11 @@ let open_store ?sqlite3 ?location ?data_dir path =
         Sqlite_store.close db;
         Error error
 
-(* Global_paths.db already applies OPENCODE_DB / XDG rules, including
+(* Platform.Paths.db already applies OPENCODE_DB / XDG rules, including
    the [:memory:] value passing through unchanged. *)
 let open_default ?sqlite3 ?location ?data_dir () =
   open_store ?sqlite3 ?location ?data_dir
-    (Global_paths.current ()).Global_paths.db
+    (Platform.Paths.current ()).Platform.Paths.db
 
 let close store =
   if not store.closed then begin

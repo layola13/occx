@@ -226,11 +226,11 @@ let () =
 
 let () =
   assert (
-    Git_executable.resolve_git_executable "win32" (Some "bin/git.exe")
+    Platform.Git.resolve_git_executable "win32" (Some "bin/git.exe")
     = Filename.concat (Sys.getcwd ()) "bin/git.exe");
   let calls = ref 0 in
   let resolved =
-    Git_executable.resolve_git_executable "darwin" (Some "/opt/homebrew/bin/git")
+    Platform.Git.resolve_git_executable "darwin" (Some "/opt/homebrew/bin/git")
       ~developer_dirs:[ "/Library/Developer/CommandLineTools" ]
       ~exists:(fun _ ->
         incr calls;
@@ -239,38 +239,38 @@ let () =
   assert (resolved = "/opt/homebrew/bin/git");
   assert (!calls = 0);
   let resolved =
-    Git_executable.resolve_git_executable "darwin" (Some "/usr/bin/git")
+    Platform.Git.resolve_git_executable "darwin" (Some "/usr/bin/git")
       ~developer_dirs:
         [ "/Applications/Xcode.app/Contents/Developer"; "/Library/Developer/CommandLineTools" ]
       ~exists:(fun file -> file = "/Library/Developer/CommandLineTools/usr/bin/git")
   in
   assert (resolved = "/Library/Developer/CommandLineTools/usr/bin/git");
   assert (
-    Git_executable.resolve_git_executable "darwin" (Some "/usr/bin/git")
+    Platform.Git.resolve_git_executable "darwin" (Some "/usr/bin/git")
       ~developer_dirs:
         [ "/Applications/Xcode.app/Contents/Developer"; "/Library/Developer/CommandLineTools" ]
       ~exists:(fun _ -> false)
     = "git");
   assert (
-    Git_executable.resolve_git_executable "darwin" (Some "/usr/bin/git")
+    Platform.Git.resolve_git_executable "darwin" (Some "/usr/bin/git")
       ~developer_dirs:[ "relative/dir" ] ~exists:(fun _ -> true)
     = "git");
   assert (
-    Git_executable.resolve_git_executable "darwin" (Some "/usr/bin/git")
+    Platform.Git.resolve_git_executable "darwin" (Some "/usr/bin/git")
       ~developer_dirs:[ "/" ] ~exists:(fun _ -> true)
     = "git");
   assert (
-    Git_executable.resolve_git_executable "darwin" None
+    Platform.Git.resolve_git_executable "darwin" None
       ~developer_dirs:[ "/Library/Developer/CommandLineTools" ]
       ~exists:(fun _ -> true)
     = "git");
   assert (
-    Git_executable.darwin_developer_dirs ~developer_dir:"/Custom/Developer"
+    Platform.Git.darwin_developer_dirs ~developer_dir:"/Custom/Developer"
       ~read_link:(fun _ -> Some "/Library/Developer/CommandLineTools")
       ()
     = [ "/Custom/Developer" ]);
   assert (
-    Git_executable.darwin_developer_dirs ~developer_dir:""
+    Platform.Git.darwin_developer_dirs ~developer_dir:""
       ~read_link:(fun _ -> Some "/Applications/Xcode-beta.app/Contents/Developer")
       ()
     = [
@@ -279,10 +279,10 @@ let () =
         "/Library/Developer/CommandLineTools";
       ]);
   assert (
-    Git_executable.darwin_developer_dirs ~developer_dir:"" ~read_link:(fun _ -> None) ()
+    Platform.Git.darwin_developer_dirs ~developer_dir:"" ~read_link:(fun _ -> None) ()
     = [ "/Applications/Xcode.app/Contents/Developer"; "/Library/Developer/CommandLineTools" ]);
-  assert (Git_executable.resolve_git_executable "linux" (Some "/usr/bin/git") = "git");
-  assert (Git_executable.resolve_git_executable "win32" None = "git")
+  assert (Platform.Git.resolve_git_executable "linux" (Some "/usr/bin/git") = "git");
+  assert (Platform.Git.resolve_git_executable "win32" None = "git")
 
 (* ---------- pty/protocol.test.ts ---------- *)
 

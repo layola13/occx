@@ -427,7 +427,7 @@ let host_read_line ?(timeout_s = 120.) ic inbuf pending_lines =
             let remaining = deadline -. Unix.gettimeofday () in
             if remaining <= 0. then None
             else
-              match Spawn.select [ fd ] [] [] remaining with
+              match Platform.Process.select [ fd ] [] [] remaining with
               | [], _, _ -> None
               | _ -> (
                   match Unix.read fd chunk 0 4096 with
@@ -446,7 +446,7 @@ let host_read_line ?(timeout_s = 120.) ic inbuf pending_lines =
 let host_poll_dialog loaded =
   let fd = Unix.descr_of_in_channel loaded.ic in
   let rec drain () =
-    match Spawn.select [ fd ] [] [] 0. with
+    match Platform.Process.select [ fd ] [] [] 0. with
     | [], _, _ -> `None
     | _ ->
         let chunk = Bytes.create 4096 in

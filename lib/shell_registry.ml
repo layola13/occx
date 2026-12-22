@@ -104,7 +104,7 @@ let forget registry run ~remove_file =
   registry.exit_order <-
     List.filter (fun id -> id <> run.info.id) registry.exit_order;
   if run.info.status = "running" then begin
-    Spawn.kill_tree run.pid Spawn.Term;
+    Platform.Process.kill_tree run.pid Platform.Process.Term;
     registry.on_event "shell.exited"
       (Json.Object
          [
@@ -158,7 +158,7 @@ let stop_run run reason =
     run.stop_reason <- Some reason;
     run.deadline <- None;
     run.kill_at <- Some (Unix.gettimeofday () +. stop_grace_seconds);
-    Spawn.kill_tree run.pid Spawn.Term
+    Platform.Process.kill_tree run.pid Platform.Process.Term
   end
 
 let poll registry =
@@ -172,7 +172,7 @@ let poll registry =
         (match run.kill_at with
          | Some kill_at when now >= kill_at ->
              run.kill_at <- None;
-             Spawn.kill_tree run.pid Spawn.Kill
+             Platform.Process.kill_tree run.pid Platform.Process.Kill
          | _ -> ());
         match Unix.waitpid [ Unix.WNOHANG ] run.pid with
         | 0, _ -> ()
@@ -232,17 +232,17 @@ let create ?shell ?env registry input =
     match input.cwd with
     | Some cwd when cwd <> "" ->
         let expanded =
-          if cwd = "~" then Global_paths.os_home Sys.getenv_opt
+          if cwd = "~" then Platform.Paths.os_home Sys.getenv_opt
           else if String.length cwd >= 2 && String.sub cwd 0 2 = "~/" then
-            Global_paths.join (Global_paths.os_home Sys.getenv_opt)
+            Platform.Paths.join (Platform.Paths.os_home Sys.getenv_opt)
               (String.sub cwd 2 (String.length cwd - 2))
           else cwd
         in
-        Global_paths.resolve_path registry.directory expanded
+        Platform.Paths.resolve_path registry.directory expanded
     | _ -> registry.directory
   in
   let shell =
-    Option.value shell ~default:(Shell_select.environment ())
+    Option.value shell ~default:(Platform.Shell.environment ())
   in
   (* Spawn failure surfaces synchronously (shell.ts spawn): a
      missing cwd is ENOENT, a file cwd is ENOTDIR. *)
@@ -290,17 +290,17 @@ let create ?shell ?env registry input =
     let out_fd =
       Unix.openfile file [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
     in
-    let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
+    let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
     let env =
       Option.value env
         ~default:(Pty.environment_with [] |> Array.of_list)
     in
     let pid =
-      (* Spawn.spawn: Unix keeps fork+setsid+chdir+exec (failure
+      (* Platform.Process.spawn: Unix keeps fork+setsid+chdir+exec (failure
          exits 127 in the child); Windows CreateProcess raises
          Unix_error here, caught by the handler below as Error. *)
       match
-        Spawn.spawn ~env ~setsid:true ~cwd ~prog:shell
+        Platform.Process.spawn ~env ~setsid:true ~cwd ~prog:shell
           ~argv:(Tool_bash.shell_args shell input.command) ~stdin:devnull
           ~stdout:out_fd ~stderr:out_fd ()
       with

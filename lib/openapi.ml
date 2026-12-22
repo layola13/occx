@@ -325,7 +325,7 @@ let base64_decode text =
     if !ok then Some (Buffer.contents buf) else None
 
 let gunzip_text text =
-  match Which_util.which ~bin:(Global_paths.current ()).bin "gzip" with
+  match Platform.Which.which ~bin:(Platform.Paths.current ()).bin "gzip" with
   | None -> None
   | Some gzip -> (
       try
@@ -334,7 +334,7 @@ let gunzip_text text =
         (* /dev/null, not the terminal: gzip errors must not leak
            into the TUI (the original decompresses in-process). *)
         let devnull =
-          Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
+          Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
         in
         let pid =
           Unix.create_process gzip [| gzip; "-dc" |] in_read out_write devnull

@@ -167,14 +167,14 @@ let () =
 
   (* --- XDG_STATE_HOME alignment (#72071) --- *)
   let paths =
-    Global_paths.of_env (function
+    Platform.Paths.of_env (function
       | "HOME" -> Some "/home/u"
       | "XDG_STATE_HOME" -> Some "/state/x"
       | "XDG_DATA_HOME" -> Some "/data/x"
       | _ -> None)
   in
-  check "xdg state" (paths.Global_paths.state = "/state/x/opencode");
-  check "xdg data" (paths.Global_paths.data = "/data/x/opencode");
+  check "xdg state" (paths.Platform.Paths.state = "/state/x/opencode");
+  check "xdg data" (paths.Platform.Paths.data = "/data/x/opencode");
 
   (* --- serve version is the real release, not 0.0.1 (#72078) --- *)
   let store = Session_store.create_store () in

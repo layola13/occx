@@ -5,7 +5,7 @@ let check name condition =
 
 (* ---------- logging.test.ts ---------- *)
 let () =
-  let log = (Global_paths.current ()).log in
+  let log = (Platform.Paths.current ()).log in
   check "logging local file"
     (Logging.file ~local:true ~channel:"local" ()
      = Filename.concat log "opencode-local.log");
@@ -46,7 +46,7 @@ let () =
 (* ---------- util/which.test.ts ---------- *)
 let () =
   check "which missing"
-    (Which_util.which "opencode-missing-command-for-test" = None);
+    (Platform.Which.which "opencode-missing-command-for-test" = None);
   let dir = Filename.temp_file "ut-core16-which" "" in
   Sys.remove dir;
   Unix.mkdir dir 0o755;
@@ -64,19 +64,19 @@ let () =
   let first = cmd a "dupe" true in
   ignore (cmd b "dupe" true);
   check "which first PATH match"
-    (Which_util.which ~env:[ ("PATH", a ^ ":" ^ b) ] "dupe" = Some first);
+    (Platform.Which.which ~env:[ ("PATH", a ^ ":" ^ b) ] "dupe" = Some first);
   ignore (cmd a "noexec" false);
   check "which non-executable null"
-    (Which_util.which ~env:[ ("PATH", a) ] "noexec" = None)
+    (Platform.Which.which ~env:[ ("PATH", a) ] "noexec" = None)
 
 (* ---------- util/git-executable.test.ts ---------- *)
 let () =
   check "git win32 absolute"
-    (Git_executable.resolve_git_executable "win32" (Some "bin/git.exe")
+    (Platform.Git.resolve_git_executable "win32" (Some "bin/git.exe")
      = Filename.concat (Sys.getcwd ()) "bin/git.exe");
   let calls = ref 0 in
   check "git darwin non-shim"
-    (Git_executable.resolve_git_executable
+    (Platform.Git.resolve_git_executable
        ~developer_dirs:[ "/Library/Developer/CommandLineTools" ]
        ~exists:(fun _ ->
          incr calls;
@@ -85,7 +85,7 @@ let () =
      = "/opt/homebrew/bin/git"
     && !calls = 0);
   check "git darwin shim resolves"
-    (Git_executable.resolve_git_executable
+    (Platform.Git.resolve_git_executable
        ~developer_dirs:
          [ "/Applications/Xcode.app/Contents/Developer";
            "/Library/Developer/CommandLineTools" ]
@@ -96,7 +96,7 @@ let () =
   List.iter
     (fun (dirs, exists, resolved) ->
       check "git darwin fallback"
-        (Git_executable.resolve_git_executable ~developer_dirs:dirs ~exists
+        (Platform.Git.resolve_git_executable ~developer_dirs:dirs ~exists
            "darwin" resolved
          = "git"))
     [
@@ -109,26 +109,26 @@ let () =
       ([ "/Library/Developer/CommandLineTools" ], (fun _ -> true), None);
     ];
   check "git developer dirs custom"
-    (Git_executable.darwin_developer_dirs ~developer_dir:"/Custom/Developer"
+    (Platform.Git.darwin_developer_dirs ~developer_dir:"/Custom/Developer"
        ~read_link:(fun _ -> Some "/Library/Developer/CommandLineTools") ()
      = [ "/Custom/Developer" ]);
   check "git developer dirs selected"
-    (Git_executable.darwin_developer_dirs ~developer_dir:""
+    (Platform.Git.darwin_developer_dirs ~developer_dir:""
        ~read_link:(fun _ ->
          Some "/Applications/Xcode-beta.app/Contents/Developer") ()
      = [ "/Applications/Xcode-beta.app/Contents/Developer";
          "/Applications/Xcode.app/Contents/Developer";
          "/Library/Developer/CommandLineTools" ]);
   check "git developer dirs default"
-    (Git_executable.darwin_developer_dirs ~developer_dir:""
+    (Platform.Git.darwin_developer_dirs ~developer_dir:""
        ~read_link:(fun _ -> None) ()
      = [ "/Applications/Xcode.app/Contents/Developer";
          "/Library/Developer/CommandLineTools" ]);
   check "git linux lookup"
-    (Git_executable.resolve_git_executable "linux" (Some "/usr/bin/git")
+    (Platform.Git.resolve_git_executable "linux" (Some "/usr/bin/git")
      = "git");
   check "git win32 unresolved"
-    (Git_executable.resolve_git_executable "win32" None = "git")
+    (Platform.Git.resolve_git_executable "win32" None = "git")
 
 (* ---------- kv.test.ts ---------- *)
 let () =

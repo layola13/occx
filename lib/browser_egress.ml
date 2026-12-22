@@ -991,7 +991,7 @@ let connect_one sockaddr ~deadline ~cancelled =
          if remaining <= 0. then
            raise (Unix.Unix_error (Unix.ETIMEDOUT, "connect", ""));
          let slice = min remaining 0.05 in
-         let _, writable, _ = Spawn.select [] [ fd ] [] slice in
+         let _, writable, _ = Platform.Process.select [] [ fd ] [] slice in
          if writable = [] then wait ()
          else
            match Unix.getsockopt_error fd with

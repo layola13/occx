@@ -319,11 +319,11 @@ let sessions_of_store ?directory ?(limit = 500) ?(pinned = []) store =
    {"allProjects":bool}, state/session.json {"pinned":[...]} *)
 let session_list_path () =
   Filename.concat
-    (Global_paths.current ()).state
+    (Platform.Paths.current ()).state
     "latest/tui/session-list.json"
 
 let pinned_path () =
-  Filename.concat (Global_paths.current ()).state "session.json"
+  Filename.concat (Platform.Paths.current ()).state "session.json"
 
 let read_json_file path =
   try
@@ -916,7 +916,7 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
     | Some themes -> (themes, true)
     | None ->
         Tui_themes.discover_registry
-          ~config:(Global_paths.current ()).config ~cwd:directory
+          ~config:(Platform.Paths.current ()).config ~cwd:directory
   in
   let theme_name =
     if not theme_discovery_ok then "opencode"
@@ -2017,7 +2017,7 @@ let hooks_of_env (env : Tui_data.env) =
           Session_deep.attach_snapshot deep
           (Snapshot.create ~directory:env.directory
              ~project_directory:env.directory
-             ~data:(Global_paths.current ()).data
+             ~data:(Platform.Paths.current ()).data
              ~project_id:(Project_id.resolve env.directory)
              ~vcs_git:(System_prompt.is_git_directory env.directory)
              ());
@@ -2252,6 +2252,8 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
         fps_ema :=
           if !fps_ema = 0. then fps else (!fps_ema *. 0.8) +. (fps *. 0.2)
       end;
+      if frame_ms > 30. then
+        Debug_log.logf "slow input draw ms=%.0f" frame_ms;
       Tui_app.set_frame_stats ~fps:!fps_ema ~frame_ms
       end
     in
@@ -4106,7 +4108,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                   renderer.suspend, SIGTSTP the process group,
                   resume on SIGCONT *)
                suspend_term ();
-               (try Spawn.kill 0 Spawn.Tstp with Unix.Unix_error _ -> ());
+               (try Platform.Process.kill 0 Platform.Process.Tstp with Unix.Unix_error _ -> ());
                resume_term ();
                draw ~force:true ();
                true
@@ -4912,6 +4914,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
             coalesce, only while the action stays Continue, and
             the batch is capped so a huge paste still paints
             progressively. *)
+         let step_started = Unix.gettimeofday () in
          let before_event, next, action =
            let rec step_batch event budget =
              let before, next, action =
@@ -4941,6 +4944,9 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
            in
            step_batch event 128
          in
+         let step_ms = (Unix.gettimeofday () -. step_started) *. 1000. in
+         if step_ms > 30. then
+           Debug_log.logf "slow input step ms=%.0f" step_ms;
          (* hover that changed nothing visible returns the same
             state physically; do not repaint for it *)
          if

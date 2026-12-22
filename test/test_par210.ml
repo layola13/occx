@@ -137,8 +137,8 @@ let () =
   Unix.mkdir root 0o755;
   let paths =
     {
-      (Global_paths.of_env (fun _ -> None)) with
-      Global_paths.state = root;
+      (Platform.Paths.of_env (fun _ -> None)) with
+      Platform.Paths.state = root;
     }
   in
   let local = "http://127.0.0.1:49374" in

@@ -21,7 +21,7 @@ let close_code = 1008
 
 (* --- bytes / base64url --- *)
 
-let random_bytes count = Bytes.to_string (Spawn.random_bytes count)
+let random_bytes count = Bytes.to_string (Platform.Process.random_bytes count)
 
 let b64url_alphabet =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -5445,7 +5445,7 @@ let worker_handle_process worker json =
              | Some "SIGINT" -> Sys.sigint
              | _ -> Sys.sigterm
            in
-           (try Spawn.kill process.wp_pid (Spawn.Number signal) with _ -> ()));
+           (try Platform.Process.kill process.wp_pid (Platform.Process.Number signal) with _ -> ()));
       true
   | Some "release", Some id ->
       Mutex.lock worker_processes_mutex;

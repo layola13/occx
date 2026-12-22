@@ -283,8 +283,8 @@ let dimensions bytes =
 let ffmpeg_path () =
   match Sys.getenv_opt "OPENCODE_FFMPEG_PATH" with
   | Some path when path <> "" ->
-      if Which_util.is_executable path then Some path else None
-  | _ -> Which_util.which ~bin:(Global_paths.current ()).bin "ffmpeg"
+      if Platform.Which.is_executable path then Some path else None
+  | _ -> Platform.Which.which ~bin:(Platform.Paths.current ()).bin "ffmpeg"
 
 (* Run ffmpeg with [input] on stdin, capture stdout. [None] on spawn
    failure or nonzero exit. *)
@@ -300,7 +300,7 @@ let run_ffmpeg args input =
         List.iter Unix.set_close_on_exec
           [ stdin_read; stdin_write; stdout_read; stdout_write ];
         let devnull =
-          Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
+          Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
         in
         let pid =
           Unix.create_process ffmpeg
@@ -312,8 +312,8 @@ let run_ffmpeg args input =
         Unix.close devnull;
         (* Feed input and drain output concurrently via select so a
            large image cannot deadlock on pipe buffers. *)
-        Spawn.set_nonblock stdin_write;
-        Spawn.set_nonblock stdout_read;
+        Platform.Process.set_nonblock stdin_write;
+        Platform.Process.set_nonblock stdout_read;
         let out = Buffer.create 65536 in
         let chunk = Bytes.create 65536 in
         let written = ref 0 in
@@ -322,9 +322,9 @@ let run_ffmpeg args input =
         while !writing || !reading do
           let reads = if !reading then [ stdout_read ] else [] in
           let writes = if !writing then [ stdin_write ] else [] in
-          match Spawn.select reads writes [] 120.0 with
+          match Platform.Process.select reads writes [] 120.0 with
           | [], [], [] ->
-              Spawn.kill pid Spawn.Kill;
+              Platform.Process.kill pid Platform.Process.Kill;
               writing := false;
               reading := false
           | readable, writable, _ ->

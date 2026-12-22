@@ -74,7 +74,7 @@ let () =
   assert (scrollbar_of (Tui_effects.load_config cli) = Some (Json.Bool false));
   write cli {|{"session":{"scrollbar":true}}|};
   assert (scrollbar_of (Tui_effects.load_config cli) = Some (Json.Bool true));
-  let paths : Global_paths.t =
+  let paths : Platform.Paths.t =
     {
       home = dir;
       data = dir;

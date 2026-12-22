@@ -254,7 +254,7 @@ let () =
   let other = Filename.concat root "other" in
   write_file (Filename.concat config_dir "opencode.json")
     {|{"experimental":{"project_overlay":true}}|};
-  let paths : Global_paths.t =
+  let paths : Platform.Paths.t =
     {
       home = root;
       data = Filename.concat root "data";

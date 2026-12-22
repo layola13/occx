@@ -21,7 +21,7 @@ type machine = {
 (* randomUUID (automation ownerID): version-4 shape from urandom. *)
 let random_uuid () =
   let bytes = Bytes.create 16 in
-  (try Bytes.blit (Spawn.random_bytes 16) 0 bytes 0 16
+  (try Bytes.blit (Platform.Process.random_bytes 16) 0 bytes 0 16
    with _ ->
      let seed =
        int_of_float (Unix.gettimeofday () *. 1_000_000.) lxor Unix.getpid ()
@@ -324,7 +324,7 @@ let persistent_registry state =
       let registry =
         Pty.Persistent.make ~on_event:(record_event state)
           ~root:
-            (Filename.concat (Global_paths.current ()).Global_paths.state
+            (Filename.concat (Platform.Paths.current ()).Platform.Paths.state
                "pty")
           ?handoff:state.pty_handoff ()
       in
@@ -337,7 +337,7 @@ let shell_registry_for state directory =
   | None ->
       let output_dir =
         Filename.concat
-          (Filename.concat (Global_paths.current ()).data
+          (Filename.concat (Platform.Paths.current ()).data
              Shell_registry.directory_name)
           (if state.project_id = "" then "global" else state.project_id)
       in
@@ -627,12 +627,12 @@ let string_field payload name =
 
 let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.)
 
-let random_bytes count = Bytes.to_string (Spawn.random_bytes count)
+let random_bytes count = Bytes.to_string (Platform.Process.random_bytes count)
 
 (* Home identity (machine/identity.ts): raw 32-byte seed at
    <data>/machine/home-key, created owner-only, never replaced. *)
 let load_home_identity () =
-  let paths = Global_paths.current () in
+  let paths = Platform.Paths.current () in
   let dir = Filename.concat paths.data "machine" in
   let file = Filename.concat dir "home-key" in
   let invalid reason =
@@ -656,7 +656,7 @@ let load_home_identity () =
     else begin
       (* Recursive: on a fresh HOME even <data>'s parents
          (~/.local/share) may not exist yet. *)
-      Global_paths.mkdir_p dir;
+      Platform.Paths.mkdir_p dir;
       let seed = random_bytes 32 in
       let fd =
         Unix.openfile file [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ] 0o600
@@ -1264,7 +1264,7 @@ let data_dir state =
   match state.db with
   | Some db when db.Sqlite_store.path <> ":memory:" ->
       Filename.dirname db.Sqlite_store.path
-  | _ -> (Global_paths.current ()).Global_paths.data
+  | _ -> (Platform.Paths.current ()).Platform.Paths.data
 
 let sql_text_opt = Sqlite_store.sql_text_opt
 let sql_int_opt = function None -> "NULL" | Some n -> string_of_int n
@@ -2336,7 +2336,7 @@ let heap_dump state request =
       invalid ~field:"directory" "directory must be an absolute path"
   | _ ->
       let directory =
-        Option.value directory ~default:(Global_paths.current ()).log
+        Option.value directory ~default:(Platform.Paths.current ()).log
       in
       let now = Unix.time () in
       let tm = Unix.gmtime now in
@@ -2769,7 +2769,7 @@ let browser_ticket_ttl_ms = 30_000
 let browser_max_pending_tickets = 2_048
 
 let browser_random_ticket () =
-  let bytes = Spawn.random_bytes 32 in
+  let bytes = Platform.Process.random_bytes 32 in
   Websocket.base64_encode (Bytes.to_string bytes)
   |> String.map (function '+' -> '-' | '/' -> '_' | c -> c)
   |> fun text ->
@@ -4076,7 +4076,7 @@ let git_cfg =
 let git_run directory args =
   run_capture
     (Array.of_list
-       (Git_executable.git_executable "linux" (fun () -> None) :: git_cfg @ [ "-C"; directory ] @ args))
+       (Platform.Git.executable () :: git_cfg @ [ "-C"; directory ] @ args))
 
 let git_text directory args =
   let _, stdout, _ = git_run directory args in
@@ -4784,7 +4784,7 @@ let vcs_init state request =
       if provider = "git" then
         let code, _, _ =
           run_capture
-            [| Git_executable.git_executable "linux" (fun () -> None); "init"; directory |]
+            [| Platform.Git.executable (); "init"; directory |]
         in
         code
       else
@@ -5869,16 +5869,16 @@ let run_shell_capture ~directory ~command ~timeout_ms =
      pwsh, then powershell (-NoLogo -NoProfile -NonInteractive
      -Command), then gitbash, COMSPEC/cmd.exe last; a configured
      SHELL still wins there as in select.ts.  Unix keeps
-     $SHELL/-c (or /bin/sh) exactly.  Spawn.spawn replaces
+     $SHELL/-c (or /bin/sh) exactly.  Platform.Process.spawn replaces
      fork+chdir+exec;
      Unix chdir/exec failure exits 127 in the child as before,
      Windows CreateProcess failure raises and folds into the
      same (Some 127, message) shape. Stdin is inherited, as
      before. *)
   let shell, argv =
-    if Spawn.is_windows then
-      let shell = Shell_select.environment ~compatible_only:true () in
-      (shell, Array.of_list (shell :: Shell_select.args shell command))
+    if Platform.Process.is_windows then
+      let shell = Platform.Shell.environment ~compatible_only:true () in
+      (shell, Array.of_list (shell :: Platform.Shell.args shell command))
     else
       let shell =
         match Sys.getenv_opt "SHELL" with
@@ -5889,7 +5889,7 @@ let run_shell_capture ~directory ~command ~timeout_ms =
   in
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   match
-    Spawn.spawn ~cwd:directory ~prog:shell
+    Platform.Process.spawn ~cwd:directory ~prog:shell
       ~argv ~stdin:Unix.stdin
       ~stdout:out_w ~stderr:out_w ()
   with
@@ -5899,7 +5899,7 @@ let run_shell_capture ~directory ~command ~timeout_ms =
       (Some 127, Unix.error_message error ^ "\n")
   | pid ->
       Unix.close out_w;
-      Spawn.set_nonblock out_r;
+      Platform.Process.set_nonblock out_r;
       let buffer = Buffer.create 4096 in
       let chunk = Bytes.create 8192 in
       let deadline =
@@ -5907,10 +5907,10 @@ let run_shell_capture ~directory ~command ~timeout_ms =
       in
       let status = ref None in
       let rec loop () =
-        (* Spawn.select is pipe-safe on Windows, where
+        (* Platform.Process.select is pipe-safe on Windows, where
            set_nonblock is a no-op and a bare read would block
            past the timeout. *)
-        (match Spawn.select [ out_r ] [] [] 0.01 with
+        (match Platform.Process.select [ out_r ] [] [] 0.01 with
          | [], _, _ -> ()
          | _ -> (
              match Unix.read out_r chunk 0 (Bytes.length chunk) with
@@ -5925,8 +5925,8 @@ let run_shell_capture ~directory ~command ~timeout_ms =
                  (a group kill would hit our own group); Windows
                  has no groups, so the timeout ends the tree. *)
               (try
-                 if Spawn.is_windows then Spawn.kill_tree pid Spawn.Kill
-                 else Spawn.kill pid Spawn.Kill
+                 if Platform.Process.is_windows then Platform.Process.kill_tree pid Platform.Process.Kill
+                 else Platform.Process.kill pid Platform.Process.Kill
                with _ -> ());
               let _, final = Unix.waitpid [] pid in
               status := Some final
@@ -5938,7 +5938,7 @@ let run_shell_capture ~directory ~command ~timeout_ms =
       loop ();
       (try
          let rec drain () =
-           match Spawn.select [ out_r ] [] [] 0.0 with
+           match Platform.Process.select [ out_r ] [] [] 0.0 with
            | [], _, _ -> ()
            | _ -> (
                match Unix.read out_r chunk 0 (Bytes.length chunk) with
@@ -13785,7 +13785,7 @@ let machine_link_upgrade state (request : Http_server.request) fd =
       (Thread.create
          (fun () ->
            (try
-              Spawn.set_sockopt_timeout fd Unix.SO_RCVTIMEO
+              Platform.Process.set_sockopt_timeout fd Unix.SO_RCVTIMEO
                 Machine_link.handshake_deadline_s;
               (match Machine_link.ws_server_carrier fd request with
                | None -> ()
@@ -13793,7 +13793,7 @@ let machine_link_upgrade state (request : Http_server.request) fd =
                    ignore (Machine_link.serve (registry_of state) carrier));
               (* Handshake done: the link lives on its reader thread;
                  clear the deadline for the served connection. *)
-              Spawn.set_sockopt_timeout fd Unix.SO_RCVTIMEO 0.0
+              Platform.Process.set_sockopt_timeout fd Unix.SO_RCVTIMEO 0.0
             with _ ->
               (try Unix.shutdown fd Unix.SHUTDOWN_ALL with _ -> ());
               try Unix.close fd with _ -> ());

@@ -8,7 +8,7 @@
    entry point a config.updated publication drives. *)
 
 type t = {
-  shell : Shell_select.t;
+  shell : Platform.Shell.t;
   websearch : Config_observers.websearch;
   tool_output : Tool_output.t;
   snapshot : Snapshot.t;
@@ -34,12 +34,12 @@ let observer_entries entries =
     entries
 
 let create ~paths ~directory ~project_id ~entries =
-  let shell = Shell_select.create () in
+  let shell = Platform.Shell.create () in
   let websearch = Config_observers.websearch_create () in
-  let tool_output = Tool_output.create ~data:paths.Global_paths.data () in
+  let tool_output = Tool_output.create ~data:paths.Platform.Paths.data () in
   let snapshot =
     Snapshot.create ~directory ~project_directory:directory
-      ~data:paths.Global_paths.data ~project_id
+      ~data:paths.Platform.Paths.data ~project_id
       ~vcs_git:(System_prompt.is_git_directory directory)
       ()
   in
@@ -68,7 +68,7 @@ let create ~paths ~directory ~project_id ~entries =
     Config_observers.apply_location_watcher
       (fun ignore -> watcher_ignore := ignore)
       loaded;
-    Config_observers.apply_worktree ~home:paths.Global_paths.home
+    Config_observers.apply_worktree ~home:paths.Platform.Paths.home
       ~project_canonical:directory
       (fun resolved -> worktree_directory := Some resolved)
       loaded
@@ -95,7 +95,7 @@ let create ~paths ~directory ~project_id ~entries =
     worktree_directory;
     loaded;
     subscribers;
-    home = paths.Global_paths.home;
+    home = paths.Platform.Paths.home;
     directory;
     entries;
     current;
@@ -108,7 +108,7 @@ let reload t entries =
   t.entries <- entries;
   t.current := entries;
   t.loaded.entries <- observer_entries entries;
-  Shell_select.reload t.shell;
+  Platform.Shell.reload t.shell;
   Config_observers.websearch_reload t.websearch;
   Tool_output.reload t.tool_output;
   Snapshot.reload t.snapshot;

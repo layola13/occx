@@ -161,7 +161,7 @@ let () =
   assert (List.mem "Weekly limit  resets 123  42% used" lines);
   assert (List.mem "Model B  $1.50 left" lines);
   (* Assembled env snapshot + hooks persistence *)
-  let paths : Global_paths.t =
+  let paths : Platform.Paths.t =
     {
       home = tmp;
       data = tmp;

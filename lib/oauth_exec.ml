@@ -324,7 +324,7 @@ type callback_request = {
    handler answers through [respond status content_type body]; a
    held-open response (codeFlow) is just a delayed respond call. *)
 let poll_loopback server =
-  match Spawn.select [ server.sock ] [] [] 0.0 with
+  match Platform.Process.select [ server.sock ] [] [] 0.0 with
   | [], _, _ -> None
   | _ -> (
       match Unix.accept ~cloexec:true server.sock with
@@ -371,7 +371,7 @@ let poll_loopback server =
             in
             if complete || Unix.gettimeofday () > deadline then text
             else
-              match Spawn.select [ client ] [] [] 0.5 with
+              match Platform.Process.select [ client ] [] [] 0.5 with
               | [], _, _ -> Buffer.contents buf
               | _ -> (
                   match Unix.read client chunk 0 (Bytes.length chunk) with
@@ -554,16 +554,16 @@ let run_capture argv stdin_text =
       let stdin_read, stdin_write = Unix.pipe ~cloexec:true () in
       let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
       let devnull =
-        Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0
+        Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_WRONLY ] 0
       in
       (* Windows CreateProcess failure raises here instead of the
          child exiting 127; convert it to that same
          [(WEXITED 127, "")] shape. *)
       match
-        Spawn.spawn ~prog:program ~argv:(Array.of_list argv)
+        Platform.Process.spawn ~prog:program ~argv:(Array.of_list argv)
           ~stdin:stdin_read ~stdout:stdout_write ~stderr:devnull ()
       with
-      | exception Unix.Unix_error _ when Spawn.is_windows ->
+      | exception Unix.Unix_error _ when Platform.Process.is_windows ->
           List.iter
             (fun fd -> try Unix.close fd with _ -> ())
             [ stdin_read; stdin_write; stdout_read; stdout_write; devnull ];
@@ -3725,16 +3725,16 @@ let spawn_command argv =
       let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
       let stderr_read, stderr_write = Unix.pipe ~cloexec:true () in
       let devnull =
-        Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
+        Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
       in
       (* Windows CreateProcess failure raises here instead of the
          child exiting 127; report it as [Error], this function's
          spawn-failure shape. *)
       (match
-         Spawn.spawn ~prog:program ~argv:(Array.of_list argv) ~stdin:devnull
+         Platform.Process.spawn ~prog:program ~argv:(Array.of_list argv) ~stdin:devnull
            ~stdout:stdout_write ~stderr:stderr_write ()
        with
-       | exception Unix.Unix_error (error, _, _) when Spawn.is_windows ->
+       | exception Unix.Unix_error (error, _, _) when Platform.Process.is_windows ->
            List.iter
              (fun fd -> try Unix.close fd with _ -> ())
              [ stdout_read; stdout_write; stderr_read; stderr_write; devnull ];
@@ -3743,8 +3743,8 @@ let spawn_command argv =
            Unix.close stdout_write;
            Unix.close stderr_write;
            Unix.close devnull;
-           Spawn.set_nonblock stdout_read;
-           Spawn.set_nonblock stderr_read;
+           Platform.Process.set_nonblock stdout_read;
+           Platform.Process.set_nonblock stderr_read;
            Ok (pid, stdout_read, stderr_read))
 
 let create env =
@@ -3870,12 +3870,12 @@ let create env =
             let drain fd buf =
               let chunk = Bytes.create 4096 in
               let rec loop () =
-                (* Windows pipes stay blocking ([Spawn.set_nonblock]
+                (* Windows pipes stay blocking ([Platform.Process.set_nonblock]
                    is a no-op there), so only read when
-                   [Spawn.select] reports data or EOF ready; on
+                   [Platform.Process.select] reports data or EOF ready; on
                    Unix this is the EAGAIN exit. *)
                 let ready =
-                  match Spawn.select [ fd ] [] [] 0.0 with
+                  match Platform.Process.select [ fd ] [] [] 0.0 with
                   | [], _, _ -> false
                   | _ -> true
                   | exception Unix.Unix_error _ -> false
@@ -3919,7 +3919,7 @@ let create env =
                         ignore status);
                 command_cancel =
                   (fun () ->
-                    (try Spawn.kill pid Spawn.Term with _ -> ());
+                    (try Platform.Process.kill pid Platform.Process.Term with _ -> ());
                     (try Unix.close stdout_read with _ -> ());
                     (try Unix.close stderr_read with _ -> ()));
               }

@@ -1940,7 +1940,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
         Tui_input.create ~width:(max 1 (width - 3))
           ~history:
             (Prompt_attach.load_history
-               (Global_paths.current ()).Global_paths.state)
+               (Platform.Paths.current ()).Platform.Paths.state)
           ();
       sidebar;
       tabs;
@@ -9748,7 +9748,7 @@ and step_input state key =
        | entry :: _ ->
            ignore
              (Prompt_attach.append_history
-                (Global_paths.current ()).Global_paths.state
+                (Platform.Paths.current ()).Platform.Paths.state
                 (List.rev (List.tl (List.rev state.input.Tui_input.history)))
                 entry)
        | [] -> ());

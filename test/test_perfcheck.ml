@@ -22,13 +22,13 @@ let bytes_of_hex text =
 
 let () =
   (* 1. uname(2) stub, no fork *)
-  check "uname sysname" (Shell_select.uname_field 0 <> "");
-  check "uname machine" (Shell_select.uname_field 1 <> "");
-  check "uname release" (Shell_select.uname_field 2 <> "");
-  check "uname bad field" (Shell_select.uname_field 99 = "");
+  check "uname sysname" (Platform.Shell.uname_field 0 <> "");
+  check "uname machine" (Platform.Shell.uname_field 1 <> "");
+  check "uname release" (Platform.Shell.uname_field 2 <> "");
+  check "uname bad field" (Platform.Shell.uname_field 99 = "");
   check "platform linux"
-    (Shell_select.uname_field 0 <> "Linux"
-    || Shell_select.platform = Shell_select.Unix);
+    (Platform.Shell.uname_field 0 <> "Linux"
+    || Platform.Shell.platform = Platform.Shell.Unix);
 
   (* 2. default_tools lazy, shared *)
   let tools = Lazy.force Runner_provider.default_tools in

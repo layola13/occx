@@ -435,13 +435,13 @@ let which name =
 let run_capture ?(timeout = 2.0) argv =
   try
     let read_fd, write_fd = Unix.pipe ~cloexec:true () in
-    let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY ] 0 in
+    let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY ] 0 in
     let pid =
       Unix.create_process argv.(0) argv Unix.stdin write_fd devnull
     in
     Unix.close write_fd;
     Unix.close devnull;
-    Spawn.set_nonblock read_fd;
+    Platform.Process.set_nonblock read_fd;
     let buf = Buffer.create 65536 in
     let chunk = Bytes.create 65536 in
     let deadline = Unix.gettimeofday () +. timeout in
@@ -449,7 +449,7 @@ let run_capture ?(timeout = 2.0) argv =
       let remaining = deadline -. Unix.gettimeofday () in
       if remaining <= 0. then `Timeout
       else
-        match Spawn.select [ read_fd ] [] [] remaining with
+        match Platform.Process.select [ read_fd ] [] [] remaining with
         | [], _, _ -> `Timeout
         | _ -> (
             match Unix.read read_fd chunk 0 (Bytes.length chunk) with
@@ -464,7 +464,7 @@ let run_capture ?(timeout = 2.0) argv =
     let outcome = loop () in
     Unix.close read_fd;
     (match outcome with
-     | `Timeout -> (try Spawn.kill pid Spawn.Kill with _ -> ())
+     | `Timeout -> (try Platform.Process.kill pid Platform.Process.Kill with _ -> ())
      | `Done -> ());
     let _, status = Unix.waitpid [] pid in
     match (outcome, status) with

@@ -256,7 +256,7 @@ let reap_bounded ?(grace = 2.0) pid =
     match Unix.waitpid [ Unix.WNOHANG ] pid with
     | 0, _ ->
         if Unix.gettimeofday () >= deadline then begin
-          (try Spawn.kill pid Spawn.Kill with _ -> ());
+          (try Platform.Process.kill pid Platform.Process.Kill with _ -> ());
           try snd (Unix.waitpid [] pid)
           with _ -> Unix.WEXITED 127
         end
@@ -289,7 +289,7 @@ let close_err spawned =
   | None -> ()
 
 let kill spawned =
-  (try Spawn.kill spawned.pid Spawn.Kill with _ -> ());
+  (try Platform.Process.kill spawned.pid Platform.Process.Kill with _ -> ());
   ignore (reap_bounded spawned.pid);
   (try Unix.close spawned.out with _ -> ());
   (match spawned.head_fd with
@@ -331,7 +331,7 @@ let final_head_end text =
   go 0
 
 let collect ?deadline ?cap ?(split_head = false) spawned =
-  Spawn.set_nonblock spawned.out;
+  Platform.Process.set_nonblock spawned.out;
   (* Read chunks kept as-is and joined once into an exactly sized
      string: a Buffer doubles past the body (8 MB capacity for the
      7 MB models.dev catalog, 4 + 8 MB live while it grows) and
@@ -361,7 +361,7 @@ let collect ?deadline ?cap ?(split_head = false) spawned =
     in
     if !timed_out then ()
     else
-      match Spawn.select [ spawned.out ] [] [] wait with
+      match Platform.Process.select [ spawned.out ] [] [] wait with
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
       | [], _, _ ->
           timed_out := true
@@ -381,7 +381,7 @@ let collect ?deadline ?cap ?(split_head = false) spawned =
   in
   loop ();
   if !timed_out || !too_large then
-    (try Spawn.kill spawned.pid Spawn.Kill with _ -> ());
+    (try Platform.Process.kill spawned.pid Platform.Process.Kill with _ -> ());
   let status = reap_bounded spawned.pid in
   join_writer_bounded spawned;
   Unix.close spawned.out;
@@ -612,7 +612,7 @@ let read_head ?deadline (spawned : spawned) =
     | Sqrequest.Curl, Some fd -> fd
     | _ -> spawned.out
   in
-  Spawn.set_nonblock source;
+  Platform.Process.set_nonblock source;
   let raw = Buffer.create 4096 in
   let chunk = Bytes.create 65536 in
   let rec loop () =
@@ -631,7 +631,7 @@ let read_head ?deadline (spawned : spawned) =
         in
         if wait <= 0.0 && deadline <> None then Error Timeout
         else
-          match Spawn.select [ source ] [] [] wait with
+          match Platform.Process.select [ source ] [] [] wait with
           | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
           | [], _, _ -> Error Timeout
           | _ -> (
@@ -663,7 +663,7 @@ let read_chunk ?deadline ?(max = 65536) spawned =
     in
     if wait <= 0.0 && deadline <> None then Error Timeout
     else
-      match Spawn.select [ spawned.out ] [] [] wait with
+      match Platform.Process.select [ spawned.out ] [] [] wait with
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
       | [], _, _ -> Error Timeout
       | _ -> (

@@ -38,22 +38,64 @@ let () =
   check "ca darwin bundle"
     (Platform.Ca.bundle_candidates_for Platform.Darwin
      = [ "/etc/ssl/cert.pem" ]);
-  (* Aliases are the same implementations. *)
-  check "spawn alias" (Spawn.is_windows = Platform.Process.is_windows);
-  check "spawn devnull" (Spawn.devnull_path = Platform.devnull_path);
+  (* Git / Open / Clipboard per-OS shapes (pure). *)
+  check "git darwin shim"
+    (Platform.Git.resolve_git_executable ~developer_dirs:[ "/opt/dev" ]
+       ~exists:(fun path -> path = "/opt/dev/usr/bin/git") "darwin"
+       (Some "/usr/bin/git")
+     = "/opt/dev/usr/bin/git");
+  check "git linux untouched"
+    (Platform.Git.resolve_git_executable "linux" (Some "/usr/bin/git")
+     = "git");
+  check "open windows"
+    (Platform.Open.argv_for Platform.Windows (fun _ -> false) "https://x"
+     = Some [| "explorer.exe"; "https://x" |]);
+  check "open darwin"
+    (Platform.Open.argv_for Platform.Darwin (fun _ -> false) "https://x"
+     = Some [| "open"; "https://x" |]);
+  check "open linux xdg"
+    (Platform.Open.argv_for Platform.Linux
+       (fun path -> path = "/usr/bin/xdg-open") "https://x"
+     = Some [| "xdg-open"; "https://x" |]);
+  check "clipboard windows"
+    (Platform.Clipboard.write_commands_for Platform.Windows ~wsl:false
+     = [ "clip.exe" ]);
+  check "clipboard darwin"
+    (Platform.Clipboard.write_commands_for Platform.Darwin ~wsl:false
+     = [ "pbcopy" ]);
+  check "clipboard wsl"
+    (Platform.Clipboard.write_commands_for Platform.Linux ~wsl:true
+     = [ "clip.exe" ]);
+  check "clipboard argv direct"
+    (Platform.Clipboard.argv_of_command "clip.exe" = [| "clip.exe" |]);
+  check "deps manager windows none"
+    (Platform.Deps.detect_manager_for Platform.Windows
+       ~path:(Some "/nonexistent") ()
+     = None);
+  check "mem total positive"
+    (match Platform.mem_total_kb () with Some kb -> kb > 0 | None -> true);
+  check "sqrequest arm64 first"
+    (List.nth
+       (Sqrequest.candidate_names_for_arch ~arch:"arm64" ~os_type:"Darwin") 1
+     = "sqrequest-darwin-arm64");
+  check "sqrequest x64 first"
+    (List.nth
+       (Sqrequest.candidate_names_for_arch ~arch:"x64" ~os_type:"Unix") 1
+     = "sqrequest-linux-x64");
+  check "spawn devnull" (Platform.Process.devnull_path = Platform.devnull_path);
   check "paths alias"
-    ((Global_paths.of_env (fun name ->
+    ((Platform.Paths.of_env (fun name ->
           if name = "HOME" then Some "/home/u" else None))
-       .Global_paths.data
+       .Platform.Paths.data
      = (Platform.Paths.of_env (fun name ->
             if name = "HOME" then Some "/home/u" else None))
          .Platform.Paths.data);
   check "shell platform"
-    (Shell_select.platform
+    (Platform.Shell.platform
      = match Platform.os with
-       | Platform.Windows | Platform.Cygwin -> Shell_select.Win32
-       | Platform.Darwin -> Shell_select.Darwin
-       | Platform.Linux | Platform.Other_unix -> Shell_select.Unix);
+       | Platform.Windows | Platform.Cygwin -> Platform.Shell.Win32
+       | Platform.Darwin -> Platform.Shell.Darwin
+       | Platform.Linux | Platform.Other_unix -> Platform.Shell.Unix);
   (* Select: pipe readiness + timeout shape on this host. *)
   let r, w = Unix.pipe () in
   let readable, _, _ = Platform.Process.select [ r ] [] [] 0.05 in

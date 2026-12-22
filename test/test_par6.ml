@@ -8,33 +8,33 @@ let env_of pairs name = List.assoc_opt name pairs
 let () =
   (* OPENCODE_CONFIG_DIR="" falls back to the XDG config root. *)
   let paths =
-    Global_paths.of_env
+    Platform.Paths.of_env
       (env_of [ ("HOME", "/home/u"); ("OPENCODE_CONFIG_DIR", "") ])
   in
   check "config dir empty falls back"
     (paths.config = "/home/u/.config/opencode");
   (* OPENCODE_DB="" is kept (??) and resolves to the data dir. *)
   let paths =
-    Global_paths.of_env (env_of [ ("HOME", "/home/u"); ("OPENCODE_DB", "") ])
+    Platform.Paths.of_env (env_of [ ("HOME", "/home/u"); ("OPENCODE_DB", "") ])
   in
   check "db empty is data dir" (paths.db = "/home/u/.local/share/opencode");
   (* Relative OPENCODE_DB resolves against data, collapsing .. *)
   let paths =
-    Global_paths.of_env
+    Platform.Paths.of_env
       (env_of [ ("HOME", "/home/u"); ("OPENCODE_DB", "../custom/./my.db") ])
   in
   check "db relative resolves"
     (paths.db = "/home/u/.local/share/custom/my.db");
   (* Relative XDG data: db resolves against the cwd. *)
   let paths =
-    Global_paths.of_env
+    Platform.Paths.of_env
       (env_of [ ("HOME", "/home/u"); ("XDG_DATA_HOME", "reldata") ])
   in
   check "db relative xdg absolute"
     (paths.db = Sys.getcwd () ^ "/reldata/opencode/opencode.db");
   (* OPENCODE_TEST_HOME only overrides the reported home. *)
   let paths =
-    Global_paths.of_env
+    Platform.Paths.of_env
       (env_of
          [ ("HOME", "/real/home"); ("OPENCODE_TEST_HOME", "/tmp/testhome") ])
   in
@@ -68,8 +68,8 @@ let () =
   let root = Filename.temp_file "par6" "" in
   Sys.remove root;
   Unix.mkdir root 0o755;
-  let paths = Global_paths.of_env (env_of [ ("HOME", root) ]) in
-  Global_paths.ensure_directories paths;
+  let paths = Platform.Paths.of_env (env_of [ ("HOME", root) ]) in
+  Platform.Paths.ensure_directories paths;
   List.iter
     (fun dir -> check ("dir " ^ dir) (Sys.is_directory dir))
     [ paths.data; paths.config; paths.state; paths.log; paths.bin;

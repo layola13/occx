@@ -70,7 +70,7 @@ let encode pref =
     ]
 
 let file_path () =
-  Filename.concat (Global_paths.of_env Sys.getenv_opt).Global_paths.state
+  Filename.concat (Platform.Paths.of_env Sys.getenv_opt).Platform.Paths.state
     "model.json"
 
 let load ?path () =

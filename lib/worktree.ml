@@ -724,7 +724,7 @@ let run_start_command_in ~command ~cwd ~source_directory ~directory =
       trim (Bytes.to_string buf)
     with _ -> ""
   in
-  (* Spawn.spawn: chdir failure is ignored (cwd_optional, as the
+  (* Platform.Process.spawn: chdir failure is ignored (cwd_optional, as the
      old child swallowed it), OPENCODE_WORKTREE_* ride in the
      spawn env instead of child putenv, stdout goes to devnull
      and stderr to [err_file] (open failure falls back to the
@@ -746,7 +746,7 @@ let run_start_command_in ~command ~cwd ~source_directory ~directory =
         ])
   in
   let devnull =
-    try Some (Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY ] 0o666)
+    try Some (Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY ] 0o666)
     with _ -> None
   in
   let errfd =
@@ -760,7 +760,7 @@ let run_start_command_in ~command ~cwd ~source_directory ~directory =
   let spawn_error = ref None in
   let status =
     match
-      Spawn.spawn ~env ~cwd ~cwd_optional:true ~prog:"bash"
+      Platform.Process.spawn ~env ~cwd ~cwd_optional:true ~prog:"bash"
         ~argv:[| "bash"; "-lc"; command |] ~stdin:Unix.stdin
         ~stdout:(Option.value devnull ~default:Unix.stdout)
         ~stderr:(Option.value errfd ~default:Unix.stderr)

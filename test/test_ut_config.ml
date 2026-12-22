@@ -1567,8 +1567,8 @@ let () =
   write (nested ^ "/opencode.json") "{}";
   let paths =
     {
-      (Global_paths.of_env (fun _ -> None)) with
-      Global_paths.home = root ^ "/home";
+      (Platform.Paths.of_env (fun _ -> None)) with
+      Platform.Paths.home = root ^ "/home";
       config = root ^ "/global";
     }
   in

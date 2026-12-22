@@ -109,14 +109,14 @@ let run_git ?(env = []) ?stdin ?cwd args =
     in
     let argv = Array.of_list ("git" :: args) in
     let pid =
-      (* Spawn.spawn with the merged [environment] replaces both
+      (* Platform.Process.spawn with the merged [environment] replaces both
          the create_process_env path and the fork+chdir+/usr/bin/env
          path (same net env; git is PATH-searched under it). Unix
          chdir/exec failure exits 127 in the child; Windows
          CreateProcess failure raises Unix_error, caught below as
          (1, "", ""). *)
       match
-        Spawn.spawn ~env:environment ?cwd ~prog:"git" ~argv
+        Platform.Process.spawn ~env:environment ?cwd ~prog:"git" ~argv
           ~stdin:stdin_fd ~stdout:out_w ~stderr:stderr_fd ()
       with
       | pid -> pid

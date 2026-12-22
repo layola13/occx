@@ -614,7 +614,7 @@ let reconnect client ~pending ~output ~interval_ms ~attempts ~sleep =
 
 let run_update client ~name ~all ~version ~force ~wait ~output
     ?(interval_ms = 2_000) ?(attempts = 45)
-    ?(sleep = fun ms -> ignore (Spawn.select [] [] [] (float_of_int ms /. 1000.0)))
+    ?(sleep = fun ms -> ignore (Platform.Process.select [] [] [] (float_of_int ms /. 1000.0)))
     () =
   let targets =
     match (name, all) with

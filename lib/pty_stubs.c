@@ -16,9 +16,16 @@
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
+#if defined(__APPLE__)
+#include <util.h>
+#else
 #include <pty.h>
+#endif
 #include <sys/ioctl.h>
 #include <sys/utsname.h>
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
 #include <termios.h>
 #include <unistd.h>
 #include <dlfcn.h>
@@ -916,4 +923,37 @@ CAMLprim value ocaml_uname_field(value which) {
   }
   CAMLreturn(caml_copy_string(field));
 #endif
+}
+
+/* Total physical memory in KiB, 0 when unknown: /proc/meminfo
+   on Linux, hw.memsize on macOS, GlobalMemoryStatusEx on
+   Windows.  Drives the low-memory tier choice. */
+CAMLprim value ocaml_platform_mem_total_kb(value unit) {
+  CAMLparam1(unit);
+  long kb = 0;
+#if defined(_WIN32)
+  MEMORYSTATUSEX status;
+  status.dwLength = sizeof(status);
+  if (GlobalMemoryStatusEx(&status))
+    kb = (long)(status.ullTotalPhys / 1024);
+#elif defined(__APPLE__)
+  {
+    unsigned long long memsize = 0;
+    size_t len = sizeof(memsize);
+    if (sysctlbyname("hw.memsize", &memsize, &len, NULL, 0) == 0)
+      kb = (long)(memsize / 1024);
+  }
+#elif defined(__linux__)
+  {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (f) {
+      char line[256];
+      while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, "MemTotal: %ld kB", &kb) == 1) break;
+      }
+      fclose(f);
+    }
+  }
+#endif
+  CAMLreturn(Val_long(kb));
 }

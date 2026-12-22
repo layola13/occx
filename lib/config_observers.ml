@@ -132,7 +132,7 @@ let location_watcher_id = "opencode.config.location-watcher"
 let worktree_id = "opencode.config.worktree"
 
 let apply_shell shell loaded =
-  Shell_select.transform shell (fun configure ->
+  Platform.Shell.transform shell (fun configure ->
       match latest (fun c -> c.Config.shell) loaded.entries with
       | Some configured -> configure configured
       | None -> ())

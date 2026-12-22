@@ -286,7 +286,7 @@ let update_pending () =
    ignored every setting the original had written to cli.json
    -- session.scrollbar included, so an enabled transcript
    scrollbar never rendered. *)
-let tui_config_path (paths : Global_paths.t) =
+let tui_config_path (paths : Platform.Paths.t) =
   Filename.concat paths.config "cli.json"
 
 let experiments_config_of config =
@@ -338,7 +338,7 @@ let save_experiment ~path config id next =
 
 let max_stash_entries = 50
 
-let stash_path (paths : Global_paths.t) =
+let stash_path (paths : Platform.Paths.t) =
   Filename.concat paths.state "prompt-stash.jsonl"
 
 let take_last_stash entries =
@@ -546,7 +546,7 @@ let flock_is_stale lock_dir stale_ms =
 
 let flock_token () =
   let bytes =
-    try Some (Bytes.to_string (Spawn.random_bytes 16)) with _ -> None
+    try Some (Bytes.to_string (Platform.Process.random_bytes 16)) with _ -> None
   in
   match bytes with
   | Some bytes ->
@@ -1166,7 +1166,7 @@ let usage_view_of ~signed_in ~fetch_limits ~tokens ~cost ~model_name =
 (* ---------- assembled screens snapshot ---------- *)
 
 type env = {
-  paths : Global_paths.t;
+  paths : Platform.Paths.t;
   directory : string;
   version : string;
   channel : string;
@@ -1364,7 +1364,7 @@ let stats_lines_of store =
 let diff_files_of_directory directory =
   let command =
     Printf.sprintf "git -C %s diff --no-color -U12 HEAD 2>%s"
-      (Filename.quote directory) Spawn.devnull_path
+      (Filename.quote directory) Platform.Process.devnull_path
   in
   match Unix.open_process_in command with
   | exception _ -> []

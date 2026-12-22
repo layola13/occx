@@ -81,7 +81,7 @@ let () =
 (* ---------- logging.test.ts ---------- *)
 
 let () =
-  let log = (Global_paths.current ()).log in
+  let log = (Platform.Paths.current ()).log in
   assert (Logging.file ~local:true ~channel:"local" () = Filename.concat log "opencode-local.log");
   assert (Logging.file ~local:false ~channel:"next" () = Filename.concat log "opencode.log")
 

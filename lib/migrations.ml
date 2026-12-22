@@ -2161,7 +2161,7 @@ let apply ?data_dir db =
       db;
       data_dir =
         Option.value data_dir
-          ~default:(Global_paths.current ()).Global_paths.data;
+          ~default:(Platform.Paths.current ()).Platform.Paths.data;
     }
   in
   let* () =

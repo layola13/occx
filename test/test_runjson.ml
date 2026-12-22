@@ -23,7 +23,7 @@ let temp_dir () =
 
 let paths_in root =
   {
-    Global_paths.home = root;
+    Platform.Paths.home = root;
     data = root ^ "/data";
     cache = root ^ "/cache";
     config = root ^ "/config";

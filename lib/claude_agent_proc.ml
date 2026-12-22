@@ -112,7 +112,7 @@ let which_claude getenv =
                  with Unix.Unix_error _ -> None))
 
 let uuid () = let bytes = Bytes.create 16 in
-  (match (try Some (Spawn.random_bytes 16) with _ -> None) with
+  (match (try Some (Platform.Process.random_bytes 16) with _ -> None) with
    | Some random -> Bytes.blit random 0 bytes 0 16 | None ->
        for i = 0 to 15 do
          Bytes.set bytes i (Char.chr (Random.int 256)) done); Bytes.set bytes 6
@@ -248,12 +248,12 @@ let spawn ~getenv ~executable ~directory ~connection ~max_output_tokens ~args =
      so callers still see [Ended] from the first read. *)
   let pid, ended, exit_status =
     match
-      Spawn.spawn ~env ~cwd:directory ~cwd_optional:true ~search_path:false
+      Platform.Process.spawn ~env ~cwd:directory ~cwd_optional:true ~search_path:false
         ~prog:executable ~argv:(Array.of_list (executable :: args))
         ~stdin:stdin_r ~stdout:stdout_w ~stderr:stderr_w ()
     with
     | pid -> (pid, false, None)
-    | exception Unix.Unix_error (error, _, _) when Spawn.is_windows ->
+    | exception Unix.Unix_error (error, _, _) when Platform.Process.is_windows ->
         stderr_tail := Unix.error_message error;
         (* No child exists.  [exit_status] is preset, so
            [poll_exit]/[close] never signal this placeholder pid
@@ -338,7 +338,7 @@ let read_frame proc ~timeout_ms = let deadline = Option.map
           | None -> -1. | Some deadline ->
               let remaining = deadline -. Unix.gettimeofday () in
               if remaining <= 0. then raise (Ended "timeout"); remaining in
-        let readable, _, _ = Spawn.select [ proc.stdout ] [] [] wait in
+        let readable, _, _ = Platform.Process.select [ proc.stdout ] [] [] wait in
         if readable = [] then raise (Ended "timeout"); let chunk = Bytes.create 65536 in
         let read =
           try Unix.read proc.stdout chunk 0 65536 with Unix.Unix_error _ -> 0 in
@@ -436,8 +436,8 @@ let interrupt proc ~on_reverse = ignore
     if proc.exit_status = None && Unix.gettimeofday () < deadline then begin
       Unix.sleepf 0.02; wait () end in wait ();
   if proc.exit_status = None then begin
-    (try Spawn.kill proc.pid Spawn.Term with Unix.Unix_error _ -> ()); Unix.sleepf 0.2;
+    (try Platform.Process.kill proc.pid Platform.Process.Term with Unix.Unix_error _ -> ()); Unix.sleepf 0.2;
     poll_exit proc; if proc.exit_status = None then
-      try Spawn.kill proc.pid Spawn.Kill with Unix.Unix_error _ -> () end;
+      try Platform.Process.kill proc.pid Platform.Process.Kill with Unix.Unix_error _ -> () end;
   (try ignore (Unix.waitpid [] proc.pid) with Unix.Unix_error _ -> ()); proc.ended <- true;
   try Unix.close proc.stdout with Unix.Unix_error _ -> ()

@@ -944,7 +944,7 @@ let run_v1_migration ~db_path ~data_dir =
 
 (* Server-start fork (Layer.effectDiscard + forkScoped): migration
    runs beside the server; failure is logged, never fatal.
-   [Spawn.fork_detached] double-forks on Unix so the migration
+   [Platform.Process.fork_detached] double-forks on Unix so the migration
    grandchild is reparented and reaped by init: ignoring SIGCHLD
    here would auto-reap every later child of the server process and
    make all subsequent waitpid calls fail with ECHILD (git
@@ -952,7 +952,7 @@ let run_v1_migration ~db_path ~data_dir =
    migration on a thread in-process instead. *)
 let start_v1_migration ~db_path ~data_dir =
   if db_path <> ":memory:" && Sys.file_exists db_path then
-    Spawn.fork_detached (fun () ->
+    Platform.Process.fork_detached (fun () ->
         try ignore (run_v1_migration ~db_path ~data_dir) with _ -> ())
 
 (* experimental.migration.v1.status over the real database. *)

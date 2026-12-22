@@ -220,7 +220,7 @@ let init ?(args = []) ?(version = "?") () =
   | `Unset ->
       if not (env_enabled () || args_enabled args) then state := `Off
       else begin
-        let log_dir = (Global_paths.current ()).Global_paths.log in
+        let log_dir = (Platform.Paths.current ()).Platform.Paths.log in
         mkdir_p log_dir;
         let file =
           Filename.concat log_dir

@@ -596,7 +596,7 @@ let error_response tag message =
    person can act on, so its message replaces the generic one. *)
 let defect_ref () =
   let bytes = Bytes.create 4 in
-  (try Bytes.blit (Spawn.random_bytes 4) 0 bytes 0 4
+  (try Bytes.blit (Platform.Process.random_bytes 4) 0 bytes 0 4
    with _ ->
      let seed =
        int_of_float (Unix.gettimeofday () *. 1_000_000.) lxor Unix.getpid ()
@@ -1898,7 +1898,7 @@ and handle_inner_dispatch ?password ~(handler : handler) request =
    (brotli has no compressor here; identity stays valid), never
    for no-transform / already-encoded / tiny / empty responses. *)
 let gzip_body body =
-  match Which_util.which ~bin:(Global_paths.current ()).bin "gzip" with
+  match Platform.Which.which ~bin:(Platform.Paths.current ()).bin "gzip" with
   | None -> None
   | Some gzip -> (
       try
@@ -1907,7 +1907,7 @@ let gzip_body body =
         (* /dev/null, not the terminal: gzip errors must not leak
            into the TUI (the original compresses in-process). *)
         let devnull =
-          Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
+          Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
         in
         let pid =
           Unix.create_process gzip [| gzip; "-cn" |] stdin_read stdout_write
@@ -2795,7 +2795,7 @@ let read_request ?password fd =
   let read_more deadline =
     let remaining = deadline -. Unix.gettimeofday () in
     if remaining <= 0. then raise (Unix.Unix_error (Unix.ETIMEDOUT, "read", ""));
-    let readable, _, _ = Spawn.select [ fd ] [] [] remaining in
+    let readable, _, _ = Platform.Process.select [ fd ] [] [] remaining in
     if readable = [] then
       raise (Unix.Unix_error (Unix.ETIMEDOUT, "read", ""));
     let n = Unix.read fd chunk 0 (Bytes.length chunk) in

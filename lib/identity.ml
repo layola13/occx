@@ -1018,10 +1018,10 @@ let run_command ~timeout_ms argv =
   | program :: _ -> (
       let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
       let devnull =
-        Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
+        Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
       in
       match
-        Spawn.spawn ~prog:program ~argv:(Array.of_list argv) ~stdin:devnull
+        Platform.Process.spawn ~prog:program ~argv:(Array.of_list argv) ~stdin:devnull
           ~stdout:stdout_write ~stderr:Unix.stderr ()
       with
       | exception Unix.Unix_error _ ->
@@ -1068,7 +1068,7 @@ let run_command ~timeout_ms argv =
           in
           (match loop () with
            | `Timeout ->
-               (try Spawn.kill pid Spawn.Kill with _ -> ());
+               (try Platform.Process.kill pid Platform.Process.Kill with _ -> ());
                ignore (Unix.waitpid [] pid);
                Unix.close stdout_read;
                Error ()

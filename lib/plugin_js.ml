@@ -55,7 +55,7 @@ let spawn_program ?on_reverse ~program ~args () =
      exception branch below closes every pipe end and reports
      it as [Error], the existing fork-failure shape. *)
   match
-    Spawn.spawn ~search_path:false ~prog:program
+    Platform.Process.spawn ~search_path:false ~prog:program
       ~argv:(Array.of_list (program :: args)) ~stdin:stdin_read
       ~stdout:stdout_write ~stderr:stderr_write ()
   with
@@ -63,7 +63,7 @@ let spawn_program ?on_reverse ~program ~args () =
       Unix.close stdin_read;
       Unix.close stdout_write;
       Unix.close stderr_write;
-      Spawn.set_nonblock stderr_read;
+      Platform.Process.set_nonblock stderr_read;
       Ok
         {
           runtime = Ocaml;
@@ -99,11 +99,11 @@ let spawn_ocaml ?on_reverse ~program () =
 let drain_stderr host =
   let chunk = Bytes.create 4096 in
   let rec loop () =
-    (* Windows pipes stay blocking ([Spawn.set_nonblock] is a
-       no-op there), so only read when [Spawn.select] reports
+    (* Windows pipes stay blocking ([Platform.Process.set_nonblock] is a
+       no-op there), so only read when [Platform.Process.select] reports
        data or EOF ready; on Unix this is the EAGAIN exit. *)
     let ready =
-      match Spawn.select [ host.stderr ] [] [] 0.0 with
+      match Platform.Process.select [ host.stderr ] [] [] 0.0 with
       | [], _, _ -> false
       | _ -> true
       | exception Unix.Unix_error _ -> false
@@ -153,7 +153,7 @@ let read_line host ~timeout_ms =
           let remaining = deadline -. Unix.gettimeofday () in
           if remaining <= 0. then Error "Plugin request timed out"
           else
-            match Spawn.select [ host.stdout; host.stderr ] [] [] remaining with
+            match Platform.Process.select [ host.stdout; host.stderr ] [] [] remaining with
             | [], _, _ -> Error "Plugin request timed out"
             | ready, _, _ ->
                 if List.mem host.stderr ready then drain_stderr host;
@@ -730,7 +730,7 @@ let shutdown host =
             wait ()
           end
           else begin
-            (try Spawn.kill host.pid Spawn.Kill with _ -> ());
+            (try Platform.Process.kill host.pid Platform.Process.Kill with _ -> ());
             ignore (Unix.waitpid [] host.pid)
           end
       | _ -> ()

@@ -232,7 +232,7 @@ let base64_decode text =
     if !ok then Some (Buffer.contents buf) else None
 
 let gzip_program () =
-  Which_util.which ~bin:(Global_paths.current ()).bin "gzip"
+  Platform.Which.which ~bin:(Platform.Paths.current ()).bin "gzip"
 
 (* Windows zip bundles zstd.exe but no gzip.exe (gate PATH is
    System32 only): zstd decompresses gzip format, so the bundled
@@ -243,7 +243,7 @@ let gunzip_program () =
   | None ->
       Option.map
         (fun zstd -> (zstd, [ "-dc"; "--format=gzip" ]))
-        (Which_util.which ~bin:(Global_paths.current ()).bin "zstd")
+        (Platform.Which.which ~bin:(Platform.Paths.current ()).bin "zstd")
 
 let gzip_text text =
   match gzip_program () with
@@ -280,7 +280,7 @@ let gunzip_stream gz (f : in_channel -> 'a option) : 'a option =
             output_string oc gz;
             close_out oc;
             let rd, wr = Unix.pipe ~cloexec:true () in
-            let null = Unix.openfile Spawn.devnull_path [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
+            let null = Unix.openfile Platform.Process.devnull_path [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
             let pid =
               Fun.protect
                 ~finally:(fun () -> Unix.close wr; Unix.close null)

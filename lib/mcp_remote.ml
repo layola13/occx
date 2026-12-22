@@ -575,7 +575,7 @@ let base64_encode text =
   loop 0;
   Buffer.contents buf
 
-let random_bytes count = Bytes.to_string (Spawn.random_bytes count)
+let random_bytes count = Bytes.to_string (Platform.Process.random_bytes count)
 
 (* state is 32 random bytes, base64url (oauth.ts authorize). *)
 let new_state () = base64url (random_bytes 32)
@@ -1898,7 +1898,7 @@ let spawn_stream ?(extra_headers = []) client ~method_name ~body =
       Ok { pid = spawned.pid; out = spawned.out }
 
 let kill_stream stream =
-  (try Spawn.kill stream.pid Spawn.Kill with _ -> ());
+  (try Platform.Process.kill stream.pid Platform.Process.Kill with _ -> ());
   (try ignore (Unix.waitpid [] stream.pid) with _ -> ());
   (try Unix.close stream.out with _ -> ())
 
@@ -1917,7 +1917,7 @@ let reader_fill reader ~deadline =
     let remaining = deadline -. Unix.gettimeofday () in
     if remaining <= 0.0 then `Timeout
     else
-      match Spawn.select [ reader.stream.out ] [] [] remaining with
+      match Platform.Process.select [ reader.stream.out ] [] [] remaining with
       | [], _, _ -> `Timeout
       | _ -> (
           let chunk = Bytes.create 8192 in
@@ -2673,7 +2673,7 @@ let connect_remote_ex ?(version = "unknown") ?(provider = anonymous_provider)
                           `Connected
                         with
                         | Unix.Unix_error (Unix.EINPROGRESS, _, _) -> (
-                            match Spawn.select [] [ sock ] [] 1.0 with
+                            match Platform.Process.select [] [ sock ] [] 1.0 with
                             | _, _ :: _, _ -> (
                                 match Unix.getsockopt_error sock with
                                 | Some Unix.ECONNREFUSED -> `Refused
@@ -2906,7 +2906,7 @@ let close client =
     client.listen_generation <- client.listen_generation + 1;
     client.listen_kinds <- [];
     List.iter
-      (fun pid -> try Spawn.kill pid Spawn.Kill with _ -> ())
+      (fun pid -> try Platform.Process.kill pid Platform.Process.Kill with _ -> ())
       client.stream_pids;
     client.stream_pids <- [];
     match client.session_id with
@@ -3248,7 +3248,7 @@ let events_stream ~timeout_ms client ~name ?arguments ?cursor ?max_age_ms
                                "MCP server %s stopped sending event stream heartbeats"
                                client.name)))
                   else begin
-                    (match Spawn.select [ stream.Mcp.wake_r ] [] [] remaining with
+                    (match Platform.Process.select [ stream.Mcp.wake_r ] [] [] remaining with
                      | [ _ ], _, _ ->
                          let chunk = Bytes.create 64 in
                          ignore (Unix.read stream.Mcp.wake_r chunk 0 64)

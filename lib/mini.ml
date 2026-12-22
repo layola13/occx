@@ -1853,7 +1853,7 @@ let probe_terminal_colors ?(timeout = 0.15) fd =
           let wait = deadline -. Unix.gettimeofday () in
           if wait <= 0. then (fg, bg)
           else
-            match Spawn.select [ fd ] [] [] wait with
+            match Platform.Process.select [ fd ] [] [] wait with
             | [], _, _ -> (fg, bg)
             | _ ->
                 let got = Unix.read fd chunk 0 (Bytes.length chunk) in
@@ -2147,7 +2147,7 @@ let read_key_timeout fd timeout =
         in
         if wait <= 0. then None
         else
-          (match Spawn.select [ fd ] [] [] wait with
+          (match Platform.Process.select [ fd ] [] [] wait with
            | [], _, _ ->
                if terminal_size () <> start_size then Some Other
                else if input_decoder.pending <> "" then begin
@@ -2170,7 +2170,7 @@ let read_key_timeout fd timeout =
                      feed_decoder input_decoder (Bytes.sub_string buf 0 got);
                    if !input_queue = [] then
                      (* incomplete sequence: brief grace for the rest *)
-                     match Spawn.select [ fd ] [] [] 0.025 with
+                     match Platform.Process.select [ fd ] [] [] 0.025 with
                      | [], _, _ ->
                          input_queue := flush_decoder input_decoder;
                          loop ()
@@ -2218,7 +2218,7 @@ let run ?(options = default_options) session =
           else
             try
               let fd =
-                Unix.openfile Term_mode.controlling_terminal_path
+                Unix.openfile Platform.Terminal.controlling_terminal_path
                   [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0
               in
               (fd, fun () -> Unix.close fd)
@@ -2242,7 +2242,7 @@ let run ?(options = default_options) session =
           (* Windows: console VT raw mode (Enter is CR, ctrl+c
              is a byte); POSIX: the exact termios transform. *)
           let term_mode =
-            Term_mode.create input_fd ~windows:Term_mode.Raw_no_isig
+            Platform.Terminal.create input_fd ~windows:Platform.Terminal.Raw_no_isig
               (fun original ->
                 {
                   original with
@@ -2283,13 +2283,13 @@ let run ?(options = default_options) session =
             footer_height := 0;
             paint_footer ()
           in
-          Term_mode.apply term_mode;
+          Platform.Terminal.apply term_mode;
           print_string "\027[?2004h";
           flush stdout;
           let restore () =
             print_string "\027[?2004l";
             flush stdout;
-            Term_mode.restore term_mode;
+            Platform.Terminal.restore term_mode;
             close_input ()
           in
           (try

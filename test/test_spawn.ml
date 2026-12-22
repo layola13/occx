@@ -51,41 +51,41 @@ let main () =
     (Printf.sprintf "start os_type=%s cwd=%s" Sys.os_type (Sys.getcwd ()));
   (* Representation probe: what does a Win32 file_descr look
      like as an int (CRT fd, HANDLE, or block pointer), and
-     does Spawn.fd_kind classify a real pipe as a pipe? *)
+     does Platform.Process.fd_kind classify a real pipe as a pipe? *)
   let probe_r, probe_w = Unix.pipe ~cloexec:true () in
   diag
     (Printf.sprintf
        "fd repr stdin=%d stdout=%d stderr=%d pipe_r=%d pipe_w=%d kind_stdin=%d kind_pipe=%d"
        (Obj.magic Unix.stdin) (Obj.magic Unix.stdout)
        (Obj.magic Unix.stderr) (Obj.magic probe_r) (Obj.magic probe_w)
-       (Spawn.fd_kind Unix.stdin) (Spawn.fd_kind probe_r));
+       (Platform.Process.fd_kind Unix.stdin) (Platform.Process.fd_kind probe_r));
   Unix.close probe_r;
   Unix.close probe_w;
   step "devnull";
   (* devnull opens on every platform (NUL on Windows). *)
-  let devnull = Spawn.open_devnull [ Unix.O_RDWR ] in
+  let devnull = Platform.Process.open_devnull [ Unix.O_RDWR ] in
   Unix.close devnull;
   check "devnull path"
-    (Spawn.devnull_path = if Spawn.is_windows then "NUL" else "/dev/null");
+    (Platform.Process.devnull_path = if Platform.Process.is_windows then "NUL" else "/dev/null");
   step "random_bytes";
   (* CSPRNG works on Windows too (BCryptGenRandom; /dev/urandom
      does not exist there and crashed bare startup). *)
-  let r1 = Spawn.random_bytes 32 and r2 = Spawn.random_bytes 32 in
+  let r1 = Platform.Process.random_bytes 32 and r2 = Platform.Process.random_bytes 32 in
   check "random_bytes length" (Bytes.length r1 = 32);
   check "random_bytes differs" (r1 <> r2);
-  check "random_bytes zero" (Bytes.length (Spawn.random_bytes 0) = 0);
+  check "random_bytes zero" (Bytes.length (Platform.Process.random_bytes 0) = 0);
   step "echo pipe + select";
   (* Echo through a pipe + pipe-safe select readiness. *)
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let prog, argv =
-    if Spawn.is_windows then ("cmd.exe", [| "cmd.exe"; "/c"; "echo"; "spawn-ok" |])
+    if Platform.Process.is_windows then ("cmd.exe", [| "cmd.exe"; "/c"; "echo"; "spawn-ok" |])
     else ("echo", [| "echo"; "spawn-ok" |])
   in
   let pid =
-    Spawn.spawn ~prog ~argv ~stdin:Unix.stdin ~stdout:out_w ~stderr:out_w ()
+    Platform.Process.spawn ~prog ~argv ~stdin:Unix.stdin ~stdout:out_w ~stderr:out_w ()
   in
   Unix.close out_w;
-  let readable, _, _ = Spawn.select [ out_r ] [] [] 5.0 in
+  let readable, _, _ = Platform.Process.select [ out_r ] [] [] 5.0 in
   check "select readable" (readable <> []);
   let output = read_all out_r in
   Unix.close out_r;
@@ -102,7 +102,7 @@ let main () =
   (* Select on an idle pipe times out empty instead of raising
      (Windows Unix.select would raise on a pipe). *)
   let idle_r, idle_w = Unix.pipe ~cloexec:true () in
-  let readable, _, _ = Spawn.select [ idle_r ] [] [] 0.05 in
+  let readable, _, _ = Platform.Process.select [ idle_r ] [] [] 0.05 in
   check "select timeout" (readable = []);
   Unix.close idle_r;
   Unix.close idle_w;
@@ -110,7 +110,7 @@ let main () =
   (* Exec failure: Unix child exits 127, Windows raises. *)
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   (match
-     Spawn.spawn ~prog:"opencode-no-such-program-xyz"
+     Platform.Process.spawn ~prog:"opencode-no-such-program-xyz"
        ~argv:[| "opencode-no-such-program-xyz" |] ~stdin:Unix.stdin
        ~stdout:out_w ~stderr:out_w ()
    with
@@ -120,7 +120,7 @@ let main () =
        let _, status = Unix.waitpid [] pid in
        check "exec fail 127" (status = Unix.WEXITED 127)
    | exception Unix.Unix_error _ ->
-       check "exec fail raises on windows" Spawn.is_windows;
+       check "exec fail raises on windows" Platform.Process.is_windows;
        Unix.close out_w);
   Unix.close out_r;
   (* PTY session through the registry: forkpty on Unix, ConPTY
@@ -148,7 +148,7 @@ let main () =
   in
   step "pty create";
   let registry = Pty.make_registry ~directory:(Sys.getcwd ()) () in
-  let shell = if Spawn.is_windows then "cmd.exe" else "/bin/sh" in
+  let shell = if Platform.Process.is_windows then "cmd.exe" else "/bin/sh" in
   let info =
     match
       Pty.create registry
@@ -188,7 +188,7 @@ let main () =
      <> None);
   step "pty echo write";
   attachment.Pty.write
-    (if Spawn.is_windows then "echo conpty-ok\r\n" else "echo conpty-ok\n");
+    (if Platform.Process.is_windows then "echo conpty-ok\r\n" else "echo conpty-ok\n");
   step "pty echo written, waiting";
   wait_until "pty echo" (fun () ->
       Pty.poll registry;
@@ -208,7 +208,7 @@ let main () =
         {
           Pty.command = Some shell;
           args =
-            (if Spawn.is_windows then [ "/c"; "echo"; "conpty-exit" ]
+            (if Platform.Process.is_windows then [ "/c"; "echo"; "conpty-exit" ]
              else [ "-c"; "echo conpty-exit" ]);
           cwd = None;
           title = None;
@@ -227,18 +227,18 @@ let main () =
   step "shell args + candidates";
   (* --- shell selection args (shell/select.ts args) --- *)
   check "pwsh args"
-    (Shell_select.args "C:\\Program Files\\PowerShell\\7\\pwsh.exe" "ls"
+    (Platform.Shell.args "C:\\Program Files\\PowerShell\\7\\pwsh.exe" "ls"
      = [ "-NoLogo"; "-NoProfile"; "-NonInteractive"; "-Command"; "ls" ]);
   check "powershell args"
-    (Shell_select.args
+    (Platform.Shell.args
        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" "ls"
      = [ "-NoLogo"; "-NoProfile"; "-NonInteractive"; "-Command"; "ls" ]);
-  check "cmd args" (Shell_select.args "cmd.exe" "dir" = [ "/c"; "dir" ]);
+  check "cmd args" (Platform.Shell.args "cmd.exe" "dir" = [ "/c"; "dir" ]);
   check "gitbash args"
-    (Shell_select.args "C:\\Program Files\\Git\\bin\\bash.exe" "ls"
+    (Platform.Shell.args "C:\\Program Files\\Git\\bin\\bash.exe" "ls"
      = [ "-c"; "ls" ]);
   check "win candidates nonempty, no empty shell"
-    (let candidates = Shell_select.win () in
+    (let candidates = Platform.Shell.win () in
      diag
        (Printf.sprintf "win candidates=[%s] SHELL=%s COMSPEC=%s"
           (String.concat "; " candidates)
@@ -246,73 +246,73 @@ let main () =
           (Option.value (Sys.getenv_opt "COMSPEC") ~default:"<unset>"));
      candidates <> [] && not (List.mem "" candidates));
   check "app alias kind"
-    (Which_util.app_execution_alias_kind ~os_type:"Win32" Unix.S_LNK
-     && not (Which_util.app_execution_alias_kind ~os_type:"Win32" Unix.S_REG)
-     && not (Which_util.app_execution_alias_kind ~os_type:"Unix" Unix.S_LNK));
+    (Platform.Which.app_execution_alias_kind ~os_type:"Win32" Unix.S_LNK
+     && not (Platform.Which.app_execution_alias_kind ~os_type:"Win32" Unix.S_REG)
+     && not (Platform.Which.app_execution_alias_kind ~os_type:"Unix" Unix.S_LNK));
   step "kill mapping pure";
   (* --- Windows kill mapping (pure) --- *)
   check "taskkill tree argv"
-    (Spawn.taskkill_argv ~tree:true 4242
+    (Platform.Process.taskkill_argv ~tree:true 4242
      = [| "taskkill"; "/pid"; "4242"; "/T"; "/F" |]);
   check "taskkill single argv"
-    (Spawn.taskkill_argv ~tree:false 4242
+    (Platform.Process.taskkill_argv ~tree:false 4242
      = [| "taskkill"; "/pid"; "4242"; "/F" |]);
   check "win kill term single"
-    (Spawn.windows_kill_action ~tree:false 10 Spawn.Term
-     = Spawn.Terminate_process);
+    (Platform.Process.windows_kill_action ~tree:false 10 Platform.Process.Term
+     = Platform.Process.Terminate_process);
   check "win kill term tree"
-    (Spawn.windows_kill_action ~tree:true 10 Spawn.Term
-     = Spawn.Terminate_tree);
+    (Platform.Process.windows_kill_action ~tree:true 10 Platform.Process.Term
+     = Platform.Process.Terminate_tree);
   check "win kill negative pid is tree, never forwarded"
-    (Spawn.windows_kill_action ~tree:false (-10) Spawn.Kill
-     = Spawn.Terminate_tree);
+    (Platform.Process.windows_kill_action ~tree:false (-10) Platform.Process.Kill
+     = Platform.Process.Terminate_tree);
   check "win kill probe"
-    (Spawn.windows_kill_action ~tree:false 10 Spawn.Probe
-     = Spawn.Probe_process
-     && Spawn.windows_kill_action ~tree:false 0 Spawn.Probe
-        = Spawn.Probe_process);
+    (Platform.Process.windows_kill_action ~tree:false 10 Platform.Process.Probe
+     = Platform.Process.Probe_process
+     && Platform.Process.windows_kill_action ~tree:false 0 Platform.Process.Probe
+        = Platform.Process.Probe_process);
   check "win kill zero pid terminate guarded"
-    (Spawn.windows_kill_action ~tree:false 0 Spawn.Term
-     = Spawn.Unsupported_signal);
+    (Platform.Process.windows_kill_action ~tree:false 0 Platform.Process.Term
+     = Platform.Process.Unsupported_signal);
   check "win kill usr1/tstp unsupported, not terminate"
-    (Spawn.windows_kill_action ~tree:false 10 Spawn.Usr1
-     = Spawn.Unsupported_signal
-     && Spawn.windows_kill_action ~tree:true 10 Spawn.Tstp
-        = Spawn.Unsupported_signal);
+    (Platform.Process.windows_kill_action ~tree:false 10 Platform.Process.Usr1
+     = Platform.Process.Unsupported_signal
+     && Platform.Process.windows_kill_action ~tree:true 10 Platform.Process.Tstp
+        = Platform.Process.Unsupported_signal);
   check "win kill number mapping"
-    (Spawn.windows_kill_action ~tree:false 10 (Spawn.Number 9)
-     = Spawn.Terminate_process
-     && Spawn.windows_kill_action ~tree:false 10 (Spawn.Number 0)
-        = Spawn.Probe_process
-     && Spawn.windows_kill_action ~tree:false 10 (Spawn.Number 10)
-        = Spawn.Unsupported_signal);
+    (Platform.Process.windows_kill_action ~tree:false 10 (Platform.Process.Number 9)
+     = Platform.Process.Terminate_process
+     && Platform.Process.windows_kill_action ~tree:false 10 (Platform.Process.Number 0)
+        = Platform.Process.Probe_process
+     && Platform.Process.windows_kill_action ~tree:false 10 (Platform.Process.Number 10)
+        = Platform.Process.Unsupported_signal);
   check "kill_tree rejects non-positive pid"
-    (match Spawn.kill_tree 0 Spawn.Term with
+    (match Platform.Process.kill_tree 0 Platform.Process.Term with
      | () -> false
      | exception Unix.Unix_error (Unix.EINVAL, _, _) -> true);
   check "kill_tree rejects negative pid"
-    (match Spawn.kill_tree (-5) Spawn.Term with
+    (match Platform.Process.kill_tree (-5) Platform.Process.Term with
      | () -> false
      | exception Unix.Unix_error (Unix.EINVAL, _, _) -> true);
   step "shell exec";
   (* --- real shell execution through Shell_select --- *)
   let shell =
-    if Spawn.is_windows then
-      Shell_select.environment ~compatible_only:true ()
+    if Platform.Process.is_windows then
+      Platform.Shell.environment ~compatible_only:true ()
     else "/bin/sh"
   in
   diag
     (Printf.sprintf "selected shell=%s name=%s" shell
-       (Shell_select.name shell));
+       (Platform.Shell.name shell));
   check "selected shell name"
-    (List.mem (Shell_select.name shell)
+    (List.mem (Platform.Shell.name shell)
        [ "pwsh"; "powershell"; "bash"; "cmd"; "sh"; "zsh" ]);
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let pid =
-    Spawn.spawn ~prog:shell
+    Platform.Process.spawn ~prog:shell
       ~argv:
         (Array.of_list
-           (shell :: Shell_select.args shell "echo spawn-shell-ok"))
+           (shell :: Platform.Shell.args shell "echo spawn-shell-ok"))
       ~stdin:Unix.stdin ~stdout:out_w ~stderr:out_w ()
   in
   Unix.close out_w;
@@ -344,9 +344,9 @@ let main () =
     go ()
   in
   let spawn_long () =
-    let devnull = Spawn.open_devnull [ Unix.O_RDWR ] in
+    let devnull = Platform.Process.open_devnull [ Unix.O_RDWR ] in
     let prog, argv =
-      if Spawn.is_windows then
+      if Platform.Process.is_windows then
         (* Separate argv words: cmd /c with one quoted compound
            string tries to execute the whole string as a program
            name and exits immediately, so the child was already
@@ -355,7 +355,7 @@ let main () =
       else ("/bin/sh", [| "/bin/sh"; "-c"; "sleep 30" |])
     in
     let pid =
-      Spawn.spawn ~setsid:true ~prog ~argv ~stdin:devnull
+      Platform.Process.spawn ~setsid:true ~prog ~argv ~stdin:devnull
         ~stdout:devnull ~stderr:devnull ()
     in
     Unix.close devnull;
@@ -364,7 +364,7 @@ let main () =
   let pid = spawn_long () in
   diag
     (Printf.sprintf "long child pid=%d real_pid=%d alive=%b, probe live"
-       pid (Spawn.real_pid pid) (Spawn.process_alive pid));
+       pid (Platform.Process.real_pid pid) (Platform.Process.process_alive pid));
   (match Unix.waitpid [ Unix.WNOHANG ] pid with
    | 0, _ -> diag "long child waitpid: running"
    | _, Unix.WEXITED code ->
@@ -377,9 +377,9 @@ let main () =
        diag
          (Printf.sprintf "long child waitpid exn %s"
             (Printexc.to_string exn)));
-  Spawn.kill pid Spawn.Probe;
+  Platform.Process.kill pid Platform.Process.Probe;
   step "kill_tree term";
-  Spawn.kill_tree pid Spawn.Term;
+  Platform.Process.kill_tree pid Platform.Process.Term;
   step "probe dead child";
   (* Probe before waitpid reaps: on Windows the spawn pid is a
      process HANDLE, and after reaping the closed handle value
@@ -387,7 +387,7 @@ let main () =
      probe report a stranger as alive (CI flake). *)
   let probe_deadline = Unix.gettimeofday () +. 5.0 in
   let rec probe_until_dead () =
-    match Spawn.kill pid Spawn.Probe with
+    match Platform.Process.kill pid Platform.Process.Probe with
     | () ->
         if Unix.gettimeofday () < probe_deadline then begin
           Thread.delay 0.05;
@@ -396,7 +396,7 @@ let main () =
         else false
     | exception Unix.Unix_error _ -> true
   in
-  if Spawn.is_windows then begin
+  if Platform.Process.is_windows then begin
     check "probe dead child raises" (probe_until_dead ());
     check "kill_tree ends child" (wait_deadline pid <> None)
   end
@@ -410,10 +410,10 @@ let main () =
      run setsid, so wait for the group probe before signalling
      it.  Windows: the CreateProcess pid is valid immediately
      and the negative form means its tree. *)
-  if not Spawn.is_windows then begin
+  if not Platform.Process.is_windows then begin
     let deadline = Unix.gettimeofday () +. 5.0 in
     let rec wait_group () =
-      match Spawn.kill (-pid) Spawn.Probe with
+      match Platform.Process.kill (-pid) Platform.Process.Probe with
       | () -> ()
       | exception Unix.Unix_error _ ->
           if Unix.gettimeofday () < deadline then begin
@@ -424,7 +424,7 @@ let main () =
     wait_group ()
   end;
   step "negative pid kill";
-  Spawn.kill (-pid) Spawn.Term;
+  Platform.Process.kill (-pid) Platform.Process.Term;
   check "negative pid kill ends group/tree" (wait_deadline pid <> None);
   print_endline "test_spawn ok"
 

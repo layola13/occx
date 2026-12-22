@@ -105,7 +105,7 @@ let () =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "par79a-%d" (Unix.getpid ()))
   in
-  Global_paths.mkdir_p dir;
+  Platform.Paths.mkdir_p dir;
   let write name content =
     let oc = open_out_bin (Filename.concat dir name) in
     output_string oc content;

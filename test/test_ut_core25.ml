@@ -326,7 +326,7 @@ let () =
     | "OPENCODE_TEST_HOME" -> Some home
     | _ -> None
   in
-  let paths = Global_paths.of_env env in
+  let paths = Platform.Paths.of_env env in
   check "test home isolated" (paths.home = home);
   (* OPENCODE_TEST_HOME only overrides the reported home; XDG
      roots still resolve from os.homedir() (preload.ts sets the
@@ -346,7 +346,7 @@ let () =
     | _ -> None
   in
   check "explicit config dir wins"
-    ((Global_paths.of_env env_xdg).config = home ^ "/.config/opencode")
+    ((Platform.Paths.of_env env_xdg).config = home ^ "/.config/opencode")
 
 (* ---------- location-missing-project.test.ts ---------- *)
 

@@ -1284,11 +1284,11 @@ let stderr_tail_bytes = 1_000
 let drain_stderr client =
   let chunk = Bytes.create 4096 in
   let rec loop () =
-    (* Windows pipes stay blocking ([Spawn.set_nonblock] is a
-       no-op there), so only read when [Spawn.select] reports
+    (* Windows pipes stay blocking ([Platform.Process.set_nonblock] is a
+       no-op there), so only read when [Platform.Process.select] reports
        data or EOF ready; on Unix this is the EAGAIN exit. *)
     let ready =
-      match Spawn.select [ client.stderr ] [] [] 0.0 with
+      match Platform.Process.select [ client.stderr ] [] [] 0.0 with
       | [], _, _ -> false
       | _ -> true
       | exception Unix.Unix_error _ -> false
@@ -2480,7 +2480,7 @@ let request_ex client ~timeout_ms method_name params =
                 }
             end
             else begin
-              (match Spawn.select [ wake_r ] [] [] remaining with
+              (match Platform.Process.select [ wake_r ] [] [] remaining with
                | _ -> ());
               await ()
             end
@@ -2762,7 +2762,7 @@ let spawn ?(version = "unknown") ?(roots = true) ~directory ~name (local : local
       let stdin_read, stdin_write = Unix.pipe ~cloexec:true () in
       let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
       let stderr_read, stderr_write = Unix.pipe ~cloexec:true () in
-      Spawn.set_nonblock stderr_read;
+      Platform.Process.set_nonblock stderr_read;
       let cwd = resolve_cwd directory local.cwd in
       let environment =
         let host = Unix.environment () |> Array.to_list in
@@ -2791,7 +2791,7 @@ let spawn ?(version = "unknown") ?(roots = true) ~directory ~name (local : local
          every pipe end and reports it as [Error], the existing
          fork-failure shape. *)
       (match
-         Spawn.spawn ~env:environment ~cwd ~prog:program
+         Platform.Process.spawn ~env:environment ~cwd ~prog:program
            ~argv:(Array.of_list local.command) ~stdin:stdin_read
            ~stdout:stdout_write ~stderr:stderr_write ()
        with
@@ -3206,7 +3206,7 @@ let connect_local_ex ?version ?elicitation ?on_tools_changed
     let kill client =
       client.closed <- true;
       (try Unix.close client.stdin with _ -> ());
-      (try Spawn.kill client.pid Spawn.Term with _ -> ())
+      (try Platform.Process.kill client.pid Platform.Process.Term with _ -> ())
     in
     let legacy client timeout_ms =
       match initialize ~timeout_ms client with
@@ -3292,7 +3292,7 @@ let close client =
             wait ()
           end
           else begin
-            (try Spawn.kill client.pid Spawn.Term with _ -> ());
+            (try Platform.Process.kill client.pid Platform.Process.Term with _ -> ());
             let deadline = Unix.gettimeofday () +. 2.0 in
             let rec force () =
               match Unix.waitpid [ Unix.WNOHANG ] client.pid with
@@ -3302,7 +3302,7 @@ let close client =
                     force ()
                   end
                   else begin
-                    (try Spawn.kill client.pid Spawn.Kill with _ -> ());
+                    (try Platform.Process.kill client.pid Platform.Process.Kill with _ -> ());
                     ignore (Unix.waitpid [] client.pid)
                   end
               | _ -> ()
@@ -3442,7 +3442,7 @@ let attach_socket ?(version = "2.6.6") ?elicitation ?on_tools_changed
   Unix.set_close_on_exec ours;
   Unix.set_close_on_exec theirs;
   let stderr_read, stderr_write = Unix.pipe ~cloexec:true () in
-  Spawn.set_nonblock stderr_read;
+  Platform.Process.set_nonblock stderr_read;
   Unix.close stderr_write;
   let client =
     {
@@ -4272,7 +4272,7 @@ let events_stream ~timeout_ms client ~name ?arguments ?cursor ?max_age_ms
                                    client.name)))
                       end
                       else begin
-                        (match Spawn.select [ stream.wake_r ] [] [] remaining with
+                        (match Platform.Process.select [ stream.wake_r ] [] [] remaining with
                          | [ _ ], _, _ ->
                              let chunk = Bytes.create 64 in
                              ignore (Unix.read stream.wake_r chunk 0 64)

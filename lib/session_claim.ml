@@ -27,7 +27,7 @@ let mutex = Mutex.create ()
 let held : (string, Unix.file_descr * int ref) Hashtbl.t = Hashtbl.create 8
 
 let lock_dir () =
-  Filename.concat (Global_paths.current ()).Global_paths.state
+  Filename.concat (Platform.Paths.current ()).Platform.Paths.state
     "session-locks"
 
 let sanitize id =
@@ -216,6 +216,6 @@ let request_interrupt id =
             true
           with _ -> false
         in
-        (try Spawn.kill pid Spawn.Usr1 with _ -> ());
+        (try Platform.Process.kill pid Platform.Process.Usr1 with _ -> ());
         wrote
     | _ -> false

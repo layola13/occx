@@ -265,7 +265,7 @@ type t = {
   ask : Permission.request -> Permission.reply * string option;
   formatter : Formatter.t option;
   tool_output : Tool_output.t option;
-  shell_select : Shell_select.t option;
+  shell_select : Platform.Shell.t option;
   tool_hooks : (session_id:string -> agent:Agent.info -> tool_hooks) option;
   inbox : inbox_item list ref;
   active : (string, bool ref) Hashtbl.t;
@@ -858,7 +858,7 @@ let drain runner ~session_id ?(reach_queue = true) () =
               finish (Failed error)
           | Ok agent ->
               let model = model_of session in
-              let paths = Global_paths.current () in
+              let paths = Platform.Paths.current () in
               let system =
                 Agent.system_parts
                   ~default_prompt:(System_prompt.make Tool_loop.names)

@@ -741,7 +741,7 @@ let write_all_bounded fd text timeout_s =
           let remaining = deadline -. Unix.gettimeofday () in
           if remaining <= 0. then false
           else (
-            match Spawn.select [] [ fd ] [] remaining with
+            match Platform.Process.select [] [ fd ] [] remaining with
             | _, [], _ -> false
             | _ -> go pos
             | exception Unix.Unix_error (Unix.EINTR, _, _) -> go pos)
@@ -1017,7 +1017,7 @@ let pool_start path =
   in
   Unix.close stdin_r;
   Unix.close stdout_w;
-  Spawn.set_nonblock stdin_w;
+  Platform.Process.set_nonblock stdin_w;
   let host =
     {
       path;
@@ -1048,7 +1048,7 @@ let pool_acquire path =
            whose pre-head requests replay one-shot. *)
         pool_state := None;
         if not host.dead then
-          (try Spawn.kill host.pid Spawn.Kill with _ -> ());
+          (try Platform.Process.kill host.pid Platform.Process.Kill with _ -> ());
         (try
            let host = pool_start path in
            pool_state := Some host;
@@ -1077,8 +1077,8 @@ let pool_submit host (request : request) headers =
     let id = host.next_id in
     host.next_id <- id + 1;
     let wake_r, wake_w = Unix.pipe ~cloexec:true () in
-    Spawn.set_nonblock wake_r;
-    Spawn.set_nonblock wake_w;
+    Platform.Process.set_nonblock wake_r;
+    Platform.Process.set_nonblock wake_w;
     let entry =
       {
         id;
@@ -1119,7 +1119,7 @@ let pool_submit host (request : request) headers =
        requests replay one-shot) instead of every later request
        queueing behind the same blocked stdin. *)
     if not written then
-      (try Spawn.kill host.pid Spawn.Kill with _ -> ());
+      (try Platform.Process.kill host.pid Platform.Process.Kill with _ -> ());
     if written then Some entry
     else begin
       pool_remove host entry;
@@ -1146,7 +1146,7 @@ let pool_cancel host entry =
   in
   Mutex.unlock host.write_mutex;
   if not written then
-    (try Spawn.kill host.pid Spawn.Kill with _ -> ())
+    (try Platform.Process.kill host.pid Platform.Process.Kill with _ -> ())
 
 let pool_finish_entry host entry =
   pool_remove host entry;
@@ -1190,7 +1190,7 @@ let pool_pid_for_test () =
 
 let pool_kill_for_test () =
   match !pool_state with
-  | Some host -> (try Spawn.kill host.pid Spawn.Kill with _ -> ())
+  | Some host -> (try Platform.Process.kill host.pid Platform.Process.Kill with _ -> ())
   | None -> ()
 
 let validate_timeouts timeouts =
@@ -1681,8 +1681,8 @@ let send_stream_spawn ?on_info ~engine (request : request) headers ~on_chunk =
   let config = curl_config headers in
   (try write_all config_w config with Unix.Unix_error _ -> ());
   Unix.close config_w;
-  Spawn.set_nonblock out_r;
-  Spawn.set_nonblock body_w;
+  Platform.Process.set_nonblock out_r;
+  Platform.Process.set_nonblock body_w;
   let body_pos = ref 0 in
   let body_done = ref (request.body = "") in
   if !body_done then Unix.close body_w;
@@ -1690,7 +1690,7 @@ let send_stream_spawn ?on_info ~engine (request : request) headers ~on_chunk =
   let poll wait =
     let readers = [ out_r ] in
     let writers = if !body_done then [] else [ body_w ] in
-    match Spawn.select readers writers [] wait with
+    match Platform.Process.select readers writers [] wait with
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> `Again
     | readable, writable, _ ->
         if writable <> [] && not !body_done then begin
@@ -1715,7 +1715,7 @@ let send_stream_spawn ?on_info ~engine (request : request) headers ~on_chunk =
         end
         else `Again
   in
-  let abort () = try Spawn.kill pid Spawn.Kill with _ -> () in
+  let abort () = try Platform.Process.kill pid Platform.Process.Kill with _ -> () in
   let finish () =
     if !finished then (Unix.WEXITED 0, "")
     else begin
@@ -1763,13 +1763,13 @@ let send_stream_pooled ?on_info ~path (request : request) headers ~on_chunk =
             | Some Pool_end -> `Eof
             | Some (Pool_failed (message, code)) -> `Failed (message, code)
             | None -> (
-                match Spawn.select [ entry.wake_r ] [] [] wait with
+                match Platform.Process.select [ entry.wake_r ] [] [] wait with
                 | exception Unix.Unix_error (Unix.EINTR, _, _) -> `Again
                 | [], _, _ -> `Again
                 | _ ->
                     let buf = Bytes.create 256 in
                     (try
-                       if Spawn.is_windows then
+                       if Platform.Process.is_windows then
                          ignore
                            (Unix.read entry.wake_r buf 0 (Bytes.length buf))
                        else

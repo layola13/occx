@@ -602,7 +602,7 @@ let stream_reader_thread mux stream fd =
         Thread.delay 0.01;
         loop ()
     | _ -> (
-        match Spawn.select [ fd ] [] [] 0.1 with
+        match Platform.Process.select [ fd ] [] [] 0.1 with
         | [], _, _ -> loop ()
         | _ -> (
             match Unix.read fd buffer 0 (Bytes.length buffer) with
@@ -858,7 +858,7 @@ let handle_reset mux ~stream_id =
 
 let random_token () =
   let bytes = Bytes.create 8 in
-  (try Bytes.blit (Spawn.random_bytes 8) 0 bytes 0 8
+  (try Bytes.blit (Platform.Process.random_bytes 8) 0 bytes 0 8
    with _ ->
      let seed = int_of_float (Unix.gettimeofday () *. 1_000_000.) in
      for i = 0 to 7 do

@@ -1190,7 +1190,7 @@ let utf8_of_uchar u =
 (* Windows: no termios; Term_mode enables console VT input
    instead (Enter arrives as CR) and notty's console setup owns
    raw mode.  POSIX: the exact icrnl/inlcr/igncr clearing above. *)
-let saved_term_mode : Term_mode.t option ref = ref None
+let saved_term_mode : Platform.Terminal.t option ref = ref None
 
 let disable_cr_translation () =
   try
@@ -1199,15 +1199,15 @@ let disable_cr_translation () =
       | Some mode -> mode
       | None ->
           let mode =
-            Term_mode.create Unix.stdin
-              ~windows:Term_mode.No_cr_translation
+            Platform.Terminal.create Unix.stdin
+              ~windows:Platform.Terminal.No_cr_translation
               (fun tc ->
                 { tc with c_icrnl = false; c_inlcr = false; c_igncr = false })
           in
           saved_term_mode := Some mode;
           mode
     in
-    Term_mode.apply mode
+    Platform.Terminal.apply mode
   with Unix.Unix_error _ -> ()
 
 (* notty enables 1002 (button-event) only, so plain mouse moves
@@ -1279,7 +1279,7 @@ let release_term term =
   match !saved_term_mode with
   | Some mode ->
       saved_term_mode := None;
-      (try Term_mode.restore mode with Unix.Unix_error _ -> ())
+      (try Platform.Terminal.restore mode with Unix.Unix_error _ -> ())
   | None -> ()
 
 (* After an external editor suspend (release_term), re-apply the
@@ -2097,9 +2097,9 @@ let reader_pending reader =
   (try
      (* Windows: PeekConsoleInput directly (no select probe
         exception per poll); POSIX: zero-timeout select. *)
-     if Platform.is_windows then Spawn.console_available Unix.stdin
+     if Platform.is_windows then Platform.Process.console_available Unix.stdin
      else
-       match Spawn.select [ Unix.stdin ] [] [] 0. with
+       match Platform.Process.select [ Unix.stdin ] [] [] 0. with
        | [], _, _ -> false
        | _ -> true
    with Unix.Unix_error _ -> false)
@@ -2128,12 +2128,12 @@ let reader_event ?timeout reader term : term_event option =
                within 100ms even with no deadline.  POSIX keeps
                the single blocking select. *)
             let wait =
-              if Spawn.is_windows && (wait < 0. || wait > 0.1) then 0.1
+              if Platform.Process.is_windows && (wait < 0. || wait > 0.1) then 0.1
               else wait
             in
             if wait = 0. && deadline <> None then None
             else
-              match Spawn.select [ Unix.stdin ] [] [] wait with
+              match Platform.Process.select [ Unix.stdin ] [] [] wait with
               | [], _, _ -> (
                   (* idle timeout: re-check the size before
                      reporting nothing, so a missed SIGWINCH
@@ -2142,7 +2142,7 @@ let reader_event ?timeout reader term : term_event option =
                   | Some _ as resize -> resize
                   | None ->
                       if
-                        Spawn.is_windows
+                        Platform.Process.is_windows
                         && (deadline = None
                            || Unix.gettimeofday ()
                               < Option.value deadline ~default:0.)

@@ -96,7 +96,7 @@ let () =
   in
   let root = Filename.concat base "root" in
   let skills = Filename.concat root "skills" in
-  Global_paths.mkdir_p skills;
+  Platform.Paths.mkdir_p skills;
   let link = Filename.concat base "link" in
   Unix.symlink root link;
   check "compat realpath"

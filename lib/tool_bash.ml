@@ -285,30 +285,30 @@ let permission_requests ?has_shell_deny ~cwd input =
 
 (* ---------- shell selection (shell/select.ts) ---------- *)
 
-let shell_name path = Shell_select.name path
+let shell_name path = Platform.Shell.name path
 
 (* The shell tool resolves with priority "compat": fish/nu (deny in
    META) fall back, any other shell -- including a custom one the
    table does not name -- is compatible. *)
 let select_shell () =
   (* select.ts: shell path as resolved, no realpath. *)
-  Shell_select.environment ~compatible_only:true ()
+  Platform.Shell.environment ~compatible_only:true ()
 
 let shell_args shell command =
-  Array.of_list (shell :: Shell_select.args shell command)
+  Array.of_list (shell :: Platform.Shell.args shell command)
 
 (* ---------- environment (shell.ts create + tool before hook) ---------- *)
 
 (* The rg the grep/glob tools use, if already installed; the shell
    never downloads it (ripgrep/binary.ts [installed]). *)
 let installed_rg () =
-  let bin = (Global_paths.current ()).bin in
-  match Which_util.which ~bin "rg" with
+  let bin = (Platform.Paths.current ()).bin in
+  match Platform.Which.which ~bin "rg" with
   | Some _ as found -> found
   | None -> (
       match Sys.getenv_opt "OPENCODE_RIPGREP_PATH" with
       | Some path when path <> "" && Sys.file_exists path -> Some path
-      | _ -> Deps.downloaded_rg bin)
+      | _ -> Platform.Deps.downloaded_rg bin)
 
 (* shell.ts NON_INTERACTIVE_ENV (2.6.6): pipe-backed commands get
    dumb/no-color/pager-cat defaults so prompts and progress bars
@@ -387,7 +387,7 @@ let shell_environment ?session_id ?(extra_env = []) () =
                (if current = "" then dir
                 else
                   current
-                  ^ (if Spawn.is_windows then ";" else ":")
+                  ^ (if Platform.Process.is_windows then ";" else ":")
                   ^ dir)
                env)
     |> fun env ->
@@ -906,8 +906,8 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
         let fd =
           Unix.openfile output_path [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_TRUNC ] 0o600
         in
-        let devnull = Unix.openfile Spawn.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
-        (* Spawn.spawn (Windows has no fork): Unix
+        let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_CLOEXEC; Unix.O_RDONLY ] 0 in
+        (* Platform.Process.spawn (Windows has no fork): Unix
            keeps fork+setsid+chdir+execve in the child, so the
            parent cwd is never touched and the shell leads its
            own process group for tree kill; Windows is
@@ -928,7 +928,7 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
            synchronous and cannot wedge that way. *)
         let argv = shell_args shell input.command in
         let pid =
-          (if not Spawn.is_windows then
+          (if not Platform.Process.is_windows then
              match Unix.access shell [ Unix.X_OK ] with
              | () ->
                  if (try Sys.is_directory shell with Sys_error _ -> false)
@@ -942,7 +942,7 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
                  Unix.close devnull;
                  raise (Unix.Unix_error (error, "execve", "")));
           match
-            Spawn.spawn ~env ~setsid:true ~cwd:workdir
+            Platform.Process.spawn ~env ~setsid:true ~cwd:workdir
               ~search_path:false ~prog:shell ~argv ~stdin:devnull
               ~stdout:fd ~stderr:fd ()
           with
@@ -962,9 +962,9 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
         in
         let bg_timed_out = ref false in
         (* setsid group kill on Unix, taskkill /T tree kill on
-           Windows (Spawn.kill_tree); the negative group pid
+           Windows (Platform.Process.kill_tree); the negative group pid
            never reaches Win32. *)
-        let kill_group signal = Spawn.kill_tree pid (Spawn.Number signal)
+        let kill_group signal = Platform.Process.kill_tree pid (Platform.Process.Number signal)
         in
         (* shell.ts startJob: every non-automation shell registers
            its job at spawn under its shell ID, with the shell

@@ -821,14 +821,14 @@ let utf16le_bom text =
   go 0;
   Buffer.contents buffer
 
-let clipboard_commands =
-  [ "pbcopy"; "wl-copy"; "xclip -selection clipboard"; "xsel --clipboard --input";
-    "clip.exe" ]
+(* Host tools per OS live in Platform.Clipboard; on Linux the
+   historical candidate order is preserved there. *)
+let clipboard_commands = Platform.Clipboard.write_commands ()
 
 let command_exists command =
   let name = List.hd (String.split_on_char ' ' command) in
   Sys.command
-    ("command -v " ^ Filename.quote name ^ " >" ^ Spawn.devnull_path ^ " 2>&1")
+    ("command -v " ^ Filename.quote name ^ " >" ^ Platform.Process.devnull_path ^ " 2>&1")
   = 0
 
 (* Original clipboard.ts writes destination "all-available": host
@@ -869,11 +869,11 @@ let copy_to_clipboard
       (* Tool chatter (xclip "Can't open display") must not paint
          over the TUI frame. *)
       let devnull =
-        Unix.openfile Spawn.devnull_path [ Unix.O_WRONLY ] 0o600
+        Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY ] 0o600
       in
+      let argv = Platform.Clipboard.argv_of_command command in
       let pid =
-        Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; command |]
-          stdin_read devnull devnull
+        Unix.create_process argv.(0) argv stdin_read devnull devnull
       in
       Unix.close stdin_read;
       Unix.close devnull;
@@ -903,7 +903,7 @@ let copy_to_clipboard
        bridges (xclip/wl-copy) sync unreliably and garble. *)
     let wsl = env "WSL_DISTRO_NAME" <> None || env "WSL_INTEROP" <> None in
     let commands =
-      if wsl then [ "clip.exe" ]
+      if wsl then Platform.Clipboard.write_commands_for Platform.Linux ~wsl:true
       else
         (* A display tool without its display can only fail (and
            used to shadow working later candidates); skip it and
@@ -936,17 +936,22 @@ let copy_to_clipboard
 
 (* util/open openUrl: platform opener, best effort *)
 let open_url url =
-  let command =
-    if Sys.file_exists "/usr/bin/open" then Some "open"
-    else if Sys.file_exists "/usr/bin/xdg-open" then Some "xdg-open"
-    else None
-  in
-  match command with
+  match Platform.Open.argv url with
   | None -> false
-  | Some command ->
-      Sys.command
-        (command ^ " " ^ Filename.quote url ^ " >" ^ Spawn.devnull_path ^ " 2>&1 &")
-      = 0
+  | Some argv -> (
+      try
+        let devnull =
+          Unix.openfile Platform.Process.devnull_path
+            [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
+        in
+        Fun.protect
+          ~finally:(fun () -> try Unix.close devnull with _ -> ())
+          (fun () ->
+            ignore
+              (Platform.Process.spawn ~prog:argv.(0) ~argv
+                 ~stdin:Unix.stdin ~stdout:devnull ~stderr:devnull ());
+            true)
+      with _ -> false)
 
 (* --- Rename submit --- *)
 

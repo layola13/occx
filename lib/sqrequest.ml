@@ -140,21 +140,20 @@ let path_dirs_of path = path_dirs_for ~os_type:Platform.os_type_string path
    binary only fails later at spawn. Arch variants of the
    host OS still precede other OSes; the generic
    [sqrequest-*] scan below covers any remaining suffix. *)
-let candidate_names_for ~os_type =
-  let linux =
-    [ "sqrequest-linux-x64"; "sqrequest-linux-arm64" ]
+(* Host arch first within each OS: an arm64 machine must not
+   pick the x64 sibling asset that happens to sit beside it. *)
+let candidate_names_for_arch ~arch ~os_type =
+  let pair stem suffix =
+    if arch = "arm64" then
+      [ stem ^ "-arm64" ^ suffix; stem ^ "-x64" ^ suffix ]
+    else [ stem ^ "-x64" ^ suffix; stem ^ "-arm64" ^ suffix ]
   in
-  let darwin =
-    [ "sqrequest-darwin-x64"; "sqrequest-darwin-arm64" ]
-  in
+  let linux = pair "sqrequest-linux" "" in
+  let darwin = pair "sqrequest-darwin" "" in
   let windows =
-    [
-      "sqrequest-windows-x64.exe";
-      "sqrequest-windows-arm64.exe";
-      "sqrequest-win32-x64.exe";
-      "sqrequest-win32-arm64.exe";
-      "sqrequest.exe";
-    ]
+    pair "sqrequest-windows" ".exe"
+    @ pair "sqrequest-win32" ".exe"
+    @ [ "sqrequest.exe" ]
   in
   let ordered =
     match String.lowercase_ascii os_type with
@@ -164,7 +163,19 @@ let candidate_names_for ~os_type =
   in
   "sqrequest" :: ordered
 
-let candidate_names = candidate_names_for ~os_type:Platform.os_type_string
+(* Sys.os_type is "Unix" on macOS, so host ordering must key off
+   Platform.os, not the raw os_type string. *)
+let candidate_names_for ~os_type =
+  candidate_names_for_arch ~arch:Platform.arch ~os_type
+
+let candidate_names =
+  candidate_names_for
+    ~os_type:
+      (match Platform.os with
+       | Platform.Windows -> "Win32"
+       | Platform.Cygwin -> "Cygwin"
+       | Platform.Darwin -> "Darwin"
+       | Platform.Linux | Platform.Other_unix -> "Unix")
 
 (* Generic [sqrequest-*] fallback accepts platform-suffixed
    binaries only, never sidecar files a release download may

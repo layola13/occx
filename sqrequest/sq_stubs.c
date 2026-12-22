@@ -27,7 +27,11 @@
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
+#if defined(__APPLE__)
+#include <util.h>
+#else
 #include <pty.h>
+#endif
 #include <termios.h>
 #include <unistd.h>
 #include <dlfcn.h>

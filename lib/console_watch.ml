@@ -1630,7 +1630,7 @@ let stream member =
                   if remaining <= 0. || not (alive member) then None
                   else
                     match
-                      Spawn.select [ from_r ] [] [] (min remaining 0.25)
+                      Platform.Process.select [ from_r ] [] [] (min remaining 0.25)
                     with
                     | [ _ ], _, _ -> (
                         let chunk = Bytes.create 65536 in

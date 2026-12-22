@@ -27,25 +27,7 @@ external malloc_trim : unit -> bool = "ocaml_opencode_malloc_trim"
 external trim_file_text : unit -> int = "ocaml_opencode_trim_file_text"
 external trim_file_data : unit -> int = "ocaml_opencode_trim_file_data"
 
-let mem_total_kb () =
-  try
-    let ic = open_in "/proc/meminfo" in
-    Fun.protect
-      ~finally:(fun () -> close_in_noerr ic)
-      (fun () ->
-        let rec loop () =
-          match input_line ic with
-          | line ->
-              if String.length line > 9 && String.sub line 0 9 = "MemTotal:"
-              then
-                Scanf.sscanf
-                  (String.sub line 9 (String.length line - 9))
-                  " %d" (fun kb -> Some kb)
-              else loop ()
-          | exception End_of_file -> None
-        in
-        loop ())
-  with _ -> None
+let mem_total_kb = Platform.mem_total_kb
 
 let low_mem_threshold_kb = 1024 * 1024
 

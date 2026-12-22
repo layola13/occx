@@ -31,8 +31,8 @@ let () =
   write (nested ^ "/opencode.jsonc") {|{"timezone": "Asia/Shanghai"}|};
   let paths =
     {
-      (Global_paths.of_env (fun _ -> None)) with
-      Global_paths.home;
+      (Platform.Paths.of_env (fun _ -> None)) with
+      Platform.Paths.home;
       config = global_dir;
     }
   in

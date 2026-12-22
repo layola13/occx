@@ -6,17 +6,17 @@ let () =
   Sys.remove root;
   Unix.mkdir root 0o755;
   let paths =
-    Global_paths.of_env (function
+    Platform.Paths.of_env (function
       | "HOME" -> Some root
       | "TMPDIR" -> Some (Filename.concat root "tmp")
       | _ -> None)
   in
-  Global_paths.ensure_dirs paths;
+  Platform.Paths.ensure_dirs paths;
   List.iter
     (fun dir ->
       if not (Sys.file_exists dir) then failwith ("missing dir " ^ dir))
     [
-      paths.Global_paths.data;
+      paths.Platform.Paths.data;
       paths.config;
       paths.state;
       paths.log;
@@ -25,5 +25,5 @@ let () =
       paths.tmp;
     ];
   (* idempotent *)
-  Global_paths.ensure_dirs paths;
+  Platform.Paths.ensure_dirs paths;
   print_endline "test_par8 ok"

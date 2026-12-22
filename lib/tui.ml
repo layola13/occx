@@ -735,8 +735,8 @@ let read_key fd =
      and surface a timeout as Other so the loop repaints at the
      new console size.  POSIX keeps the single blocking read. *)
   let wait_readable () =
-    if Spawn.is_windows then
-      match Spawn.select [ fd ] [] [] 0.25 with
+    if Platform.Process.is_windows then
+      match Platform.Process.select [ fd ] [] [] 0.25 with
       | [], _, _ -> `Timeout
       | _ -> `Ready
       | exception Unix.Unix_error _ -> `Ready
@@ -784,7 +784,7 @@ let run ?agent ?model ?provider ?variant ?directory ?theme ?color_enabled sessio
   end
   else begin
     let term_mode =
-      Term_mode.create Unix.stdin ~windows:Term_mode.Raw_no_isig
+      Platform.Terminal.create Unix.stdin ~windows:Platform.Terminal.Raw_no_isig
         (fun original ->
           {
             original with
@@ -799,11 +799,11 @@ let run ?agent ?model ?provider ?variant ?directory ?theme ?color_enabled sessio
           })
     in
     let restore () =
-      Term_mode.restore term_mode;
+      Platform.Terminal.restore term_mode;
       print_string "\027[?1049l\027[?25h";
       flush stdout
     in
-    Term_mode.apply term_mode;
+    Platform.Terminal.apply term_mode;
     print_string "\027[?1049h";
     let exit_code = ref 0 in
     (try

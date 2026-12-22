@@ -261,7 +261,7 @@ let resolve directory =
                        (Printf.sprintf
                           "git -C %s rev-list --max-parents=0 HEAD \
                            2>%s"
-                          (Filename.quote root) Spawn.devnull_path)
+                          (Filename.quote root) Platform.Process.devnull_path)
                    in
                    let line =
                      try trim (input_line ic) with End_of_file -> ""

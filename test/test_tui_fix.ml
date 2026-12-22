@@ -54,10 +54,10 @@ let () =
   assert (input.Tui_input.text = "hi\n");
   (* dependency gate: empty PATH -> required missing, exit;
      first-run list names every dependency *)
-  let code, message = Deps.check ~path:(Some "/nonexistent") () in
+  let code, message = Platform.Deps.check ~path:(Some "/nonexistent") () in
   assert (code = Some 1);
   assert (String.length message > 0);
-  let first = Deps.first_run_message ~path:(Some "/nonexistent") () in
+  let first = Platform.Deps.first_run_message ~path:(Some "/nonexistent") () in
   List.iter
     (fun name ->
       let rec contains i =

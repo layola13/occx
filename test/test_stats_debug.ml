@@ -178,7 +178,7 @@ let () =
   check "json mode" (contains json "\"mode\": \"detail\"");
   check "json variant" (contains json "\"variant\": \"high\"");
   (* debug paths *)
-  let paths = Global_paths.of_env (fun _ -> None) in
+  let paths = Platform.Paths.of_env (fun _ -> None) in
   (match debug_paths_output paths None with
    | Ok out -> check "paths pad" (contains out "home       ")
    | Error _ -> failwith "paths");

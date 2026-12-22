@@ -11,7 +11,7 @@ open Ocaml_opencode_lib
 let check name cond = if not cond then failwith ("test_par107: " ^ name)
 
 let ctx : Cli.context =
-  let paths : Global_paths.t =
+  let paths : Platform.Paths.t =
     {
       home = "/tmp";
       data = "/tmp";
