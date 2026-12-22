@@ -14656,75 +14656,51 @@ let content_lines_inner ?color ~width ~height state =
     (* component/prompt footer row sits directly under the prompt:
        location left, hints right (feature-plugins/prompt/footer) *)
     let prompt_footer =
-      (* footer.tsx right cluster prefix: live counts then goal,
-         left of usage/cache/commands. busyCounts: subagents are
-         family descendants (not only direct children) running or
-         owning running jobs. *)
+      (* prompt_footer.rs right cluster prefix: live pill then
+         goal, left of the indicator/commands *)
       let footer_prefix =
         let theme = (tui state).Tui.theme in
         let shells = List.length (running_shell_jobs state) in
         let scripts = List.length (running_script_jobs state) in
         let session = (tui state).Tui.session in
-        (* busyCounts: family members other than the current
-           session that run or own running jobs in their tree *)
+        (* prompt_footer.rs pill: one pill for the most pressing
+           live work -- direct subagents active themselves or
+           below (a chain counts once, sidebar_context.rs), else
+           scripts, else shells -- behind the spinner glyph *)
         let subagents =
           List.length
             (List.filter
-               (fun (id, _, active) ->
-                 active && id <> session.Session.id)
-               (subagent_all_entries state))
-        in
-        (* busyCounts (2.6.4 tabs.ts): scripts, images, videos,
-           subagents, shells -- listed jobs are own-session only. *)
-        let own_jobs =
-          Background_jobs.list session.Session.id
-          |> List.filter (fun (job : Background_jobs.job) ->
-                 job.status = Background_jobs.Running)
-        in
-        let count_kind kind =
-          List.length
-            (List.filter
-               (fun (job : Background_jobs.job) -> job.kind = kind)
-               own_jobs)
-        in
-        let live =
-          List.filter_map
-            (fun (count, noun) -> live_label count noun)
-            [
-              (scripts, "script");
-              (count_kind Background_jobs.Image, "image");
-              (count_kind Background_jobs.Video, "video");
-              (subagents, "subagent");
-              (shells, "shell");
-            ]
+               (fun (entry : Tui_dialog.session_entry) ->
+                 entry.parent_id = Some session.Session.id
+                 && not entry.archived
+                 && subagent_active state entry.id)
+               state.sessions)
         in
         let live_item =
-          match live with
-          | [] -> []
-          | _ ->
-              let shortcut =
-                match
-                  Tui_keybind.keys_for state.screens.keybinds
-                    "session.child.first"
-                with
-                | key :: _ ->
-                    (match key with
-                     | "down" -> "\u{2193}"
-                     | "up" -> "\u{2191}"
-                     | "left" -> "\u{2190}"
-                     | "right" -> "\u{2192}"
-                     | other -> other)
-                    ^ " "
-                | [] -> ""
-              in
-              let visible =
-                shortcut ^ String.concat " \u{00b7} " live
+          let label =
+            if subagents > 0 then
+              Some (Printf.sprintf "%d working" subagents)
+            else if scripts > 0 then live_label scripts "script"
+            else if shells > 0 then live_label shells "shell"
+            else None
+          in
+          match label with
+          | None -> []
+          | Some label ->
+              let glyph =
+                List.nth Tui_sidebar.tab_spinner_frames
+                  (if animations_enabled state then
+                     ((state.live.frame
+                       mod List.length Tui_sidebar.tab_spinner_frames)
+                      + List.length Tui_sidebar.tab_spinner_frames)
+                     mod List.length Tui_sidebar.tab_spinner_frames
+                   else 0)
               in
               [
-                ( visible,
-                  styled ?color state ~fg:theme.text_base shortcut
-                  ^ styled ?color state ~fg:theme.text_muted
-                      (String.concat " \u{00b7} " live) );
+                ( glyph ^ " " ^ label,
+                  styled ?color state ~fg:theme.text_muted glyph
+                  ^ " "
+                  ^ styled ?color state ~fg:theme.text_muted label );
               ]
         in
         let goal_item =
@@ -14805,24 +14781,33 @@ let content_lines_inner ?color ~width ~height state =
               ~cost:
                 ( state.sidebar.Tui_sidebar.cost,
                   state.sidebar.Tui_sidebar.subagent_cost )
+              ~show_cost:
+                (match
+                   List.find_opt
+                     (fun (setting : Tui_dialogs.setting) ->
+                       setting.path = [ "session"; "footer_cost" ])
+                     Tui_dialogs.settings
+                 with
+                 | Some setting -> (
+                     match state.settings_stored setting with
+                     | Some (Tui_dialogs.SBool value) -> value
+                     | _ -> false)
+                 | None -> false)
+              ~sidebar_open:
+                ((not home) && state.panel = None
+                 && (not state.terminal_active)
+                 && sidebar_shown_at ~width:state.live.app.width
+                      ~tabs_width:(layout state).tabs_width state)
               ~width:prompt_width (tui state);
           ]
       in
       let prompt_footer =
         if (not (is_running state)) || footer_prefix = [] then prompt_footer
         else
-          let theme = (tui state).Tui.theme in
-          let label =
-            String.concat
-              (styled ?color state ~fg:theme.text_muted " \u{00b7} ")
-              (List.map snd footer_prefix)
-          in
+          let label = String.concat "  " (List.map snd footer_prefix) in
           match prompt_footer with
           | first :: rest ->
-              Tui.truncate prompt_width
-                (label
-                 ^ styled ?color state ~fg:theme.text_muted " \u{00b7} "
-                 ^ first)
+              Tui.truncate prompt_width (label ^ "  " ^ first)
               :: rest
           | [] -> [ label ]
       in
@@ -15029,13 +15014,13 @@ let content_lines_inner ?color ~width ~height state =
         | last :: _ -> last
         | [] -> Tui.pad width ""
       in
-      (* feature-plugins/home/footer.tsx View: hidden under
-         height 14 or width 44; paddingTop/Bottom 1 only from
-         height 16, so the builtin footer is 3 rows, then 1,
+      (* plugins/home_footer.rs: hidden under height 14 or
+         width 44; padding top 1 only from height 16, sides 2,
+         bottom 0, so the builtin footer is 2 rows, then 1,
          then 0 (additive home.footer claims still show) *)
       let footer_rows =
         if height >= 16 && width >= 44 then
-          [ Tui.pad width ""; home_footer; Tui.pad width "" ]
+          [ Tui.pad width ""; home_footer ]
         else if height >= 14 && width >= 44 then [ home_footer ]
         else []
       in
@@ -19302,9 +19287,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  let content_w = layout.content_width in
                  if
                    (not (is_home state)) || body_h < 14 || content_w < 44
-                   || y
-                      <> strip + body_h
-                         - (if body_h >= 16 then 2 else 1)
+                   || y <> h - 1
                  then None
                  else
                    let mcp_label =

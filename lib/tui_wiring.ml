@@ -782,7 +782,12 @@ let todos_of_session session =
                                     }
                               | _ -> None)
                             items
-                    | _ -> found := [])
+                    (* sidebar_todo.rs todo_input(): a completed
+                       call without a "todos" key is skipped, the
+                       earlier list stands; a non-array value
+                       clears it *)
+                    | Some _ -> found := []
+                    | None -> ())
                 | _ -> ())
               content
         | _ -> ())

@@ -135,7 +135,7 @@ let () =
   assert (dialog.Tui_dialog.title = "MCP servers");
   assert (dialog.Tui_dialog.title_placeholder = "Search MCP servers");
   (* DialogConfig registry *)
-  assert (List.length Tui_dialogs.settings = 37);
+  assert (List.length Tui_dialogs.settings = 38);
   let by_id id =
     List.find (fun s -> Tui_dialogs.setting_id s = id) Tui_dialogs.settings
   in

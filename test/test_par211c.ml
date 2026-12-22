@@ -219,12 +219,17 @@ let () =
       ~cache_support_models:[ ("prov/m1", true) ]
       session
   in
-  let line = Tui.footer_line ~width:120 state in
-  check "footer usage percent" (String.contains line '%');
+  let line = Tui.footer_line ~color:false ~width:120 state in
+  (* prompt_footer.rs: percent lead only from 80%; ring + tokens *)
+  check "footer usage percent"
+    (let needle = "◑ 110" in
+     let n = String.length line and m = String.length needle in
+     let rec go i = i + m <= n && (String.sub line i m = needle || go (i + 1)) in
+     go 0);
   ignore
     (Session.add_message session
        (assistant "msg_2" (tokens 25. 10. 0. 75. 0.)));
-  let line = Tui.footer_line ~width:120 state in
+  let line = Tui.footer_line ~color:false ~width:120 state in
   let contains needle =
     let n = String.length line and m = String.length needle in
     let rec go i = i + m <= n && (String.sub line i m = needle || go (i + 1)) in

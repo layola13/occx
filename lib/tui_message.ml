@@ -386,10 +386,15 @@ let titlecase s =
   done;
   Bytes.to_string buf
 
-(* @opencode/util duration, verbatim thresholds/formats. *)
+(* locale.rs duration, verbatim thresholds/formats; the seconds
+   form rounds an exact tie up (JS toFixed(1)), not to even *)
 let duration_ms input =
   if input < 1000 then Printf.sprintf "%dms" input
-  else if input < 60000 then Printf.sprintf "%.1fs" (float_of_int input /. 1000.)
+  else if input < 60000 then
+    if input mod 250 = 0 && input mod 500 <> 0 then
+      Printf.sprintf "%d.%ds" ((input + 50) / 1000)
+        (((input + 50) / 100) mod 10)
+    else Printf.sprintf "%.1fs" (float_of_int input /. 1000.)
   else if input < 3600000 then
     Printf.sprintf "%dm %ds" (input / 60000) (input mod 60000 / 1000)
   else if input < 86400000 then
@@ -437,6 +442,24 @@ let turn_duration messages (message : Message.t) =
       if duration > 0 then Some duration else None
   | _ -> None
 
+(* footer.rs hidden_reasoning: streamed reasoning measured in
+   UTF-16 units, fewer than one per reported reasoning token
+   means the provider reasoned out of view *)
+let utf16_length text =
+  let rec go i acc =
+    if i >= String.length text then acc
+    else
+      let code = Char.code text.[i] in
+      let step, units =
+        if code < 0x80 then (1, 1)
+        else if code < 0xE0 then (2, 1)
+        else if code < 0xF0 then (3, 1)
+        else (4, 2)
+      in
+      go (min (String.length text) (i + step)) (acc + units)
+  in
+  go 0 0
+
 let turn_tokens_per_second messages (message : Message.t) =
   let index =
     let rec find i = function
@@ -469,11 +492,11 @@ let turn_tokens_per_second messages (message : Message.t) =
             (fun total part ->
               match part with
               | Message.Reasoning { text; _ } ->
-                  total + String.length text
+                  total + utf16_length text
               | _ -> total)
             0 content
         in
-        float_of_int streamed < tokens.Message.reasoning *. 0.5
+        float_of_int streamed < tokens.Message.reasoning
     | _ -> false
   in
   let durations =
@@ -578,12 +601,12 @@ let turn_metrics_map_uncached messages =
                          (fun total part ->
                            match part with
                            | Message.Reasoning { text; _ } ->
-                               total + String.length text
+                               total + utf16_length text
                            | _ -> total)
                          0 content
                      in
                      float_of_int streamed_chars
-                     < tokens.Message.reasoning *. 0.5
+                     < tokens.Message.reasoning
                  | _ -> false
                in
                let duration =
@@ -4804,10 +4827,15 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
         | None -> []
       in
       let output = Option.value (tool_output state) ~default:"" in
-      let row ~icon ~pending ~complete ?(spinner = false) label =
-        inline_tool_row ~color ~theme ~animations ~frame ~spinner ~failed
-          ~denied ?error:error_message ~error_expanded ~icon ~pending
-          ~complete label
+      let row ~icon ~pending ~complete ?(spinner = false)
+          ?(suppress_error = false) label =
+        (* tools/subagent.rs: while the child still works the
+           call's error is hidden, not painted or expandable *)
+        inline_tool_row ~color ~theme ~animations ~frame ~spinner
+          ~failed:(failed && not suppress_error)
+          ~denied:(denied && not suppress_error)
+          ?error:(if suppress_error then None else error_message)
+          ~error_expanded ~icon ~pending ~complete label
       in
       let str key = json_string input key in
       let opt = Option.value ~default:"" in
@@ -5314,7 +5342,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            row ~icon ~pending:"Delegating…"
              ~complete:
                (match description with Some d -> d <> "" | None -> false)
-             ~spinner:running
+             ~spinner:running ~suppress_error:running
              (Printf.sprintf "%s — %s%s%s"
                 (if continuation then "Continue subagent"
                  else titlecase (Option.value agent ~default:"General")

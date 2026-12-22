@@ -222,7 +222,7 @@ let () =
   assert (contains (Tui.metadata_line tui2) "Personal/OpenCode");
   assert (contains (Tui.metadata_line tui2) "high");
   let footer = Tui.footer_line ~color:false ~width:160 tui2 in
-  assert (contains footer "220.3K (21%)");
+  assert (contains footer "220k");
   assert (contains footer "ctrl+p commands");
   (* knight rider YOYO *)
   assert (Tui_message.knight_rider_position 0 = (0, true));

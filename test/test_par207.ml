@@ -107,19 +107,20 @@ let () =
       ~color_enabled:false session
   in
   let footer =
-    Tui.footer_line ~color:false ~cost:(6.5, 5.0) ~width:160 tui
+    Tui.footer_line ~color:false ~cost:(6.5, 5.0) ~show_cost:true
+      ~width:160 tui
   in
-  assert (contains footer "26.5K (1%) \u{00b7} $6.50");
-  assert (contains footer "97% cache \u{00b7} $5.00 sub");
+  assert (contains footer "26k $6.50  97% cache  $5.00 sub");
   (* cost alone (no usage yet) still shows, replacing agents hint *)
   let empty = Session.create_new () in
   let tui =
     Tui.create ~directory:"/tmp/proj" ~color_enabled:false empty
   in
   let footer =
-    Tui.footer_line ~color:false ~cost:(6.5, 5.0) ~width:160 tui
+    Tui.footer_line ~color:false ~cost:(6.5, 5.0) ~show_cost:true
+      ~width:160 tui
   in
-  assert (contains footer "$6.50 \u{00b7} $5.00 sub");
+  assert (contains footer "$6.50  $5.00 sub");
   assert (not (contains footer "agents"));
 
   (* --- reference @alias server paths --- *)

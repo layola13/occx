@@ -75,7 +75,7 @@ let () =
     Tui.footer_line ~color:false ~prefix:[ (live, live) ] ~width:160 tui
   in
   assert (contains footer "/content/sa_all/ococ");
-  assert (contains footer "\u{2193} 6 subagents \u{00b7} 26.5K (1%)");
+  assert (contains footer "\u{2193} 6 subagents  26k");
   assert (contains footer "97% cache");
   assert (contains footer "ctrl+p commands");
   (* live counts survive a long location (location truncates,
@@ -84,7 +84,9 @@ let () =
     Tui.footer_line ~color:false ~prefix:[ (live, live) ] ~width:80 tui
   in
   assert (contains footer "6 subagents");
-  assert (contains footer "97% cache");
+  (* prompt_footer.rs room at 80 sheds the cache extra *)
+  assert (contains footer "26k");
+  assert (not (contains footer "97% cache"));
   assert (Tui.text_width footer <= 80);
   (* usage_of_session carries cached percent *)
   let tokens, _cost, _model, cached, cold =
