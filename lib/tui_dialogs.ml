@@ -672,11 +672,15 @@ type usage_row = {
   usage_category : string option;
   usage_description : string option;
   usage_footer : string option;
+  (* exact remaining dollars behind the "$X left" footer, so the
+     sidebar Limit row need not re-parse the formatted text
+     (formatDollars drops cents/grouping/sub-cent detail) *)
+  usage_left : float option;
   usage_footer_danger : bool;
   usage_footer_selected_only : bool;
 }
 
-let usage_row ?category ?description ?footer ?(footer_danger = false)
+let usage_row ?category ?description ?footer ?left ?(footer_danger = false)
     ?(footer_selected_only = false) ~value ~title () =
   {
     usage_value = value;
@@ -684,6 +688,7 @@ let usage_row ?category ?description ?footer ?(footer_danger = false)
     usage_category = category;
     usage_description = description;
     usage_footer = footer;
+    usage_left = left;
     usage_footer_danger = footer_danger;
     usage_footer_selected_only = footer_selected_only;
   }

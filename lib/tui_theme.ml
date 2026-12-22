@@ -509,7 +509,7 @@ let bg_code c =
    prompt rows on terminals whose default bg differs from the
    theme background.base. *)
 let style ?(enabled = true) ?fg ?bg ?(bold = false) ?(dim = false)
-    ?(italic = false) ?(underline = false) text =
+    ?(italic = false) ?(underline = false) ?(strike = false) text =
   if (not enabled) || text = "" then text
   else
     (* Buffer-built SGR, byte-identical to the Printf/list form:
@@ -538,6 +538,7 @@ let style ?(enabled = true) ?fg ?bg ?(bold = false) ?(dim = false)
     if dim then param "2";
     if italic then param "3";
     if underline then param "4";
+    if strike then param "9";
     (match fg with
      | Some c when not (is_transparent c) -> color_param "38" c
      | _ -> ());

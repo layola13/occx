@@ -237,12 +237,24 @@ let styled ?color (s : sidebar) =
 
 (* One sidebar line: paddingLeft 2, content, right padding to width,
    all on background.raised.base. [visible] is the plain text. *)
-let sidebar_line ?color ?(dim = false) ~width s fg bold visible =
+let sidebar_line ?color ?(dim = false) ?(strike_from = -1) ~width s fg bold
+    visible =
   let bg = s.theme.background_raised_base in
   let inner = max 0 (width - 4) in
   let visible = truncate inner visible in
+  (* todo-item.tsx: STRIKETHROUGH covers the content only, not the
+     marker; [strike_from] is its column offset in [visible] *)
+  let head, tail =
+    if strike_from <= 0 then ("", visible)
+    else
+      let head = truncate strike_from visible in
+      ( head,
+        String.sub visible (String.length head)
+          (String.length visible - String.length head) )
+  in
   styled ?color s ~bg (String.make (min 2 width) ' ')
-  ^ styled ?color s ~fg ~bg ~bold ~dim visible
+  ^ styled ?color s ~fg ~bg ~bold ~dim head
+  ^ styled ?color s ~fg ~bg ~bold ~dim ~strike:(strike_from >= 0) tail
   ^ styled ?color s ~bg
       (String.make (max 0 (width - 2 - text_width visible)) ' ')
 
@@ -386,6 +398,8 @@ let todo_section ?color ~width s =
             wrap inner t.content
             |> List.mapi (fun i line ->
                    sidebar_line ?color ~width s fg false
+                     ~strike_from:
+                       (if t.status = Cancelled then 4 else -1)
                      ((if i = 0 then todo_marker t.status ^ " "
                        else "    ")
                       ^ line)))

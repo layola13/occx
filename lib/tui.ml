@@ -596,14 +596,13 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true) ~width state =
           match usage with
           | None -> (None, None)
           | Some usage ->
+              (* util/session.ts contextUsage: percent only vs
+                 the last assistant model's own limit.context;
+                 the selected model's limit is not a fallback *)
               let limit =
-                match
-                  List.assoc_opt
-                    (Context_usage.model_key usage.model)
-                    state.context_limits
-                with
-                | Some _ as limit -> limit
-                | None -> state.context_limit
+                List.assoc_opt
+                  (Context_usage.model_key usage.model)
+                  state.context_limits
               in
               let percent =
                 match limit with
@@ -691,7 +690,10 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true) ~width state =
           | prefix, "" -> prefix
           | prefix, usage -> prefix ^ " \u{00b7} " ^ usage
         in
-        if shortcuts && width >= 44 then
+        (* footer.tsx layout(): with a status row the shortcuts
+           survive whenever promptFooterLayout fits them; the
+           width >= 44 gate applies only to the no-status hints *)
+        if shortcuts then
           (if right = "" then "" else right ^ "  ")
           ^ "ctrl+p " ^ I18n.tr "commands"
         else right
@@ -728,7 +730,7 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true) ~width state =
                 with_prefix (styled ?color state ~fg:theme.text_muted usage)
             in
             left
-            ^ if (not shortcuts) || width < 44 then ""
+            ^ if not shortcuts then ""
               else
                 (if left = "" then "" else "  ")
                 ^ styled ?color state ~fg:theme.text_base "ctrl+p"
