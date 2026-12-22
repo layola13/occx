@@ -258,6 +258,23 @@ let codepoints s =
   in
   go 0 []
 
+(* JS String.prototype.trim whitespace (the \s set plus U+FEFF);
+   Fuzzy.trim_js is the same set, but Fuzzy builds on this module *)
+let is_js_whitespace cp =
+  (cp >= 0x09 && cp <= 0x0D)
+  || cp = 0x20 || cp = 0xA0 || cp = 0x1680
+  || (cp >= 0x2000 && cp <= 0x200A)
+  || cp = 0x2028 || cp = 0x2029 || cp = 0x202F || cp = 0x205F
+  || cp = 0x3000 || cp = 0xFEFF
+
+let trim_js s =
+  let rec drop = function
+    | (cp, _) :: rest when is_js_whitespace cp -> drop rest
+    | rest -> rest
+  in
+  codepoints s |> drop |> List.rev |> drop |> List.rev
+  |> List.map snd |> String.concat ""
+
 (* Grapheme cluster segmentation: UAX #29 as Intl.Segmenter
    (granularity "grapheme") applies it, for the property ranges
    terminal text carries: GB1-GB5 (CR/LF/control), GB6-GB8 (Hangul
@@ -1883,7 +1900,12 @@ let switch_label ?models ?previous model =
 type session_node = { id : string; parent_id : string option }
 
 let session_family sessions session_id =
-  let by_id id = List.find_opt (fun s -> s.id = id) sessions in
+  (* sessionFamily byID is a Map: a duplicate id's last row wins *)
+  let by_id id =
+    List.fold_left
+      (fun acc s -> if s.id = id then Some s else acc)
+      None sessions
+  in
   match by_id session_id with
   | None -> []
   | Some current ->
@@ -1937,7 +1959,8 @@ let owned_jobs jobs session_id parent_id =
       in
       let rec go seen current =
         match current with
-        | None -> false
+        (* ownedJobs while (current): an empty id ends the walk *)
+        | None | Some "" -> false
         | Some current ->
             if current = session_id then true
             else if List.mem current seen then false
@@ -1965,7 +1988,8 @@ let script_label codes job =
     | [] -> None
     | code :: _ ->
         String.split_on_char '\n' code
-        |> List.map String.trim
+        (* scriptLabel item.trim() is JS whitespace, not ASCII *)
+        |> List.map trim_js
         |> List.find_opt (fun item -> item <> "")
   in
   match line with
@@ -2041,6 +2065,12 @@ let prompt_footer_layout ~width ~core ~extras ~shortcuts =
 (* Intl.NumberFormat en-US USD (sidebar/context.tsx + prompt/
    footer.tsx money): $1,234.56, negative -$1.23. *)
 let money amount =
+  (* Intl.NumberFormat USD: NaN and infinities keep their glyphs,
+     and -0 keeps its sign ("-$0.00") *)
+  if Float.is_nan amount then "$NaN"
+  else if amount = Float.infinity then "$\u{221e}"
+  else if amount = Float.neg_infinity then "-$\u{221e}"
+  else
   let group n =
     let s = string_of_int (abs n) in
     let len = String.length s in
@@ -2054,7 +2084,8 @@ let money amount =
   in
   let cents = int_of_float (Float.round (abs_float amount *. 100.)) in
   Printf.sprintf "%s$%s.%02d"
-    (if amount < 0. then "-" else "")
+    (if amount < 0. || (amount = 0. && Float.sign_bit amount) then "-"
+     else "")
     (group (cents / 100)) (cents mod 100)
 
 (* util/usage-limits.ts formatDollars: <$0.01 for a positive

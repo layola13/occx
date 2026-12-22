@@ -1540,12 +1540,13 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
         in
         take 9 ids
       in
-      let rec go index = function
-        | [] -> None
-        | item :: rest ->
-            if item = id then Some (index + 1) else go (index + 1) rest
-      in
-      go 0 slots
+      (* slotByID is a Map built in order: a duplicated pin's
+         last slot wins *)
+      List.fold_left
+        (fun acc (index, item) ->
+          if item = id then Some (index + 1) else acc)
+        None
+        (List.mapi (fun index item -> (index, item)) slots)
   in
   let option category (session : session_entry) =
     let deleting = to_delete = Some session.id in

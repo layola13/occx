@@ -992,7 +992,10 @@ let sidebar_of ?context_limit ?(context_limits = [])
              | "failed" -> Tui_sidebar.Failed
              | "disabled" -> Tui_sidebar.Disabled
              | "needs_auth" -> Tui_sidebar.Needs_auth
-             | _ -> Tui_sidebar.Pending_mcp);
+             | "pending" -> Tui_sidebar.Pending_mcp
+             (* sidebar/mcp.tsx Switch fallback shows the raw
+                status of a server this build does not know *)
+             | status -> Tui_sidebar.Other_mcp status);
         })
       mcp_servers
   in
