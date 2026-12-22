@@ -595,15 +595,25 @@ let scroll_sidebar ~body_height ~delta s =
    track press (opentui ScrollBar), mirroring render_sidebar:
    (body_top, body_height, total, offset, thumb_y, thumb_h),
    present only while the content overflows *)
-let scrollbar_geometry ~width ~height s =
+let scrollbar_geometry ?terminal_height ~width ~height s =
   if not s.visible then None
   else
-    let onboarding = onboarding_lines ~width ~height s in
+    (* mirror render_sidebar: the footer (onboarding card and
+       directory) mounts only while its plugin is enabled, and
+       the card gate reads the terminal height, not the body
+       rows under the tab strip *)
+    let onboarding =
+      if section_enabled s "opencode.sidebar.footer" then
+        onboarding_lines ?terminal_height ~width ~height s
+      else []
+    in
     let footer_rows =
-      List.length onboarding
-      + (match s.directory with
-         | None -> 0
-         | Some _ -> if onboarding = [] then 1 else 2)
+      if not (section_enabled s "opencode.sidebar.footer") then 0
+      else
+        List.length onboarding
+        + (match s.directory with
+           | None -> 0
+           | Some _ -> if onboarding = [] then 1 else 2)
     in
     let tail = if footer_rows = 0 then 1 else footer_rows + 2 in
     let head = 2 + List.length (wrap_chars (max 1 (width - 7)) s.title) in

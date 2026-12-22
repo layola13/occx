@@ -125,24 +125,36 @@ let empty_data =
 (* model-options.tsx ModelDetail: input modalities, context
    window, Reasoning when variants exist (price omitted in the
    free dialog, shown as Free/price in the connected one) *)
+(* dialogs/model.rs tokens: (value / 100k).round() / 10, so a
+   whole million reads "1M", not "1.0M"; the scaled value prints
+   with Rust f64 Display, keeping every digit of a huge context
+   instead of wrapping through int *)
+let model_tokens value =
+  if value >= 1_000_000 then
+    Connect.form_number_text
+      (Float.round (float_of_int value /. 100_000.) /. 10.)
+    ^ "M"
+  else if value >= 1_000 then
+    Connect.form_number_text
+      (Float.round (float_of_int value /. 1000.))
+    ^ "K"
+  else string_of_int value
+
 let model_detail (model : Models_catalog.model_info) =
-  (* dialogs/model.rs tokens: (value / 100k).round() / 10, so a
-     whole million reads "1M", not "1.0M" *)
-  let tokens value =
-    if value >= 1_000_000 then
-      let scaled =
-        Float.round (float_of_int value /. 100_000.) /. 10.
-      in
-      (if Float.is_integer scaled then string_of_int (int_of_float scaled)
-       else Printf.sprintf "%.1f" scaled)
-      ^ "M"
-    else if value >= 1_000 then
-      Printf.sprintf "%dK" (int_of_float (Float.round (float_of_int value /. 1000.)))
-    else string_of_int value
-  in
+  let tokens = model_tokens in
+  (* dialogs/model.rs modality: "pdf" reads PDF, else the first
+     character uppercases with Rust char::to_uppercase (Unicode,
+     expanding: sharp s reads SS), the rest untouched *)
   let modality value =
     if value = "pdf" then "PDF"
-    else String.capitalize_ascii value
+    else
+      match Fuzzy.codepoints value with
+      | [] -> ""
+      | first :: rest ->
+          let buf = Buffer.create (String.length value) in
+          List.iter (Fuzzy.encode_cp buf)
+            (Fuzzy.uppercase_cp first @ rest);
+          Buffer.contents buf
   in
   let facts =
     List.filter
@@ -160,25 +172,18 @@ let model_detail (model : Models_catalog.model_info) =
    has it: context window, price per 1M tokens or Free, release
    month (UTC), beta/alpha status. *)
 let model_facts (model : Models_catalog.model_info) =
-  let tokens value =
-    if value >= 1_000_000 then
-      let scaled = Float.round (float_of_int value /. 100_000.) /. 10. in
-      (if Float.is_integer scaled then string_of_int (int_of_float scaled)
-       else Printf.sprintf "%.1f" scaled)
-      ^ "M"
-    else if value >= 1_000 then
-      Printf.sprintf "%dK"
-        (int_of_float (Float.round (float_of_int value /. 1000.)))
-    else string_of_int value
-  in
+  let tokens = model_tokens in
   let free =
     model.cost <> []
     && List.for_all
          (fun (cost : Models_catalog.cost) -> cost.input = 0.)
          model.cost
   in
+  (* dialogs/model.rs dollars: format!("{}", (value * 100.0)
+     .round() / 100.0) -- Rust f64 Display, so inf reads "inf"
+     and a huge price keeps every digit, never an exponent *)
   let dollars value =
-    Json.js_number_text (Float.round (value *. 100.) /. 100.)
+    Connect.form_number_text (Float.round (value *. 100.) /. 100.)
   in
   let context =
     if model.limit_context > 0 then
@@ -196,15 +201,54 @@ let model_facts (model : Models_catalog.model_info) =
       | [] -> None
   in
   let released =
-    if model.released > 0. then
-      let tm = Unix.gmtime (model.released /. 1000.) in
+    (* dialogs/model.rs facts: released as i64 (truncating, and
+       saturating past the i64 range, NaN reading 0), shown only
+       when that is positive -- a sub-millisecond release shows
+       nothing -- and the month from Date::from_days(released
+       div_euclid 86_400_000), arithmetic in UTC however far
+       out the date sits *)
+    let released_ms =
+      if Float.is_nan model.released then 0L
+      else if model.released >= 9223372036854775808. then Int64.max_int
+      else if model.released <= -9223372036854775809. then Int64.min_int
+      else Int64.of_float model.released
+    in
+    if released_ms > 0L then
+      let days =
+        Int64.to_int (Int64.div released_ms 86_400_000L)
+      in
+      (* util/time.rs Date::from_days (Hinnant civil-from-days) *)
+      let shifted = days + 719_468 in
+      let era =
+        if shifted >= 0 then shifted / 146_097
+        else (shifted - 146_096) / 146_097
+      in
+      let day_of_era = shifted - (era * 146_097) in
+      let year_of_era =
+        (day_of_era - (day_of_era / 1460) + (day_of_era / 36_524)
+       - (day_of_era / 146_096))
+        / 365
+      in
+      let day_of_year =
+        day_of_era
+        - ((365 * year_of_era) + (year_of_era / 4)
+          - (year_of_era / 100))
+      in
+      let month_shifted = ((5 * day_of_year) + 2) / 153 in
       let month =
+        if month_shifted < 10 then month_shifted + 3
+        else month_shifted - 9
+      in
+      let year =
+        year_of_era + (era * 400) + if month <= 2 then 1 else 0
+      in
+      let month_name =
         [|
           "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep";
           "Oct"; "Nov"; "Dec";
-        |].(tm.Unix.tm_mon)
+        |].(month - 1)
       in
-      Some (Printf.sprintf "%s %d" month (tm.Unix.tm_year + 1900))
+      Some (Printf.sprintf "%s %d" month_name year)
     else None
   in
   let tag =

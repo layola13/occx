@@ -6904,6 +6904,33 @@ let change_counts additions deletions =
       ^ (if deletions > 0. then "-" ^ Json.js_number_text deletions else "")
       ^ if additions +. deletions = 1. then " line" else " lines")
 
+(* PatchedFiles renders the counts as spans: "+N" in
+   diff.text.added, "-N" in diff.text.removed, and the separating
+   space and unit in the plain <text>, which carries no fg --
+   OpenTUI's default, white, in every theme.  The visible text is
+   exactly [change_counts]. *)
+let change_counts_body ~color ~theme additions deletions =
+  match change_counts additions deletions with
+  | None -> []
+  | Some visible ->
+      let span fg text = Tui_theme.style ~enabled:color ~fg text in
+      let rendered =
+        (if additions > 0. then
+           span theme.Tui_theme.diff.text_added
+             ("+" ^ Json.js_number_text additions)
+         else "")
+        ^ (if additions > 0. && deletions > 0. then
+             span (Tui_theme.rgb 255 255 255) " "
+           else "")
+        ^ (if deletions > 0. then
+             span theme.Tui_theme.diff.text_removed
+               ("-" ^ Json.js_number_text deletions)
+           else "")
+        ^ span (Tui_theme.rgb 255 255 255)
+            (if additions +. deletions = 1. then " line" else " lines")
+      in
+      [ (visible, rendered) ]
+
 (* routes/session subagentModelLabel: "provider/model#variant"
    resolves to the catalog name when the model is known, else
    the reference as typed; the variant rides in parentheses. *)
@@ -7584,10 +7611,8 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                           |> map_tail (fun l ->
                                  (String.make (max 0 (width - 5)) ' ', l))
                         else
-                          match change_counts additions deletions with
-                          | Some counts ->
-                              plain_body ~color ~theme [ counts ]
-                          | None -> []
+                          change_counts_body ~color ~theme additions
+                            deletions
                       in
                       (* PatchedFiles passes the part to every
                          BlockTool, so a failed patch repeats its
@@ -7829,13 +7854,9 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                         |> map_tail (fun l ->
                                (String.make (max 0 (width - 5)) ' ', l))
                       else
-                        match
-                          change_counts
-                            (Option.value additions ~default:0.)
-                            (Option.value deletions ~default:0.)
-                        with
-                        | Some counts -> plain_body ~color ~theme [ counts ]
-                        | None -> []
+                        change_counts_body ~color ~theme
+                          (Option.value additions ~default:0.)
+                          (Option.value deletions ~default:0.)
                     in
                     "" :: block_tool_lines ~color ~theme ~width
                             ~header_path:
@@ -7852,16 +7873,20 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                  Tui_util.collapse_tool_output out 4
                    (4 * max 20 (width - 6))
                in
+               (* the preview box is paddingLeft 3 and each
+                  <text> is the ↳/two-space prefix plus the line,
+                  word-wrapping at width - 3 with continuation
+                  rows flush at the padding, no hanging indent *)
                String.split_on_char '\n' preview
                |> mapi_tail (fun i line -> (i, line))
                |> concat_map_tail (fun (i, line) ->
-                      wrap_plain (width - 5) line
-                      |> mapi_tail (fun j segment ->
+                      wrap_plain (width - 3)
+                        ((if i = 0 then "↳ " else "  ") ^ line)
+                      |> map_tail (fun segment ->
                              "   "
                              ^ styled ~color
                                  theme.Tui_theme.text_feedback_error.base
-                                 ((if i = 0 && j = 0 then "↳ " else "  ")
-                                  ^ segment)))
+                                 segment))
            in
            row ~icon ~pending:"execute" ~complete:true
              ~spinner:(status = "streaming" || status = "running")
@@ -8090,6 +8115,73 @@ let chip ~color ~theme ~label ~value =
         (Tui_theme.decrease theme theme.Tui_theme.background_raised_base 1)
       (" " ^ value ^ " ")
 
+(* find-view.tsx FindText over ui/link.tsx urlRanges: the user
+   prompt's http(s) URLs render in markdown.link, underlined.
+   The regex matches a lowercase http(s) scheme plus a run of
+   non-JS-whitespace excluding angle brackets, quotes and
+   backtick; trailing sentence punctuation/brackets strip, and
+   a match
+   URL.canParse rejects is dropped whole -- scanning resumes
+   after it, never inside it.  Applied per wrapped segment, so
+   a URL split by the wrap only styles the part that still
+   parses on its row. *)
+let user_text_rendered ~color ~theme ~bg segment =
+  let n = String.length segment in
+  let plain text =
+    Tui_theme.style ~enabled:color ~fg:theme.Tui_theme.text_base ~bg text
+  in
+  let link text =
+    Tui_theme.style ~enabled:color ~fg:theme.Tui_theme.markdown.link ~bg
+      ~underline:true text
+  in
+  let scheme_len_at i =
+    if segment.[i] <> 'h' then 0
+    else if i + 8 <= n && String.sub segment i 8 = "https://" then 8
+    else if i + 7 <= n && String.sub segment i 7 = "http://" then 7
+    else 0
+  in
+  let buf = Buffer.create (n + 64) in
+  let pos = ref 0 in
+  let i = ref 0 in
+  while !i < n do
+    let scheme = scheme_len_at !i in
+    if scheme = 0 then incr i
+    else begin
+      let stop = ref (!i + scheme) in
+      let scanning = ref true in
+      while !scanning && !stop < n do
+        let cp, len = decode_cp segment !stop in
+        if
+          is_js_space_cp cp || cp = Char.code '<' || cp = Char.code '>'
+          || cp = Char.code '"' || cp = Char.code '\'' || cp = Char.code '`'
+        then scanning := false
+        else stop := !stop + len
+      done;
+      if !stop = !i + scheme then i := !stop
+      else begin
+        let href_end = ref !stop in
+        while
+          !href_end > !i
+          && String.contains "),.;:!?\\]" segment.[!href_end - 1]
+        do
+          decr href_end
+        done;
+        let href = String.sub segment !i (!href_end - !i) in
+        if parse_http_url href <> None then begin
+          if !i > !pos then
+            Buffer.add_string buf
+              (plain (String.sub segment !pos (!i - !pos)));
+          Buffer.add_string buf (link href);
+          pos := !href_end
+        end;
+        i := !stop
+      end
+    end
+  done;
+  if !pos < n then
+    Buffer.add_string buf (plain (String.sub segment !pos (n - !pos)));
+  Buffer.contents buf
+
 let user_lines ?(color = true) ?(theme = Tui_theme.default)
     ?(agent_index = 0) ?(pending = false) ?find ~width (message : Message.t) =
   match message with
@@ -8167,9 +8259,7 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
                (wrap_plain), not collapsed by word wrap *)
             wrap_plain inner text
             |> map_tail (fun l ->
-                   line l
-                     (Tui_theme.style ~enabled:color
-                        ~fg:theme.Tui_theme.text_base ~bg l))
+                   line l (user_text_rendered ~color ~theme ~bg l))
             |> fun lines ->
             (* find-view.tsx FindText: prompt matches paint in
                place (part "message") *)
@@ -8307,12 +8397,21 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
                time is shown *)
             let muted = styled ~color theme.Tui_theme.text_muted in
             let base = styled ~color theme.Tui_theme.text_base in
-            [ "   " ^ muted "You've used today's free messages.";
-              "   " ^ muted "Upgrade to OpenCode Go \u{2192} "
-              ^ base "/connect" ^ muted " \u{00b7} Switch model \u{2192} "
-              ^ base "/models";
-              "";
-            ]
+            (* FreeLimitNotice is a paddingLeft 3 column; its
+               plain <text> rows word-wrap at width - 3 *)
+            let row text =
+              wrap_styled (max 1 (width - 3)) text
+              |> map_tail (fun segment -> "   " ^ segment)
+            in
+            append_tail
+              (row (muted "You've used today's free messages."))
+              (append_tail
+                 (row
+                    (muted "Upgrade to OpenCode Go \u{2192} "
+                    ^ base "/connect"
+                    ^ muted " \u{00b7} Switch model \u{2192} "
+                    ^ base "/models"))
+                 [ "" ])
         | Some e when not interrupted && retry = None -> (
             (* component/usage.tsx UsageLimitNotice: marginLeft 2,
                left SplitBorder, paddingLeft 1, paddingTop/Bottom
@@ -9321,14 +9420,20 @@ let turn_usage_lines ?(color = true) ?(theme = Tui_theme.default)
                                 (max 1 (width - 7 - name_width))
                                 summary
                             in
+                            (* TurnTokenToolCalls: the summary text
+                               is muted + DIM, name muted + BOLD *)
+                            let summary_line line =
+                              Tui_theme.style ~enabled:color ~fg:muted
+                                ~dim:true line
+                            in
                             List.mapi
                               (fun index line ->
                                 if index = 0 then
                                   "       "
                                   ^ Tui_theme.style ~enabled:color ~fg:muted
                                       ~bold:true (pad_end name_width name)
-                                  ^ styled ~color muted line
-                                else indent ^ styled ~color muted line)
+                                  ^ summary_line line
+                                else indent ^ summary_line line)
                               wrapped
                         | _ -> [])
                       tools
