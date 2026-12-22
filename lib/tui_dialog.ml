@@ -1364,7 +1364,11 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
              make_item
                ~value:(model.provider_id ^ "/" ^ model.model_id)
                ~title:model.name
-               ~search_description:model.provider_name
+               (* dialogs/free_models.rs options: no description or
+                  search description -- filtering does not name the
+                  provider beside the title, unlike the connected
+                  model search. search_category still carries the
+                  provider for the search keys. *)
                (* order_rank is the server position: a search's
                   equal scores keep it, not the favorites/recent
                   list order above *)

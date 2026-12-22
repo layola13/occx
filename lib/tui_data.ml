@@ -1076,7 +1076,9 @@ let usage_state_of_json = function
                        in
                        Some (name, footer)
                    | _ -> None)
-            |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+            (* dialogs/usage.rs rows: localeCompare on the model
+               name, not byte order *)
+            |> List.sort (fun (a, _) (b, _) -> Fuzzy.locale_compare a b)
         | _ -> []
       in
       Tui_effects.Usage_limits { workspace; resets = None; go; rows }
@@ -1184,8 +1186,10 @@ let usage_view_of_json = function
                             ?footer ~footer_danger:danger
                             ~footer_selected_only:true ())
                    | _ -> None)
+            (* dialogs/usage.rs rows: localeCompare on the model
+               name, not byte order *)
             |> List.sort (fun a b ->
-                   String.compare a.Tui_dialogs.usage_title
+                   Fuzzy.locale_compare a.Tui_dialogs.usage_title
                      b.Tui_dialogs.usage_title)
         | _ -> []
       in
