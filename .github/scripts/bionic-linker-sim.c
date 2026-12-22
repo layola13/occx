@@ -135,12 +135,16 @@ int main(int argc, char **argv) {
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_GROWSDOWN, -1, 0);
   if (stack == MAP_FAILED) { perror("mmap stack"); return 2; }
   char *sp = stack + stacksz;
-  int nargs = argc - 1;
+  /* linker64 argv shape: [original argv0, elf path, args...]
+   * -- the elf path is inserted as argv[1] (real device);
+   * the entry stub drops it.  Mirror that here. */
+  int nargs = argc;
   char *argstr[64];
   if (nargs > 64) return 2;
   for (int i = nargs - 1; i >= 0; i--) {
-    size_t l = strlen(argv[i + 1]) + 1;
-    sp -= l; memcpy(sp, argv[i + 1], l); argstr[i] = sp;
+    const char *a = argv[i == 0 ? 1 : i];
+    size_t l = strlen(a) + 1;
+    sp -= l; memcpy(sp, a, l); argstr[i] = sp;
   }
   sp -= 16;
   unsigned char *rnd = (unsigned char *)sp;
