@@ -882,7 +882,7 @@ let form_validate_value (field : Auth_login.form_field) value =
                    && not (form_valid_date_time text)
                  then Some "Expected a date and time"
                  else if
-                   field.options <> [] && not field.custom
+                   field.has_options && not field.custom
                    && not
                         (List.exists
                            (fun (option, _) -> option = text)
@@ -971,7 +971,7 @@ let form_text_initial (field : Auth_login.form_field) =
 let form_custom_initial (field : Auth_login.form_field) =
   match field.default with
   | Some (Json.String text)
-    when field.field_type = "string" && field.options <> []
+    when field.field_type = "string" && field.has_options
          && field.custom
          && not (List.exists (fun (option, _) -> option = text) field.options) ->
       text
@@ -989,7 +989,7 @@ let form_selected_initial (field : Auth_login.form_field) =
         in
         find 0 options
     | _ -> 0
-  else if field.field_type = "string" && field.options <> [] then
+  else if field.field_type = "string" && field.has_options then
     match field.default with
     | Some (Json.String text) -> (
         let rec find index = function

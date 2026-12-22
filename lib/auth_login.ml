@@ -26,6 +26,11 @@ type form_field = {
   min_items : int option;
   max_items : int option;
   options : (string * string) list; (* value, label *)
+  has_options : bool;
+      (* ui/form.rs FormStringField.options is Some, even when
+         empty: a string field with options=[] is a select (only
+         Skip, or nothing when required), not a text prompt, and
+         validation rejects every value without custom *)
   option_descriptions : (string * string) list; (* value, description *)
   placeholder : string option;
   custom : bool;
@@ -35,8 +40,8 @@ type form_field = {
 
 let form_field ?title ?description ?(required = false) ?(hidden = false)
     ?(when_ = []) ?format ?min_length ?max_length ?pattern ?minimum ?maximum
-    ?min_items ?max_items ?(options = []) ?(option_descriptions = [])
-    ?placeholder ?(custom = false) ?default ?url
+    ?min_items ?max_items ?(options = []) ?has_options
+    ?(option_descriptions = []) ?placeholder ?(custom = false) ?default ?url
     ~key field_type =
   {
     key;
@@ -55,6 +60,7 @@ let form_field ?title ?description ?(required = false) ?(hidden = false)
     min_items;
     max_items;
     options;
+    has_options = Option.value has_options ~default:(options <> []);
     option_descriptions;
     placeholder;
     custom;
@@ -910,7 +916,7 @@ let validate_value field value =
                    && not (form_valid_date_time text)
                  then Some "Expected a date and time"
                  else if
-                   field.options <> [] && not field.custom
+                   field.has_options && not field.custom
                    && not
                         (List.exists
                            (fun (option, _) -> option = text)

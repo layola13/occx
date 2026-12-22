@@ -68,6 +68,12 @@ type connect_form = {
   cf_opening : bool; (* Opening link… transition in flight *)
   cf_multi : string list;
   cf_filter : string; (* DialogSelect search text for select fields *)
+  cf_scroll : (int * string * string list * bool * int) option;
+      (* wheel-scrolled select view offset (ui/select.rs scroll
+         box: the wheel scrolls the view, the selection stands),
+         keyed by the selection/filter/multi/opened it was
+         scrolled under, so keyboard/filter/toggle changes drop
+         it and the layout follows the selection again *)
 }
 
 type connect_view =
@@ -303,6 +309,11 @@ type state = {
   experiments_saving : bool;
   connect_view : connect_view option;
   model_integration : string option; (* DialogModel integrationID *)
+  provider_integrations : (string * string) list;
+      (* provider id -> integration id (catalog provider
+         integrationID): dialogs/model.rs serves() -- one
+         integration can serve several providers whose ids need
+         not equal the integration id *)
   model_discover_until : float option; (* dialog-model.tsx 10s discovering *)
   session_search_due : float option; (* dialog-session-list.tsx 150ms debounce *)
   (* command-palette.tsx matched resource: remote session.get
@@ -1740,6 +1751,15 @@ let leader_pending state =
   | Tui_dialog.Leader_pending _ -> true
   | Idle -> false
 
+(* component/session-frame.tsx activePane: the right pane (a
+   plugin/diff panel or the terminal pane) owns input, so the
+   session prompt is muted (promptMuted) and its footer hints
+   read disabled (InteractivityProvider). An open but unfocused
+   terminal pane does not mute the prompt. *)
+let right_pane_focused state =
+  state.plugin_panel_focused || state.diff_focused
+  || (state.terminal_active && state.terminal_focused)
+
 let leader_deadline state =
   match state.live.app.leader with
   | Tui_dialog.Leader_pending deadline -> Some deadline
@@ -2998,6 +3018,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       experiments_saving = false;
       connect_view = None;
       model_integration = None;
+      provider_integrations = [];
       model_discover_until = None;
       session_search_due = None;
       palette_lookup = None;
@@ -3220,6 +3241,20 @@ let candidates_for state =
   }
 let set_commands state commands = { state with commands }
 let set_models state models = { state with models }
+
+let set_provider_integrations state provider_integrations =
+  { state with provider_integrations }
+
+(* dialogs/model.rs serves(): a provider serves an integration
+   when its integration_id names it or its id equals it (the
+   opencode-go provider under the opencode integration is the
+   standing example) *)
+let model_serves_integration state integration
+    (model : Tui_dialog.model_entry) =
+  model.provider_id = integration
+  || List.assoc_opt model.provider_id state.provider_integrations
+     = Some integration
+  || (integration = "opencode" && model.provider_id = "opencode-go")
 
 (* Catalog lands after the first frame (async startup): fill the
    model/provider ids when none was chosen yet and sync the
@@ -3762,7 +3797,7 @@ let session_is_child state =
 
 let composer_visible state =
   (not (awaiting_visible_permission state))
-  && (state.composer.open_
+  && ((state.composer.open_ && not (right_pane_focused state))
      || ((not (is_home state)) && session_is_child state
         && visible_form state = None))
 
@@ -6486,10 +6521,7 @@ let open_dialog state kind =
           | None -> state.models
           | Some integration ->
               List.filter
-                (fun (model : Tui_dialog.model_entry) ->
-                  model.provider_id = integration
-                  || (integration = "opencode"
-                     && model.provider_id = "opencode-go"))
+                (model_serves_integration state integration)
                 state.models
         in
         (* dialog-model.tsx: right after sign-in an empty
@@ -7272,6 +7304,28 @@ let execute_view_of state =
           | None -> state.execute_view)
       | None -> state.execute_view)
   | None -> state.execute_view
+
+(* diffs viewer.rs reset(), run by load() and again by
+   loaded(): a source/base load rebuilds the tree fully
+   expanded and clears selection, reviewed, exhausted, the
+   file menu and image previews, and forgets the scroll.
+   open_panel's already-open arm only refreshes previews, so
+   the wiring must run this after replacing the files. *)
+let diff_reset_loaded state =
+  let tree = Tui_feature.build_file_tree state.screens.diff_files in
+  {
+    state with
+    diff_expanded = Tui_feature.all_expanded_directories tree;
+    diff_tree_scroll = 0;
+    diff_g_pending = false;
+    diff_scroll = 0;
+    diff_selected = None;
+    diff_hunk = None;
+    diff_reviewed = [];
+    diff_exhausted = None;
+    diff_menu = None;
+    diff_previews = [];
+  }
 
 let open_panel state kind =
   let state =
@@ -10728,14 +10782,21 @@ and dispatch_command state command =
           },
           Continue )
   | "pane.focus.right" ->
+      (* routes/session/index.tsx: promptMuted closes an open
+         composer (the child's default picker is not the open
+         flag and stays) *)
       if state.dialog <> None then (state, Continue)
-      else if state.screens.plugin_panel <> None then
-        ({ state with plugin_panel_focused = true }, Continue)
-      else if diff_docked_at ~width:(width state) state then
-        ({ state with diff_focused = true }, Continue)
-      else if state.terminal_active then
-        ({ state with terminal_focused = true }, Continue)
-      else (state, Continue)
+      else
+        let closed =
+          { state with composer = { state.composer with open_ = false } }
+        in
+        if state.screens.plugin_panel <> None then
+          ({ closed with plugin_panel_focused = true }, Continue)
+        else if diff_docked_at ~width:(width state) state then
+          ({ closed with diff_focused = true }, Continue)
+        else if state.terminal_active then
+          ({ closed with terminal_focused = true }, Continue)
+        else (state, Continue)
   | "session.child.first" -> open_subagents_composer state
   | "session.background" -> (state, Background)
   | "session.parent" -> (
@@ -11294,7 +11355,7 @@ let connect_form_init form =
   | None -> form
   | Some field ->
       let text =
-        if field.field_type = "string" && field.options <> [] && field.custom
+        if field.field_type = "string" && field.has_options && field.custom
         then Connect.form_custom_initial field
         else Connect.form_text_initial field
       in
@@ -11309,6 +11370,7 @@ let connect_form_init form =
         cf_opening = false;
         cf_multi = Connect.form_multi_initial field;
         cf_filter = "";
+        cf_scroll = None;
       }
 
 let rec open_connect_method state (choice : Connect.choice) =
@@ -11348,6 +11410,7 @@ let rec open_connect_method state (choice : Connect.choice) =
             cf_opening = false;
             cf_multi = [];
             cf_filter = "";
+            cf_scroll = None;
           }
       in
       if connect_form_current_of form <> None then
@@ -11840,6 +11903,11 @@ let select_dialog state kind value =
             diff_scroll = 0;
             diff_reviewed = [];
             diff_hunk = None;
+            diff_exhausted = None;
+            diff_menu = None;
+            diff_previews = [];
+            diff_tree_scroll = 0;
+            diff_g_pending = false;
           }
           |> fun state -> open_panel state Diff,
           Command ("diff.base:" ^ value) )
@@ -11858,6 +11926,11 @@ let select_dialog state kind value =
             diff_scroll = 0;
             diff_reviewed = [];
             diff_hunk = None;
+            diff_exhausted = None;
+            diff_menu = None;
+            diff_previews = [];
+            diff_tree_scroll = 0;
+            diff_g_pending = false;
           }
           |> fun state -> open_panel state Diff,
           Command ("diff.source:" ^ value) )
@@ -12825,10 +12898,7 @@ let tick ?now state =
         | None -> true
         | Some integration ->
             List.exists
-              (fun (model : Tui_dialog.model_entry) ->
-                model.provider_id = integration
-                || (integration = "opencode"
-                   && model.provider_id = "opencode-go"))
+              (model_serves_integration state integration)
               state.models
       in
       if has_models then state
@@ -12838,16 +12908,21 @@ let tick ?now state =
         in
         (match state.dialog with
          | Some (Models, rebuilt) ->
+             (* dialogs/model.rs: the integration-free reopen is
+                a fresh dialog with the filter re-applied
+                (set_filter), so a nonempty filter selects its
+                first match in the full list *)
+             let rebuilt =
+               {
+                 rebuilt with
+                 Tui_dialog.model_expanded = dialog.model_expanded;
+               }
+             in
              {
                state with
                dialog =
                  Some
-                   ( Models,
-                     {
-                       rebuilt with
-                       Tui_dialog.filter = dialog.filter;
-                       model_expanded = dialog.model_expanded;
-                     } );
+                   (Models, Tui_dialog.with_filter rebuilt dialog.filter);
              }
          | _ -> state)
   | _, Some due when now >= due -> { state with model_discover_until = None }
@@ -14663,7 +14738,9 @@ let form_filter_visible_count form (field : Auth_login.form_field) filter =
         @ if field.required then [] else [ Connect.skip_title ]
     | "string" ->
         List.map snd field.options
-        @ (if field.custom then [ Connect.type_your_own_title ] else [])
+        @ (if field.has_options && field.custom
+           then [ Connect.type_your_own_title ]
+           else [])
         @ if field.required then [] else [ Connect.skip_title ]
     | "multiselect" ->
         let invalid =
@@ -14743,7 +14820,7 @@ let step_connect_form state form key =
              && (form.cf_editing
                 || field.field_type = "number"
                 || field.field_type = "integer"
-                || (field.field_type = "string" && field.options = [])) ->
+                || (field.field_type = "string" && not field.has_options)) ->
           (* ui/dialog.tsx ctrl+c clears the focused editor text
              before it closes the dialog *)
           ( set_connect_view state
@@ -14785,7 +14862,8 @@ let step_connect_form state form key =
           else (close_connect state, Continue)
       | _ -> (
           match field.field_type with
-          | "boolean" | "string" when field.options <> [] || field.field_type = "boolean" ->
+          | "boolean" | "string"
+            when field.has_options || field.field_type = "boolean" ->
               let options =
                 if field.field_type = "boolean" then
                   Connect.boolean_options ~default:field.default
@@ -15407,15 +15485,31 @@ let connect_form_dialog state form (field : Auth_login.form_field) =
         ~new_designs:(new_designs state) ~kind:Tui_dialog.Commands
         ~title ~title_placeholder:(I18n.tr "Search") ?current options
     in
-    {
-      dialog with
-      Tui_dialog.selected = form.cf_selected;
-      filter = form.cf_filter;
-    }
+    let dialog =
+      {
+        dialog with
+        Tui_dialog.selected = form.cf_selected;
+        filter = form.cf_filter;
+      }
+    in
+    (* a wheel-scrolled view stands until the selection, filter,
+       checked set, or opened gate it was scrolled under changes *)
+    match form.cf_scroll with
+    | Some (selected, filter, multi, opened, offset)
+      when selected = form.cf_selected && filter = form.cf_filter
+           && multi = form.cf_multi && opened = form.cf_opened ->
+        {
+          dialog with
+          Tui_dialog.scroll_offset = offset;
+          navigated = true;
+          scroll_reveal = false;
+          scroll_center = false;
+        }
+    | _ -> dialog
   in
   match field.field_type with
   | "boolean" | "string"
-    when (field.options <> [] || field.field_type = "boolean")
+    when (field.has_options || field.field_type = "boolean")
          && not (field.custom && field.field_type = "string") ->
       let options =
         if field.field_type = "boolean" then
@@ -15890,9 +15984,11 @@ let step_connect_mouse state view kind ~x ~y =
         Tui_dialog.footer_action_at ~width:w ~height:h dialog ~x ~y
       in
       let state = { state with footer_hover } in
-      (* manageConnections onMove fires for mouse/wheel moves too:
-         the delete confirm clears and rename/delete footer
-         visibility follows the newly selected row. *)
+      (* manageConnections onMove fires for mouse hover/release
+         moves: the delete confirm clears and rename/delete
+         footer visibility follows the newly selected row. The
+         wheel only scrolls the select view (ui/select.rs scroll
+         box), so it neither moves nor fires onMove. *)
       let accounts_view dialog =
         let before =
           Option.map
@@ -15941,7 +16037,9 @@ let step_connect_mouse state view kind ~x ~y =
       in
       match scroll_delta with
       | Some delta ->
-          let dialog = Tui_dialog.move dialog delta in
+          let dialog =
+            Tui_dialog.wheel_step ~width:w ~height:h dialog delta
+          in
           (set_connect_view state (Some (accounts_view dialog)), Continue)
       | None -> (
           match mouse_kind with
@@ -16047,14 +16145,24 @@ let step_connect_mouse state view kind ~x ~y =
               let state = { state with footer_hover } in
               match scroll_delta with
               | Some delta ->
-                  let count = List.length (Tui_dialog.visible_options dialog) in
-                  let selected =
-                    max 0 (min (count - 1) (form.cf_selected + delta))
+                  (* ui/select.rs scroll box: the wheel scrolls
+                     the view, the selection stands *)
+                  let dialog =
+                    Tui_dialog.wheel_step ~width:w ~height:h dialog delta
                   in
                   ( set_connect_view state
                       (Some
                          (Connect_form
-                            { form with cf_selected = selected })),
+                            {
+                              form with
+                              cf_scroll =
+                                Some
+                                  ( form.cf_selected,
+                                    form.cf_filter,
+                                    form.cf_multi,
+                                    form.cf_opened,
+                                    dialog.Tui_dialog.scroll_offset );
+                            })),
                     Continue )
               | None -> (
                   match mouse_kind with
@@ -16065,7 +16173,17 @@ let step_connect_mouse state view kind ~x ~y =
                           mouse_kind ~x ~y
                       in
                       let form =
-                        { form with cf_selected = dialog.selected }
+                        {
+                          form with
+                          cf_selected = dialog.selected;
+                          cf_scroll =
+                            Some
+                              ( dialog.selected,
+                                form.cf_filter,
+                                form.cf_multi,
+                                form.cf_opened,
+                                dialog.Tui_dialog.scroll_offset );
+                        }
                       in
                       let state =
                         set_connect_view state (Some (Connect_form form))
@@ -16080,7 +16198,7 @@ let step_connect_mouse state view kind ~x ~y =
                       | Tui_dialog.Mouse_button _ -> (state, Continue))))
           | None ->
               if
-                field.field_type = "string" && field.options <> []
+                field.field_type = "string" && field.has_options
                 && field.custom
               then
                 (* StringChoiceField numbered rows *)
@@ -16429,10 +16547,11 @@ let prompt_lines ?color ~width ~height state =
   let padding = narrow_pad state.live.app.width in
   let inner = max 0 (width - 1 - (2 * padding)) in
   let bg = Tui_theme.decrease theme theme.background_raised_base 1 in
-  (* prompt/index.tsx muted: leader pending mutes border + text;
-     with no agent resolved yet agentColor is undefined and the
+  (* prompt/index.tsx muted: leader pending or a focused right
+     pane (session-frame promptMuted) mutes border + text; with
+     no agent resolved yet agentColor is undefined and the
      border highlight stays border.base *)
-  let leader_muted = leader_pending state in
+  let leader_muted = leader_pending state || right_pane_focused state in
   let border_color =
     if leader_muted then theme.border_base
     else
@@ -17828,9 +17947,9 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
           else
             let theme = (tui state).Tui.theme in
             let visible =
-              if state.live.interrupt_armed_at <> None then
-                "         esc again to interrupt"
-              else "         esc interrupt"
+              Tui_message.interrupt_status_visible
+                ~animations:(animations_enabled state)
+                ~armed:(state.live.interrupt_armed_at <> None)
             in
             Some
               ( visible,
@@ -17871,9 +17990,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
             ~show_details:
               (state.live.interrupt_armed_at = None
                || state.live.app.width >= 80)
-            ~interactive:
-              ((not state.terminal_active)
-               && not state.plugin_panel_focused)
+            ~interactive:(not (right_pane_focused state))
             ~agents_key:
               (Tui_dialog.shortcut_label state.screens.keybinds
                  "agent.cycle")
@@ -18240,7 +18357,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
              under an explicitly open one; the background hint
              rows ahead of it are transcript content and stay *)
           let dock =
-            if state.composer.open_ then
+            if state.composer.open_ && not (right_pane_focused state) then
               let queued_rows =
                 List.length (queued_dock_lines ~width state)
               in
@@ -18249,8 +18366,9 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
                 dock
             else dock
           in
-          List.map (Tui.pad width) composer_top
-          @ dock @ composer @ [ Tui.pad width "" ]
+          dock
+          @ List.map (Tui.pad width) composer_top
+          @ composer @ [ Tui.pad width "" ]
         else if visible_form state <> None then
           List.map (Tui.pad width) composer_top
           @ composer
@@ -18258,14 +18376,19 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
               (Option.get (visible_form state))
           @ [ Tui.pad width "" ]
         else if location_unavailable state <> None then
-          List.map (Tui.pad width) composer_top
-          @ dock @ composer
+          dock
+          @ List.map (Tui.pad width) composer_top
+          @ composer
           @ location_missing_lines ?color ~terminal_width ~width state
               (Option.get (location_unavailable state))
           @ [ Tui.pad width "" ]
         else
-          List.map (Tui.pad width) composer_top
-          @ dock @ composer @ prompt @ prompt_footer
+          (* routes/session/index.tsx + session/mod.rs: the queued
+             dock sits above the session.composer.top slot, which
+             sits above the composer/prompt *)
+          dock
+          @ List.map (Tui.pad width) composer_top
+          @ composer @ prompt @ prompt_footer
           @ [ Tui.pad width "" ]
       in
       (* routes/session: height-1 row under the scrollbox,
@@ -18348,7 +18471,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
             styled ?color state ~bg:surface (header ^ tail) :: rest
         | _ -> body
       in
-      (* prompt row: body + jump row + composer.top + dock +
+      (* prompt row: body + jump row + dock + composer.top +
          composer (bottom layout above) *)
       let prompt_start =
         body_height + 1 + List.length composer_top + List.length dock
@@ -24207,11 +24330,32 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                let layout = layout_of ~width:w state in
                let strip = if layout.tabs_horizontal then 1 else 0 in
                let sidebar_geom = sidebar_geometry ~width:w layout in
-               let over_sidebar =
+               (* sidebar.tsx: the wheel reaches only the
+                  scrollbox between the title and the footer,
+                  whose rows shrink with a wrapped title or the
+                  onboarding card *)
+               let sidebar_area =
                  match sidebar_geom with
                  | Some (sidebar_x, sidebar_w) ->
+                     let head, body_height =
+                       Tui_sidebar.sidebar_scroll_area
+                         ~terminal_height:h ~width:sidebar_w
+                         ~height:(max 1 (h - strip))
+                         {
+                           state.sidebar with
+                           visible = true;
+                           disabled_sections = state.plugin_disabled;
+                         }
+                     in
+                     Some (sidebar_x, sidebar_w, head, body_height)
+                 | None -> None
+               in
+               let over_sidebar =
+                 match sidebar_area with
+                 | Some (sidebar_x, sidebar_w, head, body_height) ->
                      x >= sidebar_x && x < sidebar_x + sidebar_w
-                     && y >= strip
+                     && y >= strip + head
+                     && y < strip + head + body_height
                  | None -> false
                in
                let _, view, _, _ = transcript_metrics state in
@@ -24261,13 +24405,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                else if over_sidebar then
                  (* sidebar.tsx scrollbox wheel *)
                  let state, delta = scroll_step state direction in
-                 let body_height = max 1 (h - strip) in
+                 let sidebar_w, body_height =
+                   match sidebar_area with
+                   | Some (_, sidebar_w, _, body_height) ->
+                       (sidebar_w, body_height)
+                   | None -> (Tui_sidebar.sidebar_width, 0)
+                 in
                  ( {
                      state with
                      sidebar =
-                       Tui_sidebar.scroll_sidebar
-                         ~body_height:(max 0 (body_height - 5))
-                         ~delta
+                       Tui_sidebar.scroll_sidebar ~width:sidebar_w
+                         ~body_height ~delta
                          {
                            state.sidebar with
                            disabled_sections = state.plugin_disabled;
@@ -28313,7 +28461,7 @@ let connect_view_image state view =
                  ?footer_hovered:state.footer_hover dialog
            | None ->
                if
-                 field.field_type = "string" && field.options <> []
+                 field.field_type = "string" && field.has_options
                  && field.custom
                then
                  let rows =
@@ -28877,7 +29025,7 @@ let cursor_of_state state =
                 || (field.field_type <> "boolean"
                    && field.field_type <> "multiselect"
                    && field.field_type <> "external"
-                   && field.options = []) ->
+                   && not field.has_options) ->
              cursor_at
                ((match field.description with
                  | Some text -> [ wrap text ]

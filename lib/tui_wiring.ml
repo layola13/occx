@@ -56,6 +56,7 @@ let update_apply_hook :
 
 type data = {
   models : Tui_dialog.model_entry list;
+  provider_integrations : (string * string) list;
   agents : (string * string option) list;
   agent_colors : (string * string option) list;
   sessions : Tui_dialog.session_entry list;
@@ -90,6 +91,7 @@ type data = {
 let empty_data =
   {
     models = [];
+    provider_integrations = [];
     agents = [];
     agent_colors = [];
     sessions = [];
@@ -1328,6 +1330,13 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
   in
   {
     models;
+    provider_integrations =
+      List.filter_map
+        (fun (snapshot : Models_catalog.snapshot) ->
+          Option.map
+            (fun integration -> (snapshot.provider.id, integration))
+            snapshot.provider.integration_id)
+        catalog;
     agents = agent_list;
     agent_colors = agent_colors_of_registry agents;
     sessions;
@@ -1807,6 +1816,8 @@ let refresh_data state data =
   let state =
     state
     |> fun s -> Tui_app.set_models s data.models
+    |> fun s ->
+    Tui_app.set_provider_integrations s data.provider_integrations
     |> fun s -> Tui_app.set_agents s data.agents
     |> fun s -> Tui_app.set_agent_colors s data.agent_colors
     |> fun s -> Tui_app.set_sessions s data.sessions
@@ -5388,6 +5399,10 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                        diff_loading = false;
                      };
                  };
+               (* viewer.rs loaded() reset: the new file list
+                  starts fully expanded, nothing reviewed or
+                  selected, previews re-read *)
+               state := Tui_app.diff_reset_loaded !state;
                state := Tui_app.open_panel !state Tui_app.Diff;
                true
              end

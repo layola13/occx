@@ -6926,6 +6926,7 @@ let () =
               Form_present.make_field ~key:field.key ?title:field.title
                 ?description:field.description ~required:field.required
                 ~custom:field.custom ~hidden:field.hidden
+                ~has_options:field.has_options
                 ?default:field.default
                 ~options:
                   (List.map

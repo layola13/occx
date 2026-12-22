@@ -1913,9 +1913,8 @@ let render_lines ?color ~width ~height state =
                    Tui.footer_line ~color
                      ~show_details:(not armed || width >= 80)
                      ~left:
-                       ( (if armed then
-                            "         esc again to interrupt"
-                          else "         esc interrupt"),
+                       ( Tui_message.interrupt_status_visible
+                           ~animations:(animations_of tui) ~armed,
                          " "
                          ^ Tui_message.knight_rider_line ~color
                              ~theme:tui.theme
