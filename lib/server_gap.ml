@@ -4930,6 +4930,9 @@ let job_json (job : Background_jobs.job) =
                 ]
             | None -> []) );
       ]
+    @ (match job.progress with
+       | Some progress -> [ ("progress", progress) ]
+       | None -> [])
     @ (match job.kind with
        | Background_jobs.Shell -> [ ("shellID", Json.String job.id) ]
        | _ -> [])

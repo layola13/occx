@@ -1124,21 +1124,22 @@ let apply_tab_attention state updates =
    are family sessions with a live drive (the subagent count is
    completed at the footer render site). *)
 let running_shell_jobs state =
-  Background_jobs.list (tui state).Tui.session.Session.id
-  |> List.filter (fun (job : Background_jobs.job) ->
-         job.kind = Background_jobs.Shell && job.status = Running)
+  (* shell-tab.tsx / busyCounts shells: running shells of the
+     session, a foreground shell included *)
+  Background_jobs.running_shells (tui state).Tui.session.Session.id
 
 let running_script_jobs state =
   let session = (tui state).Tui.session in
   if session.Session.parentID <> None then []
-  else Codemode_exec.running_jobs session.Session.id
+  else Codemode_exec.running_listed_jobs session.Session.id
 
 let live_label count noun =
   if count = 0 then None
   else Some (Printf.sprintf "%d %s%s" count noun (if count = 1 then "" else "s"))
 
-(* scripts-tab.tsx scriptLabel: first non-empty trimmed line of the
-   execute call that backgrounded this job, else "Script". *)
+(* util/session.ts scriptLabel: first non-empty JS-trimmed line of
+   the execute call that backgrounded this job, else the job's
+   title (codemode/job.ts "Code Mode script"), else "Script". *)
 let script_label state (job : Codemode_exec.job_info) =
   let session = (tui state).Tui.session in
   let code =
@@ -1169,21 +1170,30 @@ let script_label state (job : Codemode_exec.job_info) =
          None
   in
   match code with
-  | None -> "Script"
+  | None -> "Code Mode script"
   | Some code ->
       String.split_on_char '\n' code
-      |> List.map String.trim
+      |> List.map Fuzzy.trim_js
       |> List.find_opt (fun line -> line <> "")
-      |> Option.value ~default:"Script"
+      |> Option.value ~default:"Code Mode script"
+
+(* jobs-tab.tsx elapsed: floor seconds under a minute, else
+   Locale.duration (util/duration.ts), whose top unit is days. *)
+let elapsed_label_of_ms ms =
+  let ms = max 0. ms in
+  if ms < 60_000. then Printf.sprintf "%ds" (int_of_float (ms /. 1000.))
+  else if ms < 3_600_000. then
+    let seconds = int_of_float (ms /. 1000.) in
+    Printf.sprintf "%dm %ds" (seconds / 60) (seconds mod 60)
+  else if ms < 86_400_000. then
+    let minutes = int_of_float (ms /. 60_000.) in
+    Printf.sprintf "%dh %dm" (minutes / 60) (minutes mod 60)
+  else
+    let hours = int_of_float (ms /. 3_600_000.) in
+    Printf.sprintf "%dd %dh" (hours / 24) (hours mod 24)
 
 let script_elapsed (job : Codemode_exec.job_info) =
-  let ms = max 0. ((Unix.gettimeofday () -. job.started_at) *. 1000.) in
-  if ms < 60_000. then Printf.sprintf "%ds" (int_of_float (ms /. 1000.))
-  else
-    let seconds = int_of_float (ms /. 1000.) in
-    if seconds < 3600 then
-      Printf.sprintf "%dm %ds" (seconds / 60) (seconds mod 60)
-    else Printf.sprintf "%dh %dm" (seconds / 3600) (seconds mod 3600 / 60)
+  elapsed_label_of_ms ((Unix.gettimeofday () -. job.started_at) *. 1000.)
 
 (* Refresh the composer's Shell/Jobs tabs from the live job
    registries (shell-tab.tsx entries: running shells by command
@@ -1221,13 +1231,40 @@ let media_job_label (job : Background_jobs.job) =
   | _ -> ("Video", title, "")
 
 let elapsed_of_started started_at =
-  let ms = max 0. ((Unix.gettimeofday () -. started_at) *. 1000.) in
-  if ms < 60_000. then Printf.sprintf "%ds" (int_of_float (ms /. 1000.))
-  else
-    let seconds = int_of_float (ms /. 1000.) in
-    if seconds < 3600 then
-      Printf.sprintf "%dm %ds" (seconds / 60) (seconds mod 60)
-    else Printf.sprintf "%dh %dm" (seconds / 3600) (seconds mod 3600 / 60)
+  elapsed_label_of_ms ((Unix.gettimeofday () -. started_at) *. 1000.)
+
+(* util/session.ts jobProgress: the share done when the job reports
+   one (progress/total, clamped, rounded to a percent), else the
+   step it names (message, else phase). *)
+let job_progress_label (progress : Json.t option) =
+  match progress with
+  | Some (Json.Object fields) -> (
+      let number name =
+        match List.assoc_opt name fields with
+        | Some (Json.Number text) -> float_of_string_opt text
+        | _ -> None
+      in
+      let text name =
+        match List.assoc_opt name fields with
+        | Some (Json.String value) -> Some value
+        | _ -> None
+      in
+      match number "progress" with
+      | Some share ->
+          let share =
+            match number "total" with
+            | Some total when total <> 0. -> share /. total
+            | _ -> share
+          in
+          Some
+            (Printf.sprintf "%d%%"
+               (int_of_float
+                  (Float.round (min 1. (max 0. share) *. 100.))))
+      | None -> (
+          match text "message" with
+          | Some _ as message -> message
+          | None -> text "phase"))
+  | _ -> None
 
 (* subagents-tab.tsx + util/session.ts sessionFamily/ownedJobs:
    the picker lists the root's descendant sessions in tree order
@@ -1257,10 +1294,12 @@ let subagent_root_of state id =
 let subagent_family state =
   let session = (tui state).Tui.session in
   let root = subagent_root_of state (Session.id session) in
+  (* sessionFamily walks data.session.list() as loaded: archived
+     descendants (and their subtrees) stay in the tree. *)
   let children parent_id =
     List.filter
       (fun (e : Tui_dialog.session_entry) ->
-        e.parent_id = Some parent_id && not e.archived)
+        e.parent_id = Some parent_id)
       state.sessions
   in
   let rec walk seen parent_id ancestors =
@@ -1309,10 +1348,10 @@ let subagent_active state id =
            (fun (job : Background_jobs.job) ->
              job.status = Background_jobs.Running)
            (Background_jobs.list member)
-      || Codemode_exec.running_jobs member <> [])
+      || Codemode_exec.running_listed_jobs member <> [])
     (subagent_subtree_ids state id)
 
-let subagent_label state (entry : Tui_dialog.session_entry) prefix =
+let subagent_label _state (entry : Tui_dialog.session_entry) prefix =
   let title = entry.title in
   (* /@(\w+) subagent/ first match *)
   let agent_match =
@@ -1361,18 +1400,16 @@ let subagent_label state (entry : Tui_dialog.session_entry) prefix =
         | Some (agent, _) -> Tui.titlecase agent
         | None -> "Subagent")
   in
-  let subtree = subagent_subtree_ids state entry.id in
-  let cost =
-    List.fold_left
-      (fun acc (e : Tui_dialog.session_entry) ->
-        if List.mem e.id subtree then acc +. max 0. e.cost else acc)
-      0. state.sessions
-  in
+  (* data.session.cost: a child session reports its own cost only;
+     the family sum is the root's (client data.ts cost()). *)
+  let cost = entry.cost in
   let status =
     List.filter_map
       (fun item -> item)
       [
-        (if cost > 0. then Some (Tui_util.money cost) else None);
+        (if Float.is_finite cost && cost > 0. then
+           Some (Tui_util.money cost)
+         else None);
         (if drive_running entry.id then Some (I18n.tr "Running") else None);
       ]
   in
@@ -1411,25 +1448,35 @@ let composer_with_live_jobs state =
             job.id,
             "Script",
             script_label state job,
-            "" ))
+            "",
+            None ))
         scripts
       @ List.map
           (fun (job : Background_jobs.job) ->
             let kind, title, detail = media_job_label job in
-            (job.started_at, job.id, kind, title, detail))
+            ( job.started_at,
+              job.id,
+              kind,
+              title,
+              detail,
+              job_progress_label job.progress ))
           media
-      |> List.sort (fun (a, _, _, _, _) (b, _, _, _, _) -> compare a b)
+      |> List.sort
+           (fun (a, _, _, _, _, _) (b, _, _, _, _, _) -> compare a b)
     in
     let job_entries =
       List.map
-        (fun (started_at, _, kind, title, detail) ->
+        (fun (started_at, _, kind, title, detail, progress) ->
           (if mixed then Printf.sprintf "%-6s " kind else "")
           ^ title
           ^ (if detail = "" then "" else " " ^ detail)
+          ^ (match progress with
+             | Some progress when progress <> "" -> " " ^ progress
+             | _ -> "")
           ^ "  " ^ elapsed_of_started started_at)
         listed
     in
-    let job_ids = List.map (fun (_, id, _, _, _) -> id) listed in
+    let job_ids = List.map (fun (_, id, _, _, _, _) -> id) listed in
     let entries =
       composer.entries
       |> List.filter (fun (tab, _) ->
@@ -15193,7 +15240,6 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
             (List.filter
                (fun (entry : Tui_dialog.session_entry) ->
                  entry.parent_id = Some session.Session.id
-                 && not entry.archived
                  && subagent_active state entry.id)
                state.sessions)
         in
