@@ -163,12 +163,14 @@ let () =
 
   (* --- tree/header/footer mouse --- *)
   let state = with_diff ~home:true ~height:20 ~diff_files:files () in
-  let clicked = click 5 0 state in
+  (* tree pane: top edge row 0, source header row 1, help
+     footer three rows above the bottom edge *)
+  let clicked = click 5 1 state in
   check "tree header source click opens source dialog"
     (match clicked.Tui_app.dialog with
      | Some (Tui_app.Diff_source, _) -> true
      | _ -> false);
-  let clicked = click 5 19 state in
+  let clicked = click 5 17 state in
   check "tree help footer click opens help" clicked.Tui_app.diff_help;
   let wheeled, _ =
     step state (`Mouse (`Press (`Scroll `Down), (5, 5), []))

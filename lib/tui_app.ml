@@ -17633,16 +17633,14 @@ let reveal_diff_tree state =
       (match find 0 rows with
        | None -> state
        | Some index ->
-           let docked = diff_docked_at ~width:(width state) state in
-           let header_rows = if docked then 2 else 1 in
-           let compact =
-             diff_is_compact ~width:(diff_view_width state) state
-           in
-           let footer_rows =
-             if not compact then 0 else if docked then 2 else 1
-           in
            let visible =
-             max 1 (height state - header_rows - footer_rows - 1)
+             max 1
+               (Tui_feature.diff_tree_visible_rows
+                  ~height:(height state)
+                  ~help:
+                    (Tui_keybind.keys_for state.screens.keybinds
+                       "diff.help"
+                    <> []))
            in
            let scroll = state.diff_tree_scroll in
            let scroll =
@@ -17900,9 +17898,11 @@ let diff_panel_lines ~width ~height state =
           max 1 (height - header_rows - List.length footer)
         in
         (* diff-viewer-file-tree.tsx rows: rails indent, marker,
-           truncated name, status char at the right edge; the
-           help shortcut is the tree column's footer row, and
-           the row window follows diff_tree_scroll *)
+           truncated name, status char at the right edge. The
+           pane keeps a top-edge row, the source header one row
+           down, a blank margin row, then the scroll rows, with
+           the help footer above the bottom padding row; the row
+           window follows diff_tree_scroll *)
         let tree_rows =
           if not show_tree then []
           else
@@ -17910,7 +17910,17 @@ let diff_panel_lines ~width ~height state =
             Tui_feature.flatten_file_tree ~expanded:state.diff_expanded
               tree
         in
-        let tree_visible = max 0 (view_height - 1) in
+        let tree_help_key =
+          match
+            Tui_keybind.keys_for state.screens.keybinds "diff.help"
+          with
+          | key :: _ -> key
+          | [] -> ""
+        in
+        let tree_visible =
+          Tui_feature.diff_tree_visible_rows ~height
+            ~help:(tree_help_key <> "")
+        in
         let tree_scroll =
           max 0
             (min state.diff_tree_scroll
@@ -17972,14 +17982,8 @@ let diff_panel_lines ~width ~height state =
                  left ^ String.make gap ' ' ^ status ^ "  ")
         in
         let tree_help =
-          let first =
-            match
-              Tui_keybind.keys_for state.screens.keybinds "diff.help"
-            with
-            | key :: _ -> key
-            | [] -> ""
-          in
-          if first = "" then "" else "  " ^ first ^ " help"
+          if tree_help_key = "" then ""
+          else "  " ^ tree_help_key ^ " help"
         in
         let max_scroll = max 0 (List.length body - view_height) in
         let scroll = max 0 (min state.diff_scroll max_scroll) in
@@ -17989,29 +17993,37 @@ let diff_panel_lines ~width ~height state =
                  i >= scroll && i < scroll + view_height)
         in
         let body_width = width - tree_width in
-        let header =
-          if show_tree then
-            pad_line tree_width (header_for tree_width)
-            ^ pad_line body_width ""
-          else header_for width
-        in
-        List.init (header_rows - 1) (fun _ -> pad_line width "")
-        @ header
-          :: List.init view_height (fun i ->
-               let tree_part =
-                 if show_tree then
-                   pad_line tree_width
-                     (if i = view_height - 1 then tree_help
-                      else
-                        Option.value (List.nth_opt tree_lines i)
-                          ~default:"")
-                 else ""
-               in
-               tree_part
-               ^ pad_line body_width
+        if show_tree then
+          (* tree pane geometry (diff-viewer-file-tree.tsx): row
+             0 top edge, row 1 source header beside the first
+             card row, row 2 blank margin, scroll rows from
+             row 3, help three rows above the bottom edge *)
+          List.init height (fun row ->
+              let tree_part =
+                if row = 1 then header_for tree_width
+                else if row >= 3 && row < 3 + tree_visible then
+                  Option.value
+                    (List.nth_opt tree_lines (row - 3))
+                    ~default:""
+                else if tree_help <> "" && row = height - 3 then
+                  tree_help
+                else ""
+              in
+              pad_line tree_width tree_part
+              ^ pad_line body_width
+                  (if row = 0 then ""
+                   else
+                     Option.value
+                       (List.nth_opt body_window (row - 1))
+                       ~default:""))
+        else
+          List.init (header_rows - 1) (fun _ -> pad_line width "")
+          @ header_for width
+            :: List.init view_height (fun i ->
+                 pad_line body_width
                    (Option.value (List.nth_opt body_window i)
                       ~default:""))
-        @ footer
+          @ footer
 
 let plugins_panel_lines ~width ~height state =
   match state.plugin_detail with
@@ -19408,7 +19420,15 @@ let diff_mouse_hit state kind x y =
         Tui_feature.flatten_file_tree ~expanded:state.diff_expanded
           (Tui_feature.build_file_tree files)
     in
-    let tree_visible = max 0 (view_height - 1) in
+    (* tree pane rows sit below its top edge, header and margin
+       rows (diff_panel_lines geometry) *)
+    let tree_help_bound =
+      Tui_keybind.keys_for state.screens.keybinds "diff.help" <> []
+    in
+    let tree_visible =
+      Tui_feature.diff_tree_visible_rows ~height:(h - strip)
+        ~help:tree_help_bound
+    in
     let tree_scroll =
       max 0
         (min state.diff_tree_scroll
@@ -19456,14 +19476,20 @@ let diff_mouse_hit state kind x y =
             else if y < body_y || y >= body_y + view_height then
               (* header/footer are not scrollboxes *)
               Some Diff_noop
-            else if x < pane_x + tree_w then Some Diff_tree_wheel
+            else if x < pane_x + tree_w then
+              (* only the tree scroll rows take the wheel, not
+                 its header, margin or help footer rows *)
+              if y >= strip + 3 && y < strip + 3 + tree_visible then
+                Some Diff_tree_wheel
+              else Some Diff_noop
             else Some Diff_wheel
         | `Press `Right when in_pane && y >= body_y
                              && y < body_y + view_height
                              && not state.diff_help -> (
             let row = y - body_y in
             if x < pane_x + tree_w then
-              if row >= tree_visible then None
+              let row = y - strip - 3 in
+              if row < 0 || row >= tree_visible then None
               else
                 match List.nth_opt tree_rows (tree_scroll + row) with
                 | Some tree_row -> (
@@ -19480,9 +19506,15 @@ let diff_mouse_hit state kind x y =
                 file_anchors)
         | `Release when plain_click && in_pane -> (
             if state.diff_help then Some Diff_help_close
-            else if y = strip + header_rows - 1 then
+            else if
+              y
+              = strip
+                + (if show_tree then 1 else header_rows - 1)
+            then
               (* source switch fills the header left of the count
-                 (and the help "?" when there is no tree/footer) *)
+                 (and the help "?" when there is no tree/footer);
+                 with the tree the header sits one row down,
+                 below the pane's top edge *)
               if show_tree then
                 if x < pane_x + tree_w - count_width - 3 then
                   Some Diff_header_source
@@ -19514,9 +19546,15 @@ let diff_mouse_hit state kind x y =
             else
               let row = y - body_y in
               if x < pane_x + tree_w then
-                if row = view_height - 1 then Some Diff_header_help
+                if tree_help_bound && y = h - 3 then
+                  Some Diff_header_help
                 else
-                  match List.nth_opt tree_rows (tree_scroll + row) with
+                  let row = y - strip - 3 in
+                  if row < 0 || row >= tree_visible then None
+                  else
+                    match
+                      List.nth_opt tree_rows (tree_scroll + row)
+                    with
                   | Some tree_row -> (
                       match tree_row.Tui_feature.row_file_index with
                       | Some index -> Some (Diff_tree_file index)
@@ -20451,7 +20489,14 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   (Tui_feature.build_file_tree
                      state.screens.diff_files)
               in
-              let visible = max 0 (height state - 2) in
+              let visible =
+                Tui_feature.diff_tree_visible_rows
+                  ~height:(height state)
+                  ~help:
+                    (Tui_keybind.keys_for state.screens.keybinds
+                       "diff.help"
+                    <> [])
+              in
               ( open_panel
                   {
                     state with
