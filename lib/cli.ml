@@ -32119,19 +32119,7 @@ let wizard_run ~help_for args =
     if not run then 0
     else begin
       let argv = Array.of_list (Sys.executable_name :: List.tl line) in
-      if Platform.is_real_android then begin
-        (* Direct execve of the app-data binary is SELinux-
-           denied on real Android/Termux; spawn rewrites to
-           linker64.  Wait and mirror the exit code. *)
-        let pid =
-          Platform.Process.create_process Sys.executable_name argv
-            Unix.stdin Unix.stdout Unix.stderr
-        in
-        match snd (Unix.waitpid [] pid) with
-        | Unix.WEXITED code -> code
-        | Unix.WSIGNALED signal | Unix.WSTOPPED signal -> 128 + signal
-      end
-      else Unix.execv Sys.executable_name argv
+      Platform.Process.exec_self argv
     end
   with Wizard_quit ->
     Printf.printf "\n%s\n%!" (wizard_annotate "Wizard cancelled." [ wizard_red ]);

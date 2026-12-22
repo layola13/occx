@@ -112,6 +112,26 @@ let is_real_android =
       in
       contains 0)
 
+(* ---------- Android/Termux unified interface ----------
+
+   All Android host logic lives here and in [Process] below:
+   detection (Termux prefix, real device vs termux-docker),
+   the linker64 exec rewrite for app-data binaries (SELinux
+   W^X), and self re-exec.  Callers use [Android.is_real] /
+   [Process.create_process*] / [Process.exec_self] and never
+   spell linker64, build.prop or PREFIX themselves.  The
+   ELF-shape half (static-pie + PT_PHDR + -z norelro + argv
+   entry stub) is build-time: bin/link_flags.ml,
+   sqrequest/link_flags.ml, .github/scripts/android-entry.S,
+   gated by bench/android_sim_gate.py.  See docs/ANDROID.md. *)
+module Android = struct
+  let prefix = termux_prefix
+  let is_termux = is_termux
+  let is_android = is_android
+  let is_real = is_real_android
+  let linker64 = "/system/bin/linker64"
+end
+
 (* process.platform spelling. *)
 let node_platform =
   match os with
@@ -1061,6 +1081,23 @@ let create_process prog argv stdin stdout stderr =
   | Some _ when (not is_windows) && is_real_android ->
       spawn ~prog ~argv ~stdin ~stdout ~stderr ()
   | _ -> Unix.create_process prog argv stdin stdout stderr
+
+(* Re-exec this binary with [argv]: Unix.execv everywhere
+   except real Android, where direct execve of the app-data
+   binary is SELinux-denied -- spawn (linker64 rewrite),
+   wait, and mirror the exit code (128+signal).  Never
+   returns on the execv path. *)
+let exec_self argv =
+  if Android.is_real then begin
+    let pid =
+      create_process Sys.executable_name argv Unix.stdin Unix.stdout
+        Unix.stderr
+    in
+    match snd (Unix.waitpid [] pid) with
+    | Unix.WEXITED code -> code
+    | Unix.WSIGNALED signal | Unix.WSTOPPED signal -> 128 + signal
+  end
+  else Unix.execv Sys.executable_name argv
 
 (* Fork a child running [f] (daemon-in-process): Unix only.
    Windows raises [Failure]; callers must have a re-exec path
