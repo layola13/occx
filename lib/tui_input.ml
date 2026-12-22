@@ -840,7 +840,7 @@ let filter_options mode query options =
                    shown
                    ^ String.make
                        (max 0
-                          (String.length opt.display - String.length shown))
+                          (utf16_length opt.display - utf16_length shown))
                        ' ';
                })
   end
@@ -1027,9 +1027,11 @@ let refresh_autocomplete state candidates =
       | Directory -> fst (directory_options candidates query)
       | Command ->
           let commands =
+            (* command_items sorts by localeCompare, not bytes:
+               "/a" before "/A", punctuation before digits *)
             List.sort
               (fun (a : completion_option) (b : completion_option) ->
-                String.compare a.display b.display)
+                Fuzzy.locale_compare a.display b.display)
               candidates.commands
           in
           if query = "" then commands

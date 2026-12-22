@@ -7,13 +7,34 @@
 let max_local_attachment_bytes = 20 * 1024 * 1024
 let max_pasted_filepaths = 32
 
-let mime_of_path path =
-  let ext =
-    match String.rindex_opt path '.' with
-    | Some i ->
-        String.lowercase_ascii (String.sub path i (String.length path - i))
-    | None -> ""
+(* Path::extension: the suffix after the last dot of the final
+   component; a dotfile named ".png" has no extension, and a
+   trailing separator does not hide one ("a.png/" is a png). *)
+let extension_of_path path =
+  let rec trim_end i =
+    if i > 0 && (path.[i - 1] = '/' || path.[i - 1] = '\\') then
+      trim_end (i - 1)
+    else i
   in
+  let stop = trim_end (String.length path) in
+  let rec component_start i =
+    if i <= 0 then 0
+    else if path.[i - 1] = '/' || path.[i - 1] = '\\' then i
+    else component_start (i - 1)
+  in
+  let start = component_start stop in
+  let rec dot i =
+    if i <= start then None
+    else if path.[i - 1] = '.' then Some (i - 1)
+    else dot (i - 1)
+  in
+  match dot stop with
+  | Some i when i > start ->
+      String.lowercase_ascii (String.sub path i (stop - i))
+  | _ -> ""
+
+let mime_of_path path =
+  let ext = extension_of_path path in
   match ext with
   | ".avif" -> Some "image/avif"
   | ".gif" -> Some "image/gif"
@@ -44,9 +65,9 @@ type attachment =
   | Svg_text of { content : string; filename : string }
   | File_data of { uri : string; filename : string; path : string }
 
-(* pathToFileURL / reference-completion.ts serverFileURL:
-   percent-encode everything outside the unreserved set and the
-   path separator; a Windows drive or UNC server path (a remote
+(* pathToFileURL / reference-completion.ts serverFileURL: the path
+   resolved first, then Node's URL path percent-encode set plus %
+   and backslash; a Windows drive or UNC server path (a remote
    reference root) keeps its flavor: file:///C:/... or
    file://server/share/... *)
 let file_url_of_path path =
@@ -63,24 +84,52 @@ let file_url_of_path path =
         || (path.[0] = '/' && path.[1] = '/'
             && String.length path > 2 && path.[2] <> '/'))
   in
+  (* pathToFileURL's encode set: control bytes, non-ASCII bytes and
+     the quote, hash, percent, angle, question, backtick, brace and
+     backslash characters; the rest stays literal. *)
   let encode text =
     let buf = Buffer.create (String.length text + 8) in
     String.iter
       (fun c ->
+        let code = Char.code c in
         if
-          is_alpha c
-          || (c >= '0' && c <= '9')
-          || c = '/' || c = '-' || c = '_' || c = '.' || c = '~'
-          || c = ':'
-        then Buffer.add_char buf c
-        else Buffer.add_string buf (Printf.sprintf "%%%02X" (Char.code c)))
+          code <= 0x20 || code >= 0x7f
+          || String.contains "\"#%<>?`{}\\" c
+        then Buffer.add_string buf (Printf.sprintf "%%%02X" code)
+        else Buffer.add_char buf c)
       text;
     Buffer.contents buf
   in
+  (* path.resolve: "." and ".." segments fold lexically, a trailing
+     separator survives. [keep] leading segments (a drive or a UNC
+     host/share) are never folded away. *)
+  let resolve_segments ~keep ~trailing segments =
+    let rec go kept = function
+      | [] -> List.rev kept
+      | ("" | ".") :: rest -> go kept rest
+      | ".." :: rest -> (
+          match kept with
+          | _ :: tail when List.length kept > keep -> go tail rest
+          | _ -> go kept rest)
+      | segment :: rest -> go (segment :: kept) rest
+    in
+    let resolved = go [] segments in
+    "/" ^ String.concat "/" resolved
+    ^ if trailing && resolved <> [] then "/" else ""
+  in
+  let trailing_slash text =
+    String.length text > 0
+    && (text.[String.length text - 1] = '/'
+       || text.[String.length text - 1] = '\\')
+  in
   if windows_drive then
-    "file:///"
+    let slashed =
+      String.map (fun c -> if c = '\\' then '/' else c) path
+    in
+    "file://"
     ^ encode
-        (String.map (fun c -> if c = '\\' then '/' else c) path)
+        (resolve_segments ~keep:1 ~trailing:(trailing_slash path)
+           (String.split_on_char '/' slashed))
   else if unc then
     let normalized =
       String.map (fun c -> if c = '\\' then '/' else c) path
@@ -89,10 +138,14 @@ let file_url_of_path path =
     (match String.index_opt rest '/' with
      | None -> "file://" ^ encode rest ^ "/"
      | Some slash ->
-         "file://"
-         ^ encode (String.sub rest 0 slash)
+         let host = String.sub rest 0 slash in
+         let tail =
+           String.sub rest slash (String.length rest - slash)
+         in
+         "file://" ^ encode host
          ^ encode
-             (String.sub rest slash (String.length rest - slash)))
+             (resolve_segments ~keep:1 ~trailing:(trailing_slash path)
+                (String.split_on_char '/' tail)))
   else
     let absolute =
       if Filename.is_relative path then
@@ -100,11 +153,64 @@ let file_url_of_path path =
       else path
     in
     (* a POSIX path's backslash is a filename byte, encoded *)
-    "file://" ^ encode absolute
+    "file://"
+    ^ encode
+        (resolve_segments ~keep:0 ~trailing:(trailing_slash path)
+           (String.split_on_char '/' absolute))
 
 let absolute_path path =
   if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
   else path
+
+(* String::from_utf8_lossy: valid sequences copy verbatim, each
+   maximal invalid subpart becomes one U+FFFD. *)
+let utf8_lossy text =
+  let n = String.length text in
+  let byte i = Char.code text.[i] in
+  let buf = Buffer.create n in
+  let rec go i =
+    if i < n then
+      let b = byte i in
+      if b < 0x80 then begin
+        Buffer.add_char buf text.[i];
+        go (i + 1)
+      end
+      else
+        let width, lo, hi =
+          if b >= 0xC2 && b <= 0xDF then (2, 0x80, 0xBF)
+          else if b = 0xE0 then (3, 0xA0, 0xBF)
+          else if b = 0xED then (3, 0x80, 0x9F)
+          else if b >= 0xE1 && b <= 0xEF then (3, 0x80, 0xBF)
+          else if b = 0xF0 then (4, 0x90, 0xBF)
+          else if b = 0xF4 then (4, 0x80, 0x8F)
+          else if b >= 0xF1 && b <= 0xF3 then (4, 0x80, 0xBF)
+          else (0, 0, 0)
+        in
+        if width = 0 then begin
+          Buffer.add_string buf "\xef\xbf\xbd";
+          go (i + 1)
+        end
+        else
+          let rec valid k =
+            if k >= width then width
+            else if i + k >= n then k
+            else
+              let c = byte (i + k) in
+              let lo, hi = if k = 1 then (lo, hi) else (0x80, 0xBF) in
+              if c >= lo && c <= hi then valid (k + 1) else k
+          in
+          let matched = valid 1 in
+          if matched = width then begin
+            Buffer.add_substring buf text i width;
+            go (i + width)
+          end
+          else begin
+            Buffer.add_string buf "\xef\xbf\xbd";
+            go (i + matched)
+          end
+  in
+  go 0;
+  Buffer.contents buf
 
 (* readPastedAttachment: with rich media a video stays a path (stat
    only, read at send); otherwise readLocalAttachment rejects it. *)
@@ -137,7 +243,13 @@ let read_local ?(video = false) path max_bytes =
   | Some "image/svg+xml" -> (
       match read_bounded path max_bytes with
       | Some content ->
-          Some (Svg_text { content; filename = Filename.basename path })
+          (* readLocalAttachment: the SVG as lossy UTF-8 text; an
+             empty one, or one the lossy decode grows past the
+             budget, does not attach. *)
+          let content = utf8_lossy content in
+          if content = "" || String.length content > max_bytes then None
+          else
+            Some (Svg_text { content; filename = Filename.basename path })
       | None -> None)
   | Some mime -> (
       match read_bounded path max_bytes with
@@ -154,8 +266,75 @@ let read_local ?(video = false) path max_bytes =
                })
       | None -> None)
 
+(* decodeFileURL (non-win32): a local file:// URL as a path; None
+   for a foreign host, an encoded separator, or a malformed escape,
+   so the caller keeps the pasted text as it stands. The URL's
+   query and fragment are not part of the path. *)
+let decode_file_url value =
+  if String.length value < 7 || String.sub value 0 7 <> "file://" then None
+  else
+    let rest = String.sub value 7 (String.length value - 7) in
+    let path =
+      match String.index_opt rest '/' with
+      | None -> if rest = "" || rest = "localhost" then Some "/" else None
+      | Some slash ->
+          let host = String.sub rest 0 slash in
+          if host = "" || host = "localhost" then
+            Some (String.sub rest slash (String.length rest - slash))
+          else None
+    in
+    match path with
+    | None -> None
+    | Some path ->
+        let path =
+          let stop =
+            match (String.index_opt path '?', String.index_opt path '#') with
+            | Some a, Some b -> min a b
+            | Some a, None -> a
+            | None, Some b -> b
+            | None, None -> String.length path
+          in
+          String.sub path 0 stop
+        in
+        let lower = String.lowercase_ascii path in
+        let contains sub =
+          let rec go i =
+            i + String.length sub <= String.length lower
+            && (String.sub lower i (String.length sub) = sub || go (i + 1))
+          in
+          go 0
+        in
+        if contains "%2f" || contains "%5c" then None
+        else
+          let buf = Buffer.create (String.length path) in
+          let hex c =
+            if c >= '0' && c <= '9' then Some (Char.code c - Char.code '0')
+            else if c >= 'a' && c <= 'f' then
+              Some (Char.code c - Char.code 'a' + 10)
+            else if c >= 'A' && c <= 'F' then
+              Some (Char.code c - Char.code 'A' + 10)
+            else None
+          in
+          let rec go i =
+            if i >= String.length path then Some (Buffer.contents buf)
+            else if path.[i] = '%' then
+              if i + 2 >= String.length path then None
+              else
+                match (hex path.[i + 1], hex path.[i + 2]) with
+                | Some hi, Some lo ->
+                    Buffer.add_char buf (Char.chr (hi * 16 + lo));
+                    go (i + 3)
+                | _ -> None
+            else begin
+              Buffer.add_char buf path.[i];
+              go (i + 1)
+            end
+          in
+          go 0
+
 (* normalizePastedFilepath (non-win32): strip quotes, file:// decode,
-   WSL drive mapping, backslash unescape *)
+   WSL drive mapping, backslash unescape (a backslash before a line
+   terminator is not an escape, as /\\(.)/ stops there) *)
 let normalize_filepath value =
   let raw =
     let n = String.length value in
@@ -168,81 +347,92 @@ let normalize_filepath value =
     done;
     String.sub value !a (!b - !a)
   in
-  if String.length raw >= 7 && String.sub raw 0 7 = "file://" then
-    let rest = String.sub raw 7 (String.length raw - 7) in
-    let path =
-      if String.length rest >= 9 && String.sub rest 0 9 = "localhost" then
-        String.sub rest 9 (String.length rest - 9)
-      else rest
-    in
-    (* percent-decode, reject encoded separators like the original *)
-    let lower = String.lowercase_ascii path in
-    let contains sub =
-      let rec go i =
-        i + String.length sub <= String.length lower
-        && (String.sub lower i (String.length sub) = sub || go (i + 1))
-      in
-      go 0
-    in
-    if contains "%2f" || contains "%5c" then raw
-    else
-      let buf = Buffer.create (String.length path) in
-      let rec go i =
-        if i < String.length path then
-          if
-            path.[i] = '%' && i + 2 < String.length path
-          then
-            match int_of_string_opt ("0x" ^ String.sub path (i + 1) 2) with
-            | Some c ->
-                Buffer.add_char buf (Char.chr c);
-                go (i + 3)
-            | None ->
-                Buffer.add_char buf path.[i];
-                go (i + 1)
-          else begin
-            Buffer.add_char buf path.[i];
-            go (i + 1)
-          end
-      in
-      go 0;
-      Buffer.contents buf
-  else if
-    String.length raw >= 3
-    && raw.[1] = ':'
-    && (raw.[2] = '\\' || raw.[2] = '/')
-    && ((raw.[0] >= 'A' && raw.[0] <= 'Z') || (raw.[0] >= 'a' && raw.[0] <= 'z'))
-  then
-    "/mnt/"
-    ^ String.make 1 (Char.lowercase_ascii raw.[0])
-    ^ "/"
-    ^ String.map
-        (fun c -> if c = '\\' then '/' else c)
-        (String.sub raw 3 (String.length raw - 3))
-  else
-    let buf = Buffer.create (String.length raw) in
-    let rec go i =
-      if i < String.length raw then
-        if raw.[i] = '\\' && i + 1 < String.length raw then begin
-          Buffer.add_char buf raw.[i + 1];
-          go (i + 2)
-        end
-        else begin
-          Buffer.add_char buf raw.[i];
-          go (i + 1)
-        end
-    in
-    go 0;
-    Buffer.contents buf
+  match decode_file_url raw with
+  | Some path -> path
+  | None ->
+      if
+        String.length raw >= 3
+        && raw.[1] = ':'
+        && (raw.[2] = '\\' || raw.[2] = '/')
+        && ((raw.[0] >= 'A' && raw.[0] <= 'Z')
+           || (raw.[0] >= 'a' && raw.[0] <= 'z'))
+      then
+        "/mnt/"
+        ^ String.make 1 (Char.lowercase_ascii raw.[0])
+        ^ "/"
+        ^ String.map
+            (fun c -> if c = '\\' then '/' else c)
+            (String.sub raw 3 (String.length raw - 3))
+      else
+        let buf = Buffer.create (String.length raw) in
+        let line_terminator i =
+          raw.[i] = '\n' || raw.[i] = '\r'
+          || (i + 2 < String.length raw
+              && raw.[i] = '\xe2' && raw.[i + 1] = '\x80'
+              && (raw.[i + 2] = '\xa8' || raw.[i + 2] = '\xa9'))
+        in
+        let rec go i =
+          if i < String.length raw then
+            if
+              raw.[i] = '\\' && i + 1 < String.length raw
+              && not (line_terminator (i + 1))
+            then begin
+              Buffer.add_char buf raw.[i + 1];
+              go (i + 2)
+            end
+            else begin
+              Buffer.add_char buf raw.[i];
+              go (i + 1)
+            end
+        in
+        go 0;
+        Buffer.contents buf
 
-(* parsePastedFilepaths: shell-ish split with quotes/escapes *)
+(* parsePastedFilepaths: shell-ish split with quotes/escapes.
+   Comment lines of a file:// list are skipped, and each path is
+   only file://-decoded: the WSL drive mapping and quote stripping
+   of normalizePastedFilepath apply to a single pasted path, not to
+   entries of a list. Empty for an open quote or over 32 paths. *)
 let parse_filepaths value =
+  let contains_file_url =
+    let rec go i =
+      i + 7 <= String.length value
+      && (String.sub value i 7 = "file://" || go (i + 1))
+    in
+    go 0
+  in
+  let value =
+    if not contains_file_url then value
+    else
+      String.split_on_char '\n' value
+      |> List.filter_map (fun line ->
+             let line =
+               if String.ends_with ~suffix:"\r" line then
+                 String.sub line 0 (String.length line - 1)
+               else line
+             in
+             let rec skip i =
+               if
+                 i < String.length line
+                 && (line.[i] = ' ' || line.[i] = '\t' || line.[i] = '\r'
+                    || line.[i] = '\x0b' || line.[i] = '\x0c')
+               then skip (i + 1)
+               else i
+             in
+             let start = skip 0 in
+             if start < String.length line && line.[start] = '#' then None
+             else Some line)
+      |> String.concat "\n"
+  in
   let result = ref [] in
   let current = Buffer.create 64 in
   let quote = ref None in
   let ok = ref true in
   let push () =
     if Buffer.length current > 0 then begin
-      result := normalize_filepath (Buffer.contents current) :: !result;
+      let path = Buffer.contents current in
+      result :=
+        Option.value (decode_file_url path) ~default:path :: !result;
       Buffer.clear current
     end
   in
@@ -273,7 +463,10 @@ let parse_filepaths value =
             Buffer.add_char current value.[i + 1];
             go (i + 2)
           end
-          else if c = ' ' || c = '\t' || c = '\n' || c = '\r' then begin
+          else if
+            c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\x0b'
+            || c = '\x0c'
+          then begin
             push ();
             if List.length !result > max_pasted_filepaths then ok := false;
             go (i + 1)
@@ -291,15 +484,37 @@ let parse_filepaths value =
     else List.rev !result
   end
 
+let is_web_url path =
+  (String.length path >= 7 && String.sub path 0 7 = "http://")
+  || (String.length path >= 8 && String.sub path 0 8 = "https://")
+
+let is_video_mime mime =
+  String.length mime >= 6 && String.sub mime 0 6 = "video/"
+
+(* mayAttach: whether the paste names files resolve could attach,
+   by extension alone; reads nothing. The paste flow only warns
+   about an oversized video when this holds. *)
+let may_attach ?(video = false) text =
+  let pasted = String.trim text in
+  let filepath = normalize_filepath pasted in
+  if is_web_url filepath then false
+  else
+    let attachable path =
+      match mime_of_path path with
+      | Some mime -> (not (is_video_mime mime)) || video
+      | None -> false
+    in
+    if attachable filepath then true
+    else
+      let paths = parse_filepaths pasted in
+      List.length paths > 1 && List.for_all attachable paths
+
 (* resolvePastedAttachments: single path, else multi-path within the
    shared 20MB budget; any failure leaves the paste as text *)
 let resolve_pasted ?(video = false) text =
   let pasted = String.trim text in
   let filepath = normalize_filepath pasted in
-  if
-    (String.length filepath >= 7 && String.sub filepath 0 7 = "http://")
-    || (String.length filepath >= 8 && String.sub filepath 0 8 = "https://")
-  then None
+  if is_web_url filepath then None
   else
     match read_local ~video filepath max_local_attachment_bytes with
     | Some attachment -> Some [ attachment ]
@@ -322,8 +537,22 @@ let resolve_pasted ?(video = false) text =
                           (* video: budget on the stat size *)
                           (try (Unix.stat path).Unix.st_size with _ -> 0)
                       | File_data { uri; _ } ->
-                          (* base64 inflates 4/3; budget on raw approx *)
-                          String.length uri * 3 / 4
+                          (* the shared budget counts raw bytes: the
+                             base64 payload decoded, padding off *)
+                          let payload =
+                            match String.index_opt uri ',' with
+                            | Some comma ->
+                                String.sub uri (comma + 1)
+                                  (String.length uri - comma - 1)
+                            | None -> ""
+                          in
+                          let padding =
+                            if String.ends_with ~suffix:"==" payload then 2
+                            else if String.ends_with ~suffix:"=" payload
+                            then 1
+                            else 0
+                          in
+                          String.length payload / 4 * 3 - padding
                     in
                     go (remaining - size) (attachment :: acc) rest)
           in
@@ -331,11 +560,14 @@ let resolve_pasted ?(video = false) text =
 
 (* oversizedPastedVideo: the video that takes an otherwise
    attachable paste over the limit, so the paste stays text and the
-   caller can warn. *)
+   caller can warn. The first file that crosses the limit decides:
+   when it is not a video there is no warning, even if a later
+   video also crosses, and a single-path reading whose sizes are
+   known settles the question without the list reading. *)
 let oversized_video text =
   let pasted = String.trim text in
   let check files =
-    if files = [] then None
+    if files = [] then `Unknown
     else
       let sizes =
         List.map
@@ -350,26 +582,27 @@ let oversized_video text =
                 with _ -> None))
           files
       in
-      if List.exists Option.is_none sizes then None
+      if List.exists Option.is_none sizes then `Unknown
       else
-        let total = ref 0 in
-        List.find_map
-          (fun (file, size) ->
-            total := !total + Option.value size ~default:0;
-            if
-              !total > max_local_attachment_bytes
-              &&
-              match mime_of_path file with
-              | Some mime ->
-                  String.length mime >= 6 && String.sub mime 0 6 = "video/"
-              | None -> false
-            then Some file
-            else None)
-          (List.combine files sizes)
+        let rec go total = function
+          | [] -> `Settled None
+          | (file, size) :: rest ->
+              let total = total + Option.value size ~default:0 in
+              if total > max_local_attachment_bytes then
+                `Settled
+                  (match mime_of_path file with
+                   | Some mime when is_video_mime mime -> Some file
+                   | _ -> None)
+              else go total rest
+        in
+        go 0 (List.combine files sizes)
   in
   match check [ normalize_filepath pasted ] with
-  | Some _ as found -> found
-  | None -> check (parse_filepaths pasted)
+  | `Settled found -> found
+  | `Unknown -> (
+      match check (parse_filepaths pasted) with
+      | `Settled found -> found
+      | `Unknown -> None)
 
 (* promptAttachmentLabel: [Image N]/[PDF N]/[Video N], N past
    highest existing; a pasted local video stays file: until sent.
@@ -388,6 +621,7 @@ let label_for ?name files uri =
       let lower = String.lowercase_ascii uri in
       String.length lower >= 5
       && String.sub lower 0 5 = "file:"
+      && not (String.contains uri '\n' || String.contains uri '\r')
       && List.exists
            (fun ext ->
              let n = String.length lower and m = String.length ext in
@@ -419,13 +653,24 @@ let label_for ?name files uri =
               && String.sub label 0 (String.length prefix) = prefix
               && label.[String.length label - 1] = ']'
             then
-              match
-                int_of_string_opt
-                  (String.sub label (String.length prefix)
-                     (String.length label - String.length prefix - 1))
-              with
-              | Some n -> max acc n
-              | None -> acc
+              let digits =
+                String.sub label (String.length prefix)
+                  (String.length label - String.length prefix - 1)
+              in
+              if
+                digits <> ""
+                && String.for_all (fun c -> c >= '0' && c <= '9') digits
+              then
+                (* u64 in the original; saturate rather than fail *)
+                let value = ref 0 in
+                String.iter
+                  (fun c ->
+                    value :=
+                      min 1000000000
+                        (!value * 10 + (Char.code c - Char.code '0')))
+                  digits;
+                max acc !value
+              else acc
             else acc)
           0 files
       in
@@ -621,7 +866,13 @@ let data_media_uri uri =
   (* ^data:((?:video|image)/[^;,]+);base64, *)
   if String.length uri < 5 || String.sub uri 0 5 <> "data:" then None
   else
-    match String.index_opt uri ';' with
+    let semi =
+      match (String.index_opt uri ';', String.index_opt uri ',') with
+      | Some a, Some b -> Some (min a b)
+      | Some _ as found, None -> found
+      | None, found -> found
+    in
+    match semi with
     | None -> None
     | Some semi ->
         let mime = String.sub uri 5 (semi - 5) in
@@ -722,11 +973,12 @@ let mention_uri (m : Tui_input.mention) =
   match parsed.line_range with
   | None -> uri
   | Some (start_line, end_line) ->
+      (* file_item: &end= rides whenever the range has an end,
+         a single line "#7" included; only "#7-" omits it *)
       uri ^ "?start=" ^ string_of_int start_line
       ^ (match end_line with
-         | Some end_line when end_line <> start_line ->
-             "&end=" ^ string_of_int end_line
-         | _ -> "")
+         | Some end_line -> "&end=" ^ string_of_int end_line
+         | None -> "")
 
 let entry_to_json (entry : Tui_input.history_entry) =
   let pasted =
@@ -1096,17 +1348,31 @@ let kept_uri (f : Tui_input.file_chip) =
                         || String.sub mime 0 6 = "image/") ->
                   mime
               | _ ->
+                  let ext = extension_of_path path in
                   let ext =
-                    match String.rindex_opt path '.' with
-                    | Some i ->
-                        String.lowercase_ascii
-                          (String.sub path (i + 1)
-                             (String.length path - i - 1))
-                    | None -> ""
+                    if String.length ext > 0 && ext.[0] = '.' then
+                      String.sub ext 1 (String.length ext - 1)
+                    else ext
                   in
                   "video/" ^ ext
             in
             Some ("data:" ^ mime ^ ";base64," ^ base64 content))
+
+(* sendable: kept file:// attachments that cannot be read again
+   are left out of the submit and named in a warning, by their
+   file name or the basename of their path/uri. *)
+let unreadable_names (files : Tui_input.file_chip list) =
+  List.filter_map
+    (fun (f : Tui_input.file_chip) ->
+      match kept_uri f with
+      | Some _ -> None
+      | None ->
+          Some
+            (match f.name with
+             | Some name -> name
+             | None ->
+                 Filename.basename (Option.value f.path ~default:f.uri)))
+    files
 
 (* Submit files payload (PromptInput.FileAttachment shape) *)
 let files_json (files : Tui_input.file_chip list) =

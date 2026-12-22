@@ -10816,7 +10816,9 @@ let rec apply_paste_text state text =
   match Prompt_attach.resolve_pasted ~video text with
   | None ->
       let state =
-        if video then
+        (* paste_input_text warns only when the paste names
+           attachable files (may_attach) yet resolves to none *)
+        if video && Prompt_attach.may_attach ~video text then
           match Prompt_attach.oversized_video text with
           | Some file ->
               show_toast state
@@ -10939,7 +10941,23 @@ and step_input state key =
        | [] -> ());
       match mode with
       | Tui_input.Shell -> (state, Shell_command text)
-      | Tui_input.Normal -> submit_prompt ~files ~mentions:submitted_mentions state text)
+      | Tui_input.Normal ->
+          (* sendable: kept attachments that cannot be read again
+             are dropped from the submit and named in a warning *)
+          let state =
+            match Prompt_attach.unreadable_names files with
+            | [] -> state
+            | names ->
+                show_toast state
+                  (Tui_screens.toast_make
+                     ~variant:Tui_screens.Toast_warning
+                     (Printf.sprintf
+                        "Could not read %s again, so the prompt was sent \
+                         without %s"
+                        (String.concat ", " names)
+                        (if List.length names = 1 then "it" else "them")))
+          in
+          submit_prompt ~files ~mentions:submitted_mentions state text)
 
 (* --- connect subview key handling --- *)
 
