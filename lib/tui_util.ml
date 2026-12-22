@@ -2032,6 +2032,7 @@ let money amount =
    this, unlike the Context/prompt-footer money above. *)
 let format_dollars amount =
   if amount > 0. && amount < 0.01 then "<$0.01"
+  else if amount = 0. && Float.sign_bit amount then "-$0"
   else if Float.is_integer amount then
     let grouped = money amount in
     String.sub grouped 0 (String.length grouped - 3)
