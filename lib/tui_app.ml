@@ -15083,33 +15083,43 @@ and step_input state key =
   | Tui_input.Enter
     when Tui_input.trim_unicode state.input.Tui_input.text = ""
          && state.input.Tui_input.autocomplete = None
-         && queued_for_current state <> [] ->
-      (* onEmptySubmit: blank Enter steers the next queued
-         prompt. In normal mode submitInner runs the agent/model
-         checks first; a blank shell Enter promotes directly. *)
-      if
-        state.input.Tui_input.mode = Tui_input.Normal
-        && (tui state).Tui.agent = ""
-      then (state, Continue)
-      else if
-        state.input.Tui_input.mode = Tui_input.Normal
-        && (tui state).Tui.model = ""
-      then prompt_model_warning state
-      else if
-        state.input.Tui_input.mode = Tui_input.Normal
-        && model_unavailable state <> None
-      then model_unavailable_toast state
-      else
-      let index, entry = List.hd (queued_for_current state) in
-      !pending_update_hook entry.pending_session_id entry.pending_id
-        `Steer;
-      let queued =
-        List.mapi
-          (fun i e ->
-            if i = index then { e with pending_delivery = Steer } else e)
-          state.queued
+         && (queued_for_current state <> []
+            || (not (is_home state)
+               && state.input.Tui_input.mode = Tui_input.Normal)) ->
+      (* submitInner blank path: only home, shell mode and queue
+         delivery return through onEmptySubmit before the
+         agent/model checks. A blank normal Enter in a session
+         runs those checks and commitSelection even when no
+         queued prompt is waiting to steer, then hands off to
+         onEmptySubmit; the whitespace draft itself stays. A
+         blank shell Enter promotes directly. *)
+      let session_normal =
+        (not (is_home state))
+        && state.input.Tui_input.mode = Tui_input.Normal
       in
-      ({ state with queued }, Continue)
+      if session_normal && (tui state).Tui.agent = "" then
+        (state, Continue)
+      else if session_normal && (tui state).Tui.model = "" then
+        prompt_model_warning state
+      else if session_normal && model_unavailable state <> None then
+        model_unavailable_toast state
+      else begin
+        if session_normal then commit_model_selection state;
+        match queued_for_current state with
+        | [] -> (state, Continue)
+        | (index, entry) :: _ ->
+            !pending_update_hook entry.pending_session_id
+              entry.pending_id `Steer;
+            let queued =
+              List.mapi
+                (fun i e ->
+                  if i = index then
+                    { e with pending_delivery = Steer }
+                  else e)
+                state.queued
+            in
+            ({ state with queued }, Continue)
+      end
   | _ ->
   let submitted_mentions = state.input.Tui_input.mentions in
   let history_before = state.input.Tui_input.history in
