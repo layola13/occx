@@ -1241,7 +1241,19 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
           let open_end = ticks i in
           let count = open_end - i in
           let delim = String.make count '`' in
-          match find_close delim open_end with
+          (* code spans have no flanking rule: `` ` x ` `` closes,
+             and the closing run is exactly [count] backticks *)
+          let code_close =
+            let rec go j =
+              if j >= stop then None
+              else if text.[j] = '`' then
+                let e = ticks j in
+                if e - j = count then Some j else go e
+              else go (j + 1)
+            in
+            go open_end
+          in
+          match code_close with
           | Some j when j + count <= stop ->
               let inner = String.sub text open_end (j - open_end) in
               let inner =
@@ -1306,7 +1318,12 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                             (span ~underline:true md.link_text
                                ("[" ^ label ^ "]"))
                         else if img then begin
-                          Buffer.add_string buf (span ~underline:true md.link_text label);
+                          let lb = Buffer.create 32 in
+                          render lb (open_i + 1)
+                            (open_i + 1 + String.length label);
+                          Buffer.add_string buf
+                            (span ~underline:true md.link_text
+                               (Buffer.contents lb));
                           if lab2 <> "" then
                             Buffer.add_string buf
                               (span ~underline:true md.link_text
@@ -1343,8 +1360,11 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
           | Some (label, url, after) when after <= stop ->
               (match mode with
                | Rendered ->
+                   let label_buf = Buffer.create 32 in
+                   render label_buf (i + 2) (i + 2 + String.length label);
                    Buffer.add_string buf
-                     (span ~underline:true md.link_text label)
+                     (span ~underline:true md.link_text
+                        (Buffer.contents label_buf))
                | Source ->
                    Buffer.add_string buf
                      (span ~underline:true md.link_text ("![" ^ label ^ "]"));
@@ -1483,6 +1503,27 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                      (span theme.Tui_theme.text_muted
                         (String.sub text i (j + 2 - i))));
               go (j + 2)
+          | _ ->
+              plain i (i + 1);
+              go (i + 1)
+        end
+        else if
+          c = '~' && i + 1 < stop && text.[i + 1] <> '~'
+          && not (is_space text.[i + 1])
+        then begin
+          match find_close "~" (i + 1) with
+          | Some j when j + 1 <= stop ->
+              (match mode with
+               | Rendered ->
+                   Buffer.add_string buf
+                     (nested theme.Tui_theme.text_muted ~bold:bold_base
+                        ~italic:italic_base ~underline:underline_base
+                        (String.sub text (i + 1) (j - i - 1)))
+               | Source ->
+                   Buffer.add_string buf
+                     (span theme.Tui_theme.text_muted
+                        (String.sub text i (j + 1 - i))));
+              go (j + 1)
           | _ ->
               plain i (i + 1);
               go (i + 1)
@@ -2449,7 +2490,9 @@ let heading_level line =
         if i >= 0 && raw.[i] = '#' then hashes (i - 1) else i
       in
       let e = hashes (len - 1) in
-      if e < len - 1 && e >= 0 && raw.[e] = ' ' then trim (String.sub raw 0 e)
+      if len > 0 && e < 0 then "" (* "# #" / "## ##": closing sequence only *)
+      else if e < len - 1 && e >= 0 && raw.[e] = ' ' then
+        trim (String.sub raw 0 e)
       else raw
     in
     Some (level, raw)
@@ -2457,7 +2500,15 @@ let heading_level line =
 
 (* thematic break: ---, ***, ___, - - -, * * * (3+ of the same
    marker, spaces allowed between) *)
+let leading_spaces line =
+  let rec go i =
+    if i < String.length line && line.[i] = ' ' then go (i + 1) else i
+  in
+  go 0
+
 let is_hr line =
+  if leading_spaces line > 3 then false
+  else
   let t = trim line in
   let n = String.length t in
   if n < 3 then false
@@ -2475,6 +2526,8 @@ let is_hr line =
 
 (* setext heading underline: === (h1) / --- (h2) under a paragraph *)
 let setext_level line =
+  if leading_spaces line > 3 then None
+  else
   let t = trim line in
   let n = String.length t in
   if n = 0 then None
@@ -2483,16 +2536,28 @@ let setext_level line =
   else None
 
 let list_item line =
-  let t = line in
-  let indent =
-    let rec go i =
-      if i < String.length t && t.[i] = ' ' then go (i + 1) else i
-    in
-    go 0
+  let indent = leading_spaces line in
+  let rest = String.sub line indent (String.length line - indent) in
+  let after_marker i =
+    (* marker at [0..i): EOL (empty item) or spaces/tabs then content *)
+    let n = String.length rest in
+    if i >= n then Some ""
+    else if rest.[i] = ' ' || rest.[i] = '\t' then
+      let rec skip j =
+        if j < n && (rest.[j] = ' ' || rest.[j] = '\t') then skip (j + 1)
+        else j
+      in
+      let j = skip i in
+      Some (String.sub rest j (n - j))
+    else None
   in
-  let rest = String.sub t indent (String.length t - indent) in
-  if starts_with "- " rest || starts_with "* " rest || starts_with "+ " rest
-  then Some (indent, `Bullet rest.[0], String.sub rest 2 (String.length rest - 2))
+  if
+    String.length rest >= 1
+    && (rest.[0] = '-' || rest.[0] = '*' || rest.[0] = '+')
+  then
+    match after_marker 1 with
+    | Some item -> Some (indent, `Bullet rest.[0], item)
+    | None -> None
   else
     let rec digits i =
       if i < String.length rest && rest.[i] >= '0' && rest.[i] <= '9' then
@@ -2501,13 +2566,13 @@ let list_item line =
     in
     let d = digits 0 in
     if
-      d > 0 && d <= 9 && d + 1 < String.length rest
-      && (rest.[d] = '.' || rest.[d] = ')') && rest.[d + 1] = ' '
+      d > 0 && d <= 9 && d < String.length rest
+      && (rest.[d] = '.' || rest.[d] = ')')
     then
-      Some
-        ( indent,
-          `Number (String.sub rest 0 (d + 1)),
-          String.sub rest (d + 2) (String.length rest - d - 2) )
+      match after_marker (d + 1) with
+      | Some item ->
+          Some (indent, `Number (String.sub rest 0 (d + 1)), item)
+      | None -> None
     else None
 
 (* --- GFM table (tableOptions style:"grid", cellPaddingX:1,
@@ -2879,26 +2944,35 @@ let markdown_line_cache =
       * 1024)
     ~size_of:(fun entry -> lines_bytes entry.ml_lines)
 
-let markdown_lines ?(color = true) ?(theme = Tui_theme.default)
-    ?(mode = Rendered) ?fg ~width text =
+let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
+    ?(mode = Rendered) ?fg ?(italic = false) ~width text =
   let md = theme.Tui_theme.markdown in
   let base_fg = Option.value fg ~default:md.text in
   let width = max 1 width in
   let key_prefix =
-    Printf.sprintf "%d|%b|%s|%s|" width color
+    Printf.sprintf "%d|%b|%b|%s|%s|" width color italic
       (match mode with Rendered -> "r" | Source -> "s")
       (match fg with
        | Some c -> Printf.sprintf "%d,%d,%d" c.Tui_theme.r c.g c.b
        | None -> "-")
   in
-  let lines = String.split_on_char '\n' text in
+  (* CRLF input: the \r is line-ending, not content *)
+  let lines =
+    map_tail
+      (fun line ->
+        let len = String.length line in
+        if len > 0 && line.[len - 1] = '\r' then String.sub line 0 (len - 1)
+        else line)
+      (String.split_on_char '\n' text)
+  in
   (* fence state: (marker char, opening run length, info-string
      language); the language selects the syntax grammar, as
      opentui markdown passes it to <code filetype> *)
   let fence_open line =
+    let indent = leading_spaces line in
     let t = trim line in
     let n = String.length t in
-    if n >= 3 && (t.[0] = '`' || t.[0] = '~') then
+    if indent <= 3 && n >= 3 && (t.[0] = '`' || t.[0] = '~') then
       let rec run i =
         if i < n && t.[i] = t.[0] then run (i + 1) else i
       in
@@ -2907,11 +2981,11 @@ let markdown_lines ?(color = true) ?(theme = Tui_theme.default)
       if count >= 3 && not (t.[0] = '`' && contains (String.sub t count (n - count)) "`")
       then
         let info = trim (String.sub t count (n - count)) in
-        Some (t.[0], count, if info = "" then None else Some info)
+        Some (t.[0], count, (if info = "" then None else Some info), indent)
       else None
     else None
   in
-  let fence_close (marker, count, _lang) line =
+  let fence_close (marker, count, _lang, _indent) line =
     let t = trim line in
     let n = String.length t in
     n >= count
@@ -2921,7 +2995,8 @@ let markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     let shown =
       match mode with
       | Rendered ->
-          inline_markdown ~bold_base:true             ~underline_base:(level = 1) ~color ~theme ~mode
+          inline_markdown ~bold_base:true ~italic_base:italic
+            ~underline_base:(level = 1) ~color ~theme ~mode
             ~base_fg:md.heading heading
       | Source ->
           Tui_theme.style ~enabled:color ~fg:md.heading ~bold:true
@@ -3055,7 +3130,7 @@ let markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             | _ ->
                 let rendered =
                   wrap_styled width
-                    (inline_markdown ~color ~theme ~mode ~base_fg text)
+                    (inline_markdown ~italic_base:italic ~color ~theme ~mode ~base_fg text)
                 in
                 if String.length text <= 262144 then
                   cache_put markdown_line_cache cache_key
@@ -3066,6 +3141,69 @@ let markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     ( concat_map_tail snd rendered_segments,
       String.concat " "
         (List.filter (fun t -> t <> "") (map_tail fst rendered_segments)) )
+  in
+  (* blockquote marker: <=3 indent, '>', one optional space;
+     returns the inner line *)
+  let quote_strip line =
+    let indent = leading_spaces line in
+    if indent > 3 || indent >= String.length line || line.[indent] <> '>'
+    then None
+    else
+      let rest =
+        String.sub line (indent + 1) (String.length line - indent - 1)
+      in
+      Some
+        (if
+           String.length rest > 0 && (rest.[0] = ' ' || rest.[0] = '\t')
+         then String.sub rest 1 (String.length rest - 1)
+         else rest)
+  in
+  let render_list_item indent kind item =
+    let marker =
+      match kind with
+      | `Bullet c -> String.make 1 c ^ " "
+      | `Number label -> label ^ " "
+    in
+    (* task list: - [ ] / - [x]; unchecked in text.muted,
+       checked in feedback.success (markup.list.unchecked/checked) *)
+    let task, item =
+      if
+        (match kind with `Bullet _ -> true | `Number _ -> false)
+        && String.length item >= 4 && item.[0] = '[' && item.[2] = ']'
+        && item.[3] = ' '
+        && (item.[1] = ' ' || item.[1] = 'x' || item.[1] = 'X')
+      then (Some item.[1], String.sub item 4 (String.length item - 4))
+      else (None, item)
+    in
+    let prefix = String.make indent ' ' in
+    let task_text, task_w =
+      match task with
+      | Some ' ' -> (styled ~color theme.Tui_theme.text_muted "[ ] ", 4)
+      | Some _ ->
+          ( styled ~color theme.Tui_theme.text_feedback_success.base
+              "[x] ",
+            4 )
+      | None -> ("", 0)
+    in
+    let avail =
+      max 1 (width - indent - Tui.text_width marker - task_w)
+    in
+    let wrapped =
+      if trim item = "" then [ "" ]
+      else
+        wrap_styled avail
+          (inline_markdown ~italic_base:italic ~color ~theme ~mode
+             ~base_fg item)
+    in
+    mapi_tail
+      (fun i l ->
+        if i = 0 then
+          prefix ^ styled ~color md.list_item marker ^ task_text ^ l
+        else
+          prefix
+          ^ String.make (Tui.text_width marker + task_w) ' '
+          ^ l)
+      wrapped
   in
   let rec go_html terminator acc = function
     | [] -> List.rev acc
@@ -3091,7 +3229,12 @@ let markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                    acc)
                 rest
             else
-              let _, _, lang = f in
+              let _, _, lang, findent = f in
+              (* content strips up to the opening fence's indent *)
+              let strip = min findent (leading_spaces line) in
+              let line =
+                String.sub line strip (String.length line - strip)
+              in
               go fence false None
                 (syntax_line ?lang ~color ~theme (Tui.truncate width line)
                  :: acc)
@@ -3108,6 +3251,114 @@ let markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 then go None false None (rendered :: acc) rest
                 else go_html terminator (rendered :: acc) rest
             | None -> go_line prev_blank acc line rest)
+        | None
+          when prev_blank && leading_spaces line >= 4 && trim line <> ""
+               && list_item line = None ->
+            (* indented code block: consecutive >=4-indent lines,
+               verbatim (a 4-indent fence is code, not a fence) *)
+            let rec collect acc = function
+              | next :: tl
+                when leading_spaces next >= 4 && trim next <> ""
+                     && list_item next = None ->
+                  collect (next :: acc) tl
+              | remaining -> (List.rev acc, remaining)
+            in
+            let block, remaining = collect [ line ] rest in
+            let rendered =
+              map_tail
+                (fun l ->
+                  syntax_line ~color ~theme
+                    (Tui.truncate width
+                       (String.sub l 4 (String.length l - 4))))
+                block
+            in
+            go None false None (List.rev_append rendered acc) remaining
+        | None when mode = Rendered && quote_strip line <> None ->
+            (* blockquote: inner blocks parse as markdown (heading,
+               list, fence, nested quote), soft lines reflow, a
+               lazy paragraph line continues the quote *)
+            let rec collect inner = function
+              | next :: tl -> (
+                  match quote_strip next with
+                  | Some stripped -> collect (stripped :: inner) tl
+                  | None
+                    when is_para_line next
+                         && (match inner with
+                             | last :: _ -> trim last <> ""
+                             | [] -> false) ->
+                      collect (next :: inner) tl
+                  | None -> (List.rev inner, next :: tl))
+              | [] -> (List.rev inner, [])
+            in
+            let first =
+              match quote_strip line with Some v -> v | None -> line
+            in
+            let inner, remaining = collect [ first ] rest in
+            let rec drop_blank = function
+              | l :: tl when trim l = "" -> drop_blank tl
+              | l -> l
+            in
+            let inner =
+              drop_blank inner |> List.rev |> drop_blank |> List.rev
+            in
+            let rendered =
+              if inner = [] then [ styled ~color md.block_quote "│ " ]
+              else
+                markdown_lines ~color ~theme ~mode ~fg:md.block_quote
+                  ~italic:true ~width:(max 1 (width - 2))
+                  (String.concat "\n" inner)
+                |> map_tail (fun l ->
+                       styled ~color md.block_quote "│ " ^ l)
+            in
+            go None false None (List.rev_append rendered acc) remaining
+        | None
+          when mode = Rendered && list_item line <> None
+               && (match rest with
+                   | next :: _ ->
+                       trim next <> "" && list_item next = None
+                       && heading_level next = None && not (is_hr next)
+                       && fence_open next = None
+                       && quote_strip next = None
+                       && (leading_spaces next
+                           >= (match list_item line with
+                               | Some (indent, `Bullet _, _) -> indent + 2
+                               | Some (indent, `Number label, _) ->
+                                   indent + String.length label + 1
+                               | None -> 2)
+                          || is_para_line next)
+                   | [] -> false) ->
+            (* list item continuation: indented or lazy lines join
+               the item paragraph and wrap under the marker *)
+            let indent, kind, item =
+              match list_item line with
+              | Some v -> v
+              | None -> (0, `Bullet '-', line)
+            in
+            let content_indent =
+              indent
+              + (match kind with
+                 | `Bullet _ -> 2
+                 | `Number label -> String.length label + 1)
+            in
+            let rec collect parts = function
+              | next :: tl
+                when trim next <> "" && list_item next = None
+                     && heading_level next = None && not (is_hr next)
+                     && fence_open next = None
+                     && quote_strip next = None
+                     && setext_level next = None
+                     && (leading_spaces next >= content_indent
+                        || is_para_line next) ->
+                  collect (trim next :: parts) tl
+              | remaining -> (List.rev parts, remaining)
+            in
+            let parts, remaining = collect [ item ] rest in
+            let joined =
+              trim (String.concat " " (List.filter (fun t -> trim t <> "") parts))
+            in
+            go None false None
+              (List.rev_append (render_list_item indent kind joined) acc)
+              remaining
         | None
           when mode = Rendered && is_para_line line
                && not (prev_blank && starts_with "    " line)
@@ -3260,65 +3511,8 @@ let markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                   else
                     match list_item line with
                     | Some (indent, kind, item) ->
-                        let marker =
-                          match kind with
-                          | `Bullet c -> String.make 1 c ^ " "
-                          | `Number label -> label ^ " "
-                        in
-                        (* task list: - [ ] / - [x]; unchecked in
-                           text.muted, checked in feedback.success
-                           (markup.list.unchecked/checked) *)
-                        let task, item =
-                          if
-                            (match kind with `Bullet _ -> true | `Number _ -> false) && String.length item >= 4
-                            && item.[0] = '[' && item.[2] = ']'
-                            && item.[3] = ' '
-                            && (item.[1] = ' ' || item.[1] = 'x'
-                               || item.[1] = 'X')
-                          then
-                            ( Some item.[1],
-                              String.sub item 4 (String.length item - 4) )
-                          else (None, item)
-                        in
-                        let prefix = String.make indent ' ' in
-                        let task_text, task_w =
-                          match task with
-                          | Some ' ' ->
-                              ( styled ~color theme.Tui_theme.text_muted
-                                  "[ ] ",
-                                4 )
-                          | Some _ ->
-                              ( styled ~color
-                                  theme.Tui_theme.text_feedback_success
-                                    .base "[x] ",
-                                4 )
-                          | None -> ("", 0)
-                        in
-                        let avail =
-                          max 1
-                            (width - indent - Tui.text_width marker - task_w)
-                        in
-                        let wrapped =
-                          wrap_styled avail
-                            (inline_markdown ~color ~theme ~mode ~base_fg
-                               item)
-                        in
-                        let rendered =
-                          mapi_tail
-                            (fun i l ->
-                              if i = 0 then
-                                prefix
-                                ^ styled ~color md.list_item marker
-                                ^ task_text ^ l
-                              else
-                                prefix
-                                ^ String.make
-                                    (Tui.text_width marker + task_w)
-                                    ' '
-                                ^ l)
-                            wrapped
-                        in
-                        finish None false None rendered
+                        finish None false None
+                          (render_list_item indent kind item)
                     | None ->
                         if
                           prev_blank && starts_with "    " line
@@ -3345,8 +3539,8 @@ let markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                           in
                           let rendered =
                             wrap_styled width
-                              (inline_markdown ~color ~theme ~mode
-                                 ~base_fg line)
+                              (inline_markdown ~italic_base:italic ~color
+                                 ~theme ~mode ~base_fg line)
                           in
                           finish None false
                             (Some (t, List.length rendered))
