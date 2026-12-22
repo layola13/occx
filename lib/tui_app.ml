@@ -1480,6 +1480,37 @@ let subagent_active state id =
       || Codemode_exec.running_listed_jobs member <> [])
     (subagent_subtree_ids state id)
 
+(* prompt_footer.rs pill / footer.tsx live box: one pill for
+   the most pressing live work -- direct subagents active
+   themselves or below, else scripts, else shells -- and the
+   composer tab a click on it opens (session.child.first with
+   that tab argument: subagents / jobs / shell). The render
+   site and the mouse hit-test share this. *)
+let footer_pill state =
+  let session = (tui state).Tui.session in
+  let subagents =
+    List.length
+      (List.filter
+         (fun (entry : Tui_dialog.session_entry) ->
+           entry.parent_id = Some session.Session.id
+           && subagent_active state entry.id)
+         state.sessions)
+  in
+  let scripts = List.length (running_script_jobs state) in
+  let shells = List.length (running_shell_jobs state) in
+  if subagents > 0 then
+    Some
+      ( Printf.sprintf "%d working" subagents,
+        Tui_sidebar.Subagents )
+  else if scripts > 0 then
+    Option.map
+      (fun label -> (label, Tui_sidebar.Jobs))
+      (live_label scripts "script")
+  else
+    Option.map
+      (fun label -> (label, Tui_sidebar.Shell))
+      (live_label shells "shell")
+
 let subagent_label _state (entry : Tui_dialog.session_entry) prefix =
   let title = entry.title in
   (* /@(\w+) subagent/ first match *)
@@ -9052,9 +9083,9 @@ let open_terminals_composer state =
    (the child's picker stays: it replaces the prompt), else it
    opens on openingTab. Opening unmounts the prompt, so Find
    closes with it. *)
-let open_subagents_composer state =
+let open_subagents_composer ?tab state =
   let session = (tui state).Tui.session in
-  if state.composer.open_ || session_is_child state then
+  if tab = None && (state.composer.open_ || session_is_child state) then
     ( {
         state with
         composer =
@@ -9072,6 +9103,9 @@ let open_subagents_composer state =
        Subagents). busyCounts subagents: family members other
        than the current session, running or owning running jobs. *)
     let active_tab =
+      match tab with
+      | Some tab -> tab
+      | None ->
       if (match session.Session.parentID with Some p -> p <> "" | None -> false) then Tui_sidebar.Subagents
       else
         Tui_sidebar.busy_tab
@@ -9161,7 +9195,10 @@ let starts_with prefix text =
   && String.sub text 0 (String.length prefix) = prefix
 
 (* prompt/attachment.ts deduplicatePromptImages: same
-   name/description/mention + same data:image payload once *)
+   name/description/mention + same data:image payload once;
+   the metadata is JSON [name ?? null, description ?? null,
+   mention.text], so a missing name/description differs from
+   an empty one *)
 let dedup_draft_files (files : Tui_input.file_chip list) =
   if List.length files < 2 then files
   else
@@ -9169,11 +9206,7 @@ let dedup_draft_files (files : Tui_input.file_chip list) =
     List.filter
       (fun (f : Tui_input.file_chip) ->
         if starts_with "data:image/" f.uri && f.label <> "" then
-          let key =
-            ( Option.value f.name ~default:"",
-              f.label,
-              f.uri )
-          in
+          let key = (f.name, f.description, f.label, f.uri) in
           if List.mem key !seen then false
           else begin
             seen := key :: !seen;
@@ -15946,28 +15979,33 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
   | None -> []
   | Some ac ->
       let theme = (tui state).Tui.theme in
-      let bg = theme.background_raised_base in
-      let line fg bold visible =
-        (* autocomplete.tsx: right border in border.base *)
-        let inner = max 1 (width - 1) in
-        let visible = Tui.truncate inner visible in
-        styled ?color state ~fg ~bg ~bold visible
-        ^ styled ?color state ~bg
-            (String.make (max 0 (inner - Tui.text_width visible)) ' ')
-        ^ styled ?color state ~fg:theme.border_base ~bg "┃"
-      in
-      if ac.options = [] then
+      (* autocomplete.tsx rowBackground (new designs) /
+         autocomplete/mod.rs row_bg: background.raised.high *)
+      let bg = theme.background_raised_high in
+      if ac.options = [] then begin
+        (* render(): rail, padding 1 each side, right border;
+           the message truncates to width - 4, and only a
+           failed reference search is an error *)
+        let message =
+          Tui.truncate (max 1 (width - 4))
+            (Tui_input.autocomplete_empty_message ~failed:ac.failed
+               ac.mode)
+        in
         [
-          (* render(): only a failed reference search is an error *)
-          line
-            (if ac.mode = Tui_input.Reference && ac.failed then
-               theme.text_feedback_error.base
-             else theme.text_muted)
-            false
-            ("\u{2503} "
-            ^ Tui_input.autocomplete_empty_message ~failed:ac.failed
-                ac.mode);
+          styled ?color state ~fg:theme.border_base ~bg "\u{2503} "
+          ^ styled ?color state
+              ~fg:
+                (if ac.mode = Tui_input.Reference && ac.failed then
+                   theme.text_feedback_error.base
+                 else theme.text_muted)
+              ~bg message
+          ^ styled ?color state ~bg
+              (String.make
+                 (max 0 (width - 4 - Tui.text_width message) + 1)
+                 ' ')
+          ^ styled ?color state ~fg:theme.border_base ~bg "┃";
         ]
+      end
       else
         (* autocomplete.tsx scrollbox: height
            min(10,count,max(1,anchor.y)), the selected row is
@@ -16039,39 +16077,68 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
                    theme.background_action_primary.focused
                  else bg
                in
-               let inner = max 1 (width - 1) in
-               (* kind label right-aligned (flexGrow spacer,
-                  minWidth 2); the display/description truncates
-                  first *)
-               let visible =
-                 if kind = "" then
-                   Tui.truncate inner
-                     ("\u{2503} " ^ display ^ description)
+               (* Row geometry (autocomplete.tsx / mod.rs):
+                  rail, paddingLeft 1, content width - 4,
+                  paddingRight 1, right border. The description
+                  shrinks inside the content room; the kind
+                  label sits at its right edge behind a spacer
+                  of at least 2. Colors: display text.base
+                  (selected: text.action.primary.focused,
+                  confirming: destructive focused), description
+                  and label text.muted (selected: primary
+                  focused), rail border.base (selected:
+                  text.formfield.focused, confirming: error). *)
+               let content_room = max 0 (width - 4) in
+               let label_room =
+                 if kind = "" then 0 else Tui.text_width kind + 2
+               in
+               let description =
+                 Tui.truncate
+                   (max 0
+                      (content_room - Tui.text_width display
+                     - label_room))
+                   description
+               in
+               let spacer =
+                 if kind = "" then ""
                  else
-                   let room =
-                     max 0 (inner - Tui.text_width kind - 2)
-                   in
-                   let left =
-                     Tui.truncate room
-                       ("\u{2503} " ^ display ^ description)
-                   in
-                   left
-                   ^ String.make
-                       (max 2
-                          (inner - Tui.text_width left
-                         - Tui.text_width kind))
-                       ' '
-                   ^ kind
+                   String.make
+                     (max 2
+                        (content_room - Tui.text_width display
+                       - Tui.text_width description
+                       - Tui.text_width kind))
+                     ' '
+               in
+               let visible_width =
+                 2 + Tui.text_width display
+                 + Tui.text_width description
+                 + Tui.text_width spacer + Tui.text_width kind
+               in
+               let fg =
+                 if confirming then
+                   theme.text_action_destructive.focused
+                 else if selected then
+                   theme.text_action_primary.focused
+                 else theme.text_base
+               in
+               let muted =
+                 if selected then theme.text_action_primary.focused
+                 else theme.text_muted
                in
                styled ?color state
                  ~fg:
-                   (if confirming then
-                      theme.text_action_destructive.focused
-                    else theme.text_base)
-                 ~bg ~bold:selected visible
+                   (if confirming then theme.text_feedback_error.base
+                    else if selected then theme.text_formfield.focused
+                    else theme.border_base)
+                 ~bg "\u{2503}"
+               ^ styled ?color state ~bg " "
+               ^ styled ?color state ~fg ~bg display
+               ^ styled ?color state ~fg:muted ~bg description
+               ^ styled ?color state ~bg spacer
+               ^ styled ?color state ~fg:muted ~bg kind
                ^ styled ?color state ~bg
                    (String.make
-                      (max 0 (inner - Tui.text_width visible))
+                      (max 0 (width - 2 - visible_width) + 1)
                       ' ')
                ^ styled ?color state
                    ~fg:
@@ -17409,30 +17476,10 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
          goal, left of the indicator/commands *)
       let footer_prefix, footer_live_width =
         let theme = (tui state).Tui.theme in
-        let shells = List.length (running_shell_jobs state) in
-        let scripts = List.length (running_script_jobs state) in
-        let session = (tui state).Tui.session in
-        (* prompt_footer.rs pill: one pill for the most pressing
-           live work -- direct subagents active themselves or
-           below (a chain counts once, sidebar_context.rs), else
-           scripts, else shells -- behind the spinner glyph *)
-        let subagents =
-          List.length
-            (List.filter
-               (fun (entry : Tui_dialog.session_entry) ->
-                 entry.parent_id = Some session.Session.id
-                 && subagent_active state entry.id)
-               state.sessions)
-        in
+        (* prompt_footer.rs pill (footer_pill), behind the
+           spinner glyph *)
         let live_item =
-          let label =
-            if subagents > 0 then
-              Some (Printf.sprintf "%d working" subagents)
-            else if scripts > 0 then live_label scripts "script"
-            else if shells > 0 then live_label shells "shell"
-            else None
-          in
-          match label with
+          match Option.map fst (footer_pill state) with
           | None -> []
           | Some label ->
               let glyph =
@@ -22136,6 +22183,28 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         (* session-jump-to-latest onMouseUp=toBottom *)
         (transcript_last state, Continue)
       else if goal_click then (open_goal state state.goal_view, Continue)
+      else if
+        (* prompt footer live pill (footer.tsx onMouseUp /
+           prompt_footer.rs Click): dispatch session.child.first
+           with the pill's tab, opening that tab even over an
+           open picker or a child session. The spinner glyph
+           and its space are part of the pill box, so a click
+           there maps onto the label start. *)
+        plain_click && state.dialog = None && state.panel = None
+        && state.connect_view = None && y >= h - 3
+        &&
+        match footer_pill state with
+        | None -> false
+        | Some (label, _) ->
+            let lines =
+              render_lines ~color:false ~width:w ~height:h state
+            in
+            label_at lines label ~x ~y
+            || label_at lines label ~x:(x + 2) ~y
+      then
+        match footer_pill state with
+        | Some (_, tab) -> open_subagents_composer ~tab state
+        | None -> (state, Continue)
       else if
         (* QueuedPromptDock onMouseUp opens the queued dialog *)
         plain_click && state.dialog = None && state.panel = None
