@@ -10866,7 +10866,15 @@ let set_connect_external_opened state opened =
       set_connect_view state
         (Some
            (Connect_form
-              { form with cf_opened = form.cf_opened || opened; cf_opening = false }))
+              {
+                form with
+                cf_opened = form.cf_opened || opened;
+                cf_opening = false;
+                (* externalAnswer rebuilds the DialogSelect after
+                   each open attempt: fresh filter, first row *)
+                cf_filter = "";
+                cf_selected = 0;
+              }))
   | _ -> state
 
 let set_connect_error state error =
@@ -14188,6 +14196,42 @@ let form_filter_indices titles filter =
       ~score_fn:(fun scores _ _ -> List.fold_left ( +. ) 0.0 scores)
       (String.lowercase_ascii filter) titles
 
+(* dialog-integration.tsx selectAnswer: current is the string
+   field's default (marker + focus + filter-clear reselect);
+   boolean/multiselect/external have no current. *)
+let form_default_index (field : Auth_login.form_field) =
+  if field.field_type <> "string" || field.custom then None
+  else
+    match field.default with
+    | Some (Json.String text) ->
+        let rec find index = function
+          | [] -> None
+          | (value, _) :: _ when value = text -> Some index
+          | _ :: rest -> find (index + 1) rest
+        in
+        find 0 field.options
+    | _ -> None
+
+let form_row_count (field : Auth_login.form_field) =
+  match field.field_type with
+  | "boolean" -> 2 + if field.required then 0 else 1
+  | "string" ->
+      List.length field.options
+      + (if field.custom then 1 else 0)
+      + if field.required then 0 else 1
+  | "multiselect" ->
+      List.length field.options + (if field.custom then 1 else 0) + 1
+  | "external" -> 2
+  | _ -> 0
+
+(* dialog-select.tsx page keys: moveSelection wrap jumps to the
+   opposite end past either end, not modulo. *)
+let form_page_selected selected count delta =
+  if count = 0 then 0
+  else
+    let raw = selected + delta in
+    if raw < 0 then count - 1 else if raw >= count then 0 else raw
+
 let step_connect_form state form key =
   match connect_form_current form with
   | None -> connect_form_finish state form
@@ -14209,10 +14253,22 @@ let step_connect_form state form key =
                     { form with cf_text = ""; cf_cursor = 0 })),
             Continue )
       | Tui_dialog.Ctrl_c when form.cf_filter <> "" ->
+          (* ui/dialog.tsx ctrl+c clears the search editor in one
+             step: the filter effect reselects current (a string
+             field's default); without one the index only
+             reconciles (clamps), it does not jump to the top *)
+          let cf_selected =
+            match form_default_index field with
+            | Some index -> index
+            | None ->
+                max 0
+                  (min form.cf_selected
+                     (max 0 (form_row_count field - 1)))
+          in
           ( set_connect_view state
               (Some
                  (Connect_form
-                    { form with cf_filter = ""; cf_selected = 0 })),
+                    { form with cf_filter = ""; cf_selected })),
             Continue )
       | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
           if form.cf_editing && field.field_type = "multiselect" then
@@ -14237,13 +14293,22 @@ let step_connect_form state form key =
                     (fun (value, title) -> (title, Json.String value))
                     field.options
               in
+              (* StringChoiceField (string + custom) is not a
+                 DialogSelect: numbered rows, prev/next/submit
+                 only, no search input to type into *)
+              let custom_choice =
+                field.custom && field.field_type = "string"
+              in
               let titles =
                 List.map fst options
-                @ (if field.custom then [ Connect.type_your_own_title ]
+                @ (if custom_choice then [ Connect.type_your_own_title ]
                    else [])
                 @ if field.required then [] else [ Connect.skip_title ]
               in
-              let visible = form_filter_indices titles form.cf_filter in
+              let visible =
+                if custom_choice then List.mapi (fun i _ -> i) titles
+                else form_filter_indices titles form.cf_filter
+              in
               let count = List.length visible in
               let selected_index =
                 Option.value (List.nth_opt visible form.cf_selected)
@@ -14328,6 +14393,42 @@ let step_connect_form state form key =
                                     else (form.cf_selected + 1) mod count);
                                })),
                        Continue )
+                 | Tui_dialog.Page_up when not custom_choice ->
+                     ( set_connect_view state
+                         (Some
+                            (Connect_form
+                               {
+                                 form with
+                                 cf_selected =
+                                   form_page_selected form.cf_selected
+                                     count (-10);
+                               })),
+                       Continue )
+                 | Tui_dialog.Page_down when not custom_choice ->
+                     ( set_connect_view state
+                         (Some
+                            (Connect_form
+                               {
+                                 form with
+                                 cf_selected =
+                                   form_page_selected form.cf_selected
+                                     count 10;
+                               })),
+                       Continue )
+                 | Tui_dialog.Home when not custom_choice ->
+                     ( set_connect_view state
+                         (Some
+                            (Connect_form { form with cf_selected = 0 })),
+                       Continue )
+                 | Tui_dialog.End when not custom_choice ->
+                     ( set_connect_view state
+                         (Some
+                            (Connect_form
+                               {
+                                 form with
+                                 cf_selected = max 0 (count - 1);
+                               })),
+                       Continue )
                  | Tui_dialog.Enter ->
                      if
                        selected_index >= 0
@@ -14345,7 +14446,7 @@ let step_connect_form state form key =
                      else if selected_index >= 0 then
                        connect_form_answer state form None
                      else (state, Continue)
-                 | Tui_dialog.Char text ->
+                 | Tui_dialog.Char text when not custom_choice ->
                      ( set_connect_view state
                          (Some
                             (Connect_form
@@ -14355,27 +14456,70 @@ let step_connect_form state form key =
                                  cf_selected = 0;
                                })),
                        Continue )
-                 | Tui_dialog.Backspace ->
+                 | Tui_dialog.Backspace when not custom_choice ->
+                     let cf_filter =
+                       Tui_dialog.drop_last_char form.cf_filter
+                     in
+                     (* clearing the filter reselects current: a
+                        string field's default row *)
+                     let cf_selected =
+                       if cf_filter = "" then
+                         Option.value (form_default_index field)
+                           ~default:0
+                       else 0
+                     in
                      ( set_connect_view state
                          (Some
                             (Connect_form
-                               {
-                                 form with
-                                 cf_filter =
-                                   Tui_dialog.drop_last_char form.cf_filter;
-                                 cf_selected = 0;
-                               })),
+                               { form with cf_filter; cf_selected })),
                        Continue )
                  | _ -> (state, Continue))
           | "multiselect" ->
               let options = field.options in
+              (* multiselectAnswer option titles carry the
+                 checkbox, and DialogSelect drops disabled rows
+                 (maxItems unselected, Continue while invalid)
+                 from the list entirely: step indexes the same
+                 enabled, filtered rows the dialog renders *)
               let titles =
-                List.map snd options
+                List.map
+                  (fun (value, label) ->
+                    Printf.sprintf "[%s] %s"
+                      (if List.mem value form.cf_multi then "x" else " ")
+                      label)
+                  options
                 @ (if field.custom then [ Connect.type_your_own_title ]
                    else [])
                 @ [ Connect.continue_title ]
               in
-              let visible = form_filter_indices titles form.cf_filter in
+              let invalid =
+                Connect.form_validate_value field
+                  (Some
+                     (Json.Array
+                        (List.map
+                           (fun value -> Json.String value)
+                           form.cf_multi)))
+              in
+              let enabled =
+                List.mapi (fun index _ -> index) titles
+                |> List.filter (fun index ->
+                       if index < List.length options then
+                         let value = fst (List.nth options index) in
+                         List.mem value form.cf_multi
+                         || (match field.max_items with
+                             | Some max ->
+                                 List.length form.cf_multi < max
+                             | None -> true)
+                       else if index = List.length titles - 1 then
+                         invalid = None
+                       else true)
+              in
+              let visible =
+                form_filter_indices
+                  (List.map (List.nth titles) enabled)
+                  form.cf_filter
+                |> List.map (List.nth enabled)
+              in
               let count = List.length visible in
               let selected_index =
                 Option.value (List.nth_opt visible form.cf_selected)
@@ -14411,6 +14555,11 @@ let step_connect_form state form key =
                                   cf_editing = false;
                                   cf_text = "";
                                   cf_cursor = 0;
+                                  (* multiselectAnswer rebuilds the
+                                     DialogSelect each round: fresh
+                                     filter, first row selected *)
+                                  cf_filter = "";
+                                  cf_selected = 0;
                                 })),
                         Continue )
                 | _ -> (
@@ -14452,6 +14601,42 @@ let step_connect_form state form key =
                                     else (form.cf_selected + 1) mod count);
                                })),
                        Continue )
+                 | Tui_dialog.Page_up ->
+                     ( set_connect_view state
+                         (Some
+                            (Connect_form
+                               {
+                                 form with
+                                 cf_selected =
+                                   form_page_selected form.cf_selected
+                                     count (-10);
+                               })),
+                       Continue )
+                 | Tui_dialog.Page_down ->
+                     ( set_connect_view state
+                         (Some
+                            (Connect_form
+                               {
+                                 form with
+                                 cf_selected =
+                                   form_page_selected form.cf_selected
+                                     count 10;
+                               })),
+                       Continue )
+                 | Tui_dialog.Home ->
+                     ( set_connect_view state
+                         (Some
+                            (Connect_form { form with cf_selected = 0 })),
+                       Continue )
+                 | Tui_dialog.End ->
+                     ( set_connect_view state
+                         (Some
+                            (Connect_form
+                               {
+                                 form with
+                                 cf_selected = max 0 (count - 1);
+                               })),
+                       Continue )
                  | Tui_dialog.Enter ->
                      if
                        selected_index >= 0
@@ -14473,7 +14658,13 @@ let step_connect_form state form key =
                          in
                          ( set_connect_view state
                              (Some
-                                (Connect_form { form with cf_multi = multi })),
+                                (Connect_form
+                                   {
+                                     form with
+                                     cf_multi = multi;
+                                     cf_filter = "";
+                                     cf_selected = 0;
+                                   })),
                            Continue )
                      else if field.custom
                              && selected_index = List.length options
@@ -14526,7 +14717,15 @@ let step_connect_form state form key =
                   Connect.i_finished_title;
                 ]
               in
-              let visible = form_filter_indices titles form.cf_filter in
+              (* "I finished" is disabled until opened, and
+                 DialogSelect drops disabled rows entirely *)
+              let enabled = if form.cf_opened then [ 0; 1 ] else [ 0 ] in
+              let visible =
+                form_filter_indices
+                  (List.map (List.nth titles) enabled)
+                  form.cf_filter
+                |> List.map (List.nth enabled)
+              in
               let count = List.length visible in
               let selected_index =
                 Option.value (List.nth_opt visible form.cf_selected)
@@ -14557,6 +14756,42 @@ let step_connect_form state form key =
                                 cf_selected =
                                   (if count = 0 then 0
                                    else (form.cf_selected + 1) mod count);
+                              })),
+                      Continue )
+                | Tui_dialog.Page_up ->
+                    ( set_connect_view state
+                        (Some
+                           (Connect_form
+                              {
+                                form with
+                                cf_selected =
+                                  form_page_selected form.cf_selected
+                                    count (-10);
+                              })),
+                      Continue )
+                | Tui_dialog.Page_down ->
+                    ( set_connect_view state
+                        (Some
+                           (Connect_form
+                              {
+                                form with
+                                cf_selected =
+                                  form_page_selected form.cf_selected
+                                    count 10;
+                              })),
+                      Continue )
+                | Tui_dialog.Home ->
+                    ( set_connect_view state
+                        (Some
+                           (Connect_form { form with cf_selected = 0 })),
+                      Continue )
+                | Tui_dialog.End ->
+                    ( set_connect_view state
+                        (Some
+                           (Connect_form
+                              {
+                                form with
+                                cf_selected = max 0 (count - 1);
                               })),
                       Continue )
                 | Tui_dialog.Enter ->
@@ -14676,12 +14911,12 @@ let step_connect_form state form key =
 let connect_form_dialog state form (field : Auth_login.form_field) =
   let title = form_field_label field in
   let tui = tui state in
-  let build options =
+  let build ?current options =
     let dialog =
       Tui_dialog.create ~theme:tui.Tui.theme
         ~color_enabled:tui.Tui.color_enabled
         ~new_designs:(new_designs state) ~kind:Tui_dialog.Commands
-        ~title ~title_placeholder:(I18n.tr "Search") options
+        ~title ~title_placeholder:(I18n.tr "Search") ?current options
     in
     {
       dialog with
@@ -14714,7 +14949,15 @@ let connect_form_dialog state form (field : Auth_login.form_field) =
         if field.required then []
         else [ Tui_dialog.make_item ~value:"" ~title:Connect.skip_title () ]
       in
-      Some (build options)
+      (* selectAnswer current: the string default carries the
+         marker (only when it names an option, so Skip's empty
+         value never takes it); boolean has no current *)
+      let current =
+        match form_default_index field with
+        | Some index -> Some (fst (List.nth field.options index))
+        | None -> None
+      in
+      Some (build ?current options)
   | "multiselect" when not form.cf_editing ->
       let invalid =
         Connect.form_validate_value field

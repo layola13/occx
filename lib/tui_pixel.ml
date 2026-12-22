@@ -3684,9 +3684,9 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
                     [
                       fill ~width:list_inset ~height:1 bg;
                       (* ui/select.rs: details cut in the middle to
-                         the content width (dialog width - 12) *)
+                         the content width (min(dialog, terminal) - 12) *)
                       text ~fg:theme.text_muted ~bg ~width:inner
-                        (Tui_dialog.truncate_middle_chars (max 1 (bw - 12)) detail);
+                        (Tui_dialog.truncate_middle_chars (Tui_dialog.details_width ~width state) detail);
                     ]);
              ])
   in
