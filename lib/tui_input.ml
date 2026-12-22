@@ -103,6 +103,7 @@ type autocomplete = {
   query : string;
   options : completion_option list;
   selected : int;
+  failed : bool; (* directory search failed (file.list error) *)
 }
 
 type candidates = {
@@ -960,10 +961,10 @@ let directory_matches name query =
 
 (* directoryAutocomplete: the exact typed directory first (when
    the query already names one), then matching subdirectories of
-   the search directory as prefix ^ basename ^ "/". A directory
-   that cannot be listed yields no options (the original shows
-   "Could not search directories..." on a failed list; the pure
-   state carries no failure flag, so it reads as no matches). *)
+   the search directory as prefix ^ basename ^ "/". A failed
+   file.list yields no options at all (not even the exact value)
+   and the popup reads "Could not search directories. Keep
+   typing to try again." (autocomplete.tsx emptyMessage). *)
 let directory_options candidates query =
   let root =
     if candidates.directory_root <> "" then candidates.directory_root
@@ -980,8 +981,9 @@ let directory_options candidates query =
       [ completion_option ~is_directory:true ~kind:OFile ~display:query query ]
     else []
   in
-  let entries =
-    try Sys.readdir directory |> Array.to_list with Sys_error _ -> []
+  let entries, failed =
+    try (Sys.readdir directory |> Array.to_list, false)
+    with Sys_error _ -> ([], true)
   in
   let subdirectories =
     entries
@@ -995,7 +997,7 @@ let directory_options candidates query =
            completion_option ~is_directory:true ~kind:OFile ~display:value
              value)
   in
-  exact @ subdirectories
+  if failed then ([], true) else (exact @ subdirectories, false)
 
 let take n list = List.filteri (fun i _ -> i < n) list
 
@@ -1016,7 +1018,7 @@ let refresh_autocomplete state candidates =
        not capped at 10 (only the fuzzysort branch slices). *)
     let options_for mode query =
       match mode with
-      | Directory -> directory_options candidates query
+      | Directory -> fst (directory_options candidates query)
       | Command ->
           let commands =
             List.sort
@@ -1105,6 +1107,12 @@ let refresh_autocomplete state candidates =
               if query = "" then non_file @ files
               else take 10 (filter_options Reference query non_file @ files))
     in
+    (* only the directory search can fail (file.list error) *)
+    let failed_for mode query =
+      match mode with
+      | Directory -> snd (directory_options candidates query)
+      | Command | Reference -> false
+    in
     let span_has_ws index =
       let span = String.sub state.text index (state.cursor - index) in
       let rec go i =
@@ -1119,17 +1127,13 @@ let refresh_autocomplete state candidates =
            completing directories with the whole argument as
            query. Selection resets on every input. *)
         let query = String.sub state.text index (state.cursor - index) in
+        let options = options_for Directory query in
+        let failed = failed_for Directory query in
         {
           state with
           autocomplete =
             Some
-              {
-                mode = Directory;
-                index;
-                query;
-                options = options_for Directory query;
-                selected = 0;
-              };
+              { mode = Directory; index; query; options; selected = 0; failed };
         }
     | None -> (
         match state.autocomplete with
@@ -1139,16 +1143,12 @@ let refresh_autocomplete state candidates =
         let query =
           String.sub state.text (ac.index + 1) (state.cursor - ac.index - 1)
         in
+        let options = options_for ac.mode query in
+        let failed = failed_for ac.mode query in
         {
           state with
           autocomplete =
-            Some
-              {
-                ac with
-                query;
-                options = options_for ac.mode query;
-                selected = 0;
-              };
+            Some { ac with query; options; selected = 0; failed };
         }
     | None ->
         if state.cursor = 0 then { state with autocomplete = None }
@@ -1156,6 +1156,8 @@ let refresh_autocomplete state candidates =
           match slash_trigger state.text state.cursor with
           | Some 0 ->
               let query = String.sub state.text 1 (state.cursor - 1) in
+              let options = options_for Command query in
+              let failed = false in
               {
                 state with
                 autocomplete =
@@ -1164,8 +1166,9 @@ let refresh_autocomplete state candidates =
                       mode = Command;
                       index = 0;
                       query;
-                      options = options_for Command query;
+                      options;
                       selected = 0;
+                      failed;
                     };
               }
           | _ -> (
@@ -1176,6 +1179,8 @@ let refresh_autocomplete state candidates =
                     String.sub state.text (index + 1)
                       (state.cursor - index - 1)
                   in
+                  let options = options_for Reference query in
+                  let failed = false in
                   {
                     state with
                     autocomplete =
@@ -1184,15 +1189,23 @@ let refresh_autocomplete state candidates =
                           mode = Reference;
                           index;
                           query;
-                          options = options_for Reference query;
+                          options;
                           selected = 0;
+                          failed;
                         };
                   }))
 
-let autocomplete_empty_message = function
+(* autocomplete.tsx emptyMessage: a failed search reads as an
+   error with a retry hint, not as no matches. *)
+let autocomplete_empty_message ?(failed = false) = function
   | Command -> "No matching commands"
-  | Reference -> "No matching files, agents, or references"
-  | Directory -> "No matching directories"
+  | Reference ->
+      if failed then "Could not search files. Keep typing to try again."
+      else "No matching files, agents, or references"
+  | Directory ->
+      if failed then
+        "Could not search directories. Keep typing to try again."
+      else "No matching directories"
 
 let autocomplete_move state direction =
   match state.autocomplete with

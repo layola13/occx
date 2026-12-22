@@ -579,6 +579,8 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(has_session_find = false) ?(sidebar_open = false)
     ?(terminal_open = false) ?(terminal_available = true)
     ?(has_image_attachments = false) ?(rich_media = false)
+    ?(has_prompt_text = true) ?(has_stash = true) ?(has_revert = true)
+    ?(has_queued_prompts = true) ?(tabs_enabled = true)
     ?(settings = []) ?(sessions = [])
     ?(projects = []) ?(filter = "") ?remote_session ?(searching = false)
     () =
@@ -598,6 +600,26 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
            && (item.id <> "session.find" || has_session_find)
            (* prompt/index.tsx: enabled only with attachments *)
            && (item.id <> "prompt.images.view" || has_image_attachments)
+           (* prompt/index.tsx stashCommands: stash needs prompt
+              text, pop/list need a non-empty stash; disabled
+              commands are not reachable, so no palette row *)
+           && (item.id <> "prompt.stash" || has_prompt_text)
+           && (not
+                 (List.mem item.id
+                    [ "prompt.stash.pop"; "prompt.stash.list" ])
+               || has_stash)
+           (* routes/session: redo enabled only with a staged
+              revert, queued prompts only while some are queued,
+              media view only with the rich-media gallery *)
+           && (item.id <> "session.redo" || has_revert)
+           && (item.id <> "session.queued_prompts" || has_queued_prompts)
+           && (item.id <> "session.media.view" || rich_media)
+           (* app.tsx: tab close/reopen enabled only with session
+              tabs on *)
+           && (not
+                 (List.mem item.id
+                    [ "session.tab.close"; "session.tab.reopen" ])
+               || tabs_enabled)
            (* session-frame.tsx: terminal rows register only while
               session terminals are available; close only while
               the terminal pane is open *)
