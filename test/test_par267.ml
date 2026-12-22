@@ -10,7 +10,7 @@
    - C1 paste sequences strip like their ESC forms.
    - select()/complete() recheck completion on the new text
      (/cd opens directory completion, mention before a space
-     reopens, attached skill stays listed); undo/redo refresh;
+     reopens, attached skill select closes); undo/redo refresh;
      same-search refresh keeps the selection.
    - up/down goal columns measure grapheme widths as rendered.
    - external editor: split(" ") keeps empty args, signal names,
@@ -146,7 +146,9 @@ let () =
     (match s.autocomplete with
      | Some ac -> ac.mode = Tui_input.Reference && ac.query = "file.ml"
      | None -> false);
-  (* already-attached skill stays listed, selection kept *)
+  (* already-attached skill: select() hides first and insertPart
+     returns without a text change, so the popup stays closed
+     (par326, v2.6.6 autocomplete.tsx select/insertPart) *)
   let candidates =
     {
       Tui_input.no_candidates with
@@ -164,8 +166,8 @@ let () =
   let s = { s with Tui_input.text = "@"; cursor = 1 } in
   let s = Tui_input.refresh_autocomplete s candidates in
   let s, _ = Tui_input.step_with_candidates s candidates Tui_input.Enter in
-  check "attached skill stays listed"
-    (s.text = "@" && s.autocomplete <> None
+  check "attached skill select closes popup"
+    (s.text = "@" && s.autocomplete = None
      && List.length s.mentions = 1);
   (* same-search refresh keeps selection (delete after cursor) *)
   let s = Tui_input.of_text "@x" in
