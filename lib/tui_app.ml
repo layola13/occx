@@ -1122,11 +1122,12 @@ let dialog_open state =
   || state.connect_view <> None
 
 (* config/index.tsx useNewDesigns: on unless turned off *)
-(* dialog-help.tsx: shortcut label from the keybind registry *)
+(* dialog-help.tsx: shortcut label from the keybind registry;
+   unbound (shortcuts.get undefined) renders as nothing *)
 let palette_shortcut state =
   match Tui_keybind.keys_for state.screens.keybinds "command.palette.show" with
   | key :: _ -> key
-  | [] -> "ctrl+p"
+  | [] -> ""
 
 let new_designs state =
   List.assoc_opt "new-designs" state.screens.experiments_config
@@ -4298,6 +4299,56 @@ let palette_has_media_attachments state =
            || starts "file:" (String.lowercase_ascii f.uri)))
       state.input.files
 
+(* command-palette.tsx options from live state: enabled gating
+   (stash/redo/queued/tabs/media) follows the command layers, so
+   the open and filter-rebuild paths share one construction. *)
+let palette_dialog_of state ?(filter = "") ?remote_session
+    ?(searching = false) () =
+  let tui = tui state in
+  Tui_dialog.command_palette ~theme:tui.Tui.theme
+    ~color_enabled:tui.Tui.color_enabled ~commands:state.commands
+    ~home:(is_home state)
+    ~settings:
+      (List.map
+         (fun (setting : Tui_dialogs.setting) ->
+           {
+             Tui_dialog.setting_id = Tui_dialogs.setting_id setting;
+             setting_title = setting.title;
+             setting_category = setting.category;
+             setting_keywords = setting.keywords;
+           })
+         Tui_dialogs.settings)
+    ~has_compaction_fold:
+      (tui.Tui.compaction_fold
+       && List.exists Tui_message.compaction_can_fold
+            (Session.history tui.Tui.session))
+    ~has_session_find:
+      (state.screens.experiments_flag_enabled "session-find")
+    ~sidebar_open:state.sidebar.visible
+    ~terminal_open:state.terminal_active
+    ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
+    ~has_image_attachments:(palette_has_media_attachments state)
+    ~has_prompt_text:(state.input.Tui_input.text <> "")
+    ~has_stash:(state.screens.stash_entries <> [])
+    ~has_revert:(tui.Tui.session.Session.revert <> None)
+    ~has_queued_prompts:(queued_for_current state <> [])
+    ~tabs_enabled:state.session_tabs_enabled
+    ~has_sessions:(state.sessions <> [])
+    ~has_variants:
+      (match
+         List.assoc_opt (tui.Tui.provider ^ "/" ^ tui.Tui.model)
+           state.model_variants
+       with
+       | Some (_ :: _) -> true
+       | _ -> false)
+    ~connected:
+      (List.exists
+         (fun (model : Tui_dialog.model_entry) ->
+           not (model.free && model.provider_id = "opencode"))
+         state.models)
+    ~sessions:state.sessions ~projects:(palette_projects state) ~filter
+    ?remote_session ~searching ()
+
 let open_dialog state kind =
   let tui = tui state in
   let theme = tui.Tui.theme and color_enabled = tui.Tui.color_enabled in
@@ -4311,44 +4362,7 @@ let open_dialog state kind =
         (* built by the caller (open_plugin_dialog) *)
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
           ~title:"" ~title_placeholder:"" []
-    | Palette ->
-        Tui_dialog.command_palette ~theme ~color_enabled
-          ~commands:state.commands ~home:(is_home state)
-          ~settings:
-            (List.map
-               (fun (setting : Tui_dialogs.setting) ->
-                 {
-                   Tui_dialog.setting_id = Tui_dialogs.setting_id setting;
-                   setting_title = setting.title;
-                   setting_category = setting.category;
-                   setting_keywords = setting.keywords;
-                 })
-               Tui_dialogs.settings)
-          ~has_compaction_fold:
-            (tui.Tui.compaction_fold
-             && List.exists Tui_message.compaction_can_fold
-                  (Session.history tui.Tui.session))
-          ~has_session_find:
-            (state.screens.experiments_flag_enabled "session-find")
-          ~sidebar_open:state.sidebar.visible
-          ~terminal_open:state.terminal_active
-          ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
-          ~has_image_attachments:(palette_has_media_attachments state)
-          ~has_sessions:(state.sessions <> [])
-          ~has_variants:
-            (match
-               List.assoc_opt
-                 (tui.Tui.provider ^ "/" ^ tui.Tui.model)
-                 state.model_variants
-             with
-             | Some (_ :: _) -> true
-             | _ -> false)
-          ~connected:
-            (List.exists
-               (fun (model : Tui_dialog.model_entry) ->
-                 not (model.free && model.provider_id = "opencode"))
-               state.models)
-          ~sessions:state.sessions ~projects:(palette_projects state) ()
+    | Palette -> palette_dialog_of state ()
     | Models ->
         let current =
           if tui.Tui.model = "" then None
@@ -4844,47 +4858,7 @@ let rebuild_palette_dialog state =
              if dialog.filter = "" then rebuilt
              else
                (* re-run with the typed filter for the session row *)
-               let tui = tui state in
-               Tui_dialog.command_palette ~theme:tui.Tui.theme
-                 ~color_enabled:tui.Tui.color_enabled
-                 ~commands:state.commands ~home:(is_home state)
-                 ~settings:
-                   (List.map
-                      (fun (setting : Tui_dialogs.setting) ->
-                        {
-                          Tui_dialog.setting_id =
-                            Tui_dialogs.setting_id setting;
-                          setting_title = setting.title;
-                          setting_category = setting.category;
-                          setting_keywords = setting.keywords;
-                        })
-                      Tui_dialogs.settings)
-                 ~has_compaction_fold:
-            (tui.Tui.compaction_fold
-             && List.exists Tui_message.compaction_can_fold
-                  (Session.history tui.Tui.session))
-          ~has_session_find:
-            (state.screens.experiments_flag_enabled "session-find")
-          ~sidebar_open:state.sidebar.visible
-          ~terminal_open:state.terminal_active
-          ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
-          ~has_image_attachments:(palette_has_media_attachments state)
-          ~has_sessions:(state.sessions <> [])
-                 ~has_variants:
-                   (match
-                      List.assoc_opt
-                        (tui.Tui.provider ^ "/" ^ tui.Tui.model)
-                        state.model_variants
-                    with
-                    | Some (_ :: _) -> true
-                    | _ -> false)
-                 ~connected:
-                   (List.exists
-                      (fun (model : Tui_dialog.model_entry) ->
-                        not (model.free && model.provider_id = "opencode"))
-                      state.models)
-                 ~sessions:state.sessions
-                 ~projects:(palette_projects state) ~filter:dialog.filter
+               palette_dialog_of state ~filter:dialog.filter
                  ?remote_session ~searching ()
            in
            let count =
@@ -11935,7 +11909,7 @@ let styled ?color state =
   Tui_theme.style
     ~enabled:(Option.value color ~default:(tui state).Tui.color_enabled)
 
-let autocomplete_lines ?color ~width state =
+let autocomplete_lines ?color ?(max_rows = 10) ~width state =
   match state.input.autocomplete with
   | None -> []
   | Some ac ->
@@ -11953,18 +11927,23 @@ let autocomplete_lines ?color ~width state =
       if ac.options = [] then
         [
           line theme.text_muted false
-            ("\u{2503} " ^ Tui_input.autocomplete_empty_message ac.mode);
+            ("\u{2503} "
+            ^ Tui_input.autocomplete_empty_message ~failed:ac.failed
+                ac.mode);
         ]
       else
-        (* autocomplete.tsx scrollbox: height min(10,count), the
-           selected row is always revealed (window follows it) *)
+        (* autocomplete.tsx scrollbox: height
+           min(10,count,max(1,anchor.y)), the selected row is
+           always revealed (window follows it); max_rows is the
+           rows available above the prompt *)
         let total = List.length ac.options in
+        let size = max 1 (min 10 max_rows) in
         let start =
-          if ac.selected < 10 then 0
-          else min (ac.selected - 9) (max 0 (total - 10))
+          if ac.selected < size then 0
+          else min (ac.selected - size + 1) (max 0 (total - size))
         in
         ac.options
-        |> List.filteri (fun i _ -> i >= start && i < start + 10)
+        |> List.filteri (fun i _ -> i >= start && i < start + size)
         |> List.mapi (fun offset (option : Tui_input.completion_option) ->
                let i = start + offset in
                let selected = i = ac.selected in
@@ -12895,7 +12874,7 @@ let content_lines_inner ?color ~width ~height state =
     in
     (* prompt unmounted under form/permission/dialog: a stale
        autocomplete must not overlay the transcript *)
-    let autocomplete =
+    let autocomplete prompt_start =
       if
         visible_form state <> None
         || awaiting_visible_permission state
@@ -12904,7 +12883,9 @@ let content_lines_inner ?color ~width ~height state =
         || state.connect_view <> None || state.find_open
       then []
       else
-        center_prompt (autocomplete_lines ?color ~width:prompt_width state)
+        center_prompt
+          (autocomplete_lines ?color ~max_rows:prompt_start
+             ~width:prompt_width state)
     in
     (* composerVisible(): hidden while a permission prompts *)
     let composer =
@@ -13339,12 +13320,13 @@ let content_lines_inner ?color ~width ~height state =
         @ List.init bottom_spacer (fun _ -> Tui.pad width "")
         @ slot_lines @ footer_rows
       in
+      let prompt_start =
+        top + List.length logo + 2 + List.length update_line
+        + List.length composer
+      in
       let lines =
-        overlay_autocomplete
-          ~prompt_start:
-            (top + List.length logo + 2 + List.length update_line
-           + List.length composer)
-          autocomplete lines
+        overlay_autocomplete ~prompt_start (autocomplete prompt_start)
+          lines
       in
       (* routes/home.tsx: full-screen background.base *)
       let theme = (tui state).Tui.theme in
@@ -13451,11 +13433,14 @@ let content_lines_inner ?color ~width ~height state =
           ~width ~height:body_height ~offset:state.transcript_offset
           state.live
       in
-      overlay_autocomplete
-        ~prompt_start:
-          (body_height + 1 + List.length composer_top
-         + List.length composer)
-        autocomplete (body @ [ jump_row ] @ bottom)
+      (* prompt row: body + jump row + composer.top + dock +
+         composer (bottom layout above) *)
+      let prompt_start =
+        body_height + 1 + List.length composer_top + List.length dock
+        + List.length composer
+      in
+      overlay_autocomplete ~prompt_start (autocomplete prompt_start)
+        (body @ [ jump_row ] @ bottom)
 
 
 (* routes/session/index.tsx: session column paddingLeft/Right
