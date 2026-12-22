@@ -1348,22 +1348,37 @@ let wrap_styled width s =
    underline) + markup.link.url (link, underline) with the
    parentheses in plain text, markup.strikethrough (text.muted),
    image label/url (imageText/image). Rendered mode conceals the
-   markers; source mode keeps them. Spans nest recursively. *)
+   markers; source mode keeps them. Spans nest recursively.
+
+   Emphasis is the CommonMark delimiter-stack algorithm, not a
+   greedy search for the next closing marker: a run may open and
+   close, ***a** b* is emphasis around strong, **a *b*** is strong
+   around emphasis, and *a *b* c* nests.  Code spans, raw HTML
+   and link labels are atoms, so a delimiter inside one of them
+   never closes emphasis outside it.  Links may not contain
+   links: when a label holds an inline/full-reference link (or an
+   autolink), the inner link wins and the outer brackets are
+   literal text; an image in a label is not a link and stays. *)
+type inline_ctx = Tui_theme.color * bool * bool * bool * bool
+
+type inline_node =
+  | INAtom of string * (inline_ctx -> string)
+  | INEm of string * inline_node list
+  | INStrong of string * inline_node list
+  | INDelim of char * int ref * bool * bool
+
+type 'a inline_dll = {
+  mutable dll_node : 'a;
+  mutable dll_prev : 'a inline_dll option;
+  mutable dll_next : 'a inline_dll option;
+}
+
 let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
     ?(italic_base = false) ?(strike_base = false) ?(_refs = [])
     ?(in_link = false) ~color ~theme ~mode ~base_fg text =
   let md = theme.Tui_theme.markdown in
-  let span ?(bold = bold_base) ?(italic = italic_base)
-      ?(underline = underline_base) ?(strike = strike_base) fg s =
+  let span_ctx (fg, bold, italic, underline, strike) s =
     Tui_theme.style ~enabled:color ~fg ~bold ~italic ~underline ~strike s
-  in
-  (* nested span context: inner plain text takes the outer span's
-     color/attributes, so a reset inside cannot strip them *)
-  let nested ?(strike = strike_base) ?(link_ctx = in_link) fg ~bold
-      ~italic ~underline inner =
-    inline_markdown ~bold_base:bold ~italic_base:italic
-      ~underline_base:underline ~strike_base:strike ~in_link:link_ctx
-      ~color ~theme ~mode ~base_fg:fg inner
   in
   let n = String.length text in
   let is_space c = c = ' ' || c = '\t' in
@@ -1394,68 +1409,26 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
     | `Punct -> char_class (i - 1) <> `Other
     | `Other -> true
   in
-  let right_flanking i =
+  let right_flanking i len =
     match char_class (i - 1) with
     | `Space -> false
-    | `Punct -> char_class (i + 1) <> `Other
+    | `Punct -> char_class (i + len) <> `Other
     | `Other -> true
   in
   let can_open c i len =
     left_flanking i len
     && (c = '*'
-       || (not (right_flanking i)) || char_class (i - 1) = `Punct)
+       || (not (right_flanking i len)) || char_class (i - 1) = `Punct)
   in
   let can_close c i len =
-    (* right-flanking reads the char before the run; for a run
-       the following char is at i + len *)
-    let right =
-      match char_class (i - 1) with
-      | `Space -> false
-      | `Punct -> char_class (i + len) <> `Other
-      | `Other -> true
-    in
-    right
+    right_flanking i len
     && (c = '*'
        || (not (left_flanking i len)) || char_class (i + len) = `Punct)
   in
-  (* find closing delimiter [delim] at/after [start] whose inner
-     text is non-empty and which may close (flanking above);
-     escaped delimiters do not close *)
-  let find_close delim start =
-    let m = String.length delim in
-    let rec matches i j =
-      j >= m || (text.[i + j] = delim.[j] && matches i (j + 1))
-    in
-    let rec go i =
-      if i + m > n then None
-      else if text.[i] = '\\' && i + 1 < n && is_punct text.[i + 1] then
-        go (i + 2)
-      else if
-        matches i 0 && i > start
-        && ((delim.[0] = '~' && not (is_space text.[i - 1]))
-           || (delim.[0] <> '~' && can_close delim.[0] i m))
-        (* a single */_ closer must not be half of a **/__ pair *)
-        && not
-             ((delim = "*" || delim = "_")
-             && i + 1 < n && text.[i + 1] = delim.[0])
-        && not
-             ((delim = "*" || delim = "_")
-             && i > 0 && text.[i - 1] = delim.[0])
-      then Some i
-      else go (i + 1)
-    in
-    go start
-  in
-  (* [label](url "title") starting at the '[' index [i]; returns
-     (label, url, index past ')', raw destination+title text).
-     CommonMark: after the destination only an optional title
-     (".." / '..' / (..)) may follow -- [a](/url foo) and
-     [a](/url "t" extra) are not links at all, and a title-only
-     [a]( "t") links to the empty destination. Source mode shows
-     the raw inside verbatim (angle brackets and title kept). *)
-  (* a code span inside a link label: brackets in it are literal,
-     so [a `]` b](/url) labels "a `]` b"; an unmatched backtick
-     run protects nothing *)
+  (* a code span: brackets/delimiters inside it are literal, so
+     [a `]` b](/url) labels "a `]` b" and *a `*` b* emphasizes
+     around the code span; an unmatched backtick run protects
+     nothing *)
   let skip_code_span j =
     let rec ticks k =
       if k < n && text.[k] = '`' then ticks (k + 1) else k
@@ -1470,131 +1443,206 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
     in
     go (j + count)
   in
-  let parse_link i =
-    let rec label_end j depth =
-      if j >= n then None
-      else if text.[j] = '\\' && j + 1 < n then label_end (j + 2) depth
-      else if text.[j] = '`' then (
-        match skip_code_span j with
-        | Some after -> label_end after depth
-        | None -> label_end (j + 1) depth)
-      else if text.[j] = '[' then label_end (j + 1) (depth + 1)
-      else if text.[j] = ']' then
-        if depth = 0 then Some j else label_end (j + 1) (depth - 1)
-      else label_end (j + 1) depth
+  let valid_autolink inner =
+    (* CommonMark autolink: URI scheme 2-32 chars then any but
+       space/control/<>, or an email address (local part, one @,
+       dot-separated domain labels that do not start or end with
+       a hyphen) *)
+    if
+      String.exists
+        (fun c -> Char.code c <= 0x20 || Char.code c = 0x7f)
+        inner
+    then false
+    else
+      match String.index_opt inner ':' with
+      | Some k
+        when not (contains inner "@")
+             || (match String.index_opt inner '@' with
+                 | Some at -> k < at
+                 | None -> true) ->
+          k >= 2 && k <= 32
+          && (let c0 = inner.[0] in
+              (c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z'))
+          && String.for_all
+               (fun c ->
+                 (c >= 'a' && c <= 'z')
+                 || (c >= 'A' && c <= 'Z')
+                 || (c >= '0' && c <= '9')
+                 || c = '+' || c = '.' || c = '-')
+               (String.sub inner 0 k)
+      | _ ->
+          let alnum c =
+            (c >= 'a' && c <= 'z')
+            || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9')
+          in
+          (match String.split_on_char '@' inner with
+           | [ local; domain ] ->
+               local <> ""
+               && String.for_all
+                    (fun c ->
+                      alnum c
+                      || String.contains ".!#$%&'*+/=?^_`{|}~-" c)
+                    local
+               && domain <> ""
+               && List.for_all
+                    (fun label ->
+                      let len = String.length label in
+                      len >= 1 && len <= 63 && alnum label.[0]
+                      && alnum label.[len - 1]
+                      && String.for_all
+                           (fun c -> alnum c || c = '-')
+                           label)
+                    (String.split_on_char '.' domain)
+           | _ -> false)
+  in
+  (* raw HTML token at [i] (CommonMark): comment / PI /
+     declaration / CDATA / open or closing tag, each verbatim to
+     its own terminator -- a '>' inside a PI, CDATA or quoted
+     attribute value does not end it, so markdown (and a ']'
+     ending a link label) inside stays verbatim.  Anything that
+     does not match one of the forms (a lowercase declaration, a
+     closing tag with attributes, an open tag with a malformed
+     attribute, a comment whose text holds '--') is literal text
+     and the markdown inside it parses.  Returns the index just
+     past the token. *)
+  let html_end_at i =
+    let starts pre =
+      let m = String.length pre in
+      i + m <= n && String.sub text i m = pre
     in
-    match label_end (i + 1) 0 with
-    | Some j when j + 1 < n && text.[j + 1] = '(' -> (
-        let rec url_end k depth =
-          if k >= n then None
-          else if text.[k] = '\\' && k + 1 < n then url_end (k + 2) depth
-          else if text.[k] = '(' then url_end (k + 1) (depth + 1)
-          else if text.[k] = ')' then
-            if depth = 0 then Some k else url_end (k + 1) (depth - 1)
-          else url_end (k + 1) depth
+    let find_from k term =
+      let m = String.length term in
+      let rec go k =
+        if k + m > n then None
+        else if String.sub text k m = term then Some (k + m)
+        else go (k + 1)
+      in
+      go k
+    in
+    let is_alpha c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    in
+    if starts "<!-->" then Some (i + 5)
+    else if starts "<!--->" then Some (i + 6)
+    else if starts "<!--" then
+      (* comment text may not contain '--' nor end with '-': the
+         first '--' must be the closer *)
+      (match find_from (i + 4) "--" with
+       | Some after when after < n && text.[after] = '>' ->
+           Some (after + 1)
+       | _ -> None)
+    else if starts "<?" then find_from (i + 2) "?>"
+    else if starts "<![CDATA[" then find_from (i + 9) "]]>"
+    else if
+      i + 2 < n && text.[i + 1] = '!'
+      && text.[i + 2] >= 'A' && text.[i + 2] <= 'Z'
+    then find_from (i + 3) ">"
+    else if i + 1 < n && is_alpha text.[i + 1] then
+      (* open tag: name, whitespace-led attributes, optional
+         '/', '>' *)
+      let name_end =
+        let rec go k =
+          if
+            k < n
+            && (is_alpha text.[k]
+               || (text.[k] >= '0' && text.[k] <= '9')
+               || text.[k] = '-')
+          then go (k + 1)
+          else k
         in
-        match url_end (j + 2) 0 with
-        | Some k -> (
-            let raw_inside = String.sub text (j + 2) (k - j - 2) in
-            let inside = trim raw_inside in
-            let len = String.length inside in
-            let is_ws c = c = ' ' || c = '\t' in
-            (* a title at [pos] spanning to the end (trailing
-               whitespace allowed) *)
-            let title_only pos =
-              let rec skip_ws q =
-                if q < len && is_ws inside.[q] then skip_ws (q + 1)
+        go (i + 2)
+      in
+      let skip_ws k =
+        let rec go k =
+          if k < n && is_space text.[k] then go (k + 1) else k
+        in
+        go k
+      in
+      let attr_end k =
+        let is_name_start c = is_alpha c || c = '_' || c = ':' in
+        if k >= n || not (is_name_start text.[k]) then None
+        else
+          let rec scan q =
+            if
+              q < n
+              && (is_name_start text.[q]
+                 || (text.[q] >= '0' && text.[q] <= '9')
+                 || text.[q] = '.' || text.[q] = '-')
+            then scan (q + 1)
+            else q
+          in
+          let after_name = scan (k + 1) in
+          let eq = skip_ws after_name in
+          if eq < n && text.[eq] = '=' then
+            let v = skip_ws (eq + 1) in
+            if v >= n then None
+            else if text.[v] = '"' || text.[v] = '\'' then
+              match String.index_from_opt text (v + 1) text.[v] with
+              | Some close -> Some (close + 1)
+              | None -> None
+            else
+              let rec scan_value q =
+                if
+                  q < n
+                  && not
+                       (is_space text.[q]
+                       || String.contains "\"'=<>`" text.[q])
+                then scan_value (q + 1)
                 else q
               in
-              let pos = skip_ws pos in
-              if pos >= len then true
-              else
-                let opener = inside.[pos] in
-                if opener = '"' || opener = '\'' then
-                  let rec close q =
-                    if q >= len then None
-                    else if
-                      inside.[q] = '\\' && q + 1 < len
-                      && is_punct inside.[q + 1]
-                    then close (q + 2)
-                    else if inside.[q] = opener then Some q
-                    else close (q + 1)
-                  in
-                  match close (pos + 1) with
-                  | Some e -> skip_ws (e + 1) >= len
-                  | None -> false
-                else if opener = '(' then
-                  let rec close q =
-                    if q >= len then None
-                    else if
-                      inside.[q] = '\\' && q + 1 < len
-                      && is_punct inside.[q + 1]
-                    then close (q + 2)
-                    else if inside.[q] = '(' then None
-                    else if inside.[q] = ')' then Some q
-                    else close (q + 1)
-                  in
-                  match close (pos + 1) with
-                  | Some e -> skip_ws (e + 1) >= len
-                  | None -> false
-                else false
-            in
-            let destination =
-              if len = 0 then Some ""
-              else if inside.[0] = '<' then
-                (* angle destination: no unescaped < > inside *)
-                let rec close q =
-                  if q >= len then None
-                  else if
-                    inside.[q] = '\\' && q + 1 < len
-                    && is_punct inside.[q + 1]
-                  then close (q + 2)
-                  else if inside.[q] = '<' then None
-                  else if inside.[q] = '>' then Some q
-                  else close (q + 1)
-                in
-                match close 1 with
-                | Some e when title_only (e + 1) ->
-                    Some (String.sub inside 1 (e - 1))
-                | _ -> None
-              else if
-                (inside.[0] = '"' || inside.[0] = '\'')
-                && title_only 0
-              then Some ""
-              else
-                (* bare destination: up to whitespace, balanced
-                   parentheses, no control characters *)
-                let rec scan q depth =
-                  if q >= len || is_ws inside.[q] then
-                    if depth = 0 then Some q else None
-                  else if
-                    inside.[q] = '\\' && q + 1 < len
-                    && is_punct inside.[q + 1]
-                  then scan (q + 2) depth
-                  else if inside.[q] = '(' then scan (q + 1) (depth + 1)
-                  else if inside.[q] = ')' then
-                    if depth = 0 then None else scan (q + 1) (depth - 1)
-                  else if Char.code inside.[q] < 0x20 then None
-                  else scan (q + 1) depth
-                in
-                match scan 0 0 with
-                | Some e when title_only e ->
-                    Some (String.sub inside 0 e)
-                | _ -> None
-            in
-            match destination with
-            | Some url ->
-                Some
-                  ( String.sub text (i + 1) (j - i - 1),
-                    url,
-                    k + 1,
-                    raw_inside )
+              let vend = scan_value v in
+              if vend = v then None else Some vend
+          else Some after_name
+      in
+      let rec attrs k =
+        if k < n && text.[k] = '>' then Some (k + 1)
+        else if k + 1 < n && text.[k] = '/' && text.[k + 1] = '>' then
+          Some (k + 2)
+        else if k < n && is_space text.[k] then
+          let q = skip_ws k in
+          if q < n && text.[q] = '>' then Some (q + 1)
+          else if q + 1 < n && text.[q] = '/' && text.[q + 1] = '>' then
+            Some (q + 2)
+          else (
+            match attr_end q with
+            | Some after -> attrs after
             | None -> None)
-        | None -> None)
+        else None
+      in
+      attrs name_end
+    else if i + 2 < n && text.[i + 1] = '/' && is_alpha text.[i + 2]
+    then
+      (* closing tag: name, optional whitespace, '>' *)
+      let rec go k =
+        if
+          k < n
+          && (is_alpha text.[k]
+             || (text.[k] >= '0' && text.[k] <= '9')
+             || text.[k] = '-')
+        then go (k + 1)
+        else k
+      in
+      let rec skip_ws k =
+        if k < n && is_space text.[k] then skip_ws (k + 1) else k
+      in
+      let q = skip_ws (go (i + 3)) in
+      if q < n && text.[q] = '>' then Some (q + 1) else None
+    else None
+  in
+  (* '<...>' autolink at [i]: index just past '>' *)
+  let autolink_end_at i =
+    match String.index_from_opt text i '>' with
+    | Some j
+      when j > i + 1
+           && valid_autolink (String.sub text (i + 1) (j - i - 1)) ->
+        Some (j + 1)
     | _ -> None
   in
-
-  (* bracket span starting at i: (label, after) *)
+  (* bracket span starting at the '[' index [i]: (label, after).
+     Brackets inside a code span, raw HTML token or autolink are
+     literal: [foo <bar attr="](baz)">](/uri) labels the whole
+     tag, as [a `]` b](/url) labels the code span. *)
   let bracket i =
     let rec go j d =
       if j >= n then None
@@ -1603,6 +1651,13 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         match skip_code_span j with
         | Some after -> go after d
         | None -> go (j + 1) d)
+      else if text.[j] = '<' then (
+        match autolink_end_at j with
+        | Some after -> go after d
+        | None -> (
+            match html_end_at j with
+            | Some after -> go after d
+            | None -> go (j + 1) d))
       else if text.[j] = '[' then go (j + 1) (d + 1)
       else if text.[j] = ']' then
         if d = 0 then Some j else go (j + 1) (d - 1)
@@ -1611,6 +1666,209 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
     match go (i + 1) 0 with
     | Some j -> Some (String.sub text (i + 1) (j - i - 1), j + 1)
     | None -> None
+  in
+  (* [label](url "title") starting at the '[' index [i]; returns
+     (label, url, index past ')', raw destination+title text).
+     CommonMark: after the destination only an optional title
+     (".." / '..' / (..)), whitespace-separated, may follow --
+     [a](/url foo) and [a](/url "t" extra) are not links at all,
+     a title-only [a]( "t") links to the empty destination, and
+     a ')' inside a quoted title or an angle destination does
+     not end the link.  Source mode shows the raw inside
+     verbatim (angle brackets and title kept). *)
+  let parse_link i =
+    match bracket i with
+    | Some (label, after_label)
+      when after_label < n && text.[after_label] = '(' ->
+        let start = after_label + 1 in
+        let skip_ws q =
+          let rec go q =
+            if q < n && is_space text.[q] then go (q + 1) else q
+          in
+          go q
+        in
+        let title_end q =
+          if q >= n then None
+          else
+            let opener = text.[q] in
+            if opener = '"' || opener = '\'' || opener = '(' then
+              let closer = if opener = '(' then ')' else opener in
+              let rec go k =
+                if k >= n then None
+                else if
+                  text.[k] = '\\' && k + 1 < n && is_punct text.[k + 1]
+                then go (k + 2)
+                else if opener = '(' && text.[k] = '(' then None
+                else if text.[k] = closer then Some (k + 1)
+                else go (k + 1)
+              in
+              go (q + 1)
+            else None
+        in
+        (* optional title, then the closing ')' *)
+        let finish dest q =
+          let q = skip_ws q in
+          if q < n && text.[q] = ')' then
+            Some (label, dest, q + 1, String.sub text start (q - start))
+          else None
+        in
+        let finish_with_title dest q =
+          (* [q] is just past the destination; a title here must
+             be whitespace-separated from it *)
+          let after_ws = skip_ws q in
+          if after_ws < n && text.[after_ws] = ')' then
+            finish dest after_ws
+          else if after_ws = q then None
+          else
+            match title_end after_ws with
+            | Some title_after -> finish dest title_after
+            | None -> None
+        in
+        let pos = skip_ws start in
+        if pos < n && text.[pos] = ')' then finish "" pos
+        else if pos < n && text.[pos] = '<' then
+          (* angle destination: no unescaped < > inside *)
+          let rec close q =
+            if q >= n then None
+            else if
+              text.[q] = '\\' && q + 1 < n && is_punct text.[q + 1]
+            then close (q + 2)
+            else if text.[q] = '<' || text.[q] = '\n' then None
+            else if text.[q] = '>' then Some q
+            else close (q + 1)
+          in
+          (match close (pos + 1) with
+           | Some e ->
+               finish_with_title (String.sub text (pos + 1) (e - pos - 1))
+                 (e + 1)
+           | None -> None)
+        else if
+          pos < n
+          && (text.[pos] = '"' || text.[pos] = '\'')
+          && pos > start
+        then
+          (* title only: empty destination *)
+          match title_end pos with
+          | Some title_after -> finish "" title_after
+          | None -> None
+        else
+          (* bare destination: up to whitespace or the unmatched
+             ')', balanced parentheses, no control characters
+             or angle brackets *)
+          let rec scan q depth =
+            if q >= n then None
+            else if is_space text.[q] then
+              if depth = 0 then Some q else None
+            else if
+              text.[q] = '\\' && q + 1 < n && is_punct text.[q + 1]
+            then scan (q + 2) depth
+            else if text.[q] = '(' then scan (q + 1) (depth + 1)
+            else if text.[q] = ')' then
+              if depth = 0 then Some q else scan (q + 1) (depth - 1)
+            else if
+              Char.code text.[q] < 0x20 || text.[q] = '<'
+              || text.[q] = '>'
+            then None
+            else scan (q + 1) depth
+          in
+          (match scan pos 0 with
+           | Some e when e > pos ->
+               finish_with_title (String.sub text pos (e - pos)) e
+           | _ -> None)
+    | _ -> None
+  in
+  (* does the label spanning [lo, hi) hold a link of its own --
+     an inline link, a full/collapsed reference, or an autolink,
+     at any nesting depth but not inside a code span, raw HTML
+     token or image?  Such a label cannot itself be a link: the
+     inner link takes precedence and the outer brackets are
+     literal.  A bare [bracket] in a label is literal text
+     ([[a]](/url) still links), as is an image. *)
+  let label_contains_link lo hi =
+    let rec go j =
+      if j >= hi then false
+      else if text.[j] = '\\' && j + 1 < hi then go (j + 2)
+      else if text.[j] = '`' then (
+        match skip_code_span j with
+        | Some after when after <= hi -> go after
+        | _ -> go (j + 1))
+      else if text.[j] = '<' then (
+        match autolink_end_at j with
+        | Some after when after <= hi -> true
+        | _ -> (
+            match html_end_at j with
+            | Some after when after <= hi -> go after
+            | _ -> go (j + 1)))
+      else if text.[j] = '!' && j + 1 < hi && text.[j + 1] = '[' then (
+        (* an image is not a link; skip it whole so a link-shaped
+           alt text does not count either *)
+        match parse_link (j + 1) with
+        | Some (_, _, after, _) when after <= hi -> go after
+        | _ -> (
+            match bracket (j + 1) with
+            | Some (_, after) when after <= hi ->
+                if after < hi && text.[after] = '[' then
+                  match bracket after with
+                  | Some (_, after2) when after2 <= hi -> go after2
+                  | _ -> go after
+                else go after
+            | _ -> go (j + 1)))
+      else if text.[j] = '[' then (
+        match parse_link j with
+        | Some (_, _, after, _) when after <= hi -> true
+        | _ -> (
+            match bracket j with
+            | Some (label, after)
+              when after < hi && text.[after] = '['
+                   && trim label <> "" -> (
+                match bracket after with
+                | Some (_, after2) when after2 <= hi -> true
+                | _ -> go (j + 1))
+            | _ -> go (j + 1)))
+      else go (j + 1)
+    in
+    go lo
+  in
+  (* find a strikethrough closing [delim] at/after [start]:
+     escaped delimiters do not close, and neither do delimiters
+     inside a code span, raw HTML token or link/image label *)
+  let find_strike_close delim start =
+    let m = String.length delim in
+    let rec matches i j =
+      j >= m || (text.[i + j] = delim.[j] && matches i (j + 1))
+    in
+    let rec go i =
+      if i + m > n then None
+      else if text.[i] = '\\' && i + 1 < n && is_punct text.[i + 1] then
+        go (i + 2)
+      else if text.[i] = '`' then (
+        match skip_code_span i with
+        | Some after -> go after
+        | None -> go (i + 1))
+      else if text.[i] = '<' then (
+        match autolink_end_at i with
+        | Some after -> go after
+        | None -> (
+            match html_end_at i with
+            | Some after -> go after
+            | None -> go (i + 1)))
+      else if text.[i] = '!' && i + 1 < n && text.[i + 1] = '[' then (
+        match parse_link (i + 1) with
+        | Some (_, _, after, _) -> go after
+        | None -> go (i + 1))
+      else if text.[i] = '[' then (
+        match parse_link i with
+        | Some (label, _, after, _)
+          when not
+                 (label_contains_link (i + 1)
+                    (i + 1 + String.length label)) ->
+            go after
+        | _ -> go (i + 1))
+      else if matches i 0 && i > start && not (is_space text.[i - 1])
+      then Some i
+      else go (i + 1)
+    in
+    go start
   in
   let entity_at i =
     (* CommonMark entity references: numeric (decimal/hex, with
@@ -1753,633 +2011,552 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
     done;
     if starts "www." && not (contains (String.sub text (i+4) (max 0 (!j-i-4))) ".") then None
     else if !j>i+4 then Some !j else None in
-  let rec render ~in_link buf start stop =
-    let plain i j =
-      if j > i then
-        Buffer.add_string buf (span base_fg (String.sub text i (j - i)))
-    in
-    let rec go i =
-      if i >= stop then ()
-      else
-        let c = text.[i] in
-        if c = '\\' && i + 1 < stop && is_punct text.[i + 1] then begin
-          (* backslash escape: rendered shows the punctuation *)
-          (match mode with
-           | Rendered -> plain (i + 1) (i + 2)
-           | Source -> plain i (i + 2));
-          go (i + 2)
-        end
-        else if c = '`' then begin
-          let rec ticks j =
-            if j < stop && text.[j] = '`' then ticks (j + 1) else j
-          in
-          let open_end = ticks i in
-          let count = open_end - i in
-          let delim = String.make count '`' in
-          (* code spans have no flanking rule: `` ` x ` `` closes,
-             and the closing run is exactly [count] backticks *)
-          let code_close =
-            let rec go j =
-              if j >= stop then None
-              else if text.[j] = '`' then
-                let e = ticks j in
-                if e - j = count then Some j else go e
-              else go (j + 1)
+  (* --- tokenize into atoms and emphasis delimiter runs --- *)
+  let plain_atom s =
+    INAtom (s, fun ctx -> span_ctx ctx s)
+  in
+  let label_render label (fg, bold, italic, underline, strike) =
+    inline_markdown ~bold_base:bold ~italic_base:italic
+      ~underline_base:underline ~strike_base:strike ~in_link:true
+      ~color ~theme ~mode ~base_fg:fg label
+  in
+  let rec tokenize i acc =
+    if i >= n then List.rev acc
+    else
+      let c = text.[i] in
+      if c = '\\' && i + 1 < n && is_punct text.[i + 1] then
+        (* backslash escape: rendered shows the punctuation *)
+        let raw = String.sub text i 2 in
+        let shown =
+          match mode with
+          | Rendered -> String.sub text (i + 1) 1
+          | Source -> raw
+        in
+        tokenize (i + 2)
+          (INAtom (raw, fun ctx -> span_ctx ctx shown) :: acc)
+      else if c = '`' then
+        let rec ticks j =
+          if j < n && text.[j] = '`' then ticks (j + 1) else j
+        in
+        let open_end = ticks i in
+        let count = open_end - i in
+        (match skip_code_span i with
+         | Some after ->
+             let j = after - count in
+             let inner_raw = String.sub text open_end (j - open_end) in
+             let inner =
+               (* one leading+trailing space stripped when both
+                  present and the content is not all spaces *)
+               let len = String.length inner_raw in
+               if
+                 len > 2 && inner_raw.[0] = ' '
+                 && inner_raw.[len - 1] = ' ' && trim inner_raw <> ""
+               then String.sub inner_raw 1 (len - 2)
+               else inner_raw
+             in
+             let raw = String.sub text i (after - i) in
+             let shown =
+               match mode with Rendered -> inner | Source -> raw
+             in
+             tokenize after
+               (INAtom
+                  ( raw,
+                    fun (_, bold, italic, underline, strike) ->
+                      span_ctx (md.code, bold, italic, underline, strike)
+                        shown )
+                :: acc)
+         | None ->
+             tokenize open_end
+               (plain_atom (String.sub text i count) :: acc))
+      else if c = '&' && entity_at i <> None then (
+        match entity_at i with
+        | Some (rep, after) ->
+            let raw = String.sub text i (after - i) in
+            let shown =
+              match mode with Rendered -> rep | Source -> raw
             in
-            go open_end
-          in
-          match code_close with
-          | Some j when j + count <= stop ->
-              let inner = String.sub text open_end (j - open_end) in
-              let inner =
-                (* one leading+trailing space stripped when both
-                   present and the content is not all spaces *)
-                let len = String.length inner in
-                if
-                  len > 2 && inner.[0] = ' ' && inner.[len - 1] = ' '
-                  && trim inner <> ""
-                then String.sub inner 1 (len - 2)
-                else inner
-              in
-              Buffer.add_string buf
-                (span md.code
-                   (match mode with
-                    | Rendered -> inner
-                    | Source ->
-                        delim
-                        ^ String.sub text open_end (j - open_end)
-                        ^ delim));
-              go (j + count)
-          | _ ->
-              plain i open_end;
-              go open_end
-        end
-        else if c = '&' && entity_at i <> None then begin
-          match entity_at i with
-          | Some (rep, after) when after <= stop ->
-              Buffer.add_string buf
-                (span theme.Tui_theme.syntax.string_
-                   (match mode with Rendered -> rep | Source -> String.sub text i (after - i)));
-              go after
-          | _ -> plain i (i + 1); go (i + 1)
-        end
-        else if
-          (* reference / collapsed / shortcut link, image ref:
-             conceal brackets + label (markdown_inline query).
-             A link label may hold an image ([![alt](/i)](/url)
-             shows "alt (/url)") though not another link, so the
-             image forms stay live under [in_link] *)
-          ((not in_link) || c = '!')
-          && (c = '[' || (c = '!' && i + 1 < stop && text.[i + 1] = '['))
-          && parse_link (if c = '!' then i + 1 else i) = None
-          && bracket (if c = '!' then i + 1 else i) <> None
-        then begin
-          let img = c = '!' in
-          let open_i = if img then i + 1 else i in
-          match bracket open_i with
-          | Some (label, after) when after <= stop ->
-              let full =
-                if after < stop && text.[after] = '[' then
-                  match bracket after with
-                  | Some (lab2, after2) when after2 <= stop ->
-                      if trim label = "" then None
-                      else Some (lab2, after2)
-                  | _ -> None
-                else if after < stop && text.[after] = ':' then
-                  (* definition line: [label]: shown verbatim --
-                     only a well-formed definition (destination
-                     plus optional title filling the line, or a
-                     footnote label) at the line start; a
-                     lookalike with junk after it is paragraph
-                     text and the bracket conceals as a shortcut *)
-                  let at_line_start =
-                    let rec go q =
-                      q >= i || (text.[q] = ' ' && go (q + 1))
+            tokenize after
+              (INAtom
+                 ( raw,
+                   fun (_, bold, italic, underline, strike) ->
+                     span_ctx
+                       ( theme.Tui_theme.syntax.string_,
+                         bold, italic, underline, strike )
+                       shown )
+               :: acc)
+        | None -> plain_run i acc)
+      else if
+        (* reference / collapsed / shortcut link, image ref:
+           conceal brackets + label (markdown_inline query).  A
+           link label may hold an image ([![alt](/i)](/url) shows
+           "alt (/url)") though not another link, so the image
+           forms stay live under [in_link]; a label holding a
+           link of its own is not a link at all (the inner link
+           wins), so it falls through to literal text. *)
+        ((not in_link) || c = '!')
+        && (c = '[' || (c = '!' && i + 1 < n && text.[i + 1] = '['))
+        && parse_link (if c = '!' then i + 1 else i) = None
+        && bracket (if c = '!' then i + 1 else i) <> None
+        && not
+             (c = '['
+             &&
+             match bracket i with
+             | Some (label, _) ->
+                 label_contains_link (i + 1)
+                   (i + 1 + String.length label)
+             | None -> false)
+      then
+        let img = c = '!' in
+        let open_i = if img then i + 1 else i in
+        (match bracket open_i with
+         | Some (label, after) ->
+             let full =
+               if after < n && text.[after] = '[' then
+                 match bracket after with
+                 | Some (lab2, after2) ->
+                     if trim label = "" then None
+                     else Some (lab2, after2)
+                 | None -> None
+               else if after < n && text.[after] = ':' then
+                 (* definition line: [label]: shown verbatim --
+                    only a well-formed definition (destination
+                    plus optional title filling the line, or a
+                    footnote label) at the line start; a
+                    lookalike with junk after it is paragraph
+                    text and the bracket conceals as a shortcut *)
+                 let at_line_start =
+                   let rec go q = q >= i || (text.[q] = ' ' && go (q + 1)) in
+                   i <= 3 && go 0
+                 in
+                 let valid_def =
+                   if String.length label > 0 && label.[0] = '^' then
+                     true
+                   else
+                     let skip_ws q =
+                       let rec go q =
+                         if q < n && is_space text.[q] then go (q + 1)
+                         else q
+                       in
+                       go q
+                     in
+                     let dest_end q =
+                       if q >= n then None
+                       else if text.[q] = '<' then
+                         let rec go q =
+                           if q >= n then None
+                           else if text.[q] = '\\' && q + 1 < n then
+                             go (q + 2)
+                           else if text.[q] = '<' then None
+                           else if text.[q] = '>' then Some (q + 1)
+                           else go (q + 1)
+                         in
+                         go (q + 1)
+                       else
+                         let rec go q depth =
+                           if q >= n || is_space text.[q] then
+                             if depth = 0 then Some q else None
+                           else if text.[q] = '\\' && q + 1 < n then
+                             go (q + 2) depth
+                           else if text.[q] = '(' then
+                             go (q + 1) (depth + 1)
+                           else if text.[q] = ')' then
+                             if depth = 0 then None
+                             else go (q + 1) (depth - 1)
+                           else if
+                             Char.code text.[q] < 0x20
+                             || text.[q] = '<' || text.[q] = '>'
+                           then None
+                           else go (q + 1) depth
+                         in
+                         go q 0
+                     in
+                     let pos = skip_ws (after + 1) in
+                     if pos >= n then true
+                     else
+                       match dest_end pos with
+                       | None -> false
+                       | Some dest_after ->
+                           let q = skip_ws dest_after in
+                           if q >= n then true
+                           else if q = dest_after then false
+                           else if
+                             text.[q] = '"' || text.[q] = '\''
+                             || text.[q] = '('
+                           then
+                             let closer =
+                               if text.[q] = '(' then ')' else text.[q]
+                             in
+                             let rec go q =
+                               if q >= n then None
+                               else if text.[q] = '\\' && q + 1 < n then
+                                 go (q + 2)
+                               else if text.[q] = closer then
+                                 Some (q + 1)
+                               else go (q + 1)
+                             in
+                             (match go (q + 1) with
+                              | Some title_after ->
+                                  skip_ws title_after >= n
+                              | None -> false)
+                           else false
+                 in
+                 if at_line_start && valid_def then
+                   Some ("\000def", after)
+                 else if trim label = "" then None
+                 else Some ("", after)
+               else if trim label = "" then None
+               else Some ("", after)
+             in
+             (match full with
+              | Some (lab2, after2) ->
+                  let raw = String.sub text i (after2 - i) in
+                  let render ctx =
+                    let _, bold, italic, _, strike = ctx in
+                    let link_ctx =
+                      (md.link_text, bold, italic, true, strike)
                     in
-                    i - start <= 3 && go start
-                  in
-                  let valid_def =
-                    if String.length label > 0 && label.[0] = '^' then
-                      true
-                    else
-                      let skip_ws q =
-                        let rec go q =
-                          if q < stop && is_space text.[q] then
-                            go (q + 1)
-                          else q
-                        in
-                        go q
-                      in
-                      let dest_end q =
-                        if q >= stop then None
-                        else if text.[q] = '<' then
-                          let rec go q =
-                            if q >= stop then None
-                            else if text.[q] = '\\' && q + 1 < stop
-                            then go (q + 2)
-                            else if text.[q] = '<' then None
-                            else if text.[q] = '>' then Some (q + 1)
-                            else go (q + 1)
-                          in
-                          go (q + 1)
-                        else
-                          let rec go q depth =
-                            if q >= stop || is_space text.[q] then
-                              if depth = 0 then
-                                Some q
-                              else None
-                            else if text.[q] = '\\' && q + 1 < stop
-                            then go (q + 2) depth
-                            else if text.[q] = '(' then
-                              go (q + 1) (depth + 1)
-                            else if text.[q] = ')' then
-                              if depth = 0 then None
-                              else go (q + 1) (depth - 1)
-                            else if
-                              Char.code text.[q] < 0x20
-                              || text.[q] = '<' || text.[q] = '>'
-                            then None
-                            else go (q + 1) depth
-                          in
-                          go q 0
-                      in
-                      let pos = skip_ws (after + 1) in
-                      if pos >= stop then true
-                      else
-                        match dest_end pos with
-                        | None -> false
-                        | Some dest_after ->
-                            let q = skip_ws dest_after in
-                            if q >= stop then true
-                            else if q = dest_after then false
-                            else if
-                              text.[q] = '"' || text.[q] = '\''
-                              || text.[q] = '('
-                            then
-                              let closer =
-                                if text.[q] = '(' then ')' else text.[q]
-                              in
-                              let rec go q =
-                                if q >= stop then None
-                                else if
-                                  text.[q] = '\\' && q + 1 < stop
-                                then go (q + 2)
-                                else if text.[q] = closer then
-                                  Some (q + 1)
-                                else go (q + 1)
-                              in
-                              (match go (q + 1) with
-                               | Some title_after ->
-                                   skip_ws title_after >= stop
-                               | None -> false)
-                            else false
-                  in
-                  if at_line_start && valid_def then
-                    Some ("\000def", after)
-                  else if trim label = "" then None
-                  else Some ("", after)
-                else if trim label = "" then None
-                else Some ("", after)
-              in
-              (match full with
-               | Some (lab2, after2) ->
-                   (match mode with
+                    match mode with
                     | Rendered ->
                         if lab2 = "\000def" then
-                          Buffer.add_string buf
-                            (span ~underline:true md.link_text
-                               ("[" ^ label ^ "]"))
-                        else if img then begin
-                          let lb = Buffer.create 32 in
-                          render ~in_link:true lb (open_i + 1)
-                            (open_i + 1 + String.length label);
-                          Buffer.add_string buf
-                            (span ~underline:true md.link_text
-                               (Buffer.contents lb));
-                          if lab2 <> "" then
-                            Buffer.add_string buf
-                              (span ~underline:true md.link_text
-                                 ("[" ^ lab2 ^ "]"))
-                        end else begin
-                          let lb = Buffer.create 32 in
-                          render ~in_link:true lb (open_i + 1) (open_i + 1 + String.length label);
-                          Buffer.add_string buf (span ~underline:true md.link_text (Buffer.contents lb))
-                        end
-                    | Source ->
-                        Buffer.add_string buf (span ~underline:true md.link_text (String.sub text i (after2 - i))));
-                   go after2
-               | None -> plain i (i + 1); go (i + 1))
-          | _ -> plain i (i + 1); go (i + 1)
-        end
-        else if
-          (* GFM bare autolink at a word boundary *)
-          ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-           || (c >= '0' && c <= '9'))
-          && (i = start || String.contains " \t(*_~" text.[i - 1])
-          && bare_autolink i <> None
-        then begin
-          match bare_autolink i with
-          | Some j when j <= stop ->
-              Buffer.add_string buf
-                (span ~underline:true md.link (String.sub text i (j - i)));
-              go j
-          | _ -> plain i (i + 1); go (i + 1)
-        end
-        else if
-          c = '!' && i + 1 < stop && text.[i + 1] = '['
-          && parse_link (i + 1) <> None
-        then begin
-          match parse_link (i + 1) with
-          | Some (label, _url, after, raw_inside) when after <= stop ->
-              (match mode with
-               | Rendered ->
-                   let label_buf = Buffer.create 32 in
-                   render ~in_link:true label_buf (i + 2) (i + 2 + String.length label);
-                   Buffer.add_string buf
-                     (span ~underline:true md.link_text
-                        (Buffer.contents label_buf))
-               | Source ->
-                   Buffer.add_string buf
-                     (span ~underline:true md.link_text ("![" ^ label ^ "]"));
-                   Buffer.add_string buf
-                     (span ~underline:true md.link
-                        ("(" ^ raw_inside ^ ")")));
-              go after
-          | _ ->
-              plain i (i + 1);
-              go (i + 1)
-        end
-        else if (not in_link) && c = '[' && parse_link i <> None then begin
-          match parse_link i with
-          | Some (label, url, after, raw_inside) when after <= stop ->
-              (match mode with
-               | Rendered ->
-                   let label_buf = Buffer.create 32 in
-                   render ~in_link:true label_buf (i + 1) (i + 1 + String.length label);
-                   Buffer.add_string buf
-                     (span ~underline:true md.link_text
-                        (Buffer.contents label_buf));
-                   Buffer.add_string buf (span base_fg " (");
-                   Buffer.add_string buf (span ~underline:true md.link url);
-                   Buffer.add_string buf (span base_fg ")")
-               | Source ->
-                   Buffer.add_string buf
-                     (span ~underline:true md.link_text ("[" ^ label ^ "]"));
-                   Buffer.add_string buf
-                     (span ~underline:true md.link
-                        ("(" ^ raw_inside ^ ")")));
-              go after
-          | _ ->
-              plain i (i + 1);
-              go (i + 1)
-        end
-        else if c = '<' then begin
-          (* uri/email autolink (CommonMark), else raw HTML token
-             verbatim (no markdown parsing inside), else plain *)
-          let close = String.index_from_opt text i '>' in
-          let valid_autolink inner =
-            (* CommonMark autolink: URI scheme 2-32 chars then any
-               but space/control/<>, or an email address (local
-               part, one @, dot-separated domain labels that do
-               not start or end with a hyphen) *)
-            if
-              String.exists
-                (fun c -> Char.code c <= 0x20 || Char.code c = 0x7f)
-                inner
-            then false
-            else
-              match String.index_opt inner ':' with
-              | Some k
-                when not (contains inner "@")
-                     || (match String.index_opt inner '@' with
-                         | Some at -> k < at
-                         | None -> true) ->
-                  k >= 2 && k <= 32
-                  && (let c0 = inner.[0] in (c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z'))
-                  && String.for_all (fun c -> (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c='+'||c='.'||c='-') (String.sub inner 0 k)
-              | _ ->
-                  let alnum c =
-                    (c >= 'a' && c <= 'z')
-                    || (c >= 'A' && c <= 'Z')
-                    || (c >= '0' && c <= '9')
-                  in
-                  (match String.split_on_char '@' inner with
-                   | [ local; domain ] ->
-                       local <> ""
-                       && String.for_all
-                            (fun c ->
-                              alnum c
-                              || String.contains ".!#$%&'*+/=?^_`{|}~-"
-                                   c)
-                            local
-                       && domain <> ""
-                       && List.for_all
-                            (fun label ->
-                              let len = String.length label in
-                              len >= 1 && len <= 63 && alnum label.[0]
-                              && alnum label.[len - 1]
-                              && String.for_all
-                                   (fun c -> alnum c || c = '-')
-                                   label)
-                            (String.split_on_char '.' domain)
-                   | _ -> false)
-          in
-          match close with
-          | Some j when j < stop && j > i + 1 && valid_autolink (String.sub text (i+1) (j-i-1)) ->
-              let url = String.sub text (i + 1) (j - i - 1) in
-              Buffer.add_string buf
-                (span ~underline:true md.link
-                   (match mode with Rendered -> url | Source -> "<" ^ url ^ ">"));
-              go (j + 1)
-          | _ ->
-              (* raw HTML (CommonMark): comment / PI / declaration /
-                 CDATA / open or closing tag, each verbatim to its
-                 own terminator -- a '>' inside a PI or CDATA does
-                 not end it, so markdown after that '>' but before
-                 '?>' / ']]>' stays verbatim.  Anything that does
-                 not match one of the forms (a lowercase
-                 declaration, a closing tag with attributes, an
-                 open tag with a malformed attribute, a comment
-                 whose text holds '--') is literal text and the
-                 markdown inside it parses. *)
-              let html_end =
-                let starts pre =
-                  let m = String.length pre in
-                  i + m <= stop && String.sub text i m = pre
-                in
-                let find_from k term =
-                  let m = String.length term in
-                  let rec go k =
-                    if k + m > stop then None
-                    else if String.sub text k m = term then Some (k + m)
-                    else go (k + 1)
-                  in
-                  go k
-                in
-                let is_alpha c =
-                  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                in
-                if starts "<!-->" then Some (i + 5)
-                else if starts "<!--->" then Some (i + 6)
-                else if starts "<!--" then
-                  (* comment text may not contain '--' nor end
-                     with '-': the first '--' must be the closer *)
-                  (match find_from (i + 4) "--" with
-                   | Some after
-                     when after < stop && text.[after] = '>' ->
-                       Some (after + 1)
-                   | _ -> None)
-                else if starts "<?" then find_from (i + 2) "?>"
-                else if starts "<![CDATA[" then find_from (i + 9) "]]>"
-                else if
-                  i + 2 < stop && text.[i + 1] = '!'
-                  && text.[i + 2] >= 'A' && text.[i + 2] <= 'Z'
-                then find_from (i + 3) ">"
-                else if i + 1 < stop && is_alpha text.[i + 1] then
-                  (* open tag: name, whitespace-led attributes,
-                     optional '/', '>' *)
-                  let name_end =
-                    let rec go k =
-                      if
-                        k < stop
-                        && (is_alpha text.[k]
-                           || (text.[k] >= '0' && text.[k] <= '9')
-                           || text.[k] = '-')
-                      then go (k + 1)
-                      else k
-                    in
-                    go (i + 2)
-                  in
-                  let skip_ws k =
-                    let rec go k =
-                      if k < stop && is_space text.[k] then go (k + 1)
-                      else k
-                    in
-                    go k
-                  in
-                  let attr_end k =
-                    let is_name_start c =
-                      is_alpha c || c = '_' || c = ':'
-                    in
-                    if k >= stop || not (is_name_start text.[k]) then None
-                    else
-                      let rec scan q =
-                        if
-                          q < stop
-                          && (is_name_start text.[q]
-                             || (text.[q] >= '0' && text.[q] <= '9')
-                             || text.[q] = '.' || text.[q] = '-')
-                        then scan (q + 1)
-                        else q
-                      in
-                      let after_name = scan (k + 1) in
-                      let eq = skip_ws after_name in
-                      if eq < stop && text.[eq] = '=' then
-                        let v = skip_ws (eq + 1) in
-                        if v >= stop then None
-                        else if text.[v] = '"' || text.[v] = '\'' then
-                          match
-                            String.index_from_opt text (v + 1) text.[v]
-                          with
-                          | Some close when close < stop ->
-                              Some (close + 1)
-                          | _ -> None
+                          span_ctx link_ctx ("[" ^ label ^ "]")
+                        else if img then
+                          span_ctx link_ctx (label_render label ctx)
+                          ^ (if lab2 <> "" then
+                               span_ctx link_ctx ("[" ^ lab2 ^ "]")
+                             else "")
                         else
-                          let rec scan_value q =
-                            if
-                              q < stop
-                              && not
-                                   (is_space text.[q]
-                                   || String.contains "\"'=<>`" text.[q])
-                            then scan_value (q + 1)
-                            else q
-                          in
-                          let vend = scan_value v in
-                          if vend = v then None else Some vend
-                      else Some after_name
+                          span_ctx link_ctx (label_render label ctx)
+                    | Source -> span_ctx link_ctx raw
                   in
-                  let rec attrs k =
-                    if k < stop && text.[k] = '>' then Some (k + 1)
-                    else if
-                      k + 1 < stop && text.[k] = '/' && text.[k + 1] = '>'
-                    then Some (k + 2)
-                    else if k < stop && is_space text.[k] then
-                      let q = skip_ws k in
-                      if q < stop && text.[q] = '>' then Some (q + 1)
-                      else if
-                        q + 1 < stop && text.[q] = '/'
-                        && text.[q + 1] = '>'
-                      then Some (q + 2)
-                      else (
-                        match attr_end q with
-                        | Some after -> attrs after
-                        | None -> None)
-                    else None
-                  in
-                  attrs name_end
-                else if
-                  i + 2 < stop && text.[i + 1] = '/'
-                  && is_alpha text.[i + 2]
-                then
-                  (* closing tag: name, optional whitespace, '>' *)
-                  let rec go k =
-                    if
-                      k < stop
-                      && (is_alpha text.[k]
-                         || (text.[k] >= '0' && text.[k] <= '9')
-                         || text.[k] = '-')
-                    then go (k + 1)
-                    else k
-                  in
-                  let rec skip_ws k =
-                    if k < stop && is_space text.[k] then skip_ws (k + 1)
-                    else k
-                  in
-                  let q = skip_ws (go (i + 3)) in
-                  if q < stop && text.[q] = '>' then Some (q + 1)
-                  else None
-                else None
-              in
-              (match html_end with
-               | Some j -> plain i j; go j
-               | None -> plain i (i + 1); go (i + 1))
-        end
-        else if
-          (c = '*' || c = '_') && i + 2 < stop && text.[i + 1] = c
-          && text.[i + 2] = c && i + 3 < stop && can_open c i 3
-        then begin
-          (* ***strong emphasis*** *)
-          let delim = String.make 3 c in
-          match find_close delim (i + 3) with
-          | Some j when j + 3 <= stop ->
-              (match mode with
-               | Rendered ->
-                   Buffer.add_string buf
-                     (nested ~link_ctx:in_link md.strong ~bold:true ~italic:true
-                        ~underline:underline_base
-                        (String.sub text (i + 3) (j - i - 3)))
-               | Source ->
-                   Buffer.add_string buf
-                     (span ~bold:true ~italic:true md.strong
-                        (String.sub text i (j + 3 - i))));
-              go (j + 3)
-          | _ ->
-              plain i (i + 1);
-              go (i + 1)
-        end
-        else if
-          (c = '*' || c = '_') && i + 1 < stop && text.[i + 1] = c
-          && i + 2 < stop && can_open c i 2
-        then begin
-          let delim = String.make 2 c in
-          match find_close delim (i + 2) with
-          | Some j when j + 2 <= stop ->
-              (match mode with
-               | Rendered ->
-                   Buffer.add_string buf
-                     (nested ~link_ctx:in_link md.strong ~bold:true ~italic:italic_base
-                        ~underline:underline_base
-                        (String.sub text (i + 2) (j - i - 2)))
-               | Source ->
-                   Buffer.add_string buf
-                     (span ~bold:true md.strong
-                        (String.sub text i (j + 2 - i))));
-              go (j + 2)
-          | _ ->
-              plain i (i + 1);
-              go (i + 1)
-        end
-        else if
-          c = '~' && i + 1 < stop && text.[i + 1] = '~' && i + 2 < stop
-          && not (is_space text.[i + 2])
-        then begin
-          match find_close "~~" (i + 2) with
-          | Some j when j + 2 <= stop ->
-              (match mode with
-               | Rendered ->
-                   Buffer.add_string buf
-                     (nested ~link_ctx:in_link ~strike:true theme.Tui_theme.text_muted
-                        ~bold:bold_base ~italic:italic_base
-                        ~underline:underline_base
-                        (String.sub text (i + 2) (j - i - 2)))
-               | Source ->
-                   Buffer.add_string buf
-                     (span ~strike:true theme.Tui_theme.text_muted
-                        (String.sub text i (j + 2 - i))));
-              go (j + 2)
-          | _ ->
-              plain i (i + 1);
-              go (i + 1)
-        end
-        else if
-          c = '~' && i + 1 < stop && text.[i + 1] <> '~'
-          && not (is_space text.[i + 1])
-        then begin
-          match find_close "~" (i + 1) with
-          | Some j when j + 1 <= stop ->
-              (match mode with
-               | Rendered ->
-                   Buffer.add_string buf
-                     (nested ~link_ctx:in_link ~strike:true theme.Tui_theme.text_muted
-                        ~bold:bold_base ~italic:italic_base
-                        ~underline:underline_base
-                        (String.sub text (i + 1) (j - i - 1)))
-               | Source ->
-                   Buffer.add_string buf
-                     (span ~strike:true theme.Tui_theme.text_muted
-                        (String.sub text i (j + 1 - i))));
-              go (j + 1)
-          | _ ->
-              plain i (i + 1);
-              go (i + 1)
-        end
-        else if
-          (c = '*' || c = '_') && i + 1 < stop && can_open c i 1
-        then begin
-          let delim = String.make 1 c in
-          match find_close delim (i + 1) with
-          | Some j when j + 1 <= stop ->
-              (match mode with
-               | Rendered ->
-                   Buffer.add_string buf
-                     (nested ~link_ctx:in_link md.emphasis ~bold:bold_base ~italic:true
-                        ~underline:underline_base
-                        (String.sub text (i + 1) (j - i - 1)))
-               | Source ->
-                   Buffer.add_string buf
-                     (span ~italic:true md.emphasis
-                        (String.sub text i (j + 1 - i))));
-              go (j + 1)
-          | _ ->
-              plain i (i + 1);
-              go (i + 1)
-        end
-        else begin
-          let rec stop_at j =
-            if j >= stop then j
-            else if
-              j > i
-              && ((text.[j] >= 'a' && text.[j] <= 'z')
-                 || (text.[j] >= 'A' && text.[j] <= 'Z')
-                 || (text.[j] >= '0' && text.[j] <= '9'))
-              && String.contains " \t(*_~" text.[j - 1]
-              && bare_autolink j <> None
-            then j
-            else
-              match text.[j] with
-              | '*' | '_' | '`' | '[' | '<' | '~' | '\\' | '!' | '&' -> j
-              | _ -> stop_at (j + 1)
-          in
-          let j = max (i + 1) (stop_at i) in
-          plain i j;
-          go j
-        end
+                  tokenize after2 (INAtom (raw, render) :: acc)
+              | None -> plain_run i acc)
+         | None -> plain_run i acc)
+      else if
+        (* GFM bare autolink at a word boundary *)
+        ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9'))
+        && (i = 0 || String.contains " \t(*_~" text.[i - 1])
+        && bare_autolink i <> None
+      then (
+        match bare_autolink i with
+        | Some j ->
+            let raw = String.sub text i (j - i) in
+            tokenize j
+              (INAtom
+                 ( raw,
+                   fun (_, bold, italic, _, strike) ->
+                     span_ctx (md.link, bold, italic, true, strike) raw )
+               :: acc)
+        | None -> plain_run i acc)
+      else if
+        c = '!' && i + 1 < n && text.[i + 1] = '['
+        && parse_link (i + 1) <> None
+      then (
+        match parse_link (i + 1) with
+        | Some (label, _url, after, raw_inside) ->
+            let raw = String.sub text i (after - i) in
+            let render ctx =
+              let _, bold, italic, _, strike = ctx in
+              match mode with
+              | Rendered ->
+                  span_ctx
+                    (md.link_text, bold, italic, true, strike)
+                    (label_render label ctx)
+              | Source ->
+                  span_ctx
+                    (md.link_text, bold, italic, true, strike)
+                    ("![" ^ label ^ "]")
+                  ^ span_ctx (md.link, bold, italic, true, strike)
+                      ("(" ^ raw_inside ^ ")")
+            in
+            tokenize after (INAtom (raw, render) :: acc)
+        | None -> plain_run i acc)
+      else if
+        (not in_link) && c = '[' && parse_link i <> None
+        &&
+        (match parse_link i with
+         | Some (label, _, _, _) ->
+             not
+               (label_contains_link (i + 1)
+                  (i + 1 + String.length label))
+         | None -> false)
+      then (
+        match parse_link i with
+        | Some (label, url, after, raw_inside) ->
+            let raw = String.sub text i (after - i) in
+            let render ctx =
+              let _, bold, italic, _, strike = ctx in
+              match mode with
+              | Rendered ->
+                  span_ctx
+                    (md.link_text, bold, italic, true, strike)
+                    (label_render label ctx)
+                  ^ span_ctx ctx " ("
+                  ^ span_ctx (md.link, bold, italic, true, strike) url
+                  ^ span_ctx ctx ")"
+              | Source ->
+                  span_ctx
+                    (md.link_text, bold, italic, true, strike)
+                    ("[" ^ label ^ "]")
+                  ^ span_ctx (md.link, bold, italic, true, strike)
+                      ("(" ^ raw_inside ^ ")")
+            in
+            tokenize after (INAtom (raw, render) :: acc)
+        | None -> plain_run i acc)
+      else if c = '<' then
+        (* uri/email autolink (CommonMark), else raw HTML token
+           verbatim (no markdown parsing inside), else plain *)
+        match autolink_end_at i with
+        | Some after ->
+            let url = String.sub text (i + 1) (after - i - 2) in
+            let raw = String.sub text i (after - i) in
+            let shown =
+              match mode with Rendered -> url | Source -> raw
+            in
+            tokenize after
+              (INAtom
+                 ( raw,
+                   fun (_, bold, italic, _, strike) ->
+                     span_ctx (md.link, bold, italic, true, strike) shown )
+               :: acc)
+        | None -> (
+            match html_end_at i with
+            | Some after ->
+                tokenize after
+                  (plain_atom (String.sub text i (after - i)) :: acc)
+            | None -> plain_run i acc)
+      else if
+        c = '~' && i + 1 < n && text.[i + 1] = '~' && i + 2 < n
+        && not (is_space text.[i + 2])
+        && find_strike_close "~~" (i + 2) <> None
+      then (
+        match find_strike_close "~~" (i + 2) with
+        | Some j ->
+            let inner = String.sub text (i + 2) (j - i - 2) in
+            let raw = String.sub text i (j + 2 - i) in
+            let render (_, bold, italic, underline, _) =
+              match mode with
+              | Rendered ->
+                  inline_markdown ~bold_base:bold ~italic_base:italic
+                    ~underline_base:underline ~strike_base:true
+                    ~in_link ~color ~theme ~mode
+                    ~base_fg:theme.Tui_theme.text_muted inner
+              | Source ->
+                  span_ctx
+                    (theme.Tui_theme.text_muted, bold, italic, underline,
+                     true)
+                    raw
+            in
+            tokenize (j + 2) (INAtom (raw, render) :: acc)
+        | None -> plain_run i acc)
+      else if
+        c = '~' && i + 1 < n && text.[i + 1] <> '~'
+        && not (is_space text.[i + 1])
+        && find_strike_close "~" (i + 1) <> None
+      then (
+        match find_strike_close "~" (i + 1) with
+        | Some j ->
+            let inner = String.sub text (i + 1) (j - i - 1) in
+            let raw = String.sub text i (j + 1 - i) in
+            let render (_, bold, italic, underline, _) =
+              match mode with
+              | Rendered ->
+                  inline_markdown ~bold_base:bold ~italic_base:italic
+                    ~underline_base:underline ~strike_base:true
+                    ~in_link ~color ~theme ~mode
+                    ~base_fg:theme.Tui_theme.text_muted inner
+              | Source ->
+                  span_ctx
+                    (theme.Tui_theme.text_muted, bold, italic, underline,
+                     true)
+                    raw
+            in
+            tokenize (j + 1) (INAtom (raw, render) :: acc)
+        | None -> plain_run i acc)
+      else if c = '*' || c = '_' then
+        let rec run j =
+          if j < n && text.[j] = c then run (j + 1) else j
+        in
+        let after = run i in
+        let len = after - i in
+        tokenize after
+          (INDelim (c, ref len, can_open c i len, can_close c i len)
+           :: acc)
+      else plain_run i acc
+  and plain_run i acc =
+    (* plain text up to the next special construct; the first
+       character is always taken, so a special character that
+       formed nothing stays literal and scanning continues after
+       it *)
+    let rec stop_at j =
+      if j >= n then j
+      else if
+        j > i
+        && ((text.[j] >= 'a' && text.[j] <= 'z')
+           || (text.[j] >= 'A' && text.[j] <= 'Z')
+           || (text.[j] >= '0' && text.[j] <= '9'))
+        && String.contains " \t(*_~" text.[j - 1]
+        && bare_autolink j <> None
+      then j
+      else if j = i then stop_at (j + 1)
+      else
+        match text.[j] with
+        | '*' | '_' | '`' | '[' | '<' | '~' | '\\' | '&' -> j
+        | '!' when j + 1 < n && text.[j + 1] = '[' -> j
+        | _ -> stop_at (j + 1)
     in
-    go start
+    let j = stop_at i in
+    tokenize j (plain_atom (String.sub text i (j - i)) :: acc)
   in
-  let buf = Buffer.create (n * 2) in
-  render ~in_link buf 0 n;
-  Buffer.contents buf
+  (* --- CommonMark emphasis: delimiter-stack matching --- *)
+  let raw_of = function
+    | INAtom (raw, _) -> raw
+    | INEm (raw, _) -> raw
+    | INStrong (raw, _) -> raw
+    | INDelim (c, remaining, _, _) -> String.make !remaining c
+  in
+  let process_emphasis nodes =
+    let slots =
+      List.map
+        (fun node -> { dll_node = node; dll_prev = None; dll_next = None })
+        nodes
+    in
+    let rec link = function
+      | a :: (b :: _ as rest) ->
+          a.dll_next <- Some b;
+          b.dll_prev <- Some a;
+          link rest
+      | _ -> ()
+    in
+    link slots;
+    let head = ref (match slots with s :: _ -> Some s | [] -> None) in
+    let unlink slot =
+      (match slot.dll_prev with
+       | Some prev -> prev.dll_next <- slot.dll_next
+       | None -> head := slot.dll_next);
+      (match slot.dll_next with
+       | Some next -> next.dll_prev <- slot.dll_prev
+       | None -> ())
+    in
+    (* openers before the current position, nearest first *)
+    let openers = ref [] in
+    let rec collect_between slot closer acc =
+      match slot with
+      | Some s when s != closer ->
+          collect_between s.dll_next closer (s.dll_node :: acc)
+      | _ -> List.rev acc
+    in
+    let try_match closer c remaining can_open_closer =
+      (* nearest preceding opener of the same character that the
+         rule of three allows *)
+      let rec search = function
+        | [] -> None
+        | opener :: rest -> (
+            match opener.dll_node with
+            | INDelim (oc, oremaining, _, ocan_close)
+              when oc = c && !oremaining > 0 ->
+                if
+                  (can_open_closer || ocan_close)
+                  && (!oremaining + !remaining) mod 3 = 0
+                  && not (!oremaining mod 3 = 0 && !remaining mod 3 = 0)
+                then search rest
+                else Some opener
+            | _ -> search rest)
+      in
+      match search !openers with
+      | None -> false
+      | Some opener -> (
+          match opener.dll_node with
+          | INDelim (_, oremaining, _, _) ->
+              let use = if !oremaining >= 2 && !remaining >= 2 then 2 else 1 in
+              let children =
+                collect_between opener.dll_next closer []
+              in
+              let raw =
+                String.make use c
+                ^ String.concat "" (List.map raw_of children)
+                ^ String.make use c
+              in
+              let wrapped =
+                if use = 2 then INStrong (raw, children)
+                else INEm (raw, children)
+              in
+              let slot =
+                { dll_node = wrapped; dll_prev = Some opener;
+                  dll_next = Some closer }
+              in
+              opener.dll_next <- Some slot;
+              closer.dll_prev <- Some slot;
+              (* delimiters between the pair can no longer match
+                 anything outside it: they are exactly the openers
+                 above [opener] in the stack *)
+              let rec drop_above = function
+                | [] -> []
+                | o :: rest when o == opener -> o :: rest
+                | _ :: rest -> drop_above rest
+              in
+              openers := drop_above !openers;
+              oremaining := !oremaining - use;
+              remaining := !remaining - use;
+              if !oremaining = 0 then begin
+                unlink opener;
+                openers := List.filter (fun o -> o != opener) !openers
+              end;
+              true
+          | _ -> false)
+    in
+    let rec walk slot =
+      match slot with
+      | None -> ()
+      | Some s -> (
+          match s.dll_node with
+          | INDelim (c, remaining, can_open_d, can_close_d) ->
+              if can_close_d then
+                while !remaining > 0 && try_match s c remaining can_open_d
+                do
+                  ()
+                done;
+              let next = s.dll_next in
+              if !remaining = 0 then unlink s
+              else if can_open_d then openers := s :: !openers;
+              walk next
+          | _ -> walk s.dll_next)
+    in
+    walk !head;
+    let rec collect slot acc =
+      match slot with
+      | None -> List.rev acc
+      | Some s -> collect s.dll_next (s.dll_node :: acc)
+    in
+    collect !head []
+  in
+  let rec render_node ctx node =
+    let _fg, bold, italic, underline, strike = ctx in
+    match node with
+    | INAtom (_, render) -> render ctx
+    | INDelim (c, remaining, _, _) ->
+        span_ctx ctx (String.make !remaining c)
+    | INEm (raw, children) -> (
+        match mode with
+        | Rendered ->
+            render_nodes (md.emphasis, bold, true, underline, strike)
+              children
+        | Source ->
+            span_ctx (md.emphasis, bold, true, underline, strike) raw)
+    | INStrong (raw, children) -> (
+        match mode with
+        | Rendered ->
+            render_nodes (md.strong, true, italic, underline, strike)
+              children
+        | Source ->
+            span_ctx (md.strong, true, italic, underline, strike) raw)
+  and render_nodes ctx nodes =
+    String.concat "" (List.map (render_node ctx) nodes)
+  in
+  render_nodes
+    (base_fg, bold_base, italic_base, underline_base, strike_base)
+    (process_emphasis (tokenize 0 []))
+
 
 (* Syntax highlight for fenced code (theme.syntax tokens through
    the generateSyntax scope rules, theme/src/tui/syntax.ts):
@@ -4049,8 +4226,11 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
      parsed.  A line that only looks like one ([foo]: /url
      junk) is paragraph text instead.  A footnote definition
      [^label]: ... is verbatim whole-line as established
-     (par54); its indented continuation stays indented code,
-     as the original grammar has no footnote node. *)
+     (par54), and its indented (>= 4) continuation lines --
+     further paragraphs, lists, code -- belong to the footnote
+     and stay verbatim with it, instead of the first such line
+     being reflowed as a paragraph (markdown parsed, indent
+     dropped) or a later one stripped as indented code. *)
   let ref_title_end s pos =
     (* title at [pos] in [s]; index just past it, if well-formed *)
     let len = String.length s in
@@ -4495,18 +4675,51 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
           when mode = Rendered && ref_def_state line <> `Invalid ->
             (* reference/footnote definition: verbatim, with a
                destination/title continuation line consumed
-               verbatim too *)
+               verbatim too.  A footnote definition also owns
+               its indented continuation: lines indented >= 4,
+               and blank lines that an indented line follows
+               (further paragraphs of the footnote), all
+               verbatim; an unindented line ends it. *)
             let state = ref_def_state line in
             let rendered =
               styled ~color base_fg (Tui.truncate width line)
             in
-            (match rest with
-             | next :: tl when ref_def_continuation state next ->
-                 go None false None
-                   (styled ~color base_fg (Tui.truncate width next)
-                    :: rendered :: acc)
-                   tl
-             | _ -> go None false None (rendered :: acc) rest)
+            if state = `Footnote then
+              let indented l =
+                trim l <> "" && leading_spaces l >= 4
+              in
+              let rec collect acc = function
+                | next :: tl when indented next ->
+                    collect (next :: acc) tl
+                | (next :: tl) as lines when trim next = "" ->
+                    let rec peek = function
+                      | [] -> false
+                      | l :: _ when trim l <> "" -> indented l
+                      | _ :: rest -> peek rest
+                    in
+                    if peek tl then collect (next :: acc) tl
+                    else (List.rev acc, lines)
+                | lines -> (List.rev acc, lines)
+              in
+              let continuation, remaining = collect [] rest in
+              let rendered_continuation =
+                map_tail
+                  (fun l ->
+                    if trim l = "" then ""
+                    else styled ~color base_fg (Tui.truncate width l))
+                  continuation
+              in
+              go None false None
+                (List.rev_append rendered_continuation (rendered :: acc))
+                remaining
+            else
+              (match rest with
+               | next :: tl when ref_def_continuation state next ->
+                   go None false None
+                     (styled ~color base_fg (Tui.truncate width next)
+                      :: rendered :: acc)
+                     tl
+               | _ -> go None false None (rendered :: acc) rest)
         | None when mode = Rendered && quote_strip line <> None ->
             (* blockquote: inner blocks parse as markdown (heading,
                list, fence, nested quote), soft lines reflow, a
