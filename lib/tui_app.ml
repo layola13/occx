@@ -6127,22 +6127,17 @@ let user_message_options state =
   |> List.filter (fun m -> Message.type_name m = "user")
   |> List.rev
   |> List.map (fun m ->
-         let tm =
-           Unix.localtime
-             (Int64.to_float (Message.time_created m) /. 1000.)
-         in
-         let hour12 =
-           let h = tm.Unix.tm_hour mod 12 in
-           if h = 0 then 12 else h
-         in
          Tui_dialog.make_item ~value:(Message.id m)
            ~title:
              (String.map
                 (fun c -> if c = '\n' then ' ' else c)
                 (Message.text_of m))
+           (* dialogs/timeline.rs time(): Zone::Local.at(created
+              as i64) short_time, empty with no reading -- the C
+              library wrapped a far-out created to another day *)
            ~footer:
-             (Printf.sprintf "%d:%02d %s" hour12 tm.Unix.tm_min
-                (if tm.Unix.tm_hour < 12 then "AM" else "PM"))
+             (Tui_dialog.timeline_time
+                (Int64.to_float (Message.time_created m)))
            ())
 
 
@@ -7309,7 +7304,9 @@ let rebuild_sessions_dialog state =
           ~search_state:
             (match state.session_search_due with
              | Some due when due > Unix.gettimeofday () ->
-                 if Fuzzy.trim_js dialog.filter = "" then `Loading
+                 (* dialogs/session_list.rs: filter.trim() is Rust
+                    whitespace *)
+                 if Fuzzy.trim_rust dialog.filter = "" then `Loading
                  else `Searching
              | _ -> `Idle)
           ~directory:tui.Tui.directory

@@ -2740,7 +2740,10 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                          go q 0
                      in
                      let pos = skip_ws (after + 1) in
-                     if pos >= n then true
+                     (* a bare "[label]:" with nothing after it
+                        has no destination: not a definition,
+                        the shortcut conceals (par428) *)
+                     if pos >= n then false
                      else
                        match dest_end pos with
                        | None -> false
@@ -5028,6 +5031,25 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
         trim item = "" && setext_level line = None
     | None -> false
   in
+  (* A bare "[label]:" is only a definition when the next line
+     supplies its destination (with an optional title): at the
+     end of the text, before a blank line, or before a line
+     that is not a destination, it is paragraph text and the
+     shortcut conceals ("[a]:" shows "a:", "[a]:\njunk junk"
+     joins as one paragraph), not a verbatim definition. *)
+  let dest_next_incomplete line rest =
+    ref_def_state line = `Dest_next
+    &&
+    match rest with
+    | next :: _ -> not (ref_def_continuation `Dest_next next)
+    | [] -> true
+  in
+  let is_para_line_ctx line rest =
+    is_para_line line || dest_next_incomplete line rest
+  in
+  let is_para_continuation_ctx line rest =
+    is_para_continuation line || dest_next_incomplete line rest
+  in
   let is_table_start line rest =
     contains line "|"
     &&
@@ -5278,7 +5300,12 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               then `Other
               else if setext_level stripped <> None && prev_kind = `Para
               then `Other
-              else if is_ref_def stripped then `Other
+              else if
+                is_ref_def stripped
+                && not
+                     (dest_next_incomplete stripped
+                        (map_tail strip_containers rest))
+              then `Other
               else if trim stripped = "" then `Other
               else if
                 leading_spaces stripped >= 4
@@ -5286,7 +5313,8 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                    || prev_kind = `Start)
               then `Code
               else if
-                is_para_line stripped || is_para_continuation stripped
+                is_para_line_ctx stripped (map_tail strip_containers rest)
+                || is_para_continuation stripped
                 || is_para_continuation line
               then `Para
               else `Other
@@ -5308,6 +5336,10 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             scan fence html (kind = `Table) kind stripped
               (match ref_def_state stripped with
                | `Invalid -> None
+               | `Dest_next
+                 when dest_next_incomplete stripped
+                        (map_tail strip_containers rest) ->
+                   None
                | state -> Some state)
               (ref_def_state stripped = `Footnote
               || (footnote && leading_spaces line >= 4))
@@ -5623,7 +5655,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                     else if list_item next <> None then
                       (List.rev acc, saw_indented, next :: tl)
                     else if
-                      is_para_continuation next
+                      is_para_continuation_ctx next tl
                       && inner_open_para
                            (inner
                            :: map_tail fst (List.rev acc))
@@ -5743,7 +5775,9 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 block
             in
             go None false None (List.rev_append rendered acc) remaining
-        | None when ref_def_state line <> `Invalid ->
+        | None
+          when ref_def_state line <> `Invalid
+               && not (dest_next_incomplete line rest) ->
             (* reference/footnote definition: verbatim, with a
                destination/title continuation line consumed
                verbatim too.  A footnote definition also owns
@@ -5817,7 +5851,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                   | Some stripped ->
                       collect ((stripped, true) :: inner) tl
                   | None
-                    when is_para_continuation next
+                    when is_para_continuation_ctx next tl
                          && inner_open_para
                               (map_tail fst (List.rev inner)) ->
                       collect ((next, false) :: inner) tl
@@ -5907,7 +5941,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                   continuation branch must too *)
                && not (is_hr line)
                && (match rest with
-                   | next :: _ ->
+                   | next :: next_rest ->
                        trim next <> "" && list_item next = None
                        && heading_level next = None && not (is_hr next)
                        && fence_open next = None
@@ -5917,7 +5951,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                                | Some (_, _, _, content_indent, _) ->
                                    content_indent
                                | None -> 2)
-                          || is_para_line next)
+                          || is_para_line_ctx next next_rest)
                    | [] -> false) ->
             (* list item continuation: indented or lazy lines join
                the item paragraph and wrap under the marker *)
@@ -5935,7 +5969,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                      && quote_strip next = None
                      && setext_level next = None
                      && (leading_spaces next >= content_indent
-                        || is_para_line next) ->
+                        || is_para_line_ctx next tl) ->
                   collect
                     ((trim next, hard_break next,
                       trailing_backslash_odd next)
@@ -5990,18 +6024,18 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               (List.rev_append (render_list_item indent kind joined) acc)
               remaining
         | None
-          when mode = Rendered && is_para_line line
+          when mode = Rendered && is_para_line_ctx line rest
                && not (prev_blank && starts_with "    " line)
                && not (is_table_start line rest)
                &&
                (match rest with
                 | next :: next_rest ->
-                    is_para_continuation next
+                    is_para_continuation_ctx next next_rest
                     && not (is_table_start next next_rest)
                 | [] -> false) ->
             let rec collect acc = function
               | next :: next_rest
-                when is_para_continuation next
+                when is_para_continuation_ctx next next_rest
                      && not (is_table_start next next_rest) ->
                   collect (next :: acc) next_rest
               | remaining -> (List.rev acc, remaining)
@@ -7406,13 +7440,17 @@ let diagnostics_lines ?windows ?cwd ~color ~theme ?(width = 0) metadata file_pat
      else concat_map_tail (fun e -> wrap (width - 5) e) errors)
 
 (* routes/session changeCounts: "+2 lines" / "-40 lines" /
-   "+5 -1 lines"; nothing when both counts are zero. *)
+   "+5 -1 lines"; nothing when both counts are zero.  The
+   separating space is counts().additions && counts().deletions
+   -- JS truthiness, so a negative count (finiteNumber admits
+   one) still separates even though its own span is empty:
+   (-1, 2) shows " -2 line", (2, -1) "+2  line". *)
 let change_counts additions deletions =
   if additions = 0. && deletions = 0. then None
   else
     Some
       ((if additions > 0. then "+" ^ Json.js_number_text additions else "")
-      ^ (if additions > 0. && deletions > 0. then " " else "")
+      ^ (if additions <> 0. && deletions <> 0. then " " else "")
       ^ (if deletions > 0. then "-" ^ Json.js_number_text deletions else "")
       ^ if additions +. deletions = 1. then " line" else " lines")
 
@@ -7431,7 +7469,7 @@ let change_counts_body ~color ~theme additions deletions =
            span theme.Tui_theme.diff.text_added
              ("+" ^ Json.js_number_text additions)
          else "")
-        ^ (if additions > 0. && deletions > 0. then
+        ^ (if additions <> 0. && deletions <> 0. then
              span (Tui_theme.rgb 255 255 255) " "
            else "")
         ^ (if deletions > 0. then

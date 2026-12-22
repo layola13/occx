@@ -2002,6 +2002,18 @@ let local_at_opt ms =
     let day = day_of_year - (((153 * month_shifted) + 2) / 5) + 1 in
     Some (year, month, day, time / 3_600_000, time / 60_000 mod 60)
 
+(* dialogs/timeline.rs time(): Zone::Local.at(created as i64)
+   short_time, empty when the instant has no reading (past the
+   chrono years, saturating past the i64 range; NaN reads as the
+   epoch). The fork dialog's prompt rows share it. *)
+let timeline_time ms =
+  match local_at_opt ms with
+  | None -> ""
+  | Some (_, _, _, hour, minute) ->
+      let hour12 = match hour mod 12 with 0 -> 12 | h -> h in
+      Printf.sprintf "%d:%02d %s" hour12 minute
+        (if hour < 12 then "AM" else "PM")
+
 let session_date_category ~now_ms updated_ms =
   (* session_list.rs date_string: Zone::Local.at(ms) falling
      back to the epoch for an out-of-range instant *)
