@@ -1094,66 +1094,138 @@ let grapheme_width g =
   else List.fold_left (fun a cp -> a + cp_width cp) 0 cps
 
 (* strip-ansi (ansi-regex) as the transcript applies it to tool
-   output and error text: CSI and OSC sequences, plus the bare
-   escapes ansi-regex matches -- ESC, any of []()#;? as
-   intermediates, and a final in [\dA-PR-TZcf-nq-uy=><~] -- so a
+   output and error text, matched exactly as the regex does:
+   ESC or the C1 CSI (U+009B), intermediates []()#;? (greedy,
+   backtracking), then either the BEL alternative -- an optional
+   semicolon-params or alnum/semicolon-params group and a
+   BEL -- or digit/;/: params and a final in
+   [\dA-PR-TZcf-nq-uy=><~].  A bare escape (no [ or ]
+   intermediate) keeps the single-final reading par392
+   established -- ESC ) 0, ESC 7 and ESC # 8 strip without
+   eating the next letter, as the Rust frontend's strip does
+   -- while CSI/OSC forms follow the regex exactly.  So a
    charset designate (ESC ( B), keypad mode (ESC = / ESC >),
-   save/restore cursor (ESC 7 / ESC 8) or reset (ESC c) from a
-   command's output does not paint its ESC and final byte into
-   the row.  The C1 CSI (U+009B) starts the same match.  A bare
-   ESC with no such final (end of text, ESC Q, ESC \) is not a
-   match and stays, as upstream.  Returns the index just past
-   the sequence at [i], or [None] when [i] starts none. *)
+   save/restore cursor
+   (ESC 7 / ESC 8), reset (ESC c) and an OSC title/hyperlink
+   ending in BEL all strip, while sequences the regex cannot
+   finish stay as typed: a cursor-style ESC [ 1 SP q strips
+   only ESC [ 1, a soft reset ESC [ ! p stays whole, a
+   private ESC [ > 4 ; 2 m strips only ESC [ > (the params
+   stay), an OSC title with a space or an ST terminator
+   strips only the prefix the regex reaches, and a bare ESC
+   with no final (end of text, ESC Q, ESC \,
+   a lone ESC [).  Returns the index just past the sequence at
+   [i], or [None] when [i] starts none. *)
 let ansi_escape_end s i =
   let n = String.length s in
-  let csi_body j =
-    let rec skip j =
-      if j >= n then n
+  let start_len =
+    if i < n && s.[i] = '\027' then 1
+    else if
+      i + 1 < n && Char.code s.[i] = 0xC2 && Char.code s.[i + 1] = 0x9B
+    then 2
+    else 0
+  in
+  if start_len = 0 then None
+  else
+    let alnum c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9')
+    in
+    let param_char c =
+      alnum c || String.contains "-/#&.:=?%@~_" c
+    in
+    let final c =
+      (c >= '0' && c <= '9')
+      || (c >= 'A' && c <= 'P')
+      || (c >= 'R' && c <= 'T')
+      || c = 'Z'
+      || (c >= 'c' && c <= 'n')
+      || (c >= 'q' && c <= 'u')
+      || c = 'y' || c = '=' || c = '>' || c = '<' || c = '~'
+    in
+    (* The BEL alternative at [pos]: the group must consume
+       exactly up to the first BEL, and its charset excludes
+       BEL, so scan the group charset and check what follows. *)
+    let bel_match pos =
+      let stop = ref pos in
+      while
+        !stop < n && (param_char s.[!stop] || s.[!stop] = ';')
+      do
+        incr stop
+      done;
+      if !stop >= n || s.[!stop] <> '\007' then None
       else
-        let c = Char.code s.[j] in
-        if c >= 0x40 && c <= 0x7E then j + 1 else skip (j + 1)
+        let group = String.sub s pos (!stop - pos) in
+        let segments = String.split_on_char ';' group in
+        let valid =
+          group = ""
+          ||
+          match segments with
+          | "" :: rest ->
+              (* (;params+)* : every segment non-empty *)
+              List.for_all (fun segment -> segment <> "") rest
+              && List.for_all
+                   (String.for_all param_char)
+                   rest
+          | first :: rest ->
+              String.for_all alnum first
+              && List.for_all (String.for_all param_char) rest
+          | [] -> false
+        in
+        if valid then Some (!stop + 1) else None
     in
-    skip j
-  in
-  let bare_final c =
-    (c >= '0' && c <= '9')
-    || (c >= 'A' && c <= 'P')
-    || (c >= 'R' && c <= 'T')
-    || c = 'Z'
-    || (c >= 'c' && c <= 'n')
-    || (c >= 'q' && c <= 'u')
-    || c = 'y' || c = '=' || c = '>' || c = '<' || c = '~'
-  in
-  (* intermediates []()#;? then a bare final; the longest
-     intermediate run that still leaves a final wins, matching
-     the regex's backtracking (ESC ( alone is no match) *)
-  let bare j =
-    let rec go j =
-      if j < n && String.contains "[]()#;?" s.[j] then
-        match go (j + 1) with
+    (* The params/final alternative at [pos]: params are a
+       digit-led run of digits, ';' and ':' (or empty), taken
+       as long as possible while still leaving a final. *)
+    let params_match pos =
+      let run = ref 0 in
+      while
+        pos + !run < n
+        && (let c = s.[pos + !run] in
+            (c >= '0' && c <= '9') || c = ';' || c = ':')
+      do
+        incr run
+      done;
+      let rec try_len len =
+        if len < 0 then None
+        else if
+          (len = 0
+          || (pos < n && s.[pos] >= '0' && s.[pos] <= '9'))
+          && pos + len < n && final s.[pos + len]
+        then Some (pos + len + 1)
+        else try_len (len - 1)
+      in
+      try_len !run
+    in
+    let base = i + start_len in
+    let intermediates = ref 0 in
+    while
+      base + !intermediates < n
+      && String.contains "[]()#;?" s.[base + !intermediates]
+    do
+      incr intermediates
+    done;
+    let csi_or_osc =
+      start_len = 2
+      || (base < n && (s.[base] = '[' || s.[base] = ']'))
+    in
+    let rec attempt count =
+      if count < 0 then None
+      else
+        match bel_match (base + count) with
         | Some _ as found -> found
-        | None -> if bare_final s.[j] then Some (j + 1) else None
-      else if j < n && bare_final s.[j] then Some (j + 1)
-      else None
+        | None -> (
+            match
+              if csi_or_osc then params_match (base + count)
+              else if
+                base + count < n && final s.[base + count]
+              then Some (base + count + 1)
+              else None
+            with
+            | Some _ as found -> found
+            | None -> attempt (count - 1))
     in
-    go j
-  in
-  if i + 1 < n && s.[i] = '\027' && s.[i + 1] = '[' then
-    Some (csi_body (i + 2))
-  else if i + 1 < n && s.[i] = '\027' && s.[i + 1] = ']' then begin
-    let rec skip j =
-      if j >= n then n
-      else if s.[j] = '\007' then j + 1
-      else if s.[j] = '\027' && j + 1 < n && s.[j + 1] = '\\' then j + 2
-      else skip (j + 1)
-    in
-    Some (skip (i + 2))
-  end
-  else if i < n && s.[i] = '\027' then bare (i + 1)
-  else if
-    i + 1 < n && Char.code s.[i] = 0xC2 && Char.code s.[i + 1] = 0x9B
-  then Some (csi_body (i + 2))
-  else None
+    attempt !intermediates
 
 let strip_ansi s =
   let buf = Buffer.create (String.length s) in
@@ -2392,8 +2464,10 @@ let split_added_patch patch size =
   else
   (* find "@@ -0,0 +1,N @@" header line: the original regex is
      /^@@ -0,0 \+1,(\d+) @@[^\n]*\n/m, so the closing @@ and a
-     trailing newline are required, and N=0 never matches the
-     line count (the body slice is [""]). The regex takes the
+     trailing newline are required.  N=0 matches the line count
+     only when the body is exactly the no-newline marker (the
+     marker pops, leaving zero lines and zero chunks); an empty
+     body slice is [""] and never matches.  The regex takes the
      FIRST match: a count-0 or overflowing first header yields
      undefined even when a later header would split cleanly. *)
   let lines_all = String.split_on_char '\n' patch in
@@ -2414,8 +2488,8 @@ let split_added_patch patch size =
                  && starts_with " @@"
                       (String.sub after i (String.length after - i)) -> (
               match int_of_string_opt (String.sub after 0 i) with
-              | Some count when count > 0 -> Some (index, count)
-              | _ -> None)
+              | Some count -> Some (index, count)
+              | None -> None)
           | _ -> find_header (index + 1) rest
         else find_header (index + 1) rest
   in
@@ -2439,6 +2513,7 @@ let split_added_patch patch size =
       in
       if
         List.length body <> count
+        || (count = 0 && marker = None)
         || List.exists (fun line -> not (starts_with "+" line)) body
       then None
       else
