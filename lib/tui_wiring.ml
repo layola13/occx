@@ -4658,10 +4658,22 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
          | Go_upsell_action "subscribe" ->
              ignore (Tui_effects.open_url Tui_screens.go_url);
              true
-         | Go_connect_copy text | Btw_copy text | Copy_selection text
-         | Execute_copy (_, text) ->
+         | Go_connect_copy text | Btw_copy text | Execute_copy (_, text) ->
              ignore (Tui_effects.copy_to_clipboard text);
              true
+         | Copy_selection text ->
+             (* features/selection.ts write(): a failed clipboard
+                write toasts the error instead of the optimistic
+                "Copied to clipboard" (toast_show replaces it) *)
+             if Tui_effects.copy_to_clipboard text then true
+             else begin
+               state :=
+                 Tui_app.show_toast !state
+                   (Tui_screens.toast_make
+                      ~variant:Tui_screens.Toast_error
+                      "Clipboard write failed");
+               true
+             end
          | Export_result_copy text ->
              (* dialog-export-result.tsx copy(): the copied check
                 only sticks once the clipboard write resolves; a
