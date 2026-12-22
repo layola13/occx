@@ -111,13 +111,13 @@ let () =
    | _ -> assert false);
   let state =
     Tui_app.create ~width:120 ~height:30
-      ~models:[ model "google-ai-plan" "gemini-4-hydrogen" ] tui
+      ~models:[ model "google-ai-plan" "gemini-helium" ] tui
   in
   let state =
     {
       state with
       Tui_app.model_variants =
-        [ ("google-ai-plan/gemini-4-hydrogen", [ "low"; "high" ]) ];
+        [ ("google-ai-plan/gemini-helium", [ "low"; "high" ]) ];
     }
   in
   let state = Tui_app.open_after_sign_in state "google-ai-plan" in

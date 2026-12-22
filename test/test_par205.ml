@@ -8,7 +8,7 @@
      scripts/images/videos.
    - util/tool-display.ts fitExecuteCallSummary: upstream test
      cases transcribed.
-   - dialog-model.tsx sign-in default gemini-4-hydrogen (2.6.6). *)
+   - dialog-model.tsx sign-in default gemini-helium (2.6.6; par431 corrected a post-tag reading). *)
 
 open Ocaml_opencode_lib
 

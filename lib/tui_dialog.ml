@@ -72,6 +72,11 @@ type item = {
       (* dialogs/model.rs section(): a Favorites/Recent copy, as
          opposed to the catalog row -- a provider literally named
          "Favorites" or "Recent" still searches *)
+  model_identity : (string * string) option;
+      (* dialogs/model.rs Row.value is a Model struct: the search
+         keys and tier read provider_id/model_id as fields, so a
+         provider id holding "/" does not split into the model id
+         the way the joined row value would *)
   title_muted : bool;
       (* ui/select.rs title spans in text.muted (the `+N more` row) *)
   title_width : int option;
@@ -90,7 +95,7 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     ?search_category
     ?(free = false) ?(favorite_priority = false) ?recent_rank ?order_rank
     ?(model_variants = []) ?picked_variant ?model_hidden ?model_more
-    ?(model_pinned = false)
+    ?(model_pinned = false) ?model_identity
     ?(title_muted = false) ?title_width ?(truncate_left = false)
     ~value ~title () =
   {
@@ -130,6 +135,7 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     model_hidden;
     model_more;
     model_pinned;
+    model_identity;
     title_muted;
     title_width;
     truncate_left;
@@ -210,7 +216,7 @@ type state = {
       (* dialogs/free_models.rs: the no-connection picker, whose
          search reads titles only; not the title text, which the
          i18n catalog translates *)
-  model_favorites_at_open : string list option;
+  model_favorites_at_open : (string * string) list option;
       (* dialogs/model.rs favorites_at_open (cx.keep) and
          dialogs/free_models.rs favorites: favoriting does not
          reorder the list until the dialog is reopened, so a
@@ -219,7 +225,7 @@ type state = {
          of the open-time snapshot; the marker and footer title
          still read the current favorites. None on non-model
          dialogs; Some [] is a real empty snapshot *)
-  model_recent_at_open : string list option;
+  model_recent_at_open : (string * string) list option;
       (* dialogs/free_models.rs recent: the free picker's recent
          order is also captured at open (the connected catalog
          re-reads recents on every rebuild) *)
@@ -527,18 +533,22 @@ let visible_options (state : state) =
             enabled
       in
       let arr = Array.of_list rows in
-      let split_value value =
-        match String.index_opt value '/' with
-        | Some i ->
-            ( String.sub value 0 i,
-              String.sub value (i + 1) (String.length value - i - 1) )
-        | None -> ("", value)
+      let split_value (item : item) =
+        match item.model_identity with
+        | Some identity -> identity
+        | None -> (
+            match String.index_opt item.value '/' with
+            | Some i ->
+                ( String.sub item.value 0 i,
+                  String.sub item.value (i + 1)
+                    (String.length item.value - i - 1) )
+            | None -> ("", item.value))
       in
       let provider_name item =
         Option.value item.search_description ~default:""
       in
       let keys item =
-        let provider_id, model_id = split_value item.value in
+        let provider_id, model_id = split_value item in
         [
           Some item.title;
           (match item.search_category with
@@ -612,7 +622,7 @@ let visible_options (state : state) =
                       ~keys:(fun (item : item) ->
                         [
                           Some (provider_name item);
-                          Some (fst (split_value item.value));
+                          Some (fst (split_value item));
                         ])
                       ~score_fn:(fun _scores combined _index -> combined)
                       (String.lowercase_ascii provider) rows
@@ -691,7 +701,7 @@ let visible_options (state : state) =
             |> Fuzzy.lowercase_string
           in
           let tier (item : item) =
-            let provider_id, _ = split_value item.value in
+            let provider_id, _ = split_value item in
             let starts text =
               let text = Fuzzy.lowercase_string text in
               String.length text >= String.length search
@@ -1529,7 +1539,10 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
      snapshot passed) captures the current lists; a refresh
      rebuild passes the open dialog's snapshot back in, so
      toggling a favorite only moves the marker until reopen. *)
-  let value_of model = model.provider_id ^ "/" ^ model.model_id in
+  (* dialogs/model.rs favorites_at_open/recent are Vec<Model>:
+     identity is the pair, so "a/b"+"c" and "a"+"b/c" do not
+     share a snapshot entry the way their joined values would *)
+  let identity_of model = (model.provider_id, model.model_id) in
   let favorites_at_open =
     match favorites_at_open with
     | Some snapshot -> snapshot
@@ -1540,7 +1553,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                compare
                  (Option.value a.favorite_rank ~default:max_int)
                  (Option.value b.favorite_rank ~default:max_int))
-        |> List.map value_of
+        |> List.map identity_of
   in
   let recent_at_open =
     match recent_at_open with
@@ -1552,14 +1565,16 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                compare
                  (Option.value a.recent_rank ~default:max_int)
                  (Option.value b.recent_rank ~default:max_int))
-        |> List.map value_of
+        |> List.map identity_of
   in
-  let favorite_at_open model = List.mem (value_of model) favorites_at_open in
+  let favorite_at_open model =
+    List.mem (identity_of model) favorites_at_open
+  in
   let recent_at_open_rank model =
     let rec go index = function
       | [] -> max_int
       | value :: rest ->
-          if value = value_of model then index else go (index + 1) rest
+          if value = identity_of model then index else go (index + 1) rest
     in
     go 0 recent_at_open
   in
@@ -1625,7 +1640,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                ~search_text:(model.provider_name ^ " " ^ model.model_id)
                ~search_category:model.provider_name ~free:model.free
                ~favorite_priority:(favorite_at_open model)
-               ?recent_rank:model.recent_rank ())
+               ?recent_rank:model.recent_rank
+               ~model_identity:(identity_of model) ())
     in
     create ?theme ?color_enabled ?current ~kind:Model ~free_models:true
       ~model_favorites_at_open:favorites_at_open
@@ -1681,7 +1697,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
         ~favorite_priority:(favorite_at_open model)
         ?recent_rank:model.recent_rank
         ?order_rank ~model_variants:model.variants ?model_hidden
-        ~model_pinned:pinned ()
+        ~model_pinned:pinned ~model_identity:(identity_of model) ()
     in
     (* dialog-model.tsx toOptions(favorites): the Favorites
        section follows local.model.favorite() order (most
@@ -1694,8 +1710,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
            only on reopen, one unfavorited since keeps its row
            (marker gone) *)
         List.filter_map
-          (fun value ->
-            List.find_opt (fun model -> value_of model = value) models)
+          (fun identity ->
+            List.find_opt (fun model -> identity_of model = identity) models)
           favorites_at_open
     in
     let recents =
@@ -1747,12 +1763,9 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       let table = Hashtbl.create 1024 in
       List.iteri
         (fun index model ->
-          Hashtbl.replace table
-            (model.provider_id ^ "/" ^ model.model_id)
-            index)
+          Hashtbl.replace table (identity_of model) index)
         catalog;
-      fun model ->
-        Hashtbl.find_opt table (model.provider_id ^ "/" ^ model.model_id)
+      fun model -> Hashtbl.find_opt table (identity_of model)
     in
     (* dialogs/model.rs collapsed: each group shows the newest
        version of a model (same family and unversioned title,

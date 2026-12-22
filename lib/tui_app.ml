@@ -6733,8 +6733,16 @@ let open_dialog ?model_favorites_at_open ?model_recent_at_open state kind =
         in
         (* right after sign-in an empty integration list is
            Loading models… for the 10s window (tick ends it) *)
+        (* dialogs/model.rs empty_view: the loading row shows
+           while the discovery window runs whenever the catalog
+           rows are empty -- a list of only deprecated models
+           has no rows either (Catalog drops them), not only a
+           wholly empty list *)
         let discovering =
-          integration <> None && models = []
+          integration <> None
+          && List.for_all
+               (fun (model : Tui_dialog.model_entry) -> model.deprecated)
+               models
           && state.model_discover_until <> None
         in
         let integration_name =
@@ -12548,7 +12556,7 @@ let select_dialog state kind value =
 
 (* dialogs/model.rs SIGN_IN_DEFAULTS / dialog-model.tsx
    openAfterSignIn: google-ai-plan preset selects
-   gemini-4-hydrogen/high when available, else the model picker
+   gemini-helium/high when available, else the model picker
    filtered to the integration just connected. *)
 let open_after_sign_in state integration_id =
   let preset =
@@ -12556,7 +12564,7 @@ let open_after_sign_in state integration_id =
       List.find_opt
         (fun (model : Tui_dialog.model_entry) ->
           model.provider_id = integration_id
-          && model.model_id = "gemini-4-hydrogen")
+          && model.model_id = "gemini-helium")
         state.models
     else None
   in
@@ -12565,10 +12573,10 @@ let open_after_sign_in state integration_id =
       let state, _ =
         select_dialog
           { state with model_integration = Some integration_id }
-          Models (integration_id ^ "/gemini-4-hydrogen")
+          Models (integration_id ^ "/gemini-helium")
       in
       let variants =
-        model_variants_of state integration_id "gemini-4-hydrogen"
+        model_variants_of state integration_id "gemini-helium"
       in
       (* select_dialog may chain into the variant picker; the
          preset already chose the variant, so close it. *)

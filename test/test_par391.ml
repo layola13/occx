@@ -5,10 +5,9 @@
 
    Gaps fixed:
    - Sign-in preset: dialogs/model.rs SIGN_IN_DEFAULTS selects
-     google-ai-plan/gemini-4-hydrogen at variant high (the TS
-     signInDefaults agree); the replica still selected the
-     retired gemini-helium, so a hydrogen-only catalog opened
-     the picker and a catalog with both picked the wrong model.
+     google-ai-plan/gemini-helium at variant high (the TS
+     signInDefaults agree; corrected in par431, which found
+     this line had read a post-2.6.6 tree).
      The preset's variant check also read only the assoc table,
      not the catalog entry Local::variants reads.
    - Variants have one source (the catalog entry): the palette's
@@ -62,34 +61,38 @@ let values dialog =
     (fun (item : Tui_dialog.item) -> item.value)
     (Tui_dialog.visible_options dialog)
 
-(* --- sign-in preset: gemini-4-hydrogen/high --- *)
+(* --- sign-in preset: gemini-helium/high --- *)
 
 let () =
   let models =
     [
+      model "google-ai-plan" "Google AI" "gemini-4-hydrogen"
+        "Gemini 4 Hydrogen";
       model ~variants:[ "low"; "high" ] "google-ai-plan" "Google AI"
-        "gemini-4-hydrogen" "Gemini 4 Hydrogen";
-      model "google-ai-plan" "Google AI" "gemini-helium" "Gemini Helium";
+        "gemini-helium" "Gemini Helium";
     ]
   in
   let state = Tui_app.create ~width:80 ~height:40 ~models tui in
   let state = Tui_app.open_after_sign_in state "google-ai-plan" in
   check "preset closes the dialog" (state.Tui_app.dialog = None);
-  check "preset selects hydrogen"
+  check "preset selects helium"
     ((Tui_app.tui state).Tui.provider = "google-ai-plan"
-    && (Tui_app.tui state).Tui.model = "gemini-4-hydrogen");
+    && (Tui_app.tui state).Tui.model = "gemini-helium");
   check "preset sets high from the entry variants"
     (state.Tui_app.variant_current = Some "high");
-  (* helium alone is no preset: the picker lists the integration *)
+  (* hydrogen alone is no preset: the picker lists the integration *)
   let models =
-    [ model "google-ai-plan" "Google AI" "gemini-helium" "Gemini Helium" ]
+    [
+      model "google-ai-plan" "Google AI" "gemini-4-hydrogen"
+        "Gemini 4 Hydrogen";
+    ]
   in
   let state = Tui_app.create ~width:80 ~height:40 ~models tui in
   let state = Tui_app.open_after_sign_in state "google-ai-plan" in
   match state.Tui_app.dialog with
   | Some (Tui_app.Models, dialog) ->
-      check "helium alone opens the picker"
-        (values dialog = [ "google-ai-plan/gemini-helium" ])
+      check "hydrogen alone opens the picker"
+        (values dialog = [ "google-ai-plan/gemini-4-hydrogen" ])
   | _ -> failwith "par391: expected models dialog"
 
 (* --- variants from the catalog entry: palette row + cycling --- *)
