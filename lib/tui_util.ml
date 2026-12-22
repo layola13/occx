@@ -1342,7 +1342,10 @@ let truncate_file_path value max_width =
       else None
     in
     let unc =
-      if len >= 2 && is_sep value.[0] && is_sep value.[1] then begin
+      (* ui/file-path.tsx unc regex: the pair is \\\\ or //, never
+         mixed; the root separator normalizes to the pair's kind
+         (// -> /, \\\\ -> \\), whatever separator follows the host *)
+      if len >= 2 && is_sep value.[0] && value.[1] = value.[0] then begin
         let rest = String.sub value 2 (len - 2) in
         match String.index_opt rest '/' , String.index_opt rest '\\' with
         | None, None -> None
@@ -1372,7 +1375,7 @@ let truncate_file_path value max_width =
                 Some
                   ( String.sub value 0 2,
                     host,
-                    String.make 1 rest.[sep_at],
+                    (if value.[0] = '/' then "/" else "\\"),
                     share )
       end
       else None

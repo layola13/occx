@@ -239,10 +239,10 @@ let styled ?color (s : sidebar) =
 
 (* One sidebar line: paddingLeft 2, content, right padding to width,
    all on background.raised.base. [visible] is the plain text. *)
-let sidebar_line ?color ?(dim = false) ?(strike_from = -1) ~width s fg bold
-    visible =
+let sidebar_line ?color ?(dim = false) ?(strike_from = -1) ?inner ~width s fg
+    bold visible =
   let bg = s.theme.background_raised_base in
-  let inner = max 0 (width - 4) in
+  let inner = max 0 (Option.value inner ~default:(width - 4)) in
   let visible = truncate inner visible in
   (* todo-item.tsx: STRIKETHROUGH covers the content only, not the
      marker; [strike_from] is its column offset in [visible] *)
@@ -266,9 +266,9 @@ let sidebar_blank ?color ~width s =
 (* A section header of mixed spans (sidebar_mcp.rs section():
    the fold arrow in text.base, the title bold, a collapsed
    suffix in text.muted), on the raised background *)
-let sidebar_header ?color ~width s segments =
+let sidebar_header ?color ?inner ~width s segments =
   let bg = s.theme.background_raised_base in
-  let inner = max 0 (width - 4) in
+  let inner = max 0 (Option.value inner ~default:(width - 4)) in
   let visible =
     truncate inner (String.concat "" (List.map (fun (text, _, _) -> text) segments))
   in
@@ -284,34 +284,43 @@ let sidebar_header ?color ~width s segments =
   ^ styled ?color s ~bg
       (String.make (max 0 (width - 2 - text_width visible)) ' ')
 
+(* routes/session/sidebar.tsx: the scrollbox content box carries
+   paddingRight 1 inside the sidebar padding 2/2, so builtin
+   section rows paint in width-5, not the footer's width-4. *)
 let context_section ?color ~width s =
   (* sidebar_context.rs view(): spend rows only for a finite
      positive cost *)
   if s.tokens = None && not (Float.is_finite s.cost && s.cost > 0.) then []
   else
     let muted = s.theme.text_muted in
-    [ sidebar_line ?color ~width s s.theme.text_base true "Context" ]
+    [
+      sidebar_line ?color ~inner:(width - 5) ~width s s.theme.text_base
+        true "Context";
+    ]
     @ (match s.tokens with
        | None -> []
        | Some tokens ->
-           [ sidebar_line ?color ~width s muted false
+           [ sidebar_line ?color ~inner:(width - 5) ~width s muted false
                (group_thousands tokens ^ " tokens") ]
            @ (match s.percent with
               | None -> []
               | Some percent ->
-                  [ sidebar_line ?color ~width s muted false
+                  [ sidebar_line ?color ~inner:(width - 5) ~width s muted false
                       (string_of_int percent ^ "% used") ])
            @ (match s.cached_percent with
               | None -> []
               | Some cached ->
-                  [ sidebar_line ?color ~width s muted false
+                  [ sidebar_line ?color ~inner:(width - 5) ~width s muted false
                       (if s.cold_start then "cold start \u{00b7} 0% cached"
                        else cached ^ "% cached") ]))
     @ (if Float.is_finite s.cost && s.cost > 0. then
-         [ sidebar_line ?color ~width s muted false (money s.cost ^ " spent") ]
+         [
+           sidebar_line ?color ~inner:(width - 5) ~width s muted false
+             (money s.cost ^ " spent");
+         ]
          @ (if Float.is_finite s.subagent_cost && s.subagent_cost > 0. then
               [
-                sidebar_line ?color ~width s muted false
+                sidebar_line ?color ~inner:(width - 5) ~width s muted false
                   (money s.subagent_cost ^ " subagents");
               ]
             else [])
@@ -325,8 +334,9 @@ let limit_section ?color ~width s =
         else s.theme.text_muted
       in
       [
-        sidebar_line ?color ~width s s.theme.text_base true "Limit";
-        sidebar_line ?color ~width s fg false
+        sidebar_line ?color ~inner:(width - 5) ~width s
+          s.theme.text_base true "Limit";
+        sidebar_line ?color ~inner:(width - 5) ~width s fg false
           (Tui_util.format_dollars left ^ " remaining");
       ]
   | _ -> []
@@ -375,7 +385,7 @@ let mcp_section ?color ~width s =
               | Disabled | Pending_mcp -> s.theme.text_muted
             in
             let label = mcp_status_label m.status in
-            let inner = max 0 (width - 4) in
+            let inner = max 0 (width - 5) in
             let name_width = max 0 (inner - 2 - 1 - text_width label) in
             let name = truncate name_width m.name in
             let gap = max 1 (inner - 2 - text_width name - text_width label) in
@@ -391,10 +401,15 @@ let mcp_section ?color ~width s =
                      s.theme.text_feedback_error.base
                    else s.theme.text_muted)
                 ~bg label
-            ^ styled ?color s ~bg "  ")
+            ^ styled ?color s ~bg
+                (String.make
+                   (max 0
+                      (width - 4 - text_width name - gap
+                     - text_width label))
+                   ' '))
           list
     in
-    sidebar_header ?color ~width s header :: rows
+    sidebar_header ?color ~inner:(width - 5) ~width s header :: rows
 
 let todo_section ?color ~width s =
   let list = s.todos in
@@ -431,12 +446,12 @@ let todo_section ?color ~width s =
               | Cancelled -> s.theme.text_faint
               | Pending | Completed -> s.theme.text_muted
             in
-            (* marker + space take 4 of the width-4 inner row;
+            (* marker + space take 4 of the width-5 inner row;
                wrapping wider would truncate content away *)
-            let inner = max 0 (width - 4 - 4) in
+            let inner = max 0 (width - 5 - 4) in
             wrap inner t.content
             |> List.mapi (fun i line ->
-                   sidebar_line ?color ~width s fg false
+                   sidebar_line ?color ~inner:(width - 5) ~width s fg false
                      ~strike_from:
                        (if t.status = Cancelled then 4 else -1)
                      ((if i = 0 then todo_marker t.status ^ " "
@@ -444,7 +459,7 @@ let todo_section ?color ~width s =
                       ^ line)))
           list
     in
-    sidebar_header ?color ~width s header :: rows
+    sidebar_header ?color ~inner:(width - 5) ~width s header :: rows
 
 (* sidebar_footer.rs card gate reads the terminal height
    (info.size.1 >= 22), not the body rows under the tab strip *)

@@ -264,17 +264,19 @@ let cost_of_session (session : Session.t) =
 
 (* dialog-session-list.tsx snapshot: every session the picker can
    reach (scoped list, global pins, exact-id lookup); the dialog
-   applies scope/search/order/limit. Footer is the relative
-   directory basename (truncated 25) when the session root is
-   outside the current directory. *)
-let session_entry_of ?directory (session : Session.t) =
+   applies scope/search/order/limit. Footer (dialog-session-list
+   .tsx option / session_list.rs footer): root is the session
+   directory resolved up its subpath, relative is
+   path.relative(project.canonical, root), and the footer is
+   Locale.truncate(basename(relative), 25) only when relative
+   starts with ".." or is absolute -- a cross-project session at
+   its own canonical root carries no footer, a linked-worktree
+   session carries the worktree basename even from inside it,
+   and a session with no project row carries none. Without a
+   project lookup (hand-built snapshots) the old current-
+   directory approximation stands. *)
+let session_entry_of ?directory ?project_info (session : Session.t) =
   let footer =
-    (* dialog-session-list.tsx: root is the session directory
-       resolved up its subpath; the footer (basename, Locale.
-       truncate 25) shows only when that root lies outside the
-       project tree -- approximated here against the current
-       directory, so same-project sibling/subdirectory sessions
-       carry no footer *)
     match directory with
     | Some current when session.location.directory <> "" ->
         let root =
@@ -283,27 +285,48 @@ let session_entry_of ?directory (session : Session.t) =
               (* path.resolve(directory, ...subpath.split("/")
                  .map(() => "..")): every segment, empty or "."
                  included, climbs one level *)
-              let depth =
-                List.length (String.split_on_char '/' subpath)
+              let ups =
+                List.map
+                  (fun _ -> "..")
+                  (String.split_on_char '/' subpath)
               in
-              let rec up n path =
-                if n <= 0 then path else up (n - 1) (Filename.dirname path)
-              in
-              up depth session.location.directory
+              Codemode_path.resolve Codemode_path.Posix ~base:current
+                (session.location.directory :: ups)
           | _ -> session.location.directory
         in
-        let within ancestor path =
-          path = ancestor
-          || (String.length path > String.length ancestor
-              && String.sub path 0 (String.length ancestor + 1)
-                 = ancestor ^ "/")
-        in
-        if within root current || within current root then None
-        else
-          let base = Filename.basename root in
-          (* Locale.truncate counts UTF-16 units; a byte cut
-             split CJK basenames mid-character *)
-          Some (Tui_dialog.truncate_chars 25 base)
+        (match project_info with
+         | Some lookup -> (
+             match lookup session.projectID with
+             | None -> None
+             | Some (_, canonical) ->
+                 let relative =
+                   Codemode_path.relative Codemode_path.Posix
+                     ~base:current canonical root
+                 in
+                 if
+                   (String.length relative >= 2
+                    && String.sub relative 0 2 = "..")
+                   || Codemode_path.is_absolute Codemode_path.Posix
+                        relative
+                 then
+                   (* Locale.truncate counts UTF-16 units; a byte
+                      cut split CJK basenames mid-character *)
+                   Some
+                     (Tui_dialog.truncate_chars 25
+                        (Codemode_path.basename Codemode_path.Posix
+                           relative))
+                 else None)
+         | None ->
+             let within ancestor path =
+               path = ancestor
+               || (String.length path > String.length ancestor
+                   && String.sub path 0 (String.length ancestor + 1)
+                      = ancestor ^ "/")
+             in
+             if within root current || within current root then None
+             else
+               Some
+                 (Tui_dialog.truncate_chars 25 (Filename.basename root)))
     | _ -> None
   in
   let gutter =
@@ -334,7 +357,8 @@ let session_entry_of ?directory (session : Session.t) =
    appended; the dialog still excludes child/archived pins and
    applies search. Unknown ids stay absent, as a failed sync
    leaves them missing in the original. *)
-let sessions_of_store ?directory ?(limit = 500) ?(pinned = []) store =
+let sessions_of_store ?directory ?project_info ?(limit = 500) ?(pinned = [])
+    store =
   let listed = Session_store.list store ~limit () in
   let listed_ids = List.map (fun (s : Session.t) -> s.id) listed in
   let seen = ref listed_ids in
@@ -347,7 +371,9 @@ let sessions_of_store ?directory ?(limit = 500) ?(pinned = []) store =
              Session_store.get_metadata store id
            end)
   in
-  List.map (session_entry_of ?directory) (listed @ pinned_sessions)
+  List.map
+    (session_entry_of ?directory ?project_info)
+    (listed @ pinned_sessions)
 
 (* context/storage.tsx session-list prefs + context/local.tsx
    pinned sessions: state/latest/tui/session-list.json
@@ -1054,7 +1080,8 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
     ?(settings_stored = fun _ -> None) ?(integrations = [])
     ?(mcp_servers = []) ?plugin_failed ?(skills = Tui_dialogs.Loaded [])
     ?(references = [])
-    ?(debug_entries = []) ?(light = false) ?project_id ~directory ~catalog
+    ?(debug_entries = []) ?(light = false) ?project_id ?project_info
+    ~directory ~catalog
     ~agents ~store () =
   (* context/theme.tsx: active theme is config.theme.name or
      "opencode"; mode is config.theme.mode when dark/light. The
@@ -1110,7 +1137,7 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
   (* context/local.tsx: pinned ids sync individually only while
      session tabs are disabled *)
   let sessions =
-    sessions_of_store ~directory
+    sessions_of_store ~directory ?project_info
       ~pinned:(if session_tabs_enabled then [] else session_pinned)
       store
   in
@@ -2076,7 +2103,8 @@ let hooks_of_env (env : Tui_data.env) =
     on_session_lookup =
       (fun id ->
         Option.map
-          (session_entry_of ~directory:env.directory)
+          (session_entry_of ~directory:env.directory
+             ?project_info:env.project_info)
           (Session_store.get_metadata env.store id));
     on_open_selected =
       (function

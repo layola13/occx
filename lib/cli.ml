@@ -19137,6 +19137,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
     in
     Tui_wiring.data_of ~light ~directory
       ~project_id:!current_session.Session.projectID
+      ?project_info:env.project_info
       ~goal_enabled:
         (Plugin.builtin_enabled_of_config ctx.config Goal.plugin_id)
       ~automation_enabled:(ctx.config.Config.automations <> Some false)

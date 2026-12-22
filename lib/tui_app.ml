@@ -902,6 +902,10 @@ let with_registry_lock f =
 let drive_running session_id =
   with_registry_lock (fun () -> Hashtbl.mem drive_registry session_id)
 
+let drive_running_ids () =
+  with_registry_lock (fun () ->
+      Hashtbl.fold (fun id _ acc -> id :: acc) drive_registry [])
+
 (* component/session-tabs.tsx detail(): sessionTabDetail of
    the project name (util/project.ts projectName) and, in a
    worktree on a non-default branch, "project ⎇ branch".
@@ -1059,18 +1063,57 @@ let tab_detail_of state (tab : Tui_sidebar.tab) =
 let tab_status_of state (tab : Tui_sidebar.tab) =
   let session = (tui state).Tui.session in
   let current = session.Session.id in
+  (* context/session-tabs.tsx status(): attention and busy read
+     the whole family of the tab's root, not just the root row --
+     a subagent's permission/form ask or drive lights its root
+     tab, and a queued (non-synthetic pending) prompt counts as
+     busy. Unread stays root-only below. *)
+  let root_of id =
+    let rec go seen id =
+      if List.mem id seen then id
+      else
+        let parent =
+          if id = current then session.Session.parentID
+          else
+            match
+              List.find_opt
+                (fun (entry : Tui_dialog.session_entry) -> entry.id = id)
+                state.sessions
+            with
+            | Some entry -> entry.parent_id
+            | None -> None
+        in
+        match parent with Some parent -> go (id :: seen) parent | None -> id
+    in
+    go [] id
+  in
+  let tab_root = root_of tab.session_id in
+  let in_family id = root_of id = tab_root in
   let busy =
-    (tab.session_id = current && is_running state)
-    || drive_running tab.session_id
+    (in_family current && is_running state)
+    || List.exists in_family (drive_running_ids ())
     || Session_claim.foreign_active tab.session_id
+    || List.exists
+         (fun (entry : pending_prompt) ->
+           in_family entry.pending_session_id)
+         state.queued
   in
   let attention =
     if
-      state.permission_owner = Some tab.session_id
-      && state.live.Tui_live.permission <> None
+      (match state.permission_owner with
+       | Some owner ->
+           in_family owner && state.live.Tui_live.permission <> None
+       | None -> false)
+      || List.exists
+           (fun (request : Permission.request) ->
+             in_family request.session_id)
+           (Permission.pending_requests ())
     then Some Tui_sidebar.Attention_permission
     else if
-      state.form_owner = Some tab.session_id && state.form_prompt <> None
+      (match state.form_owner with
+       | Some owner -> in_family owner
+       | None -> false)
+      && state.form_prompt <> None
     then Some Tui_sidebar.Attention_question
     else None
   in
