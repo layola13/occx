@@ -4412,7 +4412,8 @@ let open_dialog state kind =
         Connect.dialog ~theme ~color_enabled state.integrations
     | Variants ->
         Tui_dialogs.variant_dialog ~theme ~color_enabled
-          ?current:state.variant_current state.variants
+          ?current:state.variant_current ~new_designs:(new_designs state)
+          state.variants
     | Mcps ->
         Tui_dialogs.mcp_dialog ~theme ~color_enabled
           ~loading:state.mcp_loading state.mcp_servers

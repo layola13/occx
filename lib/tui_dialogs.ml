@@ -102,7 +102,7 @@ let debug_footer_action ~new_designs ~copied =
 
 (* --- DialogVariant --- *)
 
-let variant_dialog ?theme ?color_enabled ?current variants =
+let variant_dialog ?theme ?color_enabled ?current ?(new_designs = true) variants =
   let options =
     Tui_dialog.make_item ~value:"default" ~title:"Default" ()
     :: (variants
@@ -113,8 +113,9 @@ let variant_dialog ?theme ?color_enabled ?current variants =
   Tui_dialog.create ?theme ?color_enabled
     ~current:(Option.value current ~default:"default")
     ~kind:Tui_dialog.Commands ~title:"Select variant"
-    ~title_placeholder:"Search variants" ~flat:true
-    ~render_filter:false options
+    ~title_placeholder:"Search" ~flat:true
+    (* dialog-variant.tsx renderFilter={!newDesigns()} *)
+    ~render_filter:(not new_designs) options
 
 (* variant.set(undefined) for default *)
 let variant_value = function "default" -> None | variant -> Some variant

@@ -33,13 +33,16 @@ type item = {
   footer_warning : bool; (* footerColor = feedback warning *)
   row_bg : Tui_theme.color option; (* activeBackground override *)
   row_fg : Tui_theme.color option; (* activeColor override *)
+  search_category : string option; (* dialog-model search key: provider/Free *)
+  free : bool; (* model-options isFreeModel, search re-sort *)
 }
 
 let make_item ?description ?search_description ?footer ?search_footer ?category
     ?(search_text = "") ?(current = false) ?(disabled = false)
     ?(suggested = false) ?(footer_danger = false)
     ?(footer_selected_only = false) ?(details = []) ?detail ?gutter
-    ?(footer_warning = false) ?row_bg ?row_fg ~value ~title () =
+    ?(footer_warning = false) ?row_bg ?row_fg ?search_category
+    ?(free = false) ~value ~title () =
   {
     value;
     title;
@@ -60,6 +63,8 @@ let make_item ?description ?search_description ?footer ?search_footer ?category
     footer_warning;
     row_bg;
     row_fg;
+    search_category;
+    free;
   }
 
 type size = Medium | Large | Xlarge
@@ -94,6 +99,8 @@ type state = {
   no_match_view : string option; (* replaces "No results found" *)
   empty_error : bool; (* empty view in feedback-error color *)
   skip_filter : bool; (* DialogSelect skipFilter: caller searches *)
+  focus_current : bool; (* DialogSelect focusCurrent (default true):
+                           clearing the filter reselects current *)
   section_navigation : bool; (* DialogSelect sectionNavigation:
                                 alt+up/down jump between categories *)
   buttons : string list; (* DialogButtons row, active = selected *)
@@ -129,12 +136,14 @@ let group_order items =
 let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     ?(footer_actions = []) ?(footer_secondary = 0) ?description ?(search_in_title = false) ?(render_filter = true)
     ?empty_view ?no_match_view ?(empty_error = false) ?(skip_filter = false)
-    ?(section_navigation = false)
+    ?(focus_current = true) ?(section_navigation = false)
     ?(buttons = []) ?footer_text ?(hide_list = false) ?(centered = false)
     ?(fit = false) ?(new_designs = true)
     ?(theme = Tui_theme.default)
     ?(color_enabled = true) ~kind ~title ~title_placeholder options =
   let selected =
+    if not focus_current then 0
+    else
     match current with
     | None -> 0
     | Some value -> (
@@ -170,6 +179,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     no_match_view;
     empty_error;
     skip_filter;
+    focus_current;
     section_navigation;
     buttons;
     footer_text;
@@ -246,22 +256,38 @@ let visible_options (state : state) =
             enabled
     | Model | Agent | Sessions -> enabled)
   else if state.kind = Model then
-    (* dialog-model.tsx search: fuzzysort keys title/category
-       over the single model list (category = provider name,
-       carried in search_description for Favorites/Recent rows),
-       favorites prioritized; dialog-model-free.tsx: title only *)
-    let free = state.title = "Free models" in
-    let arr = Array.of_list enabled in
-    Fuzzy.go ~threshold:state.filter_threshold
-      ~keys:(fun (item : item) ->
-        if free then [ Some item.title ]
-        else [ Some item.title; item.search_description ])
-      ~score_fn:(fun scores _combined _index ->
-        List.fold_left ( +. ) 0.0 scores)
-      (String.lowercase_ascii state.filter) enabled
-    |> List.map (fun i -> arr.(i))
-    |> List.stable_sort (fun a b ->
-           compare (a.footer <> Some "*") (b.footer <> Some "*"))
+    (* dialog-model.tsx search: needle trimmed; empty needle is
+       the unfiltered sections. fuzzysort keys title/category
+       over the single model list (category = provider name, or
+       "Free" for the opencode free group; carried in
+       search_category so Favorites/Recent rows search by their
+       provider/Free, not their section), then
+       sortModelOptions(grouped=false) puts free models first
+       (stable over fuzzy order) and prioritizeFavorites puts
+       favorites first (stable). dialog-model-free.tsx: title
+       only. *)
+    let needle = String.trim state.filter in
+    if needle = "" then ordered enabled
+    else
+      let free_dialog = state.title = "Free models" in
+      let arr = Array.of_list enabled in
+      Fuzzy.go ~threshold:state.filter_threshold
+        ~keys:(fun (item : item) ->
+          if free_dialog then [ Some item.title ]
+          else
+            [
+              Some item.title;
+              (match item.search_category with
+               | Some _ as category -> category
+               | None -> item.search_description);
+            ])
+        ~score_fn:(fun scores _combined _index ->
+          List.fold_left ( +. ) 0.0 scores)
+        (String.lowercase_ascii needle) enabled
+      |> List.map (fun i -> arr.(i))
+      |> List.stable_sort (fun a b -> compare (not a.free) (not b.free))
+      |> List.stable_sort (fun a b ->
+             compare (a.footer <> Some "*") (b.footer <> Some "*"))
   else
     visible_scored state.filter state.filter_threshold enabled
 
@@ -276,7 +302,7 @@ let selected_option (state : state) =
 (* dialog-select.tsx empty/noMatch views: a filter with no hits
    shows the no-match view even when an empty view is set. *)
 let empty_message (state : state) =
-  if state.filter <> "" then
+  if state.render_filter && state.filter <> "" then
     Option.value state.no_match_view ~default:"No results found"
   else Option.value state.empty_view ~default:"No items available"
 
@@ -772,7 +798,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                ?footer:(if model.favorite then Some "*" else None)
                ~search_footer:(if model.favorite then "*" else "")
                ~search_text:(model.provider_name ^ " " ^ model.model_id)
-               ())
+               ~search_category:model.provider_name ~free:model.free ())
     in
     create ?theme ?color_enabled ?current ~kind:Model
       ~title:(I18n.tr "Free models") ~title_placeholder:(I18n.tr "Search") ~flat:true
@@ -819,7 +845,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
         ?footer:(if model.favorite then Some "*" else None)
         ~search_footer:(if model.favorite then "*" else "")
         ~search_text:(model.provider_name ^ " " ^ model.model_id)
-        ()
+        ~search_category:(category_of model) ~free:model.free ()
     in
     (* dialog-model.tsx toOptions(favorites): the Favorites
        section follows local.model.favorite() order (most
@@ -1123,7 +1149,7 @@ let session_dialog ?theme ?color_enabled ?current ?(all_projects = false)
          | false, Some name when name <> "" ->
              "Search sessions in " ^ name
          | _ -> (I18n.tr "Search sessions"))
-      ~size:Large ~search_in_title:true ~skip_filter:true
+      ~size:Large ~search_in_title:true ~skip_filter:true ~focus_current:false
       ~empty_view:message ~no_match_view:message
       ~empty_error:message_error
       ~footer_actions ~footer_secondary:1 options
@@ -1231,6 +1257,50 @@ let drop_last_char s =
   | [] -> s
   | last :: _ -> String.sub s 0 (String.length s - String.length last)
 
+(* dialog-select.tsx filter effect: a nonempty filter selects
+   the first row; clearing it reselects the current row (centered)
+   unless focusCurrent is false (sessions, manage accounts),
+   where the selection stays. Backspace on an already-empty
+   filter changes nothing and must not jump to the top. *)
+let with_filter (state : state) filter =
+  if filter = state.filter then state
+  else if filter <> "" then
+    { state with filter; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true }
+  else if state.focus_current then
+    match state.current with
+    | Some value ->
+        let options =
+          visible_options { state with filter = "" }
+        in
+        let rec find index = function
+          | [] -> None
+          | (item : item) :: rest ->
+              if item.value = value then Some index
+              else find (index + 1) rest
+        in
+        (match find 0 options with
+         | Some index ->
+             { state with filter; selected = index; navigated = false; scroll_offset = 0; scroll_reveal = true }
+         | None -> { state with filter })
+    | None -> { state with filter }
+  else
+    (* focusCurrent=false dialogs (sessions, manage accounts)
+       also preserveSelection: the selected row stays selected
+       by value as the list expands again *)
+    match selected_option state with
+    | None -> { state with filter }
+    | Some previous ->
+        let options = visible_options { state with filter = "" } in
+        let rec find index = function
+          | [] -> None
+          | (item : item) :: rest ->
+              if item.value = previous.value then Some index
+              else find (index + 1) rest
+        in
+        (match find 0 options with
+         | Some index -> { state with filter; selected = index }
+         | None -> { state with filter })
+
 (* dialog-select.tsx keymap: navigation/submit resolve through
    the dialog.select.* keybind registry; escape/ctrl+c close,
    backspace/typing filter. [key_string] is the canonical
@@ -1264,20 +1334,18 @@ let step_bound bindings key_string (state : state) key =
     | Ctrl_c when state.filter <> "" ->
         (* ui/dialog.tsx: ctrl+c clears the focused editor text
            before it closes the dialog *)
-        ({ state with filter = ""; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true }, Continue)
+        (with_filter state "", Continue)
     | Ctrl_c -> (state, Close)
     | Backspace when state.render_filter ->
-        ( { state with filter = drop_last_char state.filter; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true },
-          Continue )
+        (with_filter state (drop_last_char state.filter), Continue)
     | Char text when state.render_filter ->
-        ({ state with filter = state.filter ^ text; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true }, Continue)
+        (with_filter state (state.filter ^ text), Continue)
     | _ -> (state, Continue)
 
 let step (state : state) key =
   match key with
   | Escape -> (state, Close)
-  | Ctrl_c when state.filter <> "" ->
-      ({ state with filter = ""; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true }, Continue)
+  | Ctrl_c when state.filter <> "" -> (with_filter state "", Continue)
   | Ctrl_c -> (state, Close)
   | Up | Ctrl_p -> (move state (-1), Continue)
   | Down | Ctrl_n -> (move state 1, Continue)
@@ -1292,9 +1360,9 @@ let step (state : state) key =
       | None -> (state, Continue)
       | Some item -> (state, Select (strip_suggested item.value)))
   | Backspace when state.render_filter ->
-      ({ state with filter = drop_last_char state.filter; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true }, Continue)
+      (with_filter state (drop_last_char state.filter), Continue)
   | Char text when state.render_filter ->
-      ({ state with filter = state.filter ^ text; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true }, Continue)
+      (with_filter state (state.filter ^ text), Continue)
   | Backspace | Char _ | Left | Right | Ctrl_r | Ctrl_d | Tab | Other ->
       (state, Continue)
 

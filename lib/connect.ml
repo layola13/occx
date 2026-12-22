@@ -429,7 +429,7 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
   let dialog =
     Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
       ~title:integration.name ~title_placeholder:"Search" ~footer_actions
-      options
+      ~focus_current:false options
   in
   let rec find index = function
     | [] -> 0
