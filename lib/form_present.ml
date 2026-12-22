@@ -397,23 +397,36 @@ let create_view ~title ~fields =
         | _ -> None)
       fields
   in
-  focus_tab
-    {
-      view_title = title;
-      view_message = None;
-      view_fields = fields;
-      tab = 0;
-      answers;
-      custom;
-      selected = 0;
-      editing = false;
-      text = "";
-      error = "";
-      review_scroll = 0;
-      external_ready = [];
-      effect = None;
-    }
-    0
+  let view =
+    focus_tab
+      {
+        view_title = title;
+        view_message = None;
+        view_fields = fields;
+        tab = 0;
+        answers;
+        custom;
+        selected = 0;
+        editing = false;
+        text = "";
+        error = "";
+        review_scroll = 0;
+        external_ready = [];
+        effect = None;
+      }
+      0
+  in
+  (* form.tsx initial store.selected is
+     formSelected(configuredFields[0], its default): the first
+     answer field in configured order, even when an external or
+     when-hidden field precedes it and tab 0 shows another field.
+     Tabbing to a field recomputes its selection; the initial
+     row is whatever that first configured field dictates. *)
+  match
+    List.find_opt (fun (field : field) -> field.type_ <> "external") fields
+  with
+  | Some first -> { view with selected = selected_for view first }
+  | None -> view
 
 (* JS string length counts UTF-16 code units; minLength/
    maxLength compare against that, not UTF-8 bytes. *)

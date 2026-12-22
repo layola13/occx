@@ -4193,20 +4193,11 @@ let diff_lines ?(color = true) ?(theme = Tui_theme.default) ?(view = Auto)
          | _ -> true)
   in
   (* patch-diff.tsx gutter minDigits: widest line number any hunk
-     header reaches (start + count - 1 on both sides), so every
-     hunk/split side shares one gutter width even when the last
-     rows of the widest hunk are on the other side. *)
-  let max_no =
-    List.fold_left
-      (fun acc row ->
-        match row with
-        | Added (n, _) | Removed (n, _) -> max acc n
-        | Context (a, b, _) -> max acc (max a b)
-        | Hunk _ | Meta _ -> acc)
-      1 rows
-  in
-  (* the first hunk header row is filtered out above, so scan the
-     patch headers themselves for the gutter width *)
+     header reaches (start + count - 1 on both sides, at least
+     1), so every hunk/split side shares one gutter width even
+     when the last rows of the widest hunk are on the other
+     side. Body rows past a header's declared counts do not
+     widen it: the gutter reads the headers only. *)
   let max_no =
     String.split_on_char '\n' patch
     |> List.fold_left
@@ -4217,7 +4208,7 @@ let diff_lines ?(color = true) ?(theme = Tui_theme.default) ?(view = Auto)
                  (max (old_start + old_count - 1)
                     (new_start + new_count - 1))
            | None -> acc)
-         max_no
+         1
   in
   let digits = String.length (string_of_int max_no) in
   let gutter no bg =
