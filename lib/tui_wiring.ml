@@ -3537,7 +3537,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                           Option.map
                             (fun session ->
                               Printf.sprintf "%s session - %s"
-                                (if session.Session.parentID <> None then
+                                (if (match session.Session.parentID with Some p -> p <> "" | None -> false) then
                                    "Child"
                                  else "New")
                                 (Tui_data.flock_iso_of_ms
@@ -4236,8 +4236,8 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
             with
             | Some entry -> (
                 match entry.Tui_dialog.parent_id with
-                | Some parent -> go (id :: seen) parent
-                | None -> id)
+                | Some parent when parent <> "" -> go (id :: seen) parent
+                | _ -> id)
             | None -> id
         in
         go [] session_id
