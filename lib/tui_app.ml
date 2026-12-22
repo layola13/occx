@@ -3776,6 +3776,80 @@ let composer_route_reset state =
     composer = Tui_sidebar.composer_move composer selected;
   }
 
+(* Each tab component owns its selection store while the session
+   route stays mounted (composer/{subagents,shell,scripts,
+   terminals}-tab.tsx): shell/scripts selections survive tab
+   switches and close/reopen, while activating Subagents
+   re-lands on the current session's row (its wasActive effect
+   clears the remembered row on deactivation) and activating
+   Terminals re-lands on the visible terminal, or nothing. *)
+let composer_save_selection composer =
+  {
+    composer with
+    Tui_sidebar.saved_selected =
+      ( composer.Tui_sidebar.active_tab,
+        (composer.Tui_sidebar.selected, composer.Tui_sidebar.scroll) )
+      :: List.filter
+           (fun (tab, _) -> tab <> composer.Tui_sidebar.active_tab)
+           composer.Tui_sidebar.saved_selected;
+  }
+
+let composer_current_subagent_index state composer =
+  let session_id = Session.id (tui state).Tui.session in
+  let visible_ids =
+    Option.value
+      (List.assoc_opt Tui_sidebar.Subagents
+         composer.Tui_sidebar.entry_ids)
+      ~default:[]
+  in
+  let rec go index = function
+    | [] -> 0
+    | id :: _ when id = session_id -> index
+    | _ :: rest -> go (index + 1) rest
+  in
+  go 0 visible_ids
+
+let composer_activate_tab state composer tab =
+  let composer = composer_save_selection composer in
+  let selected, scroll =
+    match List.assoc_opt tab composer.Tui_sidebar.saved_selected with
+    | Some saved -> saved
+    | None -> (0, 0)
+  in
+  let composer =
+    {
+      composer with
+      Tui_sidebar.active_tab = tab;
+      chosen = true;
+      selected;
+      scroll;
+    }
+  in
+  match tab with
+  | Tui_sidebar.Subagents ->
+      Tui_sidebar.composer_move composer
+        (composer_current_subagent_index state composer)
+  | Tui_sidebar.Terminals ->
+      let selected =
+        match composer.Tui_sidebar.current_terminal_id with
+        | Some id ->
+            let rec find i = function
+              | [] -> -1
+              | (entry_id, _) :: _ when entry_id = id -> i
+              | _ :: rest -> find (i + 1) rest
+            in
+            find 0 state.terminal_entries
+        | None -> -1
+      in
+      Tui_sidebar.composer_clamp
+        {
+          composer with
+          Tui_sidebar.selected;
+          scroll = (if selected >= 5 then selected - 4 else 0);
+        }
+  | Tui_sidebar.Shell | Tui_sidebar.Jobs ->
+      Tui_sidebar.composer_clamp composer
+
 (* --- transcript render params: subagent row labels + Find ---
    The inline subagent row (routes/session Subagent) reads the
    child session's cost and running state plus the model catalog
@@ -8946,7 +9020,14 @@ let open_terminals_composer state =
 let open_subagents_composer state =
   let session = (tui state).Tui.session in
   if state.composer.open_ || session_is_child state then
-    ( { state with composer = { state.composer with open_ = false } },
+    ( {
+        state with
+        composer =
+          {
+            (composer_save_selection state.composer) with
+            open_ = false;
+          };
+      },
       Continue )
   else
     let all = subagent_all_entries state in
@@ -8980,9 +9061,13 @@ let open_subagents_composer state =
                   all))
           ~shells:(List.length (running_shell_jobs state))
     in
-    (* subagents-tab.tsx: on mount the selection lands on the
+    (* subagents-tab.tsx: activating Subagents lands on the
        current session's row in the filtered list, else the top,
-       scrolled into the center of the 5-row window *)
+       scrolled into the center of the 5-row window; shell and
+       scripts keep the selection their tab store held across
+       the close (the components stay mounted), restored after
+       the live entries refresh so the clamp reads them *)
+    let previous = state.composer in
     let composer =
       Tui_sidebar.apply_subagent_filter
         {
@@ -8990,31 +9075,33 @@ let open_subagents_composer state =
           open_ = true;
           active_tab;
           subagent_all = all;
-          saved_selected = [];
           current_entry_id = Some (Session.id session);
         }
     in
-    let visible_ids =
-      Option.value
-        (List.assoc_opt Tui_sidebar.Subagents composer.entry_ids)
-        ~default:[]
-    in
-    let selected =
-      let rec go index = function
-        | [] -> 0
-        | id :: _ when id = Session.id session -> index
-        | _ :: rest -> go (index + 1) rest
-      in
-      go 0 visible_ids
-    in
+    let state = { state with composer } in
+    let composer = composer_with_live_jobs state in
     let composer =
-      if active_tab = Tui_sidebar.Subagents then
-        Tui_sidebar.composer_move composer selected
-      else { composer with selected = 0; scroll = 0 }
+      match active_tab with
+      | Tui_sidebar.Subagents ->
+          Tui_sidebar.composer_move composer
+            (composer_current_subagent_index state composer)
+      | Tui_sidebar.Shell | Tui_sidebar.Jobs ->
+          let selected, scroll =
+            match
+              List.assoc_opt active_tab composer.saved_selected
+            with
+            | Some saved -> saved
+            | None ->
+                if previous.active_tab = active_tab then
+                  (previous.selected, previous.scroll)
+                else (0, 0)
+          in
+          Tui_sidebar.composer_clamp { composer with selected; scroll }
+      | Tui_sidebar.Terminals -> composer
     in
     ( {
         state with
-        composer = composer_with_live_jobs { state with composer };
+        composer;
         find_open = false;
         find_query = "";
         find_cursor = 0;
@@ -20458,11 +20545,24 @@ let location_hit state ~x ~y =
         = Tui_sidebar.Hit_location
   in
   if sidebar_hit then true
-  else if not (is_home state) then false
+  else if
+    (* prompt/index.tsx footerLocation: home shows where the
+       next session will be created, a session shows its
+       location only while idle (running swaps in the spinner
+       + interrupt status); the picker/form/permission/find
+       replacements take the footer away with the prompt *)
+    (not (is_home state))
+    && (is_running state || composer_visible state
+       || visible_form state <> None
+       || awaiting_visible_permission state
+       || location_unavailable state <> None || state.find_open)
+  then false
   else
     let directory =
-      Option.value state.pending_directory
-        ~default:(tui state).Tui.directory
+      if is_home state then
+        Option.value state.pending_directory
+          ~default:(tui state).Tui.directory
+      else (tui state).Tui.directory
     in
     let label = Tui.footer_location_label directory in
     if label = "" then false
@@ -20493,6 +20593,85 @@ let location_hit state ~x ~y =
             find (index + 1) best rest
       in
       find 0 None lines = Some y
+
+(* Composer picker mouse targets (composer/index.tsx tab labels
+   and esc onMouseUp; each tab row onMouseMove, and onMouseUp
+   for subagents/shell/terminals): the box sits at the bottom
+   of the content column above the trailing pad row, header
+   one row under its top padding, entry rows under that. *)
+type composer_mouse_hit =
+  | Composer_tab_hit of Tui_sidebar.composer_tab_id
+  | Composer_esc_hit
+  | Composer_row_hit of int
+  | Composer_entries_hit
+
+let composer_mouse_hit state ~x ~y =
+  if
+    (not (composer_visible state))
+    || state.dialog <> None || state.panel <> None
+    || state.connect_view <> None || is_home state
+  then None
+  else
+    let w = width state and h = height state in
+    let layout = layout_of ~width:w state in
+    let strip = if layout.tabs_horizontal then 1 else 0 in
+    let body_h = max 1 (h - strip - List.length (app_slot_lines state)) in
+    let pad = narrow_pad w in
+    let inner_width = max 1 (layout.content_width - (2 * pad)) in
+    let x0 = layout.tabs_width + pad in
+    (* cheap bounds first: the box is at most 11 rows (padding,
+       header, 5 entry rows, footer) above the trailing pad *)
+    if
+      x < x0 || x >= x0 + inner_width || y < strip + body_h - 12
+      || y >= strip + body_h - 1
+    then None
+    else
+      let composer = composer_prepared state in
+      let rows =
+        List.length
+          (Tui_sidebar.render_composer ~width:inner_width composer)
+      in
+      let top = strip + body_h - 1 - rows in
+      if y < top || y >= top + rows then None
+      else if y = top + 1 then
+        (* header: esc at the right edge, tab labels from x0+3
+           with gap 2, clipped before the esc on a narrow box *)
+        if
+          inner_width >= 9 && x >= x0 + inner_width - 5
+          && x < x0 + inner_width - 2
+        then Some (composer, Composer_esc_hit)
+        else if List.length composer.registered <= 1 then None
+        else
+          let labels_room = max 0 (inner_width - 9) in
+          let rec go start room = function
+            | [] -> None
+            | tab :: rest ->
+                let label =
+                  Tui_sidebar.composer_tab_label
+                    ~mixed:composer.jobs_mixed tab
+                in
+                let shown =
+                  min (Tui.text_width label) (max 0 room)
+                in
+                if x >= start && x < start + shown then
+                  Some (composer, Composer_tab_hit tab)
+                else
+                  go
+                    (start + Tui.text_width label + 2)
+                    (room - Tui.text_width label - 2)
+                    rest
+          in
+          go (x0 + 3) labels_room composer.registered
+      else
+        let entries = Tui_sidebar.composer_entries composer in
+        let visible = min 5 (max 1 (List.length entries)) in
+        let row = y - (top + 3) in
+        if row < 0 || row >= visible then None
+        else if entries = [] then Some (composer, Composer_entries_hit)
+        else
+          Some
+            ( composer,
+              Composer_row_hit (composer.Tui_sidebar.scroll + row) )
 
 let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
     state (event : Tui_notty.term_event) =
@@ -20628,6 +20807,14 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         && next.latest_hovered = state.latest_hovered
         && next.stuck_hovered = state.stuck_hovered
         && next.queued_hovered = state.queued_hovered
+        && next.composer.Tui_sidebar.selected
+           = state.composer.Tui_sidebar.selected
+        && next.composer.Tui_sidebar.scroll
+           = state.composer.Tui_sidebar.scroll
+        && next.composer.Tui_sidebar.active_tab
+           = state.composer.Tui_sidebar.active_tab
+        && next.composer.Tui_sidebar.open_
+           = state.composer.Tui_sidebar.open_
         && next.go_selected = state.go_selected
         && next.workspace_changes_active
            = state.workspace_changes_active
@@ -20671,6 +20858,182 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
          copy or a dialog/toast activation — moving the mouse
          over the transcript must not flash the clipboard toast. *)
       step_term_event ~now state (`Hover (x, y))
+  | `Mouse (kind, (x, y), _)
+    when (not state.text_selecting)
+         &&
+         (match (kind, composer_mouse_hit state ~x ~y) with
+          | `Drag, Some (_, Composer_row_hit _) -> true
+          | `Press `Left, Some _ -> true
+          | `Release, Some _ -> true
+          | ( `Press (`Scroll _),
+              Some (_, (Composer_row_hit _ | Composer_entries_hit)) ) ->
+              true
+          | _ -> false) ->
+      (* Composer picker mouse (composer/index.tsx +
+         {subagents,shell,scripts,terminals}-tab.tsx): row
+         hover selects, row mouseUp navigates / opens shell
+         output / selects the terminal (scripts rows have no
+         mouseUp, they only select), tab labels switch on
+         mouseUp, esc closes on mouseUp, and the entry
+         scrollbox wheel scrolls the window with the selection
+         staying put. The stored open flag stays the explicit
+         open, as in the keyboard path. *)
+      let composer, hit = Option.get (composer_mouse_hit state ~x ~y) in
+      let app = state.live.app in
+      let state =
+        {
+          state with
+          live =
+            { state.live with app = { app with mouse = Some (x, y) } };
+          tab_hovered = None;
+        }
+      in
+      let store composer =
+        {
+          state with
+          composer =
+            {
+              composer with
+              Tui_sidebar.open_ =
+                state.composer.open_ && composer.Tui_sidebar.open_;
+            };
+        }
+      in
+      (match (kind, hit) with
+       | `Drag, Composer_row_hit index ->
+           ( store { composer with Tui_sidebar.selected = index },
+             Continue )
+       | `Press `Left, Composer_row_hit index ->
+           ( {
+               (store { composer with Tui_sidebar.selected = index })
+               with
+               mouse_press = Some (x, y);
+               text_selection = None;
+               text_selecting = false;
+             },
+             Continue )
+       | `Press `Left, _ ->
+           ( {
+               state with
+               mouse_press = Some (x, y);
+               text_selection = None;
+               text_selecting = false;
+             },
+             Continue )
+       | `Press (`Scroll direction), _ ->
+           let state, delta = scroll_step state direction in
+           let count =
+             List.length (Tui_sidebar.composer_entries composer)
+           in
+           let scroll =
+             max 0
+               (min
+                  (composer.Tui_sidebar.scroll + delta)
+                  (max 0 (count - 5)))
+           in
+           ( {
+               state with
+               composer =
+                 {
+                   composer with
+                   Tui_sidebar.scroll;
+                   open_ =
+                     state.composer.open_
+                     && composer.Tui_sidebar.open_;
+                 };
+             },
+             Continue )
+       | `Release, _ -> (
+           let plain_click =
+             match state.mouse_press with
+             | Some (px, py) -> abs (x - px) <= 2 && abs (y - py) <= 1
+             | None -> false
+           in
+           let state = { state with mouse_press = None } in
+           if not plain_click then (state, Continue)
+           else
+             match hit with
+             | Composer_tab_hit tab ->
+                 ( {
+                     state with
+                     composer =
+                       {
+                         (composer_activate_tab state composer tab)
+                         with
+                         Tui_sidebar.open_ =
+                           state.composer.open_
+                           && composer.Tui_sidebar.open_;
+                       };
+                   },
+                   Continue )
+             | Composer_esc_hit ->
+                 let state =
+                   {
+                     state with
+                     composer =
+                       {
+                         (composer_save_selection composer) with
+                         Tui_sidebar.open_ = false;
+                       };
+                   }
+                 in
+                 (match (tui state).Tui.session.Session.parentID with
+                  | Some parent when parent <> "" ->
+                      (state, Activate_session parent)
+                  | _ -> (state, Continue))
+             | Composer_entries_hit -> (state, Continue)
+             | Composer_row_hit index -> (
+                 let composer =
+                   { composer with Tui_sidebar.selected = index }
+                 in
+                 let state =
+                   {
+                     state with
+                     composer =
+                       {
+                         composer with
+                         Tui_sidebar.open_ =
+                           state.composer.open_
+                           && composer.Tui_sidebar.open_;
+                       };
+                   }
+                 in
+                 match composer.Tui_sidebar.active_tab with
+                 | Tui_sidebar.Jobs -> (state, Continue)
+                 | Tui_sidebar.Subagents ->
+                     (state, Composer_select (Tui_sidebar.Subagents, index))
+                 | Tui_sidebar.Shell -> (
+                     match
+                       List.nth_opt
+                         (Option.value
+                            (List.assoc_opt Tui_sidebar.Shell
+                               composer.Tui_sidebar.entry_ids)
+                            ~default:[])
+                         index
+                     with
+                     | Some job_id ->
+                         (open_shell_output state job_id, Continue)
+                     | None -> (state, Continue))
+                 | Tui_sidebar.Terminals ->
+                     let state =
+                       {
+                         state with
+                         composer =
+                           {
+                             (composer_save_selection
+                                state.composer)
+                             with
+                             Tui_sidebar.open_ = false;
+                           };
+                       }
+                     in
+                     (match
+                        List.nth_opt state.terminal_entries index
+                      with
+                      | Some (id, _) ->
+                          (state, Command ("session.terminal:" ^ id))
+                      | None -> (state, Command "session.terminal"))))
+       | _ -> (state, Continue))
   | `Mouse (kind, (x, y), _)
     when (match kind with
           | `Drag | `Press `Left | `Release
@@ -26882,10 +27245,21 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 Tui_sidebar.step_composer composer_before
                   (composer_key_of_event state event)
               in
-              (* terminals-tab.tsx effect: activating the tab
-                 preselects the visible terminal, or nothing *)
+              (* tab activation effects: Terminals preselects
+                 the visible terminal or nothing, Subagents
+                 re-lands on the current session's row (its
+                 wasActive effect dropped the remembered row
+                 when the tab deactivated); shell/scripts keep
+                 their stored selection across the switch *)
               let composer =
                 if
+                  composer.active_tab = Tui_sidebar.Subagents
+                  && composer_before.active_tab
+                     <> Tui_sidebar.Subagents
+                then
+                  Tui_sidebar.composer_move composer
+                    (composer_current_subagent_index state composer)
+                else if
                   composer.active_tab = Tui_sidebar.Terminals
                   && composer_before.active_tab <> Tui_sidebar.Terminals
                 then
@@ -26925,7 +27299,15 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                | Tui_sidebar.Composer_continue -> (state, Continue)
                | Tui_sidebar.Close_composer -> (
                    (* Composer onClose: a child navigates to its
-                      parent, a root just closes *)
+                      parent, a root just closes; the tab stores
+                      keep their selections for the next open *)
+                   let state =
+                     {
+                       state with
+                       composer =
+                         composer_save_selection state.composer;
+                     }
+                   in
                    match (tui state).Tui.session.Session.parentID with
                    | Some parent when parent <> "" ->
                        (state, Activate_session parent)
