@@ -20,22 +20,28 @@ let basename path =
   | Some index -> String.sub path (index + 1) (String.length path - index - 1)
   | None -> path
 
-(* ui/select.rs truncate: counts characters, not cells; the
-   ellipsis counts inside the budget *)
+(* util/locale.ts truncate: JS string length/slice count UTF-16
+   code units (an astral character counts 2), the ellipsis counts
+   inside the budget; a slice splitting a surrogate pair drops
+   the split character. A non-positive budget slices from the
+   end, as JS slice(0, len - 1) does. *)
 let truncate_locale max_length text =
   let codepoints = Fuzzy.codepoints text in
-  if List.length codepoints <= max_length then text
+  let units cp = if cp >= 0x10000 then 2 else 1 in
+  let len = List.fold_left (fun acc cp -> acc + units cp) 0 codepoints in
+  if len <= max_length then text
   else
+    let budget = if max_length > 0 then max_length - 1 else len + max_length - 1 in
     let buffer = Buffer.create (String.length text) in
-    let rec take count = function
+    let rec take used = function
       | [] -> ()
       | cp :: rest ->
-          if count > 0 then begin
+          if used + units cp <= budget then begin
             Fuzzy.encode_cp buffer cp;
-            take (count - 1) rest
+            take (used + units cp) rest
           end
     in
-    take (max 0 (max_length - 1)) codepoints;
+    take 0 codepoints;
     Buffer.contents buffer ^ "…"
 
 (* Rust str::trim: Unicode whitespace on both ends *)

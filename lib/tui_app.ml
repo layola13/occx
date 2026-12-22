@@ -22061,7 +22061,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  (Tui_screens.toast_make
                     ~variant:Tui_screens.Toast_info
                     (I18n.tr "Copied to clipboard")),
-               Copy_selection (expand_pasted_labels state selected) )
+               Copy_selection (Tui_input.selected_text_expanded state.input) )
            else (state, Continue))
   | `Mouse (kind, (x, y), _)
     when media_mouse_click state kind x y <> None -> (
@@ -25480,8 +25480,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         | _ -> step_term_event ~now cleared event
       else if
         (* editor selection with no mouse selection: Ctrl+C copies
-           it in both copy modes (selection.ts editing), paste
-           labels expanded (prompt/paste.ts clipboardText) *)
+           it in both copy modes (selection.ts editing), pasted
+           chips fully inside the selection expanded at their
+           tracked offsets (prompt/index.tsx getClipboardText) *)
         (match event with
          | `Key (`ASCII 'c', mods) -> Tui_notty.has_mod mods `Ctrl
          | _ -> false)
@@ -25492,9 +25493,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         ( show_toast state
             (Tui_screens.toast_make ~variant:Tui_screens.Toast_info
                (I18n.tr "Copied to clipboard")),
-          Copy_selection
-            (expand_pasted_labels state
-               (Tui_input.selected_text state.input)) )
+          Copy_selection (Tui_input.selected_text_expanded state.input) )
       else if state.live.app.pasting then
         (* bracketed paste: literal text, no keybinding meaning *)
         let text =
@@ -25517,7 +25516,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       then
         (match Tui_input.selected_text state.input with
          | "" -> (state, Continue)
-         | text -> (state, Copy_selection text))
+         | _ ->
+             ( state,
+               Copy_selection (Tui_input.selected_text_expanded state.input) ))
       else if
         tab_command_of_event state event <> None
         && not

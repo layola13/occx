@@ -544,6 +544,32 @@ let selected_text state =
   | None -> ""
   | Some (a, b) -> String.sub state.text a (b - a)
 
+(* component/prompt/index.tsx getClipboardText: a selection inside
+   the composer expands only the pasted chips fully inside its
+   range, at their tracked offsets (prompt/part.ts
+   expandTrackedPastedText) -- a label typed by hand, or a chip
+   the selection only partly covers, copies as written. The
+   placeholder search is only for a selection spanning other
+   renderables, whose text is not the textarea's own. *)
+let selected_text_expanded state =
+  match selection_range state with
+  | None -> ""
+  | Some (a, b) ->
+      let parts =
+        List.filter
+          (fun (p : pasted) -> p.start >= a && p.stop <= b)
+          state.pasted
+        |> List.sort (fun (x : pasted) y -> compare y.start x.start)
+      in
+      List.fold_left
+        (fun text (p : pasted) ->
+          String.sub text 0 (p.start - a)
+          ^ p.text
+          ^ String.sub text (p.stop - a)
+              (String.length text - (p.stop - a)))
+        (String.sub state.text a (b - a))
+        parts
+
 let snapshot_of state =
   {
     snap_text = state.text;
@@ -2057,23 +2083,42 @@ let apply_editor_result state = function
            tie-break), each group paired to the nearest available
            occurrences; a part whose text is gone drops, an
            empty-text part stays. Attachment chips realign by
-           their label like file mentions. *)
+           their label like file mentions. The old ranges first
+           shift by the pasted expansion the editor text carries
+           (prompt/mention.ts expandPromptInputPastedText: a chip
+           ending at or before the mention moves it by the
+           expanded length minus the label span), so the nearest
+           pairing measures from where the mention sat in the
+           text the user edited, not the folded composer text. *)
+        let shift start =
+          start
+          + List.fold_left
+              (fun acc (p : pasted) ->
+                if p.stop <= start then
+                  acc + String.length p.text - (p.stop - p.start)
+                else acc)
+              0 state.pasted
+        in
         let items =
           List.mapi
-            (fun i (m : mention) -> (i, m.start, m.text))
+            (fun i (m : mention) ->
+              (i, shift m.start, shift m.start + (m.stop - m.start), m.text))
             state.mentions
           @ List.mapi
               (fun i (f : file_chip) ->
-                (List.length state.mentions + i, f.start, f.label))
+                ( List.length state.mentions + i,
+                  shift f.start,
+                  shift f.start + (f.stop - f.start),
+                  f.label ))
               state.files
         in
         let aligned = Array.make (List.length items) None in
         let groups =
           List.fold_left
-            (fun groups ((_, _, label) as item) ->
+            (fun groups ((_, _, _, label) as item) ->
               if label = "" then begin
-                let index, start, _ = item in
-                aligned.(index) <- Some start;
+                let index, start, stop, _ = item in
+                aligned.(index) <- Some (start, stop);
                 groups
               end
               else
@@ -2123,7 +2168,7 @@ let apply_editor_result state = function
                in that order on ties *)
             let group =
               List.sort
-                (fun (i, a, _) (j, b, _) ->
+                (fun (i, a, _, _) (j, b, _, _) ->
                   let by_start = compare a b in
                   if by_start <> 0 then by_start else compare i j)
                 group
@@ -2135,7 +2180,7 @@ let apply_editor_result state = function
             let at i j = best.(i * (nc + 1) + j) in
             let matched i j =
               let pairs, dist = at (i + 1) (j + 1) in
-              let _, old, _ = items_arr.(i) in
+              let _, old, _, _ = items_arr.(i) in
               (pairs + 1, dist + abs (cands.(j) - old))
             in
             let better (p1, d1) (p2, d2) =
@@ -2155,8 +2200,9 @@ let apply_editor_result state = function
             let rec walk i j =
               if i < ni && j < nc then
                 if at i j = matched i j then begin
-                  let index, _, _ = items_arr.(i) in
-                  aligned.(index) <- Some cands.(j);
+                  let index, _, _, _ = items_arr.(i) in
+                  aligned.(index) <-
+                    Some (cands.(j), cands.(j) + String.length label);
                   walk (i + 1) (j + 1)
                 end
                 else if at i j = at (i + 1) j then walk (i + 1) j
@@ -2174,8 +2220,7 @@ let apply_editor_result state = function
             (fun (i, (m : mention)) ->
               match aligned.(i) with
               | None -> None
-              | Some start ->
-                  Some { m with start; stop = start + String.length m.text })
+              | Some (start, stop) -> Some { m with start; stop })
             (List.mapi (fun i m -> (i, m)) state.mentions)
         in
         let files =
@@ -2183,8 +2228,7 @@ let apply_editor_result state = function
             (fun (i, (f : file_chip)) ->
               match aligned.(List.length state.mentions + i) with
               | None -> None
-              | Some start ->
-                  Some { f with start; stop = start + String.length f.label })
+              | Some (start, stop) -> Some { f with start; stop })
             (List.mapi (fun i f -> (i, f)) state.files)
         in
         {

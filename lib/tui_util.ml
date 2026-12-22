@@ -1628,23 +1628,40 @@ let truncate_width s width =
   else if width = 1 then "…"
   else take_width s (width - 1) ^ "…"
 
-(* JS string length/slice are UTF-16 units; codepoints match for the
-   BMP text this is used on. *)
+(* util/locale.ts truncateMiddle: JS string length/slice count
+   UTF-16 code units, so an astral character counts 2 and a
+   combining mark counts its own unit -- grapheme counting kept
+   a 30-emoji filename whole under a 35 budget the original
+   truncates. Slices stay code-point aligned (a split surrogate
+   pair drops, as in Goal.take_units). *)
 let truncate_middle s max_length =
-  let chars = graphemes s in
-  let len = List.length chars in
+  let chars = codepoints s in
+  let units cp = if cp >= 0x10000 then 2 else 1 in
+  let len = List.fold_left (fun acc (cp, _) -> acc + units cp) 0 chars in
   if max_length <= 0 then ""
   else if len <= max_length then s
   else
     let keep_start = (max_length - 1 + 1) / 2 in
     let keep_end = (max_length - 1) / 2 in
-    let take n = List.filteri (fun i _ -> i < n) chars in
-    if keep_end <= 0 then String.concat "" (take keep_start) ^ "…"
+    let take budget =
+      let rec go used acc = function
+        | [] -> List.rev acc
+        | (cp, text) :: rest ->
+            if used + units cp > budget then List.rev acc
+            else go (used + units cp) (text :: acc) rest
+      in
+      String.concat "" (go 0 [] chars)
+    in
+    if keep_end <= 0 then take keep_start ^ "…"
     else
-      String.concat "" (take keep_start)
-      ^ "…"
-      ^ String.concat ""
-          (List.filteri (fun i _ -> i >= len - keep_end) chars)
+      let drop = len - keep_end in
+      let rec skip used = function
+        | [] -> []
+        | (cp, text) :: rest ->
+            if used >= drop then text :: List.map snd rest
+            else skip (used + units cp) rest
+      in
+      take keep_start ^ "…" ^ String.concat "" (skip 0 chars)
 
 (* --- util/path-format.ts --- *)
 
