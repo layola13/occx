@@ -697,28 +697,65 @@ type tab = {
   draft : bool; (* home new-session tab, label "+" *)
 }
 
-(* component/spinner-frames.ts SPINNER_FRAMES, 80ms interval *)
+(* component/session-tabs.tsx TAB_SPINNERS: dots is
+   spinner-frames.ts SPINNER_FRAMES at 80ms, the rest 120ms. *)
 let tab_spinner_frames =
   [ "⠋"; "⠙"; "⠹"; "⠸"; "⠼"; "⠴"; "⠦"; "⠧"; "⠇"; "⠏" ]
 
-(* session-tabs.tsx TabIndicator: busy + animations off (or
-   numbers mode) falls back to label(), whose busy case is the
-   spinner's first frame, held still. *)
-let tab_marker ?(frame = 0) ?(animations = true) tab =
+let tab_spinners =
+  [
+    ("dots", tab_spinner_frames, 80);
+    ("arcs", [ "◜"; "◝"; "◞"; "◟" ], 120);
+    ("quadrants", [ "◴"; "◷"; "◶"; "◵" ], 120);
+    ("line", [ "|"; "/"; "-"; "\\" ], 120);
+  ]
+
+(* component/session-tabs.tsx TAB_UNREAD_MARKERS; the component
+   default is "small-dot" for both unread kinds (error differs
+   by color, not glyph). *)
+let tab_unread_markers =
+  [
+    ("small-dot", "•");
+    ("dot", "●");
+    ("square", "▪");
+    ("large-square", "■");
+  ]
+
+(* session-tabs-model.ts sessionTabComplete *)
+let tab_complete tab = tab.unread = Some Activity && not tab.busy
+
+(* session-tabs.tsx TabIndicator label(): attention first, then
+   the running spinner (busy without attention; animations off
+   holds the first frame), then the new-session "+", then the
+   unread marker, else blank. Numbers mode replaces the whole
+   label with the ordinal (renderers handle it). *)
+let tab_marker ?(frame = 0) ?(animations = true) ?(spinner = "dots")
+    ?(unread_marker = "small-dot") tab =
   match tab.attention with
   | Some Attention_permission -> "!"
   | Some Attention_question -> "?"
   | None ->
       if tab.busy then
+        let frames =
+          match
+            List.find_opt (fun (name, _, _) -> name = spinner) tab_spinners
+          with
+          | Some (_, frames, _) -> frames
+          | None -> tab_spinner_frames
+        in
         if animations then
-          List.nth tab_spinner_frames
-            (((frame mod 10) + 10) mod 10)
-        else List.hd tab_spinner_frames
+          List.nth frames
+            (((frame mod List.length frames) + List.length frames)
+             mod List.length frames)
+        else List.hd frames
+      else if tab.draft then "+"
       else
         match tab.unread with
-        | Some Error_unread -> "●"
-        | Some Activity -> "▪"
-        | None -> if tab.draft then "+" else " "
+        | Some _ ->
+            Option.value
+              (List.assoc_opt unread_marker tab_unread_markers)
+              ~default:"•"
+        | None -> ""
 
 let new_session_tab_title = "New session"
 
@@ -1005,28 +1042,48 @@ let save_mcp_open ?path open_ =
 let save_todo_open ?path open_ =
   save_sidebar_open ?path "opencode.sidebar.todo" open_
 
+(* session-tabs-model.ts sessionTabDetail: an empty branch is
+   falsy, so it falls through to [branch ?? project] = "". *)
 let tab_detail ~project ~current ~default_branch ~worktree =
   let branch =
     if worktree && current <> default_branch then current else None
   in
   match (branch, project) with
-  | Some branch, project when project <> "" -> project ^ " ⎇ " ^ branch
+  | Some branch, project when branch <> "" && project <> "" ->
+      project ^ " ⎇ " ^ branch
   | Some branch, _ -> branch
   | None, project -> project
 
+(* session-tabs-model.ts openSessionTab: an existing tab only
+   refreshes a truthy, changed title. *)
 let open_tab tabs tab =
   if List.exists (fun t -> t.session_id = tab.session_id) tabs then
-    List.map
-      (fun t ->
-        if t.session_id = tab.session_id && tab.title <> None then
-          { t with title = tab.title }
-        else t)
-      tabs
+    match tab.title with
+    | Some title when title <> "" ->
+        List.map
+          (fun t ->
+            if t.session_id = tab.session_id && t.title <> Some title then
+              { t with title = Some title }
+            else t)
+          tabs
+    | _ -> tabs
   else tabs @ [ tab ]
 
-let close_tab tabs session_id =
+(* session-tabs-model.ts closeSessionTab: neighbour right then
+   left; an already-removed tab (another TUI closed it) still
+   picks the neighbour at its last known index. *)
+let close_tab ?last_index tabs session_id =
   let rec go index = function
-    | [] -> ([], None)
+    | [] ->
+        ( tabs,
+          match last_index with
+          | None -> None
+          | Some last -> (
+              match
+                List.nth_opt tabs (min last (List.length tabs - 1))
+              with
+              | Some tab when last >= 0 -> Some tab.session_id
+              | _ -> None) )
     | t :: rest ->
         if t.session_id = session_id then
           let next =
@@ -1036,10 +1093,8 @@ let close_tab tabs session_id =
                 if index = 0 then None
                 else Some (List.nth tabs (index - 1)).session_id
           in
-          (rest, next)
-        else
-          let kept, next = go (index + 1) rest in
-          (t :: kept, next)
+          (List.filteri (fun i _ -> i <> index) tabs, next)
+        else go (index + 1) rest
   in
   go 0 tabs
 
@@ -1058,7 +1113,7 @@ let record_closed stack tab index =
 
 let reopen_tab stack tabs =
   let rec go = function
-    | [] -> (stack, None, None)
+    | [] -> ([], None, None)
     | entry :: rest ->
         if List.exists (fun t -> t.session_id = entry.tab.session_id) tabs
         then go rest
@@ -1154,25 +1209,41 @@ let record_history history session_id =
     in
     { entries; index = List.length entries - 1 }
 
-let move_history history tabs direction =
-  let candidates =
-    history.entries
-    |> List.mapi (fun index session_id -> (index, session_id))
-    |> List.filter (fun (index, _) ->
-           if direction < 0 then index < history.index
-           else index > history.index)
-  in
-  let candidates =
-    if direction < 0 then List.rev candidates else candidates
-  in
-  match
-    List.find_opt
-      (fun (_, session_id) ->
-        List.exists (fun t -> t.session_id = session_id) tabs)
-      candidates
-  with
-  | None -> (history, None)
-  | Some (index, session_id) -> ({ history with index }, Some session_id)
+(* session-tabs-model.ts moveSessionTabHistory: with no active
+   tab, the entry at the history index itself is the target
+   (close() on the home page); otherwise skip closed tabs and
+   duplicate entries for the active tab. *)
+let move_history ?active history tabs direction =
+  match active with
+  | None | Some "" ->
+      let session_id = List.nth_opt history.entries history.index in
+      ( history,
+        match session_id with
+        | Some id
+          when List.exists (fun t -> t.session_id = id) tabs ->
+            Some id
+        | _ -> None )
+  | Some active ->
+      let candidates =
+        history.entries
+        |> List.mapi (fun index session_id -> (index, session_id))
+        |> List.filter (fun (index, _) ->
+               if direction < 0 then index < history.index
+               else index > history.index)
+      in
+      let candidates =
+        if direction < 0 then List.rev candidates else candidates
+      in
+      match
+        List.find_opt
+          (fun (_, session_id) ->
+            session_id <> active
+            && List.exists (fun t -> t.session_id = session_id) tabs)
+          candidates
+      with
+      | None -> (history, None)
+      | Some (index, session_id) ->
+          ({ history with index }, Some session_id)
 
 type tabs_state = {
   tabs : tab list;
@@ -1200,69 +1271,80 @@ type tab_action =
   | Reopened of string
   | No_tab_action
 
-(* mouse close \u{00d7} (session-tabs.tsx tabs.close) *)
+(* context/session-tabs.tsx close()/remove(): closing the
+   viewed tab navigates to the previously selected open tab
+   (history back from the closed tab), else the neighbour
+   closeSessionTab picks, else home. Closing the promoted
+   new-session slot is close() with no current tab: it is not
+   recorded as closed and returns to the latest history entry,
+   else the last tab. Other tabs keep the current selection. *)
 let close_tab_by_id state session_id =
   match find_index (fun t -> t.session_id = session_id) state.tabs with
   | None -> (state, No_tab_action)
   | Some index ->
       let tab = List.nth state.tabs index in
-      let tabs, next = close_tab state.tabs session_id in
-      let active =
-        if state.active = session_id then Option.value next ~default:""
-        else state.active
-      in
-      ( {
-          state with
-          tabs;
-          closed = record_closed state.closed tab index;
-          active;
-        },
-        Closed session_id )
+      let tabs, neighbour = close_tab state.tabs session_id in
+      if tab.draft then
+        let history, previous =
+          move_history state.history tabs (-1)
+        in
+        let next =
+          match previous with
+          | Some _ as previous -> previous
+          | None ->
+              Option.map
+                (fun (t : tab) -> t.session_id)
+                (List.nth_opt (List.rev tabs) 0)
+        in
+        ( {
+            state with
+            tabs;
+            history;
+            active = Option.value next ~default:"";
+          },
+          Closed session_id )
+      else
+        let selected = state.active = session_id in
+        let history, previous =
+          if selected then
+            move_history ~active:session_id
+              (record_history state.history session_id)
+              tabs (-1)
+          else (state.history, None)
+        in
+        let active =
+          if selected then
+            Option.value
+              (match previous with
+               | Some _ as previous -> previous
+               | None -> neighbour)
+              ~default:""
+          else state.active
+        in
+        ( {
+            state with
+            tabs;
+            history;
+            closed = record_closed state.closed tab index;
+            active;
+          },
+          Closed session_id )
 
-(* 2.6.3 tab rail: the current session's tab always sits
-   first; the rest keep their relative order. *)
-let pin_active tabs active =
-  let tabs = dedupe_tabs tabs in
-  match List.partition (fun t -> t.session_id = active) tabs with
-  | [ _ ] as head, rest when tabs = head @ rest -> tabs
-  | head, rest -> head @ rest
-
-(* Cycling must rotate, not move-to-front: pinning the target
-   first while keeping the rest in place makes the next cycle
-   step land back on the previous tab, so tabs beyond the
-   second are unreachable by Ctrl+Tab. Rotating preserves the
-   cyclic order with the active tab first. *)
-let rotate_to_front tabs session_id =
-  let tabs = dedupe_tabs tabs in
-  let rec go acc = function
-    | [] -> tabs
-    | tab :: rest when tab.session_id = session_id ->
-        (tab :: rest) @ List.rev acc
-    | tab :: rest -> go (tab :: acc) rest
-  in
-  go [] tabs
-
-let activate_cyclic state session_id =
-  if List.exists (fun t -> t.session_id = session_id) state.tabs then
-    ( {
-        state with
-        tabs = rotate_to_front state.tabs session_id;
-        active = session_id;
-        history = record_history state.history session_id;
-      },
-      Activate session_id )
-  else (state, No_tab_action)
-
+(* context/session-tabs.tsx select/cycle/selectIndex navigate
+   only: the stored tab order never changes on selection
+   (component/session-tabs.tsx ordered() is the stored order,
+   drag preview aside). *)
 let activate state session_id =
   if List.exists (fun t -> t.session_id = session_id) state.tabs then
     ( {
         state with
-        tabs = pin_active state.tabs session_id;
         active = session_id;
         history = record_history state.history session_id;
       },
       Activate session_id )
   else (state, No_tab_action)
+
+let activate_cyclic = activate
 
 type key =
   | Leader_b
@@ -1283,11 +1365,11 @@ type key =
 let step_tabs state = function
   | Ctrl_tab | Alt_down -> (
       match cycle_tab state.tabs state.active 1 with
-      | Some tab -> activate_cyclic state tab.session_id
+      | Some tab -> activate state tab.session_id
       | None -> (state, No_tab_action))
   | Ctrl_shift_tab | Alt_up -> (
       match cycle_tab state.tabs state.active (-1) with
-      | Some tab -> activate_cyclic state tab.session_id
+      | Some tab -> activate state tab.session_id
       | None -> (state, No_tab_action))
   | Alt_shift_down -> (
       match
@@ -1295,7 +1377,7 @@ let step_tabs state = function
           ~matches:(fun t -> t.unread <> None || t.attention <> None)
           state.tabs state.active 1
       with
-      | Some tab -> activate_cyclic state tab.session_id
+      | Some tab -> activate state tab.session_id
       | None -> (state, No_tab_action))
   | Alt_shift_up -> (
       match
@@ -1303,29 +1385,13 @@ let step_tabs state = function
           ~matches:(fun t -> t.unread <> None || t.attention <> None)
           state.tabs state.active (-1)
       with
-      | Some tab -> activate_cyclic state tab.session_id
+      | Some tab -> activate state tab.session_id
       | None -> (state, No_tab_action))
   | Leader_digit n -> (
       match (if n < 1 then None else List.nth_opt state.tabs (n - 1)) with
       | Some tab -> activate state tab.session_id
       | None -> (state, No_tab_action))
-  | Leader_w -> (
-      match
-        find_index (fun t -> t.session_id = state.active) state.tabs
-      with
-      | None -> (state, No_tab_action)
-      | Some index ->
-          let tab = List.nth state.tabs index in
-          let tabs, next = close_tab state.tabs state.active in
-          let state =
-            {
-              state with
-              tabs;
-              closed = record_closed state.closed tab index;
-              active = Option.value next ~default:"";
-            }
-          in
-          (state, Closed tab.session_id))
+  | Leader_w -> close_tab_by_id state state.active
   | Ctrl_shift_t -> (
       match reopen_tab state.closed state.tabs with
       | closed, Some tabs, Some session_id ->
@@ -1333,106 +1399,14 @@ let step_tabs state = function
           (state, Reopened session_id)
       | closed, _, _ -> ({ state with closed }, No_tab_action))
   | Ctrl_i -> (
-      match move_history state.history state.tabs 1 with
+      match
+        move_history ~active:state.active state.history state.tabs 1
+      with
       | history, Some session_id ->
           ({ state with history; active = session_id }, Activate session_id)
       | history, None -> ({ state with history }, No_tab_action))
   | Leader_b | Escape | Ctrl_c | Other_key -> (state, No_tab_action)
 
-(* Vertical rail: paddingTop 1, gap 1 between tabs; each tab is a
-   number+title row and a detail row (compact: one row, ⌕ control). *)
-let render_tabs ?color ?hovered ?(frame = 0) ?(animations = true) ?(width = sidebar_width) ~height state =
-  let width = max 1 width and height = max 1 height in
-  let theme = state.theme in
-  let bg = theme.background_raised_base in
-  let enabled = Option.value color ~default:state.color_enabled in
-  let line bg fg bold visible =
-    let visible = truncate width visible in
-    Tui_theme.style ~enabled ~fg ~bg ~bold visible
-    ^ Tui_theme.style ~enabled ~bg
-        (String.make (max 0 (width - text_width visible)) ' ')
-  in
-  let compact = width < tabs_compact_breakpoint in
-  let number_width =
-    max 2 (String.length (string_of_int (List.length state.tabs)))
-  in
-  let tab_rows =
-    List.mapi
-         (fun index tab ->
-           let selected = tab.session_id = state.active in
-           let is_hovered = hovered = Some tab.session_id in
-           let tab_bg =
-             if selected || is_hovered then theme.background_raised_high
-             else bg
-           in
-           let fg =
-             if selected || is_hovered then theme.text_base
-             else theme.text_muted
-           in
-           let marker = tab_marker ~frame ~animations tab in
-           if compact then
-             [
-               line tab_bg fg selected
-                 (Printf.sprintf "%s %d" marker (index + 1));
-             ]
-           else
-             let prefix =
-               Printf.sprintf "%-*d " number_width (index + 1)
-             in
-             let title_width =
-               max 1 (width - text_width prefix - 1 - if is_hovered then 2 else 0)
-             in
-             let title_line =
-               prefix ^ truncate title_width (tab_title tab)
-             in
-             let title_line =
-               if is_hovered && width >= 4 then
-                 truncate (width - 2)
-                   (title_line
-                   ^ String.make
-                       (max 0 (width - 2 - text_width title_line))
-                       ' ')
-                 ^ "\u{2715} "
-               else title_line
-             in
-             [
-               line tab_bg fg selected title_line;
-               line tab_bg theme.text_muted false
-                 (String.make (text_width prefix) ' '
-                  ^ truncate title_width tab.detail);
-             ])
-         state.tabs
-  in
-  let rows =
-    List.concat
-      (List.mapi
-         (fun i group ->
-           if i = 0 then group
-           else line bg theme.text_base false "" :: group)
-         tab_rows)
-  in
-  let head =
-    if compact then
-      [
-        line bg theme.text_base false "";
-        line bg theme.text_base false
-          (String.make (max 0 ((width - 1) / 2)) ' ' ^ "⌕");
-        line bg theme.text_base false "";
-      ]
-    else [ line bg theme.text_base false "" ]
-  in
-  let all = head @ rows in
-  if List.length all > height then
-    List.filteri (fun i _ -> i < height) all
-  else
-    all
-    @ List.init (height - List.length all) (fun _ ->
-          line bg theme.text_base false "")
-
-(* Horizontal strip (config tabs.layout default "horizontal",
-   component/session-tabs.tsx): one row, each tab a padded title
-   cell (active raised), then the " + " add button. A fresh
-   session tab reads (I18n.tr "New session") until titled. *)
 (* util/marquee.ts: GAP " \u{00b7} ", cycle = title+gap, offset
    scrolls the loop; offset<=0 or fitting title truncates. *)
 let marquee_gap = " \u{00b7} "
@@ -1459,177 +1433,602 @@ let marquee_text title width offset =
     in
     truncate width (drop (loop ^ loop) cursor)
 
-(* session-tabs-model.ts adaptiveSessionTabLayout: min width 8,
-   active 22, max 32; overflow markers "\u{2039}N " / " N\u{203a}"
-   reserve digits+2; then the " + " add button. One geometry for
-   rendering and mouse hit-testing: the hit test used to divide
-   by the total tab count with no overflow-marker offset, so
-   clicks landed on the wrong tab (or none) once tabs overflowed
-   the strip. *)
+(* component/session-tabs.tsx VerticalSessionTabs +
+   session-tabs-rail.tsx: paddingTop 1; compact (< 12) shows the
+   \u{2315} search control and one centered indicator row per tab
+   (status glyph, ordinal in numbers mode, else the title's
+   first grapheme), highlighted tabs bracketed by half rows;
+   wide shows indicator + title and a detail row, gap 1 between
+   tabs, then the add slot ("+ New session", promoted in place
+   while the home draft tab is active). The indicator column is
+   numberWidth (min 2, digits of the tab count) right-aligned
+   plus one space, so titles never move when status changes. *)
+let vertical_head_rows width =
+  if width < tabs_compact_breakpoint then 3 else 1
+
+let vertical_item_rows width tab =
+  if width < tabs_compact_breakpoint then 1
+  else if tab.draft then 1
+  else 2
+
+(* Rows the item list occupies below the head, add slot included. *)
+let vertical_content_rows width state =
+  let items =
+    List.map (vertical_item_rows width) state.tabs
+    @ (if List.exists (fun tab -> tab.draft) state.tabs then []
+       else [ 1 ])
+  in
+  match items with
+  | [] -> 0
+  | _ ->
+      List.fold_left ( + ) 0 items + List.length items - 1
+
+(* Scroll offset revealing the active tab (the original
+   scrollbox reveal effect), shared by render and hit-testing. *)
+let vertical_scroll_top ~width ~height state =
+  let view = max 1 (height - vertical_head_rows width) in
+  let total = vertical_content_rows width state in
+  if total <= view then 0
+  else
+    let rec find row = function
+      | [] -> None
+      | tab :: rest ->
+          let rows = vertical_item_rows width tab in
+          if tab.session_id = state.active then Some (row, rows)
+          else find (row + rows + 1) rest
+    in
+    match find 0 state.tabs with
+    | None -> 0
+    | Some (row, rows) ->
+        let scroll = max 0 (row + rows - view) in
+        min scroll (total - view)
+
+let render_tabs ?color ?hovered ?dragging ?(frame = 0)
+    ?(animations = true) ?(numbers = false) ?(marquee_offset = 0)
+    ?(width = sidebar_width) ~height state =
+  let width = max 1 width and height = max 1 height in
+  let theme = state.theme in
+  let bg = theme.background_raised_base in
+  let enabled = Option.value color ~default:state.color_enabled in
+  let compact = width < tabs_compact_breakpoint in
+  let number_width =
+    max 2 (String.length (string_of_int (List.length state.tabs)))
+  in
+  let highlighted tab =
+    tab.session_id = state.active
+    || hovered = Some tab.session_id
+    || dragging = Some tab.session_id
+  in
+  let indicator_color tab selected =
+    if tab.attention <> None then
+      Tui_theme.hue_get theme.hue.accent 200
+    else if tab.busy then Tui_theme.hue_get theme.hue.interactive 200
+    else
+      match tab.unread with
+      | Some Error_unread -> theme.text_feedback_error.base
+      | Some Activity -> Tui_theme.hue_get theme.hue.accent 200
+      | None -> if selected then theme.text_base else theme.text_muted
+  in
+  let line row_bg segments =
+    let visible =
+      List.fold_left (fun acc (text, _, _) -> acc + text_width text) 0
+        segments
+    in
+    String.concat ""
+      (List.map
+         (fun (text, fg, bold) ->
+           Tui_theme.style ~enabled ~fg ~bg:row_bg ~bold text)
+         segments)
+    ^ Tui_theme.style ~enabled ~bg:row_bg
+        (String.make (max 0 (width - visible)) ' ')
+  in
+  let blank = line bg [ ("", theme.text_base, false) ] in
+  let half_row glyph =
+    line bg [ (String.concat "" (List.init width (fun _ -> glyph)),
+                theme.background_raised_high, false) ]
+  in
+  let item_lines index tab =
+    let selected = tab.session_id = state.active in
+    let is_hovered = hovered = Some tab.session_id in
+    let tab_bg =
+      if compact then
+        if highlighted tab then theme.background_raised_high else bg
+      else if selected then theme.background_action_primary.selected
+      else if is_hovered || dragging = Some tab.session_id then
+        theme.background_raised_high
+      else bg
+    in
+    let fg =
+      if selected || is_hovered then theme.text_base else theme.text_muted
+    in
+    if compact then
+      let label =
+        if numbers && not tab.draft then string_of_int (index + 1)
+        else
+          match tab_marker ~frame ~animations tab with
+          | "" ->
+              let title = String.trim (tab_title tab) in
+              if title = "" then "U" else truncate 1 title
+          | marker -> marker
+      in
+      let left = max 0 ((width - text_width label) / 2) in
+      [
+        line tab_bg
+          [
+            (String.make left ' ', fg, selected);
+            (label, indicator_color tab selected, selected);
+          ];
+      ]
+    else
+      let label =
+        if numbers && not tab.draft then string_of_int (index + 1)
+        else tab_marker ~frame ~animations tab
+      in
+      let prefix =
+        String.make (max 0 (number_width - text_width label)) ' '
+        ^ label ^ " "
+      in
+      let prefix_width = number_width + 1 in
+      let resting_title_width = max 1 (width - prefix_width - 1) in
+      let title_width =
+        if is_hovered then max 1 (resting_title_width - 1)
+        else resting_title_width
+      in
+      let title = tab_title tab in
+      let visible_title =
+        if is_hovered && animations then
+          marquee_text title title_width marquee_offset
+        else truncate title_width title
+      in
+      let close_glyph = if tab.draft then "\u{00d7}" else "\u{2715}" in
+      let title_row =
+        let segments =
+          [
+            (prefix, indicator_color tab selected, selected);
+            (visible_title, fg, selected);
+          ]
+        in
+        if is_hovered && width >= 4 then
+          let used = prefix_width + text_width visible_title in
+          line tab_bg
+            (segments
+            @ [
+                ( String.make (max 0 (width - 2 - used)) ' ',
+                  fg,
+                  selected );
+                (close_glyph, theme.text_muted, false);
+              ])
+        else line tab_bg segments
+      in
+      if tab.draft then [ title_row ]
+      else
+        [
+          title_row;
+          line tab_bg
+            [
+              (String.make prefix_width ' ', theme.text_muted, false);
+              (truncate title_width tab.detail, theme.text_muted, false);
+            ];
+        ]
+  in
+  let add_lines =
+    if List.exists (fun tab -> tab.draft) state.tabs then []
+    else if compact then
+      [
+        line bg
+          [
+            ( String.make (max 0 ((width - 1) / 2)) ' ',
+              theme.text_muted,
+              false );
+            ("+", theme.text_muted, false);
+          ];
+      ]
+    else
+      [
+        line bg
+          [
+            (" + ", theme.text_muted, false);
+            (new_session_tab_title, theme.text_muted, false);
+          ];
+      ]
+  in
+  let groups =
+    List.mapi item_lines state.tabs
+    @ (if add_lines = [] then [] else [ add_lines ])
+  in
+  let content =
+    List.concat
+      (List.mapi
+         (fun i group ->
+           if i = 0 then group
+           else
+             let separator =
+               if compact then
+                 let below =
+                   match List.nth_opt state.tabs i with
+                   | Some tab -> highlighted tab
+                   | None -> false
+                 in
+                 let above =
+                   match List.nth_opt state.tabs (i - 1) with
+                   | Some tab -> highlighted tab
+                   | None -> false
+                 in
+                 if below then half_row "\u{2584}"
+                 else if above then half_row "\u{2580}"
+                 else blank
+               else blank
+             in
+             separator :: group)
+         groups)
+  in
+  let head =
+    if compact then
+      let below_highlighted =
+        match state.tabs with
+        | tab :: _ -> highlighted tab
+        | [] -> false
+      in
+      [
+        half_row "\u{2584}";
+        line bg
+          [
+            ( String.make (max 0 ((width - 1) / 2)) ' ',
+              theme.text_action_secondary.base,
+              false );
+            ("\u{2315}", theme.text_action_secondary.base, false);
+          ];
+        (if below_highlighted then half_row "\u{2584}" else blank);
+      ]
+    else [ blank ]
+  in
+  let view = max 1 (height - List.length head) in
+  let scroll = vertical_scroll_top ~width ~height state in
+  let content =
+    content
+    |> List.filteri (fun i _ -> i >= scroll && i < scroll + view)
+  in
+  let all = head @ content in
+  if List.length all > height then
+    List.filteri (fun i _ -> i < height) all
+  else
+    all
+    @ List.init (height - List.length all) (fun _ -> blank)
+
+(* session-tabs-model.ts adaptiveSessionTabLayout, verbatim:
+   min width 8, active 22, max 32; overflow markers
+   "\u{2039}N " / " N\u{203a}" reserve digits+2; the visible
+   window is sticky (previousStart) and only moves when the
+   active tab crosses its edge; roomy widths share equally
+   (remainder to the first tabs, capped at 32 each), under
+   pressure only the active tab expands. The strip leaves room
+   for the " + " add button unless the promoted new-session
+   (draft) tab is present (component/session-tabs.tsx
+   showPlus). One geometry for rendering and mouse hit-testing. *)
 type horizontal_layout = {
   hl_start : int; (* first visible tab index *)
   hl_count : int; (* visible tab count *)
-  hl_cell_width : int;
+  hl_widths : int list; (* per visible tab *)
+  hl_total : int; (* sum of hl_widths *)
   hl_before_width : int; (* left overflow marker columns *)
   hl_after : int; (* tabs hidden right *)
   hl_markers : int; (* both markers' columns *)
 }
 
-let horizontal_layout ~width state =
-  let width = max 1 width in
+let session_tab_width = 22
+let session_tab_max_width = 32
+let session_tab_min_width = 8
+let session_tab_overflow_width count =
+  String.length (string_of_int count) + 2
+
+let horizontal_layout ?(previous_start = 0) ~width state =
   let tabs = state.tabs in
   let total_tabs = List.length tabs in
-  let available = max 8 (width - 3) in
-  let active_index =
-    match find_index (fun t -> t.session_id = state.active) tabs with
-    | Some i -> i
-    | None -> 0
-  in
-  let overflow_width n = String.length (string_of_int n) + 2 in
-  let fit avail =
-    min total_tabs (max 1 (1 + ((max 0 avail - 22) / 8)))
-  in
-  let rec solve count attempts =
-    let start =
-      max 0
-        (min (total_tabs - count)
-           (if active_index >= count then active_index - count + 1
-            else 0))
+  let has_draft = List.exists (fun tab -> tab.draft) tabs in
+  let available = width - if has_draft then 0 else 3 in
+  if total_tabs = 0 then
+    {
+      hl_start = 0;
+      hl_count = 0;
+      hl_widths = [];
+      hl_total = 0;
+      hl_before_width = 0;
+      hl_after = 0;
+      hl_markers = 0;
+    }
+  else
+    let active_index =
+      find_index (fun t -> t.session_id = state.active) tabs
+    in
+    let fit avail =
+      min total_tabs
+        (max 1
+           (match active_index with
+            | None -> max 0 avail / session_tab_min_width
+            | Some _ ->
+                1
+                + int_of_float
+                    (floor
+                       (float_of_int (max 0 avail - session_tab_width)
+                        /. float_of_int session_tab_min_width))))
+    in
+    let rec solve count start attempts =
+      let bounded_start =
+        min (max 0 start) (total_tabs - count)
+      in
+      let next_start =
+        min
+          (max 0
+             (match active_index with
+              | None -> bounded_start
+              | Some active ->
+                  if active < bounded_start then active
+                  else if active >= bounded_start + count then
+                    active - count + 1
+                  else bounded_start))
+          (total_tabs - count)
+      in
+      let markers =
+        (if next_start > 0 then
+           session_tab_overflow_width next_start
+         else 0)
+        + if next_start + count < total_tabs then
+            session_tab_overflow_width
+              (total_tabs - next_start - count)
+          else 0
+      in
+      let next_count = fit (available - markers) in
+      if next_count = count || attempts = 0 then (count, next_start)
+      else solve next_count next_start (attempts - 1)
+    in
+    let count, start = solve (fit available) previous_start 3 in
+    let visible =
+      List.filteri (fun i _ -> i >= start && i < start + count) tabs
+    in
+    let before = start in
+    let after = total_tabs - start - count in
+    let before_width =
+      if before > 0 then session_tab_overflow_width before else 0
     in
     let markers =
-      (if start > 0 then overflow_width start else 0)
-      + if start + count < total_tabs then
-          overflow_width (total_tabs - start - count)
-        else 0
+      before_width
+      + if after > 0 then session_tab_overflow_width after else 0
     in
-    let next = fit (available - markers) in
-    if next = count || attempts = 0 then (count, start)
-    else solve next (attempts - 1)
-  in
-  let count, start =
-    if total_tabs = 0 then (0, 0) else solve (fit available) 3
-  in
-  let before = start in
-  let after = total_tabs - start - count in
-  let before_width = if before > 0 then overflow_width before else 0 in
-  let markers =
-    before_width + if after > 0 then overflow_width after else 0
-  in
-  let content = max 1 (available - markers) in
-  let cell_width =
-    if count = 0 then 8 else max 8 (min 32 (content / count))
-  in
-  {
-    hl_start = start;
-    hl_count = count;
-    hl_cell_width = cell_width;
-    hl_before_width = before_width;
-    hl_after = after;
-    hl_markers = markers;
-  }
+    let content_width = max 1 (available - markers) in
+    let roomy = content_width >= session_tab_width * count in
+    let total =
+      if roomy then
+        min content_width (session_tab_max_width * count)
+      else content_width
+    in
+    let widths =
+      if roomy || active_index = None then
+        let cell = total / count in
+        let remainder = total - (cell * count) in
+        List.mapi
+          (fun index _ -> cell + if index < remainder then 1 else 0)
+          visible
+      else
+        let inactive_width =
+          if count = 1 then 0
+          else
+            min session_tab_width
+              (max session_tab_min_width
+                 ((total - min session_tab_width total) / (count - 1)))
+        in
+        let active_width =
+          if count = 1 then total
+          else total - (inactive_width * (count - 1))
+        in
+        List.map
+          (fun tab ->
+            if tab.session_id = state.active then active_width
+            else inactive_width)
+          visible
+    in
+    {
+      hl_start = start;
+      hl_count = count;
+      hl_widths = widths;
+      hl_total = total;
+      hl_before_width = before_width;
+      hl_after = after;
+      hl_markers = markers;
+    }
 
 (* Tab under strip column [x]: (absolute index, tab, close-x
    column). The close glyph renders at cell end - 2 on hover. *)
-let tab_at_horizontal ~width state x =
-  let layout = horizontal_layout ~width state in
-  let rel = x - layout.hl_before_width in
-  if rel < 0 || layout.hl_count = 0 then None
-  else
-    let slot = rel / layout.hl_cell_width in
-    if slot >= layout.hl_count then None
-    else
-      let index = layout.hl_start + slot in
-      match List.nth_opt state.tabs index with
-      | None -> None
-      | Some tab ->
-          let close_x =
-            layout.hl_before_width
-            + (slot * layout.hl_cell_width)
-            + layout.hl_cell_width - 2
-          in
-          Some (index, tab, close_x)
+let tab_at_horizontal ?previous_start ~width state x =
+  let layout = horizontal_layout ?previous_start ~width state in
+  let rec go slot edge = function
+    | [] -> None
+    | cell_width :: rest ->
+        if x < edge + cell_width then
+          let index = layout.hl_start + slot in
+          match List.nth_opt state.tabs index with
+          | None -> None
+          | Some tab -> Some (index, tab, edge + cell_width - 2)
+        else go (slot + 1) (edge + cell_width) rest
+  in
+  if x < layout.hl_before_width then None
+  else go 0 layout.hl_before_width layout.hl_widths
 
-(* Tab under vertical-rail row [y], sharing render_tabs geometry:
-   head rows (compact 3, else 1), then per tab 1 compact / 2 rows
-   with a blank separator between tabs. The vertical rail had no
-   mouse hit test at all, so click/drag-reorder did nothing there
-   (2.6.1 #72093/#72108 class). *)
-let tab_at_vertical ~width state y =
-  let compact = width < tabs_compact_breakpoint in
-  let head = if compact then 3 else 1 in
-  let row_height = if compact then 1 else 2 in
-  let rel = y - head in
-  if rel < 0 then None
+(* component/session-tabs.tsx slotAt: drag target index for a
+   pointer column; columns past the last visible cell (overflow
+   marker, add button) still target the last visible slot. *)
+let drag_target_horizontal ?previous_start ~width state x =
+  let layout = horizontal_layout ?previous_start ~width state in
+  if layout.hl_count = 0 then None
   else
-    let slot = rel / (row_height + 1) in
-    let within = rel mod (row_height + 1) in
-    if within >= row_height then None
-    else
-      match List.nth_opt state.tabs slot with
-      | None -> None
-      | Some tab -> Some (slot, tab)
+    let rec go slot edge = function
+      | [] -> layout.hl_start + layout.hl_count - 1
+      | cell_width :: rest ->
+          if x < edge + cell_width then layout.hl_start + slot
+          else go (slot + 1) (edge + cell_width) rest
+    in
+    Some (go 0 layout.hl_before_width layout.hl_widths)
+
+(* Tab under vertical-rail row [y], sharing render_tabs
+   geometry: head rows (compact 3, else 1), then per tab
+   1 compact/draft / 2 rows with a blank separator between
+   items, scrolled to reveal the active tab. The add slot row
+   and separators hit nothing. *)
+let tab_at_vertical ?(height = max_int) ~width state y =
+  let head = vertical_head_rows width in
+  let scroll =
+    if height = max_int then 0
+    else vertical_scroll_top ~width ~height state
+  in
+  let rel = y - head + scroll in
+  if y < head || rel < 0 then None
+  else
+    let rec go index row = function
+      | [] -> None
+      | tab :: rest ->
+          let rows = vertical_item_rows width tab in
+          if rel >= row && rel < row + rows then Some (index, tab)
+          else go (index + 1) (row + rows + 1) rest
+    in
+    go 0 0 state.tabs
+
+(* Vertical drag target: floor((y - head + scroll) / stride)
+   clamped to the tab range (component/session-tabs.tsx drag),
+   so separator rows target their own tab group instead of
+   jumping to the last tab. *)
+let drag_target_vertical ?(height = max_int) ~width state y =
+  let count = List.length state.tabs in
+  if count = 0 then None
+  else
+    let head = vertical_head_rows width in
+    let scroll =
+      if height = max_int then 0
+      else vertical_scroll_top ~width ~height state
+    in
+    let stride = if width < tabs_compact_breakpoint then 2 else 3 in
+    let target = (y - head + scroll) / stride in
+    Some (max 0 (min (count - 1) target))
+
+(* The add slot row in the vertical rail, if any: row index of
+   "+ New session" (compact: centered "+"). *)
+let add_at_vertical ?(height = max_int) ~width state y =
+  if List.exists (fun tab -> tab.draft) state.tabs then false
+  else
+    let head = vertical_head_rows width in
+    let scroll =
+      if height = max_int then 0
+      else vertical_scroll_top ~width ~height state
+    in
+    let content = vertical_content_rows width state in
+    y - head + scroll = content - 1 && y >= head
+
+(* The compact rail search control row (session-tabs-rail.tsx
+   \u{2315}: session.list). *)
+let search_at_vertical ~width y =
+  width < tabs_compact_breakpoint && y = 1
 
 (* The " + " add button after the last visible cell (and after
    the right overflow marker): session-tabs.tsx showPlus renders
    it only when no promoted new-session (draft) tab is present,
-   onMouseUp calls tabs.add (navigate home / new session). The
-   hit test used to return None there, so the + did nothing. *)
-let add_at_horizontal ~width state x =
-  let layout = horizontal_layout ~width state in
+   onMouseUp calls tabs.add (navigate home / new session). *)
+let add_at_horizontal ?previous_start ~width state x =
+  let layout = horizontal_layout ?previous_start ~width state in
   let has_draft = List.exists (fun tab -> tab.draft) state.tabs in
   if has_draft then false
   else
-    let start =
-      layout.hl_markers + (layout.hl_cell_width * layout.hl_count)
-    in
+    let start = layout.hl_markers + layout.hl_total in
     x >= start && x < start + 3
 
-let render_tabs_horizontal ?color ?hovered ?(frame = 0) ?(animations = true) ?(marquee_offset = 0) ~width state =
+let render_tabs_horizontal ?color ?hovered ?dragging ?previous_start
+    ?(frame = 0) ?(animations = true) ?(numbers = false)
+    ?(marquee_offset = 0) ~width state =
   let width = max 1 width in
   let theme = state.theme in
   let enabled = Option.value color ~default:state.color_enabled in
   let tabs = state.tabs in
-  let layout = horizontal_layout ~width state in
+  let layout = horizontal_layout ?previous_start ~width state in
   let start = layout.hl_start in
-  let count = layout.hl_count in
   let visible =
-    tabs |> List.filteri (fun i _ -> i >= start && i < start + count)
+    tabs
+    |> List.filteri (fun i _ -> i >= start && i < start + layout.hl_count)
   in
   let before = start in
   let after = layout.hl_after in
-  let markers = layout.hl_markers in
-  let cell_width = layout.hl_cell_width in
-  let cell tab =
+  let number_width =
+    max 2 (String.length (string_of_int (List.length tabs)))
+  in
+  let cell index tab cell_width =
     let selected = tab.session_id = state.active in
-    (* session-tabs.tsx tabBackground: selected raised, hovered or
-       dragging actionHovered (raised.high), else base; hovered
-       title text.base *)
     let is_hovered = hovered = Some tab.session_id in
+    let is_dragged = dragging = Some tab.session_id in
+    (* session-tabs.tsx background: selected raised, hovered or
+       dragging action hovered, else base *)
     let bg =
-      if selected || is_hovered then theme.background_raised_high
+      if selected || is_dragged then theme.background_raised_base
+      else if is_hovered then theme.background_action_primary.hovered
       else theme.background_base
     in
     let fg =
       if selected || is_hovered then theme.text_base else theme.text_muted
     in
-    let title = Option.value tab.title ~default:new_session_tab_title in
-    let marker = tab_marker ~frame ~animations tab in
-    let prefix = " " ^ marker ^ " " in
-    let title_width = max 1 (cell_width - 3 - if is_hovered then 2 else 0) in
-    let title =
+    let label =
+      if numbers && not tab.draft then
+        string_of_int (start + index + 1)
+      else
+        let marker = tab_marker ~frame ~animations tab in
+        if marker = "" && not tab.draft then "" else marker
+    in
+    let prefix =
+      String.make (max 0 (number_width - text_width label)) ' '
+      ^ label ^ " "
+    in
+    let resting_title_width =
+      max 1 (cell_width - 1 - number_width)
+    in
+    let title_width =
+      if is_hovered then max 1 (resting_title_width - 2)
+      else resting_title_width
+    in
+    let title = tab_title tab in
+    let visible_title =
       if is_hovered && animations then
         marquee_text title title_width marquee_offset
       else truncate title_width title
     in
-    let visible_text = prefix ^ title in
-    let pad = max 0 (cell_width - text_width visible_text) in
-    let cell_text = visible_text ^ String.make pad ' ' in
-    let cell_text =
-      if is_hovered && cell_width >= 4 then
-        truncate (cell_width - 2) cell_text ^ "\u{2715} "
-      else cell_text
+    let indicator_fg =
+      if tab.attention <> None then
+        Tui_theme.hue_get theme.hue.accent 200
+      else if tab.busy then Tui_theme.hue_get theme.hue.interactive 200
+      else
+        match tab.unread with
+        | Some Error_unread -> theme.text_feedback_error.base
+        | Some Activity -> Tui_theme.hue_get theme.hue.accent 200
+        | None -> fg
     in
-    Tui_theme.style ~enabled ~fg ~bg cell_text
+    let bold = selected || is_dragged in
+    let segments =
+      [
+        (prefix, indicator_fg, bold);
+        (visible_title, fg, bold);
+      ]
+    in
+    let used = number_width + 1 + text_width visible_title in
+    let segments =
+      if is_hovered && cell_width >= 4 then
+        segments
+        @ [
+            (String.make (max 0 (cell_width - 2 - used)) ' ', fg, bold);
+            ("\u{2715}", theme.text_muted, false);
+            (" ", fg, bold);
+          ]
+      else
+        segments
+        @ [ (String.make (max 0 (cell_width - used)) ' ', fg, bold) ]
+    in
+    String.concat ""
+      (List.map
+         (fun (text, seg_fg, seg_bold) ->
+           Tui_theme.style ~enabled ~fg:seg_fg ~bg ~bold:seg_bold text)
+         segments)
   in
   let marker_text text =
     Tui_theme.style ~enabled ~fg:theme.text_muted
@@ -1645,7 +2044,14 @@ let render_tabs_horizontal ?color ?hovered ?(frame = 0) ?(animations = true) ?(m
       marker_text (" " ^ string_of_int after ^ "\u{203a}")
     else ""
   in
-  let cells = List.map cell visible in
+  let cells =
+    List.mapi
+      (fun index tab ->
+        cell index tab
+          (Option.value (List.nth_opt layout.hl_widths index)
+             ~default:session_tab_min_width))
+      visible
+  in
   (* the home draft tab is the add affordance; no extra + button *)
   let has_draft = List.exists (fun tab -> tab.draft) tabs in
   let add =
@@ -1655,7 +2061,9 @@ let render_tabs_horizontal ?color ?hovered ?(frame = 0) ?(animations = true) ?(m
         ~bg:theme.background_base " + "
   in
   let line = before_text ^ String.concat "" cells ^ after_text ^ add in
-  let used = markers + (cell_width * count) + if has_draft then 0 else 3 in
+  let used =
+    layout.hl_markers + layout.hl_total + if has_draft then 0 else 3
+  in
   let pad = max 0 (width - used) in
   truncate width
     (line
@@ -1663,13 +2071,13 @@ let render_tabs_horizontal ?color ?hovered ?(frame = 0) ?(animations = true) ?(m
         (String.make pad ' '))
 
 (* The hover marquee only moves when the hovered title actually
-   overflows its cell (render_tabs_horizontal: prefix 3 columns,
-   hover close glyph 2). A fitting title is static: treating
-   every hover as animation kept the wiring loop force-drawing
-   the full frame every 80ms for as long as the pointer rested
-   on the strip -- after a tab click that is exactly where it
-   rests, so switching tabs saturated slow web terminals. *)
-let hover_marquee_active ~width state hovered =
+   overflows its cell (render_tabs_horizontal: indicator column
+   numberWidth+1, hover close glyph 2; vertical rail: title
+   width resting-1). A fitting title is static: treating every
+   hover as animation kept the wiring loop force-drawing the
+   full frame every 80ms for as long as the pointer rested on
+   the strip. *)
+let hover_marquee_active ?previous_start ~width state hovered =
   match hovered with
   | None -> false
   | Some session_id -> (
@@ -1678,12 +2086,55 @@ let hover_marquee_active ~width state hovered =
       with
       | None -> false
       | Some tab ->
-          let layout = horizontal_layout ~width state in
-          let title_width = max 1 (layout.hl_cell_width - 3 - 2) in
-          let title =
-            Option.value tab.title ~default:new_session_tab_title
+          let layout =
+            horizontal_layout ?previous_start ~width state
           in
-          marquee_overflows title title_width)
+          let index =
+            find_index (fun t -> t.session_id = session_id) state.tabs
+          in
+          let cell_width =
+            match index with
+            | Some index
+              when index >= layout.hl_start
+                   && index < layout.hl_start + layout.hl_count ->
+                Option.value
+                  (List.nth_opt layout.hl_widths
+                     (index - layout.hl_start))
+                  ~default:session_tab_min_width
+            | _ -> session_tab_min_width
+          in
+          let number_width =
+            max 2
+              (String.length
+                 (string_of_int (List.length state.tabs)))
+          in
+          let title_width =
+            max 1 (cell_width - 1 - number_width - 2)
+          in
+          marquee_overflows (tab_title tab) title_width)
+
+let hover_marquee_active_vertical ~width state hovered =
+  if width < tabs_compact_breakpoint then false
+  else
+    match hovered with
+    | None -> false
+    | Some session_id -> (
+        match
+          List.find_opt
+            (fun tab -> tab.session_id = session_id)
+            state.tabs
+        with
+        | None -> false
+        | Some tab ->
+            let number_width =
+              max 2
+                (String.length
+                   (string_of_int (List.length state.tabs)))
+            in
+            let title_width =
+              max 1 (width - (number_width + 1) - 1 - 1)
+            in
+            marquee_overflows (tab_title tab) title_width)
 
 (* Sidebar visibility: <leader>b toggles; escape/ctrl+c close the
    overlay form when the content column is at most 120 wide. *)

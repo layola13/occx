@@ -158,8 +158,8 @@ let () =
   let rendered = Tui_sidebar.render_tabs ~height:12 state in
   assert (List.length rendered = 12);
   let text = join rendered in
-  assert (contains text "1  First");
-  assert (contains text "2  Second");
+  assert (contains text "   First");
+  assert (contains text " • Second");
   assert (contains text "proj ⎇ feat");
   (* next/previous wrap, unread jump, digit select *)
   let state, action = Tui_sidebar.step_tabs state Tui_sidebar.Ctrl_tab in
@@ -172,29 +172,33 @@ let () =
     Tui_sidebar.step_tabs state Tui_sidebar.Alt_shift_down
   in
   assert (state.active = "ses_2");
-  (* 2.6.3 pin: the active tab sits first, so digit 1 selects the
-     current tab (ses_2 after the unread jump). *)
+  (* digit select is the ordinal in stored order *)
   let state, _ =
     Tui_sidebar.step_tabs state (Tui_sidebar.Leader_digit 1)
   in
+  assert (state.active = "ses_1");
+  let state, _ =
+    Tui_sidebar.step_tabs state (Tui_sidebar.Leader_digit 2)
+  in
   assert (state.active = "ses_2");
-  (* close picks the neighbour, reopen restores position *)
+  (* close selects the history previous, reopen restores position *)
   let state, action = Tui_sidebar.step_tabs state Tui_sidebar.Leader_w in
   assert (action = Tui_sidebar.Closed "ses_2");
-  assert (state.active = "ses_3");
+  assert (state.active = "ses_1");
   assert (List.length state.tabs = 2);
   let state, action =
     Tui_sidebar.step_tabs state Tui_sidebar.Ctrl_shift_t
   in
   assert (action = Tui_sidebar.Reopened "ses_2");
   assert (state.active = "ses_2");
-  assert ((List.hd state.tabs).session_id = "ses_2");
+  assert (List.map (fun t -> t.Tui_sidebar.session_id) state.tabs
+          = [ "ses_1"; "ses_2"; "ses_3" ]);
   (* move + history *)
   let moved = Tui_sidebar.move_tab state.tabs "ses_1" 2 in
   assert ((List.nth moved 2).session_id = "ses_1");
   let state, _ = Tui_sidebar.step_tabs state Tui_sidebar.Ctrl_tab in
   let state, _ = Tui_sidebar.step_tabs state Tui_sidebar.Ctrl_tab in
-  (* rotate cycle from ses_2: ses_3 then ses_1 *)
+  (* cycle from ses_2: ses_3 then ses_1, order unchanged *)
   assert (state.active = "ses_1");
   (* compact rail shows the search control *)
   let compact =

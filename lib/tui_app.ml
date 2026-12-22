@@ -398,6 +398,14 @@ type state = {
   tab_dragging : string option;
   tab_preview : (string * int) option;
   tab_did_drag : bool;
+  (* adaptiveSessionTabLayout previousStart: sticky visible
+     window; vertical rail / right pane widths (ui/layout.ts
+     clampSessionTabsWidth / clampSessionPaneWidth, drag
+     handles in app.tsx / session-frame.tsx) *)
+  tab_window_start : int;
+  tab_rail_width : int;
+  pane_width : int option;
+  pane_resizing : [ `Tabs | `Pane ] option;
   (* per-tab prompt draft, restored on tab switch *)
   tab_drafts : (string * Tui_input.state) list;
   (* per-tab transcript scroll (context/session-tabs.tsx
@@ -1415,25 +1423,6 @@ let sidebar_shown_at ~width ~tabs_width state =
     ~wide:(width - tabs_width > 120)
     state.sidebar
 
-(* config/index.tsx: tabs.layout defaults "horizontal"; the
-   vertical rail only when configured vertical (app.tsx
-   tabsVertical). Home has no session tab strip and no sidebar;
-   the session sidebar is auto only when the content column is
-   wider than 120 (component/session-frame.tsx wide). *)
-let tabs_vertical state =
-  match
-    List.find_opt
-      (fun (setting : Tui_dialogs.setting) ->
-        setting.path = [ "tabs"; "layout" ])
-      Tui_dialogs.settings
-  with
-  | Some setting -> (
-      match state.settings_stored setting with
-      | Some (Tui_dialogs.SString "vertical") -> true
-      | _ -> false)
-  | None -> false
-
-
 (* app.tsx copyOnSelectEnabled: terminal.copy config, default
    "select" (win32 "manual"); manual copies on right-click /
    Ctrl+C, select copies on drag release (util/selection.ts). *)
@@ -1679,33 +1668,100 @@ let is_home state =
   | Some tab -> tab.draft || tab.title = None
   | None -> true
 
+
+(* config/index.tsx: tabs.layout defaults "horizontal";
+   app.tsx tabsVertical also requires the rail to fit beside
+   the preferred content width, else the strip falls back to
+   horizontal (the compact rail only appears when the stored
+   rail width itself is resized below the breakpoint).
+   tabsAvailable: enabled, at least one stored tab, not a
+   plugin route; the home page shows the strip with the
+   promoted new-session slot. A fullscreen panel hides tabs. *)
+let tabs_layout_vertical state =
+  match
+    List.find_opt
+      (fun (setting : Tui_dialogs.setting) ->
+        setting.path = [ "tabs"; "layout" ])
+      Tui_dialogs.settings
+  with
+  | Some setting -> (
+      match state.settings_stored setting with
+      | Some (Tui_dialogs.SString "vertical") -> true
+      | _ -> false)
+  | None -> false
+
+let tabs_numbers state =
+  match
+    List.find_opt
+      (fun (setting : Tui_dialogs.setting) ->
+        setting.path = [ "tabs"; "indicators" ])
+      Tui_dialogs.settings
+  with
+  | Some setting -> (
+      match state.settings_stored setting with
+      | Some (Tui_dialogs.SString "numbers") -> true
+      | _ -> false)
+  | None -> false
+
+let tabs_available state =
+  state.session_tabs_enabled
+  && List.exists
+       (fun (tab : Tui_sidebar.tab) -> not tab.draft)
+       state.tabs.tabs
+
+let tabs_vertical_at ~width state =
+  tabs_layout_vertical state
+  && Tui_sidebar.tabs_fit_vertically
+       ~width:
+         (Tui_sidebar.clamp_tabs_width state.tab_rail_width width)
+       width
+
+let tabs_vertical state = tabs_vertical_at ~width:(width state) state
+
+(* context/panel.tsx presentation(): requested, forced
+   fullscreen below SESSION_PANEL_SPLIT_MIN_WIDTH of frame
+   width (terminal minus the prospective vertical rail). *)
+let panel_presentation_at ~width state =
+  match state.screens.plugin_panel with
+  | None -> None
+  | Some (_, _, requested) ->
+      let rail =
+        if tabs_available state && tabs_vertical_at ~width state then
+          Tui_sidebar.clamp_tabs_width state.tab_rail_width width
+        else 0
+      in
+      Some
+        (if
+           requested = "fullscreen"
+           || width - rail < Tui_sidebar.panel_split_min_width
+         then "fullscreen"
+         else "panel")
+
 let layout_of ~width state =
   let width = max 1 width in
   let home = is_home state in
-  let vertical = tabs_vertical state in
+  let vertical = tabs_vertical_at ~width state in
+  let available = tabs_available state in
+  let fullscreen_panel =
+    (not home) && panel_presentation_at ~width state = Some "fullscreen"
+  in
   let tabs_width =
-    if
-      state.tabs.tabs = [] || not vertical
-      || (home && List.length state.tabs.tabs <= 1)
-    then 0
-    else if Tui_sidebar.tabs_fit_vertically width then
-      Tui_sidebar.sidebar_width
-    else Tui_sidebar.tabs_compact_width
+    if (not available) || not vertical || fullscreen_panel then 0
+    else Tui_sidebar.clamp_tabs_width state.tab_rail_width width
   in
   let sidebar_width =
     match state.screens.plugin_panel with
-    | Some (_, _, presentation) when not home ->
+    | Some _ when not home ->
         (* session-frame rightPane panel replaces sidebar;
-           fullscreen (or below split min width) takes the
-           whole frame, split defaults to half clamped *)
-        if
-          presentation = "fullscreen"
-          || width - tabs_width < Tui_sidebar.panel_split_min_width
-        then max 0 (width - tabs_width)
+           fullscreen takes the whole frame, split uses the
+           stored pane width (default half) clamped *)
+        if fullscreen_panel then max 0 (width - tabs_width)
         else
+          let available_width = width - tabs_width in
           Tui_sidebar.clamp_pane_width
-            (max 1 ((width - tabs_width) / 2))
-            (width - tabs_width)
+            (Option.value state.pane_width
+               ~default:(max 1 (available_width / 2)))
+            available_width
     | _ ->
         if
           (not home) && width - tabs_width > 120
@@ -1724,8 +1780,7 @@ let layout_of ~width state =
   {
     tabs_width;
     tabs_horizontal =
-      state.tabs.tabs <> [] && not vertical
-      && ((not home) || List.length state.tabs.tabs > 1);
+      available && not vertical && not fullscreen_panel;
     sidebar_width;
     sidebar_overlay;
     content_width = max 1 (width - tabs_width - sidebar_width);
@@ -1749,9 +1804,27 @@ let sidebar_geometry ~width layout =
    rail has no marquee. Anything else is a static hover. *)
 let tab_marquee_active state =
   animations_enabled state
-  && (layout state).tabs_horizontal
-  && Tui_sidebar.hover_marquee_active ~width:(width state) state.tabs
-       state.tab_hovered
+  &&
+  let layout = layout state in
+  if layout.tabs_horizontal then
+    Tui_sidebar.hover_marquee_active
+      ~previous_start:state.tab_window_start ~width:(width state)
+      state.tabs state.tab_hovered
+  else if layout.tabs_width > 0 then
+    Tui_sidebar.hover_marquee_active_vertical
+      ~width:layout.tabs_width state.tabs state.tab_hovered
+  else false
+
+(* Store the sticky window start the current layout resolves
+   to, so the next selection only moves it across an edge. *)
+let sync_tab_window state =
+  let layout =
+    Tui_sidebar.horizontal_layout
+      ~previous_start:state.tab_window_start ~width:(width state)
+      state.tabs
+  in
+  if layout.hl_start = state.tab_window_start then state
+  else { state with tab_window_start = layout.hl_start }
 
 (* Something on screen animates on the idle tick (hovered tab
    marquee at MARQUEE_INTERVAL 80ms, plugin panel/slot reactive
@@ -2497,6 +2570,10 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       tab_dragging = None;
       tab_preview = None;
       tab_did_drag = false;
+      tab_window_start = 0;
+      tab_rail_width = Tui_sidebar.sidebar_width;
+      pane_width = None;
+      pane_resizing = None;
       tab_drafts = [];
       tab_scroll = [];
       navigation_message = None;
@@ -3833,8 +3910,9 @@ let tab_menu_actions state =
                 (fun (entry : Tui_sidebar.closed_tab) ->
                   {
                     menu_title =
-                      Option.value entry.tab.title
-                        ~default:(I18n.tr "Untitled session");
+                      (match entry.tab.title with
+                       | Some title when title <> "" -> title
+                       | _ -> I18n.tr "Untitled session");
                     menu_run = true;
                   })
                 closed)
@@ -4221,7 +4299,22 @@ let switch_session state (session : Session.t) =
   let tabs =
     { tabs with Tui_sidebar.tabs = Tui_sidebar.dedupe_tabs tabs.Tui_sidebar.tabs }
   in
-  let result = sync_agent_color { state with tabs } in
+  let state =
+    (* app.tsx: a panel is bound to the session it opened on;
+       navigating elsewhere closes it *)
+    if
+      Session.id session
+      <> Session.id before_state.live.app.tui.Tui.session
+      && state.screens.plugin_panel <> None
+    then
+      {
+        state with
+        screens = { state.screens with plugin_panel = None };
+        plugin_panel_focused = false;
+      }
+    else state
+  in
+  let result = sync_tab_window (sync_agent_color { state with tabs }) in
   let result =
     {
       result with
@@ -7581,7 +7674,19 @@ let quick_switch state slot =
         (state, Activate_session target)
     | _ -> (state, Continue)
 
-let rec dispatch_command state command =
+(* context/session-tabs.tsx close(): closing the viewed tab
+   navigates to the tab close_tab_by_id selected (history
+   previous / neighbour), or home when none remains; closing
+   another tab stays put. *)
+let rec after_tab_close state closed_id =
+  let state = sync_tab_window (forget_tab_scroll state closed_id) in
+  if closed_id <> Session.id (tui state).Tui.session then
+    (state, Command ("session.tab.closed:" ^ closed_id))
+  else if state.tabs.Tui_sidebar.active <> "" then
+    (state, Activate_session state.tabs.Tui_sidebar.active)
+  else dispatch_command state "session.new"
+
+and dispatch_command state command =
   if
     String.length command > 8 && String.sub command 0 8 = "setting:"
   then
@@ -8043,21 +8148,22 @@ let rec dispatch_command state command =
         end
         end))
   | "session.tab.close" | "session.tab.reopen" ->
-      let key =
-        if command = "session.tab.close" then Tui_sidebar.Leader_w
-        else Tui_sidebar.Ctrl_shift_t
-      in
-      let tabs, action = Tui_sidebar.step_tabs state.tabs key in
-      let state = { state with tabs } in
-      (match action with
-       | Tui_sidebar.Activate session_id ->
-           (state, Activate_session session_id)
-       | Tui_sidebar.Reopened session_id ->
-           (state, Activate_session session_id)
-       | Tui_sidebar.Closed session_id ->
-           ( forget_tab_scroll state session_id,
-             Command ("session.tab.closed:" ^ session_id) )
-       | Tui_sidebar.No_tab_action -> (state, Continue))
+      if not state.session_tabs_enabled then (state, Continue)
+      else
+        let key =
+          if command = "session.tab.close" then Tui_sidebar.Leader_w
+          else Tui_sidebar.Ctrl_shift_t
+        in
+        let tabs, action = Tui_sidebar.step_tabs state.tabs key in
+        let state = sync_tab_window { state with tabs } in
+        (match action with
+         | Tui_sidebar.Activate session_id ->
+             (state, Activate_session session_id)
+         | Tui_sidebar.Reopened session_id ->
+             (state, Activate_session session_id)
+         | Tui_sidebar.Closed session_id ->
+             after_tab_close state session_id
+         | Tui_sidebar.No_tab_action -> (state, Continue))
   | "variant.cycle" -> cycle_variant state
   | "variant.list" ->
       if state.variants = [] then
@@ -8318,13 +8424,18 @@ let rec dispatch_command state command =
         else
           Setting_changed ("session.sidebar", Tui_dialogs.SString next) )
   | "pane.focus.left" ->
-      ({ state with plugin_panel_focused = false }, Continue)
+      (* session-frame.tsx: enabled only with a right pane and
+         not fullscreen *)
+      if
+        state.screens.plugin_panel <> None
+        && panel_presentation_at ~width:(width state) state
+           <> Some "fullscreen"
+      then ({ state with plugin_panel_focused = false }, Continue)
+      else (state, Continue)
   | "pane.focus.right" ->
-      ( {
-          state with
-          plugin_panel_focused = state.screens.plugin_panel <> None;
-        },
-        Continue )
+      if state.screens.plugin_panel <> None then
+        ({ state with plugin_panel_focused = true }, Continue)
+      else (state, Continue)
   | "session.child.first" -> open_subagents_composer state
   | "session.background" -> (state, Background)
   | "session.parent" -> (
@@ -9792,8 +9903,8 @@ let tick ?now state =
   let state =
     (* Title generation lands on the session object beside the
        turn (session/title.ts); the tab is a snapshot, so fold
-       the generated title in here and keep the current tab
-       first (2.6.3 rail). Identity when nothing changed, so
+       the generated title in here. Identity when nothing
+       changed, so
        the idle loop still skips the frame. *)
     let session = (tui state).Tui.session in
     let tabs =
@@ -9813,9 +9924,6 @@ let tick ?now state =
             else tab)
           state.tabs.Tui_sidebar.tabs
       else state.tabs.Tui_sidebar.tabs
-    in
-    let tabs =
-      Tui_sidebar.pin_active tabs state.tabs.Tui_sidebar.active
     in
     if tabs == state.tabs.Tui_sidebar.tabs then state
     else
@@ -11210,39 +11318,41 @@ let plugin_command_for_key state event =
       |> (function [] -> None | command :: _ -> Some command)
 
 let step_tabs_key state key =
-  (* cycleUnread reads live status (unread/attention), which the
-     stored tabs do not carry: overlay it for the step, then
-     strip it back off so stored tabs stay status-free *)
-  let overlaid =
-    {
-      state.tabs with
-      Tui_sidebar.tabs = List.map (tab_status_of state) state.tabs.tabs;
-    }
-  in
-  let tabs, action = Tui_sidebar.step_tabs overlaid key in
-  let tabs =
-    {
-      tabs with
-      Tui_sidebar.tabs =
-        List.map
-          (fun (tab : Tui_sidebar.tab) ->
-            {
-              tab with
-              Tui_sidebar.busy = false;
-              attention = None;
-              unread = None;
-            })
-          tabs.tabs;
-    }
-  in
-  let state = { state with tabs } in
-  match action with
-  | Tui_sidebar.Activate session_id -> (state, Activate_session session_id)
-  | Tui_sidebar.Reopened session_id -> (state, Activate_session session_id)
-  | Tui_sidebar.Closed session_id ->
-      ( forget_tab_scroll state session_id,
-        Command ("session.tab.closed:" ^ session_id) )
-  | Tui_sidebar.No_tab_action -> (state, Continue)
+  if not state.session_tabs_enabled then (state, Continue)
+  else
+    (* cycleUnread reads live status (unread/attention), which the
+       stored tabs do not carry: overlay it for the step, then
+       strip it back off so stored tabs stay status-free *)
+    let overlaid =
+      {
+        state.tabs with
+        Tui_sidebar.tabs = List.map (tab_status_of state) state.tabs.tabs;
+      }
+    in
+    let tabs, action = Tui_sidebar.step_tabs overlaid key in
+    let tabs =
+      {
+        tabs with
+        Tui_sidebar.tabs =
+          List.map
+            (fun (tab : Tui_sidebar.tab) ->
+              {
+                tab with
+                Tui_sidebar.busy = false;
+                attention = None;
+                unread = None;
+              })
+            tabs.tabs;
+      }
+    in
+    let state = sync_tab_window { state with tabs } in
+    match action with
+    | Tui_sidebar.Activate session_id ->
+        (state, Activate_session session_id)
+    | Tui_sidebar.Reopened session_id ->
+        (state, Activate_session session_id)
+    | Tui_sidebar.Closed session_id -> after_tab_close state session_id
+    | Tui_sidebar.No_tab_action -> (state, Continue)
 
 (* session-tabs.tsx TabContextMenu onSelect *)
 let run_tab_menu_action state index =
@@ -11273,8 +11383,9 @@ let run_tab_menu_action state index =
                  Copy_selection id )
            | 3 ->
                let tabs, _ = Tui_sidebar.close_tab_by_id state.tabs id in
-               ( forget_tab_scroll { state with tabs; tab_hovered = None } id,
-                 Command ("session.tab.closed:" ^ id) )
+               after_tab_close
+                 { state with tabs; tab_hovered = None }
+                 id
            | index -> (
                match List.nth_opt state.plugin_menu_items (index - 4) with
                | Some (_, command_id) ->
@@ -13200,7 +13311,11 @@ let slot_compose_inline state path children =
 let plugin_slot_input state : Tui_plugin_js.slot_input =
   let name, presentation =
     match state.screens.plugin_panel with
-    | Some (_, name, presentation) -> (name, presentation)
+    | Some (_, name, _) ->
+        ( name,
+          Option.value
+            (panel_presentation_at ~width:(width state) state)
+            ~default:"panel" )
     | None -> ("", "panel")
   in
   {
@@ -13237,8 +13352,19 @@ let apply_plugin_slots state texts events =
             plugin_panel_focused = false;
           }
       | Tui_plugin_js.Panel_toggle presentation -> (
-          match state.screens.plugin_panel with
-          | Some (plugin, name, _) ->
+          (* context/panel.tsx toggleFullscreen: no-op when the
+             frame cannot split *)
+          let rail =
+            if tabs_available state && tabs_vertical state then
+              Tui_sidebar.clamp_tabs_width state.tab_rail_width
+                (width state)
+            else 0
+          in
+          if width state - rail < Tui_sidebar.panel_split_min_width
+          then state
+          else
+            match state.screens.plugin_panel with
+            | Some (plugin, name, _) ->
               {
                 state with
                 screens =
@@ -15005,10 +15131,9 @@ let render_lines_base ?color ~width ~height state =
         else
           Tui_sidebar.render_tabs ?color ~frame:state.live.frame
             ~animations:(animations_enabled state)
-            ?hovered:
-              (match state.tab_dragging with
-               | Some _ as dragging -> dragging
-               | None -> state.tab_hovered)
+            ~numbers:(tabs_numbers state)
+            ~marquee_offset:state.tab_marquee_offset
+            ?hovered:state.tab_hovered ?dragging:state.tab_dragging
             ~width:layout.tabs_width ~height:body_height
             (tabs_with_status state
                (match state.tab_preview with
@@ -15033,16 +15158,13 @@ let render_lines_base ?color ~width ~height state =
           (* component/panel-host.tsx: session.panel slot fills
              the right pane on raised base (fullscreen: base) *)
           let presentation =
-            match state.screens.plugin_panel with
-            | Some (_, _, presentation) -> presentation
-            | None -> "panel"
+            Option.value
+              (panel_presentation_at ~width state)
+              ~default:"panel"
           in
           let theme = (tui state).Tui.theme in
           let bg =
-            if
-              presentation = "fullscreen"
-              || layout.content_width <= 1
-            then theme.background_base
+            if presentation = "fullscreen" then theme.background_base
             else theme.background_raised_base
           in
           let claims = slot_compose state "session.panel" [] in
@@ -15127,10 +15249,10 @@ let render_lines_base ?color ~width ~height state =
         if strip = 1 then
           Tui_sidebar.render_tabs_horizontal ?color
             ~frame:state.live.frame
-            ~animations:(animations_enabled state) ?hovered:
-              (match state.tab_dragging with
-               | Some _ as dragging -> dragging
-               | None -> state.tab_hovered)
+            ~animations:(animations_enabled state)
+            ~numbers:(tabs_numbers state)
+            ~previous_start:state.tab_window_start
+            ?hovered:state.tab_hovered ?dragging:state.tab_dragging
             ~marquee_offset:state.tab_marquee_offset ~width
             (tabs_with_status state
                (match state.tab_preview with
@@ -15961,6 +16083,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           tab_dragging = None;
           tab_preview = None;
           tab_did_drag = false;
+          pane_resizing = None;
           scrollbar_drag = None;
           sel_autoscroll = None;
           text_selecting = false;
@@ -16538,6 +16661,102 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  | _ -> (state, Continue))
              | _ -> (state, Continue))
       else if
+        kind = `Press `Middle && state.dialog = None
+        && state.panel = None && state.connect_view = None
+        && tabs_available state
+      then
+        (* session-tabs.tsx onMouseDown button=1: close without
+           selecting (draft slot: close() history return) *)
+        let layout = layout_of ~width:w state in
+        let target =
+          if layout.tabs_horizontal && y = 0 then
+            Option.map
+              (fun (_, tab, _) -> tab)
+              (Tui_sidebar.tab_at_horizontal
+                 ~previous_start:state.tab_window_start ~width:w
+                 state.tabs x)
+          else if layout.tabs_width > 0 && x < layout.tabs_width then
+            Option.map snd
+              (Tui_sidebar.tab_at_vertical ~height:h
+                 ~width:layout.tabs_width state.tabs y)
+          else None
+        in
+        (match target with
+         | Some tab ->
+             let tabs, _ =
+               Tui_sidebar.close_tab_by_id state.tabs
+                 tab.Tui_sidebar.session_id
+             in
+             after_tab_close
+               {
+                 state with
+                 tabs;
+                 tab_hovered = None;
+                 tab_dragging = None;
+                 tab_preview = None;
+               }
+               tab.Tui_sidebar.session_id
+         | None -> (state, Continue))
+      else if
+        state.pane_resizing <> None
+        && (kind = `Drag || kind = `Release)
+      then
+        (* ui/pane-resize.ts drag: rail width from the pointer
+           column, right pane width from the right edge, both
+           clamped by ui/layout.ts *)
+        let layout = layout_of ~width:w state in
+        let state =
+          match state.pane_resizing with
+          | Some `Tabs ->
+              {
+                state with
+                tab_rail_width =
+                  Tui_sidebar.clamp_tabs_width (x + 1) w;
+              }
+          | Some `Pane ->
+              let available = w - layout.tabs_width in
+              {
+                state with
+                pane_width =
+                  Some
+                    (Tui_sidebar.clamp_pane_width
+                       (w - x - 1) available);
+              }
+          | None -> state
+        in
+        ( (if kind = `Release then
+             { state with pane_resizing = None }
+           else state),
+          Continue )
+      else if
+        kind = `Press `Left && state.dialog = None
+        && state.panel = None && state.connect_view = None
+        &&
+        (let layout = layout_of ~width:w state in
+         (layout.tabs_width > 0
+          && x >= layout.tabs_width - 1
+          && x <= layout.tabs_width)
+         ||
+         (state.screens.plugin_panel <> None
+          && panel_presentation_at ~width:w state = Some "panel"
+          && w - layout.tabs_width >= 3
+          && x >= w - layout.sidebar_width - 1
+          && x <= w - layout.sidebar_width))
+      then
+        let layout = layout_of ~width:w state in
+        ( {
+            state with
+            pane_resizing =
+              Some
+                (if
+                   layout.tabs_width > 0
+                   && x >= layout.tabs_width - 1
+                   && x <= layout.tabs_width
+                 then `Tabs
+                 else `Pane);
+          },
+          Continue )
+      else if
         kind = `Press `Right && state.dialog = None
         && state.panel = None && state.connect_view = None
         && ((let layout = layout_of ~width:w state in
@@ -16555,7 +16774,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         let layout = layout_of ~width:w state in
         let target =
           if layout.tabs_horizontal && y = 0 then
-            match Tui_sidebar.tab_at_horizontal ~width:w state.tabs x with
+            match
+              Tui_sidebar.tab_at_horizontal
+                ~previous_start:state.tab_window_start ~width:w
+                state.tabs x
+            with
             | Some (_, tab, _) ->
                 if tab.Tui_sidebar.draft then Some (None, None)
                 else
@@ -16563,14 +16786,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     ( Some tab.Tui_sidebar.session_id,
                       tab.Tui_sidebar.title )
             | None ->
-                if Tui_sidebar.add_at_horizontal ~width:w state.tabs x
+                if
+                  Tui_sidebar.add_at_horizontal
+                    ~previous_start:state.tab_window_start ~width:w
+                    state.tabs x
                 then Some (None, None)
                 else None
           else if (not layout.tabs_horizontal) && x < layout.tabs_width
           then
             match
-              Tui_sidebar.tab_at_vertical ~width:layout.tabs_width
-                state.tabs y
+              Tui_sidebar.tab_at_vertical ~height:h
+                ~width:layout.tabs_width state.tabs y
             with
             | Some (_, tab) ->
                 if tab.Tui_sidebar.draft then Some (None, None)
@@ -16578,7 +16804,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   Some
                     ( Some tab.Tui_sidebar.session_id,
                       tab.Tui_sidebar.title )
-            | None -> None
+            | None ->
+                if
+                  Tui_sidebar.add_at_vertical ~height:h
+                    ~width:layout.tabs_width state.tabs y
+                then Some (None, None)
+                else None
           else if state.plugin_menu_items <> [] then
             let session = (tui state).Tui.session in
             Some (Some (Session.id session), session.title)
@@ -16801,8 +17032,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         let tabs = state.tabs.Tui_sidebar.tabs in
         let hit =
           if x < strip_layout.tabs_width then
-            Tui_sidebar.tab_at_vertical ~width:strip_layout.tabs_width
-              state.tabs y
+            Tui_sidebar.tab_at_vertical ~height:h
+              ~width:strip_layout.tabs_width state.tabs y
           else None
         in
         match kind with
@@ -16821,13 +17052,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             match state.tab_dragging with
             | Some source ->
                 let target =
-                  match
-                    Tui_sidebar.tab_at_vertical
-                      ~width:strip_layout.tabs_width state.tabs y
-                  with
-                  | Some (index, _) -> index
-                  | None ->
-                      if y <= 0 then 0 else List.length tabs - 1
+                  Option.value
+                    (Tui_sidebar.drag_target_vertical ~height:h
+                       ~width:strip_layout.tabs_width state.tabs y)
+                    ~default:0
                 in
                 let ordered =
                   match state.tab_preview with
@@ -16876,14 +17104,36 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               if state.tab_did_drag then None
               else
                 match hit with
-                | Some (_, tab)
+                | Some (index, tab)
                   when tab.Tui_sidebar.session_id = source
-                       && x = strip_layout.tabs_width - 2 ->
-                    let compact =
-                      strip_layout.tabs_width
-                      < Tui_sidebar.tabs_compact_breakpoint
+                       && state.tab_hovered = Some source
+                       && x = strip_layout.tabs_width - 2
+                       && strip_layout.tabs_width
+                          >= Tui_sidebar.tabs_compact_breakpoint ->
+                    (* title row only, not the detail row *)
+                    let head =
+                      Tui_sidebar.vertical_head_rows
+                        strip_layout.tabs_width
                     in
-                    if compact then None else Some tab
+                    let scroll =
+                      Tui_sidebar.vertical_scroll_top
+                        ~width:strip_layout.tabs_width ~height:h
+                        state.tabs
+                    in
+                    let row =
+                      List.fold_left
+                        (fun acc (i, t) ->
+                          if i < index then
+                            acc
+                            + Tui_sidebar.vertical_item_rows
+                                strip_layout.tabs_width t
+                            + 1
+                          else acc)
+                        0
+                        (List.mapi (fun i t -> (i, t)) tabs)
+                    in
+                    if y - head + scroll = row then Some tab
+                    else None
                 | _ -> None
             in
             match close_hit with
@@ -16892,19 +17142,16 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   Tui_sidebar.close_tab_by_id state.tabs
                     tab.Tui_sidebar.session_id
                 in
-                ( forget_tab_scroll
-                    {
-                      state with
-                      tabs = tabs_state;
-                      tab_hovered = None;
-                      tab_dragging = None;
-                      tab_preview = None;
-                      tab_did_drag = false;
-                    }
-                    tab.Tui_sidebar.session_id,
-                  Command
-                    ("session.tab.closed:" ^ tab.Tui_sidebar.session_id)
-                )
+                after_tab_close
+                  {
+                    state with
+                    tabs = tabs_state;
+                    tab_hovered = None;
+                    tab_dragging = None;
+                    tab_preview = None;
+                    tab_did_drag = false;
+                  }
+                  tab.Tui_sidebar.session_id
             | None ->
             let tabs_state =
               match state.tab_preview with
@@ -16918,14 +17165,25 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               | _ -> state.tabs
             in
             let tabs_state, _ = Tui_sidebar.activate tabs_state source in
-            ( {
-                state with
-                tabs = tabs_state;
-                tab_dragging = None;
-                tab_preview = None;
-                tab_did_drag = false;
-              },
+            ( sync_tab_window
+                {
+                  state with
+                  tabs = tabs_state;
+                  tab_dragging = None;
+                  tab_preview = None;
+                  tab_did_drag = false;
+                },
               Activate_session source ))
+        | `Release when plain_click && state.tab_dragging = None ->
+            if
+              Tui_sidebar.search_at_vertical
+                ~width:strip_layout.tabs_width y
+            then dispatch_command state "session.list"
+            else if
+              Tui_sidebar.add_at_vertical ~height:h
+                ~width:strip_layout.tabs_width state.tabs y
+            then dispatch_command state "session.new"
+            else (state, Continue)
         | _ -> (state, Continue)
       else if
       (* horizontal tab strip: hover marquee + close \u{00d7},
@@ -16939,7 +17197,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
            visible window, overflow markers, cell width *)
         let hit =
           if y = 0 then
-            Tui_sidebar.tab_at_horizontal ~width:w state.tabs x
+            Tui_sidebar.tab_at_horizontal
+              ~previous_start:state.tab_window_start ~width:w
+              state.tabs x
           else None
         in
         let hovered_tab =
@@ -16964,13 +17224,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             | Some source ->
                 (* drag(): target index clamped, preview reorder *)
                 let target =
-                  match
-                    Tui_sidebar.tab_at_horizontal ~width:w
-                      state.tabs x
-                  with
-                  | Some (index, _, _) -> index
-                  | None ->
-                      if x <= 0 then 0 else List.length tabs - 1
+                  Option.value
+                    (Tui_sidebar.drag_target_horizontal
+                       ~previous_start:state.tab_window_start
+                       ~width:w state.tabs x)
+                    ~default:0
                 in
                 let ordered =
                   match state.tab_preview with
@@ -17026,49 +17284,57 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               | _ -> state.tabs
             in
             let tabs_state, _ = Tui_sidebar.activate tabs_state source in
-            ( {
-                state with
-                tabs = tabs_state;
-                tab_dragging = None;
-                tab_preview = None;
-                tab_did_drag = false;
-              },
+            ( sync_tab_window
+                {
+                  state with
+                  tabs = tabs_state;
+                  tab_dragging = None;
+                  tab_preview = None;
+                  tab_did_drag = false;
+                },
               Activate_session source )
         | `Release when plain_click && y = 0 -> (
             match hit with
             | None
-              when Tui_sidebar.add_at_horizontal ~width:w state.tabs x ->
+              when
+                Tui_sidebar.add_at_horizontal
+                  ~previous_start:state.tab_window_start ~width:w
+                  state.tabs x ->
                 dispatch_command state "session.new"
             | None -> (state, Continue)
             | Some (_, tab, close_x) ->
-                if x = close_x then
+                (* the close mark only renders while hovered;
+                   without motion events a click there selects
+                   instead of closing invisibly *)
+                if
+                  x = close_x
+                  && state.tab_hovered = Some tab.Tui_sidebar.session_id
+                then
                   let tabs_state, _ =
                     Tui_sidebar.close_tab_by_id state.tabs
                       tab.Tui_sidebar.session_id
                   in
-                  ( forget_tab_scroll
-                      {
-                        state with
-                        tabs = tabs_state;
-                        tab_hovered = None;
-                        tab_dragging = None;
-                        tab_preview = None;
-                      }
-                      tab.Tui_sidebar.session_id,
-                    Command
-                      ("session.tab.closed:" ^ tab.Tui_sidebar.session_id)
-                  )
+                  after_tab_close
+                    {
+                      state with
+                      tabs = tabs_state;
+                      tab_hovered = None;
+                      tab_dragging = None;
+                      tab_preview = None;
+                    }
+                    tab.Tui_sidebar.session_id
                 else
                   let tabs_state, _ =
                     Tui_sidebar.activate state.tabs
                       tab.Tui_sidebar.session_id
                   in
-                  ( {
-                      state with
-                      tabs = tabs_state;
-                      tab_dragging = None;
-                      tab_preview = None;
-                    },
+                  ( sync_tab_window
+                      {
+                        state with
+                        tabs = tabs_state;
+                        tab_dragging = None;
+                        tab_preview = None;
+                      },
                     Activate_session tab.Tui_sidebar.session_id ))
         | _ -> (state, Continue)
       else
@@ -20335,7 +20601,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      step_tabs_key state (Tui_sidebar.Leader_digit n)
                    else if n <= 9 then quick_switch state n
                    else (state, Continue)
-               | Some "w" -> step_tabs_key state Tui_sidebar.Leader_w
+               | Some "w" ->
+                   if state.session_tabs_enabled then
+                     step_tabs_key state Tui_sidebar.Leader_w
+                   else (state, Continue)
                | Some key -> (
                    match
                      List.find_opt

@@ -31,7 +31,7 @@ let trim line =
 let () =
   (* tab markers: attention !/? outrank busy spinner, draft + *)
   let tab = Tui_sidebar.make_tab ~title:"New session" "ses_1" in
-  check "idle marker blank" (Tui_sidebar.tab_marker tab = " ");
+  check "idle marker blank" (Tui_sidebar.tab_marker tab = "");
   check "draft marker plus"
     (Tui_sidebar.tab_marker { tab with draft = true } = "+");
   check "busy marker spinner"

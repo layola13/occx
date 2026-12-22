@@ -72,7 +72,7 @@ let () =
   assert_ (switched.Tui_app.text_selection = None) "switch clears selection";
   assert_ (switched.Tui_app.mouse_press = None) "switch clears press";
   assert_ (not switched.Tui_app.text_selecting) "switch clears selecting";
-  (* pin/rotate never duplicate *)
+  (* selection never reorders or duplicates tabs *)
   let tabs =
     [
       Tui_sidebar.make_tab ~title:"A" "ses_a";
@@ -81,9 +81,9 @@ let () =
     ]
   in
   assert_
-    (List.length (Tui_sidebar.pin_active tabs "ses_a") = 2)
-    "pin dedupes";
+    (List.length (Tui_sidebar.dedupe_tabs tabs) = 2)
+    "dedupe tabs";
   assert_
-    (List.length (Tui_sidebar.rotate_to_front tabs "ses_b") = 2)
-    "rotate dedupes";
+    (List.length (Tui_sidebar.create_tabs tabs "ses_b").tabs = 2)
+    "create dedupes";
   print_endline "test_flicker ok"
