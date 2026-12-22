@@ -121,54 +121,111 @@ let parse_patch text =
     ensure ();
     match !current with Some c -> current := Some (f c) | None -> ()
   in
+  (* vcs/patch.ts parseQuotedPath: git quotes a header path
+     carrying a tab/quote/backslash/control character even with
+     core.quotepath=false; the t/n/r/quote/backslash escapes
+     decode, any other escaped character stands for itself.
+     Returns the decoded path and the index just past the
+     closing quote. *)
+  let parse_quoted_path value =
+    let len = String.length value in
+    if len = 0 || value.[0] <> '"' then None
+    else
+      let buf = Buffer.create len in
+      let rec go i =
+        if i >= len then None
+        else if value.[i] = '"' then Some (Buffer.contents buf, i + 1)
+        else if value.[i] = '\\' then
+          if i + 1 >= len then None
+          else begin
+            Buffer.add_char buf
+              (match value.[i + 1] with
+               | 't' -> '\t'
+               | 'n' -> '\n'
+               | 'r' -> '\r'
+               | other -> other);
+            go (i + 2)
+          end
+        else begin
+          Buffer.add_char buf value.[i];
+          go (i + 1)
+        end
+      in
+      go 1
+  in
+  (* vcs/patch.ts parsePathToken: a quoted token decodes, an
+     unquoted one ends at the tab before a timestamp. *)
+  let parse_path_token value =
+    if starts_with value "\"" then
+      match parse_quoted_path value with
+      | Some (path, _) -> path
+      | None -> value
+    else
+      match String.index_opt value '\t' with
+      | Some i -> String.sub value 0 i
+      | None -> value
+  in
+  let strip_ab path =
+    if starts_with path "a/" || starts_with path "b/" then
+      String.sub path 2 (String.length path - 2)
+    else path
+  in
   (* "a/<path> b/<path>" (diff --git), "a/<path> and b/<path>
      differ" (Binary files): the b/ side names the file, as in
-     vcs/patch.ts fileFromGitHeader (first " b/" separator). *)
-  let file_of_git_header rest =
-    let rec find i =
-      if i + 3 > String.length rest then None
-      else if String.sub rest i 3 = " b/" then
-        Some (String.sub rest (i + 3) (String.length rest - i - 3))
-      else find (i + 1)
+     vcs/patch.ts fileFromGitHeader (first " b/" separator, or
+     the second quoted token). Only the Binary form carries the
+     " differ" suffix: a diff --git path may itself end in
+     " differ". *)
+  let file_of_git_header ~binary rest =
+    let strip_differ path =
+      let suffix = " differ" in
+      if
+        binary && String.length path > String.length suffix
+        && String.sub path
+             (String.length path - String.length suffix)
+             (String.length suffix)
+           = suffix
+      then String.sub path 0 (String.length path - String.length suffix)
+      else path
     in
-    match find 0 with
-    | Some path ->
-        let path =
-          match String.index_opt path '\t' with
-          | Some i -> String.sub path 0 i
-          | None -> path
-        in
-        (* Binary files a/x and b/x differ *)
-        let suffix = " differ" in
-        if
-          String.length path > String.length suffix
-          && String.sub path
-               (String.length path - String.length suffix)
-               (String.length suffix)
-             = suffix
-        then
-          String.sub path 0 (String.length path - String.length suffix)
-        else path
-    | None -> ""
+    if starts_with rest "\"" then
+      match parse_quoted_path rest with
+      | None -> ""
+      | Some (_, after) ->
+          let second =
+            String.sub rest after (String.length rest - after)
+            |> String.trim
+          in
+          let second =
+            if binary && starts_with second "and " then
+              String.sub second 4 (String.length second - 4)
+            else second
+          in
+          if second = "" then ""
+          else strip_differ (strip_ab (parse_path_token second))
+    else
+      let rec find i =
+        if i + 3 > String.length rest then None
+        else if String.sub rest i 3 = " b/" then
+          Some (String.sub rest (i + 3) (String.length rest - i - 3))
+        else find (i + 1)
+      in
+      match find 0 with
+      | Some path -> strip_differ (parse_path_token path)
+      | None -> ""
   in
   let path_of_header line =
-    (* --- a/<path>[\t<timestamp>] / +++ b/<path> *)
-    let raw = String.sub line 4 (String.length line - 4) in
-    let raw =
-      match String.index_opt raw '\t' with
-      | Some i -> String.sub raw 0 i
-      | None -> raw
-    in
-    if starts_with raw "a/" || starts_with raw "b/" then
-      String.sub raw 2 (String.length raw - 2)
-    else raw
+    (* --- a/<path>[\t<timestamp>] / +++ b/<path>, either side
+       possibly a quoted token *)
+    strip_ab (parse_path_token (String.sub line 4 (String.length line - 4)))
   in
   List.iter
     (fun line ->
       if starts_with line "diff --git " then begin
         flush ();
         let rest = String.sub line 11 (String.length line - 11) in
-        current := Some (file_of_git_header rest, [ line ], 0, 0, "modified")
+        current :=
+          Some (file_of_git_header ~binary:false rest, [ line ], 0, 0, "modified")
       end
       else begin
         ensure ();
@@ -194,11 +251,18 @@ let parse_patch text =
               else if starts_with line "deleted file mode" then
                 (file, "deleted")
               else if starts_with line "rename to " then
-                (String.sub line 10 (String.length line - 10), status)
+                ( parse_path_token
+                    (String.sub line 10 (String.length line - 10)),
+                  status )
               else if starts_with line "copy to " then
-                (String.sub line 8 (String.length line - 8), status)
+                ( parse_path_token
+                    (String.sub line 8 (String.length line - 8)),
+                  status )
               else if starts_with line "Binary files " then
-                let name = file_of_git_header line in
+                let name =
+                  file_of_git_header ~binary:true
+                    (String.sub line 13 (String.length line - 13))
+                in
                 if name <> "" then (name, status) else (file, status)
               else if starts_with line "+++ " then
                 let path = path_of_header line in

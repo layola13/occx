@@ -157,6 +157,26 @@ let public_metadata session =
       | fields -> Some fields)
   | None -> None
 
+(* new Date(ms).toISOString() for the fallback title: the
+   millisecond field is the Euclidean remainder, so a negative
+   created time still reads ".999" in the second before the
+   epoch, never ".-01". *)
+let fallback_stamp time_created =
+  (* floor, not truncation: gmtime(-0.001) reads the epoch
+     second, but -1ms is the last millisecond of 1969 *)
+  let seconds =
+    if time_created >= 0L then Int64.div time_created 1000L
+    else Int64.neg (Int64.div (Int64.add (Int64.neg time_created) 999L) 1000L)
+  in
+  let tm = Unix.gmtime (Int64.to_float seconds) in
+  let millis =
+    Int64.to_int
+      (Int64.rem (Int64.add (Int64.rem time_created 1000L) 1000L) 1000L)
+  in
+  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+    (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday tm.tm_hour tm.tm_min
+    tm.tm_sec millis
+
 (* util/session-title-fallback.ts isExactRootFallback: no title, or
    exactly "New session - <created as ISO8601 UTC with millis>".
    A user title merely starting with that prefix is a real title. *)
@@ -164,14 +184,7 @@ let is_exact_root_fallback session =
   match session.title with
   | None -> true
   | Some title ->
-      let tm = Unix.gmtime (Int64.to_float session.time_created /. 1000.) in
-      let fallback =
-        Printf.sprintf "New session - %04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
-          (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday tm.tm_hour
-          tm.tm_min tm.tm_sec
-          (Int64.to_int (Int64.rem session.time_created 1000L))
-      in
-      title = fallback
+      title = "New session - " ^ fallback_stamp session.time_created
 
 (* util/session-title-fallback.ts withTimestampedFallback:
    title, else "New|Child session - <created ISO8601 UTC ms>".
@@ -184,14 +197,11 @@ let with_timestamped_fallback session =
   match session.title with
   | Some title -> title
   | None ->
-      let tm = Unix.gmtime (Int64.to_float session.time_created /. 1000.) in
-      Printf.sprintf "%s session - %04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+      Printf.sprintf "%s session - %s"
         (match session.parentID with
          | None | Some "" -> "New"
          | Some _ -> "Child")
-        (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday tm.tm_hour
-        tm.tm_min tm.tm_sec
-        (Int64.to_int (Int64.rem session.time_created 1000L))
+        (fallback_stamp session.time_created)
 
 let touch session = session.time_updated <- Message.now_ms ()
 

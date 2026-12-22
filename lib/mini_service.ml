@@ -578,28 +578,51 @@ type form_state = {
 let assoc_set key value list =
   (key, value) :: List.filter (fun (k, _) -> k <> key) list
 
+(* Object.fromEntries (formInitialValues, formAnswer): a
+   repeated field key keeps its first position and takes the
+   last value, and integer-like keys order numerically before
+   string keys. *)
+let form_from_entries entries =
+  Model_preference.js_order
+    (List.fold_left
+       (fun acc (key, value) ->
+         if List.mem_assoc key acc then
+           List.map
+             (fun (other, existing) ->
+               if other = key then (other, value) else (other, existing))
+             acc
+         else acc @ [ (key, value) ])
+       [] entries)
+
 let form_create (form : form) =
   let answers =
-    List.filter_map
-      (fun field ->
-        (* util/form.ts formInitialValues: only answer fields
-           (never external) start from their default *)
-        if field.field_type = F_external then None
-        else
-          match field.default with
-          | Some value -> Some (field.key, value)
-          | None -> None)
-      form.fields
+    form_from_entries
+      (List.filter_map
+         (fun field ->
+           (* util/form.ts formInitialValues: only answer fields
+              (never external) start from their default *)
+           if field.field_type = F_external then None
+           else
+             match field.default with
+             | Some value -> Some (field.key, value)
+             | None -> None)
+         form.fields)
   in
   let custom_text =
-    List.filter_map
-      (fun field ->
-        match (field.field_type, field.options, field.custom, field.default) with
-        | F_string, Some options, true, Some (Str value)
-          when not (List.exists (fun (o : form_option) -> o.value = value) options) ->
-            Some (field.key, value)
-        | _ -> None)
-      form.fields
+    form_from_entries
+      (List.filter_map
+         (fun field ->
+           match
+             (field.field_type, field.options, field.custom, field.default)
+           with
+           | F_string, Some options, true, Some (Str value)
+             when not
+                    (List.exists
+                       (fun (o : form_option) -> o.value = value)
+                       options) ->
+               Some (field.key, value)
+           | _ -> None)
+         form.fields)
   in
   let first = match form.fields with field :: _ -> Some field | [] -> None in
   {
@@ -912,12 +935,13 @@ let form_answer form state =
   if form_validate form state <> None then None
   else
     Some
-      (List.filter_map
-         (fun field ->
-           match List.assoc_opt field.key state.answers with
-           | Some value -> Some (field.key, value)
-           | None -> None)
-         form.fields)
+      (form_from_entries
+         (List.filter_map
+            (fun field ->
+              match List.assoc_opt field.key state.answers with
+              | Some value -> Some (field.key, value)
+              | None -> None)
+            form.fields))
 
 type form_reply = {
   session_id : string;

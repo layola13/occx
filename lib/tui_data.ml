@@ -1404,7 +1404,9 @@ let stats_lines_of store =
    a repository. *)
 let diff_files_of_directory directory =
   let command =
-    Printf.sprintf "git -C %s diff --no-color --no-ext-diff --no-renames -U12 HEAD 2>%s"
+    Printf.sprintf
+      "git -C %s -c core.quotepath=false diff --no-color --no-ext-diff \
+       --no-renames -U12 HEAD 2>%s"
       (Filename.quote directory) Platform.Process.devnull_path
   in
   match Unix.open_process_in command with
@@ -1777,7 +1779,14 @@ let diff_files_of_source ~directory ~mode ?base () =
   if git_code <> 0 then ([], Some "Base or diff unavailable")
   else
   let patch args =
-    let _, stdout, _ = Worktree.git_run ~cwd:directory args in
+    (* core/src/git.ts diffGroup: patch headers have no -z form,
+       so core.quotepath=false keeps a non-ASCII path unquoted in
+       the diff --git / --- / +++ headers instead of octal-escaped
+       ("a/caf\303\251.txt") *)
+    let _, stdout, _ =
+      Worktree.git_run ~cwd:directory
+        ("-c" :: "core.quotepath=false" :: args)
+    in
     Tui_feature.parse_patch stdout
   in
   let untracked_patch files =
@@ -1821,9 +1830,9 @@ let diff_files_of_source ~directory ~mode ?base () =
                let _, patch_text, _ =
                  Worktree.git_run ~cwd:directory
                    [
-                     "diff"; "--no-index"; "--patch"; "--no-ext-diff";
-                     "--no-renames"; "--unified=1000000"; "--"; "/dev/null";
-                     file;
+                     "-c"; "core.quotepath=false"; "diff"; "--no-index";
+                     "--patch"; "--no-ext-diff"; "--no-renames";
+                     "--unified=1000000"; "--"; "/dev/null"; file;
                    ]
                in
                if patch_text = "" then None
@@ -1843,17 +1852,13 @@ let diff_files_of_source ~directory ~mode ?base () =
                    }
            else None)
   in
-  (* git.ts files(): rows sort by file (localeCompare) *)
+  (* git.ts files(): rows sort by file (localeCompare, stable):
+     ICU punctuation order puts "a_b" before "a-b", unlike byte
+     order on the lowercased names *)
   let sort_files files =
-    List.sort
+    List.stable_sort
       (fun (a : Tui_feature.diff_file) (b : Tui_feature.diff_file) ->
-        match
-          String.compare
-            (String.lowercase_ascii a.file)
-            (String.lowercase_ascii b.file)
-        with
-        | 0 -> String.compare a.file b.file
-        | order -> order)
+        Fuzzy.locale_compare a.file b.file)
       files
   in
   (* git.ts track(undefined): no HEAD yet, every status entry
@@ -1910,6 +1915,8 @@ let diff_files_of_source ~directory ~mode ?base () =
                    let _, patch_text, _ =
                      Worktree.git_run ~cwd:directory
                        [
+                         "-c";
+                         "core.quotepath=false";
                          "diff";
                          "--no-index";
                          "--patch";

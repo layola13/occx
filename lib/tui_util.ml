@@ -1957,22 +1957,33 @@ let language_extensions =
     (".typ", "typst"); (".typc", "typst");
   ]
 
-let filetype = function
+let filetype ?(windows = Platform.is_windows) = function
   | None | Some "" -> Some "none"
   | Some input ->
       (* Node path.extname: trailing separators are ignored, the
          extension is the last dot of the basename and what
          follows, and it is "" when the basename has no dot or
          its only dot leads (".ml", "makefile") -- so the table's
-         bare "makefile" entry only fires for "x.makefile" *)
+         bare "makefile" entry only fires for "x.makefile".
+         util/filetype.ts imports node:path, whose extname is
+         platform-flavoured: on Windows a backslash is also a
+         separator, so "C:\\a\\b.ml\\" has extname ".ml" and
+         "C:\\a.ml\\b" has none, where the POSIX reading kept
+         the whole string as the basename. *)
+      let separator c = c = '/' || (windows && c = '\\') in
       let trimmed =
         let rec go i =
-          if i > 0 && input.[i - 1] = '/' then go (i - 1) else i
+          if i > 0 && separator input.[i - 1] then go (i - 1) else i
         in
         String.sub input 0 (go (String.length input))
       in
       let base =
-        match String.rindex_opt trimmed '/' with
+        let rec rindex i =
+          if i < 0 then None
+          else if separator trimmed.[i] then Some i
+          else rindex (i - 1)
+        in
+        match rindex (String.length trimmed - 1) with
         | Some i ->
             String.sub trimmed (i + 1) (String.length trimmed - i - 1)
         | None -> trimmed

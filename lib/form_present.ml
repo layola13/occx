@@ -375,35 +375,52 @@ let focus_tab view tab =
         text = text_for view field;
       }
 
+(* Object.fromEntries (formInitialValues, reply): a repeated
+   field key keeps its first position and takes the last value,
+   and integer-like keys order numerically before string keys. *)
+let from_entries entries =
+  Model_preference.js_order
+    (List.fold_left
+       (fun acc (key, value) ->
+         if List.mem_assoc key acc then
+           List.map
+             (fun (other, existing) ->
+               if other = key then (other, value) else (other, existing))
+             acc
+         else acc @ [ (key, value) ])
+       [] entries)
+
 let create_view ~title ~fields =
   (* util/form.ts formInitialValues: answer fields (never
      external) start from their typed default as-is *)
   let answers =
-    List.filter_map
-      (fun (field : field) ->
-        match field.default with
-        | Some default when field.type_ <> "external" ->
-            Some (field.key, default)
-        | _ -> None)
-      fields
+    from_entries
+      (List.filter_map
+         (fun (field : field) ->
+           match field.default with
+           | Some default when field.type_ <> "external" ->
+               Some (field.key, default)
+           | _ -> None)
+         fields)
   in
   (* formInitialValues custom: a string-options custom field
      whose default is not a configured option starts with that
      default in the custom input. *)
   let custom =
-    List.filter_map
-      (fun (field : field) ->
-        match field.default with
-        | Some (Json.String default)
-          when field.type_ = "string" && field.has_options
-               && field.custom
-               && not
-                    (List.exists
-                       (fun (value, _, _) -> value = default)
-                       field.options) ->
-            Some (field.key, default)
-        | _ -> None)
-      fields
+    from_entries
+      (List.filter_map
+         (fun (field : field) ->
+           match field.default with
+           | Some (Json.String default)
+             when field.type_ = "string" && field.has_options
+                  && field.custom
+                  && not
+                       (List.exists
+                          (fun (value, _, _) -> value = default)
+                          field.options) ->
+               Some (field.key, default)
+           | _ -> None)
+         fields)
   in
   let view =
     focus_tab
@@ -644,12 +661,16 @@ let answered_count view =
            && validate_field view field = None)
        (active_fields view))
 
-(* form.tsx reply(): only active fields' defined answers. *)
+(* form.tsx reply(): Object.fromEntries over only active
+   fields' defined answers. *)
 let reply_answers view =
-  List.filter_map
-    (fun (field : field) ->
-      Option.map (fun value -> (field.key, value)) (answer_of view field.key))
-    (active_fields view)
+  from_entries
+    (List.filter_map
+       (fun (field : field) ->
+         Option.map
+           (fun value -> (field.key, value))
+           (answer_of view field.key))
+       (active_fields view))
 
 let advance view =
   if single view then
