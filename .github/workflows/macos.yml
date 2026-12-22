@@ -1,7 +1,7 @@
 name: macos-arm64
 on:
   push:
-    branches: [windows]
+    branches: [main, windows]
   workflow_dispatch:
 jobs:
   build:
