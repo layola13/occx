@@ -149,7 +149,9 @@ jobs:
     # (SELinux exec, linker namespaces).  Non-blocking until
     # it is proven stable in CI.
     needs: package
-    runs-on: ubuntu-24.04
+    # arm64 image on an x86_64 runner never boots (device not
+    # found, run 50969780393); try the native arm64 runner.
+    runs-on: ubuntu-24.04-arm
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
