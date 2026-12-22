@@ -387,6 +387,15 @@ let logo_line ?color ~width state index =
    (base bold); otherwise side by side with gap 1. *)
 let go_right = [ "    "; "█▀▀█"; "█__█"; "▀▀▀▀" ]
 
+(* routes/home.tsx logoWidth: the rendered logo box width the
+   update notification centers under (full 39, stacked 19,
+   go 4, hidden under height 12) *)
+let logo_width ~width ~height =
+  if height < 12 then 0
+  else if width < 22 then 4
+  else if width < 44 then 19
+  else 39
+
 let logo_block ?color ~width ~height state =
   if height < 12 then []
   else if width < 22 then
