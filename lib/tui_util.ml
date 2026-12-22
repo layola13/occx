@@ -2498,49 +2498,38 @@ type added_patch_chunk = {
 let split_added_patch patch size =
   if size <= 0 then None
   else
-  (* ui/diff.rs split_added: the FIRST line starting
-     "@@ -0,0 +1," decides -- the count is the text before its
-     first " @@" parsed as a Rust usize (a leading '+' is
-     accepted), and a malformed, missing or overflowing count
-     yields None even when a later header would split cleanly.
-     N=0 matches the line count only when the body is exactly
-     the no-newline marker (the marker pops, leaving zero lines
-     and zero chunks); an empty body slice is [""] and never
-     matches, so a header on the final line never splits. *)
+  (* util/diff.ts splitAddedPatch: the first line matching
+     /^@@ -0,0 \+1,(\d+) @@[^\n]*\n/m decides -- a malformed
+     earlier header line is skipped, not fatal (cli-rs ui/diff.rs
+     let the first "@@ -0,0 +1," line block a later clean one and
+     accepted a leading '+' in the count; the TS TUI is the
+     shipped surface, align to TS).  The count is a JS Number, so
+     an overflowing count simply never equals the body length. *)
   let lines_all = String.split_on_char '\n' patch in
   let total = List.length lines_all in
-  let parse_count text =
-    let digits =
-      if starts_with "+" text then
-        String.sub text 1 (String.length text - 1)
-      else text
-    in
-    if
-      digits <> ""
-      && String.for_all (fun c -> c >= '0' && c <= '9') digits
-    then int_of_string_opt digits
-    else None
+  let header_count line =
+    if not (starts_with "@@ -0,0 +1," line) then None
+    else
+      let len = String.length line in
+      let rec digits j =
+        if j < len && line.[j] >= '0' && line.[j] <= '9' then
+          digits (j + 1)
+        else j
+      in
+      let stop = digits 11 in
+      if stop = 11 || stop + 3 > len || String.sub line stop 3 <> " @@"
+      then None
+      else
+        Some
+          (float_of_string (String.sub line 11 (stop - 11)))
   in
   let rec find_header index = function
     | [] -> None
-    | line :: rest ->
-        if starts_with "@@ -0,0 +1," line then
-          if index >= total - 1 then None
-          else
-            let after = String.sub line 11 (String.length line - 11) in
-            (* split_once(" @@"): the first occurrence *)
-            let rec seek i =
-              if i + 3 > String.length after then None
-              else if String.sub after i 3 = " @@" then Some i
-              else seek (i + 1)
-            in
-            (match seek 0 with
-             | None -> None
-             | Some i -> (
-                 match parse_count (String.sub after 0 i) with
-                 | Some count -> Some (index, count)
-                 | None -> None))
-        else find_header (index + 1) rest
+    | line :: rest -> (
+        (* the regex needs the header line's terminating \n *)
+        match header_count line with
+        | Some count when index < total - 1 -> Some (index, count)
+        | _ -> find_header (index + 1) rest)
   in
   match find_header 0 lines_all with
   | None -> None
@@ -2548,9 +2537,11 @@ let split_added_patch patch size =
       let body =
         List.filteri (fun i _ -> i > header_index) lines_all
       in
+      (* slice.replace(/\n$/, ""): one trailing newline goes; an
+         empty slice still splits to [""] *)
       let body =
         match List.rev body with
-        | "" :: rest -> List.rev rest
+        | "" :: (_ :: _ as rest) -> List.rev rest
         | _ -> body
       in
       let marker, body =
@@ -2561,11 +2552,11 @@ let split_added_patch patch size =
         | _ -> (None, body)
       in
       if
-        List.length body <> count
-        || (count = 0 && marker = None)
+        float_of_int (List.length body) <> count
         || List.exists (fun line -> not (starts_with "+" line)) body
       then None
       else
+        let count = List.length body in
         let prefix_lines =
           List.filteri (fun i _ -> i < header_index) lines_all
         in
@@ -2643,87 +2634,64 @@ let parse_hunk_header line =
         | _ -> None)
     | _ -> None
 
-(* ui/diff.rs last_line: the gutter's widest line number reads
-   every line shaped "@@ -<old> +<new> @@" (first " +" and
-   first " @@" splits), each range start[,count] parsed as a
-   Rust i64 -- a leading sign is accepted, overflow or junk
-   drops the whole line -- folded from 1. This is wider than
-   is_hunk_header: "@@ -+1000 +1 @@" starts no hunk yet still
-   widens the gutter to four digits. *)
-let diff_last_line patch =
-  let parse_i64 text =
-    let digits =
-      if starts_with "+" text || starts_with "-" text then
-        String.sub text 1 (String.length text - 1)
-      else text
-    in
-    if
-      digits = ""
-      || not
-           (String.for_all (fun c -> c >= '0' && c <= '9') digits)
-    then None
-    else
-      match Int64.of_string_opt text with
-      | Some value -> Some value
-      | None -> None
-  in
-  let range_end range =
-    let start, count =
-      match String.index_opt range ',' with
-      | Some index ->
-          ( String.sub range 0 index,
-            String.sub range (index + 1)
-              (String.length range - index - 1) )
-      | None -> (range, "1")
-    in
-    match (parse_i64 start, parse_i64 count) with
-    | Some start, Some count ->
-        (* i64 addition wraps in release Rust *)
-        Some (Int64.sub (Int64.add start count) 1L)
-    | _ -> None
-  in
-  let split_once needle text =
-    let nlen = String.length needle in
-    let rec seek i =
-      if i + nlen > String.length text then None
-      else if String.sub text i nlen = needle then
-        Some
-          ( String.sub text 0 i,
-            String.sub text (i + nlen)
-              (String.length text - i - nlen) )
-      else seek (i + 1)
-    in
-    seek 0
-  in
-  (* Rust str::lines: a trailing \r before \n is stripped,
-     which only matters inside the last range's count *)
-  let lines =
-    let parts = String.split_on_char '\n' patch in
-    let last = List.length parts - 1 in
-    List.mapi
-      (fun index line ->
-        let len = String.length line in
-        if index < last && len > 0 && line.[len - 1] = '\r' then
-          String.sub line 0 (len - 1)
-        else line)
-      parts
-  in
-  List.fold_left
-    (fun acc line ->
-      if not (starts_with "@@ -" line) then acc
+(* component/patch-diff.tsx gutter minDigits: over every line
+   matching /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm the
+   widest end (start + count - 1, count defaulting to 1) on either
+   side, floored at 1; the width is String(that JS Number).length,
+   so a huge header prints in exponent form ("1e+21" is five
+   cells, Infinity eight).  cli-rs ui/diff.rs last_line read a
+   wider signed/junk-tolerant shape; the TS TUI is the shipped
+   surface, align to TS. *)
+let diff_gutter_digits patch =
+  let header_ends line =
+    let len = String.length line in
+    let digits i =
+      let rec go j =
+        if j < len && line.[j] >= '0' && line.[j] <= '9' then
+          go (j + 1)
+        else j
+      in
+      let stop = go i in
+      if stop = i then None
       else
-        let rest = String.sub line 4 (String.length line - 4) in
-        match split_once " +" rest with
-        | None -> acc
-        | Some (old_range, rest) -> (
-            match split_once " @@" rest with
-            | None -> acc
-            | Some (new_range, _) -> (
-                match (range_end old_range, range_end new_range) with
-                | Some old_end, Some new_end ->
-                    Int64.max acc (Int64.max old_end new_end)
-                | _ -> acc)))
-    1L lines
+        Some
+          ( float_of_string (String.sub line i (stop - i)),
+            stop )
+    in
+    let range i =
+      match digits i with
+      | None -> None
+      | Some (start, j) ->
+          if j < len && line.[j] = ',' then
+            match digits (j + 1) with
+            | Some (count, k) -> Some (start, count, k)
+            | None -> None
+          else Some (start, 1., j)
+    in
+    if not (starts_with "@@ -" line) then None
+    else
+      match range 4 with
+      | Some (old_start, old_count, j)
+        when j + 2 < len && line.[j] = ' ' && line.[j + 1] = '+' -> (
+          match range (j + 2) with
+          | Some (new_start, new_count, k)
+            when k + 2 < len && String.sub line k 3 = " @@" ->
+              Some
+                ( old_start +. old_count -. 1.,
+                  new_start +. new_count -. 1. )
+          | _ -> None)
+      | _ -> None
+  in
+  let widest =
+    List.fold_left
+      (fun acc line ->
+        match header_ends line with
+        | Some (old_end, new_end) ->
+            max acc (max old_end new_end)
+        | None -> acc)
+      1. (String.split_on_char '\n' patch)
+  in
+  String.length (Json.js_number_text widest)
 
 (* splitRows: visual rows of one hunk in split view; context and
    blank lines take one row, "\ No newline" none, and a run of
