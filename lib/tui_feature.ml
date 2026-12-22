@@ -499,6 +499,183 @@ let move_patch_file_index indexes current offset =
 
 let show_file_tree enabled file_count = enabled && file_count > 0
 
+(* ui/file-path.tsx truncateFilePath: keep the basename (with its
+   extension) and as many trailing parent segments as fit behind
+   an ellipsis prefix; a segment that only partly fits is cut
+   with its own ellipsis when more than one column remains. *)
+let take_start width text = Tui.truncate width text
+
+let take_end width text =
+  (* grapheme-naive tail take by display width *)
+  let rec drop text =
+    if Tui.text_width text <= width then text
+    else
+      let n = String.length text in
+      if n = 0 then text
+      else
+        let rec start i =
+          if i >= n then n
+          else if Char.code text.[i] land 0xC0 <> 0x80 then i
+          else start (i + 1)
+        in
+        drop (String.sub text (start 1) (n - start 1))
+  in
+  if width <= 0 then "" else drop text
+
+let truncate_basename value max_width =
+  if Tui.text_width value <= max_width then value
+  else if max_width <= 1 then take_start max_width "…"
+  else
+    let dot =
+      let rec find i =
+        if i < 0 then -1
+        else if value.[i] = '.' then i
+        else find (i - 1)
+      in
+      find (String.length value - 1)
+    in
+    let extension =
+      if dot > 0 then String.sub value dot (String.length value - dot)
+      else ""
+    in
+    let extension_width = Tui.text_width extension in
+    if extension_width >= max_width then
+      "…" ^ take_end (max_width - 1) extension
+    else
+      let stem =
+        if extension = "" then value else String.sub value 0 dot
+      in
+      take_start (max_width - extension_width - 1) stem
+      ^ "…" ^ extension
+
+let truncate_file_path value max_width =
+  if max_width <= 0 then ""
+  else if Tui.text_width value <= max_width then value
+  else
+    let is_drive =
+      String.length value >= 3
+      && ((value.[0] >= 'A' && value.[0] <= 'Z')
+          || (value.[0] >= 'a' && value.[0] <= 'z'))
+      && value.[1] = ':'
+      && (value.[2] = '\\' || value.[2] = '/')
+    in
+    let is_unc =
+      String.length value >= 2
+      && ((value.[0] = '\\' && value.[1] = '\\')
+          || (value.[0] = '/' && value.[1] = '/'))
+    in
+    let has_slash = String.contains value '/' in
+    let has_backslash = String.contains value '\\' in
+    let windows = is_drive || is_unc || ((not has_slash) && has_backslash) in
+    let separator =
+      if is_drive then String.make 1 value.[2]
+      else if is_unc && value.[0] = '/' then "/"
+      else if windows then "\\"
+      else "/"
+    in
+    let root, source =
+      if is_drive then
+        ( String.sub value 0 2 ^ separator,
+          String.sub value 3 (String.length value - 3) )
+      else if is_unc then
+        let rest = String.sub value 2 (String.length value - 2) in
+        let split_char = if windows && value.[0] = '\\' then '\\' else '/' in
+        (match
+           String.split_on_char split_char rest
+           |> List.filter (fun part -> part <> "")
+         with
+         | server :: share :: tail ->
+             let root =
+               String.sub value 0 2 ^ server ^ separator ^ share
+               ^ separator
+             in
+             (root, String.concat separator tail)
+         | _ -> (String.sub value 0 2, rest))
+      else if starts_with value "/" then
+        ("/", String.sub value 1 (String.length value - 1))
+      else ("", value)
+    in
+    let segments =
+      (if windows then
+         String.split_on_char '\\' source
+         |> List.concat_map (String.split_on_char '/')
+       else String.split_on_char '/' source)
+      |> List.filter (fun part -> part <> "")
+    in
+    let basename =
+      match List.rev segments with last :: _ -> last | [] -> value
+    in
+    if List.length segments < 2 then
+      let root_width = Tui.text_width root in
+      if root_width >= max_width then take_start max_width root
+      else root ^ truncate_basename basename (max_width - root_width)
+    else
+      let prefix = root ^ "…" ^ separator in
+      let basename_width = max_width - Tui.text_width prefix in
+      if basename_width <= 0 then take_start max_width prefix
+      else
+        let compact = truncate_basename basename basename_width in
+        if compact <> basename then prefix ^ compact
+        else
+          let separator_width = Tui.text_width separator in
+          let rec go selected width = function
+            | [] -> selected
+            | segment :: rest ->
+                let next = Tui.text_width segment + separator_width in
+                if width + next > max_width then
+                  let available = max_width - width - separator_width in
+                  if available > 1 then
+                    (take_start (available - 1) segment ^ "…") :: selected
+                  else selected
+                else go (segment :: selected) (width + next) rest
+          in
+          let parents =
+            List.rev segments |> List.tl |> List.rev
+          in
+          let selected =
+            go [ basename ]
+              (Tui.text_width (prefix ^ basename))
+              (List.rev parents)
+          in
+          prefix ^ String.concat separator selected
+
+(* diff-viewer-file-tree.tsx truncateDirectoryChain: collapsed
+   chains drop whole leading segments ("a/b/c/d" -> "…/c/d"). *)
+let truncate_directory_chain name max_width =
+  if Tui.text_width name <= max_width then name
+  else
+    let rec go kept width = function
+      | [] -> kept
+      | segment :: rest ->
+          let next =
+            Tui.text_width segment + if kept = [] then 0 else 1
+          in
+          if width + next > max_width then kept
+          else go (segment :: kept) (width + next) rest
+    in
+    let kept =
+      go [] (Tui.text_width "…/")
+        (List.rev (String.split_on_char '/' name))
+    in
+    if kept = [] then truncate_file_path name max_width
+    else "…/" ^ String.concat "/" kept
+
+(* diff-viewer-file-tree.tsx fileTreeRowStatus *)
+let tree_row_status (files : diff_file list) row ~reviewed =
+  match row.row_file_index with
+  | None -> ""
+  | Some index ->
+      if reviewed then "✓"
+      else
+        match List.nth_opt files index with
+        | Some file -> (
+            match file.status with
+            | "modified" -> "M"
+            | "added" -> "A"
+            | "deleted" -> "D"
+            | _ -> "?")
+        | None -> "?"
+
 (* diff-viewer.tsx layout constants: FILE_TREE_MIN_WIDTH 30,
    FULL_INSET 2, SESSION_PANEL_SPLIT_MIN_WIDTH 108 (64+44);
    narrower full screens use the compact panel layout (no file
@@ -526,6 +703,29 @@ let diff_needs_base mode = mode = "branch" || mode = "committed"
 (* DiffViewerContent body switch: loading, error, unavailable,
    empty, else the patch list. Error wording splits on whether a
    base is still missing for a base-needing source. *)
+(* A load failure after a base was reported (selected or
+   resolved) reads "Base or diff unavailable" in the header but
+   the body says reopen, not choose-a-base (diff-viewer.tsx:
+   the choose wording is only for !sourceBase). The reported
+   base rides in the detail string after a control separator so
+   the source dialog can still name it and the base picker can
+   mark its ref current. *)
+let diff_detail_error ?reported () =
+  match reported with
+  | None -> "Base or diff unavailable"
+  | Some (name, ref_) ->
+      "Base or diff unavailable\001" ^ name ^ "\001" ^ ref_
+
+let diff_detail_reported detail =
+  match String.split_on_char '\001' detail with
+  | [ "Base or diff unavailable"; name; ref_ ] -> Some (name, ref_)
+  | _ -> None
+
+let diff_detail_display detail =
+  match diff_detail_reported detail with
+  | Some _ -> "Base or diff unavailable"
+  | None -> detail
+
 type diff_body_state =
   | Diff_loading
   | Diff_error of string
@@ -535,11 +735,16 @@ type diff_body_state =
 
 let diff_body_state ~loading ~mode ~detail ~file_count =
   if loading then Diff_loading
-  else if detail = Some "Diff unavailable"
-          || detail = Some "Base or diff unavailable"
+  else if
+    detail = Some "Diff unavailable"
+    || (match detail with
+        | Some detail ->
+            diff_detail_display detail = "Base or diff unavailable"
+        | None -> false)
   then
     Diff_error
-      (if diff_needs_base mode && detail <> Some "Diff unavailable"
+      (if
+         diff_needs_base mode && detail = Some "Base or diff unavailable"
        then
          "Could not load diff. Choose a base branch from Diff source, \
           or select Uncommitted."
@@ -567,7 +772,12 @@ let diff_source_detail ~loading ~mode ~detail =
       if detail = Some "Diff unavailable" then detail else None
   | "working" -> Some "vs HEAD"
   | _ ->
-      if detail = Some "Base or diff unavailable" then detail
+      if
+        match detail with
+        | Some detail ->
+            diff_detail_display detail = "Base or diff unavailable"
+        | None -> false
+      then Some "Base or diff unavailable"
       else if loading then Some "Resolving diff…"
       else detail
 
@@ -937,7 +1147,7 @@ let plugin_entries_of_infos (infos : Plugin.info list) =
    excluded from its own list. *)
 let builtin_tui_plugins =
   [
-    "opencode.diff";
+    "opencode.diffs";
     "opencode.stats";
     "opencode.home";
     "opencode.session";

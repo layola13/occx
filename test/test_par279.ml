@@ -272,23 +272,23 @@ let () =
   in
   let state = Tui_app.set_terminal_entries state entries in
   let state, _ = Tui_app.dispatch_command state "terminal.select" in
-  check "visible terminal preselected" (state.Tui_app.screen_scroll = 1);
+  check "visible terminal preselected" (state.Tui_app.composer.Tui_sidebar.selected = 1);
   let down = `Key (`Arrow `Down, []) in
   let up = `Key (`Arrow `Up, []) in
   let state, _ = step state down in
-  check "down to new terminal" (state.Tui_app.screen_scroll = 2);
+  check "down to new terminal" (state.Tui_app.composer.Tui_sidebar.selected = 2);
   let state, _ = step state down in
-  check "down wraps to first" (state.Tui_app.screen_scroll = 0);
+  check "down wraps to first" (state.Tui_app.composer.Tui_sidebar.selected = 0);
   let state, _ = step state up in
-  check "up wraps to new terminal" (state.Tui_app.screen_scroll = 2);
+  check "up wraps to new terminal" (state.Tui_app.composer.Tui_sidebar.selected = 2);
   (* nothing visible: nothing selected, select is a no-op *)
   let state = make_state () in
   let state = Tui_app.set_terminal_entries state entries in
   let state, _ = Tui_app.dispatch_command state "terminal.select" in
-  check "no visible terminal, no selection" (state.Tui_app.screen_scroll = -1);
+  check "no visible terminal, no selection" (state.Tui_app.composer.Tui_sidebar.selected = -1);
   let state, action = step state enter in
   check "select with no selection is a no-op" (action = Tui_app.Continue);
   let state, _ = step state up in
   check "up from none lands on new terminal"
-    (state.Tui_app.screen_scroll = 2);
+    (state.Tui_app.composer.Tui_sidebar.selected = 2);
   print_endline "test_par279 ok"

@@ -1393,51 +1393,258 @@ let diff_files_of_directory directory =
       ignore (Unix.close_process_in channel);
       Tui_feature.parse_patch (Buffer.contents buffer)
 
-(* diff-viewer sources (diff-viewer.tsx + vcs.diff modes):
-   working = vs HEAD, branch = merge-base(default branch, HEAD)
-   vs working tree, committed = merge-base vs HEAD, turn =
-   session.diff (files the latest turn touched, vs HEAD).
-   Returns files + source detail ("vs <base>" / "vs HEAD" /
-   "Base not reported" when no base resolves). *)
+(* diff-viewer sources (diff-viewer.tsx + plugin/vcs/git.ts):
+   working = vs HEAD, branch/committed = merge-base(review base,
+   HEAD) vs working tree / HEAD, turn = session.diff. The review
+   base is vcs.base(): the branch this one was created from
+   (reflog), else the default branch when HEAD is on it; a
+   feature branch created from HEAD or a detached HEAD has no
+   base and the viewer asks the user to choose one. Returns
+   files + source detail. *)
 let git_text_of directory args =
   let code, stdout, _ = Worktree.git_run ~cwd:directory args in
   (code, String.trim stdout)
 
-let diff_base_of directory =
-  let candidates =
-    let code, ref_ =
-      git_text_of directory
-        [ "symbolic-ref"; "--short"; "refs/remotes/origin/HEAD" ]
-    in
-    (if code = 0 && ref_ <> "" then [ ref_ ] else [])
-    @ [ "origin/main"; "origin/master"; "main"; "master" ]
+let git_lines_of directory args =
+  let code, stdout, _ = Worktree.git_run ~cwd:directory args in
+  if code <> 0 then []
+  else
+    String.split_on_char '\n' stdout
+    |> List.map String.trim
+    |> List.filter (fun line -> line <> "")
+
+let diff_has_head directory =
+  match git_text_of directory [ "rev-parse"; "--verify"; "HEAD" ] with
+  | 0, _ -> true
+  | _ -> false
+
+(* git.ts defaultBranch: the primary remote's HEAD, else the
+   configured init.defaultBranch, else main, else master. *)
+let diff_default_branch directory =
+  let remotes = git_lines_of directory [ "remote" ] in
+  let primary =
+    if List.mem "origin" remotes then Some "origin"
+    else
+      match remotes with
+      | [ only ] -> Some only
+      | _ ->
+          if List.mem "upstream" remotes then Some "upstream"
+          else List.nth_opt remotes 0
   in
-  let current =
-    match git_text_of directory [ "branch"; "--show-current" ] with
-    | 0, name when name <> "" -> Some name
-    | _ -> None
-  in
-  List.find_map
-    (fun candidate ->
-      let name =
-        match String.index_opt candidate '/' with
-        | Some i when String.sub candidate 0 i = "origin" ->
-            String.sub candidate (i + 1) (String.length candidate - i - 1)
-        | _ -> candidate
-      in
-      if current = Some name && candidate = name then None
-      else
+  let from_remote =
+    match primary with
+    | None -> None
+    | Some remote -> (
         match
           git_text_of directory
-            [ "rev-parse"; "--verify"; "--quiet"; candidate ^ "^{commit}" ]
+            [ "symbolic-ref"; "refs/remotes/" ^ remote ^ "/HEAD" ]
         with
-        | 0, _ -> (
-            match git_text_of directory [ "merge-base"; candidate; "HEAD" ] with
-            | 0, merge_base when merge_base <> "" ->
-                Some (name, merge_base)
-            | _ -> None)
+        | 0, ref_ ->
+            let ref_ =
+              if
+                String.length ref_ > 13
+                && String.sub ref_ 0 13 = "refs/remotes/"
+              then String.sub ref_ 13 (String.length ref_ - 13)
+              else ref_
+            in
+            let prefix = remote ^ "/" in
+            if
+              String.length ref_ > String.length prefix
+              && String.sub ref_ 0 (String.length prefix) = prefix
+            then
+              Some
+                ( String.sub ref_ (String.length prefix)
+                    (String.length ref_ - String.length prefix),
+                  ref_ )
+            else None
         | _ -> None)
-    candidates
+  in
+  match from_remote with
+  | Some _ -> from_remote
+  | None ->
+      let locals =
+        git_lines_of directory
+          [ "for-each-ref"; "--format=%(refname:lstrip=2)"; "refs/heads" ]
+      in
+      let configured =
+        match git_text_of directory [ "config"; "init.defaultBranch" ] with
+        | 0, name when name <> "" && List.mem name locals ->
+            Some (name, name)
+        | _ -> None
+      in
+      (match configured with
+       | Some _ -> configured
+       | None ->
+           if List.mem "main" locals then Some ("main", "main")
+           else if List.mem "master" locals then Some ("master", "master")
+           else None)
+
+(* git.ts namedRef: a creation hint must identify a branch, not
+   HEAD, an object ID, or a revision expression. *)
+let diff_named_ref directory input =
+  let bad_char =
+    String.exists
+      (fun c ->
+        c = '~' || c = '^' || c = ':' || c = '@' || c = '{' || c = '}'
+        || c = ' ' || c = '\t' || c = '\n' || c = '\r')
+      input
+  in
+  let ends_head =
+    String.length input >= 5
+    && String.sub input (String.length input - 5) 5 = "/HEAD"
+  in
+  if input = "HEAD" || ends_head || bad_char then None
+  else
+    match
+      git_text_of directory
+        [
+          "rev-parse";
+          "--symbolic-full-name";
+          "--verify";
+          "--end-of-options";
+          input;
+        ]
+    with
+    | 0, ref_
+      when String.length ref_ > 11
+           && (String.sub ref_ 0 11 = "refs/heads/"
+               || (String.length ref_ > 13
+                   && String.sub ref_ 0 13 = "refs/remotes/"))
+           && not
+                (String.length ref_ >= 5
+                && String.sub ref_ (String.length ref_ - 5) 5 = "/HEAD") ->
+        (match
+           git_text_of directory
+             [ "rev-parse"; "--verify"; "--end-of-options"; ref_ ^ "^{commit}" ]
+         with
+         | 0, _ ->
+             let name =
+               if String.sub ref_ 0 11 = "refs/heads/" then
+                 String.sub ref_ 11 (String.length ref_ - 11)
+               else
+                 let rest =
+                   String.sub ref_ 13 (String.length ref_ - 13)
+                 in
+                 match String.index_opt rest '/' with
+                 | Some i ->
+                     String.sub rest (i + 1) (String.length rest - i - 1)
+                 | None -> rest
+             in
+             Some (name, ref_)
+         | _ -> None)
+    | _ -> None
+
+type diff_base_result =
+  | Diff_base_none (* no HEAD: vcs.base() is null *)
+  | Diff_base_error (* "Choose a review base" *)
+  | Diff_base of string * string (* name, ref *)
+
+(* git.ts base() *)
+let diff_base_of directory =
+  if not (diff_has_head directory) then Diff_base_none
+  else
+    let current =
+      match
+        git_text_of directory
+          [ "symbolic-ref"; "--quiet"; "--short"; "HEAD" ]
+      with
+      | 0, name when name <> "" -> Some name
+      | _ -> None
+    in
+    match current with
+    | None -> Diff_base_error
+    | Some current ->
+        let history =
+          git_lines_of directory
+            [
+              "reflog";
+              "show";
+              "--max-count=256";
+              "--format=%H%x00%gs";
+              "refs/heads/" ^ current;
+            ]
+          |> List.filter_map (fun line ->
+                 match String.index_opt line '\000' with
+                 | Some i ->
+                     let commit = String.sub line 0 i in
+                     let message =
+                       String.sub line (i + 1)
+                         (String.length line - i - 1)
+                     in
+                     let hex =
+                       commit <> ""
+                       && String.for_all
+                            (fun c ->
+                              (c >= '0' && c <= '9')
+                              || (c >= 'a' && c <= 'f'))
+                            commit
+                     in
+                     if hex then Some (commit, message) else None
+                 | None -> None)
+        in
+        let renamed =
+          List.exists
+            (fun (_, message) ->
+              String.length message >= 16
+              && String.sub message 0 16 = "Branch: renamed ")
+            history
+        in
+        let creation =
+          if renamed then None
+          else
+            List.find_opt
+              (fun (_, message) ->
+                String.length message >= 21
+                && String.sub message 0 21 = "branch: Created from ")
+              history
+        in
+        let from_reflog =
+          match creation with
+          | Some (commit, message) ->
+              let origin =
+                String.sub message 21 (String.length message - 21)
+              in
+              if origin = "" then None
+              else
+                (match diff_named_ref directory origin with
+                 | Some (name, ref_) when name <> current ->
+                     let ancestor ref_ =
+                       let len = String.length commit in
+                       len >= 40 && len <= 64
+                       &&
+                       match
+                         git_text_of directory
+                           [ "merge-base"; "--is-ancestor"; commit; ref_ ]
+                       with
+                       | 0, _ -> true
+                       | _ -> false
+                     in
+                     if ancestor "HEAD" && ancestor ref_ then
+                       Some (name, ref_)
+                     else None
+                 | _ -> None)
+          | None -> None
+        in
+        (match from_reflog with
+         | Some (name, ref_) -> Diff_base (name, ref_)
+         | None -> (
+             match diff_default_branch directory with
+             | Some (name, ref_) when current = name -> (
+                 match diff_named_ref directory ref_ with
+                 | Some (_, candidate_ref) -> Diff_base (name, candidate_ref)
+                 | None -> Diff_base_error)
+             | _ -> Diff_base_error))
+
+let diff_merge_base directory base_ref =
+  match
+    git_text_of directory
+      [ "rev-parse"; "--verify"; "--end-of-options"; base_ref ^ "^{commit}" ]
+  with
+  | 0, resolved when resolved <> "" -> (
+      match git_text_of directory [ "merge-base"; resolved; "HEAD" ] with
+      | 0, merge_base when merge_base <> "" -> Some merge_base
+      | _ -> None)
+  | _ -> None
 
 (* DiffBaseDialog branch list (vcs.branch.list, plugin/vcs/git.ts
    branches): local and remote names with the refs/heads|remotes
@@ -1614,24 +1821,172 @@ let diff_files_of_source ~directory ~mode ?(turn_files = []) ?base () =
                    }
            else None)
   in
+  (* git.ts files(): rows sort by file (localeCompare) *)
+  let sort_files files =
+    List.sort
+      (fun (a : Tui_feature.diff_file) (b : Tui_feature.diff_file) ->
+        match
+          String.compare
+            (String.lowercase_ascii a.file)
+            (String.lowercase_ascii b.file)
+        with
+        | 0 -> String.compare a.file b.file
+        | order -> order)
+      files
+  in
+  (* git.ts track(undefined): no HEAD yet, every status entry
+     diffs against /dev/null *)
+  let track_no_head () =
+    let _, porcelain, _ =
+      Worktree.git_run ~cwd:directory
+        [
+          "status";
+          "--porcelain=v1";
+          "--untracked-files=all";
+          "--no-renames";
+          "-z";
+          "--";
+          ".";
+        ]
+    in
+    String.split_on_char '\000' porcelain
+    |> List.filter_map (fun item ->
+           if String.length item < 4 then None
+           else
+             let code = String.sub item 0 2 in
+             let file = String.sub item 3 (String.length item - 3) in
+             if file = "" then None
+             else
+               let status =
+                 if code = "??" then "added"
+                 else if String.contains code 'U' then "modified"
+                 else if
+                   String.contains code 'A'
+                   && not (String.contains code 'D')
+                 then "added"
+                 else if
+                   String.contains code 'D'
+                   && not (String.contains code 'A')
+                 then "deleted"
+                 else "modified"
+               in
+               match untracked_too_large ~directory file with
+               | Some additions ->
+                   Some
+                     {
+                       Tui_feature.file;
+                       patch =
+                         Printf.sprintf
+                           "diff --git a/%s b/%s\nnew file mode 100644\n\
+                            --- /dev/null\n+++ b/%s\n"
+                           file file file;
+                       additions;
+                       deletions = 0;
+                       status;
+                     }
+               | None ->
+                   let _, patch_text, _ =
+                     Worktree.git_run ~cwd:directory
+                       [
+                         "diff";
+                         "--no-index";
+                         "--patch";
+                         "--no-ext-diff";
+                         "--no-renames";
+                         "--unified=1000000";
+                         "--";
+                         "/dev/null";
+                         file;
+                       ]
+                   in
+                   let additions =
+                     match Tui_feature.parse_patch patch_text with
+                     | [ parsed ] -> parsed.Tui_feature.additions
+                     | _ -> 0
+                   in
+                   Some
+                     {
+                       Tui_feature.file;
+                       patch = patch_text;
+                       additions;
+                       deletions = 0;
+                       status;
+                     })
+    |> sort_files
+  in
+  (* viewer loadBase + vcs.diff: a selected base is used as-is, a
+     reported base comes from vcs.base(); either failing to
+     merge-base is a load error, and no reported base at all is
+     the choose-a-base error (except no HEAD, where base is
+     null: branch tracks the working tree, committed is
+     unavailable). *)
+  let with_base committed =
+    let resolved =
+      match base with
+      | Some ref_ -> `Base (ref_, ref_)
+      | None -> (
+          match diff_base_of directory with
+          | Diff_base_none -> `None
+          | Diff_base_error -> `Error
+          | Diff_base (name, ref_) -> `Base (name, ref_))
+    in
+    match resolved with
+    | `Error -> ([], Some (Tui_feature.diff_detail_error ()))
+    | `None ->
+        if committed then ([], Some "Base not reported")
+        else (track_no_head (), Some "Base not reported")
+    | `Base (name, ref_) -> (
+        match diff_merge_base directory ref_ with
+        | None ->
+            ( [],
+              Some
+                (Tui_feature.diff_detail_error ~reported:(name, ref_) ()) )
+        | Some merge_base ->
+            if committed then
+              ( sort_files
+                  (patch
+                     [
+                       "diff";
+                       "--no-color";
+                       "--no-ext-diff";
+                       "--no-renames";
+                       "-U12";
+                       merge_base;
+                       "HEAD";
+                     ]),
+                Some ("vs " ^ name) )
+            else
+              let files =
+                patch
+                  [
+                    "diff";
+                    "--no-color";
+                    "--no-ext-diff";
+                    "--no-renames";
+                    "-U12";
+                    merge_base;
+                  ]
+              in
+              ( sort_files (files @ untracked_patch files),
+                Some ("vs " ^ name) ))
+  in
   match mode with
   | "working" ->
-      let files = patch [ "diff"; "--no-color"; "--no-ext-diff"; "--no-renames"; "-U12"; "HEAD" ] in
-      (files @ untracked_patch files, Some "vs HEAD")
-  | "committed" -> (
-      match
-        (match base with
-         | Some ref_ -> (
-             match git_text_of directory [ "merge-base"; ref_; "HEAD" ] with
-             | 0, merge_base when merge_base <> "" -> Some (ref_, merge_base)
-             | _ -> None)
-         | None -> diff_base_of directory)
-      with
-      | Some (name, merge_base) ->
-          ( patch
-              [ "diff"; "--no-color"; "--no-ext-diff"; "--no-renames"; "-U12"; merge_base; "HEAD" ],
-            Some ("vs " ^ name) )
-      | None -> ([], Some "Base not reported"))
+      if diff_has_head directory then
+        let files =
+          patch
+            [
+              "diff";
+              "--no-color";
+              "--no-ext-diff";
+              "--no-renames";
+              "-U12";
+              "HEAD";
+            ]
+        in
+        (sort_files (files @ untracked_patch files), Some "vs HEAD")
+      else (track_no_head (), Some "vs HEAD")
+  | "committed" -> with_base true
   | "turn" ->
       let files =
         if turn_files = [] then []
@@ -1646,22 +2001,7 @@ let diff_files_of_source ~directory ~mode ?(turn_files = []) ?base () =
                List.mem f.file turn_files)
       in
       (files @ untracked, None)
-  | _ -> (
-      (* branch (default): merge-base vs working tree + untracked *)
-      match
-        (match base with
-         | Some ref_ -> (
-             match git_text_of directory [ "merge-base"; ref_; "HEAD" ] with
-             | 0, merge_base when merge_base <> "" -> Some (ref_, merge_base)
-             | _ -> None)
-         | None -> diff_base_of directory)
-      with
-      | Some (name, merge_base) ->
-          let files = patch [ "diff"; "--no-color"; "--no-ext-diff"; "--no-renames"; "-U12"; merge_base ] in
-          (files @ untracked_patch files, Some ("vs " ^ name))
-      | None ->
-          let files = patch [ "diff"; "--no-color"; "--no-ext-diff"; "--no-renames"; "-U12"; "HEAD" ] in
-          (files @ untracked_patch files, Some "Base not reported"))
+  | _ -> with_base false
 
 (* session.diff turn files: paths edit/write/patch tools touched
    in the latest assistant turn (after the last user message),

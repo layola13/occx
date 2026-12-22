@@ -2888,6 +2888,16 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
     (* embedded terminal pane: pty registry + output buffer fed
        into the app VT screen on the loop tick *)
     let pty_registry = Pty.make_registry ~directory () in
+    (* terminals-tab.tsx rows: foregroundProcess ?? title *)
+    let running_terminal_entries () =
+      Pty.list pty_registry
+      |> List.filter (fun (i : Pty.info) -> i.status = "running")
+      |> List.map (fun (i : Pty.info) ->
+             ( i.id,
+               Option.value
+                 (Pty.foreground_process_of pty_registry i.id)
+                 ~default:i.title ))
+    in
     let pty_output = Buffer.create 8192 in
     let pty_current : string option ref = ref None in
     let pty_attachments : (string, Pty.attachment) Hashtbl.t =
@@ -4877,12 +4887,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                || starts "session.terminal:"
                || command = "terminal.toggle"
              then begin
-               let running_entries () =
-                 Pty.list pty_registry
-                 |> List.filter (fun (i : Pty.info) ->
-                        i.status = "running")
-                 |> List.map (fun (i : Pty.info) -> (i.id, i.title))
-               in
+               let running_entries = running_terminal_entries in
                let existing =
                  if starts "session.terminal:" then
                    Pty.get pty_registry (arg "session.terminal:")
@@ -6035,6 +6040,19 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
              let before_tick = !state in
              state := Tui_app.tick !state;
              if !state != before_tick then needs_draw := true;
+             (* session-terminals refresh: the terminals tab and
+                the visible pane track exits/foreground changes
+                even while the pane is hidden behind the composer *)
+             if
+               !state.Tui_app.terminal_active
+               || !state.Tui_app.composer.Tui_sidebar.open_
+             then begin
+               let entries = running_terminal_entries () in
+               if entries <> !state.Tui_app.terminal_entries then begin
+                 state := Tui_app.set_terminal_entries !state entries;
+                 needs_draw := true
+               end
+             end;
              if !state.Tui_app.terminal_active then begin
                Pty.poll pty_registry;
                if Buffer.length pty_output > 0 then begin

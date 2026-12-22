@@ -2314,6 +2314,9 @@ type composer = {
   (* entry id of the current session, painted with the selected
      (not focused) background in subagents/terminals tabs *)
   current_entry_id : string option;
+  (* visible terminal id, painted with the selected background
+     in the terminals tab (terminals-tab.tsx current) *)
+  current_terminal_id : string option;
   (* resolved keybind shortcuts for the footer hints, by command
      id; missing ids fall back to the keybind.ts defaults *)
   hint_shortcuts : (string * string) list;
@@ -2347,7 +2350,8 @@ let apply_subagent_filter composer =
 
 let create_composer ?(open_ = false) ?(registered = [ Subagents; Shell ])
     ?default_tab ?(entries = []) ?(entry_ids = []) ?(subagents_active = true)
-    ?(subagent_all = []) ?current_entry_id ?(hint_shortcuts = [])
+    ?(subagent_all = []) ?current_entry_id ?current_terminal_id
+    ?(hint_shortcuts = [])
     ?(theme = Tui_theme.default) ?(color_enabled = true) () =
   let registered =
     List.filter (fun id -> List.mem id registered) composer_tab_order
@@ -2373,6 +2377,7 @@ let create_composer ?(open_ = false) ?(registered = [ Subagents; Shell ])
       subagents_active;
       subagent_all;
       current_entry_id;
+      current_terminal_id;
       hint_shortcuts;
       theme;
       color_enabled;
@@ -2451,11 +2456,17 @@ type composer_action =
    selection leaves the viewport. *)
 let composer_clamp composer =
   let count = List.length (composer_entries composer) in
-  let selected = min composer.selected (max 0 (count - 1)) in
+  (* terminals-tab.tsx selection may be undefined (-1): no row is
+     preselected when no terminal is visible *)
+  let selected =
+    if composer.selected < 0 then -1
+    else min composer.selected (max 0 (count - 1))
+  in
   let scroll =
     let max_scroll = max 0 (count - 5) in
     let scroll = min (max 0 composer.scroll) max_scroll in
-    if selected < scroll then selected
+    if selected < 0 then scroll
+    else if selected < scroll then selected
     else if selected >= scroll + 5 then min max_scroll (selected - 4)
     else scroll
   in
@@ -2536,8 +2547,10 @@ let step_composer composer key =
           let count = List.length (composer_entries composer) in
           if count = 0 then (composer, Composer_continue)
           else
+            (* up from no selection lands on "+ New terminal" *)
             ( composer_move composer
-                ((composer.selected + count - 1) mod count),
+                (if composer.selected < 0 then count - 1
+                 else (composer.selected + count - 1) mod count),
               Composer_continue )
         else if composer.selected = 0 then
           ({ composer with open_ = false }, Close_composer)
@@ -2548,10 +2561,13 @@ let step_composer composer key =
         let count = List.length (composer_entries composer) in
         if count = 0 then (composer, Composer_continue)
         else
-          ( composer_move composer ((composer.selected + 1) mod count),
+          ( composer_move composer
+              (if composer.selected < 0 then 0
+               else (composer.selected + 1) mod count),
             Composer_continue )
     | Return ->
-        if composer_entries composer = [] then (composer, Composer_continue)
+        if composer_entries composer = [] || composer.selected < 0 then
+          (composer, Composer_continue)
         else
           (composer, Select_entry (composer.active_tab, composer.selected))
     | Ctrl_d ->
@@ -2636,10 +2652,14 @@ let render_composer ?color ~width composer =
                i >= composer.scroll && i < composer.scroll + 5)
         |> List.map (fun (i, entry) ->
                let selected = i = composer.selected in
+               let current_id =
+                 if composer.active_tab = Terminals then
+                   composer.current_terminal_id
+                 else composer.current_entry_id
+               in
                let current =
-                 (not selected)
-                 && composer.current_entry_id <> None
-                 && List.nth_opt entry_ids i = composer.current_entry_id
+                 (not selected) && current_id <> None
+                 && List.nth_opt entry_ids i = current_id
                in
                let visible = truncate inner (" " ^ entry) in
                if selected || current then
