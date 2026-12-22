@@ -138,7 +138,15 @@ let () =
   check "settle appends the restored prompt"
     (state.Tui_app.input.Tui_input.text = "second prompt");
   check "settle disarms" (state.Tui_app.interrupt_revert = None);
-  (* redo takes the restored prompt back *)
+  (* redo takes the restored prompt back (the settle idled the
+     turn; revert.clear rejects a busy session, par338) *)
+  let state =
+    {
+      state with
+      Tui_app.live =
+        { state.Tui_app.live with Tui_live.phase = Tui_live.Idle };
+    }
+  in
   let state, _ = Tui_app.dispatch_command state "session.redo" in
   check "redo clears revert and restored prompt"
     (session.Session.revert = None

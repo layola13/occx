@@ -2413,8 +2413,16 @@ let hooks_of_env (env : Tui_data.env) =
     on_fork =
       (fun state before ->
         let session = (Tui_app.tui state).Tui.session in
-        (* the live session may not be in the store yet *)
-        ignore (Session_store.put env.store session);
+        (* fork reads the server's history in the original: a
+           foreign owner's appends land first; the live session
+           may not be in the store yet *)
+        let session =
+          match Session_store.reload env.store (Session.id session) with
+          | Some reloaded -> reloaded
+          | None ->
+              ignore (Session_store.put env.store session);
+              session
+        in
         let restored, entry =
           match before with
           | Some message_id -> (
@@ -2448,7 +2456,13 @@ let hooks_of_env (env : Tui_data.env) =
     on_revert =
       (fun state message_id ->
         let session = (Tui_app.tui state).Tui.session in
-        ignore (Session_store.put env.store session);
+        let session =
+          match Session_store.reload env.store (Session.id session) with
+          | Some reloaded -> reloaded
+          | None ->
+              ignore (Session_store.put env.store session);
+              session
+        in
         let restored, entry =
           match Tui_app.message_by_id state message_id with
           | Some message ->
@@ -6349,7 +6363,22 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
            if Session_claim.foreign_active current_id then begin
              ignore (hooks.on_reload_session current_id);
              needs_draw := true
-           end
+           end;
+           (* An undo / esc take-back armed against the foreign
+              turn lands once ownership frees (the original's
+              session.wait), before the resume probe below can
+              re-drive the interrupted prompt. Persist the
+              staged/truncated session like a local settle. *)
+           let settled_state, persist =
+             Tui_app.settle_foreign_interrupt_revert !state
+           in
+           if settled_state != !state then begin
+             state := settled_state;
+             needs_draw := true
+           end;
+           (match persist with
+            | Some session -> hooks.on_turn_settled session
+            | None -> ())
          end;
          (match
             if

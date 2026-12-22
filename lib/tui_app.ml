@@ -966,6 +966,18 @@ let drive_running_ids () =
   with_registry_lock (fun () ->
       Hashtbl.fold (fun id _ acc -> id :: acc) drive_registry [])
 
+(* The original's execution.isActive(sessionID) for the viewed
+   session: a local drive, the live turn fold, or a foreign-owned
+   turn in another terminal (the shared server's execution there).
+   session/revert.ts stage/clear/commit reject busy sessions with
+   BusyError, and session.undo interrupts + waits before staging,
+   whoever owns the turn. *)
+let session_execution_active state =
+  let session_id = Session.id (tui state).Tui.session in
+  is_running state || drive_running session_id
+  || Session_claim.foreign_active session_id
+
+
 (* component/session-tabs.tsx detail(): sessionTabDetail of
    the project name (util/project.ts projectName) and, in a
    worktree on a non-default branch, "project ⎇ branch".
@@ -4702,6 +4714,12 @@ let show_toast ?now state toast =
 
 (* ui/toast.rs show_behind_kept: plugin toasts wait behind a
    kept host notice and behind every host toast *)
+let session_busy_toast state =
+  show_toast state
+    (Tui_screens.toast_make ~duration_ms:5000
+       ~variant:Tui_screens.Toast_error
+       ("Session is busy: " ^ Session.id (tui state).Tui.session))
+
 let show_toast_plugin ?now state toast =
   let now = Option.value now ~default:(Unix.gettimeofday () *. 1000.0) in
   {
@@ -8649,6 +8667,51 @@ let apply_interrupt_revert state session =
          | _ -> state)
   | _ -> state
 
+(* Foreign-owned settle: no local drive will reach the settle in
+   [drive_impl], so the host loop polls this while an undo /
+   take-back is armed against a turn another terminal owns. Once
+   ownership frees (the original's experimental.session.wait),
+   reload the history the owner appended, then stage/commit the
+   armed revert exactly as a local settle does. Returns the
+   session to persist when a revert landed. A local drive still
+   running keeps its own settle; the arm stays for it. *)
+let settle_foreign_interrupt_revert state =
+  match state.interrupt_revert with
+  | Some (session_id, message_id, _)
+    when (not (drive_running session_id))
+         && not (Session_claim.foreign_active session_id)
+         && not
+              (session_id = Session.id (tui state).Tui.session
+              && is_running state) -> (
+      let current = (tui state).Tui.session in
+      let reloaded =
+        try !reload_session_hook session_id with _ -> None
+      in
+      match (reloaded, session_id = Session.id current) with
+      | None, false ->
+          (* the armed session is gone from the store: disarm
+             rather than retry forever *)
+          ({ state with interrupt_revert = None }, None)
+      | reloaded, _ ->
+          let session = Option.value reloaded ~default:current in
+          let state =
+            if session == current then state
+            else
+              (* reload materialized a fresh object (the viewed
+                 copy was never in the store): adopt it without
+                 switch_session's draft stash/restore, the
+                 composer belongs to this same session *)
+              let app = state.live.app in
+              let tui = { app.tui with Tui.session } in
+              {
+                state with
+                live = { state.live with app = { app with tui } };
+              }
+          in
+          let state = apply_interrupt_revert state session in
+          (state, if message_id = "" then None else Some session))
+  | _ -> (state, None)
+
 (* Command dispatch: commands this layer can perform itself
    (dialogs, sidebar, composer, theme, exit, editor) are done;
    everything else is returned for the caller, as Tui_live does. *)
@@ -9427,6 +9490,11 @@ and dispatch_command state command =
          ([apply_interrupt_revert]), restoring its prompt to the
          composer either way. *)
       let session = (tui state).Tui.session in
+      (* the original judges the undo target on the server's
+         message list; a foreign owner's latest appends may not
+         have reached this copy yet *)
+      if Session_claim.foreign_active (Session.id session) then
+        ignore (try !reload_session_hook (Session.id session) with _ -> None);
       let pending =
         if session.Session.revert <> None then None
         else
@@ -9475,7 +9543,7 @@ and dispatch_command state command =
                        ~variant:Tui_screens.Toast_error "Nothing to undo"),
                   Continue )
             | Some message ->
-                if is_running state then
+                if session_execution_active state then
                   ( {
                       state with
                       interrupt_revert =
@@ -9506,6 +9574,10 @@ and dispatch_command state command =
       let session = (tui state).Tui.session in
       (match session.Session.revert with
        | None -> (state, Continue)
+       | Some _ when session_execution_active state ->
+           (* revert.clear rejects a busy session (BusyError):
+              the staged revert and the restored prompt stay *)
+           (session_busy_toast state, Continue)
        | Some revert ->
            let restored =
              Session.history session
@@ -11311,9 +11383,14 @@ let select_dialog state kind value =
           ( { state with fork_pending = true },
             Command ("session.fork:" ^ target) )
       | "session.revert" ->
-          (* caller stages the revert, then revert_settled
-             appends the restored prompt *)
-          (state, Command ("session.revert:" ^ target))
+          if session_execution_active state then
+            (* revert.stage rejects a busy session (BusyError):
+               dialog clears, the draft stays untouched *)
+            (session_busy_toast (close_dialog state), Continue)
+          else
+            (* caller stages the revert, then revert_settled
+               appends the restored prompt *)
+            (state, Command ("session.revert:" ^ target))
       | "message.copy" ->
           (state, Command ("message.copy:" ^ target))
       | "message.reply" -> (
@@ -26539,6 +26616,37 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          owner (drive_interrupt). *)
                       match state.live.Tui_live.interrupt_armed_at with
                       | Some armed when now -. armed <= 5. ->
+                          (* Same take-back as a local turn: the
+                             original's interrupt() judges only the
+                             composer/pending state, whoever owns
+                             the execution. The revert lands when
+                             ownership frees
+                             (settle_foreign_interrupt_revert); an
+                             undo already armed keeps its revert. *)
+                          if
+                            Session_claim.foreign_active
+                              (Session.id (tui state).Tui.session)
+                          then
+                            ignore
+                              (try
+                                 !reload_session_hook
+                                   (Session.id (tui state).Tui.session)
+                               with _ -> None);
+                          let state =
+                            if state.interrupt_revert <> None then state
+                            else
+                              {
+                                state with
+                                interrupt_revert =
+                                  Some
+                                    ( Session.id
+                                        (tui state).Tui.session,
+                                      Option.value
+                                        (interrupt_takeback_target state)
+                                        ~default:"",
+                                      true );
+                              }
+                          in
                           ( {
                               state with
                               live =
