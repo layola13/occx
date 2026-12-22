@@ -15003,38 +15003,9 @@ let go_connect_copy_value attempt =
       | None -> attempt.go_url)
   | None -> attempt.go_url
 
-let export_rows options =
-  [ "format"; "location" ]
-  @
-  match options.Tui_screens.export_format with
-  | Tui_screens.Export_markdown -> [ "thinking"; "tools" ]
-  | Tui_screens.Export_json -> [ "sanitize" ]
+let export_rows = Tui_screens.export_rows
 
-let export_change options row =
-  let open Tui_screens in
-  match row with
-  | "format" ->
-      {
-        options with
-        export_format =
-          (match options.export_format with
-           | Export_markdown -> Export_json
-           | Export_json -> Export_markdown);
-      }
-  | "location" ->
-      {
-        options with
-        export_location =
-          (match options.export_location with
-           | Export_project -> Export_temp
-           | Export_temp -> Export_project);
-      }
-  | "thinking" ->
-      { options with export_thinking = not options.export_thinking }
-  | "tools" -> { options with export_tools = not options.export_tools }
-  | "sanitize" ->
-      { options with export_sanitize = not options.export_sanitize }
-  | _ -> options
+let export_change = Tui_screens.export_change
 
 let export_legacy_order options =
   (match options.Tui_screens.export_format with
@@ -18746,8 +18717,14 @@ let feature_panel_lines state kind =
         Tui_pixel.alert_image ~new_designs:nd ~theme ~width ~height
           ~title:state.alert_title ~message:state.alert_message ()
     | Export_options ->
-        Tui_pixel.export_options_image ~new_designs:nd ~theme ~width
-          ~height state.export_options
+        if nd then
+          Tui_pixel.select_image ~new_designs:true ~theme ~width ~height
+            (Tui_screens.export_dialog ~theme
+               ~color_enabled:(tui state).Tui.color_enabled
+               ~selected_row:state.export_row state.export_options)
+        else
+          Tui_pixel.export_options_image ~new_designs:false ~theme ~width
+            ~height state.export_options
     | Export_result ->
         Tui_pixel.export_result_image ~new_designs:nd ~theme ~width
           ~height ~copied:state.export_copied ~path:state.export_path
@@ -21943,6 +21920,64 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                in
                ( open_panel { state with screen_scroll = offset } pkind,
                  Continue )
+           | (`Drag | `Press `Left | `Release)
+             when pkind = Export_options && new_designs state -> (
+               (* DialogExportOptionsList is a DialogSelect: mouse
+                  move/down moves to the row, mouse up on a row
+                  changes its value, footer copy/save trigger,
+                  backdrop/esc closes *)
+               let mouse_kind =
+                 match kind with
+                 | `Drag -> Tui_dialog.Mouse_move
+                 | `Press `Left -> Tui_dialog.Mouse_down
+                 | _ -> Tui_dialog.Mouse_up
+               in
+               let dialog =
+                 Tui_screens.export_dialog ~selected_row:state.export_row
+                   state.export_options
+               in
+               let dialog, action =
+                 Tui_dialog.mouse_step ~width:w ~height:h dialog
+                   mouse_kind ~x ~y
+               in
+               match action with
+               | Tui_dialog.Mouse_continue ->
+                   let row =
+                     match Tui_dialog.selected_option dialog with
+                     | Some item -> item.Tui_dialog.value
+                     | None -> state.export_row
+                   in
+                   ( open_panel { state with export_row = row }
+                       Export_options,
+                     Continue )
+               | Tui_dialog.Mouse_select row ->
+                   let options = export_change state.export_options row in
+                   let row =
+                     if List.mem row (export_rows options) then row
+                     else "format"
+                   in
+                   ( open_panel
+                       {
+                         state with
+                         export_options = options;
+                         export_row = row;
+                       }
+                       Export_options,
+                     Continue )
+               | Tui_dialog.Mouse_footer 0 ->
+                   ( close_dialog state,
+                     Export_confirm (state.export_options, "copy") )
+               | Tui_dialog.Mouse_footer _ ->
+                   ( close_dialog state,
+                     Export_confirm (state.export_options, "export") )
+               | Tui_dialog.Mouse_close
+                 when state.dialog_dismiss_blocked
+                      && not
+                           (Tui_dialog.close_at ~width:w ~height:h
+                              dialog ~x ~y) ->
+                   (state, Continue)
+               | Tui_dialog.Mouse_close -> (close_dialog state, Continue)
+               | Tui_dialog.Mouse_button _ -> (state, Continue))
            | `Drag | `Release ->
                let lines = feature_panel_lines state pkind in
                let link =
@@ -21964,11 +21999,28 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                         ->
                           [ ("  no  ", `Workspace "no");
                             ("  yes  ", `Workspace "yes") ]
+                      | Workspace_changes ->
+                          (* new-designs footer actions cancel/confirm
+                             carry onTrigger choose(no/yes) *)
+                          let title, key =
+                            state.workspace_changes_confirm
+                          in
+                          [ ("cancel esc", `Workspace_footer "no");
+                            (title ^ " " ^ key, `Workspace_footer "yes") ]
                       | Alert when new_designs state ->
                           [ ("ok enter", `Key 'M') ]
                       | Alert -> [ ("   ok   ", `Key 'M') ]
                       | Export_options when not (new_designs state) ->
-                          [ ((I18n.tr "Copy"), `Export "copy");
+                          (* legacy radio/checkbox rows click too:
+                             format sets active+format, a checkbox
+                             sets active and toggles *)
+                          [ ("Markdown", `Export_row "markdown");
+                            ("JSON", `Export_row "json");
+                            ("Include thinking", `Export_row "thinking");
+                            ("Include tools", `Export_row "tools");
+                            ( "Sanitize sensitive data",
+                              `Export_row "sanitize" );
+                            ((I18n.tr "Copy"), `Export "copy");
                             ((I18n.tr "Export"), `Export "export") ]
                       | Btw -> [ ("copy response", `Char 'c');
                                  ("✓ copied", `Char 'c') ]
@@ -21978,8 +22030,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       | Execute_panel ->
                           [ ("copy code", `Char 'c');
                             ("copy output", `Char 'o') ]
+                      | Export_result when new_designs state ->
+                          [ ("copy path", `Char 'c');
+                            ("copied \u{2713}", `Char 'c') ]
                       | Export_result ->
-                          [ ("copy path", `Char 'c') ]
+                          [ ("   Close   ", `Key 'M') ]
                       | _ -> []
                     in
                     let hit =
@@ -22008,6 +22063,34 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       when plain_click ->
                         ( close_dialog state,
                           Workspace_changes_choice choice )
+                    | `Release, Some (_, `Workspace_footer choice)
+                      when plain_click ->
+                        ( close_dialog state,
+                          Workspace_changes_choice choice )
+                    | `Release, Some (_, `Export_row row)
+                      when plain_click ->
+                        let options = state.export_options in
+                        let options =
+                          match row with
+                          | "markdown" | "json" ->
+                              {
+                                options with
+                                Tui_screens.export_active = row;
+                                export_format =
+                                  (if row = "markdown" then
+                                     Tui_screens.Export_markdown
+                                   else Tui_screens.Export_json);
+                              }
+                          | _ ->
+                              {
+                                (export_change options row) with
+                                Tui_screens.export_active = row;
+                              }
+                        in
+                        ( open_panel
+                            { state with export_options = options }
+                            Export_options,
+                          Continue )
                     | `Release, Some (_, `Export action)
                       when plain_click ->
                         ( close_dialog state,
@@ -23782,24 +23865,30 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   | Tui_dialog.Enter ->
                       ( close_dialog state,
                         Export_confirm (options, "export") )
-                  | Tui_dialog.Up | Tui_dialog.Ctrl_p ->
-                      ( open_panel
-                          {
-                            state with
-                            export_row =
-                              cycle_in (export_rows options)
-                                state.export_row (-1);
-                          }
-                          Export_options,
-                        Continue )
-                  | Tui_dialog.Down | Tui_dialog.Ctrl_n ->
-                      ( open_panel
-                          {
-                            state with
-                            export_row =
-                              cycle_in (export_rows options)
-                                state.export_row 1;
-                          }
+                  | _
+                    when bound state "dialog.select.prev" event
+                         || bound state "dialog.select.next" event
+                         || bound state "dialog.select.page_up" event
+                         || bound state "dialog.select.page_down" event
+                         || bound state "dialog.select.home" event
+                         || bound state "dialog.select.end" event ->
+                      (* DialogSelect navigation: moveSelection wrap
+                         (page keys jump to the opposite end, not
+                         modulo), home/end first/last row *)
+                      let dialog =
+                        Tui_screens.export_dialog
+                          ~selected_row:state.export_row options
+                      in
+                      let dialog, _ =
+                        Tui_dialog.step_bound state.screens.keybinds
+                          (event_key_string event) dialog key
+                      in
+                      let row =
+                        match Tui_dialog.selected_option dialog with
+                        | Some item -> item.Tui_dialog.value
+                        | None -> state.export_row
+                      in
+                      ( open_panel { state with export_row = row }
                           Export_options,
                         Continue )
                   | Tui_dialog.Left | Tui_dialog.Right
@@ -26599,9 +26688,15 @@ let image_of_state state =
         ~new_designs:(new_designs state) ~theme ~width ~height
         ~title:state.alert_title ~message:state.alert_message ()
   | Some (Export_options, _) ->
-      Tui_pixel.export_options_image ~base:(base ())
-        ~new_designs:(new_designs state) ~theme ~width ~height
-        state.export_options
+      if new_designs state then
+        Tui_pixel.select_image ~base:(base ()) ~new_designs:true ~theme
+          ~width ~height
+          (Tui_screens.export_dialog ~theme
+             ~color_enabled:(tui state).Tui.color_enabled
+             ~selected_row:state.export_row state.export_options)
+      else
+        Tui_pixel.export_options_image ~base:(base ())
+          ~new_designs:false ~theme ~width ~height state.export_options
   | Some (Export_result, _) ->
       Tui_pixel.export_result_image ~base:(base ())
         ~new_designs:(new_designs state) ~theme ~width ~height

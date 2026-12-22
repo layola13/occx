@@ -3074,7 +3074,8 @@ let alert_image ?base ?(new_designs = true) ~theme ~width ~height ~title
    legacy is the radio/checkbox form with right-aligned
    Copy/Export buttons padding 4 gap 1, the focused one on the
    focused background, the other on action.primary.base. *)
-let export_options_image ?base ?(new_designs = true) ~theme ~width ~height
+let export_options_image ?base ?(new_designs = true)
+    ?(selected_row = "format") ~theme ~width ~height
     (options : Tui_screens.export_options) =
   let bg = theme.Tui_theme.dialog_background_base in
   let bw = box_width ~width Tui_dialog.Medium in
@@ -3083,11 +3084,11 @@ let export_options_image ?base ?(new_designs = true) ~theme ~width ~height
     let include_label value = if value then "include" else "exclude" in
     let rows =
       [
-        ("Format", None,
+        ("format", "Format", None,
          match options.export_format with
          | Export_markdown -> "markdown"
          | Export_json -> "json");
-        ("Location", None,
+        ("location", "Location", None,
          match options.export_location with
          | Export_project -> "project"
          | Export_temp -> "temp");
@@ -3095,40 +3096,55 @@ let export_options_image ?base ?(new_designs = true) ~theme ~width ~height
       @ (match options.export_format with
          | Export_markdown ->
              [
-               ((I18n.tr "Thinking"), Some "Options", include_label options.export_thinking);
-               ((I18n.tr "Tools"), Some "Options", include_label options.export_tools);
+               ( "thinking",
+                 (I18n.tr "Thinking"),
+                 Some "Options",
+                 include_label options.export_thinking );
+               ( "tools",
+                 (I18n.tr "Tools"),
+                 Some "Options",
+                 include_label options.export_tools );
              ]
          | Export_json ->
              [
-               ( "Sanitize",
+               ( "sanitize",
+                 "Sanitize",
                  Some "Options",
                  if options.export_sanitize then "on" else "off" );
              ])
     in
     let body =
       rows
-      |> List.mapi (fun i (title, category, value) ->
+      |> List.mapi (fun i (id, title, category, value) ->
              let category_row =
                match category with
                | Some category
                  when i = 0
                       || (match List.nth_opt rows (i - 1) with
-                          | Some (_, previous, _) -> previous <> Some category
+                          | Some (_, _, previous, _) ->
+                              previous <> Some category
                           | None -> true) ->
-                   [
-                     row ~bg ~width:inner
-                       (text ~fg:theme.text_muted ~bg ~bold:true ~width:inner
-                          category);
-                   ]
+                   (* DialogSelectCategory paddingTop 1 unless first *)
+                   (if i = 0 then [] else [ fill ~width:inner ~height:1 bg ])
+                   @ [
+                       row ~bg ~width:inner
+                         (text ~fg:theme.text_muted ~bg ~bold:true
+                            ~width:inner category);
+                     ]
                | _ -> []
              in
+             (* DialogSelectChoice: only the selected row carries
+                the ‹ › markers, the rest pad the value *)
+             let active = id = selected_row in
              let value_img =
                I.hcat
                  [
-                   text ~fg:theme.text_muted ~bg ~width:2 "‹ ";
+                   text ~fg:theme.text_muted ~bg ~width:2
+                     (if active then "‹ " else "  ");
                    text ~fg:theme.text_base ~bg
                      ~width:(Tui.text_width value) value;
-                   text ~fg:theme.text_muted ~bg ~width:2 " ›";
+                   text ~fg:theme.text_muted ~bg ~width:2
+                     (if active then " ›" else "  ");
                  ]
              in
              category_row

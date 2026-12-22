@@ -3780,6 +3780,110 @@ type export_options = {
 let export_title = "Export session"
 let export_result_title = "Session exported"
 
+(* ui/dialog-export-options.tsx DialogExportOptionsList: a
+   DialogSelect (renderFilter off) whose rows are Format /
+   Location, then Thinking+Tools (markdown) or Sanitize (json)
+   under Options; the selected row's DialogSelectChoice reads
+   [‹ value ›], the rest pad the value to the same width.
+   Enter saves to file and c copies (footer primary), so the
+   generic select navigation (prev/next/page/home/end, mouse
+   move/down/up) applies to the rows. *)
+let export_rows options =
+  [ "format"; "location" ]
+  @
+  match options.export_format with
+  | Export_markdown -> [ "thinking"; "tools" ]
+  | Export_json -> [ "sanitize" ]
+
+let export_change options row =
+  match row with
+  | "format" ->
+      {
+        options with
+        export_format =
+          (match options.export_format with
+           | Export_markdown -> Export_json
+           | Export_json -> Export_markdown);
+      }
+  | "location" ->
+      {
+        options with
+        export_location =
+          (match options.export_location with
+           | Export_project -> Export_temp
+           | Export_temp -> Export_project);
+      }
+  | "thinking" ->
+      { options with export_thinking = not options.export_thinking }
+  | "tools" -> { options with export_tools = not options.export_tools }
+  | "sanitize" ->
+      { options with export_sanitize = not options.export_sanitize }
+  | _ -> options
+
+let export_dialog ?theme ?color_enabled ~selected_row options =
+  let include_label value = if value then "include" else "exclude" in
+  let rows =
+    [
+      ( "format",
+        "Format",
+        None,
+        match options.export_format with
+        | Export_markdown -> "markdown"
+        | Export_json -> "json" );
+      ( "location",
+        "Location",
+        None,
+        match options.export_location with
+        | Export_project -> "project"
+        | Export_temp -> "temp" );
+    ]
+    @ (match options.export_format with
+       | Export_markdown ->
+           [
+             ( "thinking",
+               I18n.tr "Thinking",
+               Some "Options",
+               include_label options.export_thinking );
+             ( "tools",
+               I18n.tr "Tools",
+               Some "Options",
+               include_label options.export_tools );
+           ]
+       | Export_json ->
+           [
+             ( "sanitize",
+               "Sanitize",
+               Some "Options",
+               if options.export_sanitize then "on" else "off" );
+           ])
+  in
+  let items =
+    List.map
+      (fun (value, title, category, choice) ->
+        Tui_dialog.make_item ~value ~title ?category
+          ~footer:
+            (if value = selected_row then "‹ " ^ choice ^ " ›"
+             else "  " ^ choice ^ "  ")
+          ~footer_overhang:2 ())
+      rows
+  in
+  let selected =
+    let rec find index = function
+      | [] -> 0
+      | (value, _, _, _) :: _ when value = selected_row -> index
+      | _ :: rest -> find (index + 1) rest
+    in
+    find 0 rows
+  in
+  let dialog =
+    Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
+      ~title:export_title ~title_placeholder:"Search"
+      ~render_filter:false
+      ~footer_actions:[ ("copy", "c"); ("save to file", "enter") ]
+      items
+  in
+  { dialog with Tui_dialog.selected; navigated = true }
+
 (* ---------- Toast (ui/toast.tsx) ---------- *)
 
 type toast_variant = Toast_info | Toast_success | Toast_warning | Toast_error
