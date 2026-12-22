@@ -66,7 +66,9 @@ let () =
   assert (contains text "┃  hello world");
   assert (contains text " skill  review ");
   assert (contains text " file  a.txt ");
-  assert (List.length lines = 5);
+  (* blank, text, blank (skills paddingTop), skill, blank
+     (files paddingTop), file, blank *)
+  assert (List.length lines = 7);
   (* empty user renders nothing *)
   assert (Tui_message.message_lines ~color:false ~width:40 (Message.user "  ")
           = []);

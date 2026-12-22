@@ -1850,7 +1850,7 @@ let switch_label ?models ?previous model =
       | Some name ->
           let variant =
             match model.variant with
-            | Some v when v <> "default" -> " (" ^ v ^ ")"
+            | Some v when v <> "default" && v <> "" -> " (" ^ v ^ ")"
             | _ -> ""
           in
           "Switched model to " ^ name ^ variant)

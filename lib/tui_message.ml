@@ -180,31 +180,70 @@ let replace_all ~pattern ~with_ s =
    then sibling args, then the URL host, keeping host + final
    segment where they fit. Non-HTTP summaries stay whole (the row
    truncates). *)
+(* JS replace(/\s+/g," "): \s is the full Unicode whitespace set
+   (tab..CR, space, NBSP, OGHAM, U+2000-200A, LS/PS, NNBSP,
+   MMSP, ideographic space, BOM), and one leading/trailing space
+   survives. Generic/execute summaries and the shell-completion
+   description collapse through this, so a vertical tab or NBSP
+   in an argument must not reach the terminal raw. *)
 let collapse_whitespace s =
-  let buf = Buffer.create (String.length s) in
+  let n = String.length s in
+  let is_js_space cp =
+    (cp >= 0x09 && cp <= 0x0d)
+    || cp = 0x20 || cp = 0xa0 || cp = 0x1680
+    || (cp >= 0x2000 && cp <= 0x200a)
+    || cp = 0x2028 || cp = 0x2029 || cp = 0x202f || cp = 0x205f
+    || cp = 0x3000 || cp = 0xfeff
+  in
+  (* decode one UTF-8 codepoint at [i]: (codepoint, byte length);
+     malformed bytes decode as themselves, one byte at a time *)
+  let decode i =
+    let b0 = Char.code s.[i] in
+    let cont j =
+      j < n && Char.code s.[j] land 0xc0 = 0x80
+    in
+    if b0 < 0x80 then (b0, 1)
+    else if b0 land 0xe0 = 0xc0 && cont (i + 1) then
+      ((b0 land 0x1f) lsl 6 lor (Char.code s.[i + 1] land 0x3f), 2)
+    else if b0 land 0xf0 = 0xe0 && cont (i + 1) && cont (i + 2) then
+      ( (b0 land 0x0f) lsl 12
+        lor ((Char.code s.[i + 1] land 0x3f) lsl 6)
+        lor (Char.code s.[i + 2] land 0x3f),
+        3 )
+    else if
+      b0 land 0xf8 = 0xf0 && cont (i + 1) && cont (i + 2) && cont (i + 3)
+    then
+      ( (b0 land 0x07) lsl 18
+        lor ((Char.code s.[i + 1] land 0x3f) lsl 12)
+        lor ((Char.code s.[i + 2] land 0x3f) lsl 6)
+        lor (Char.code s.[i + 3] land 0x3f),
+        4 )
+    else (b0, 1)
+  in
+  let buf = Buffer.create n in
   let pending = ref false in
-  String.iter
-    (fun c ->
-      if c = ' ' || c = '\t' || c = '\n' || c = '\r' then pending := true
+  let lead = ref false in
+  let trail = ref false in
+  let rec go i =
+    if i < n then begin
+      let cp, len = decode i in
+      if is_js_space cp then begin
+        if i = 0 then lead := true;
+        pending := true;
+        trail := true
+      end
       else begin
         if !pending && Buffer.length buf > 0 then Buffer.add_char buf ' ';
         pending := false;
-        Buffer.add_char buf c
-      end)
-    s;
-  (* JS replace(/\s+/g," ") keeps one leading/trailing space *)
-  let lead =
-    String.length s > 0
-    && (s.[0] = ' ' || s.[0] = '\t' || s.[0] = '\n' || s.[0] = '\r')
+        trail := false;
+        Buffer.add_substring buf s i len
+      end;
+      go (i + len)
+    end
   in
-  let trail =
-    String.length s > 0
-    &&
-    let c = s.[String.length s - 1] in
-    c = ' ' || c = '\t' || c = '\n' || c = '\r'
-  in
-  (if lead then " " else "") ^ Buffer.contents buf
-  ^ if trail && Buffer.length buf > 0 then " " else ""
+  go 0;
+  (if !lead then " " else "") ^ Buffer.contents buf
+  ^ if !trail && Buffer.length buf > 0 then " " else ""
 
 type http_url = { url_head : string; url_rest : string }
 
@@ -244,7 +283,43 @@ let parse_http_url value =
                 (String.length authority - at - 1)
           | None -> authority
         in
-        if host = "" || contains authority " " then None
+        (* URL.parse rejects a non-numeric or >65535 port (and an
+           empty host); such a value is not shortened at all *)
+        let port_ok =
+          let check_port port =
+            port = ""
+            || (String.for_all (fun c -> c >= '0' && c <= '9') port
+               &&
+               let rec strip i =
+                 if i < String.length port && port.[i] = '0' then
+                   strip (i + 1)
+                 else String.sub port i (String.length port - i)
+               in
+               let digits = strip 0 in
+               digits = ""
+               || (String.length digits < 6
+                  && int_of_string digits <= 65535))
+          in
+          if String.length host > 0 && host.[String.length host - 1] = ']'
+          then true (* bracketed IPv6, no port *)
+          else
+            match String.rindex_opt host ':' with
+            | None -> true
+            | Some colon ->
+                (* a bare IPv6 literal has several colons and no
+                   brackets: URL.parse rejects it as a host *)
+                (match String.index_opt host ':' with
+                 | Some first when first <> colon ->
+                     String.length host > 0 && host.[0] = '['
+                     && check_port
+                          (String.sub host (colon + 1)
+                             (String.length host - colon - 1))
+                 | _ ->
+                     check_port
+                       (String.sub host (colon + 1)
+                          (String.length host - colon - 1)))
+        in
+        if host = "" || contains authority " " || not port_ok then None
         else
           let head =
             match String.rindex_opt authority '@' with
@@ -1569,8 +1644,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         end
         else if
           (c = '*' || c = '_') && i + 2 < stop && text.[i + 1] = c
-          && text.[i + 2] = c && not (is_space text.[i + 3])
-          && i + 3 < stop
+          && text.[i + 2] = c && i + 3 < stop
+          && not (is_space text.[i + 3])
           && not
                (c = '_' && i > start
                && ((text.[i - 1] >= 'a' && text.[i - 1] <= 'z')
@@ -5823,15 +5898,40 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
                   ~message_id:base.id ~part_id:"message" lines
             | None -> lines
         in
+        (* UserMessage chips: a flexWrap row (gap 1) per group,
+           paddingTop 1 above each group; chips pack side by side
+           and wrap at the inner width *)
+        let chip_rows chips =
+          let rec pack rows cur cur_w = function
+            | [] ->
+                List.rev
+                  (match cur with
+                   | [] -> rows
+                   | _ -> List.rev cur :: rows)
+            | (visible, rendered) :: rest ->
+                let w = Tui.text_width visible in
+                if cur <> [] && cur_w + 1 + w > inner then
+                  pack (List.rev cur :: rows) [ (visible, rendered) ] w rest
+                else
+                  pack rows ((visible, rendered) :: cur)
+                    (if cur = [] then w else cur_w + 1 + w)
+                    rest
+          in
+          pack [] [] 0 chips
+          |> map_tail (fun row ->
+                 line
+                   (String.concat " " (map_tail fst row))
+                   (String.concat " " (map_tail snd row)))
+        in
         let skill_chips =
           skills
           |> filter_map_tail (function
                | Message.Object fields -> json_string fields "name"
                | _ -> None)
           |> map_tail (fun name ->
-                 let visible = " skill  " ^ name ^ " " in
-                 line visible
-                   (chip ~color ~theme ~label:"skill" ~value:name))
+                 ( " skill  " ^ name ^ " ",
+                   chip ~color ~theme ~label:"skill" ~value:name ))
+          |> chip_rows
         in
         let file_chips =
           files
@@ -5853,11 +5953,16 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
                    Option.map (fun name -> (label, name)) name
                | _ -> None)
           |> map_tail (fun (label, name) ->
-                 let visible = " " ^ label ^ "  " ^ name ^ " " in
-                 line visible (chip ~color ~theme ~label ~value:name))
+                 ( " " ^ label ^ "  " ^ name ^ " ",
+                   chip ~color ~theme ~label ~value:name ))
+          |> chip_rows
         in
         let blank = line "" "" in
-        blank :: append_tail text_lines (append_tail skill_chips (append_tail file_chips [ blank ]))
+        let group rows = if rows = [] then [] else blank :: rows in
+        blank
+        :: append_tail text_lines
+             (append_tail (group skill_chips)
+                (append_tail (group file_chips) [ blank ]))
   | _ -> []
 
 (* Copy affordance at the end of an assistant answer (user
@@ -6151,20 +6256,19 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
       in
       [ "   " ^ styled ~color theme.Tui_theme.text_muted text ]
   | Message.ModelSelected { model; previous; _ } ->
-      (* util/model.ts switchLabel (no catalog name available here) *)
+      (* util/model.ts switchLabel: the catalog display name when
+         the model is known (variant in parentheses, "default"
+         suppressed), else the provider/id/variant reference *)
+      let to_ref (m : Message.model_ref) : Tui_util.model_ref =
+        {
+          provider_id = m.providerID;
+          model_id = m.id;
+          variant = m.variant;
+        }
+      in
       let text =
-        match previous with
-        | Some prev
-          when prev.Message.providerID = model.Message.providerID
-               && prev.Message.id = model.Message.id ->
-            "Switched variant to "
-            ^ Option.value model.Message.variant ~default:"default"
-        | _ ->
-            "Switched model to " ^ model.Message.providerID ^ "/"
-            ^ model.Message.id
-            ^ (match model.Message.variant with
-               | Some v -> "/" ^ v
-               | None -> "")
+        Tui_util.switch_label ~models:model_names
+          ?previous:(Option.map to_ref previous) (to_ref model)
       in
       [ "   " ^ styled ~color theme.Tui_theme.text_muted text ]
   | Message.System { description; _ } ->
