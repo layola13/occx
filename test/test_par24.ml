@@ -264,8 +264,13 @@ let () =
       session
   in
   let lines = Mini.exit_splash_lines ~width:80 state in
-  assert_true "exit splash rows" (List.length lines = 2);
+  (* par421: mono mark is one row but height is top + max(mark, 2),
+     so the Continue row still shows under a blank mark cell *)
+  assert_true "exit splash rows" (List.length lines = 3);
   assert_true "exit session row" (contains (List.nth lines 1) "Session");
+  assert_true "exit mono continue row"
+    (contains (List.nth lines 2) "Continue"
+    && contains (List.nth lines 2) "opencode mini -s ses_par24");
   let state =
     Mini.create
       ~options:
