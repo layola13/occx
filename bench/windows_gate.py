@@ -135,7 +135,10 @@ def tui_posix(exe, cwd, env):
                 break
         return bool(needle and needle in screen)
 
-    rendered = pump(30)
+    end = time.time() + 30
+    while time.time() < end and not (len(screen) > 200
+                                     and b'\x1b[' in screen):
+        pump(0.2)
     ok_render = len(screen) > 200 and b'\x1b[' in screen
     # Input echo latency, same shape as the ConPTY path: one
     # warmup probe (absorbs first-frame/startup work, reported
