@@ -909,9 +909,33 @@ let turn_metrics_map messages =
 
 let styled ~color theme = Tui_theme.style ~enabled:color ~fg:theme
 
+(* Plain transcript text (tool rows, shell/write/diff bodies, user
+   prompts) reads line endings the way markdown does (par348) and
+   the shell-output dialog does (shell_text): \r\n and a lone \r
+   are line endings, not embedded carriage returns painted into
+   the row.  Normalize once at each plain-text entry so wrapping,
+   collapse line counts and line numbers all see the same lines. *)
+let normalize_line_endings text =
+  if not (contains text "\r") then text
+  else
+    let buf = Buffer.create (String.length text) in
+    let len = String.length text in
+    let rec go i =
+      if i < len then
+        if text.[i] = '\r' then (
+          Buffer.add_char buf '\n';
+          go (if i + 1 < len && text.[i + 1] = '\n' then i + 2 else i + 1))
+        else (
+          Buffer.add_char buf text.[i];
+          go (i + 1))
+    in
+    go 0;
+    Buffer.contents buf
+
 (* Word-wrap plain text to [width] code points, preserving explicit
    newlines; over-long words are hard-split. *)
 let wrap width text =
+  let text = normalize_line_endings text in
   let width = max 1 width in
   let split_long word =
     let rec go s acc =
@@ -962,7 +986,7 @@ let wrap width text =
    of word boundaries, explicit newlines kept. *)
 let char_wrap width text =
   let width = max 1 width in
-  String.split_on_char '\n' text
+  String.split_on_char '\n' (normalize_line_endings text)
   |> concat_map_tail (fun line ->
          if line = "" then [ "" ]
          else
@@ -4091,6 +4115,9 @@ let render_table ~color ~theme ~mode ~base_fg ~width header aligns rows =
   let separator = border_line "├" "┼" "┤" in
   [ border_line "┌" "┬" "┐" ]
   @ render_row ~header_row:true header
+  (* the grid separator under the header shows even with no body
+     rows; with rows it is the separator before the first row *)
+  @ (match rows with [] -> [ separator ] | _ -> [])
   @ concat_map_tail
       (fun row -> separator :: render_row ~header_row:false row)
       rows
@@ -5832,6 +5859,7 @@ type diff_row =
   | Meta of string
 
 let parse_diff patch =
+  let patch = normalize_line_endings patch in
   let old_no = ref 0 and new_no = ref 0 in
   (* remaining old/new rows in the current hunk: a bare empty
      line inside a hunk is a blank context line (opentui counts
@@ -5902,6 +5930,7 @@ let parse_diff patch =
 
 let diff_lines ?(color = true) ?(theme = Tui_theme.default) ?(view = Auto)
     ?(wrap = Wrap_word) ~width patch =
+  let patch = normalize_line_endings patch in
   let d = theme.Tui_theme.diff in
   let view =
     match view with
@@ -6743,7 +6772,7 @@ let block_tool_lines ?(color = true) ?(theme = Tui_theme.default)
    width, preserving leading indentation (wrap_rows ranges);
    explicit newlines stay row boundaries. *)
 let wrap_plain width text =
-  String.split_on_char '\n' text
+  String.split_on_char '\n' (normalize_line_endings text)
   |> concat_map_tail (fun line ->
          Tui_util.wrap_rows (max 1 width) line
          |> map_tail (fun (start, stop) ->
@@ -7118,7 +7147,7 @@ let tool_execute_key id index =
    in that column too -- wrap_styled alone treats '\n' as a word
    character, so later lines lost the column indent. *)
 let detail_value_lines ~color ~theme ~width value =
-  String.split_on_char '\n' value
+  String.split_on_char '\n' (normalize_line_endings value)
   |> concat_map_tail (fun piece ->
          (* the value text keeps its leading indent (pretty-JSON
             nesting); only the first wrapped row carries it *)
@@ -7301,11 +7330,14 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                    | _ -> ""
                  in
                  let shown =
-                   (if running then "" else "$ ") ^ prefix ^ command
+                   normalize_line_endings
+                     ((if running then "" else "$ ") ^ prefix ^ command)
                  in
                  let out =
                    if status = "streaming" then ""
-                   else Tui_util.strip_ansi (js_trim shown_output)
+                   else
+                     normalize_line_endings
+                       (Tui_util.strip_ansi (js_trim shown_output))
                  in
                  let max_chars =
                    10 * max 20 (width - 8 - if running then 2 else 0)
@@ -7503,7 +7535,9 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                | Some _ as lang -> lang
                | None -> None
              in
-             let source_lines = String.split_on_char '\n' code in
+             let source_lines =
+               String.split_on_char '\n' (normalize_line_endings code)
+             in
              let gutter_w =
                max 3
                  (String.length (string_of_int (List.length source_lines)))
@@ -7993,7 +8027,9 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            (* Execute: a runtime error previews its output, collapsed
               to 4 lines, under a ↳ marker *)
            let output_preview =
-             let out = Tui_util.strip_ansi (js_trim output) in
+             let out =
+               normalize_line_endings (Tui_util.strip_ansi (js_trim output))
+             in
              if out = "" || not has_error then []
              else
                let preview, _overflow =
@@ -8912,11 +8948,14 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
                    (Json.js_number_text code))
           | _ -> None
       in
-      let shown = (if running then "" else "$ ") ^ command in
+      let shown =
+        normalize_line_endings ((if running then "" else "$ ") ^ command)
+      in
       let writing = command = "" in
       let out =
-        Tui_util.strip_ansi
-          (js_trim (match output with Some o -> o.output | None -> ""))
+        normalize_line_endings
+          (Tui_util.strip_ansi
+             (js_trim (match output with Some o -> o.output | None -> "")))
       in
       (* ShellMessage -> ShellDisplay: always expandable (it
          carries a shell ID); clicking toggles the full
