@@ -328,7 +328,12 @@ let request_permission state (request : Permission.request) =
           request;
           footer = Mini_service.permission_create request;
           expanded = false;
-          child = viewed.Session.parentID <> None;
+          (* permission.tsx session()?.parentID: empty is falsy,
+             so reject replies at once instead of asking why *)
+          child =
+            (match viewed.Session.parentID with
+             | Some parent -> parent <> ""
+             | None -> false);
           show_view = false;
           origin = None;
           scroll = 0;
@@ -447,17 +452,17 @@ let permission_presentation ?(base = "") ?home
         let o = field "operation" in
         if o = "" then "request" else o
       in
+      (* util/permission.ts finiteNumber + `${line}:${character}`:
+         JS number text, so 1e21, 1e-7 and -0 render as JS does *)
       let number name =
         match input with
         | Message.Object fields -> (
             match List.assoc_opt name fields with
-            | Some (Message.Int value) -> Some (string_of_int value)
+            | Some (Message.Int value) ->
+                Some (Json.js_number_text (float_of_int value))
             | Some (Message.Float value)
               when Float.is_finite value ->
-                Some
-                  (if Float.is_integer value then
-                     string_of_int (int_of_float value)
-                   else string_of_float value)
+                Some (Json.js_number_text value)
             | _ -> None)
         | _ -> None
       in

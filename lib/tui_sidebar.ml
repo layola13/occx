@@ -304,9 +304,9 @@ let sidebar_header ?color ?inner ~width s segments =
    paddingRight 1 inside the sidebar padding 2/2, so builtin
    section rows paint in width-5, not the footer's width-4. *)
 let context_section ?color ~width s =
-  (* sidebar_context.rs view(): spend rows only for a finite
-     positive cost *)
-  if s.tokens = None && not (Float.is_finite s.cost && s.cost > 0.) then []
+  (* sidebar/context.tsx: Show when usage or cost > 0; an
+     infinite cost still shows ("$∞ spent", Intl USD) *)
+  if s.tokens = None && not (s.cost > 0.) then []
   else
     let muted = s.theme.text_muted in
     [
@@ -329,12 +329,12 @@ let context_section ?color ~width s =
                   [ sidebar_line ?color ~inner:(width - 5) ~width s muted false
                       (if s.cold_start then "cold start \u{00b7} 0% cached"
                        else cached ^ "% cached") ]))
-    @ (if Float.is_finite s.cost && s.cost > 0. then
+    @ (if s.cost > 0. then
          [
            sidebar_line ?color ~inner:(width - 5) ~width s muted false
              (money s.cost ^ " spent");
          ]
-         @ (if Float.is_finite s.subagent_cost && s.subagent_cost > 0. then
+         @ (if s.subagent_cost > 0. then
               [
                 sidebar_line ?color ~inner:(width - 5) ~width s muted false
                   (money s.subagent_cost ^ " subagents");
@@ -343,8 +343,10 @@ let context_section ?color ~width s =
        else [])
 
 let limit_section ?color ~width s =
+  (* sidebar/limit.tsx: the row shows whenever a limit applies;
+     formatDollars renders NaN/infinity as $NaN/$∞ *)
   match s.limit_left with
-  | Some left when Float.is_finite left ->
+  | Some left ->
       let fg =
         if s.limit_danger then s.theme.text_feedback_error.base
         else s.theme.text_muted
@@ -649,8 +651,13 @@ let sidebar_hit ?terminal_height ~width ~height s ~x ~y =
     let head = 2 + List.length (wrap_chars (max 1 (width - 8)) s.title) in
     let body_height = max 0 (height - head - tail) in
     let row = y - head in
-    (* footer location row: pinned above the bottom padding *)
-    if s.directory <> None && y = height - 2 then Hit_location
+    (* footer location row: pinned above the bottom padding;
+       render_sidebar mounts it only while the sidebar.footer
+       plugin is enabled, so a disabled footer hits nothing *)
+    if
+      section_enabled s "opencode.sidebar.footer"
+      && s.directory <> None && y = height - 2
+    then Hit_location
     else if row < 0 || row >= body_height then Hit_none
     else
       let offset = clamp_sidebar_scroll ~body_height s in
@@ -1200,19 +1207,21 @@ let tab_detail ~project ~current ~default_branch ~worktree =
   | None, project -> project
 
 (* session-tabs-model.ts openSessionTab: an existing tab only
-   refreshes a truthy, changed title. *)
+   refreshes a truthy, changed title, and only the first tab
+   with that id (map over position === index). *)
 let open_tab tabs tab =
-  if List.exists (fun t -> t.session_id = tab.session_id) tabs then
-    match tab.title with
-    | Some title when title <> "" ->
-        List.map
-          (fun t ->
-            if t.session_id = tab.session_id && t.title <> Some title then
-              { t with title = Some title }
-            else t)
-          tabs
-    | _ -> tabs
-  else tabs @ [ tab ]
+  match find_index (fun t -> t.session_id = tab.session_id) tabs with
+  | Some index -> (
+      match tab.title with
+      | Some title when title <> "" ->
+          List.mapi
+            (fun i t ->
+              if i = index && t.title <> Some title then
+                { t with title = Some title }
+              else t)
+            tabs
+      | _ -> tabs)
+  | None -> tabs @ [ tab ]
 
 (* session-tabs-model.ts closeSessionTab: neighbour right then
    left; an already-removed tab (another TUI closed it) still
@@ -1238,7 +1247,9 @@ let close_tab ?last_index tabs session_id =
                 if index = 0 then None
                 else Some (List.nth tabs (index - 1)).session_id
           in
-          (List.filteri (fun i _ -> i <> index) tabs, next)
+          (* closeSessionTab filters every tab with the id, not
+             just the first match *)
+          (List.filter (fun t -> t.session_id <> session_id) tabs, next)
         else go (index + 1) rest
   in
   go 0 tabs
@@ -1282,27 +1293,33 @@ let reopen_tab stack tabs =
 (* context/session-tabs.tsx reopen(sessionID): specific entry,
    consumed from the stack, inserted at its old index *)
 let reopen_tab_by_id stack tabs session_id =
-  match
-    List.find_opt (fun entry -> entry.tab.session_id = session_id) stack
-  with
-  | None -> (stack, None, None)
-  | Some entry ->
-      let stack =
-        List.filter (fun e -> e.tab.session_id <> session_id) stack
-      in
-      if List.exists (fun t -> t.session_id = session_id) tabs then
-        (stack, None, None)
-      else
-        let at =
-          if entry.index < 0 then max 0 (List.length tabs + entry.index)
-          else min entry.index (List.length tabs)
-        in
-        let next =
-          List.filteri (fun i _ -> i < at) tabs
-          @ [ entry.tab ]
-          @ List.filteri (fun i _ -> i >= at) tabs
-        in
-        (stack, Some next, Some session_id)
+  (* reopenSessionTab(stack, tabs, sessionID): splice out the
+     first matching entry only; while the session is already
+     open each duplicate entry is consumed in turn, otherwise
+     the first entry is restored and duplicates stay stacked *)
+  let rec go stack =
+    match
+      find_index (fun entry -> entry.tab.session_id = session_id) stack
+    with
+    | None -> (stack, None, None)
+    | Some index ->
+        let entry = List.nth stack index in
+        let stack = List.filteri (fun i _ -> i <> index) stack in
+        if List.exists (fun t -> t.session_id = session_id) tabs then
+          go stack
+        else
+          let at =
+            if entry.index < 0 then max 0 (List.length tabs + entry.index)
+            else min entry.index (List.length tabs)
+          in
+          let next =
+            List.filteri (fun i _ -> i < at) tabs
+            @ [ entry.tab ]
+            @ List.filteri (fun i _ -> i >= at) tabs
+          in
+          (stack, Some next, Some session_id)
+  in
+  go stack
 
 let move_tab tabs session_id index =
   let from =
@@ -1315,7 +1332,11 @@ let move_tab tabs session_id index =
       if from = to_ then tabs
       else
         let tab = List.nth tabs from in
-        let rest = List.filteri (fun i _ -> i <> from) tabs in
+        (* moveSessionTab filters every tab with the id before
+           splicing the first match back in *)
+        let rest =
+          List.filter (fun t -> t.session_id <> session_id) tabs
+        in
         List.filteri (fun i _ -> i < to_) rest
         @ [ tab ]
         @ List.filteri (fun i _ -> i >= to_) rest

@@ -894,34 +894,46 @@ let usage_of_session ?(cache_support = []) session =
    descendants come from the sessions snapshot entries. *)
 let family_costs ~(sessions : Tui_dialog.session_entry list)
     (session : Session.t) ~own_cost =
-  if session.parentID <> None then (own_cost, 0.)
-  else
-    let parent_of id =
-      match
-        List.find_opt
-          (fun (e : Tui_dialog.session_entry) -> e.id = id)
-          sessions
-      with
-      | Some entry -> entry.parent_id
-      | None -> None
-    in
-    let rec in_family seen id =
-      if id = session.id then true
-      else if List.mem id seen then false
-      else
-        match parent_of id with
-        | Some parent -> in_family (id :: seen) parent
-        | None -> false
-    in
-    let subagent =
-      List.fold_left
-        (fun acc (entry : Tui_dialog.session_entry) ->
-          if entry.id <> session.id && in_family [] entry.id then
-            acc +. max 0. entry.cost
-          else acc)
-        0. sessions
-    in
-    (own_cost +. subagent, subagent)
+  (* client solid/data.ts cost(): session.parentID is falsy when
+     empty, so such a session still reports the family sum; the
+     sum is the raw descendant costs (a negative entry lowers
+     it), each family id counted once, and the sidebar/footer
+     subagent share is max(0, family - own) *)
+  match session.parentID with
+  | Some parent when parent <> "" -> (own_cost, 0.)
+  | _ ->
+      let parent_of id =
+        match
+          List.find_opt
+            (fun (e : Tui_dialog.session_entry) -> e.id = id)
+            sessions
+        with
+        | Some entry -> (
+            match entry.parent_id with
+            | Some "" -> None
+            | parent -> parent)
+        | None -> None
+      in
+      let rec in_family seen id =
+        if id = session.id then true
+        else if List.mem id seen then false
+        else
+          match parent_of id with
+          | Some parent -> in_family (id :: seen) parent
+          | None -> false
+      in
+      let _, descendants =
+        List.fold_left
+          (fun (seen, acc) (entry : Tui_dialog.session_entry) ->
+            if
+              entry.id <> session.id
+              && (not (List.mem entry.id seen))
+              && in_family [] entry.id
+            then (entry.id :: seen, acc +. entry.cost)
+            else (seen, acc))
+          ([], 0.) sessions
+      in
+      (own_cost +. descendants, max 0. descendants)
 
 (* util/todo.ts sessionTodos + parseTodos: the input of the
    latest completed todowrite before the revert boundary (a

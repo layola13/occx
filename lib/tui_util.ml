@@ -1919,16 +1919,19 @@ let session_family sessions session_id =
   match by_id session_id with
   | None -> []
   | Some current ->
+      (* sessionFamily: an empty parentID is falsy, so it neither
+         links a child to a session whose id is "" nor walks up *)
       let children parent_id =
-        List.filter (fun s -> s.parent_id = Some parent_id) sessions
+        if parent_id = "" then []
+        else List.filter (fun s -> s.parent_id = Some parent_id) sessions
       in
       let rec root session =
         match session.parent_id with
-        | Some parent -> (
+        | Some parent when parent <> "" -> (
             match by_id parent with
             | Some parent -> root parent
             | None -> session)
-        | None -> session
+        | _ -> session
       in
       let rec walk parent_id ancestors =
         let group = children parent_id in
@@ -2087,8 +2090,7 @@ let money amount =
   else if amount = Float.infinity then "$\u{221e}"
   else if amount = Float.neg_infinity then "-$\u{221e}"
   else
-  let group n =
-    let s = string_of_int (abs n) in
+  let group_digits s =
     let len = String.length s in
     let buf = Buffer.create (len + len / 3) in
     String.iteri
@@ -2098,11 +2100,21 @@ let money amount =
       s;
     Buffer.contents buf
   in
-  let cents = int_of_float (Float.round (abs_float amount *. 100.)) in
-  Printf.sprintf "%s$%s.%02d"
-    (if amount < 0. || (amount = 0. && Float.sign_bit amount) then "-"
-     else "")
-    (group (cents / 100)) (cents mod 100)
+  let sign =
+    if amount < 0. || (amount = 0. && Float.sign_bit amount) then "-"
+    else ""
+  in
+  (* Intl formats the exact double: past the int range the cents
+     count overflows, but the amount is a whole number there
+     (ulp >= 16), so %.0f prints its exact digits *)
+  if abs_float amount >= 9e16 then
+    Printf.sprintf "%s$%s.00" sign
+      (group_digits (Printf.sprintf "%.0f" (abs_float amount)))
+  else
+    let cents = int_of_float (Float.round (abs_float amount *. 100.)) in
+    Printf.sprintf "%s$%s.%02d" sign
+      (group_digits (string_of_int (cents / 100)))
+      (cents mod 100)
 
 (* util/usage-limits.ts formatDollars: <$0.01 for a positive
    sub-cent amount; integer amounts drop the fraction ($5, not
@@ -2255,20 +2267,29 @@ let split_added_patch patch size =
   (* find "@@ -0,0 +1,N @@" header line: the original regex is
      /^@@ -0,0 \+1,(\d+) @@[^\n]*\n/m, so the closing @@ and a
      trailing newline are required, and N=0 never matches the
-     line count (the body slice is [""]). *)
+     line count (the body slice is [""]). The regex takes the
+     FIRST match: a count-0 or overflowing first header yields
+     undefined even when a later header would split cleanly. *)
   let lines_all = String.split_on_char '\n' patch in
+  let total = List.length lines_all in
   let rec find_header index = function
     | [] -> None
     | line :: rest ->
-        if starts_with "@@ -0,0 +1," line then
+        (* a header on the final line has no trailing newline,
+           so the regex cannot match it *)
+        if index < total - 1 && starts_with "@@ -0,0 +1," line then
           let after = String.sub line 11 (String.length line - 11) in
           match String.index_opt after ' ' with
           | Some i
-            when starts_with " @@"
-                   (String.sub after i (String.length after - i)) -> (
+            when i > 0
+                 && String.for_all
+                      (fun c -> c >= '0' && c <= '9')
+                      (String.sub after 0 i)
+                 && starts_with " @@"
+                      (String.sub after i (String.length after - i)) -> (
               match int_of_string_opt (String.sub after 0 i) with
               | Some count when count > 0 -> Some (index, count)
-              | _ -> find_header (index + 1) rest)
+              | _ -> None)
           | _ -> find_header (index + 1) rest
         else find_header (index + 1) rest
   in
@@ -2376,18 +2397,18 @@ let parse_hunk_header line =
    blank lines take one row, "\ No newline" none, and a run of
    +/- lines takes max(additions, deletions). *)
 let split_hunk_rows hunk =
+  (* splitRows: hunk.replace(/\n$/,"").split("\n").slice(1), so a
+     hunk whose body is one blank line ("@@..@@\n\n") counts that
+     blank row, while "@@..@@\n" and a bare header count none *)
   let lines =
-    let body =
-      match String.index_opt hunk '\n' with
-      | Some i -> String.sub hunk (i + 1) (String.length hunk - i - 1)
-      | None -> ""
+    let trimmed =
+      if hunk <> "" && hunk.[String.length hunk - 1] = '\n' then
+        String.sub hunk 0 (String.length hunk - 1)
+      else hunk
     in
-    let body =
-      if body <> "" && body.[String.length body - 1] = '\n' then
-        String.sub body 0 (String.length body - 1)
-      else body
-    in
-    if body = "" then [] else String.split_on_char '\n' body
+    match String.split_on_char '\n' trimmed with
+    | _ :: rest -> rest
+    | [] -> []
   in
   let rec go rows = function
     | [] -> rows
@@ -2553,10 +2574,11 @@ let permission_option_label = function
   | "confirm" -> "Confirm"
   | _ -> (I18n.tr "Cancel")
 
-(* routes/session/permission.ts permissionSemanticLabel *)
+(* routes/session/permission.tsx permissionSemanticLabel:
+   title ?? action, so an empty title is kept, not replaced *)
 let permission_semantic_label action title =
   "Permission required: "
-  ^ (match title with Some title when title <> "" -> title | _ -> action)
+  ^ (match title with Some title -> title | None -> action)
 
 (* --- util/error-details.ts --- *)
 

@@ -1680,15 +1680,24 @@ let shortcut_labels_all bindings name =
   | [] -> None
   | labels -> Some (String.concat ", " labels)
 
-(* dialog-session-list.tsx quickSwitchRange *)
+(* dialog-session-list.tsx quickSwitchRange: first.slice(0, -1)
+   is "" for an empty first label, never a crash *)
 let quick_switch_range first last =
-  let prefix = String.sub first 0 (String.length first - 1) in
+  let prefix =
+    if first = "" then ""
+    else String.sub first 0 (String.length first - 1)
+  in
   if
     String.length first > 0
     && first.[String.length first - 1] = '1'
     && last = prefix ^ "9"
   then prefix ^ "1-9"
   else first ^ " through " ^ last
+
+(* dialog-session-list.tsx !session.parentID: an empty parent id
+   is falsy, so the session counts as a root row *)
+let session_is_root (session : session_entry) =
+  match session.parent_id with None | Some "" -> true | Some _ -> false
 
 let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
     ?(delete_label = "ctrl+d")
@@ -1713,7 +1722,7 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
   let listed =
     sessions
     |> List.filter (fun (session : session_entry) ->
-           session.parent_id = None && not session.archived
+           session_is_root session && not session.archived
            && scoped session && session_matches query session)
     |> List.sort (fun a b ->
            let by = Int64.compare b.updated_ms a.updated_ms in
@@ -1742,7 +1751,7 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
              List.find_opt
                (fun (s : session_entry) ->
                  s.id = id
-                 && ((s.parent_id = None && not s.archived
+                 && ((session_is_root s && not s.archived
                       && session_matches query s)
                      (* the exact-id row is in the option map even
                         as a child/archived session, so a pin on it
@@ -1762,7 +1771,7 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
         |> List.filter (fun id ->
                List.exists
                  (fun (s : session_entry) ->
-                   s.id = id && s.parent_id = None && not s.archived)
+                   s.id = id && session_is_root s && not s.archived)
                  sessions)
         |> fun ids ->
         let rec take n = function
@@ -1871,7 +1880,7 @@ let session_dialog ?theme ?color_enabled ?current ?(all_projects = false)
         |> List.filter (fun id ->
                List.exists
                  (fun (s : session_entry) ->
-                   s.id = id && s.parent_id = None && not s.archived)
+                   s.id = id && session_is_root s && not s.archived)
                  sessions)
         |> List.filteri (fun i _ -> i < 9)
       in
