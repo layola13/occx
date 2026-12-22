@@ -832,6 +832,41 @@ let image_panel ?theme ?color_enabled ~failed ~index images =
     ~footer_actions:footer
     [ (match item with Some item -> item.uri | None -> ""); label ]
 
+(* DialogImagePreview mouse: xlarge centered box (pad/header/pad,
+   image max(3,h-8), footer gap + band under new designs, legacy
+   footer row between pads); footer previous/next are clickable,
+   the esc label and backdrop close, other inside clicks do
+   nothing (dialog.tsx backdrop onMouseUp, content stops it). *)
+type image_hit = Image_prev | Image_next | Image_close | Image_inside
+
+let image_hit ~width ~height ~count ~new_designs ~x ~y =
+  let bw = min (Tui_dialog.dialog_width Tui_dialog.Xlarge) (max 1 (width - 2)) in
+  let box_x = max 0 ((width - bw) / 2) in
+  let img_h = image_height ~terminal_height:height in
+  let box_h = if new_designs then img_h + 7 else img_h + 6 in
+  let box_y = max 0 ((height - box_h) / 2) in
+  if x < box_x || x >= box_x + bw || y < box_y || y >= box_y + box_h then
+    Image_close
+  else if
+    y = box_y + 1
+    && x >= box_x + bw - Tui_dialog.dialog_inset - 3
+    && x < box_x + bw - Tui_dialog.dialog_inset
+  then Image_close
+  else if count < 2 then Image_inside
+  else if new_designs then
+    (* primary band items right-aligned, band inset 2:
+       " previous \xe2\x86\x90 " (12) gap 1 " next \xe2\x86\x92 " (8) *)
+    if y <> box_y + img_h + 5 then Image_inside
+    else
+      let right = box_x + bw - 2 in
+      if x >= right - 8 && x < right then Image_next
+      else if x >= right - 21 && x < right - 9 then Image_prev
+      else Image_inside
+  else if y <> box_y + img_h + 4 then Image_inside
+  else if x >= box_x + 3 && x < box_x + 13 then Image_prev
+  else if x >= box_x + bw - 9 && x < box_x + bw - 3 then Image_next
+  else Image_inside
+
 (* ---------- rich media: component/media/{model,viewer,pip,
    seek-bar}.tsx + context/media.tsx (rich_media flag) ---------- *)
 
@@ -1284,9 +1319,9 @@ let error_max_height = 20
    error scrolls in a maxHeight-20 box, Reference muted below.
    New designs: primary investigate/copy. Legacy footer:
    secondary investigate/copy, primary scroll ↑/↓. *)
-let error_panel ?theme ?color_enabled ?(new_designs = true) ~copied ~width
-    ~offset details =
-  let box_width = min (Tui_dialog.dialog_width Tui_dialog.Large) (max 1 (width - 2)) in
+let error_panel ?theme ?color_enabled ?(new_designs = true)
+    ?(size = Tui_dialog.Large) ~copied ~width ~offset details =
+  let box_width = min (Tui_dialog.dialog_width size) (max 1 (width - 2)) in
   let inner = max 1 (box_width - (2 * Tui_dialog.dialog_inset)) in
   let body =
     details.error |> String.split_on_char '\n'
@@ -1317,7 +1352,7 @@ let error_panel ?theme ?color_enabled ?(new_designs = true) ~copied ~width
     else ([ ("investigate", "i"); copy_action; ("scroll", "↑/↓") ], 2)
   in
   Tui_dialogs.make_panel ?theme ?color_enabled ~title:details.error_title
-    ~size:Tui_dialog.Large ~new_designs ~muted_lines ~footer_actions
+    ~size ~new_designs ~muted_lines ~footer_actions
     ~footer_secondary lines
 
 (* ---------- DialogGoUpsell (component/dialog-go-upsell.tsx) ---------- *)

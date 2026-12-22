@@ -226,6 +226,13 @@ type state = {
   paste_buffer : string;
   debug_copied : bool;
   mcp_loading : string list;
+  (* DialogMcp detail (DialogErrorDetails) open for this server:
+     esc/esc-label returns to the MCP list, ctrl+c/backdrop
+     close everything (dialog-mcp.tsx onBack) *)
+  mcp_detail : string option;
+  (* MCP list dialog snapshot while the detail is open
+     (preserveSelection: filter/selection survive onBack) *)
+  mcp_return : Tui_dialog.state option;
   rename_text : string;
   rename_cursor : int; (* byte offset in rename_text *)
   secret_name : string;
@@ -1140,6 +1147,9 @@ let new_designs state =
   List.assoc_opt "new-designs" state.screens.experiments_config
   <> Some false
 
+let rich_media state =
+  state.screens.experiments_flag_enabled "rich_media"
+
 (* --- layout (ui/layout.ts via Tui_sidebar constants) --- *)
 
 type layout = {
@@ -1220,7 +1230,9 @@ let copy_on_select_enabled state =
   | Some setting -> (
       match state.settings_stored setting with
       | Some (Tui_dialogs.SString "manual") -> false
-      | _ -> true)
+      | Some (Tui_dialogs.SString "select") -> true
+      (* config terminal.copy unset: win32 manual, else select *)
+      | _ -> not Platform.is_windows)
   | None -> true
 
 let selection_bounds ((ax, ay), (bx, by)) =
@@ -1949,6 +1961,7 @@ let apply_theme_to_state state theme =
   }
 
 let set_theme state name =
+  let name = Tui_themes.alias_name state.themes name in
   match Tui_themes.resolve state.themes name state.theme_mode with
   | Ok theme ->
       ( { (apply_theme_to_state state theme) with
@@ -2127,6 +2140,8 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       shell_copied = None;
       shell_job = None;
       error_copied = false;
+      mcp_detail = None;
+      mcp_return = None;
       stash_to_delete = None;
       workspace_to_delete = None;
       workspace_removing = None;
@@ -2431,7 +2446,46 @@ let model_favorite_toggled state value enabled =
       in
       { state with dialog = Some (Models, { dialog with options }) }
   | _ -> state
-let set_mcp_servers state mcp_servers = { state with mcp_servers }
+(* dialog-mcp.tsx servers memo is reactive (mcp.status.changed):
+   an open list rebuilds in place, preserveSelection by value *)
+let set_mcp_servers state mcp_servers =
+  let state = { state with mcp_servers } in
+  match state.dialog with
+  | Some (Mcps, dialog) when state.panel = None ->
+      let selected =
+        Option.map
+          (fun (item : Tui_dialog.item) -> item.value)
+          (Tui_dialog.selected_option dialog)
+      in
+      let tui = tui state in
+      let fresh =
+        Tui_dialogs.mcp_dialog ~theme:tui.Tui.theme
+          ~color_enabled:tui.Tui.color_enabled ?initial:selected
+          ~loading:state.mcp_loading
+          ~new_designs:(new_designs state) mcp_servers
+      in
+      let fresh = { fresh with Tui_dialog.filter = dialog.filter } in
+      let options = Tui_dialog.visible_options fresh in
+      let rec find index = function
+        | [] -> fresh.Tui_dialog.selected
+        | (item : Tui_dialog.item) :: rest ->
+            if Some item.value = selected then index
+            else find (index + 1) rest
+      in
+      {
+        state with
+        dialog =
+          Some
+            ( Mcps,
+              {
+                fresh with
+                Tui_dialog.selected = find 0 options;
+                navigated = dialog.navigated;
+                footer_actions =
+                  Tui_dialogs.mcp_footer_actions mcp_servers selected;
+              } );
+      }
+  | _ -> state
 let set_plugin_failed state plugin_failed = { state with plugin_failed }
 let set_skills state skills = { state with skills }
 let set_settings_stored state settings_stored = { state with settings_stored }
@@ -4573,7 +4627,9 @@ let open_dialog state kind =
     | Settings ->
         Tui_dialogs.config_dialog ~theme ~color_enabled
           ?current:state.settings_current
-          ~new_designs:(new_designs state) ~stored:state.settings_stored ()
+          ~new_designs:(new_designs state)
+          ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
+          ~theme_name:state.theme_name ~stored:state.settings_stored ()
     | Open -> (
         match state.open_view_project with
         | Some project_id ->
@@ -5066,6 +5122,8 @@ let close_dialog state =
     panel = None;
     footer_hover = None;
     connect_view = None;
+    mcp_detail = None;
+    mcp_return = None;
   }
 
 let open_panel state kind =
@@ -5151,6 +5209,9 @@ let open_panel state kind =
         | Some details ->
             Tui_screens.error_panel ~theme ~color_enabled
               ~new_designs:(new_designs state)
+              ~size:
+                (if state.mcp_detail <> None then Tui_dialog.Medium
+                 else Tui_dialog.Large)
               ~copied:state.error_copied ~width:(width state)
               ~offset:state.screen_scroll details
         | None ->
@@ -5706,6 +5767,18 @@ let jump_to_message state message_id =
 (* DialogTimeline/DialogFork onMove: preview the focused user
    message in the transcript behind the dialog. Full session
    (empty value) does not move. *)
+(* DialogMcp onBack: restore the list snapshot, rows refreshed *)
+let mcp_detail_back state =
+  let state =
+    match state.mcp_return with
+    | Some dialog ->
+        { state with dialog = Some (Mcps, dialog); panel = None }
+    | None -> open_dialog { state with panel = None } Mcps
+  in
+  set_mcp_servers
+    { state with mcp_detail = None; mcp_return = None }
+    state.mcp_servers
+
 let dialog_on_move state kind dialog =
   match kind with
   | Timeline | Fork -> (
@@ -5751,6 +5824,8 @@ let dialog_on_move state kind dialog =
                 Tui_dialogs.config_dialog ~theme:tui.Tui.theme
                   ~color_enabled:tui.Tui.color_enabled
                   ~new_designs:(new_designs state)
+                  ~rich_media:(rich_media state)
+                  ~theme_name:state.theme_name
                   ~selected_id:(Tui_dialogs.setting_id setting)
                   ~stored:state.settings_stored ()
               in
@@ -5794,28 +5869,11 @@ let dialog_on_move state kind dialog =
       | Some item ->
           let state, _ = set_theme state item.Tui_dialog.value in
           { state with dialog = Some (Themes, dialog) }
-      | None -> (
-          match dialog.Tui_dialog.current with
-          | Some initial ->
-              let state, _ = set_theme state initial in
-              let options = Tui_dialog.visible_options dialog in
-              let rec find index = function
-                | [] -> dialog.Tui_dialog.selected
-                | (option : Tui_dialog.item) :: rest ->
-                    if option.value = initial then index
-                    else find (index + 1) rest
-              in
-              {
-                state with
-                dialog =
-                  Some
-                    ( Themes,
-                      {
-                        dialog with
-                        Tui_dialog.selected = find 0 options;
-                      } );
-              }
-          | None -> state))
+      | None ->
+          (* onFilter with no match: ref.filtered[0] is undefined,
+             so the previewed theme stays; clearing the filter
+             reselects current (with_filter) and previews it *)
+          { state with dialog = Some (Themes, dialog) })
   | _ -> state
 
 (* Fork settle feeds (dialog-fork.tsx): pending spinner while
@@ -6433,9 +6491,6 @@ let open_subagents_composer state =
    (galleryMessages returns []), opening at the last item
    (viewerMedia). <leader>i is shared: the prompt layer has
    priority 1, so the draft wins when it has attachments. *)
-
-let rich_media state =
-  state.screens.experiments_flag_enabled "rich_media"
 
 let starts_with prefix text =
   String.length text >= String.length prefix
@@ -7923,9 +7978,15 @@ let change_setting state dialog direction =
                 Some (Tui_themes.theme_list state.themes)
               else None
             in
+            (* value(): theme.name cycles from themes.selected *)
+            let stored =
+              if Tui_dialogs.setting_id setting = "theme.name" then
+                Some (Tui_dialogs.SString state.theme_name)
+              else state.settings_stored setting
+            in
             (match
                Tui_dialogs.setting_change ?theme_names
-                 (state.settings_stored setting) setting
+                 ~rich_media:(rich_media state) stored setting
                  (if direction = 0 then 1 else direction)
              with
              | None -> (state, Continue)
@@ -7941,6 +8002,14 @@ let change_setting state dialog direction =
                  let state = { state with settings_stored } in
                  let state =
                    match (Tui_dialogs.setting_id setting, next) with
+                   | "theme.name", Tui_dialogs.SString value ->
+                       (* config theme.name effect applies live;
+                          persistence rides Setting_changed *)
+                       fst (set_theme state value)
+                   | "theme.mode", Tui_dialogs.SString "dark" ->
+                       fst (set_theme_mode state Tui_theme.Dark)
+                   | "theme.mode", Tui_dialogs.SString "light" ->
+                       fst (set_theme_mode state Tui_theme.Light)
                    | "session.tps", Tui_dialogs.SBool value ->
                        let app = state.live.app in
                        let tui = { app.tui with Tui.tps_show = value } in
@@ -8049,6 +8118,8 @@ let change_setting state dialog direction =
                    Tui_dialogs.config_dialog ~theme:tui.Tui.theme
                      ~color_enabled:tui.Tui.color_enabled
                      ~new_designs:(new_designs state)
+                     ~rich_media:(rich_media state)
+                     ~theme_name:state.theme_name
                      ~selected_id:(Tui_dialogs.setting_id setting)
                      ~stored:settings_stored ()
                  in
@@ -8612,16 +8683,37 @@ let select_dialog state kind value =
       | Tui_dialogs.Mcp_sign_in integration ->
           (state, Mcp_sign_in integration)
       | Tui_dialogs.Mcp_detail server ->
+          (* DialogErrorDetails in the same medium dialog: body is
+             the error only, context feeds copy/investigate;
+             esc returns to the list (onBack), c/i/scroll work *)
           let title, error, context =
             Tui_effects.mcp_error_detail server
           in
-          let tui = tui state in
-          let panel =
-            Tui_dialogs.make_panel ~theme:tui.Tui.theme
-              ~color_enabled:tui.Tui.color_enabled ~title
-              (String.split_on_char '\n' (error ^ "\n" ^ context))
+          let details : Tui_screens.error_details =
+            {
+              error_title = title;
+              source = None;
+              error;
+              context = Some context;
+              diagnostic_ref = None;
+            }
           in
-          ({ state with panel = Some (Mcp_detail, panel) }, Continue)
+          ( open_panel
+              {
+                state with
+                mcp_detail = Some server.name;
+                mcp_return =
+                  (match prior_dialog with
+                   | Some (Mcps, dialog) -> Some dialog
+                   | _ -> None);
+                plugin_detail = None;
+                error_copied = false;
+                screen_scroll = 0;
+                screens =
+                  { state.screens with error_details = Some details };
+              }
+              Error_details,
+            Continue )
       | Tui_dialogs.Mcp_nothing ->
           (open_dialog state Mcps, Continue))
   | Skills -> (state, Skill_selected value)
@@ -16427,22 +16519,90 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               plain clicks land here only when they did not form
               a selection (selection release copies above) *)
            (state, Continue)
-       | Some (_, panel), _ -> (
-           (* backdrop / esc label closes the panel dialog *)
+       | Some (pkind, panel), _ -> (
+           (* backdrop / esc label closes the panel dialog;
+              DialogImagePreview is xlarge centered with clickable
+              footer previous/next, DialogErrorDetails esc label
+              is onBack and its footer actions are clickable *)
            let bw = Tui_pixel.box_width ~width:w panel.size in
            let box_x = max 0 ((w - bw) / 2) in
            let box_y =
              int_of_float (Float.ceil (float_of_int h /. 4.0))
            in
+           let esc_label =
+             y = box_y + 1
+             && x >= box_x + bw - Tui_dialog.dialog_inset - 3
+             && x < box_x + bw - Tui_dialog.dialog_inset
+           in
            match kind with
+           | `Release
+             when pkind = Image_preview && not state.media_viewer -> (
+               match
+                 Tui_screens.image_hit ~width:w ~height:h
+                   ~count:(List.length state.screens.images)
+                   ~new_designs:(new_designs state) ~x ~y
+               with
+               | Tui_screens.Image_close -> (close_dialog state, Continue)
+               | Image_inside -> (state, Continue)
+               | (Image_prev | Image_next) as hit ->
+                   let direction =
+                     if hit = Tui_screens.Image_prev then -1 else 1
+                   in
+                   ( open_panel
+                       {
+                         state with
+                         image_index =
+                           Tui_screens.image_move
+                             ~count:(List.length state.screens.images)
+                             state.image_index direction;
+                       }
+                       Image_preview,
+                     Continue ))
+           | `Release when pkind = Error_details && esc_label ->
+               if state.mcp_detail <> None then
+                 (mcp_detail_back state, Continue)
+               else if state.plugin_detail <> None then
+                 ( open_plugins_dialog ~selected:state.plugin_selected
+                     { state with plugin_detail = None },
+                   Continue )
+               else (close_dialog state, Error_back)
+           | `Release when pkind = Error_details -> (
+               (* panel.lines already counts the source row the
+                  pixel header carries as its description *)
+               let footer_y =
+                 box_y + 3 + List.length panel.lines + 1
+                 + if panel.new_designs then 1 else 0
+               in
+               let hit =
+                 Tui_dialog.footer_cells
+                   ~new_designs:panel.new_designs ~inset:0 ~box_width:bw
+                   ~width:w ~secondary:panel.footer_secondary
+                   panel.footer_actions
+                 |> List.find_map (fun (index, row, cx, cw) ->
+                        if
+                          y = footer_y + row && x >= box_x + cx
+                          && x < box_x + cx + cw
+                        then List.nth_opt panel.footer_actions index
+                        else None)
+               in
+               match hit with
+               | Some (_, ("i" | "c" as key)) ->
+                   step_term_event ~now state (`Key (`ASCII key.[0], []))
+               | Some _ -> (state, Continue)
+               | None ->
+                   if
+                     x < box_x || x >= box_x + bw || y < box_y
+                     || y
+                        >= box_y + 3 + List.length panel.lines
+                           + (if panel.footer_actions = [] then 1 else 3)
+                   then (close_dialog state, Continue)
+                   else (state, Continue))
            | `Release
              when x < box_x || x >= box_x + bw || y < box_y
                   || y
                      >= box_y + 3 + List.length panel.lines
                         + (if panel.footer_actions = [] then 1 else 3)
-                  || (y = box_y + 1
-                      && x >= box_x + bw - Tui_dialog.dialog_inset - 3
-                      && x < box_x + bw - Tui_dialog.dialog_inset) ->
+                  || esc_label ->
                (close_dialog state, Continue)
            | _ -> (state, Continue))
        | None, Some (dialog_kind, dialog) -> (
@@ -16568,6 +16728,35 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    ( { state with sidebar },
                      Sidebar_todo_open_changed sidebar.todo_open )
                | Tui_sidebar.Hit_mcp_row name -> (
+                   (* DialogMcp initialServer=name, details on
+                      failed: focus the row in the sorted list *)
+                   let focus state =
+                     match state.dialog with
+                     | Some (kind, dialog) ->
+                         let options =
+                           Tui_dialog.visible_options dialog
+                         in
+                         let rec go i = function
+                           | [] -> dialog.Tui_dialog.selected
+                           | (item : Tui_dialog.item) :: _
+                             when item.value = name -> i
+                           | _ :: rest -> go (i + 1) rest
+                         in
+                         {
+                           state with
+                           dialog =
+                             Some
+                               ( kind,
+                                 {
+                                   dialog with
+                                   Tui_dialog.selected = go 0 options;
+                                   footer_actions =
+                                     Tui_dialogs.mcp_footer_actions
+                                       state.mcp_servers (Some name);
+                                 } );
+                         }
+                     | None -> state
+                   in
                    match
                      List.find_opt
                        (fun (server : Tui_dialogs.mcp_server) ->
@@ -16575,32 +16764,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                        state.mcp_servers
                    with
                    | Some server when server.status = "failed" ->
-                       select_dialog (open_dialog state Mcps) Mcps name
-                   | Some _ ->
-                       let state = open_dialog state Mcps in
-                       let index =
-                         let rec go i = function
-                           | [] -> 0
-                           | (server : Tui_dialogs.mcp_server) :: _
-                             when server.name = name -> i
-                           | _ :: rest -> go (i + 1) rest
-                         in
-                         go 0 state.mcp_servers
-                       in
-                       ( (match state.dialog with
-                          | Some (kind, dialog) ->
-                              {
-                                state with
-                                dialog =
-                                  Some
-                                    ( kind,
-                                      {
-                                        dialog with
-                                        Tui_dialog.selected = index;
-                                      } );
-                              }
-                          | None -> state),
-                         Continue )
+                       select_dialog
+                         (focus (open_dialog state Mcps))
+                         Mcps name
+                   | Some _ -> (focus (open_dialog state Mcps), Continue)
                    | None -> (open_dialog state Mcps, Continue))
                | _ -> (
                (* sidebar/footer.tsx getting-started card: ✕
@@ -17637,11 +17804,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                           Workspace_changes,
                         Continue )
                   | _ -> (state, Continue))
-            | Status | Usage | Usage_model | Mcp_detail | Pair -> (
+            | Status | Usage | Usage_model | Pair -> (
                 (* dialog-status/pair/usage: esc/ctrl+c only *)
                 match key with
                 | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
                     (close_dialog state, Continue)
+                | _ -> (state, Continue))
+            | Mcp_detail -> (
+                (* legacy kind, detail now rides Error_details *)
+                match key with
+                | Tui_dialog.Escape ->
+                    ( { state with panel = None; mcp_detail = None },
+                      Continue )
+                | Tui_dialog.Ctrl_c -> (close_dialog state, Continue)
                 | _ -> (state, Continue))
             | Highlights -> (
                 match key with
@@ -18545,6 +18720,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      | None -> (state, Continue)))
             | Error_details -> (
                 match key with
+                | Tui_dialog.Escape when state.mcp_detail <> None ->
+                    (mcp_detail_back state, Continue)
                 | Tui_dialog.Escape when state.plugin_detail <> None ->
                     ( open_plugins_dialog ~selected:state.plugin_selected
                         { state with plugin_detail = None },
@@ -19722,8 +19899,12 @@ let image_of_state state =
       match state.screens.error_details with
       | Some details ->
           Tui_pixel.error_image ~base:(base ())
-            ~new_designs:(new_designs state) ~theme ~width ~height
-            ~offset:state.screen_scroll ~copied:state.error_copied details
+            ~new_designs:(new_designs state)
+            ~size:
+              (if state.mcp_detail <> None then Tui_dialog.Medium
+               else Tui_dialog.Large)
+            ~theme ~width ~height ~offset:state.screen_scroll
+            ~copied:state.error_copied details
       | None ->
           Tui_pixel.panel_image ~base:(base ()) ~theme ~width ~height
             (Tui_dialogs.make_panel ~theme ~title:"Error" []))

@@ -150,6 +150,7 @@ let box_width ~width size =
    and the close label, close label right, space-between with
    [gap] minimum. A new-designs description renders muted below. *)
 let header_image ?(new_designs = true) ?(close_label = "esc") ?description
+    ?(description_always = false)
     ?extra ?(gap = 1) ?title_bold ?title_prefix ~theme ~width title =
   let bg = theme.Tui_theme.dialog_background_base in
   let close_w = Tui.text_width close_label in
@@ -186,7 +187,7 @@ let header_image ?(new_designs = true) ?(close_label = "esc") ?description
       @ [ text ~fg:theme.text_muted ~bg ~width:close_w close_label ])
     |> row ~bg ~width
   in
-  match (new_designs, description) with
+  match (new_designs || description_always, description) with
   | true, Some description ->
       I.vcat [ row_img; paragraph ~fg:theme.text_muted ~bg ~width description ]
   | _ -> row_img
@@ -439,6 +440,7 @@ let dialog_top ~fit ~centered ~height ~content_height ~tight =
       max 0 (min base (height - (content_height - trailing)))
 
 let dialog_image ?base ?(new_designs = true) ?close_label ?description
+    ?(description_always = false)
     ?header_extra ?header_gap ?title_bold ?title_prefix ?(bleed_body = false)
     ?(footer_gap = 1) ?legacy_footer ?legacy_footer_custom ?(fit = false)
     ~theme ~width ~height ~size ~centered
@@ -491,6 +493,7 @@ let dialog_image ?base ?(new_designs = true) ?close_label ?description
       @ [
           inset_row
             (header_image ~new_designs ?close_label ?description
+               ~description_always
                ?extra:header_extra ?gap:header_gap ?title_bold
                ?title_prefix ~theme ~width:inner title);
         ]
@@ -2151,10 +2154,12 @@ let shell_image ?base ?(new_designs = true) ~theme ~width ~height
    source FilePath muted under the header, scrollbox maxHeight
    20 of base error text, diagnostic reference muted below,
    primary investigate/i + copy details/c (✓ copied success). *)
-let error_image ?base ?(new_designs = true) ~theme ~width ~height
-    ?(offset = 0) ~copied details =
+(* DialogErrorDetails keeps the host dialog size: medium from
+   DialogMcp, large from plugins.tsx *)
+let error_image ?base ?(new_designs = true) ?(size = Tui_dialog.Medium)
+    ~theme ~width ~height ?(offset = 0) ~copied details =
   let bg = theme.Tui_theme.dialog_background_base in
-  let bw = box_width ~width Tui_dialog.Medium in
+  let bw = box_width ~width size in
   let inner = max 0 (bw - (2 * inset)) in
   let error_body =
     details.Tui_screens.error |> String.split_on_char '\n'
@@ -2197,10 +2202,15 @@ let error_image ?base ?(new_designs = true) ~theme ~width ~height
       ()
   in
   dialog_image ?base ~new_designs ~theme ~width ~height
-    ~size:Tui_dialog.Medium ~centered:false ~title:details.error_title
-    ~title_bold:true ~header_gap:2 ?description ~body ~footer
+    ~size ~centered:false ~title:details.error_title
+    ~title_bold:true ~header_gap:2 ?description
+    ~description_always:true ~body ~footer
     ~legacy_footer:
-      ( [ ("investigate", "i"); ("copy details", "c") ],
+      ( [
+          ("investigate", "i");
+          (if copied then ("\xe2\x9c\x93 copied", "")
+           else ("copy details", "c"));
+        ],
         [ ("scroll", "\xe2\x86\x91/\xe2\x86\x93") ] )
     ()
 
@@ -3297,12 +3307,14 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
       else if item.footer_danger then theme.text_feedback_error.base
       else if item.footer_warning then
         theme.text_feedback_warning.base
+      else if item.footer_success then
+        theme.text_feedback_success.base
       else secondary_fg
     in
     let description = Tui_dialog.option_description state item in
     let title_shown = Tui.truncate 61 item.title in
     let budget =
-      bw - list_inset - list_inset
+      bw - list_inset - list_inset + item.footer_overhang
       - (if footer_text = "" then 0 else Tui.text_width footer_text + 1)
     in
     let title_shown = Tui.truncate (max 0 budget) title_shown in
@@ -3318,7 +3330,9 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
       + Tui.text_width description_shown
     in
     let gap =
-      max 0 (bw - list_inset - Tui.text_width footer_text - used)
+      max 0
+        (bw - list_inset + item.footer_overhang
+        - Tui.text_width footer_text - used)
     in
     let marker, marker_fg =
       match item.gutter with
@@ -3353,7 +3367,7 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
            text ~fg:secondary_fg ~bg:row_bg
              ~width:(Tui.text_width description_shown) description_shown;
            fill ~width:gap ~height:1 row_bg;
-           text ~fg:footer_fg ~bg:row_bg
+           text ~fg:footer_fg ~bg:row_bg ~bold:item.footer_bold
              ~width:(Tui.text_width footer_text) footer_text;
          ])
   in
