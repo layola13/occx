@@ -6,9 +6,11 @@ name: android-termux
 # NEEDED), patchelf its interpreter to Termux's glibc loader,
 # wrapper clears bionic LD_PRELOAD, install into $PREFIX/bin.
 # Route 1 (formal): musl-static arm64 built in Alpine CI
-# (OCC_STATIC=1, static ET_EXEC; static-pie aborts on real
-# Android, musl self-relocation needs AT_PHDR the kernel
-# does not supply).  Routes 2 (NDK cross) and 3
+# (OCC_STATIC=1, static-pie linked with lld so it carries
+# PT_PHDR: GNU-ld static-pie aborts on real Android with
+# musl "Could not find a PHDR", and static ET_EXEC is
+# rejected by termux-exec, "unexpected e_type: 2").
+# Routes 2 (NDK cross) and 3
 # (Termux-native build) are not used.
 on:
   push:
@@ -178,9 +180,10 @@ jobs:
             sleep 20
             adb shell run-as com.termux sh -c 'mkdir -p files/home/opencode-test && tar xzf /data/local/tmp/opencode-fast-android-termux-arm64.tar.gz -C files/home/opencode-test && cd files/home/opencode-test/opencode && ./install.sh && opencode --version'
   musl-static:
-    # Formal Android package: Alpine arm64 native build, static
-    # ET_EXEC (not static-pie: real Play Termux aborted with
-    # musl "Could not find a PHDR", Android gives no AT_PHDR),
+    # Formal Android package: Alpine arm64 native build,
+    # static-pie via lld (ET_DYN + PT_PHDR; GNU-ld static-pie
+    # aborted on real Play Termux with musl "Could not find
+    # a PHDR", static ET_EXEC was rejected by termux-exec),
     # everything bundled (sqlite3/zstd static CLIs, CA
     # bundle, brotli/zstd decoders linked into sqrequest).
     # Target: Google Play Termux, zero pkg install, no

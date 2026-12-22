@@ -23,15 +23,19 @@ let () =
   let flags = ref [] in
   if enabled "OCC_NO_PIE" then flags := "-ccopt -no-pie" :: !flags;
   (* OCC_STATIC=1: musl-static arm64 formal Android build
-     (Alpine CI).  Must be static ET_EXEC, NOT static-pie:
-     musl static-pie self-relocates from AT_PHDR, and the
-     Android kernel does not supply AT_PHDR for our layout
-     (no PT_PHDR segment, LOAD align 0x10000), so a real
-     Play Termux phone aborted with "Could not find a PHDR:
-     broken executable?" while the docker gate passed.
-     ET_EXEC needs no AT_PHDR and no self-relocation. *)
+     (Alpine CI).  Must be static-pie (ET_DYN) WITH a PT_PHDR
+     segment; both other shapes failed on a real Play Termux
+     phone while the docker gate passed:
+     - GNU ld static-pie has no PT_PHDR, so musl
+       self-relocation aborted: "Could not find a PHDR:
+       broken executable?" (Android supplies no AT_PHDR).
+     - Static ET_EXEC is rejected by termux-exec:
+       "unexpected e_type: 2" (Android only accepts PIE).
+     lld emits PT_PHDR for static-pie (GNU ld does not), so
+     link with -fuse-ld=lld; the CI gate asserts Type DYN
+     and a PHDR segment on every bundled binary. *)
   if enabled "OCC_STATIC" then
-    flags := "-ccopt -static -ccopt -no-pie" :: !flags;
+    flags := "-ccopt -static-pie -ccopt -fuse-ld=lld" :: !flags;
   if enabled "OCC_NO_EXPORT_DYNAMIC" then
     flags :=
       "-ccopt -Wl,--no-export-dynamic -ccopt -Wl,--no-as-needed \

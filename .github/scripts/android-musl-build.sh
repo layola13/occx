@@ -1,9 +1,10 @@
 #!/bin/sh
 set -e
-# Alpine musl static ET_EXEC build (see android.yml).
+# Alpine musl static-pie build (see android.yml).  lld is
+# required: it emits PT_PHDR for static-pie, GNU ld does not.
 export CFLAGS=-std=gnu17
 apk add --no-cache ocaml dune opam musl-dev gcc build-base linux-headers curl unzip \
-  sqlite zstd git python3 ca-certificates brotli-dev brotli-static zstd-dev zstd-static
+  sqlite zstd git python3 ca-certificates brotli-dev brotli-static zstd-dev zstd-static lld
 opam init --bare --disable-sandboxing -y
 opam switch create musl ocaml-base-compiler.4.14.1 -y
 opam install -y dune uutf
@@ -13,12 +14,12 @@ file _build/default/bin/main.exe _build/default/sqrequest/sqrequest.exe
 # required runtime dep; must not need pkg).
 curl -fsSL -o /tmp/sqlite.zip https://sqlite.org/2025/sqlite-amalgamation-3500400.zip
 cd /tmp && unzip -q sqlite.zip && cd sqlite-amalgamation-3500400
-gcc -O2 -static -no-pie -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
+gcc -O2 -static-pie -fuse-ld=lld -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
   -o /work/sqlite3-static shell.c sqlite3.c -lm
 cd /work
 # Static zstd CLI (optional dep, bundled anyway).
 curl -fsSL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz | tar xz -C /tmp
-make -C /tmp/zstd-1.5.7/programs -j4 LDFLAGS="-static -no-pie" zstd
+make -C /tmp/zstd-1.5.7/programs -j4 LDFLAGS="-static-pie -fuse-ld=lld" zstd
 cp /tmp/zstd-1.5.7/programs/zstd /work/zstd-static
 file sqlite3-static zstd-static
 mkdir -p stage-musl/opencode/bin
@@ -35,12 +36,16 @@ for b in stage-musl/opencode/bin/opencode-fast stage-musl/opencode/bin/sqrequest
   file "$b"
   readelf -h "$b" | grep Type
   readelf -l "$b" | grep -e PHDR -e LOAD || true
-  # Static ET_EXEC only: static-pie (ET_DYN) needs
-  # AT_PHDR for musl self-relocation and aborts on
-  # real Android ("Could not find a PHDR") even
-  # though the docker gate runs it.  No INTERP,
-  # no NEEDED either.
-  if ! readelf -h "$b" | grep -q "Type:.*EXEC"; then echo "FAIL: $b is not ET_EXEC"; exit 1; fi
+  # Static-pie (ET_DYN) WITH PT_PHDR only.  Both other
+  # shapes failed on a real Play Termux phone while the
+  # docker gate passed: GNU-ld static-pie has no PT_PHDR
+  # (musl self-relocation aborts, "Could not find a
+  # PHDR"), and static ET_EXEC is rejected by
+  # termux-exec ("unexpected e_type: 2", Android only
+  # accepts PIE).  lld emits PT_PHDR; assert both.
+  # No INTERP, no NEEDED either.
+  if ! readelf -h "$b" | grep -q "Type:.*DYN"; then echo "FAIL: $b is not ET_DYN (PIE)"; exit 1; fi
+  if ! readelf -l "$b" | grep -q "PHDR"; then echo "FAIL: $b has no PT_PHDR segment"; exit 1; fi
   if readelf -l "$b" | grep -q INTERP; then echo "FAIL: $b has INTERP"; exit 1; fi
   if readelf -d "$b" 2>/dev/null | grep -q NEEDED; then echo "FAIL: $b has NEEDED"; exit 1; fi
 done
