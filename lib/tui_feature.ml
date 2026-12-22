@@ -309,7 +309,10 @@ let diff_file_fallback ~mode (file : diff_file) =
     Some
       "Deleted image. The previous revision is not available for \
        preview."
-  else if String.trim file.patch = "" then
+  else if file.patch = "" then
+    (* diff-viewer.tsx Match on the truthy patch / view.rs
+       !patch.is_empty(): a whitespace-only patch still renders
+       as a diff, it is not the no-patch fallback *)
     Some "No patch available for this file."
   else None
 
