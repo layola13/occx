@@ -321,9 +321,13 @@ let account_select account =
       if account.active then Already_active
       else Activate account.credential_id
 
+(* dialog-integration.tsx rename action: hidden when the
+   selected account has an identity at all (identity !==
+   undefined), even an empty one -- unlike adding/confirm/toast,
+   which read the identity for truthiness. dialogs/integration
+   hidden_when agrees (identity.is_some). *)
 let rename_hidden ~selected ~identity =
-  selected = "add"
-  || (match identity with Some identity -> identity <> "" | None -> false)
+  selected = "add" || identity <> None
 
 let delete_hidden ~selected = selected = "add"
 
