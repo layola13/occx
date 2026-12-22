@@ -533,6 +533,9 @@ type action =
   | Sidebar_mcp_open_changed of bool
   | Sidebar_todo_open_changed of bool
   | Plugin_panel_close
+  (* session.sidebar.toggle replacing a panel: the close hook
+     and the config persist both fire (toggleSidebar) *)
+  | Plugin_panel_close_setting of string * Tui_dialogs.setting_value
 
 let tui state = state.live.app.tui
 
@@ -1131,8 +1134,47 @@ type layout = {
   tabs_width : int;
   tabs_horizontal : bool;
   sidebar_width : int;
+  (* session-frame.tsx: an explicitly opened sidebar at
+     width - tabs <= 120 overlays the session (absolute, right)
+     instead of docking; content keeps the full width *)
+  sidebar_overlay : bool;
   content_width : int;
 }
+
+(* config session.sidebar: "hide" | "auto" (default auto) *)
+let sidebar_config_hide state =
+  match
+    List.find_opt
+      (fun (setting : Tui_dialogs.setting) ->
+        setting.path = [ "session"; "sidebar" ])
+      Tui_dialogs.settings
+  with
+  | Some setting -> (
+      match state.settings_stored setting with
+      | Some (Tui_dialogs.SString "hide") -> true
+      | _ -> false)
+  | None -> false
+
+(* config.animations ?? true (routes/session/sidebar.tsx) *)
+let animations_stored settings_stored =
+  match
+    List.find_opt
+      (fun (setting : Tui_dialogs.setting) ->
+        setting.path = [ "animations" ])
+      Tui_dialogs.settings
+  with
+  | Some setting -> (
+      match settings_stored setting with
+      | Some (Tui_dialogs.SBool value) -> Some value
+      | _ -> None)
+  | None -> None
+
+let sidebar_shown_at ~width ~tabs_width state =
+  Tui_sidebar.sidebar_shown
+    ~is_child:((tui state).Tui.session.Session.parentID <> None)
+    ~config_hide:(sidebar_config_hide state)
+    ~wide:(width - tabs_width > 120)
+    state.sidebar
 
 (* config/index.tsx: tabs.layout defaults "horizontal"; the
    vertical rail only when configured vertical (app.tsx
@@ -1425,12 +1467,18 @@ let layout_of ~width state =
             (width - tabs_width)
     | _ ->
         if
-          state.sidebar.visible && not home
-          && width - tabs_width > 120
+          (not home) && width - tabs_width > 120
+          && sidebar_shown_at ~width ~tabs_width state
           (* --mem 32 and below: minimal UI, no sidebar *)
           && not (Gc_policy.minimal_ui ())
         then Tui_sidebar.sidebar_width
         else 0
+  in
+  let sidebar_overlay =
+    state.screens.plugin_panel = None && (not home)
+    && width - tabs_width <= 120
+    && sidebar_shown_at ~width ~tabs_width state
+    && not (Gc_policy.minimal_ui ())
   in
   {
     tabs_width;
@@ -1438,10 +1486,22 @@ let layout_of ~width state =
       state.tabs.tabs <> [] && not vertical
       && ((not home) || List.length state.tabs.tabs > 1);
     sidebar_width;
+    sidebar_overlay;
     content_width = max 1 (width - tabs_width - sidebar_width);
   }
 
 let layout state = layout_of ~width:(width state) state
+
+(* Effective sidebar column (x, width) for mouse hit-testing:
+   docked after tabs+content, or the narrow overlay at the
+   right edge. *)
+let sidebar_geometry ~width layout =
+  if layout.sidebar_width > 0 then
+    Some (layout.tabs_width + layout.content_width, layout.sidebar_width)
+  else if layout.sidebar_overlay then
+    let overlay_width = min Tui_sidebar.sidebar_width (max 0 width) in
+    Some (max 0 (width - overlay_width), overlay_width)
+  else None
 
 (* Hover marquee runs only on the horizontal strip and only
    while the hovered title overflows its cell; the vertical
@@ -1927,11 +1987,20 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
   let session_id = Session.id tui.Tui.session in
   let sidebar =
     match sidebar with
-    | Some sidebar -> sidebar
+    | Some (sidebar : Tui_sidebar.sidebar) -> (
+        (* an explicitly configured animations value wins over
+           the wiring default (config.animations ?? true) *)
+        match animations_stored settings_stored with
+        | Some animations ->
+            { sidebar with Tui_sidebar.animations }
+        | None -> sidebar)
     | None ->
         Tui_sidebar.create_sidebar
-          ~title:
-            (Option.value tui.Tui.session.title ~default:(I18n.tr "Untitled session"))
+          ~title:(Session.with_timestamped_fallback tui.Tui.session)
+          ~title_pending:(tui.Tui.session.title = None)
+          ~animations:
+            (Option.value (animations_stored settings_stored)
+               ~default:true)
           ?directory:
             (if tui.Tui.directory = "" then None else Some tui.Tui.directory)
           ~theme:tui.Tui.theme ~color_enabled:tui.Tui.color_enabled ()
@@ -3553,8 +3622,12 @@ let switch_session state (session : Session.t) =
     update_sidebar state (fun sidebar ->
         {
           sidebar with
-          title = Option.value session.title ~default:(I18n.tr "Untitled session");
+          title = Session.with_timestamped_fallback session;
           title_pending = session.title = None;
+          animations =
+            Option.value
+              (animations_stored state.settings_stored)
+              ~default:true;
         })
   in
   let tabs =
@@ -7272,17 +7345,44 @@ let rec dispatch_command state command =
       (open_panel state Rename, Continue)
   | "theme.mode" -> toggle_theme_mode state
   | "session.sidebar.toggle" ->
-      if state.screens.plugin_panel <> None then
-        ( {
-            state with
-            screens = { state.screens with plugin_panel = None };
-            plugin_panel_focused = false;
-          },
-          Plugin_panel_close )
-      else
-        ( update_sidebar state (fun sidebar ->
-              { sidebar with visible = not sidebar.visible }),
-          Continue )
+      (* component/session-frame.tsx toggleSidebar: persist
+         config session.sidebar hide (was shown) / auto (was
+         hidden), flip the explicit open flag, and close any
+         panel/terminal pane the sidebar replaces. A child
+         session still never shows it (sidebarVisible). *)
+      let layout = layout state in
+      let had_panel = state.screens.plugin_panel <> None in
+      let shown =
+        (not had_panel)
+        && (layout.sidebar_width > 0 || layout.sidebar_overlay)
+      in
+      let next = if shown then "hide" else "auto" in
+      let previous = state.settings_stored in
+      let settings_stored candidate =
+        if Tui_dialogs.setting_id candidate = "session.sidebar" then
+          Some (Tui_dialogs.SString next)
+        else previous candidate
+      in
+      let state =
+        {
+          state with
+          settings_stored;
+          screens = { state.screens with plugin_panel = None };
+          plugin_panel_focused = false;
+          sidebar =
+            {
+              state.sidebar with
+              visible = not shown;
+              open_ = not shown;
+            };
+        }
+      in
+      ( close_dialog state,
+        if had_panel then
+          Plugin_panel_close_setting
+            ("session.sidebar", Tui_dialogs.SString next)
+        else
+          Setting_changed ("session.sidebar", Tui_dialogs.SString next) )
   | "pane.focus.left" ->
       ({ state with plugin_panel_focused = false }, Continue)
   | "pane.focus.right" ->
@@ -9410,7 +9510,8 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                      | Export_result_close | Error_back | Workspace_new
                      | Onboarding_dismiss | Sidebar_mcp_open_changed _
                      | Sidebar_todo_open_changed _
-                     | Plugin_panel_close -> (
+                     | Plugin_panel_close
+                     | Plugin_panel_close_setting _ -> (
                          (* busy !shell runs at once like the
                             original's async session.shell send;
                             deferring to settle put it after the
@@ -11861,7 +11962,9 @@ let slot_resolved state =
   Tui_slot.resolve
     ~paths:
       (Tui_slot.mounted_paths ~home:(is_home state)
-         ~sidebar:state.sidebar.visible)
+         ~sidebar:
+           (let layout = layout state in
+            layout.sidebar_width > 0 || layout.sidebar_overlay))
     (List.map
        (fun (placement, path, text) -> { Tui_slot.placement; path; text })
        state.screens.plugin_slot_texts)
@@ -12471,7 +12574,13 @@ let content_lines_inner ?color ~width ~height state =
     (* routes/home.tsx: home prompt is centered, max width 75;
        session prompt spans the content column *)
     let home = is_home state in
-    let prompt_width = if home then min width 75 else width in
+    let prompt_width =
+      if home then
+        (* routes/home.tsx: page padding 2 (1 under width 44)
+           around a maxWidth-75 prompt box *)
+        min 75 (max 1 (width - (2 * if width < 44 then 1 else 2)))
+      else width
+    in
     let prompt_left = (width - prompt_width + 1) / 2 in
     let center_prompt lines =
       if prompt_width = width then lines
@@ -12658,6 +12767,18 @@ let content_lines_inner ?color ~width ~height state =
       else
           [
             Tui.footer_line ?color ~prefix:footer_prefix
+              ~hints:
+                (match
+                   List.find_opt
+                     (fun (setting : Tui_dialogs.setting) ->
+                       setting.path = [ "prompt"; "hints" ])
+                     Tui_dialogs.settings
+                 with
+                 | Some setting -> (
+                     match state.settings_stored setting with
+                     | Some (Tui_dialogs.SBool value) -> value
+                     | _ -> true)
+                 | None -> true)
               ~cost:
                 ( state.sidebar.Tui_sidebar.cost,
                   state.sidebar.Tui_sidebar.subagent_cost )
@@ -12885,7 +13006,19 @@ let content_lines_inner ?color ~width ~height state =
         | last :: _ -> last
         | [] -> Tui.pad width ""
       in
-      let avail = max 0 (height - 3 - List.length slot_lines) in
+      (* feature-plugins/home/footer.tsx View: hidden under
+         height 14 or width 44; paddingTop/Bottom 1 only from
+         height 16, so the builtin footer is 3 rows, then 1,
+         then 0 (additive home.footer claims still show) *)
+      let footer_rows =
+        if height >= 16 && width >= 44 then
+          [ Tui.pad width ""; home_footer; Tui.pad width "" ]
+        else if height >= 14 && width >= 44 then [ home_footer ]
+        else []
+      in
+      let avail =
+        max 0 (height - List.length footer_rows - List.length slot_lines)
+      in
       let slack = max 0 (avail - List.length block) in
       let top = min slack (if slack <= 3 then slack else (slack - 2) / 2 + 3) in
       let bottom_spacer = slack - top in
@@ -12893,8 +13026,7 @@ let content_lines_inner ?color ~width ~height state =
         List.init top (fun _ -> Tui.pad width "")
         @ block
         @ List.init bottom_spacer (fun _ -> Tui.pad width "")
-        @ slot_lines
-        @ [ Tui.pad width ""; home_footer; Tui.pad width "" ]
+        @ slot_lines @ footer_rows
       in
       let lines =
         overlay_autocomplete
@@ -13651,7 +13783,7 @@ let render_lines_base ?color ~width ~height state =
           let lines =
             Tui_sidebar.render_sidebar ?color
               ~width:layout.sidebar_width ~height:body_height
-              state.sidebar
+              { state.sidebar with visible = true }
           in
           (* sidebar.content children are the built-in sections;
              a replace claim takes them over, additive claims
@@ -13687,14 +13819,36 @@ let render_lines_base ?color ~width ~height state =
         let nth_or_empty arr i =
           if i < Array.length arr then arr.(i) else ""
         in
-        List.init body_height (fun i ->
-            let buf = Buffer.create (width + 64) in
-            pad_line_to buf layout.tabs_width (nth_or_empty tabs_arr i);
-            pad_line_to buf layout.content_width
-              (nth_or_empty content_arr i);
-            pad_line_to buf layout.sidebar_width
-              (nth_or_empty sidebar_arr i);
-            Buffer.contents buf)
+        let body =
+          List.init body_height (fun i ->
+              let buf = Buffer.create (width + 64) in
+              pad_line_to buf layout.tabs_width (nth_or_empty tabs_arr i);
+              pad_line_to buf layout.content_width
+                (nth_or_empty content_arr i);
+              pad_line_to buf layout.sidebar_width
+                (nth_or_empty sidebar_arr i);
+              Buffer.contents buf)
+        in
+        if not layout.sidebar_overlay then body
+        else
+          (* session-frame.tsx narrow form: absolute overlay at
+             the right edge over a dimmed backdrop (the backdrop
+             dim itself is not reproduced in the string frame;
+             the sidebar column replaces the rightmost cells) *)
+          let overlay_width =
+            min Tui_sidebar.sidebar_width (max 0 width)
+          in
+          let overlay =
+            Tui_sidebar.render_sidebar ?color ~width:overlay_width
+              ~height:body_height
+              { state.sidebar with visible = true }
+          in
+          let overlay_arr = Array.of_list overlay in
+          List.mapi
+            (fun i line ->
+              pad_line (max 0 (width - overlay_width)) line
+              ^ pad_line overlay_width (nth_or_empty overlay_arr i))
+            body
       in
       let lines =
         if strip = 1 then
@@ -14008,7 +14162,23 @@ let render_split ?color ~width ~height state pane =
                 {
                   state with
                   split = None;
-                  sidebar = { state.sidebar with visible = false };
+                  (* the split main pane never carries the
+                     sidebar: clear the explicit open and force
+                     config hide for this render *)
+                  sidebar =
+                    {
+                      state.sidebar with
+                      visible = false;
+                      open_ = false;
+                    };
+                  settings_stored =
+                    (let previous = state.settings_stored in
+                     fun candidate ->
+                       if
+                         Tui_dialogs.setting_id candidate
+                         = "session.sidebar"
+                       then Some (Tui_dialogs.SString "hide")
+                       else previous candidate);
                   live =
                     {
                       state.live with
@@ -15770,10 +15940,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
            | `Press (`Scroll direction) ->
                let state, delta = scroll_step state direction in
                let layout = layout_of ~width:w state in
-               let sidebar_x = layout.tabs_width + layout.content_width in
+               let sidebar_geom = sidebar_geometry ~width:w layout in
                if
-                 layout.sidebar_width > 0 && x >= sidebar_x
-                 && x < sidebar_x + layout.sidebar_width
+                 (match sidebar_geom with
+                  | Some (sidebar_x, sidebar_w) ->
+                      x >= sidebar_x && x < sidebar_x + sidebar_w
+                  | None -> false)
                then
                  (* sidebar.tsx scrollbox wheel *)
                  let strip = if layout.tabs_horizontal then 1 else 0 in
@@ -15797,15 +15969,15 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   details on failed *)
                let sidebar_hit =
                  let layout = layout_of ~width:w state in
-                 if layout.sidebar_width = 0 then Tui_sidebar.Hit_none
-                 else
-                   let strip = if layout.tabs_horizontal then 1 else 0 in
-                   let body_height = max 1 (h - strip) in
-                   Tui_sidebar.sidebar_hit
-                     ~width:layout.sidebar_width ~height:body_height
-                     state.sidebar
-                     ~x:(x - layout.tabs_width - layout.content_width)
-                     ~y:(y - strip)
+                 match sidebar_geometry ~width:w layout with
+                 | None -> Tui_sidebar.Hit_none
+                 | Some (sidebar_x, sidebar_w) ->
+                     let strip = if layout.tabs_horizontal then 1 else 0 in
+                     let body_height = max 1 (h - strip) in
+                     Tui_sidebar.sidebar_hit ~width:sidebar_w
+                       ~height:body_height
+                       { state.sidebar with visible = true }
+                       ~x:(x - sidebar_x) ~y:(y - strip)
                in
                match sidebar_hit with
                | Tui_sidebar.Hit_mcp_header
@@ -15859,17 +16031,20 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   dispatches provider.connect *)
                let onboarding_click =
                  let layout = layout_of ~width:w state in
-                 if
-                   layout.sidebar_width = 0
-                   || not state.sidebar.Tui_sidebar.onboarding
-                 then None
-                 else
+                 match sidebar_geometry ~width:w layout with
+                 | None -> None
+                 | Some (sidebar_x, sidebar_w)
+                   when not state.sidebar.Tui_sidebar.onboarding ->
+                     ignore sidebar_x;
+                     ignore sidebar_w;
+                     None
+                 | Some (sidebar_x, sidebar_w) ->
                    let strip = if layout.tabs_horizontal then 1 else 0 in
                    let body_height = max 1 (h - strip) in
                    let lines =
                      Tui_sidebar.render_sidebar ~color:false
-                       ~width:layout.sidebar_width ~height:body_height
-                       state.sidebar
+                       ~width:sidebar_w ~height:body_height
+                       { state.sidebar with visible = true }
                    in
                    let find_row needle =
                      let rec go i = function
@@ -15887,20 +16062,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      in
                      go 0 lines
                    in
-                   let sidebar_x =
-                     layout.tabs_width + layout.content_width
-                   in
                    match find_row "Getting started" with
                    | Some row
                      when y = row
-                          && x >= sidebar_x + layout.sidebar_width - 5
-                          && x < sidebar_x + layout.sidebar_width ->
+                          && x >= sidebar_x + sidebar_w - 5
+                          && x < sidebar_x + sidebar_w ->
                        Some `Dismiss
                    | _ -> (
                        match find_row (I18n.tr "Connect provider") with
                        | Some row
                          when y = row && x >= sidebar_x
-                              && x < sidebar_x + layout.sidebar_width ->
+                              && x < sidebar_x + sidebar_w ->
                            Some `Connect
                        | _ -> None)
                in
@@ -18597,18 +18769,38 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                                   interrupt it."),
                             Continue )
                   else if
-                    event = `Key (`Escape, [])
+                    (event = `Key (`Escape, [])
+                    || (match event with
+                        | `Key (`ASCII ('c' | 'C'), mods) ->
+                            Tui_notty.has_mod mods `Ctrl
+                        | _ -> false))
                     && state.input.autocomplete = None
                     && state.input.mode = Tui_input.Normal
-                    && state.sidebar.visible
+                    && (layout state).sidebar_overlay
                   then
-                    (* sidebar overlay close (routes/session) *)
-                    let sidebar =
-                      Tui_sidebar.step_sidebar ~total_width:(width state)
-                        ~tabs_width:(layout state).tabs_width state.sidebar
-                        Tui_sidebar.Escape
+                    (* routes/session/index.tsx: escape/ctrl+c
+                       close the sidebar overlay (toggleSidebar:
+                       config hide + open cleared) *)
+                    let previous = state.settings_stored in
+                    let settings_stored candidate =
+                      if
+                        Tui_dialogs.setting_id candidate
+                        = "session.sidebar"
+                      then Some (Tui_dialogs.SString "hide")
+                      else previous candidate
                     in
-                    ({ state with sidebar }, Continue)
+                    ( {
+                        state with
+                        settings_stored;
+                        sidebar =
+                          {
+                            state.sidebar with
+                            visible = false;
+                            open_ = false;
+                          };
+                      },
+                      Setting_changed
+                        ("session.sidebar", Tui_dialogs.SString "hide") )
                   else if
                     bound state "app.exit" event
                     && state.input.text = ""

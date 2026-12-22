@@ -810,17 +810,17 @@ let sidebar_of ?context_limit ?(context_limits = [])
         | None -> (None, false))
     | _ -> (None, false)
   in
-  let visible, mcp_open, todo_open, scroll =
+  let visible, open_, animations, mcp_open, todo_open, scroll =
     match previous with
     | Some (prev : Tui_sidebar.sidebar) ->
-        (prev.visible, prev.mcp_open, prev.todo_open, prev.scroll)
+        ( prev.visible, prev.open_, prev.animations, prev.mcp_open,
+          prev.todo_open, prev.scroll )
     | None ->
-        ( true,
-          Tui_sidebar.load_mcp_open (),
-          Tui_sidebar.load_todo_open (),
-          0 )
+        ( true, false, true, Tui_sidebar.load_mcp_open (),
+          Tui_sidebar.load_todo_open (), 0 )
   in
-  Tui_sidebar.create_sidebar ~visible ~mcp_open ~todo_open ~scroll
+  Tui_sidebar.create_sidebar ~visible ~open_ ~animations ~mcp_open
+    ~todo_open ~scroll
     ~title:(sidebar_title session)
     ~title_pending:(session.title = None) ?tokens ?percent ?cached_percent
     ~cold_start
@@ -4492,6 +4492,10 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              true
          | Plugin_panel_close ->
              hooks.on_plugin_panel_close ();
+             true
+         | Plugin_panel_close_setting (id, value) ->
+             hooks.on_plugin_panel_close ();
+             hooks.on_setting_changed id value;
              true
          | Workspace_new | Error_back | Toast_action _ -> true
          | Shell_copy (_, text) | Error_copy text ->

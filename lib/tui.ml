@@ -424,7 +424,10 @@ let git_branch directory =
    left of the usage in the right cluster: live counts
    ("\u{2193} 6 subagents") and goal status (footer.tsx order:
    live, goal, usage/cost, ctrl+p commands); location stays left. *)
-let footer_line ?color ?(prefix = []) ?cost ~width state =
+(* feature-plugins/prompt/footer.tsx hints = config.prompt.hints
+   (default on): off hides the agents/commands shortcut hints,
+   usage and live counts stay *)
+let footer_line ?color ?(prefix = []) ?cost ?(hints = true) ~width state =
   let theme = state.theme in
   (* feature-plugins/prompt/footer.tsx: core = context usage +
      family total cost, extras = cache % (hidden on cold start)
@@ -528,7 +531,9 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
         else
           let items, _shortcuts =
             Tui_util.prompt_footer_layout ~width:(max 0 (width - 8))
-              ~core ~extras ~shortcuts:[ "ctrl+p " ^ I18n.tr "commands" ]
+              ~core ~extras
+              ~shortcuts:
+                (if hints then [ "ctrl+p " ^ I18n.tr "commands" ] else [])
           in
           if items = [] then None
           else Some (String.concat " \u{00b7} " items)
@@ -543,12 +548,15 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
           if prefix_visible = "" then usage
           else prefix_visible ^ " \u{00b7} " ^ usage
         in
-        if width >= 44 then right ^ "  ctrl+p " ^ I18n.tr "commands" else right
+        if hints && width >= 44 then
+          right ^ "  ctrl+p " ^ I18n.tr "commands"
+        else right
     | Normal, None ->
         if prefix_visible <> "" then
-          if width >= 44 then prefix_visible ^ "  ctrl+p " ^ I18n.tr "commands"
+          if hints && width >= 44 then
+            prefix_visible ^ "  ctrl+p " ^ I18n.tr "commands"
           else prefix_visible
-        else if width >= 44 then footer_hints ()
+        else if hints && width >= 44 then footer_hints ()
         else ""
     | Shell, _ -> shell_footer_hints width
   in
@@ -571,7 +579,7 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
         match usage with
         | Some usage ->
             with_prefix (styled ?color state ~fg:theme.text_muted usage)
-            ^ if width < 44 then ""
+            ^ if (not hints) || width < 44 then ""
               else
                 "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
                 ^ " "
@@ -579,12 +587,12 @@ let footer_line ?color ?(prefix = []) ?cost ~width state =
         | None ->
             if prefix <> [] then
               prefix_styled
-              ^ if width < 44 then ""
+              ^ if (not hints) || width < 44 then ""
                 else
                   "  " ^ styled ?color state ~fg:theme.text_base "ctrl+p"
                   ^ " "
                   ^ styled ?color state ~fg:theme.text_muted (I18n.tr "commands")
-            else if width < 44 then ""
+            else if (not hints) || width < 44 then ""
             else
               styled ?color state ~fg:theme.text_base "shift+tab"
               ^ " " ^ styled ?color state ~fg:theme.text_muted (I18n.tr "agents")
