@@ -1350,8 +1350,8 @@ let wrap_styled width s =
    image label/url (imageText/image). Rendered mode conceals the
    markers; source mode keeps them. Spans nest recursively. *)
 let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
-    ?(italic_base = false) ?(strike_base = false) ?(_refs = []) ~color
-    ~theme ~mode ~base_fg text =
+    ?(italic_base = false) ?(strike_base = false) ?(_refs = [])
+    ?(in_link = false) ~color ~theme ~mode ~base_fg text =
   let md = theme.Tui_theme.markdown in
   let span ?(bold = bold_base) ?(italic = italic_base)
       ?(underline = underline_base) ?(strike = strike_base) fg s =
@@ -1359,18 +1359,67 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
   in
   (* nested span context: inner plain text takes the outer span's
      color/attributes, so a reset inside cannot strip them *)
-  let nested ?(strike = strike_base) fg ~bold ~italic ~underline inner =
+  let nested ?(strike = strike_base) ?(link_ctx = in_link) fg ~bold
+      ~italic ~underline inner =
     inline_markdown ~bold_base:bold ~italic_base:italic
-      ~underline_base:underline ~strike_base:strike ~color ~theme ~mode
-      ~base_fg:fg inner
+      ~underline_base:underline ~strike_base:strike ~in_link:link_ctx
+      ~color ~theme ~mode ~base_fg:fg inner
   in
   let n = String.length text in
   let is_space c = c = ' ' || c = '\t' in
   let is_punct c =
     String.contains "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" c
   in
+  (* CommonMark flanking: a delimiter run is left-flanking when
+     not followed by whitespace and (not followed by punctuation
+     or preceded by whitespace/punctuation), right-flanking the
+     mirror.  '*' opens when left-flanking and closes when
+     right-flanking; '_' additionally may not open when
+     right-flanking unless preceded by punctuation, nor close
+     when left-flanking unless followed by punctuation -- so
+     _a_b_ emphasizes "a_b" (the middle '_' neither opens nor
+     closes) and __a__b stays literal.  Start/end of the text
+     count as whitespace; non-ASCII bytes count as alphanumeric. *)
+  let char_class i =
+    if i < 0 || i >= n then `Space
+    else
+      let c = text.[i] in
+      if is_space c || c = '\n' || c = '\r' then `Space
+      else if is_punct c then `Punct
+      else `Other
+  in
+  let left_flanking i len =
+    match char_class (i + len) with
+    | `Space -> false
+    | `Punct -> char_class (i - 1) <> `Other
+    | `Other -> true
+  in
+  let right_flanking i =
+    match char_class (i - 1) with
+    | `Space -> false
+    | `Punct -> char_class (i + 1) <> `Other
+    | `Other -> true
+  in
+  let can_open c i len =
+    left_flanking i len
+    && (c = '*'
+       || (not (right_flanking i)) || char_class (i - 1) = `Punct)
+  in
+  let can_close c i len =
+    (* right-flanking reads the char before the run; for a run
+       the following char is at i + len *)
+    let right =
+      match char_class (i - 1) with
+      | `Space -> false
+      | `Punct -> char_class (i + len) <> `Other
+      | `Other -> true
+    in
+    right
+    && (c = '*'
+       || (not (left_flanking i len)) || char_class (i + len) = `Punct)
+  in
   (* find closing delimiter [delim] at/after [start] whose inner
-     text is non-empty and does not end in whitespace (flanking);
+     text is non-empty and which may close (flanking above);
      escaped delimiters do not close *)
   let find_close delim start =
     let m = String.length delim in
@@ -1382,7 +1431,9 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
       else if text.[i] = '\\' && i + 1 < n && is_punct text.[i + 1] then
         go (i + 2)
       else if
-        matches i 0 && i > start && not (is_space text.[i - 1])
+        matches i 0 && i > start
+        && ((delim.[0] = '~' && not (is_space text.[i - 1]))
+           || (delim.[0] <> '~' && can_close delim.[0] i m))
         (* a single */_ closer must not be half of a **/__ pair *)
         && not
              ((delim = "*" || delim = "_")
@@ -1702,7 +1753,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
     done;
     if starts "www." && not (contains (String.sub text (i+4) (max 0 (!j-i-4))) ".") then None
     else if !j>i+4 then Some !j else None in
-  let rec render buf start stop =
+  let rec render ~in_link buf start stop =
     let plain i j =
       if j > i then
         Buffer.add_string buf (span base_fg (String.sub text i (j - i)))
@@ -1775,7 +1826,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         else if
           (* reference / collapsed / shortcut link, image ref:
              conceal brackets + label (markdown_inline query) *)
-          (c = '[' || (c = '!' && i + 1 < stop && text.[i + 1] = '['))
+          (not in_link)
+          && (c = '[' || (c = '!' && i + 1 < stop && text.[i + 1] = '['))
           && parse_link (if c = '!' then i + 1 else i) = None
           && bracket (if c = '!' then i + 1 else i) <> None
         then begin
@@ -1806,7 +1858,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                                ("[" ^ label ^ "]"))
                         else if img then begin
                           let lb = Buffer.create 32 in
-                          render lb (open_i + 1)
+                          render ~in_link:true lb (open_i + 1)
                             (open_i + 1 + String.length label);
                           Buffer.add_string buf
                             (span ~underline:true md.link_text
@@ -1817,7 +1869,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                                  ("[" ^ lab2 ^ "]"))
                         end else begin
                           let lb = Buffer.create 32 in
-                          render lb (open_i + 1) (open_i + 1 + String.length label);
+                          render ~in_link:true lb (open_i + 1) (open_i + 1 + String.length label);
                           Buffer.add_string buf (span ~underline:true md.link_text (Buffer.contents lb))
                         end
                     | Source ->
@@ -1841,7 +1893,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
           | _ -> plain i (i + 1); go (i + 1)
         end
         else if
-          c = '!' && i + 1 < stop && text.[i + 1] = '['
+          (not in_link) && c = '!' && i + 1 < stop && text.[i + 1] = '['
           && parse_link (i + 1) <> None
         then begin
           match parse_link (i + 1) with
@@ -1849,7 +1901,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
               (match mode with
                | Rendered ->
                    let label_buf = Buffer.create 32 in
-                   render label_buf (i + 2) (i + 2 + String.length label);
+                   render ~in_link:true label_buf (i + 2) (i + 2 + String.length label);
                    Buffer.add_string buf
                      (span ~underline:true md.link_text
                         (Buffer.contents label_buf))
@@ -1864,13 +1916,13 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
               plain i (i + 1);
               go (i + 1)
         end
-        else if c = '[' && parse_link i <> None then begin
+        else if (not in_link) && c = '[' && parse_link i <> None then begin
           match parse_link i with
           | Some (label, url, after, raw_inside) when after <= stop ->
               (match mode with
                | Rendered ->
                    let label_buf = Buffer.create 32 in
-                   render label_buf (i + 1) (i + 1 + String.length label);
+                   render ~in_link:true label_buf (i + 1) (i + 1 + String.length label);
                    Buffer.add_string buf
                      (span ~underline:true md.link_text
                         (Buffer.contents label_buf));
@@ -1967,13 +2019,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         end
         else if
           (c = '*' || c = '_') && i + 2 < stop && text.[i + 1] = c
-          && text.[i + 2] = c && i + 3 < stop
-          && not (is_space text.[i + 3])
-          && not
-               (c = '_' && i > start
-               && ((text.[i - 1] >= 'a' && text.[i - 1] <= 'z')
-                  || (text.[i - 1] >= 'A' && text.[i - 1] <= 'Z')
-                  || (text.[i - 1] >= '0' && text.[i - 1] <= '9')))
+          && text.[i + 2] = c && i + 3 < stop && can_open c i 3
         then begin
           (* ***strong emphasis*** *)
           let delim = String.make 3 c in
@@ -1982,7 +2028,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
               (match mode with
                | Rendered ->
                    Buffer.add_string buf
-                     (nested md.strong ~bold:true ~italic:true
+                     (nested ~link_ctx:in_link md.strong ~bold:true ~italic:true
                         ~underline:underline_base
                         (String.sub text (i + 3) (j - i - 3)))
                | Source ->
@@ -1996,12 +2042,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         end
         else if
           (c = '*' || c = '_') && i + 1 < stop && text.[i + 1] = c
-          && i + 2 < stop && not (is_space text.[i + 2])
-          && not
-               (c = '_' && i > start
-               && ((text.[i - 1] >= 'a' && text.[i - 1] <= 'z')
-                  || (text.[i - 1] >= 'A' && text.[i - 1] <= 'Z')
-                  || (text.[i - 1] >= '0' && text.[i - 1] <= '9')))
+          && i + 2 < stop && can_open c i 2
         then begin
           let delim = String.make 2 c in
           match find_close delim (i + 2) with
@@ -2009,7 +2050,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
               (match mode with
                | Rendered ->
                    Buffer.add_string buf
-                     (nested md.strong ~bold:true ~italic:italic_base
+                     (nested ~link_ctx:in_link md.strong ~bold:true ~italic:italic_base
                         ~underline:underline_base
                         (String.sub text (i + 2) (j - i - 2)))
                | Source ->
@@ -2030,7 +2071,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
               (match mode with
                | Rendered ->
                    Buffer.add_string buf
-                     (nested ~strike:true theme.Tui_theme.text_muted
+                     (nested ~link_ctx:in_link ~strike:true theme.Tui_theme.text_muted
                         ~bold:bold_base ~italic:italic_base
                         ~underline:underline_base
                         (String.sub text (i + 2) (j - i - 2)))
@@ -2052,7 +2093,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
               (match mode with
                | Rendered ->
                    Buffer.add_string buf
-                     (nested ~strike:true theme.Tui_theme.text_muted
+                     (nested ~link_ctx:in_link ~strike:true theme.Tui_theme.text_muted
                         ~bold:bold_base ~italic:italic_base
                         ~underline:underline_base
                         (String.sub text (i + 1) (j - i - 1)))
@@ -2066,28 +2107,15 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
               go (i + 1)
         end
         else if
-          (c = '*' || c = '_') && i + 1 < stop
-          && not (is_space text.[i + 1])
-          (* intraword underscore is not emphasis: a_b_c *)
-          && not
-               (c = '_' && i > start
-               && ((text.[i - 1] >= 'a' && text.[i - 1] <= 'z')
-                  || (text.[i - 1] >= 'A' && text.[i - 1] <= 'Z')
-                  || (text.[i - 1] >= '0' && text.[i - 1] <= '9')))
+          (c = '*' || c = '_') && i + 1 < stop && can_open c i 1
         then begin
           let delim = String.make 1 c in
           match find_close delim (i + 1) with
-          | Some j
-            when j + 1 <= stop
-                 && not
-                      (c = '_' && j + 1 < stop
-                      && ((text.[j + 1] >= 'a' && text.[j + 1] <= 'z')
-                         || (text.[j + 1] >= 'A' && text.[j + 1] <= 'Z')
-                         || (text.[j + 1] >= '0' && text.[j + 1] <= '9'))) ->
+          | Some j when j + 1 <= stop ->
               (match mode with
                | Rendered ->
                    Buffer.add_string buf
-                     (nested md.emphasis ~bold:bold_base ~italic:true
+                     (nested ~link_ctx:in_link md.emphasis ~bold:bold_base ~italic:true
                         ~underline:underline_base
                         (String.sub text (i + 1) (j - i - 1)))
                | Source ->
@@ -2123,7 +2151,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
     go start
   in
   let buf = Buffer.create (n * 2) in
-  render buf 0 n;
+  render ~in_link buf 0 n;
   Buffer.contents buf
 
 (* Syntax highlight for fenced code (theme.syntax tokens through
@@ -3523,13 +3551,35 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
        | Some c -> Printf.sprintf "%d,%d,%d" c.Tui_theme.r c.g c.b
        | None -> "-")
   in
-  (* CRLF input: the \r is line-ending, not content *)
+  (* CRLF input: the \r is line-ending, not content.  A tab in
+     the leading whitespace run advances to the next
+     multiple-of-4 column (CommonMark tab stops), so "\tcode",
+     " \t# head" and "\t- item" are indented code blocks, not a
+     paragraph/heading/list, and a tab-indented ``` neither
+     opens nor closes a fence; expand that run to spaces once
+     here so every block check below reads plain indent. *)
+  let expand_leading_tabs line =
+    let len = String.length line in
+    let rec scan i col =
+      if i < len && line.[i] = ' ' then scan (i + 1) (col + 1)
+      else if i < len && line.[i] = '\t' then
+        scan (i + 1) (col + (4 - (col mod 4)))
+      else (i, col)
+    in
+    let stop, col = scan 0 0 in
+    if stop = col then line
+    else String.make col ' ' ^ String.sub line stop (len - stop)
+  in
   let lines =
     map_tail
       (fun line ->
         let len = String.length line in
-        if len > 0 && line.[len - 1] = '\r' then String.sub line 0 (len - 1)
-        else line)
+        let line =
+          if len > 0 && line.[len - 1] = '\r' then
+            String.sub line 0 (len - 1)
+          else line
+        in
+        expand_leading_tabs line)
       (String.split_on_char '\n' text)
   in
   (* fence state: (marker char, opening run length, info-string
@@ -3937,6 +3987,96 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
           ^ l)
       wrapped
   in
+  (* A list item holding block content: a loose item's second
+     paragraph, an indented quote/fence/table/heading/code block
+     under the item, or an item whose own text opens a block
+     ("- # head", "- > quote").  Collect the item's lines
+     (indented lines stripped of the content indent, blank lines
+     only when an indented line follows, lazy paragraph lines,
+     fence contents whatever their indent) so the caller can
+     render them as markdown in the column right of the marker,
+     instead of dropping the item indent and rendering the block
+     at the transcript margin.  Task items keep the flat
+     rendering (their checkbox is not markdown).  Returns
+     (indent, kind, content_indent, inner lines, remaining). *)
+  let list_block_content line rest =
+    (* a thematic break wins over a list reading of the same
+       line ("- - -" is a rule, not a nested item) *)
+    if is_hr line then None
+    else
+    match list_item line with
+    | None -> None
+    | Some (indent, kind, item) ->
+        let marker_w =
+          match kind with
+          | `Bullet _ -> 2
+          | `Number label -> String.length label + 1
+        in
+        let content_indent = indent + marker_w in
+        let is_task =
+          String.length item >= 3 && item.[0] = '[' && item.[2] = ']'
+          && (item.[1] = ' ' || item.[1] = 'x' || item.[1] = 'X')
+          && (String.length item = 3 || item.[3] = ' ' || item.[3] = '\t')
+        in
+        if is_task then None
+        else
+          let item_opener =
+            heading_level item <> None || quote_strip item <> None
+            || fence_open item <> None || list_item item <> None
+          in
+          let strip_indent l =
+            let n = min content_indent (leading_spaces l) in
+            String.sub l n (String.length l - n)
+          in
+          let rec collect fence acc saw_indented = function
+            | [] -> (List.rev acc, saw_indented, [])
+            | next :: tl -> (
+                match fence with
+                | Some f ->
+                    let stripped = strip_indent next in
+                    let fence =
+                      if fence_close f stripped then None else Some f
+                    in
+                    collect fence (stripped :: acc) true tl
+                | None ->
+                    if trim next = "" then
+                      let rec peek = function
+                        | [] -> false
+                        | l :: _ when trim l <> "" ->
+                            leading_spaces l >= content_indent
+                        | _ :: rest -> peek rest
+                      in
+                      if peek tl then
+                        collect None ("" :: acc) saw_indented tl
+                      else (List.rev acc, saw_indented, next :: tl)
+                    else if leading_spaces next >= content_indent then
+                      let stripped = strip_indent next in
+                      collect (fence_open stripped) (stripped :: acc)
+                        true tl
+                    else if list_item next <> None then
+                      (List.rev acc, saw_indented, next :: tl)
+                    else
+                      let last =
+                        match acc with [] -> item | l :: _ -> l
+                      in
+                      if
+                        is_para_continuation next
+                        && (is_para_line last || quote_strip last <> None)
+                      then collect None (next :: acc) saw_indented tl
+                      else (List.rev acc, saw_indented, next :: tl))
+          in
+          let collected, saw_indented, remaining =
+            collect (fence_open item) [] false rest
+          in
+          if item_opener || saw_indented then
+            Some
+              ( indent,
+                kind,
+                content_indent,
+                item :: collected,
+                remaining )
+          else None
+  in
   let rec go_html terminator acc = function
     | [] -> List.rev acc
     | line :: rest ->
@@ -3985,14 +4125,14 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 (* type 7: verbatim until the next blank line *)
                 go_html "" (rendered :: acc) rest)
         | None
-          when prev_blank && leading_spaces line >= 4 && trim line <> ""
-               && list_item line = None ->
+          when prev_blank && leading_spaces line >= 4 && trim line <> "" ->
             (* indented code block: consecutive >=4-indent lines,
-               verbatim (a 4-indent fence is code, not a fence) *)
+               verbatim (a 4-indent fence or list marker is code,
+               not a fence/list; a nested list under an item is
+               collected by list_block_content before this) *)
             let rec collect acc = function
               | next :: tl
-                when leading_spaces next >= 4 && trim next <> ""
-                     && list_item next = None ->
+                when leading_spaces next >= 4 && trim next <> "" ->
                   collect (next :: acc) tl
               | remaining -> (List.rev acc, remaining)
             in
@@ -4042,6 +4182,31 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                   (String.concat "\n" inner)
                 |> map_tail (fun l ->
                        styled ~color md.block_quote "│ " ^ l)
+            in
+            go None false None (List.rev_append rendered acc) remaining
+        | None
+          when mode = Rendered && list_block_content line rest <> None ->
+            let indent, kind, content_indent, inner, remaining =
+              match list_block_content line rest with
+              | Some v -> v
+              | None -> (0, `Bullet '-', 2, [ line ], rest)
+            in
+            let marker =
+              match kind with
+              | `Bullet c -> String.make 1 c ^ " "
+              | `Number label -> label ^ " "
+            in
+            let rendered =
+              markdown_lines ~color ~theme ~mode ~fg:base_fg ~italic
+                ~width:(max 1 (width - content_indent))
+                (String.concat "\n" inner)
+              |> mapi_tail (fun i l ->
+                     if i = 0 then
+                       String.make indent ' '
+                       ^ styled ~color md.list_item marker
+                       ^ l
+                     else if l = "" then ""
+                     else String.make content_indent ' ' ^ l)
             in
             go None false None (List.rev_append rendered acc) remaining
         | None
@@ -6397,7 +6562,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                         | _ -> theme.Tui_theme.text_muted
                       in
                       let inner = max 1 (width - 1 - 4 - 4) in
-                      wrap inner content
+                      wrap_plain inner content
                       |> mapi_tail (fun i line ->
                              let head =
                                if i = 0 then marker todo_status ^ " "
@@ -6458,12 +6623,12 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                           | _ -> "(no answer)"
                         in
                         (if index = 0 then [] else [ ("", "") ])
-                        @ (wrap (max 1 (width - 5)) question
+                        @ (wrap_plain (max 1 (width - 5)) question
                            |> map_tail (fun l ->
                                   ( l,
                                     styled ~color
                                       theme.Tui_theme.text_muted l )))
-                        @ (wrap (max 1 (width - 5)) answer
+                        @ (wrap_plain (max 1 (width - 5)) answer
                            |> map_tail (fun l ->
                                   ( l,
                                     styled ~color
@@ -6644,7 +6809,10 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
              prompt beside chips still takes its rows *)
           if text = "" then []
           else
-            wrap inner text
+            (* FindText is a plain <text> column: leading
+               indentation of the prompt as typed is kept
+               (wrap_plain), not collapsed by word wrap *)
+            wrap_plain inner text
             |> map_tail (fun l ->
                    line l
                      (Tui_theme.style ~enabled:color
