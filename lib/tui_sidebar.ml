@@ -1721,14 +1721,58 @@ type composer = {
   entries : (composer_tab_id * string list) list;
   entry_ids : (composer_tab_id * string list) list;
   selected : int;
+  (* each tab component owns its selection/scroll store, kept
+     while switching tabs inside one composer opening *)
+  saved_selected : (composer_tab_id * (int * int)) list;
+  (* scrollbox maxHeight 5 in every tab component: first visible
+     entry index *)
+  scroll : int;
   jobs_mixed : bool;
+  (* subagents-tab.tsx: the active/inactive filter lives in TUI
+     memory (initial active), only ctrl+a changes it, and it
+     survives the session route remounting on navigation.
+     [subagent_all] is the unfiltered family (id, label, active);
+     the Subagents entries/entry_ids are its filtered view. *)
+  subagents_active : bool;
+  subagent_all : (string * string * bool) list;
+  (* entry id of the current session, painted with the selected
+     (not focused) background in subagents/terminals tabs *)
+  current_entry_id : string option;
+  (* resolved keybind shortcuts for the footer hints, by command
+     id; missing ids fall back to the keybind.ts defaults *)
+  hint_shortcuts : (string * string) list;
   theme : Tui_theme.t;
   color_enabled : bool;
 }
 
+(* Rebuild the Subagents entries/entry_ids from [subagent_all]
+   under the current filter (subagents-tab.tsx entries memo:
+   filter.active === (status running || owned jobs)). *)
+let apply_subagent_filter composer =
+  let visible =
+    List.filter
+      (fun (_, _, active) -> composer.subagents_active = active)
+      composer.subagent_all
+  in
+  let replace tab values assoc =
+    (tab, values) :: List.filter (fun (t, _) -> t <> tab) assoc
+  in
+  {
+    composer with
+    entries =
+      replace Subagents
+        (List.map (fun (_, label, _) -> label) visible)
+        composer.entries;
+    entry_ids =
+      replace Subagents
+        (List.map (fun (id, _, _) -> id) visible)
+        composer.entry_ids;
+  }
+
 let create_composer ?(open_ = false) ?(registered = [ Subagents; Shell ])
-    ?default_tab ?(entries = []) ?(entry_ids = []) ?(theme = Tui_theme.default)
-    ?(color_enabled = true) () =
+    ?default_tab ?(entries = []) ?(entry_ids = []) ?(subagents_active = true)
+    ?(subagent_all = []) ?current_entry_id ?(hint_shortcuts = [])
+    ?(theme = Tui_theme.default) ?(color_enabled = true) () =
   let registered =
     List.filter (fun id -> List.mem id registered) composer_tab_order
   in
@@ -1738,40 +1782,73 @@ let create_composer ?(open_ = false) ?(registered = [ Subagents; Shell ])
     | _ -> (
         match registered with [] -> Subagents | first :: _ -> first)
   in
-  {
-    open_;
-    registered;
-    active_tab;
-    chosen = false;
-    jobs_mixed = false;
-    entries;
-    entry_ids;
-    selected = 0;
-    theme;
-    color_enabled;
-  }
+  let composer =
+    {
+      open_;
+      registered;
+      active_tab;
+      chosen = false;
+      jobs_mixed = false;
+      entries;
+      entry_ids;
+      selected = 0;
+      saved_selected = [];
+      scroll = 0;
+      subagents_active;
+      subagent_all;
+      current_entry_id;
+      hint_shortcuts;
+      theme;
+      color_enabled;
+    }
+  in
+  if subagent_all = [] then composer else apply_subagent_filter composer
 
 let composer_entries composer =
   Option.value (List.assoc_opt composer.active_tab composer.entries)
     ~default:[]
 
-let composer_empty_text = function
-  | Subagents -> " No active subagents"
+let composer_empty_text composer =
+  match composer.active_tab with
+  | Subagents ->
+      if composer.subagents_active then " No active subagents"
+      else " No inactive subagents"
   | Shell -> " No shell commands"
   | Jobs -> " No scripts"
   | Terminals -> " No terminals"
 
-(* Per-tab footer hints (label, shortcut) from the tab components. *)
+(* Per-tab footer hints (label, shortcut) from the tab components:
+   subagents-tab hints (interrupt only while the selected entry
+   runs or owns jobs -- under the active filter every entry does,
+   under inactive none does; show inactive/active on ctrl+a),
+   shell-tab output/kill, jobs-tab cancel. Shortcuts resolve
+   through the keybinds, "" when unbound. *)
 let composer_hints composer =
+  let shortcut id default =
+    Option.value (List.assoc_opt id composer.hint_shortcuts) ~default
+  in
   let has_entries = composer_entries composer <> [] in
   match composer.active_tab with
   | Subagents ->
-      (if has_entries then [ ("interrupt", "ctrl+d") ] else [])
-      @ [ ("show inactive", "tab") ]
+      (if has_entries && composer.subagents_active then
+         [ ("interrupt", shortcut "composer.subagent.interrupt" "ctrl+d") ]
+       else [])
+      @ [
+          ( (if composer.subagents_active then "show inactive"
+             else "show active"),
+            "ctrl+a" );
+        ]
   | Shell ->
-      if has_entries then [ ("output", "return"); ("kill", "ctrl+d") ]
+      if has_entries then
+        [
+          ("output", shortcut "composer.shell.select" "return");
+          ("kill", shortcut "composer.shell.kill" "ctrl+d");
+        ]
       else []
-  | Jobs -> if has_entries then [ ("cancel", "ctrl+d") ] else []
+  | Jobs ->
+      if has_entries then
+        [ ("cancel", shortcut "composer.script.cancel" "ctrl+d") ]
+      else []
   | Terminals -> []
 
 type composer_key =
@@ -1781,6 +1858,7 @@ type composer_key =
   | Down
   | Return
   | Ctrl_d
+  | Ctrl_a
   | Composer_escape
   | Composer_ctrl_c
   | Other_composer_key
@@ -1791,9 +1869,37 @@ type composer_action =
   | Select_entry of composer_tab_id * int
   | Interrupt_entry of composer_tab_id * int
 
+(* The tab components clamp the selection when their list shrinks
+   (createEffect selected >= length) and scroll the 5-row window:
+   subagents moveTo centers, shell/jobs center only when the
+   selection leaves the viewport. *)
+let composer_clamp composer =
+  let count = List.length (composer_entries composer) in
+  let selected = min composer.selected (max 0 (count - 1)) in
+  let scroll =
+    let max_scroll = max 0 (count - 5) in
+    let scroll = min (max 0 composer.scroll) max_scroll in
+    if selected < scroll then selected
+    else if selected >= scroll + 5 then min max_scroll (selected - 4)
+    else scroll
+  in
+  { composer with selected; scroll }
+
+let composer_move composer selected =
+  let count = List.length (composer_entries composer) in
+  let scroll =
+    if composer.active_tab = Subagents then
+      min (max 0 (count - 5)) (max 0 (selected - 2))
+    else if selected < composer.scroll || selected >= composer.scroll + 5
+    then min (max 0 (count - 5)) (max 0 (selected - 2))
+    else composer.scroll
+  in
+  { composer with selected; scroll }
+
 let step_composer composer key =
   if not composer.open_ then (composer, Composer_continue)
   else
+    let composer = composer_clamp composer in
     let switch direction =
       let list = composer.registered in
       if List.length list <= 1 then composer
@@ -1809,26 +1915,65 @@ let step_composer composer key =
               + List.length list)
              mod List.length list)
         in
-        { composer with active_tab = next; chosen = true; selected = 0 }
+        let saved_selected =
+          (composer.active_tab, (composer.selected, composer.scroll))
+          :: List.filter
+               (fun (tab, _) -> tab <> composer.active_tab)
+               composer.saved_selected
+        in
+        let selected, scroll =
+          Option.value (List.assoc_opt next saved_selected) ~default:(0, 0)
+        in
+        {
+          composer with
+          active_tab = next;
+          chosen = true;
+          selected;
+          scroll;
+          saved_selected;
+        }
     in
     match key with
     | Left -> (switch (-1), Composer_continue)
     | Right -> (switch 1, Composer_continue)
     | Composer_escape | Composer_ctrl_c ->
         ({ composer with open_ = false }, Close_composer)
+    | Ctrl_a ->
+        (* subagents-tab.tsx composer.subagent.toggle-activity
+           (bind ctrl+a): flip the filter, selection and scroll
+           back to the top *)
+        if composer.active_tab <> Subagents then
+          (composer, Composer_continue)
+        else
+          ( apply_subagent_filter
+              {
+                composer with
+                subagents_active = not composer.subagents_active;
+                selected = 0;
+                scroll = 0;
+              },
+            Composer_continue )
     | Up ->
-        ( {
-            composer with
-            selected = max 0 (composer.selected - 1);
-          },
-          Composer_continue )
+        (* subagent/shell/script up at the top closes the composer;
+           terminals up wraps through the "+ New terminal" row *)
+        if composer.active_tab = Terminals then
+          let count = List.length (composer_entries composer) in
+          if count = 0 then (composer, Composer_continue)
+          else
+            ( composer_move composer
+                ((composer.selected + count - 1) mod count),
+              Composer_continue )
+        else if composer.selected = 0 then
+          ({ composer with open_ = false }, Close_composer)
+        else
+          (composer_move composer (composer.selected - 1), Composer_continue)
     | Down ->
-        let last = max 0 (List.length (composer_entries composer) - 1) in
-        ( {
-            composer with
-            selected = min last (composer.selected + 1);
-          },
-          Composer_continue )
+        (* down wraps modulo the list length; empty is a no-op *)
+        let count = List.length (composer_entries composer) in
+        if count = 0 then (composer, Composer_continue)
+        else
+          ( composer_move composer ((composer.selected + 1) mod count),
+            Composer_continue )
     | Return ->
         if composer_entries composer = [] then (composer, Composer_continue)
         else
@@ -1895,19 +2040,50 @@ let render_composer ?color ~width composer =
          ^ Tui_theme.style ~enabled ~fg:theme.text_muted ~bg "esc")
         header_visible
     in
+    let composer = composer_clamp composer in
     let entries = composer_entries composer in
+    let entry_ids =
+      Option.value
+        (List.assoc_opt composer.active_tab composer.entry_ids)
+        ~default:[]
+    in
     let entry_lines =
       if entries = [] then
-        [ plain theme.text_muted false (composer_empty_text composer.active_tab) ]
+        [ plain theme.text_muted false (composer_empty_text composer) ]
       else
-        List.mapi
-          (fun i entry ->
-            let selected = i = composer.selected in
-            plain
-              (if selected then theme.text_base else theme.text_muted)
-              selected
-              ((if selected then "┃ " else "  ") ^ entry))
-          entries
+        (* scrollbox maxHeight 5, scrollbar hidden; rows pad 1/1,
+           the selected row takes the focused action colors and
+           bold, the current session's row the selected colors *)
+        entries
+        |> List.mapi (fun i entry -> (i, entry))
+        |> List.filter (fun (i, _) ->
+               i >= composer.scroll && i < composer.scroll + 5)
+        |> List.map (fun (i, entry) ->
+               let selected = i = composer.selected in
+               let current =
+                 (not selected)
+                 && composer.current_entry_id <> None
+                 && List.nth_opt entry_ids i = composer.current_entry_id
+               in
+               let visible = truncate inner (" " ^ entry) in
+               if selected || current then
+                 let row_bg =
+                   if selected then theme.background_action_primary.focused
+                   else theme.background_action_primary.selected
+                 in
+                 let row_fg =
+                   if selected then theme.text_action_primary.focused
+                   else theme.text_action_primary.selected
+                 in
+                 line
+                   (Tui_theme.style ~enabled ~fg:row_fg ~bg:row_bg
+                      ~bold:selected
+                      (visible
+                      ^ String.make
+                          (max 0 (inner - text_width visible))
+                          ' '))
+                   (String.make inner ' ')
+               else plain theme.text_action_primary.base false visible)
     in
     let hints =
       composer_hints composer

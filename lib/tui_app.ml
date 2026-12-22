@@ -1023,6 +1023,158 @@ let elapsed_of_started started_at =
       Printf.sprintf "%dm %ds" (seconds / 60) (seconds mod 60)
     else Printf.sprintf "%dh %dm" (seconds / 3600) (seconds mod 3600 / 60)
 
+(* subagents-tab.tsx + util/session.ts sessionFamily/ownedJobs:
+   the picker lists the root's descendant sessions in tree order
+   (direct children unprefixed, deeper rows with ├─/└─ guides),
+   labelled "{Agent}: {title}" with the agent from SessionInfo
+   or the title's "@{agent} subagent" suffix (stripped), else
+   "Subagent"; an entry is active while it runs or owns running
+   jobs anywhere in its tree. *)
+let subagent_parent_of state id =
+  match
+    List.find_opt (fun (e : Tui_dialog.session_entry) -> e.id = id)
+      state.sessions
+  with
+  | Some entry -> entry.parent_id
+  | None ->
+      let session = (tui state).Tui.session in
+      if id = Session.id session then session.parentID else None
+
+let subagent_root_of state id =
+  let rec go seen id =
+    match subagent_parent_of state id with
+    | Some parent when not (List.mem parent seen) -> go (id :: seen) parent
+    | _ -> id
+  in
+  go [] id
+
+let subagent_family state =
+  let session = (tui state).Tui.session in
+  let root = subagent_root_of state (Session.id session) in
+  let children parent_id =
+    List.filter
+      (fun (e : Tui_dialog.session_entry) ->
+        e.parent_id = Some parent_id && not e.archived)
+      state.sessions
+  in
+  let rec walk seen parent_id ancestors =
+    let group =
+      List.filter
+        (fun (e : Tui_dialog.session_entry) -> not (List.mem e.id seen))
+        (children parent_id)
+    in
+    List.concat
+      (List.mapi
+         (fun index (entry : Tui_dialog.session_entry) ->
+           let last = index = List.length group - 1 in
+           let prefix =
+             match ancestors with
+             | [] -> ""
+             | _ :: rest ->
+                 String.concat ""
+                   (List.map
+                      (fun ancestor -> if ancestor then "   " else "│  ")
+                      rest)
+                 ^ (if last then "└─ " else "├─ ")
+           in
+           (entry, prefix)
+           :: walk (entry.id :: seen) entry.id (ancestors @ [ last ]))
+         group)
+  in
+  walk [ root ] root []
+
+let subagent_subtree_ids state id =
+  let rec go seen id =
+    if List.mem id seen then seen
+    else
+      List.fold_left go (id :: seen)
+        (List.filter_map
+           (fun (e : Tui_dialog.session_entry) ->
+             if e.parent_id = Some id then Some e.id else None)
+           state.sessions)
+  in
+  go [] id
+
+let subagent_active state id =
+  List.exists
+    (fun member ->
+      drive_running member
+      || List.exists
+           (fun (job : Background_jobs.job) ->
+             job.status = Background_jobs.Running)
+           (Background_jobs.list member)
+      || Codemode_exec.running_jobs member <> [])
+    (subagent_subtree_ids state id)
+
+let subagent_label state (entry : Tui_dialog.session_entry) prefix =
+  let title = entry.title in
+  (* /@(\w+) subagent/ first match *)
+  let agent_match =
+    let len = String.length title in
+    let word_char c =
+      (c >= 'a' && c <= 'z')
+      || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9')
+      || c = '_'
+    in
+    let rec scan i =
+      if i >= len then None
+      else if title.[i] <> '@' then scan (i + 1)
+      else
+        let j = ref (i + 1) in
+        while !j < len && word_char title.[!j] do
+          incr j
+        done;
+        if
+          !j > i + 1 && !j + 9 <= len
+          && String.sub title !j 9 = " subagent"
+        then
+          Some
+            ( String.sub title (i + 1) (!j - i - 1),
+              String.sub title 0 i
+              ^ String.sub title (!j + 9) (len - !j - 9) )
+        else scan (i + 1)
+    in
+    scan 0
+  in
+  let agent, shown_title =
+    match entry.agent with
+    | Some agent when agent <> "" -> (Tui.titlecase agent, title)
+    | _ -> (
+        match agent_match with
+        | Some (agent, stripped) ->
+            let stripped = String.trim stripped in
+            ( Tui.titlecase agent,
+              if stripped = "" then title else stripped )
+        | None -> ("Subagent", title))
+  in
+  let subtree = subagent_subtree_ids state entry.id in
+  let cost =
+    List.fold_left
+      (fun acc (e : Tui_dialog.session_entry) ->
+        if List.mem e.id subtree then acc +. max 0. e.cost else acc)
+      0. state.sessions
+  in
+  let status =
+    List.filter_map
+      (fun item -> item)
+      [
+        (if cost > 0. then Some (Tui_util.money cost) else None);
+        (if drive_running entry.id then Some (I18n.tr "Running") else None);
+      ]
+  in
+  prefix ^ agent ^ ": " ^ shown_title
+  ^ (match status with
+     | [] -> ""
+     | parts -> "  " ^ String.concat " \u{00b7} " parts)
+
+(* The unfiltered picker rows (id, label, active). *)
+let subagent_all_entries state =
+  List.map
+    (fun ((entry : Tui_dialog.session_entry), prefix) ->
+      (entry.id, subagent_label state entry prefix, subagent_active state entry.id))
+    (subagent_family state)
+
 let composer_with_live_jobs state =
   let composer = state.composer in
   if not composer.open_ then composer
@@ -1094,14 +1246,43 @@ let composer_with_live_jobs state =
       if List.mem composer.active_tab registered then composer.active_tab
       else Tui_sidebar.Subagents
     in
-    {
-      composer with
-      registered;
-      active_tab;
-      entries;
-      entry_ids;
-      jobs_mixed = mixed;
-    }
+    (* subagents-tab entries are a live memo over the family:
+       status/cost/filter membership refresh while the picker is
+       open; a hand-built composer (no family snapshot) keeps its
+       entries. Footer hint shortcuts resolve through keybinds. *)
+    let family = subagent_all_entries state in
+    let had_family = composer.subagent_all <> [] in
+    let composer =
+      {
+        composer with
+        registered;
+        active_tab;
+        entries;
+        entry_ids;
+        jobs_mixed = mixed;
+        current_entry_id = Some (Session.id (tui state).Tui.session);
+        hint_shortcuts =
+          List.map
+            (fun id ->
+              ( id,
+                match Tui_keybind.keys_for state.screens.keybinds id with
+                | key :: _ -> key
+                | [] -> "" ))
+            [
+              "composer.subagent.interrupt";
+              "composer.shell.select";
+              "composer.shell.kill";
+              "composer.script.cancel";
+            ];
+        subagent_all =
+          (if family <> [] || composer.subagent_all <> [] then family
+           else composer.subagent_all);
+      }
+    in
+    Tui_sidebar.composer_clamp
+      (if family <> [] || had_family then
+         Tui_sidebar.apply_subagent_filter composer
+       else composer)
 
 let leader_pending state =
   match state.live.app.leader with
@@ -6417,65 +6598,12 @@ let open_subagents_composer state =
     ( { state with composer = { state.composer with open_ = false } },
       Continue )
   else
-    let parent_of id =
-      match
-        List.find_opt
-          (fun (e : Tui_dialog.session_entry) -> e.id = id)
-          state.sessions
-      with
-      | Some entry -> entry.parent_id
-      | None -> if id = Session.id session then session.parentID else None
-    in
-    let rec root_of id =
-      match parent_of id with Some parent -> root_of parent | None -> id
-    in
-    let root = root_of (Session.id session) in
-    let descendants =
-      List.filter
-        (fun (e : Tui_dialog.session_entry) ->
-          e.id <> root && root_of e.id = root && not e.archived)
-        state.sessions
-    in
-    (* subagents-tab.tsx status: data.session.cost(entry) (its
-       subtree family sum) and Running, joined " \u{00b7} " *)
-    let subtree_cost (entry : Tui_dialog.session_entry) =
-      let rec under seen id =
-        if id = entry.id then true
-        else if List.mem id seen then false
-        else
-          match parent_of id with
-          | Some parent -> under (id :: seen) parent
-          | None -> false
-      in
-      List.fold_left
-        (fun acc (e : Tui_dialog.session_entry) ->
-          if under [] e.id then acc +. max 0. e.cost else acc)
-        0. state.sessions
-    in
-    let labels =
-      List.map
-        (fun (e : Tui_dialog.session_entry) ->
-          let cost = subtree_cost e in
-          let status =
-            List.filter_map
-              (fun item -> item)
-              [
-                (if cost > 0. then Some (Tui_util.money cost) else None);
-                (if drive_running e.id then Some (I18n.tr "Running") else None);
-              ]
-          in
-          (match e.gutter with Some g -> g ^ " " | None -> "")
-          ^ e.title
-          ^ (match status with
-             | [] -> ""
-             | parts -> "  " ^ String.concat " \u{00b7} " parts))
-        descendants
-    in
-    let ids = List.map (fun (e : Tui_dialog.session_entry) -> e.id) descendants in
+    let all = subagent_all_entries state in
     (* routes/session/index.tsx openingTab: busyTab(busyCounts) --
        a running clone shell opens on Shell, a listed job on Jobs,
        subagents first while one runs (child sessions always
-       Subagents). *)
+       Subagents). busyCounts subagents: family members other
+       than the current session, running or owning running jobs. *)
     let active_tab =
       if session.Session.parentID <> None then Tui_sidebar.Subagents
       else
@@ -6496,36 +6624,45 @@ let open_subagents_composer state =
           ~subagents:
             (List.length
                (List.filter
-                  (fun id ->
-                    Background_jobs.list id
-                    |> List.exists (fun (job : Background_jobs.job) ->
-                           job.status = Running))
-                  ids))
+                  (fun (id, _, active) ->
+                    active && id <> Session.id session)
+                  all))
           ~shells:(List.length (running_shell_jobs state))
     in
-    {
-      state with
-      composer =
+    (* subagents-tab.tsx: on mount the selection lands on the
+       current session's row in the filtered list, else the top,
+       scrolled into the center of the 5-row window *)
+    let composer =
+      Tui_sidebar.apply_subagent_filter
         {
           state.composer with
           open_ = true;
           active_tab;
-            entries =
-              (Tui_sidebar.Subagents, labels)
-              :: List.filter
-                   (fun (tab, _) -> tab <> Tui_sidebar.Subagents)
-                   state.composer.entries;
-            entry_ids =
-              (Tui_sidebar.Subagents, ids)
-              :: List.filter
-                   (fun (tab, _) -> tab <> Tui_sidebar.Subagents)
-                   state.composer.entry_ids;
-            selected = 0;
-          };
-      }
-      |> fun state ->
-      ( { state with composer = composer_with_live_jobs state },
-        Continue )
+          subagent_all = all;
+          saved_selected = [];
+          current_entry_id = Some (Session.id session);
+        }
+    in
+    let visible_ids =
+      Option.value
+        (List.assoc_opt Tui_sidebar.Subagents composer.entry_ids)
+        ~default:[]
+    in
+    let selected =
+      let rec go index = function
+        | [] -> 0
+        | id :: _ when id = Session.id session -> index
+        | _ :: rest -> go (index + 1) rest
+      in
+      go 0 visible_ids
+    in
+    let composer =
+      if active_tab = Tui_sidebar.Subagents then
+        Tui_sidebar.composer_move composer selected
+      else { composer with selected = 0; scroll = 0 }
+    in
+    ( { state with composer = composer_with_live_jobs { state with composer } },
+      Continue )
 
 (* Rich media galleries (component/media/model.ts
    collectSessionMedia, prompt/index.tsx draftMedia/
@@ -7872,6 +8009,7 @@ let rec dispatch_command state command =
         },
         Continue )
   | "session.child.first" -> open_subagents_composer state
+  | "session.background" -> (state, Background)
   | "session.parent" -> (
       match (tui state).Tui.session.Session.parentID with
       | Some parent -> (state, Activate_session parent)
@@ -10338,19 +10476,6 @@ let drive ?shared_state ?on_render ?ask ?poll_interrupt ?poll_event
 
 (* --- notty event -> prompt key --- *)
 
-let composer_key_of_event (event : Notty.Unescape.event) =
-  if Tui_notty.is_return event then Tui_sidebar.Return
-  else if Tui_notty.is_ctrl 'd' event then Tui_sidebar.Ctrl_d
-  else if Tui_notty.is_ctrl 'c' event then Tui_sidebar.Composer_ctrl_c
-  else
-    match event with
-    | `Key (`Escape, []) -> Tui_sidebar.Composer_escape
-    | `Key (`Arrow `Left, _) -> Tui_sidebar.Left
-    | `Key (`Arrow `Right, _) -> Tui_sidebar.Right
-    | `Key (`Arrow `Up, _) -> Tui_sidebar.Up
-    | `Key (`Arrow `Down, _) -> Tui_sidebar.Down
-    | _ -> Tui_sidebar.Other_composer_key
-
 (* Session-tab bindings (config/keybind.ts): ctrl+tab/alt+down
    next, ctrl+shift+tab/alt+up previous, alt+shift+down/up unread,
    ctrl+shift+t reopen, ctrl+i history forward. *)
@@ -10488,6 +10613,53 @@ let bound state name event =
   match event_key_string event with
   | Some key -> Tui_keybind.matches state.screens.keybinds name key
   | None -> false
+
+(* Composer mode layer (routes/session/composer): left/right tab
+   switch, escape/ctrl+c close and ctrl+a filter toggle are fixed
+   binds in the tab components; up/down/select/interrupt resolve
+   through the composer.* keybinds for the active tab, so a user
+   override rebinds or disables ("none") them. *)
+let composer_key_of_event state (event : Notty.Unescape.event) =
+  let tab = state.composer.active_tab in
+  let up, down, select, interrupt =
+    match tab with
+    | Tui_sidebar.Subagents ->
+        ( "composer.subagent.up",
+          "composer.subagent.down",
+          Some "composer.subagent.select",
+          Some "composer.subagent.interrupt" )
+    | Tui_sidebar.Shell ->
+        ( "composer.shell.up",
+          "composer.shell.down",
+          Some "composer.shell.select",
+          Some "composer.shell.kill" )
+    | Tui_sidebar.Jobs ->
+        ( "composer.script.up",
+          "composer.script.down",
+          None,
+          Some "composer.script.cancel" )
+    | Tui_sidebar.Terminals ->
+        ( "composer.terminal.up",
+          "composer.terminal.down",
+          Some "composer.terminal.select",
+          None )
+  in
+  if bound state up event then Tui_sidebar.Up
+  else if bound state down event then Tui_sidebar.Down
+  else if
+    match select with Some id -> bound state id event | None -> false
+  then Tui_sidebar.Return
+  else if
+    match interrupt with Some id -> bound state id event | None -> false
+  then Tui_sidebar.Ctrl_d
+  else if Tui_notty.is_ctrl 'a' event then Tui_sidebar.Ctrl_a
+  else if Tui_notty.is_ctrl 'c' event then Tui_sidebar.Composer_ctrl_c
+  else
+    match event with
+    | `Key (`Escape, []) -> Tui_sidebar.Composer_escape
+    | `Key (`Arrow `Left, []) -> Tui_sidebar.Left
+    | `Key (`Arrow `Right, []) -> Tui_sidebar.Right
+    | _ -> Tui_sidebar.Other_composer_key
 
 (* Prompt input dispatch through the resolved keybinds
    (config/keybind.ts input.* / prompt.* + context/keymap.tsx
@@ -13315,35 +13487,14 @@ let content_lines_inner ?color ~width ~height state =
         let shells = List.length (running_shell_jobs state) in
         let scripts = List.length (running_script_jobs state) in
         let session = (tui state).Tui.session in
-        let parent_of id =
-          match
-            List.find_opt
-              (fun (e : Tui_dialog.session_entry) -> e.id = id)
-              state.sessions
-          with
-          | Some e -> e.parent_id
-          | None -> None
-        in
-        let rec in_family seen id =
-          if id = session.Session.id then true
-          else if List.mem id seen then false
-          else
-            match parent_of id with
-            | Some parent -> in_family (id :: seen) parent
-            | None -> false
-        in
+        (* busyCounts: family members other than the current
+           session that run or own running jobs in their tree *)
         let subagents =
           List.length
             (List.filter
-               (fun (e : Tui_dialog.session_entry) ->
-                 e.id <> session.Session.id
-                 && in_family [] e.id
-                 && (drive_running e.id
-                     || List.exists
-                          (fun (job : Background_jobs.job) ->
-                            job.status = Background_jobs.Running)
-                          (Background_jobs.list e.id)))
-               state.sessions)
+               (fun (id, _, active) ->
+                 active && id <> session.Session.id)
+               (subagent_all_entries state))
         in
         (* busyCounts (2.6.4 tabs.ts): scripts, images, videos,
            subagents, shells -- listed jobs are own-session only. *)
@@ -19448,7 +19599,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               let composer, action =
                 Tui_sidebar.step_composer
                   (composer_with_live_jobs state)
-                  (composer_key_of_event event)
+                  (composer_key_of_event state event)
               in
               let state = { state with composer } in
               (match action with

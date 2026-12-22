@@ -4990,7 +4990,11 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
               session.cost: a child reports its own cost) once it
               has spent anything. *)
            let description = str "description" in
-           let continuation = str "sessionID" <> None in
+           (* Boolean(stringValue(input.sessionID)): an empty
+              sessionID is not a continuation *)
+           let continuation =
+             match str "sessionID" with Some id -> id <> "" | None -> false
+           in
            let child_id =
              match json_string metadata "sessionID" with
              | Some _ as v -> v
@@ -5245,9 +5249,12 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                | "cancelled" -> "[-]"
                | _ -> "[ ]"
              in
+             (* component/todo-item.tsx: marker column flexShrink 0,
+                content flexGrow wrapMode word; cancelled strikes
+                the content only, not the marker *)
              block_tool_lines ~color ~theme ~width ~header:"# Todos"
                (todos
-               |> map_tail (fun (content, todo_status) ->
+               |> concat_map_tail (fun (content, todo_status) ->
                       let fg =
                         match todo_status with
                         | "in_progress" ->
@@ -5255,12 +5262,19 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                         | "cancelled" -> theme.Tui_theme.text_faint
                         | _ -> theme.Tui_theme.text_muted
                       in
-                      let label = marker todo_status ^ " " ^ content in
-                      ( label,
-                        let rendered = styled ~color fg label in
-                        if todo_status = "cancelled" then
-                          strikethrough ~color rendered
-                        else rendered )))
+                      let inner = max 1 (width - 1 - 4 - 4) in
+                      wrap inner content
+                      |> mapi_tail (fun i line ->
+                             let head =
+                               if i = 0 then marker todo_status ^ " "
+                               else "    "
+                             in
+                             ( head ^ line,
+                               styled ~color fg head
+                               ^ (let rendered = styled ~color fg line in
+                                  if todo_status = "cancelled" then
+                                    strikethrough ~color rendered
+                                  else rendered) ))))
            else
              row ~icon:"⚙" ~pending:"Updating todos…"
                ~complete:(status = "completed" || status = "error")
