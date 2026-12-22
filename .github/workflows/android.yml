@@ -1,0 +1,230 @@
+name: android-termux
+# Android = Termux arm64, phone-first (portrait small screen +
+# soft keyboard; tablets just get a bigger terminal).  No APK.
+# Route 4 (POC, fastest testable): reuse the published
+# linux-arm64 artifact (PIE ET_DYN, only libc/libm/ld-linux
+# NEEDED), patchelf its interpreter to Termux's glibc loader,
+# wrapper clears bionic LD_PRELOAD, install into $PREFIX/bin.
+# Route 1 (formal): musl-static arm64 built in Alpine CI
+# (OCC_STATIC=1, static-pie linked with lld so it carries
+# PT_PHDR: GNU-ld static-pie aborts on real Android with
+# musl "Could not find a PHDR", and static ET_EXEC is
+# rejected by termux-exec, "unexpected e_type: 2").
+# Routes 2 (NDK cross) and 3
+# (Termux-native build) are not used.
+on:
+  push:
+    branches: [android]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag whose linux-arm64 asset is reused
+        default: v2.6.6-0.1.186
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ inputs.version || 'v2.6.6-0.1.186' }}
+      PREFIX: /data/data/com.termux/files/usr
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch published linux-arm64 artifact (reuse, no rebuild)
+        run: |
+          curl -fsSL -o linux-arm64.tar.gz \
+            "https://github.com/layola13/ococ/releases/download/${VERSION}/opencode-fast-linux-arm64.tar.gz"
+          mkdir -p stage/opencode/bin
+          tar xzf linux-arm64.tar.gz -C stage/opencode/bin \
+            ./opencode-fast ./sqrequest
+          chmod +w stage/opencode/bin/opencode-fast stage/opencode/bin/sqrequest
+          file stage/opencode/bin/opencode-fast
+          readelf -h stage/opencode/bin/opencode-fast | grep Type
+          readelf -d stage/opencode/bin/opencode-fast | grep NEEDED
+      - name: Patch ELF interpreter to Termux glibc loader
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq patchelf
+          for b in stage/opencode/bin/opencode-fast stage/opencode/bin/sqrequest; do
+            patchelf --set-interpreter "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" \
+                     --set-rpath "$PREFIX/glibc/lib" --force-rpath "$b"
+            strip "$b" || true
+            readelf -l "$b" | grep -A1 INTERP
+          done
+      - name: Wrapper, installer, readme (phone-first)
+        run: |
+          cat > stage/opencode/opencode <<'EOF'
+          #!/data/data/com.termux/files/usr/bin/sh
+          # Termux exports a bionic LD_PRELOAD (termux-exec) and
+          # LD_LIBRARY_PATH; both poison a glibc process.
+          unset LD_PRELOAD LD_LIBRARY_PATH
+          PREFIX=${PREFIX:-/data/data/com.termux/files/usr}
+          export SSL_CERT_FILE=${SSL_CERT_FILE:-$PREFIX/etc/tls/cert.pem}
+          dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+          # Installed layout: wrapper and binaries share
+          # $PREFIX/bin.  Tarball layout: wrapper beside bin/.
+          if [ -x "$dir/opencode-fast" ]; then
+            exec "$dir/opencode-fast" "$@"
+          else
+            exec "$dir/bin/opencode-fast" "$@"
+          fi
+          EOF
+          cat > stage/opencode/install.sh <<'EOF'
+          #!/data/data/com.termux/files/usr/bin/sh
+          set -e
+          PREFIX=${PREFIX:-/data/data/com.termux/files/usr}
+          dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+          pkg install -y glibc-repo
+          pkg install -y glibc sqlite zstd git ca-certificates
+          install -m755 "$dir/bin/opencode-fast" "$PREFIX/bin/opencode-fast"
+          install -m755 "$dir/bin/sqrequest" "$PREFIX/bin/sqrequest"
+          install -m755 "$dir/opencode" "$PREFIX/bin/opencode"
+          # glibc resolver reads $PREFIX/glibc/etc/resolv.conf
+          # (its sysconfdir), not $PREFIX/etc/resolv.conf.
+          if [ ! -f "$PREFIX/glibc/etc/resolv.conf" ]; then
+            mkdir -p "$PREFIX/glibc/etc"
+            printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' \
+              > "$PREFIX/glibc/etc/resolv.conf"
+          fi
+          echo "Installed. Run: opencode"
+          EOF
+          chmod +x stage/opencode/opencode stage/opencode/install.sh
+          cp docs/ANDROID.md stage/opencode/README-ANDROID.md
+          tar -czf opencode-fast-android-termux-arm64.tar.gz -C stage opencode
+          # Termux .deb (borrowed packaging shape from
+          # guysoft/opencode-termux: wrapper in $PREFIX/bin,
+          # deps declared; glibc itself comes from glibc-repo,
+          # which install.sh enables, so it is not a Depends).
+          mkdir -p deb/DEBIAN "deb$PREFIX/bin"
+          install -m755 stage/opencode/opencode "deb$PREFIX/bin/opencode"
+          install -m755 stage/opencode/bin/opencode-fast "deb$PREFIX/bin/opencode-fast"
+          install -m755 stage/opencode/bin/sqrequest "deb$PREFIX/bin/sqrequest"
+          cat > deb/DEBIAN/control <<CTRL
+          Package: opencode-fast
+          Version: ${VERSION#v}
+          Architecture: aarch64
+          Maintainer: lion
+          Depends: sqlite, zstd, git, ca-certificates, ripgrep
+          Description: OCaml opencode replica for Termux (phone-first)
+          CTRL
+          dpkg-deb --build deb opencode-fast-android-termux-arm64.deb
+          ls -lh opencode-fast-android-termux-arm64.tar.gz \
+                 opencode-fast-android-termux-arm64.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: special-opencode-fast-android-termux-arm64
+          path: |
+            opencode-fast-android-termux-arm64.tar.gz
+            opencode-fast-android-termux-arm64.deb
+  gate:
+    needs: package
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: special-opencode-fast-android-termux-arm64
+      # Real Termux userland on a native arm64 runner via
+      # docker run (NOT jobs.container: that runs as root and
+      # breaks the Termux prefix ownership).  Phone gate shape:
+      # 44x24 portrait PTY.
+      - name: Termux gate (44x24 phone PTY)
+        run: |
+          docker run --rm -v "$PWD:/work" \
+            -e GATE_COLS=44 -e GATE_ROWS=24 \
+            termux/termux-docker:aarch64 bash -lc '
+              set -e
+              id
+              mkdir -p $HOME/opencode-test
+              tar xzf /work/opencode-fast-android-termux-arm64.tar.gz \
+                -C $HOME/opencode-test
+              cd $HOME/opencode-test/opencode
+              ./install.sh
+              ls -l $PREFIX/bin/opencode $PREFIX/bin/opencode-fast \
+                    $PREFIX/bin/sqrequest
+              opencode --version
+              opencode --help | head -5
+              pkg install -y python
+              unset LD_PRELOAD LD_LIBRARY_PATH
+              export SSL_CERT_FILE=$PREFIX/etc/tls/cert.pem
+              python3 /work/bench/windows_gate.py $PREFIX/bin/opencode-fast
+            '
+  emulator-smoke:
+    # API 34 arm64 emulator + real Termux debug APK (debuggable,
+    # so run-as can drive it): exec/PTY/TLS smoke on an actual
+    # Android runtime, which termux-docker cannot prove
+    # (SELinux exec, linker namespaces).  Non-blocking until
+    # it is proven stable in CI.
+    needs: package
+    # arm64 image on an x86_64 runner never boots (device not
+    # found, run 50969780393); try the native arm64 runner.
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: special-opencode-fast-android-termux-arm64
+      - name: Fetch Termux debug APK
+        run: |
+          curl -fsSL -o termux.apk \
+            "https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3%2Bgithub-debug_arm64-v8a.apk"
+          ls -lh termux.apk
+      - name: Emulator smoke (API 34 arm64)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: arm64-v8a
+          target: google_apis
+          script: |
+            adb install -r termux.apk
+            adb push opencode-fast-android-termux-arm64.tar.gz /data/local/tmp/
+            adb shell am start -n com.termux/.app.TermuxActivity
+            sleep 20
+            adb shell run-as com.termux sh -c 'mkdir -p files/home/opencode-test && tar xzf /data/local/tmp/opencode-fast-android-termux-arm64.tar.gz -C files/home/opencode-test && cd files/home/opencode-test/opencode && ./install.sh && opencode --version'
+  musl-static:
+    # Formal Android package: Alpine arm64 native build,
+    # static-pie via lld (ET_DYN + PT_PHDR; GNU-ld static-pie
+    # aborted on real Play Termux with musl "Could not find
+    # a PHDR", static ET_EXEC was rejected by termux-exec),
+    # everything bundled (sqlite3/zstd static CLIs, CA
+    # bundle, brotli/zstd decoders linked into sqrequest).
+    # Target: Google Play Termux, zero pkg install, no
+    # glibc-repo/F-Droid warning path.  Extract-and-run from
+    # Termux home, or ./install.sh (copies into $PREFIX/bin,
+    # still zero pkg).  git/rg/ffmpeg stay optional system
+    # tools (deps gate only warns); sqlite3 is the only
+    # required dep and it ships in the package.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Alpine musl static build + bundle
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work -e OCC_STATIC=1 alpine:3.21 sh -e /work/.github/scripts/android-musl-build.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: special-opencode-fast-android-termux-musl-arm64
+          path: opencode-fast-android-termux-musl-arm64.tar.gz
+      - name: Termux gate, Play-style (no pkg deps, 44x24)
+        run: |
+          docker run --rm -v "$PWD:/work" \
+            -e GATE_COLS=44 -e GATE_ROWS=24 \
+            termux/termux-docker:aarch64 bash -lc '
+              set -e
+              # Only python+git for the gate harness itself
+              # (windows_gate.py git-inits its fixture); the
+              # package must need no sqlite/zstd/git/ca pkg.
+              for i in 1 2 3; do pkg install -y python git && break; sleep 5; done
+              command -v python3 git
+              mkdir -p $HOME/opencode-test
+              tar xzf /work/opencode-fast-android-termux-musl-arm64.tar.gz \
+                -C $HOME/opencode-test
+              cd $HOME/opencode-test/opencode
+              # Extract-and-run first, then install.sh path.
+              ./opencode --version
+              ./install.sh
+              opencode --version
+              # DNS fallback proof: force UDP resolver, free-hi
+              # in the gate then runs without /etc/resolv.conf
+              # semantics (musl on Android has none).
+              export OCC_DNS_FALLBACK=1
+              python3 /work/bench/windows_gate.py $PREFIX/bin/opencode-fast
+            '

@@ -778,7 +778,7 @@ let run_capture_outcome ?(timeout = 2.0) argv =
     let read_fd, write_fd = Unix.pipe ~cloexec:true () in
     let devnull = Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY ] 0 in
     let pid =
-      Unix.create_process argv.(0) argv Unix.stdin write_fd devnull
+      Platform.Process.create_process argv.(0) argv Unix.stdin write_fd devnull
     in
     Unix.close write_fd;
     Unix.close devnull;

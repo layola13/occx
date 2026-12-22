@@ -107,9 +107,13 @@ def run_case(exe, args, cwd, env, timeout):
 
 def tui_posix(exe, cwd, env):
     import pty, select, signal, struct, fcntl, termios
+    # Phone-first gate shape: GATE_COLS/GATE_ROWS shrink the PTY
+    # (Android Termux portrait ~44x24); default stays desktop.
+    cols = int(os.environ.get('GATE_COLS', '160'))
+    rows = int(os.environ.get('GATE_ROWS', '45'))
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ,
-                struct.pack('HHHH', 45, 160, 0, 0))
+                struct.pack('HHHH', rows, cols, 0, 0))
     p = subprocess.Popen([exe], cwd=cwd, env=env, stdin=slave,
                          stdout=slave, stderr=slave, start_new_session=True)
     os.close(slave)
@@ -173,15 +177,15 @@ def tui_posix(exe, cwd, env):
     # a resize toggle storm, then input echo must be back to
     # steady-state and idle CPU must not spin.
     flood = b'\x1b[O\x1b[I' + b''.join(
-        b'\x1b[<35;%d;%dM' % (i % 160 + 1, i % 45 + 1)
+        b'\x1b[<35;%d;%dM' % (i % cols + 1, i % rows + 1)
         for i in range(3000)) + b''.join(
-        b'\x1b[<32;%d;%dM' % (i % 160 + 1, i % 45 + 1)
+        b'\x1b[<32;%d;%dM' % (i % cols + 1, i % rows + 1)
         for i in range(3000)) + b'\x1b[O\x1b[I'
     focus_mark = len(screen)
     os.write(master, flood)
-    for cols in [161, 160] * 5:
+    for c in [cols + 1, cols] * 5:
         fcntl.ioctl(master, termios.TIOCSWINSZ,
-                    struct.pack('HHHH', 45, cols, 0, 0))
+                    struct.pack('HHHH', rows, c, 0, 0))
         pump(0.02)
     pump(0.3)
     flood_samples = sorted(probe(p) for p in

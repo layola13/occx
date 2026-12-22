@@ -2822,7 +2822,7 @@ module Request_encoding = struct
             Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
           in
           let pid =
-            Unix.create_process program (Array.of_list (program :: args)) in_r
+            Platform.Process.create_process program (Array.of_list (program :: args)) in_r
               out_w devnull
           in
           Unix.close devnull;

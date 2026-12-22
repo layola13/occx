@@ -559,7 +559,7 @@ let load ?(version = "2.6.6") entry =
       let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
       let stderr_read, stderr_write = Unix.pipe ~cloexec:true () in
       let pid =
-        Unix.create_process_env runtime argv
+        Platform.Process.create_process_env runtime argv
           (Unix.environment ()) stdin_read stdout_write stderr_write
       in
       List.iter Unix.close [ stdin_read; stdout_write; stderr_write ];

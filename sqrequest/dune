@@ -1,22 +1,20 @@
 (executable
  (name sqrequest)
- (modules sqrequest sq_tls sq_platform bear_mlkem bear_chacha bear_tls_server)
+ (modules sqrequest sq_tls sq_dns sq_platform bear_mlkem bear_chacha bear_tls_server)
  (libraries unix threads)
  (foreign_stubs
   (language c)
   (names sq_stubs)
   (flags (:include c_flags.sexp)))
- (link_flags (:include c_library_flags.sexp)))
+ (link_flags (:include c_library_flags.sexp) (:include link_flags.sexp)))
 
-; See lib/dune: Windows/mingw drops -fPIC.
+; See lib/dune: Windows/mingw drops -fPIC; OCC_STATIC adds
+; SQ_STATIC_DECODE (c_flags.ml).
 (rule
  (targets c_flags.sexp)
- (enabled_if (= %{os_type} Win32))
- (action (with-stdout-to c_flags.sexp (echo "(-D_GNU_SOURCE)"))))
-(rule
- (targets c_flags.sexp)
- (enabled_if (<> %{os_type} Win32))
- (action (with-stdout-to c_flags.sexp (echo "(-D_GNU_SOURCE -fPIC)"))))
+ (deps c_flags.ml (env_var OCC_STATIC))
+ (action
+  (with-stdout-to c_flags.sexp (run %{ocaml} %{dep:c_flags.ml}))))
 
 (test
  (name test_tls3)
@@ -36,3 +34,11 @@
  (targets c_library_flags.sexp)
  (enabled_if (<> %{os_type} Win32))
  (action (with-stdout-to c_library_flags.sexp (echo "()"))))
+
+(rule
+ (targets link_flags.sexp)
+ (deps link_flags.ml (env_var OCC_STATIC) (env_var OCC_CC_WRAPPER))
+ (action
+  (with-stdout-to
+   link_flags.sexp
+   (run %{ocaml} %{dep:link_flags.ml}))))

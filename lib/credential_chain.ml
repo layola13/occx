@@ -54,7 +54,7 @@ let run ?(input = "") argv =
     let stderr_r, stderr_w = Unix.pipe ~cloexec:true () in
     List.iter Unix.set_close_on_exec [ stdin_w; stdout_r; stderr_r ];
     let pid =
-      Unix.create_process (List.hd argv) (Array.of_list argv) stdin_r stdout_w
+      Platform.Process.create_process (List.hd argv) (Array.of_list argv) stdin_r stdout_w
         stderr_w
     in
     Unix.close stdin_r;

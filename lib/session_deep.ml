@@ -1526,7 +1526,7 @@ let pattern_test pattern value =
     let stdin_read, stdin_write = Unix.pipe ~cloexec:true () in
     let stdout_read, stdout_write = Unix.pipe ~cloexec:true () in
     let pid =
-      Unix.create_process "grep"
+      Platform.Process.create_process "grep"
         [| "grep"; "-qE"; "-e"; pattern |]
         stdin_read stdout_write Unix.stderr
     in

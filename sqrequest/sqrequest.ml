@@ -364,8 +364,7 @@ type channel = {
 let connect_plain ~host ~port =
   let addrs =
     try
-      Unix.getaddrinfo host (string_of_int port)
-        [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
+      Sq_dns.getaddrinfo host port
     with Unix.Unix_error _ ->
       failwith ("ENOTFOUND: sqrequest: cannot resolve " ^ host)
   in

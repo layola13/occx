@@ -1598,7 +1598,7 @@ let stream member =
           let to_r, to_w = Unix.pipe ~cloexec:true () in
           let from_r, from_w = Unix.pipe ~cloexec:true () in
           let pid =
-            Unix.create_process sqrequest [| sqrequest; "--ws" |] to_r from_w
+            Platform.Process.create_process sqrequest [| sqrequest; "--ws" |] to_r from_w
               Unix.stderr
           in
           Unix.close to_r;

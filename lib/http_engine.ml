@@ -170,7 +170,7 @@ let spawn_gen ?(curl_path = "curl") ?stdin_text ~method_ ~url ~headers ~body
             ~default:(Option.value body ~default:"") )
   in
   match
-    (try Ok (Unix.create_process program args body_r out_w err_fd)
+    (try Ok (Platform.Process.create_process program args body_r out_w err_fd)
      with Unix.Unix_error (err, _, _) -> Error (Unix.error_message err))
   with
   | Error message ->

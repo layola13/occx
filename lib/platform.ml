@@ -75,6 +75,43 @@ let is_wsl =
   && (Sys.getenv_opt "WSL_DISTRO_NAME" <> None
       || Sys.getenv_opt "WSL_INTEROP" <> None)
 
+(* Android/Termux: uname still says Linux and the process/path
+   semantics are POSIX, so [os] stays Linux; what moves is the
+   userland root.  Termux exports PREFIX (its private usr tree)
+   and TERMUX_VERSION; there is no /usr, /bin/sh, /etc/ssl or
+   writable /tmp outside that tree.  Phone-first: the TUI is
+   designed for a small portrait screen plus soft keyboard,
+   tablets just get a bigger terminal. *)
+let termux_prefix_of getenv =
+  match getenv "PREFIX" with
+  | Some prefix
+    when prefix <> ""
+         && (getenv "TERMUX_VERSION" <> None
+            || Filename.basename (Filename.dirname prefix) = "files") ->
+      Some prefix
+  | _ -> None
+
+let termux_prefix = termux_prefix_of Sys.getenv_opt
+let is_termux = termux_prefix <> None
+let is_android = is_termux || Sys.file_exists "/system/bin/linker64"
+
+(* Real Android vs termux-docker: the container fakes the
+   Termux prefix and /system/bin/linker64 (a glibc ld.so stub
+   that prints its helper banner and exits), but direct
+   execve works there and linker64 rewriting breaks it.
+   Real devices have /system/build.prop and an Android
+   kernel release string. *)
+let is_real_android =
+  is_termux
+  && (Sys.file_exists "/system/build.prop"
+      ||
+      let release = String.lowercase_ascii (uname_field 2) in
+      let rec contains i =
+        i + 7 <= String.length release
+        && (String.sub release i 7 = "android" || contains (i + 1))
+      in
+      contains 0)
+
 (* process.platform spelling. *)
 let node_platform =
   match os with
@@ -152,7 +189,14 @@ module Ca = struct
     with
     | Some path -> Env_file path
     | None -> (
-        match bundle_candidates_for os with
+        (* Termux ca-certificates bundle lives under PREFIX;
+           Android has no /etc/ssl bundle to fall back to. *)
+        let termux_candidates =
+          match termux_prefix_of getenv with
+          | Some prefix -> [ prefix ^ "/etc/tls/cert.pem" ]
+          | None -> []
+        in
+        match termux_candidates @ bundle_candidates_for os with
         | [] -> System_store
         | candidates -> Bundle candidates)
 
@@ -579,7 +623,8 @@ let which ?env ?bin cmd =
        them missing on a clean machine.  Linux keeps PATH+bin
        only (system deps, never bundled). *)
     @
-    if is_windows || is_darwin then [ Filename.dirname Sys.executable_name ]
+    if is_windows || is_darwin || is_termux then
+      [ Filename.dirname Sys.executable_name ]
     else []
   in
   let extensions =
@@ -711,9 +756,231 @@ let with_cwd ?(optional = false) cwd f =
               if optional then f ()
               else raise (Unix.Unix_error (error, "chdir", dir)))
 
+(* Termux (Play build) exec rewrite: Android 10+ SELinux
+   forbids execve of files in the app data directory
+   (targetSdk >= 29, W^X); termux-exec normally rewrites
+   execs to /system/bin/linker64 <elf> through an LD_PRELOAD
+   intercept, but our musl process has no such preload (the
+   launcher unsets it -- a bionic .so cannot load into musl),
+   so a direct execve of sqrequest/sqlite3/sh from here is
+   denied.  Rewrite spawns of app-data files to linker64
+   explicitly:
+   - static-pie ELF (no PT_INTERP; our bundled musl
+     binaries): linker64 <elf> args, LD_PRELOAD and
+     LD_LIBRARY_PATH stripped (bionic preload poisons musl).
+   - bionic ELF (PT_INTERP /system/bin/linker64; Termux
+     packages like sh/git): linker64 <elf> args, with
+     LD_PRELOAD=$PREFIX/lib/libtermux-exec.so ensured so
+     their own children and shebangs keep working.
+   - script (#!): linker64 <interpreter> [shebang arg]
+     <script> args, /bin and /usr/bin interpreters mapped
+     into the Termux prefix, bionic env as above.
+   System binaries (/system/...) and anything outside the
+   app data tree exec directly as before. *)
+let termux_linker64 = "/system/bin/linker64"
+
+let starts_with prefix s =
+  String.length s >= String.length prefix
+  && String.sub s 0 (String.length prefix) = prefix
+
+let read_file_prefix path max_len =
+  try
+    let ic = open_in_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr ic)
+      (fun () ->
+        let buf = Bytes.create max_len in
+        let n = input ic buf 0 max_len in
+        Bytes.sub_string buf 0 n)
+  with _ -> ""
+
+(* [Some interp] for a dynamic ELF, [None] for a static ELF
+   or a non-ELF file. *)
+let elf_interp path =
+  let head = read_file_prefix path 4096 in
+  let len = String.length head in
+  if len < 64 || String.sub head 0 4 <> "\x7fELF" || head.[4] <> '\x02'
+  then None
+  else
+    let u16 off =
+      Char.code head.[off] lor (Char.code head.[off + 1] lsl 8)
+    in
+    let u32 off =
+      Char.code head.[off]
+      lor (Char.code head.[off + 1] lsl 8)
+      lor (Char.code head.[off + 2] lsl 16)
+      lor (Char.code head.[off + 3] lsl 24)
+    in
+    let u64 off =
+      let lo = u32 off and hi = u32 (off + 4) in
+      lo + (hi lsl 32)
+    in
+    let phoff = u64 32 in
+    let phentsize = u16 54 in
+    let phnum = u16 56 in
+    let rec scan i =
+      if i >= phnum then None
+      else
+        let off = phoff + (i * phentsize) in
+        if off + 56 > len then None
+        else if u32 off = 3 (* PT_INTERP *) then
+          let str_off = u64 (off + 8) in
+          let str_len = u64 (off + 32) in
+          if str_off + str_len > len then None
+          else
+            let raw = String.sub head str_off str_len in
+            let raw =
+              match String.index_opt raw '\x00' with
+              | Some z -> String.sub raw 0 z
+              | None -> raw
+            in
+            Some raw
+        else scan (i + 1)
+    in
+    scan 0
+
+let env_set env key value =
+  let prefix = key ^ "=" in
+  let kept =
+    Array.to_list env
+    |> List.filter (fun entry -> not (starts_with prefix entry))
+  in
+  Array.of_list (kept @ [ prefix ^ value ])
+
+let env_unset env keys =
+  Array.to_list env
+  |> List.filter (fun entry ->
+         not
+           (List.exists
+              (fun key -> starts_with (key ^ "=") entry)
+              keys))
+  |> Array.of_list
+
+let termux_exec_plan ~prefix ~prog ~argv ~env =
+  let env_array =
+    Option.value env ~default:(Unix.environment ())
+  in
+  let env_list =
+    Array.to_list env_array
+    |> List.filter_map (fun entry ->
+           match String.index_opt entry '=' with
+           | Some i ->
+               Some
+                 ( String.sub entry 0 i,
+                   String.sub entry (i + 1)
+                     (String.length entry - i - 1) )
+           | None -> None)
+  in
+  let resolved =
+    if String.contains prog '/' then
+      if Filename.is_relative prog then
+        Some (Filename.concat (Sys.getcwd ()) prog)
+      else Some prog
+    else Which.which ~env:env_list prog
+  in
+  match resolved with
+  | None -> (prog, argv, env)
+  | Some path ->
+      let in_app_data =
+        starts_with prefix path
+        || starts_with "/data/data/" path
+        || starts_with "/data/user/" path
+      in
+      if not in_app_data then (prog, argv, env)
+      else
+        let rest =
+          if Array.length argv > 1 then
+            Array.sub argv 1 (Array.length argv - 1)
+          else [||]
+        in
+        let bionic_env () =
+          let preload = prefix ^ "/lib/libtermux-exec.so" in
+          if Sys.file_exists preload then
+            let current =
+              List.assoc_opt "LD_PRELOAD" env_list
+              |> Option.value ~default:""
+            in
+            if starts_with preload current
+               || String.split_on_char ':' current
+                  |> List.mem preload
+            then Some env_array
+            else
+              Some
+                (env_set env_array "LD_PRELOAD"
+                   (if current = "" then preload
+                    else preload ^ ":" ^ current))
+          else Some env_array
+        in
+        let head = read_file_prefix path 256 in
+        if String.length head >= 2 && String.sub head 0 2 = "#!" then
+          (* Script: parse the shebang interpreter. *)
+          let line =
+            match String.index_opt head '\n' with
+            | Some i -> String.sub head 2 (i - 2)
+            | None -> String.sub head 2 (String.length head - 2)
+          in
+          let parts =
+            String.split_on_char ' ' (String.trim line)
+            |> List.filter (fun part -> part <> "")
+          in
+          match parts with
+          | [] -> (prog, argv, env)
+          | interp :: shebang_args ->
+              let interp =
+                if starts_with "/bin/" interp
+                   || starts_with "/usr/bin/" interp
+                then prefix ^ "/bin/" ^ Filename.basename interp
+                else interp
+              in
+              ( termux_linker64,
+                Array.concat
+                  [
+                    [| termux_linker64; interp |];
+                    Array.of_list shebang_args;
+                    [| path |];
+                    rest;
+                  ],
+                bionic_env () )
+        else if String.length head >= 4
+                && String.sub head 0 4 = "\x7fELF"
+        then
+          match elf_interp path with
+          | Some _ ->
+              (* Bionic dynamic ELF. *)
+              ( termux_linker64,
+                Array.concat [ [| termux_linker64; path |]; rest ],
+                bionic_env () )
+          | None ->
+              (* Static-pie (musl) ELF: strip bionic preload. *)
+              ( termux_linker64,
+                Array.concat [ [| termux_linker64; path |]; rest ],
+                Some
+                  (env_unset env_array
+                     [ "LD_PRELOAD"; "LD_LIBRARY_PATH" ]) )
+        else (prog, argv, env)
+
 let spawn ?env ?cwd ?(cwd_optional = false) ?(setsid = false)
     ?(search_path = true) ?exec_fail_message ~prog ~argv ~stdin ~stdout
     ~stderr () =
+  (match Sys.getenv_opt "OCC_SPAWN_DEBUG" with
+   | Some _ ->
+       Printf.eprintf
+         "[spawn-debug] prog=%s termux=%b real_android=%b prefix=%s\n%!"
+         prog is_termux is_real_android
+         (Option.value termux_prefix ~default:"-")
+   | None -> ());
+  let prog, argv, env, search_path =
+    match termux_prefix with
+    | Some prefix
+      when (not is_windows) && is_real_android
+           && Sys.file_exists termux_linker64 ->
+        let prog, argv, env =
+          termux_exec_plan ~prefix ~prog ~argv ~env
+        in
+        if prog = termux_linker64 then (prog, argv, env, false)
+        else (prog, argv, env, search_path)
+    | _ -> (prog, argv, env, search_path)
+  in
   if is_windows then
     with_cwd ~optional:cwd_optional cwd (fun () ->
         Unix.create_process_env prog argv
@@ -770,6 +1037,30 @@ let fork_detached f =
         Unix._exit 0)
     | pid -> (try ignore (Unix.waitpid [] pid) with _ -> ())
     | exception Unix.Unix_error _ -> ()
+
+(* Unix.create_process[_env] drop-in that routes through
+   [spawn] on real Android/Termux, where direct execve of
+   app-data files is SELinux-denied and spawns must be
+   rewritten to linker64 (see termux_exec_plan).  Everywhere
+   else it is Unix.create_process[_env] verbatim, including
+   the Unix_error on exec failure.  On Android a failed exec
+   surfaces as the child exiting 127 (spawn semantics), so
+   callers must already handle EOF/exit -- the service and
+   sqrequest-pool callers do.  Real-device evidence
+   2026-12-22: service self-spawn and sqrequest spawn both
+   died "Permission denied" through create_process while
+   Platform.spawn callers worked. *)
+let create_process_env prog argv env stdin stdout stderr =
+  match termux_prefix with
+  | Some _ when (not is_windows) && is_real_android ->
+      spawn ~env ~prog ~argv ~stdin ~stdout ~stderr ()
+  | _ -> Unix.create_process_env prog argv env stdin stdout stderr
+
+let create_process prog argv stdin stdout stderr =
+  match termux_prefix with
+  | Some _ when (not is_windows) && is_real_android ->
+      spawn ~prog ~argv ~stdin ~stdout ~stderr ()
+  | _ -> Unix.create_process prog argv stdin stdout stderr
 
 (* Fork a child running [f] (daemon-in-process): Unix only.
    Windows raises [Failure]; callers must have a re-exec path
@@ -2069,7 +2360,12 @@ let argv_for os exists target =
   in
   Option.map (fun program -> [| program; target |]) program
 
-let argv target = argv_for os Sys.file_exists target
+let argv target =
+  match termux_prefix with
+  | Some prefix
+    when Sys.file_exists (prefix ^ "/bin/termux-open-url") ->
+      Some [| "termux-open-url"; target |]
+  | _ -> argv_for os Sys.file_exists target
 end
 
 module Clipboard = struct
@@ -2094,7 +2390,9 @@ let write_commands_for os ~wsl =
           "clip.exe";
         ]
 
-let write_commands () = write_commands_for os ~wsl:is_wsl
+let write_commands () =
+  if is_termux then [ "termux-clipboard-set" ]
+  else write_commands_for os ~wsl:is_wsl
 
 (* A write command as an argv: single-tool commands exec
    directly everywhere; the two Linux flag forms keep the

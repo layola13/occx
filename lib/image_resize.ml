@@ -303,7 +303,7 @@ let run_ffmpeg args input =
           Unix.openfile Platform.Process.devnull_path [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0o600
         in
         let pid =
-          Unix.create_process ffmpeg
+          Platform.Process.create_process ffmpeg
             (Array.of_list (ffmpeg :: "-nostdin" :: "-v" :: "error" :: args))
             stdin_read stdout_write devnull
         in

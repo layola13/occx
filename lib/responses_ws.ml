@@ -605,7 +605,7 @@ let spawn_host ~url ~headers ~affinity =
       Unix.set_close_on_exec to_w;
       Unix.set_close_on_exec from_r;
       let pid =
-        Unix.create_process sqrequest [| sqrequest; "--ws" |] to_r from_w
+        Platform.Process.create_process sqrequest [| sqrequest; "--ws" |] to_r from_w
           Unix.stderr
       in
       Unix.close to_r;

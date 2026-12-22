@@ -4031,7 +4031,7 @@ let run_capture argv =
     let out_r, out_w = Unix.pipe ~cloexec:true () in
     let err_r, err_w = Unix.pipe ~cloexec:true () in
     let pid =
-      Unix.create_process_env argv.(0) argv (Unix.environment ()) Unix.stdin
+      Platform.Process.create_process_env argv.(0) argv (Unix.environment ()) Unix.stdin
         out_w err_w
     in
     Unix.close out_w;
@@ -5274,7 +5274,7 @@ let run_capture_stdin argv stdin_text =
     let out_r, out_w = Unix.pipe ~cloexec:true () in
     let err_r, err_w = Unix.pipe ~cloexec:true () in
     let pid =
-      Unix.create_process_env argv.(0) argv (Unix.environment ()) in_r
+      Platform.Process.create_process_env argv.(0) argv (Unix.environment ()) in_r
         out_w err_w
     in
     Unix.close in_r;

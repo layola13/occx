@@ -2021,8 +2021,8 @@ module Persistent = struct
         let pid =
           match env with
           | Some env ->
-              Unix.create_process_env binary argv env devnull devnull devnull
-          | None -> Unix.create_process binary argv devnull devnull devnull
+              Platform.Process.create_process_env binary argv env devnull devnull devnull
+          | None -> Platform.Process.create_process binary argv devnull devnull devnull
         in
         Unix.close devnull;
         pid

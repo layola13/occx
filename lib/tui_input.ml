@@ -2037,7 +2037,7 @@ let open_editor ?cwd ?(suspend = fun () -> ()) ?(resume = fun () -> ()) value =
               in
               let pid =
                 try
-                  Unix.create_process_env argv.(0) argv
+                  Platform.Process.create_process_env argv.(0) argv
                     (Unix.environment ()) Unix.stdin Unix.stdout
                     Unix.stderr
                 with exn ->

@@ -1008,7 +1008,7 @@ let pool_start path =
   (* Windows cannot unlink an open file; delete on close. *)
   (try Unix.unlink err_path with _ -> ());
   let pid =
-    try Unix.create_process path [| path |] stdin_r stdout_w err_fd
+    try Platform.Process.create_process path [| path |] stdin_r stdout_w err_fd
     with exn ->
       List.iter
         (fun fd -> try Unix.close fd with _ -> ())
@@ -1668,7 +1668,7 @@ let send_stream_spawn ?on_info ~engine (request : request) headers ~on_chunk =
               ]) )
   in
   let pid =
-    try Unix.create_process program args body_r out_w err_fd
+    try Platform.Process.create_process program args body_r out_w err_fd
     with Unix.Unix_error (err, _, _) ->
       List.iter Unix.close
         [ config_r; config_w; body_r; body_w; out_r; out_w; err_fd ];

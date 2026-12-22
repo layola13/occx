@@ -136,14 +136,34 @@ let probe ~sqlite3 path =
           |]
         in
         try
-          let ic = Unix.open_process_args_in sqlite3 argv in
+          (* Platform.spawn, not Unix.open_process_args_in:
+             direct execve of app-data sqlite3 is SELinux-
+             denied on real Android/Termux; spawn rewrites
+             to linker64 there (first run worked because the
+             probe is skipped for a missing database, every
+             later run died "cannot execute sqlite3:
+             Permission denied" -- real device 2026-12-22). *)
+          let out_read, out_write = Unix.pipe ~cloexec:true () in
+          let devnull =
+            Unix.openfile Platform.Process.devnull_path
+              [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0
+          in
+          let pid =
+            Platform.Process.spawn ~prog:sqlite3 ~argv
+              ~stdin:devnull ~stdout:out_write ~stderr:out_write
+              ()
+          in
+          Unix.close devnull;
+          Unix.close out_write;
+          let ic = Unix.in_channel_of_descr out_read in
           let lines = ref [] in
           (try
              while true do
                lines := input_line ic :: !lines
              done
            with End_of_file -> ());
-          match Unix.close_process_in ic with
+          close_in ic;
+          match snd (Unix.waitpid [] pid) with
           | Unix.WEXITED 0 -> Ok (List.rev !lines)
           | Unix.WEXITED code ->
               Error
