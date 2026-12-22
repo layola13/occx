@@ -280,32 +280,34 @@ let accounts members =
              | Auth_models.Env_connection _ -> assert false))
     members
 
-(* An identity has one sign-in: once signed in, adding another
-   account is not offered. *)
+(* dialogs/integration adding(): an identity has one sign-in, so
+   adding another account is not offered once any credential
+   carries an identity -- identity.is_some(), an empty identity
+   still counts. *)
 let adding_account members choices =
   choices <> []
-  && not
-       (List.exists
-          (fun account ->
-            match account.identity with
-            | Some identity -> identity <> ""
-            | None -> false)
-          (accounts members))
+  && List.for_all
+       (fun account -> account.identity = None)
+       (accounts members)
 
+(* dialogs/integration sorted_credentials: localeCompare on the
+   label, then the credential id's plain string compare. *)
 let sorted_accounts members =
   List.stable_sort
     (fun a b ->
       match Fuzzy.locale_compare a.label b.label with
-      | 0 -> Fuzzy.locale_compare a.credential_id b.credential_id
+      | 0 -> String.compare a.credential_id b.credential_id
       | other -> other)
     (accounts members)
 
 let confirm_delete_title ~delete_shortcut account =
+  (* dialogs/integration options(): Some(identity) reads the
+     sign-out wording even when the identity is empty *)
   match account.identity with
-  | Some identity when identity <> "" ->
+  | Some identity ->
       Printf.sprintf "Press %s again to sign out of %s" delete_shortcut
         identity
-  | _ -> Printf.sprintf "Press %s again to confirm" delete_shortcut
+  | None -> Printf.sprintf "Press %s again to confirm" delete_shortcut
 
 type account_action =
   | Open_status_url of string
@@ -315,33 +317,35 @@ type account_action =
 
 let account_select account =
   match account.status with
-  | Some { url = Some url; _ } when url <> "" -> Open_status_url url
+  (* dialogs/integration choose(): a status url is opened as-is,
+     even an empty one (the open then fails with a toast) *)
+  | Some { url = Some url; _ } -> Open_status_url url
   | Some _ -> Reconnect account.member_id
   | None ->
       if account.active then Already_active
       else Activate account.credential_id
 
-(* dialog-integration.tsx rename action: hidden when the
-   selected account has an identity at all (identity !==
-   undefined), even an empty one -- unlike adding/confirm/toast,
-   which read the identity for truthiness. dialogs/integration
-   hidden_when agrees (identity.is_some). *)
+(* dialogs/integration rename action: hidden when the selected
+   account has an identity at all (identity.is_some()), even an
+   empty one. *)
 let rename_hidden ~selected ~identity =
   selected = "add" || identity <> None
 
 let delete_hidden ~selected = selected = "add"
 
-(* Rename trims and ignores an empty label. *)
+(* Rename trims (Rust str::trim in dialogs/integration) and
+   ignores an empty label. *)
 let rename_label value =
-  let label = Fuzzy.trim_js value in
+  let label = Fuzzy.trim_rust value in
   if label = "" then None else Some label
 
 (* Deleting the last account closes the dialog with a toast;
    otherwise the list stays. *)
 let disconnected_toast ~integration_name ~identity =
+  (* dialogs/integration remove(): Some(identity), even empty *)
   match identity with
-  | Some identity when identity <> "" -> Printf.sprintf "Signed out of %s everywhere" identity
-  | _ -> Printf.sprintf "Disconnected %s" integration_name
+  | Some identity -> Printf.sprintf "Signed out of %s everywhere" identity
+  | None -> Printf.sprintf "Disconnected %s" integration_name
 
 (* --- select / open method --- *)
 
@@ -377,15 +381,15 @@ let accounts_dialog ?theme ?color_enabled ~new_designs ?deleting
     ?(rename_shortcut = rename_key) ?(delete_shortcut = delete_key) members choices =
   let integration = List.hd members in
   let adding = adding_account members choices in
-  (* manageConnections selected signal starts at "add" or the
-     first credential in member order (not the sorted row order);
-     it drives the rename/delete footer visibility until a move *)
+  (* dialogs/integration build_manage: the focus is "add" while
+     adding shows, else no focus target, so the select starts on
+     its first row -- the first account in sorted row order *)
   let selected =
     Option.value selected
       ~default:
         (if adding then "add"
          else
-           match accounts members with
+           match sorted_accounts members with
            | account :: _ -> account.credential_id
            | [] -> "add")
   in
@@ -625,7 +629,8 @@ let paste_waiting_text =
 
 (* Paste prompt: empty confirm opens the link instead. *)
 let paste_submit value =
-  if Fuzzy.trim_js value = "" then `Open else `Complete value
+  (* dialogs/integration paste(): value.trim() is Rust trim *)
+  if Fuzzy.trim_rust value = "" then `Open else `Complete value
 
 let code_submit code = if code = "" then None else Some code
 
@@ -680,14 +685,51 @@ let link_rows ~terminal_width url =
 (* --- form answers (dialog-integration formAnswer) --- *)
 
 (* Fields are answered in order; inactive fields (when) are skipped,
-   hidden non-external fields take their default, cancel aborts the
-   whole method. Auth_login.field_active is the same when logic. *)
+   hidden fields take their default, cancel aborts the whole
+   method. dialogs/integration/form.rs Run::next also skips
+   unknown field types outright, and a hidden external field
+   contributes no answer (initial_values has no external value),
+   so both leave the plan entirely. *)
+(* dialogs/integration/form.rs active(): every `when` holds on
+   the answers so far, external fields included -- the CLI form
+   (Auth_login.field_active) exempts external fields, the TUI
+   form does not. *)
+let form_field_active (field : Auth_login.form_field) answer =
+  List.for_all
+    (fun (key, op, expected) ->
+      match List.assoc_opt key answer with
+      | None -> false
+      | Some value ->
+          let matches =
+            match value with
+            | Json.Array items ->
+                List.exists
+                  (fun item ->
+                    match (item, expected) with
+                    | Json.String text, Json.String want -> text = want
+                    | Json.String text, Json.Number want -> text = want
+                    | Json.String text, Json.Bool want ->
+                        text = string_of_bool want
+                    | _ -> Json.equal item expected)
+                  items
+            | _ -> Json.equal value expected
+          in
+          if op = "eq" then matches else not matches)
+    field.when_
+
 let form_plan fields answer =
   List.filter_map
     (fun (field : Auth_login.form_field) ->
-      if not (Auth_login.field_active field answer) then None
-      else if field.field_type <> "external" && field.hidden then
-        Some (`Default field)
+      if
+        not
+          (List.mem field.field_type
+             [ "string"; "number"; "integer"; "boolean"; "multiselect";
+               "external" ])
+      then None
+      else if not (form_field_active field answer) then None
+      else if field.hidden then
+        if field.field_type = "external" then None
+        else Some (`Default field)
       else Some (`Ask field))
     fields
 
