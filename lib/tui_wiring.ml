@@ -280,11 +280,11 @@ let session_entry_of ?directory (session : Session.t) =
         let root =
           match session.subpath with
           | Some subpath when subpath <> "" ->
+              (* path.resolve(directory, ...subpath.split("/")
+                 .map(() => "..")): every segment, empty or "."
+                 included, climbs one level *)
               let depth =
-                List.length
-                  (List.filter
-                     (fun part -> part <> "" && part <> ".")
-                     (String.split_on_char '/' subpath))
+                List.length (String.split_on_char '/' subpath)
               in
               let rec up n path =
                 if n <= 0 then path else up (n - 1) (Filename.dirname path)
@@ -301,10 +301,9 @@ let session_entry_of ?directory (session : Session.t) =
         if within root current || within current root then None
         else
           let base = Filename.basename root in
-          Some
-            (if String.length base > 25 then
-               String.sub base 0 24 ^ "\u{2026}"
-             else base)
+          (* Locale.truncate counts UTF-16 units; a byte cut
+             split CJK basenames mid-character *)
+          Some (Tui_dialog.truncate_chars 25 base)
     | _ -> None
   in
   let gutter =

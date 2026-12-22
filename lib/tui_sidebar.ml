@@ -446,8 +446,11 @@ let todo_section ?color ~width s =
     in
     sidebar_header ?color ~width s header :: rows
 
-let onboarding_lines ?color ~width ~height s =
-  if (not s.onboarding) || height < 22 then []
+(* sidebar_footer.rs card gate reads the terminal height
+   (info.size.1 >= 22), not the body rows under the tab strip *)
+let onboarding_lines ?color ?terminal_height ~width ~height s =
+  let terminal_height = Option.value terminal_height ~default:height in
+  if (not s.onboarding) || terminal_height < 22 then []
   else
     (* footer.tsx: card padding 1/1/2/2, icon column + gap 1,
        inner box gap 1 between title/body/body/connect *)
@@ -548,11 +551,11 @@ type sidebar_hit =
 (* Row hit-testing against the rendered sidebar (head 3 rows,
    content windowed by scroll, footer pinned). [x]/[y] are
    sidebar-local cells. *)
-let sidebar_hit ~width ~height s ~x ~y =
+let sidebar_hit ?terminal_height ~width ~height s ~x ~y =
   if (not s.visible) || x < 0 || x >= width || y < 0 || y >= height then
     Hit_none
   else
-    let onboarding = onboarding_lines ~width ~height s in
+    let onboarding = onboarding_lines ?terminal_height ~width ~height s in
     let footer_rows =
       List.length onboarding
       + (match s.directory with
@@ -628,7 +631,7 @@ let drop_last_cell line =
   | None -> line
   | Some at -> String.sub line 0 at
 
-let render_sidebar ?color ?(width = sidebar_width) ~height s =
+let render_sidebar ?color ?terminal_height ?(width = sidebar_width) ~height s =
   let width = max 1 width and height = max 1 height in
   if not s.visible then List.init height (fun _ -> pad width "")
   else
@@ -650,11 +653,13 @@ let render_sidebar ?color ?(width = sidebar_width) ~height s =
            sections)
     in
     let footer =
-      onboarding_lines ?color ~width ~height s
+      onboarding_lines ?color ?terminal_height ~width ~height s
       @ (match s.directory with
          | None -> []
          | Some directory ->
-             (if onboarding_lines ?color ~width ~height s = [] then []
+             (if onboarding_lines ?color ?terminal_height ~width ~height s
+                 = []
+              then []
               else [ sidebar_blank ?color ~width s ])
              @ [
                  sidebar_line ?color ~width s s.theme.text_muted false

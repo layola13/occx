@@ -393,16 +393,23 @@ let go_right = [ "    "; "█▀▀█"; "█__█"; "▀▀▀▀" ]
 
 (* routes/home.tsx logoWidth: the rendered logo box width the
    update notification centers under (full 39, stacked 19,
-   go 4, hidden under height 12) *)
+   go 4, hidden under height 12). routes/home.rs paint_logo +
+   component/logo.tsx read the terminal size (app.size /
+   useTerminalDimensions), not the content column beside the
+   tab rail, so [width]/[height] here are the terminal size;
+   logo_block's [terminal_width]/[terminal_height] pick the
+   form while its [width] only centers it. *)
 let logo_width ~width ~height =
   if height < 12 then 0
   else if width < 22 then 4
   else if width < 44 then 19
   else 39
 
-let logo_block ?color ~width ~height state =
-  if height < 12 then []
-  else if width < 22 then
+let logo_block ?color ?terminal_width ?terminal_height ~width ~height state =
+  let term_w = Option.value terminal_width ~default:width in
+  let term_h = Option.value terminal_height ~default:height in
+  if term_h < 12 then []
+  else if term_w < 22 then
     List.tl go_right
     |> List.map (fun segment ->
            let visible = text_width segment in
@@ -410,7 +417,7 @@ let logo_block ?color ~width ~height state =
            String.make left_pad ' '
            ^ logo_segment ?color state state.theme.text_base true segment
            ^ String.make (max 0 (width - left_pad - visible)) ' ')
-  else if width < 44 then
+  else if term_w < 44 then
     let stacked segment fg bold =
       let visible = text_width segment in
       let left_pad = max 0 ((width - visible + 1) / 2) in
@@ -602,9 +609,16 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
     ?(show_cost = false) ?(sidebar_open = false) ?(home = false)
     ?(show_details = true) ?(interactive = true)
     ?(agents_key = Some "shift+tab") ?(commands_key = Some "ctrl+p")
-    ?left ~width state =
+    ?terminal_width ?left ~width state =
   let theme = state.theme in
-  let hints = hints && state.session.Session.parentID = None in
+  (* prompt/footer.tsx + prompt_footer.rs read the terminal
+     width for the room budget, the home/shell 44-column gates
+     and the footer-cost 60-column gate; [width] is only the
+     row the footer paints into (prompt/content column). The
+     child-strip hint gate keys on a session id: the home
+     prompt has none, so [home] never gates. *)
+  let terminal_width = Option.value terminal_width ~default:width in
+  let hints = hints && (home || state.session.Session.parentID = None) in
   let prefix_visible = String.concat "  " (List.map fst prefix) in
   (* prompt_footer.rs view(): the palette hint keeps its place
      before the indicator does; the pill keeps its own, and the
@@ -618,12 +632,14 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
     match commands with None -> 0 | Some (_, text) -> text_width text
   in
   let budget =
-    Tui_util.prompt_footer_room width
+    Tui_util.prompt_footer_room terminal_width
     - (if prefix_visible = "" then 0 else text_width prefix_visible + 2)
   in
   let hint_fits = commands <> None && hint_width <= budget in
   let usage_room = if hint_fits then budget - hint_width - 2 else budget in
-  let shortcuts = if home then hints && width >= 44 else hint_fits in
+  let shortcuts =
+    if home then hints && terminal_width >= 44 else hint_fits
+  in
   let agents_width =
     match agents_key with
     | None -> 0
@@ -706,7 +722,8 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
         let segments =
           Tui_util.footer_indicator ?tokens ?percent ?cache_percent
             ~cold_start ~cost:total_cost ~subagent_cost ~show_cost
-            ~sidebar_open ~width ~room:(max 0 usage_room) ()
+            ~sidebar_open ~width:terminal_width
+            ~room:(max 0 usage_room) ()
         in
         (* prompt_footer.rs: usage is the fitted indicator being
            non-empty; shed to nothing, the row is not busy and the
@@ -760,7 +777,7 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
   in
   let hints_visible =
     match state.mode with
-    | Shell -> shell_footer_hints width
+    | Shell -> shell_footer_hints terminal_width
     | Normal -> String.concat "  " right_parts
   in
   let prefix_styled = String.concat "  " (List.map snd prefix) in
@@ -781,7 +798,8 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
         styled ?color state ~fg:theme.text_base "esc"
         ^ " "
         ^ styled ?color state ~fg:theme.text_muted
-            (if width < 44 then "shell" else I18n.tr "exit shell mode")
+            (if terminal_width < 44 then "shell"
+             else I18n.tr "exit shell mode")
     | Normal ->
         let parts =
           (if busy then

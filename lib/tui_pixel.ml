@@ -3427,7 +3427,7 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
         in
         find 0 (Tui_dialog.visible_options state)
   in
-  let row_image index (item : Tui_dialog.item) =
+  let row_images index (item : Tui_dialog.item) =
     let active = (not state.locked) && index = state.selected in
     let current =
       item.current
@@ -3436,20 +3436,19 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
               value = item.value && first_current_index = Some index
           | None -> false)
     in
+    (* ui/select.rs option_row: an option's own bg/fg apply only
+       on the active row *)
     let row_bg =
-      match item.row_bg with
-      | Some color -> color
-      | None ->
-          if active then theme.background_action_primary.focused else bg
+      if active then
+        Option.value item.row_bg ~default:theme.background_action_primary.focused
+      else bg
     in
     let title_fg =
-      match item.row_fg with
-      | Some color -> color
-      | None ->
-          if active then theme.text_action_primary.focused
-          else if current && not new_designs then
-            theme.text_formfield.selected
-          else theme.text_base
+      if active then
+        Option.value item.row_fg ~default:theme.text_action_primary.focused
+      else if current && not new_designs then
+        theme.text_formfield.selected
+      else theme.text_base
     in
     let secondary_fg =
       if active then
@@ -3457,12 +3456,6 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
         else title_fg
       else theme.text_muted
     in
-    let footer =
-      if Tui_dialog.footer_visible ~active item then
-        Tui_dialog.option_footer state item
-      else None
-    in
-    let footer_text = Option.value footer ~default:"" in
     let footer_fg =
       if active then secondary_fg
       else if item.footer_danger then theme.text_feedback_error.base
@@ -3473,27 +3466,37 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
       else secondary_fg
     in
     let description = Tui_dialog.option_description state item in
-    let title_shown = Tui.truncate 61 item.title in
+    (* ui/select.rs option_row: title (61 chars) and description
+       form one text; a multi-line title/description/footer
+       takes that many rows, footer beside them from the top,
+       its cell as wide as its widest line *)
+    let footer_lines =
+      String.split_on_char '\n'
+        (Option.value (Tui_dialog.option_footer state item) ~default:"")
+    in
+    let footer_width =
+      List.fold_left (fun acc line -> max acc (Tui.text_width line)) 0 footer_lines
+    in
     let budget =
       bw - list_inset - list_inset + item.footer_overhang
-      - (if footer_text = "" then 0 else Tui.text_width footer_text + 1)
+      - (if footer_width = 0 then 0 else footer_width + 1)
     in
-    let title_shown = Tui.truncate (max 0 budget) title_shown in
-    let description_shown =
+    let title_lines =
+      String.split_on_char '\n' (Tui_dialog.shown_title item)
+    in
+    let text_lines =
       match description with
-      | None -> ""
-      | Some text ->
-          let rest = budget - Tui.text_width title_shown - 1 in
-          if rest <= 0 then "" else " " ^ Tui.truncate rest text
-    in
-    let used =
-      list_inset + Tui.text_width title_shown
-      + Tui.text_width description_shown
-    in
-    let gap =
-      max 0
-        (bw - list_inset + item.footer_overhang
-        - Tui.text_width footer_text - used)
+      | None -> List.map (fun line -> (line, "")) title_lines
+      | Some text -> (
+          match String.split_on_char '\n' text with
+          | [] -> List.map (fun line -> (line, "")) title_lines
+          | first :: rest ->
+              let rec attach = function
+                | [] -> [ ("", " " ^ first) ]
+                | [ last ] -> [ (last, " " ^ first) ]
+                | line :: lines -> (line, "") :: attach lines
+              in
+              attach title_lines @ List.map (fun line -> ("", line)) rest)
     in
     let marker, marker_fg =
       match item.gutter with
@@ -3524,58 +3527,91 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
               else title_fg )
           else (" ", title_fg)
     in
-    exact ~bg:row_bg ~width:bw ~height:1
-      (I.hcat
-         [
-           text
-             ~fg:
-               (match item.row_bg with
-                | Some color -> color
-                | None -> theme.text_formfield.focused)
-             ~bg:row_bg ~width:1
-             (if active && new_designs then "┃" else " ");
-           fill ~width:1 ~height:1 row_bg;
-           text ~fg:marker_fg ~bg:row_bg ~width:1 marker;
-           fill ~width:1 ~height:1 row_bg;
-           text ~fg:title_fg ~bg:row_bg
-             ~bold:(active && not new_designs)
-             ~width:(Tui.text_width title_shown) title_shown;
-           text ~fg:secondary_fg ~bg:row_bg
-             ~width:(Tui.text_width description_shown) description_shown;
-           fill ~width:gap ~height:1 row_bg;
-           text ~fg:footer_fg ~bg:row_bg ~bold:item.footer_bold
-             ~width:(Tui.text_width footer_text) footer_text;
-         ])
+    let height = max (List.length text_lines) (List.length footer_lines) in
+    List.init height (fun i ->
+        let title_line, description_line =
+          match List.nth_opt text_lines i with
+          | Some pair -> pair
+          | None -> ("", "")
+        in
+        let footer_text =
+          if Tui_dialog.footer_visible ~active item then
+            Option.value (List.nth_opt footer_lines i) ~default:""
+          else ""
+        in
+        let title_shown = Tui.truncate (max 0 budget) title_line in
+        let description_shown =
+          let rest = budget - Tui.text_width title_shown in
+          if rest <= 0 then "" else Tui.truncate rest description_line
+        in
+        let used =
+          list_inset + Tui.text_width title_shown
+          + Tui.text_width description_shown
+        in
+        let gap =
+          max 0
+            (bw - list_inset + item.footer_overhang - footer_width - used)
+        in
+        exact ~bg:row_bg ~width:bw ~height:1
+          (I.hcat
+             [
+               text
+                 ~fg:
+                   (match item.row_bg with
+                    | Some color -> color
+                    | None -> theme.text_formfield.focused)
+                 ~bg:row_bg ~width:1
+                 (if i = 0 && active && new_designs then "┃" else " ");
+               fill ~width:1 ~height:1 row_bg;
+               text ~fg:marker_fg ~bg:row_bg ~width:1
+                 (if i = 0 then marker else " ");
+               fill ~width:1 ~height:1 row_bg;
+               text ~fg:title_fg ~bg:row_bg
+                 ~bold:(active && not new_designs)
+                 ~width:(Tui.text_width title_shown) title_shown;
+               text ~fg:secondary_fg ~bg:row_bg
+                 ~width:(Tui.text_width description_shown) description_shown;
+               fill ~width:gap ~height:1 row_bg;
+               text ~fg:footer_fg ~bg:row_bg ~bold:item.footer_bold
+                 ~width:(Tui.text_width footer_text) footer_text;
+               fill
+                 ~width:(max 0 (footer_width - Tui.text_width footer_text))
+                 ~height:1 row_bg;
+             ]))
   in
   let entry_images =
     Tui_dialog.entries state
     |> List.concat_map (function
          | Tui_dialog.Category (title, first) ->
              (if first then [] else [ fill ~width:bw ~height:1 bg ])
-             @ [
-                 exact ~bg ~width:bw ~height:1
-                   (I.hcat
-                      [
-                        fill
-                          ~width:(list_inset - if new_designs then 0 else 1)
-                          ~height:1 bg;
-                        text
-                          ~fg:
-                            (if new_designs then theme.text_muted
-                             else
-                               Tui_theme.hue_get theme.hue.accent 200)
-                          ~bg ~bold:true
-                          ~width:(max 0 (bw - list_inset)) title;
-                      ]);
-               ]
-         | Tui_dialog.Option_row (index, item) -> [ row_image index item ]
+             @ List.map
+                 (fun line ->
+                   exact ~bg ~width:bw ~height:1
+                     (I.hcat
+                        [
+                          fill
+                            ~width:(list_inset - if new_designs then 0 else 1)
+                            ~height:1 bg;
+                          text
+                            ~fg:
+                              (if new_designs then theme.text_muted
+                               else
+                                 Tui_theme.hue_get theme.hue.accent 200)
+                            ~bg ~bold:true
+                            ~width:(max 0 (bw - list_inset)) line;
+                        ]))
+                 (String.split_on_char '\n' title)
+         | Tui_dialog.Option_row (index, item) -> row_images index item
          | Tui_dialog.Detail_line detail ->
              [
                exact ~bg ~width:bw ~height:1
                  (I.hcat
                     [
                       fill ~width:list_inset ~height:1 bg;
-                      text ~fg:theme.text_muted ~bg ~width:inner detail;
+                      (* ui/select.rs: details cut in the middle to
+                         the content width (dialog width - 12) *)
+                      text ~fg:theme.text_muted ~bg ~width:inner
+                        (Tui_dialog.truncate_middle_chars (max 1 (bw - 12)) detail);
                     ]);
              ])
   in

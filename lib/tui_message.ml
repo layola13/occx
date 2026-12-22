@@ -126,6 +126,78 @@ let mapi_tail f xs =
 
 let trim = String.trim
 
+(* JS String.prototype.trim/trimEnd: the full Unicode whitespace
+   set (tab..CR incl. VT/FF, space, NBSP, OGHAM, U+2000-200A,
+   LS/PS, NNBSP, MMSP, ideographic space, BOM), not String.trim's
+   ASCII subset. The transcript gates and strips through JS
+   .trim() (TextPart, reasoningContent/Summary, UserMessage,
+   stripAnsi(output.trim())), so a NBSP/VT-only part must vanish
+   there even though markdown-internal blank checks keep the
+   CommonMark space/tab notion above. *)
+let is_js_space_cp cp =
+  (cp >= 0x09 && cp <= 0x0d)
+  || cp = 0x20 || cp = 0xa0 || cp = 0x1680
+  || (cp >= 0x2000 && cp <= 0x200a)
+  || cp = 0x2028 || cp = 0x2029 || cp = 0x202f || cp = 0x205f
+  || cp = 0x3000 || cp = 0xfeff
+
+(* decode one UTF-8 codepoint at [i] in [s]: (codepoint, length);
+   malformed bytes decode as themselves, one byte at a time *)
+let decode_cp s i =
+  let n = String.length s in
+  let b0 = Char.code s.[i] in
+  let cont j = j < n && Char.code s.[j] land 0xc0 = 0x80 in
+  if b0 < 0x80 then (b0, 1)
+  else if b0 land 0xe0 = 0xc0 && cont (i + 1) then
+    ((b0 land 0x1f) lsl 6 lor (Char.code s.[i + 1] land 0x3f), 2)
+  else if b0 land 0xf0 = 0xe0 && cont (i + 1) && cont (i + 2) then
+    ( (b0 land 0x0f) lsl 12
+      lor ((Char.code s.[i + 1] land 0x3f) lsl 6)
+      lor (Char.code s.[i + 2] land 0x3f),
+      3 )
+  else if
+    b0 land 0xf8 = 0xf0 && cont (i + 1) && cont (i + 2) && cont (i + 3)
+  then
+    ( (b0 land 0x07) lsl 18
+      lor ((Char.code s.[i + 1] land 0x3f) lsl 12)
+      lor ((Char.code s.[i + 2] land 0x3f) lsl 6)
+      lor (Char.code s.[i + 3] land 0x3f),
+      4 )
+  else (b0, 1)
+
+let js_trim_bounds s =
+  let n = String.length s in
+  let lo = ref 0 in
+  let continue = ref true in
+  while !continue && !lo < n do
+    let cp, len = decode_cp s !lo in
+    if is_js_space_cp cp then lo := !lo + len else continue := false
+  done;
+  let hi = ref n in
+  continue := true;
+  while !continue && !hi > !lo do
+    (* step back over continuation bytes to the codepoint start *)
+    let start = ref (!hi - 1) in
+    while
+      !start > !lo && Char.code s.[!start] land 0xc0 = 0x80
+    do
+      decr start
+    done;
+    let cp, len = decode_cp s !start in
+    if !start + len = !hi && is_js_space_cp cp then hi := !start
+    else continue := false
+  done;
+  (!lo, !hi)
+
+let js_trim s =
+  let lo, hi = js_trim_bounds s in
+  if lo = 0 && hi = String.length s then s
+  else String.sub s lo (hi - lo)
+
+let js_trim_end s =
+  let _, hi = js_trim_bounds s in
+  if hi = String.length s then s else String.sub s 0 hi
+
 (* Allocation-free prefix/substring checks: these run per
    markdown line per frame, and the sub/closure forms churned. *)
 let starts_with prefix s =
@@ -188,38 +260,8 @@ let replace_all ~pattern ~with_ s =
    in an argument must not reach the terminal raw. *)
 let collapse_whitespace s =
   let n = String.length s in
-  let is_js_space cp =
-    (cp >= 0x09 && cp <= 0x0d)
-    || cp = 0x20 || cp = 0xa0 || cp = 0x1680
-    || (cp >= 0x2000 && cp <= 0x200a)
-    || cp = 0x2028 || cp = 0x2029 || cp = 0x202f || cp = 0x205f
-    || cp = 0x3000 || cp = 0xfeff
-  in
-  (* decode one UTF-8 codepoint at [i]: (codepoint, byte length);
-     malformed bytes decode as themselves, one byte at a time *)
-  let decode i =
-    let b0 = Char.code s.[i] in
-    let cont j =
-      j < n && Char.code s.[j] land 0xc0 = 0x80
-    in
-    if b0 < 0x80 then (b0, 1)
-    else if b0 land 0xe0 = 0xc0 && cont (i + 1) then
-      ((b0 land 0x1f) lsl 6 lor (Char.code s.[i + 1] land 0x3f), 2)
-    else if b0 land 0xf0 = 0xe0 && cont (i + 1) && cont (i + 2) then
-      ( (b0 land 0x0f) lsl 12
-        lor ((Char.code s.[i + 1] land 0x3f) lsl 6)
-        lor (Char.code s.[i + 2] land 0x3f),
-        3 )
-    else if
-      b0 land 0xf8 = 0xf0 && cont (i + 1) && cont (i + 2) && cont (i + 3)
-    then
-      ( (b0 land 0x07) lsl 18
-        lor ((Char.code s.[i + 1] land 0x3f) lsl 12)
-        lor ((Char.code s.[i + 2] land 0x3f) lsl 6)
-        lor (Char.code s.[i + 3] land 0x3f),
-        4 )
-    else (b0, 1)
-  in
+  let is_js_space = is_js_space_cp in
+  let decode i = decode_cp s i in
   let buf = Buffer.create n in
   let pending = ref false in
   let lead = ref false in
@@ -248,7 +290,7 @@ let collapse_whitespace s =
 type http_url = { url_head : string; url_rest : string }
 
 let parse_http_url value =
-  let trimmed = String.trim value in
+  let trimmed = js_trim value in
   let lower = String.lowercase_ascii trimmed in
   let scheme_len =
     if String.length lower >= 8 && String.sub lower 0 8 = "https://"
@@ -1271,7 +1313,12 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
     go start
   in
   (* [label](url "title") starting at the '[' index [i]; returns
-     (label, url, index past ')') *)
+     (label, url, index past ')', raw destination+title text).
+     CommonMark: after the destination only an optional title
+     (".." / '..' / (..)) may follow -- [a](/url foo) and
+     [a](/url "t" extra) are not links at all, and a title-only
+     [a]( "t") links to the empty destination. Source mode shows
+     the raw inside verbatim (angle brackets and title kept). *)
   let parse_link i =
     let rec label_end j depth =
       if j >= n then None
@@ -1292,21 +1339,102 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
           else url_end (k + 1) depth
         in
         match url_end (j + 2) 0 with
-        | Some k ->
-            let inside = trim (String.sub text (j + 2) (k - j - 2)) in
-            (* strip an optional "title" / 'title' / (title) suffix *)
-            let url =
-              let len = String.length inside in
-              if len > 0 && inside.[0] = '<' then
-                match String.index_opt inside '>' with
-                | Some e -> String.sub inside 1 (e - 1)
-                | None -> inside
+        | Some k -> (
+            let raw_inside = String.sub text (j + 2) (k - j - 2) in
+            let inside = trim raw_inside in
+            let len = String.length inside in
+            let is_ws c = c = ' ' || c = '\t' in
+            (* a title at [pos] spanning to the end (trailing
+               whitespace allowed) *)
+            let title_only pos =
+              let rec skip_ws q =
+                if q < len && is_ws inside.[q] then skip_ws (q + 1)
+                else q
+              in
+              let pos = skip_ws pos in
+              if pos >= len then true
               else
-                match String.index_opt inside ' ' with
-                | Some e -> String.sub inside 0 e
-                | None -> inside
+                let opener = inside.[pos] in
+                if opener = '"' || opener = '\'' then
+                  let rec close q =
+                    if q >= len then None
+                    else if
+                      inside.[q] = '\\' && q + 1 < len
+                      && is_punct inside.[q + 1]
+                    then close (q + 2)
+                    else if inside.[q] = opener then Some q
+                    else close (q + 1)
+                  in
+                  match close (pos + 1) with
+                  | Some e -> skip_ws (e + 1) >= len
+                  | None -> false
+                else if opener = '(' then
+                  let rec close q =
+                    if q >= len then None
+                    else if
+                      inside.[q] = '\\' && q + 1 < len
+                      && is_punct inside.[q + 1]
+                    then close (q + 2)
+                    else if inside.[q] = '(' then None
+                    else if inside.[q] = ')' then Some q
+                    else close (q + 1)
+                  in
+                  match close (pos + 1) with
+                  | Some e -> skip_ws (e + 1) >= len
+                  | None -> false
+                else false
             in
-            Some (String.sub text (i + 1) (j - i - 1), url, k + 1)
+            let destination =
+              if len = 0 then Some ""
+              else if inside.[0] = '<' then
+                (* angle destination: no unescaped < > inside *)
+                let rec close q =
+                  if q >= len then None
+                  else if
+                    inside.[q] = '\\' && q + 1 < len
+                    && is_punct inside.[q + 1]
+                  then close (q + 2)
+                  else if inside.[q] = '<' then None
+                  else if inside.[q] = '>' then Some q
+                  else close (q + 1)
+                in
+                match close 1 with
+                | Some e when title_only (e + 1) ->
+                    Some (String.sub inside 1 (e - 1))
+                | _ -> None
+              else if
+                (inside.[0] = '"' || inside.[0] = '\'')
+                && title_only 0
+              then Some ""
+              else
+                (* bare destination: up to whitespace, balanced
+                   parentheses, no control characters *)
+                let rec scan q depth =
+                  if q >= len || is_ws inside.[q] then
+                    if depth = 0 then Some q else None
+                  else if
+                    inside.[q] = '\\' && q + 1 < len
+                    && is_punct inside.[q + 1]
+                  then scan (q + 2) depth
+                  else if inside.[q] = '(' then scan (q + 1) (depth + 1)
+                  else if inside.[q] = ')' then
+                    if depth = 0 then None else scan (q + 1) (depth - 1)
+                  else if Char.code inside.[q] < 0x20 then None
+                  else scan (q + 1) depth
+                in
+                match scan 0 0 with
+                | Some e when title_only e ->
+                    Some (String.sub inside 0 e)
+                | _ -> None
+            in
+            match destination with
+            | Some url ->
+                Some
+                  ( String.sub text (i + 1) (j - i - 1),
+                    url,
+                    k + 1,
+                    raw_inside )
+            | None -> None)
         | None -> None)
     | _ -> None
   in
@@ -1403,21 +1531,77 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
   let bare_autolink i =
     let starts pre = let m=String.length pre in i+m<=n && String.sub text i m=pre in
     let is_url = starts "https://"||starts "http://"||starts "ftp://"||starts "www." in
-    let email_end =
-      if is_url then None else
-      let rec go j = if j<n && (let c=text.[j] in (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||String.contains "._%+-" c) then go (j+1) else j in
-      let j=go i in
-      if j>i && j<n && text.[j]='@' then
-        let rec dom k = if k<n && (let c=text.[k] in (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c='-'||c='.') then dom (k+1) else k in
-        let k=dom (j+1) in let d=String.sub text (j+1) (k-j-1) in
-        if contains d "." && d.[0]<>'.' && d.[String.length d-1]<>'.' then Some k else None
-      else None in
-    match email_end with Some k -> Some k | None ->
-    if not is_url then None else
-    let rec go j = if j<n && not (String.contains " \t<>\"'" text.[j]) then go (j+1) else j in
+    let is_alnum c = (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9') in
+    (* GFM extended email: local@domain with a dot in the domain;
+       domain labels are alnum with internal hyphens, so sentence
+       punctuation after the address ("mail a@b.com.") is not part
+       of it and does not kill the autolink. Returns the end index
+       of the address starting at [at]. *)
+    let email_end at =
+      let rec local j =
+        if j<n && (is_alnum text.[j] || String.contains "._%+-!#$&'*+/=?^`{|}~" text.[j])
+        then local (j+1) else j in
+      let j = local at in
+      if j=at || j>=n || text.[j]<>'@' then None
+      else
+        let label j =
+          if j>=n || not (is_alnum text.[j]) then None
+          else
+            let rec go k last_alnum =
+              if k<n && is_alnum text.[k] then go (k+1) (k+1)
+              else if k<n && text.[k]='-' then go (k+1) last_alnum
+              else last_alnum in
+            Some (go (j+1) (j+1)) in
+        let rec domain j dots =
+          match label j with
+          | None -> None
+          | Some e ->
+              if e<n && text.[e]='.' then
+                (match label (e+1) with
+                 | Some _ -> domain (e+1) (dots+1)
+                 | None -> if dots>0 then Some e else None)
+              else if dots>0 then Some e else None in
+        domain (j+1) 0 in
+    if starts "mailto:" then
+      (match email_end (i+7) with Some _ as e -> e | None -> None)
+    else if starts "xmpp:" then
+      (match email_end (i+5) with
+       | Some e ->
+           (* optional /resource, itself possibly holding @ *)
+           if e<n && text.[e]='/' then
+             let rec res k =
+               if k<n && (is_alnum text.[k] || String.contains "._%+-@" text.[k])
+               then res (k+1) else k in
+             let k = res (e+1) in
+             if k>e+1 then Some k else Some e
+           else Some e
+       | None -> None)
+    else if not is_url then email_end i
+    else
+    let rec go j = if j<n && not (String.contains " \t<>\"" text.[j]) then go (j+1) else j in
     let j=ref (go i) in
     let count c = let r=ref 0 in for k=i to !j-1 do if text.[k]=c then incr r done; !r in
-    while !j>i && (String.contains "?!.,:*_~" text.[!j-1] || (text.[!j-1]=')' && count ')' > count '(') || (text.[!j-1]=']' && count ']' > count '[')) do decr j done;
+    let trimming = ref true in
+    while !trimming && !j>i do
+      let last = text.[!j-1] in
+      if String.contains "?!.,:*_~'" last
+         || (last=')' && count ')' > count '(')
+         || (last=']' && count ']' > count '[')
+         || (last='}' && count '}' > count '{')
+      then decr j
+      else if last=';' then begin
+        (* an entity-like trailing "&hl;" is not part of the URL *)
+        let amp = ref None in
+        for k=i to !j-2 do if text.[k]='&' then amp := Some k done;
+        match !amp with
+        | Some a when a+1 < !j-1
+                      && String.for_all is_alnum
+                           (String.sub text (a+1) (!j-a-2)) ->
+            j := a
+        | _ -> trimming := false
+      end
+      else trimming := false
+    done;
     if starts "www." && not (contains (String.sub text (i+4) (max 0 (!j-i-4))) ".") then None
     else if !j>i+4 then Some !j else None in
   let rec render buf start stop =
@@ -1472,7 +1656,10 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                 (span md.code
                    (match mode with
                     | Rendered -> inner
-                    | Source -> delim ^ inner ^ delim));
+                    | Source ->
+                        delim
+                        ^ String.sub text open_end (j - open_end)
+                        ^ delim));
               go (j + count)
           | _ ->
               plain i open_end;
@@ -1543,7 +1730,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         end
         else if
           (* GFM bare autolink at a word boundary *)
-          ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+          ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+           || (c >= '0' && c <= '9'))
           && (i = start || String.contains " \t(*_~" text.[i - 1])
           && bare_autolink i <> None
         then begin
@@ -1559,7 +1747,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
           && parse_link (i + 1) <> None
         then begin
           match parse_link (i + 1) with
-          | Some (label, url, after) when after <= stop ->
+          | Some (label, _url, after, raw_inside) when after <= stop ->
               (match mode with
                | Rendered ->
                    let label_buf = Buffer.create 32 in
@@ -1571,7 +1759,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                    Buffer.add_string buf
                      (span ~underline:true md.link_text ("![" ^ label ^ "]"));
                    Buffer.add_string buf
-                     (span ~underline:true md.link ("(" ^ url ^ ")")));
+                     (span ~underline:true md.link
+                        ("(" ^ raw_inside ^ ")")));
               go after
           | _ ->
               plain i (i + 1);
@@ -1579,7 +1768,7 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         end
         else if c = '[' && parse_link i <> None then begin
           match parse_link i with
-          | Some (label, url, after) when after <= stop ->
+          | Some (label, url, after, raw_inside) when after <= stop ->
               (match mode with
                | Rendered ->
                    let label_buf = Buffer.create 32 in
@@ -1594,7 +1783,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                    Buffer.add_string buf
                      (span ~underline:true md.link_text ("[" ^ label ^ "]"));
                    Buffer.add_string buf
-                     (span ~underline:true md.link ("(" ^ url ^ ")")));
+                     (span ~underline:true md.link
+                        ("(" ^ raw_inside ^ ")")));
               go after
           | _ ->
               plain i (i + 1);
@@ -1782,7 +1972,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
             else if
               j > i
               && ((text.[j] >= 'a' && text.[j] <= 'z')
-                 || (text.[j] >= 'A' && text.[j] <= 'Z'))
+                 || (text.[j] >= 'A' && text.[j] <= 'Z')
+                 || (text.[j] >= '0' && text.[j] <= '9'))
               && String.contains " \t(*_~" text.[j - 1]
               && bare_autolink j <> None
             then j
@@ -1862,9 +2053,16 @@ let normalize_syntax_lang = function
   | None -> None
   | Some raw ->
       let raw =
-        match String.split_on_char ' ' (trim raw) with
-        | first :: _ -> String.lowercase_ascii first
-        | [] -> ""
+        let t = trim raw in
+        let cut =
+          let rec go i =
+            if i >= String.length t then i
+            else if t.[i] = ' ' || t.[i] = '\t' then i
+            else go (i + 1)
+          in
+          go 0
+        in
+        String.lowercase_ascii (String.sub t 0 cut)
       in
       let raw =
         match String.split_on_char '{' raw with
@@ -3288,6 +3486,17 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     && setext_level line = None && not (starts_with ">" t)
     && not (is_ref_def line)
   in
+  (* a line that continues a paragraph instead of interrupting
+     it: paragraph text, plus an ordered list item that does not
+     start at 1 or is empty (CommonMark list interruption rules) *)
+  let is_para_continuation line =
+    is_para_line line
+    ||
+    match list_item line with
+    | Some (_, `Number label, item) ->
+        (label <> "1." && label <> "1)") || trim item = ""
+    | _ -> false
+  in
   let is_table_start line rest =
     contains line "|"
     &&
@@ -3382,12 +3591,16 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     (* task list: - [ ] / - [x]; unchecked in text.muted,
        checked in feedback.success (markup.list.unchecked/checked) *)
     let task, item =
+      (* GFM task list item, bullet or ordered; the checkbox may
+         end the item ("- [ ]" alone is still a task) *)
       if
-        (match kind with `Bullet _ -> true | `Number _ -> false)
-        && String.length item >= 4 && item.[0] = '[' && item.[2] = ']'
-        && item.[3] = ' '
+        String.length item >= 3 && item.[0] = '[' && item.[2] = ']'
         && (item.[1] = ' ' || item.[1] = 'x' || item.[1] = 'X')
-      then (Some item.[1], String.sub item 4 (String.length item - 4))
+        && (String.length item = 3 || item.[3] = ' ' || item.[3] = '\t')
+      then
+        ( Some item.[1],
+          if String.length item = 3 then ""
+          else String.sub item 4 (String.length item - 4) )
       else (None, item)
     in
     let prefix = String.make indent ' ' in
@@ -3581,12 +3794,12 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                &&
                (match rest with
                 | next :: next_rest ->
-                    is_para_line next
+                    is_para_continuation next
                     && not (is_table_start next next_rest)
                 | [] -> false) ->
             let rec collect acc = function
               | next :: next_rest
-                when is_para_line next
+                when is_para_continuation next
                      && not (is_table_start next next_rest) ->
                   collect (next :: acc) next_rest
               | remaining -> (List.rev acc, remaining)
@@ -4199,7 +4412,7 @@ let paint_find_lines ~color ~theme ~find ~message_id ~part_id lines =
 
 let text_part_lines ?(color = true) ?(theme = Tui_theme.default)
     ?(mode = Rendered) ?find ?message_id ?part_id ~width text =
-  let text = trim text in
+  let text = js_trim text in
   if text = "" then []
   else
     let lines =
@@ -4230,7 +4443,7 @@ let find_shown_count ?(theme = Tui_theme.default) ?(mode = Rendered) text
   match mode with
   | Source -> None
   | Rendered ->
-      let text = trim text in
+      let text = js_trim text in
       if text = "" then Some 0
       else
         let lines =
@@ -4249,7 +4462,7 @@ let reasoning_content text =
     else if String.sub text i plen = pattern then Some i
     else find (i + 1)
   in
-  trim
+  js_trim
     (match find 0 with
      | None -> text
      | Some i ->
@@ -4261,7 +4474,7 @@ let reasoning_content text =
    a '*' or newline -- the first such byte must start the closing
    **. Returns (title, body-after-the-blank-line). *)
 let reasoning_summary text =
-  let content = trim text in
+  let content = js_trim text in
   if not (starts_with "**" content) then (None, content)
   else
     let rest = String.sub content 2 (String.length content - 2) in
@@ -4291,16 +4504,10 @@ let reasoning_summary text =
                   (String.length after - String.length prefix)
             | None -> after
           in
-          (* body is trimEnd only: leading indentation is markdown *)
-          let len = ref (String.length body) in
-          while
-            !len > 0
-            && (body.[!len - 1] = ' ' || body.[!len - 1] = '\t'
-               || body.[!len - 1] = '\n' || body.[!len - 1] = '\r')
-          do
-            decr len
-          done;
-          (Some (trim (String.sub rest 0 end_)), String.sub body 0 !len)
+          (* body is JS trimEnd only: leading indentation is
+             markdown, trailing NBSP/VT/unicode spaces go too *)
+          ( Some (js_trim (String.sub rest 0 end_)),
+            js_trim_end body )
         else (None, content)
     | _ -> (None, content)
 
@@ -4482,8 +4689,29 @@ let web_search_provider_name = function
   | None | Some "" -> ""
   | Some "opencode" -> "OpenCode"
   | Some provider ->
-      String.make 1 (Char.uppercase_ascii provider.[0])
-      ^ String.sub provider 1 (String.length provider - 1)
+      (* JS provider[0].toUpperCase(): Unicode uppercase of the
+         first character (\u{00fc}ber -> \u{00dc}ber, \u{00df} -> SS),
+         not ASCII-only on the first byte *)
+      let cp, len = decode_cp provider 0 in
+      let upper =
+        if cp >= 0x61 && cp <= 0x7a then [ cp - 0x20 ]
+        else if (cp >= 0xe0 && cp <= 0xf6) || (cp >= 0xf8 && cp <= 0xfe)
+        then [ cp - 0x20 ]
+        else if cp = 0xdf then [ 0x53; 0x53 ]
+        else if cp = 0xff then [ 0x178 ]
+        else if cp >= 0x3b1 && cp <= 0x3c1 then [ cp - 0x20 ]
+        else if cp = 0x3c2 then [ 0x3a3 ]
+        else if cp >= 0x3c3 && cp <= 0x3cb then [ cp - 0x20 ]
+        else if cp >= 0x430 && cp <= 0x44f then [ cp - 0x20 ]
+        else if cp = 0x451 then [ 0x401 ]
+        else [ cp ]
+      in
+      let buf = Buffer.create 8 in
+      List.iter
+        (fun cp -> Buffer.add_utf_8_uchar buf (Uchar.of_int cp))
+        upper;
+      Buffer.contents buf
+      ^ String.sub provider len (String.length provider - len)
 
 let tool_input = function
   | Message.Streaming _ -> []
@@ -4763,13 +4991,6 @@ let diagnostics_lines ?windows ?cwd ~color ~theme metadata file_path =
                       (Json.js_number_text (line +. 1.))
                       (Json.js_number_text (character +. 1.))
                       message)
-             | Some (Message.Float 1.), Some line, Some character, Some message
-               when message <> "" ->
-                 Some
-                   (Printf.sprintf "Error [%d:%d] %s"
-                      (int_of_float line + 1)
-                      (int_of_float character + 1)
-                      message)
              | _ -> None)
          | _ -> None)
   in
@@ -5005,7 +5226,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                  in
                  let out =
                    if status = "streaming" then ""
-                   else trim (Tui_util.strip_ansi shown_output)
+                   else Tui_util.strip_ansi (js_trim shown_output)
                  in
                  let max_chars =
                    10 * max 20 (width - 8 - if running then 2 else 0)
@@ -5622,7 +5843,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            (* Execute: a runtime error previews its output, collapsed
               to 4 lines, under a ↳ marker *)
            let output_preview =
-             let out = trim (Tui_util.strip_ansi output) in
+             let out = Tui_util.strip_ansi (js_trim output) in
              if out = "" || not has_error then []
              else
                let preview, _overflow =
@@ -5814,7 +6035,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                 3 + icon width, key muted / value base; the output
                 is ANSI-stripped and trimmed *)
              let shown_output =
-               trim (Tui_util.strip_ansi output)
+               Tui_util.strip_ansi (js_trim output)
              in
              let detail_rows =
                (map_tail
@@ -5864,9 +6085,55 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
     ?(agent_index = 0) ?(pending = false) ?find ~width (message : Message.t) =
   match message with
   | Message.User { base; text; files; skills; _ } ->
-      let files = Option.value files ~default:[] in
+      (* UserMessage: files = deduplicateVisibleImages(files) --
+         an inline image repeated with the same mime/name/
+         description/mention text and payload chips once *)
+      let files =
+        let seen = ref [] in
+        Option.value files ~default:[]
+        |> List.filter (function
+             | Message.Object fields ->
+                 let mime =
+                   Option.value (json_string fields "mime") ~default:""
+                 in
+                 let source_type =
+                   match List.assoc_opt "source" fields with
+                   | Some (Message.Object source) ->
+                       json_string source "type"
+                   | _ -> None
+                 in
+                 let mention =
+                   match List.assoc_opt "mention" fields with
+                   | Some (Message.Object mention) ->
+                       json_string mention "text"
+                   | _ -> None
+                 in
+                 if
+                   starts_with "image/" mime
+                   && source_type = Some "inline"
+                   && (match mention with
+                       | Some text -> text <> ""
+                       | None -> false)
+                 then
+                   let key =
+                     ( mime,
+                       json_string fields "name",
+                       json_string fields "description",
+                       mention,
+                       (match json_string fields "uri" with
+                        | Some _ as uri -> uri
+                        | None -> json_string fields "data") )
+                   in
+                   if List.mem key !seen then false
+                   else begin
+                     seen := key :: !seen;
+                     true
+                   end
+                 else true
+             | _ -> true)
+      in
       let skills = Option.value skills ~default:[] in
-      if trim text = "" && files = [] && skills = [] then []
+      if js_trim text = "" && files = [] && skills = [] then []
       else
         let bg = theme.Tui_theme.background_raised_base in
         let border_fg =
@@ -5882,7 +6149,7 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
               ^ "  ")
         in
         let text_lines =
-          if trim text = "" then []
+          if js_trim text = "" then []
           else
             wrap inner text
             |> map_tail (fun l ->
@@ -5945,8 +6212,11 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
                      match json_string fields "name" with
                      | Some _ as v -> v
                      | None -> (
+                         (* file.name ?? (source.type === "uri"
+                            ? source.uri : "attachment") *)
                          match List.assoc_opt "source" fields with
-                         | Some (Message.Object source) ->
+                         | Some (Message.Object source)
+                           when json_string source "type" = Some "uri" ->
                              json_string source "uri"
                          | _ -> Some "attachment")
                    in
@@ -6319,7 +6589,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
            let description =
              match source with
              | "codemode" -> Option.value (meta "jobID") ~default:""
-             | "shell" -> trim (collapse_whitespace text)
+             | "shell" -> js_trim (collapse_whitespace text)
              | _ -> text
            in
            (* suffix is unconditional: Locale.truncateWidth of
@@ -6379,16 +6649,13 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
           | Some code when code <> 0. ->
               Some
                 (Printf.sprintf "Command exited with code %s"
-                   (if Float.is_integer code then
-                      string_of_int (int_of_float code)
-                    else string_of_float code))
+                   (Json.js_number_text code))
           | _ -> None
       in
       let shown = (if running then "" else "$ ") ^ command in
       let out =
-        trim
-          (Tui_util.strip_ansi
-             (match output with Some o -> o.output | None -> ""))
+        Tui_util.strip_ansi
+          (js_trim (match output with Some o -> o.output | None -> ""))
       in
       let collapsed_input, collapsed_output, _overflow =
         Tui_util.collapse_shell_output shown out 10
@@ -6781,11 +7048,7 @@ let turn_token_tool_summary (part : Message.assistant_content) =
           let primitive = function
             | Message.String value -> Some value
             | Message.Int value -> Some (string_of_int value)
-            | Message.Float value ->
-                Some
-                  (if Float.is_integer value then
-                     string_of_int (int_of_float value)
-                   else string_of_float value)
+            | Message.Float value -> Some (Json.js_number_text value)
             | Message.Bool value -> Some (string_of_bool value)
             | _ -> None
           in
@@ -7684,8 +7947,8 @@ let tool_toggle_spans ctx level entry lines =
                  let out =
                    if status = "streaming" then ""
                    else
-                     trim
-                       (Tui_util.strip_ansi
+                     Tui_util.strip_ansi
+                       (js_trim
                           (Option.value (tool_output state) ~default:""))
                  in
                  let max_chars =
@@ -7767,9 +8030,8 @@ let tool_toggle_spans ctx level entry lines =
            if failed then whole (tool_error_key id)
            else
              let shown_output =
-               trim
-                 (Tui_util.strip_ansi
-                    (Option.value (tool_output state) ~default:""))
+               Tui_util.strip_ansi
+                 (js_trim (Option.value (tool_output state) ~default:""))
              in
              if input <> [] || shown_output <> "" then
                whole (tool_details_key id)
