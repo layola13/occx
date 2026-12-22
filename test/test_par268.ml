@@ -321,11 +321,11 @@ let () =
     |> join
   in
   check "synthetic subagent done"
-    (contains (synth_lines "completed") "✓ Explore: find the bug");
+    (contains (synth_lines "completed") "↳ Explore finished · find the bug");
   check "synthetic subagent error"
-    (contains (synth_lines "error") "✕ Explore: find the bug");
+    (contains (synth_lines "error") "! Explore failed · find the bug");
   check "synthetic subagent other"
-    (contains (synth_lines "cancelled") "■ Explore: find the bug");
+    (contains (synth_lines "cancelled") "! Explore cancelled · find the bug");
 
   (* --- structured error empty message --- *)
   let idle =

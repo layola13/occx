@@ -361,7 +361,63 @@ let parse_http_url value =
                        (String.sub host (colon + 1)
                           (String.length host - colon - 1)))
         in
-        if host = "" || contains authority " " || not port_ok then None
+        (* URL.parse also rejects an empty hostname before the
+           port (https://:8080/), forbidden host code points
+           (caret, bar, angle brackets, braces, quote,
+           backtick and controls), a malformed percent
+           escape in the host, and a bracketed host that is not
+           an IPv6 literal ([foo], []); such a value is not
+           shortened at all *)
+        let hostname =
+          if String.length host > 0 && host.[0] = '[' then
+            match String.index_opt host ']' with
+            | Some close -> String.sub host 0 (close + 1)
+            | None -> host
+          else
+            match String.index_opt host ':' with
+            | Some colon -> String.sub host 0 colon
+            | None -> host
+        in
+        let host_ok =
+          hostname <> ""
+          && hostname <> "[]"
+          && (if hostname.[0] = '[' then
+                String.length hostname >= 3
+                && hostname.[String.length hostname - 1] = ']'
+                && contains hostname ":"
+                && String.for_all
+                     (fun c ->
+                       (c >= '0' && c <= '9')
+                       || (c >= 'a' && c <= 'f')
+                       || (c >= 'A' && c <= 'F')
+                       || String.contains "[:].%" c)
+                     hostname
+              else
+                (not
+                   (String.exists
+                      (fun c ->
+                        Char.code c <= 0x20 || Char.code c = 0x7f
+                        || String.contains "^|<> {} \"`[]\\" c)
+                      hostname))
+                &&
+                let rec percent i =
+                  if i >= String.length hostname then true
+                  else if hostname.[i] = '%' then
+                    i + 2 < String.length hostname
+                    && (let hex c =
+                          (c >= '0' && c <= '9')
+                          || (c >= 'a' && c <= 'f')
+                          || (c >= 'A' && c <= 'F')
+                        in
+                        hex hostname.[i + 1] && hex hostname.[i + 2])
+                    && percent (i + 3)
+                  else percent (i + 1)
+                in
+                percent 0)
+        in
+        if host = "" || contains authority " " || not port_ok
+           || not host_ok
+        then None
         else
           let head =
             match String.rindex_opt authority '@' with
@@ -421,12 +477,15 @@ let shorten_url url max_width =
       else Tui_util.truncate_width base max_width
 
 let execute_call_summary tool entries =
+  (* executeCallSummary/genericToolSummary: only the args collapse
+     (primitiveInputSummary(...).replace(/\s+/g, " ")); the tool
+     name is verbatim, whitespace runs included *)
   let args =
     List.map (fun (key, value) -> key ^ "=" ^ value) entries
     |> String.concat ", "
   in
-  collapse_whitespace
-    (tool ^ if args = "" then "" else " [" ^ args ^ "]")
+  let args = collapse_whitespace args in
+  tool ^ if args = "" then "" else " [" ^ args ^ "]"
 
 let fit_execute_call_summary tool entries max_width =
   let full = execute_call_summary tool entries in
@@ -1452,48 +1511,28 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
       Buffer.add_utf_8_uchar buf (Uchar.of_int cp);
       Buffer.contents buf
     in
-    let table =
-      [
-        ("&nbsp;", "\u{00a0}"); ("&lt;", "<"); ("&gt;", ">"); ("&amp;", "&");
-        ("&quot;", "\""); ("&apos;", "'"); ("&ensp;", "\u{2002}");
-        ("&emsp;", "\u{2003}"); ("&thinsp;", "\u{2009}");
-        ("&copy;", "\u{00a9}"); ("&reg;", "\u{00ae}"); ("&trade;", "\u{2122}");
-        ("&hellip;", "\u{2026}"); ("&mdash;", "\u{2014}"); ("&ndash;", "\u{2013}");
-        ("&lsquo;", "\u{2018}"); ("&rsquo;", "\u{2019}"); ("&ldquo;", "\u{201c}");
-        ("&rdquo;", "\u{201d}"); ("&laquo;", "\u{00ab}"); ("&raquo;", "\u{00bb}");
-        ("&deg;", "\u{00b0}"); ("&plusmn;", "\u{00b1}"); ("&times;", "\u{00d7}");
-        ("&divide;", "\u{00f7}"); ("&middot;", "\u{00b7}"); ("&bull;", "\u{2022}");
-        ("&larr;", "\u{2190}"); ("&uarr;", "\u{2191}"); ("&rarr;", "\u{2192}");
-        ("&darr;", "\u{2193}"); ("&harr;", "\u{2194}"); ("&check;", "\u{2713}");
-        ("&cross;", "\u{2717}"); ("&star;", "\u{2605}"); ("&heart;", "\u{2665}");
-        ("&euro;", "\u{20ac}"); ("&pound;", "\u{00a3}"); ("&yen;", "\u{00a5}");
-        ("&cent;", "\u{00a2}"); ("&sect;", "\u{00a7}"); ("&para;", "\u{00b6}");
-        ("&micro;", "\u{00b5}"); ("&alpha;", "\u{03b1}"); ("&beta;", "\u{03b2}");
-        ("&gamma;", "\u{03b3}"); ("&delta;", "\u{03b4}"); ("&epsilon;", "\u{03b5}");
-        ("&lambda;", "\u{03bb}"); ("&mu;", "\u{03bc}"); ("&pi;", "\u{03c0}");
-        ("&sigma;", "\u{03c3}"); ("&tau;", "\u{03c4}"); ("&phi;", "\u{03c6}");
-        ("&omega;", "\u{03c9}"); ("&infin;", "\u{221e}"); ("&ne;", "\u{2260}");
-        ("&le;", "\u{2264}"); ("&ge;", "\u{2265}"); ("&asymp;", "\u{2248}");
-        ("&minus;", "\u{2212}"); ("&sum;", "\u{2211}"); ("&prod;", "\u{220f}");
-        ("&radic;", "\u{221a}"); ("&int;", "\u{222b}"); ("&part;", "\u{2202}");
-        ("&nabla;", "\u{2207}"); ("&isin;", "\u{2208}"); ("&notin;", "\u{2209}");
-        ("&and;", "\u{2227}"); ("&or;", "\u{2228}"); ("&not;", "\u{00ac}");
-        ("&cap;", "\u{2229}"); ("&cup;", "\u{222a}"); ("&sub;", "\u{2282}");
-        ("&sup;", "\u{2283}"); ("&oplus;", "\u{2295}"); ("&otimes;", "\u{2297}");
-        ("&perp;", "\u{22a5}"); ("&sdot;", "\u{22c5}"); ("&loz;", "\u{25ca}");
-        ("&spades;", "\u{2660}"); ("&clubs;", "\u{2663}"); ("&hearts;", "\u{2665}");
-        ("&diams;", "\u{2666}"); ("&zwj;", "\u{200d}"); ("&zwnj;", "\u{200c}");
-        ("&lrm;", "\u{200e}"); ("&rlm;", "\u{200f}"); ("&shy;", "\u{00ad}");
-      ]
+    (* Named references are the full HTML5 table (Html_entities),
+       not a hand-picked subset: &AElig; &eacute; &Omega; &Tab;
+       &colon; all decode, an unknown name stays literal, and the
+       trailing semicolon is required. *)
+    let named =
+      let rec scan j =
+        if
+          j < n
+          && ((text.[j] >= 'a' && text.[j] <= 'z')
+             || (text.[j] >= 'A' && text.[j] <= 'Z')
+             || (text.[j] >= '0' && text.[j] <= '9'))
+        then scan (j + 1)
+        else j
+      in
+      let j = scan (i + 1) in
+      if j > i + 1 && j < n && text.[j] = ';' then
+        Option.map
+          (fun rep -> (rep, j + 1))
+          (Html_entities.lookup (String.sub text (i + 1) (j - i - 1)))
+      else None
     in
-    match
-      List.find_map
-        (fun (e, r) ->
-          let m = String.length e in
-          if i + m <= n && String.sub text i m = e then Some (r, i + m)
-          else None)
-        table
-    with
+    match named with
     | Some _ as found -> found
     | None ->
         if i + 2 < n && text.[i + 1] = '#' then
@@ -1795,16 +1834,51 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
              verbatim (no markdown parsing inside), else plain *)
           let close = String.index_from_opt text i '>' in
           let valid_autolink inner =
-            if contains inner " " || contains inner "\t" then false
+            (* CommonMark autolink: URI scheme 2-32 chars then any
+               but space/control/<>, or an email address (local
+               part, one @, dot-separated domain labels that do
+               not start or end with a hyphen) *)
+            if
+              String.exists
+                (fun c -> Char.code c <= 0x20 || Char.code c = 0x7f)
+                inner
+            then false
             else
               match String.index_opt inner ':' with
-              | Some k ->
+              | Some k
+                when not (contains inner "@")
+                     || (match String.index_opt inner '@' with
+                         | Some at -> k < at
+                         | None -> true) ->
                   k >= 2 && k <= 32
                   && (let c0 = inner.[0] in (c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z'))
                   && String.for_all (fun c -> (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c='+'||c='.'||c='-') (String.sub inner 0 k)
-              | None ->
-                  contains inner "@"
-                  && String.for_all (fun c -> not (String.contains "<>()[]\\,;:\"" c)) inner
+              | _ ->
+                  let alnum c =
+                    (c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9')
+                  in
+                  (match String.split_on_char '@' inner with
+                   | [ local; domain ] ->
+                       local <> ""
+                       && String.for_all
+                            (fun c ->
+                              alnum c
+                              || String.contains ".!#$%&'*+/=?^_`{|}~-"
+                                   c)
+                            local
+                       && domain <> ""
+                       && List.for_all
+                            (fun label ->
+                              let len = String.length label in
+                              len >= 1 && len <= 63 && alnum label.[0]
+                              && alnum label.[len - 1]
+                              && String.for_all
+                                   (fun c -> alnum c || c = '-')
+                                   label)
+                            (String.split_on_char '.' domain)
+                   | _ -> false)
           in
           match close with
           | Some j when j < stop && j > i + 1 && valid_autolink (String.sub text (i+1) (j-i-1)) ->
@@ -3441,8 +3515,17 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     if t = "" || t.[0] <> '<' then None
     else
     let lower = String.lowercase_ascii t in
-    if starts_with "<!--" t then
-      if contains t "-->" then None else Some "-->"
+    (* CommonMark HTML block types 1-6 (type 7, a complete custom
+       tag, is not modelled): a block that opens and closes on
+       one line is still a block, so the next line is not folded
+       into it as paragraph text *)
+    if starts_with "<!--" t then Some "-->"
+    else if starts_with "<?" t then Some "?>"
+    else if starts_with "<![CDATA[" t then Some "]]>"
+    else if
+      String.length t >= 3 && t.[1] = '!'
+      && t.[2] >= 'A' && t.[2] <= 'Z'
+    then Some ">"
     else if
       List.exists
         (fun tag ->
@@ -3455,7 +3538,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             starts_with ("<" ^ tag) lower || starts_with ("</" ^ tag) lower)
           [ "pre"; "script"; "style"; "textarea" ]
       in
-      if contains lower ("</" ^ tag) then None else Some ("</" ^ tag)
+      Some ("</" ^ tag)
     else if
       List.exists
         (fun tag ->
@@ -3464,7 +3547,10 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
            && (String.length lower = String.length open_
                || String.contains " \t/>"
                     lower.[String.length open_]))
-          || starts_with close lower)
+          || (starts_with close lower
+              && (String.length lower = String.length close
+                  || String.contains " \t/>"
+                       lower.[String.length close])))
         html_block_tags
     then Some ""
     else None
@@ -3484,7 +3570,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     t <> "" && fence_open line = None && heading_level line = None
     && not (is_hr line) && list_item line = None
     && setext_level line = None && not (starts_with ">" t)
-    && not (is_ref_def line)
+    && not (is_ref_def line) && html_block_start line = None
   in
   (* a line that continues a paragraph instead of interrupting
      it: paragraph text, plus an ordered list item that does not
@@ -3667,7 +3753,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 (syntax_line ?lang ~color ~theme (Tui.truncate width line)
                  :: acc)
                 rest
-        | None when prev_blank && html_block_start line <> None -> (
+        | None when html_block_start line <> None -> (
             match html_block_start line with
             | Some terminator ->
                 let rendered =
@@ -3829,7 +3915,10 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 let rec collect rows = function
                   | row :: tl
                     when trim row <> "" && fence_open row = None
-                         && heading_level row = None && not (is_hr row) ->
+                         && heading_level row = None && not (is_hr row)
+                         && list_item row = None
+                         && quote_strip row = None
+                         && html_block_start row = None ->
                       collect (split_table_row row :: rows) tl
                   | remaining -> (List.rev rows, remaining)
                 in
@@ -4506,7 +4595,12 @@ let reasoning_summary text =
           in
           (* body is JS trimEnd only: leading indentation is
              markdown, trailing NBSP/VT/unicode spaces go too *)
-          ( Some (js_trim (String.sub rest 0 end_)),
+          (* a whitespace-only title trims to "" in the original,
+             which every header check treats as no title; the
+             body still drops the title block *)
+          ( (match js_trim (String.sub rest 0 end_) with
+             | "" -> None
+             | title -> Some title),
             js_trim_end body )
         else (None, content)
     | _ -> (None, content)
@@ -4693,17 +4787,42 @@ let web_search_provider_name = function
          first character (\u{00fc}ber -> \u{00dc}ber, \u{00df} -> SS),
          not ASCII-only on the first byte *)
       let cp, len = decode_cp provider 0 in
+      (* JS provider[0] is one UTF-16 unit, so an astral first
+         character stays as typed; BMP letters uppercase by the
+         Unicode default mapping (Latin Extended, Greek,
+         Cyrillic, Armenian, Georgian, Cherokee, fullwidth,
+         ligatures) *)
       let upper =
         if cp >= 0x61 && cp <= 0x7a then [ cp - 0x20 ]
         else if (cp >= 0xe0 && cp <= 0xf6) || (cp >= 0xf8 && cp <= 0xfe)
         then [ cp - 0x20 ]
         else if cp = 0xdf then [ 0x53; 0x53 ]
         else if cp = 0xff then [ 0x178 ]
+        else if cp = 0xb5 then [ 0x39c ]
+        else if cp = 0x131 then [ 0x49 ]
+        else if cp = 0x17f then [ 0x53 ]
+        else if cp >= 0x101 && cp <= 0x12f && cp mod 2 = 1 then [ cp - 1 ]
+        else if cp >= 0x133 && cp <= 0x137 && cp mod 2 = 1 then [ cp - 1 ]
+        else if cp >= 0x13a && cp <= 0x148 && cp mod 2 = 0 then [ cp - 1 ]
+        else if cp >= 0x14b && cp <= 0x177 && cp mod 2 = 1 then [ cp - 1 ]
+        else if cp >= 0x17a && cp <= 0x17e && cp mod 2 = 0 then [ cp - 1 ]
         else if cp >= 0x3b1 && cp <= 0x3c1 then [ cp - 0x20 ]
         else if cp = 0x3c2 then [ 0x3a3 ]
         else if cp >= 0x3c3 && cp <= 0x3cb then [ cp - 0x20 ]
         else if cp >= 0x430 && cp <= 0x44f then [ cp - 0x20 ]
-        else if cp = 0x451 then [ 0x401 ]
+        else if cp >= 0x450 && cp <= 0x45f then [ cp - 0x50 ]
+        else if cp >= 0x561 && cp <= 0x586 then [ cp - 0x30 ]
+        else if cp >= 0x10d0 && cp <= 0x10f0 then
+          [ 0x1c90 + (cp - 0x10d0) ]
+        else if cp >= 0xab70 && cp <= 0xabbf then
+          [ 0x13a0 + (cp - 0xab70) ]
+        else if cp >= 0xff41 && cp <= 0xff5a then [ cp - 0x20 ]
+        else if cp = 0xfb00 then [ 0x46; 0x46 ]
+        else if cp = 0xfb01 then [ 0x46; 0x49 ]
+        else if cp = 0xfb02 then [ 0x46; 0x4c ]
+        else if cp = 0xfb03 then [ 0x46; 0x46; 0x49 ]
+        else if cp = 0xfb04 then [ 0x46; 0x46; 0x4c ]
+        else if cp = 0xfb05 || cp = 0xfb06 then [ 0x53; 0x54 ]
         else [ cp ]
       in
       let buf = Buffer.create 8 in
@@ -5363,11 +5482,12 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                  | Some p when p <> "" ->
                      "in " ^ format_path (Some p) ^ " "
                  | _ -> "")
+                (* Show when={finiteNumber(count)}: 0 is falsy *)
                 (match count with
-                 | Some c ->
+                 | Some c when c <> 0. ->
                      "(" ^ Json.js_number_text c ^ " "
                      ^ (if c = 1. then "match" else "matches") ^ ")"
-                 | None -> ""))
+                 | _ -> ""))
        | "grep" ->
            let pattern = str "pattern" in
            let matches = json_number metadata "matches" in
@@ -5380,10 +5500,10 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                      "in " ^ format_path (Some p) ^ " "
                  | _ -> "")
                 (match matches with
-                 | Some c ->
+                 | Some c when c <> 0. ->
                      "(" ^ Json.js_number_text c ^ " "
                      ^ (if c = 1. then "match" else "matches") ^ ")"
-                 | None -> ""))
+                 | _ -> ""))
        | "webfetch" ->
            row ~icon:"%" ~pending:"Fetching from the web…"
              ~complete:
@@ -6015,12 +6135,15 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                     | Message.Bool b -> Some (key ^ "=" ^ string_of_bool b)
                     | _ -> None)
            in
+           (* genericToolSummary: args collapse, tool name verbatim *)
            let summary =
              name
              ^ (if args = [] then ""
-                else " [" ^ String.concat ", " args ^ "]")
+                else
+                  " ["
+                  ^ collapse_whitespace (String.concat ", " args)
+                  ^ "]")
            in
-           let summary = collapse_whitespace summary in
            let rows =
              row
                ~icon:(if status = "error" then "✗" else "✓")
@@ -6392,7 +6515,8 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
                muted (" · " ^ duration_ms d)
            | _ -> "")
         ^ (match tokens_per_second with
-           | Some value -> muted (Printf.sprintf " · %.1f tok/s" value)
+           | Some value ->
+               muted (" · " ^ Tui_util.js_to_fixed_1 value ^ " tok/s")
            | None -> "")
         ^ (if interrupted then muted " · interrupted" else "")
         ^ (match copy_icon with
@@ -6572,19 +6696,13 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
              | Some other -> other
              | None -> "finished"
            in
-           (* a subagent's report is one line, "✓ Explore: title"
-              (✕ on error, ■ otherwise); shell/script keep the
-              "↳/! Actor status" form *)
+           (* SessionNoticeMessageV2 heading for every completion
+              source: "↳ Actor finished" when completed, else
+              "! Actor <status>" (a missing state reads finished
+              but still takes "!") *)
            let heading =
-             if source = "subagent" then
-               (match state with
-                | Some "completed" | None -> "✓ "
-                | Some "error" -> "✕ "
-                | Some _ -> "■ ")
-               ^ actor
-             else
-               (if state = Some "completed" then "↳ " else "! ")
-               ^ actor ^ " " ^ status
+             (if state = Some "completed" then "↳ " else "! ")
+             ^ actor ^ " " ^ status
            in
            let description =
              match source with
@@ -6597,8 +6715,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
            let suffix =
              truncate_width
                (max 0 (width - 3 - Tui.text_width heading))
-               ((if source = "subagent" then ": " else " · ")
-               ^ description)
+               (" · " ^ description)
            in
            let fg =
              match state with
@@ -6736,7 +6853,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
         &&
         match status with
         | Message.Compaction_completed { summary; _ } ->
-            trim summary <> ""
+            js_trim summary <> ""
         | _ -> false
       in
       let icon =
@@ -6798,7 +6915,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
               (" "
               ^ rule (max 0 (width - side - Tui.text_width center)))
       in
-      let summary = trim summary in
+      let summary = js_trim summary in
       if summary = "" || (foldable && not compaction_expanded) then
         [ divider ]
       else

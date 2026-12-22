@@ -1196,9 +1196,29 @@ let titlecase s =
     s;
   Buffer.contents buf
 
+(* JS Number.prototype.toFixed(1): an exact tie rounds away from
+   zero ((1.25).toFixed(1) = "1.3"), where printf %.1f rounds to
+   even ("1.2"). Non-ties keep printf's exact-binary rounding. *)
+let js_to_fixed_1 num =
+  let text = Printf.sprintf "%.1f" num in
+  let scaled = abs_float num *. 10. in
+  (* printf already rounded an odd-digit tie up to even, which is
+     what JS does; only an even-digit tie was rounded down *)
+  if
+    scaled -. floor scaled = 0.5
+    && int_of_float (mod_float (floor scaled) 10.) mod 2 = 0
+  then
+    let len = String.length text in
+    let last = text.[len - 1] in
+    if last >= '0' && last < '9' then
+      String.sub text 0 (len - 1)
+      ^ String.make 1 (Char.chr (Char.code last + 1))
+    else text
+  else text
+
 let locale_number num =
-  if num >= 999950. then Printf.sprintf "%.1fM" (num /. 1000000.)
-  else if num >= 1000. then Printf.sprintf "%.1fK" (num /. 1000.)
+  if num >= 999950. then js_to_fixed_1 (num /. 1000000.) ^ "M"
+  else if num >= 1000. then js_to_fixed_1 (num /. 1000.) ^ "K"
   else if Float.is_integer num then string_of_int (int_of_float num)
   else string_of_float num
 
