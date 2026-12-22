@@ -251,20 +251,75 @@ type skill = { id : string; skill_name : string; description : string option }
 
 type skill_load = Loading | Loaded of skill list | Failed of string
 
+(* dialog-skill.tsx description.replace(/\\s+/g, " ").trim():
+   JS \\s is space, tab, LF, VT, FF, CR and the Unicode spaces *)
 let collapse_ws text =
   let buffer = Buffer.create (String.length text) in
   let pending_space = ref false in
-  String.iter
-    (fun char ->
-      if char = ' ' || char = '\t' || char = '\n' || char = '\r' then
-        pending_space := Buffer.length buffer > 0
-      else begin
-        if !pending_space then Buffer.add_char buffer ' ';
-        pending_space := false;
-        Buffer.add_char buffer char
-      end)
-    text;
+  let unicode_spaces =
+    [
+      "\xc2\xa0";
+      "\xe1\x9a\x80";
+      "\xe2\x80\x80";
+      "\xe2\x80\x81";
+      "\xe2\x80\x82";
+      "\xe2\x80\x83";
+      "\xe2\x80\x84";
+      "\xe2\x80\x85";
+      "\xe2\x80\x86";
+      "\xe2\x80\x87";
+      "\xe2\x80\x88";
+      "\xe2\x80\x89";
+      "\xe2\x80\x8a";
+      "\xe2\x80\xa8";
+      "\xe2\x80\xa9";
+      "\xe2\x80\xaf";
+      "\xe2\x81\x9f";
+      "\xe3\x80\x80";
+      "\xef\xbb\xbf";
+    ]
+  in
+  let rec go i =
+    if i < String.length text then
+      let char = text.[i] in
+      if
+        List.mem char [ ' '; '\t'; '\n'; '\011'; '\012'; '\r' ]
+      then begin
+        pending_space := Buffer.length buffer > 0;
+        go (i + 1)
+      end
+      else
+        match
+          List.find_opt
+            (fun space ->
+              i + String.length space <= String.length text
+              && String.sub text i (String.length space) = space)
+            unicode_spaces
+        with
+        | Some space ->
+            pending_space := Buffer.length buffer > 0;
+            go (i + String.length space)
+        | None ->
+            if !pending_space then Buffer.add_char buffer ' ';
+            pending_space := false;
+            Buffer.add_char buffer char;
+            go (i + 1)
+  in
+  go 0;
   Buffer.contents buffer
+
+(* JS String.length / padEnd count UTF-16 code units *)
+let utf16_length text =
+  let rec go i acc =
+    if i >= String.length text then acc
+    else
+      let byte = Char.code text.[i] in
+      if byte < 0x80 then go (i + 1) (acc + 1)
+      else if byte < 0xe0 then go (i + 2) (acc + 1)
+      else if byte < 0xf0 then go (i + 3) (acc + 1)
+      else go (i + 4) (acc + 2)
+  in
+  go 0 0
 
 let skill_dialog ?theme ?color_enabled load =
   let options =
@@ -272,14 +327,16 @@ let skill_dialog ?theme ?color_enabled load =
     | Loaded skills ->
         let max_width =
           List.fold_left
-            (fun acc skill -> max acc (String.length skill.skill_name))
+            (fun acc skill -> max acc (utf16_length skill.skill_name))
             0 skills
         in
         skills
         |> List.map (fun skill ->
                let title =
                  skill.skill_name
-                 ^ String.make (max_width - String.length skill.skill_name) ' '
+                 ^ String.make
+                     (max_width - utf16_length skill.skill_name)
+                     ' '
                in
                let description =
                  match skill.description with
@@ -288,8 +345,7 @@ let skill_dialog ?theme ?color_enabled load =
                      if text = "" then None else Some text
                  | None -> None
                in
-               Tui_dialog.make_item ~value:skill.id ~title ?description
-                 ?detail:description ())
+               Tui_dialog.make_item ~value:skill.id ~title ?description ())
     | Loading | Failed _ -> []
   in
   (* dialog-skill.tsx: no placeholder (default "Search"),
@@ -306,7 +362,8 @@ let skill_dialog ?theme ?color_enabled load =
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
     ~title:(I18n.tr "Skills") ~title_placeholder:(I18n.tr "Search")
     ~size:Tui_dialog.Large ~empty_view
-    ~no_match_view:"No skills found" ~render_filter options
+    ~no_match_view:"No skills found" ~render_filter
+    ~clipped_description_detail:true options
 
 let skill_empty_lines = function
   | Loading -> [ "Loading skills…" ]

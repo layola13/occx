@@ -5189,6 +5189,7 @@ let open_dialog state kind =
           ~removing:state.workspace_removing ()
     | Experiments ->
         Tui_screens.experiments_dialog ~theme ~color_enabled
+          ~new_designs:(new_designs state)
           ~config:state.screens.experiments_config
           ~flag_enabled:state.screens.experiments_flag_enabled ()
     | Stash ->
@@ -12737,36 +12738,13 @@ let go_upsell_run state action =
   else (close_dialog state, Go_upsell_action action)
 
 let go_connect_copy_value attempt =
+  (* dialog-go-upsell.tsx copy(): the OAUTH_CODE match, else the URL *)
   match attempt.Tui_screens.go_instructions with
-  | Some instructions when Tui_screens.go_upsell_has_code instructions ->
-      (* OAUTH_CODE match text *)
-      let is_code_char c =
-        (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-      in
-      let n = String.length instructions in
-      let run i =
-        let rec go j =
-          if j < n && is_code_char instructions.[j] then go (j + 1)
-          else j
-        in
-        go i - i
-      in
-      let rec search i =
-        if i >= n then attempt.go_url
-        else if is_code_char instructions.[i] then
-          let first = run i in
-          if
-            first >= 4 && i + first < n && instructions.[i + first] = '-'
-          then
-            let second = run (i + first + 1) in
-            if second >= 4 && second <= 5 then
-              String.sub instructions i (first + 1 + second)
-            else search (i + first)
-          else search (i + first)
-        else search (i + 1)
-      in
-      search 0
-  | _ -> attempt.go_url
+  | Some instructions -> (
+      match Tui_screens.go_upsell_code instructions with
+      | Some code -> code
+      | None -> attempt.go_url)
+  | None -> attempt.go_url
 
 let export_rows options =
   [ "format"; "location" ]
@@ -20757,7 +20735,8 @@ let image_of_state state =
   | None -> (
   match state.panel with
   | Some (Pair, _) ->
-      Tui_pixel.pair_image ~base:(base ()) ~theme ~width ~height
+      Tui_pixel.pair_image ~base:(base ())
+        ~new_designs:(new_designs state) ~theme ~width ~height
         ~scroll:state.screen_scroll state.screens.pair_load
   | Some (Update, _) ->
       Tui_pixel.update_image ~base:(base ()) ~theme ~width ~height
@@ -20792,7 +20771,8 @@ let image_of_state state =
       Tui_pixel.status_image ~base:(base ()) ~theme ~width ~height
         state.mcp_servers
   | Some (Debug, _) ->
-      Tui_pixel.debug_image ~base:(base ()) ~theme ~width ~height
+      Tui_pixel.debug_image ~base:(base ())
+        ~new_designs:(new_designs state) ~theme ~width ~height
         ~copied:state.debug_copied state.debug_entries
   | Some (Usage, _) ->
       Tui_pixel.usage_view_image ~base:(base ()) ~theme ~width ~height
