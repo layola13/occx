@@ -116,6 +116,134 @@ let lowercase_cp cp =
     [ find 0 (Array.length lowercase_ranges - 1) ]
   end
 
+(* Rust str::to_lowercase / JS toLowerCase are context-sensitive
+   for Greek sigma: a word-final capital sigma (U+03A3) lowers to
+   U+03C2, elsewhere to U+03C3. Word-final is the Unicode
+   Final_Sigma condition: preceded by a cased letter and not
+   followed by one, ignoring case-ignorable characters on both
+   sides. The dialogs reach it through dialogs/model.rs tier
+   (title/provider/search lowercase), dialogs/session_list.rs
+   local search, and ui/fuzzy.rs lower_info. *)
+let is_cased_cp cp =
+  lowercase_cp cp <> [ cp ]
+  || Array.exists
+       (fun (first, last, delta, step) ->
+         let source = cp - delta in
+         source >= first && source <= last
+         && (source - first) mod step = 0)
+       lowercase_ranges
+  (* lowercase letters no range maps onto: final sigma, micro
+     sign, long s, j with caron, ypogegrammeni, dotless i *)
+  || List.mem cp [ 0x3C2; 0xB5; 0x17F; 0x1F0; 0x345; 0x131 ]
+
+let is_case_ignorable_cp cp =
+  (* Mn/Me combining marks, Cf format controls, Lm modifier
+     letters, and the MidLetter/MidNumLet/Single_Quote word-break
+     characters (apostrophe, dot, colon, middle dot, ...) *)
+  (cp >= 0x300 && cp <= 0x36F)
+  || (cp >= 0x483 && cp <= 0x489)
+  || (cp >= 0x591 && cp <= 0x5BD)
+  || cp = 0x5BF || (cp >= 0x5C1 && cp <= 0x5C2)
+  || (cp >= 0x5C4 && cp <= 0x5C7)
+  || (cp >= 0x610 && cp <= 0x61A)
+  || (cp >= 0x64B && cp <= 0x65F)
+  || cp = 0x670 || (cp >= 0x6D6 && cp <= 0x6DC)
+  || (cp >= 0x6DF && cp <= 0x6E4)
+  || (cp >= 0x6E7 && cp <= 0x6E8)
+  || (cp >= 0x6EA && cp <= 0x6ED)
+  || (cp >= 0x1AB0 && cp <= 0x1AFF)
+  || (cp >= 0x1DC0 && cp <= 0x1DFF)
+  || (cp >= 0x20D0 && cp <= 0x20FF)
+  || (cp >= 0xFE00 && cp <= 0xFE0F)
+  || (cp >= 0xFE20 && cp <= 0xFE2F)
+  || cp = 0xAD || (cp >= 0x600 && cp <= 0x605) || cp = 0x61C
+  || cp = 0x6DD || cp = 0x70F || (cp >= 0x890 && cp <= 0x891)
+  || cp = 0x8E2 || cp = 0x180E
+  || (cp >= 0x200B && cp <= 0x200F)
+  || (cp >= 0x202A && cp <= 0x202E)
+  || (cp >= 0x2060 && cp <= 0x2064)
+  || (cp >= 0x2066 && cp <= 0x206F)
+  || cp = 0xFEFF || (cp >= 0xFFF9 && cp <= 0xFFFB)
+  || (cp >= 0x2B0 && cp <= 0x2C1)
+  || (cp >= 0x2C6 && cp <= 0x2D1)
+  || (cp >= 0x2E0 && cp <= 0x2E4)
+  || cp = 0x2EC || cp = 0x2EE
+  || List.mem cp
+       [
+         0x27; 0x2E; 0x3A; 0xB7; 0x387; 0x2BC; 0x2019; 0x2024;
+         0xFE52; 0xFF07; 0xFF0E; 0xFF1A;
+       ]
+
+let lowercase_cps cps =
+  if not (List.mem 0x3A3 cps) then List.concat_map lowercase_cp cps
+  else begin
+    let arr = Array.of_list cps in
+    let count = Array.length arr in
+    let cased_before index =
+      let rec go at =
+        if at < 0 then false
+        else if is_case_ignorable_cp arr.(at) then go (at - 1)
+        else is_cased_cp arr.(at)
+      in
+      go (index - 1)
+    in
+    let cased_after index =
+      let rec go at =
+        if at >= count then false
+        else if is_case_ignorable_cp arr.(at) then go (at + 1)
+        else is_cased_cp arr.(at)
+      in
+      go (index + 1)
+    in
+    List.concat
+      (List.mapi
+         (fun index cp ->
+           if cp = 0x3A3 && cased_before index
+              && not (cased_after index)
+           then [ 0x3C2 ]
+           else lowercase_cp cp)
+         cps)
+  end
+
+(* Rust char::to_uppercase, for dialogs/model.rs modality: the
+   full mappings that expand or have no lowercase counterpart,
+   else the smallest code point whose lowercase is this one
+   (so the digraphs take their all-caps form, not titlecase). *)
+let uppercase_cp cp =
+  match cp with
+  | 0xDF -> [ 0x53; 0x53 ] (* sharp s -> SS *)
+  | 0x3C2 -> [ 0x3A3 ] (* final sigma *)
+  | 0xB5 -> [ 0x39C ] (* micro sign -> Mu *)
+  | 0x17F -> [ 0x53 ] (* long s *)
+  | 0x131 -> [ 0x49 ] (* dotless i *)
+  | 0x1F0 -> [ 0x4A; 0x30C ] (* j with caron *)
+  | 0x345 -> [ 0x399 ] (* ypogegrammeni *)
+  | 0x390 -> [ 0x3AA; 0x301; 0x399 ]
+  | 0x3B0 -> [ 0x3AB; 0x301; 0x3A5 ]
+  | 0x587 -> [ 0x535; 0x552 ] (* Armenian ech-yiwn *)
+  | 0x149 -> [ 0x2BC; 0x4E ] (* n preceded by apostrophe *)
+  | 0x1E9B -> [ 0x1E60 ] (* long s with dot above *)
+  | 0xFB00 -> [ 0x46; 0x46 ]
+  | 0xFB01 -> [ 0x46; 0x49 ]
+  | 0xFB02 -> [ 0x46; 0x4C ]
+  | 0xFB03 -> [ 0x46; 0x46; 0x49 ]
+  | 0xFB04 -> [ 0x46; 0x46; 0x4C ]
+  | 0xFB05 | 0xFB06 -> [ 0x53; 0x54 ]
+  | _ ->
+      let best = ref None in
+      Array.iter
+        (fun (first, last, delta, step) ->
+          let source = cp - delta in
+          if
+            source >= first && source <= last
+            && (source - first) mod step = 0
+          then
+            match !best with
+            | Some kept when kept <= source -> ()
+            | _ -> best := Some source)
+        lowercase_ranges;
+      (match !best with Some source -> [ source ] | None -> [ cp ])
+
 let remove_accents s =
   if String.for_all (fun c -> Char.code c < 0x80) s then s
   else begin
@@ -151,9 +279,9 @@ let utf16_units cps =
   Array.of_list (List.rev !units)
 
 let lower_units text =
-  remove_accents text |> codepoints
-  |> List.concat_map lowercase_cp
-  |> utf16_units
+  (* ui/fuzzy.rs lower_info: remove_accents(text).to_lowercase(),
+     a whole-string lowercase, final sigma included *)
+  remove_accents text |> codepoints |> lowercase_cps |> utf16_units
 
 let lower_info text =
   let lower = lower_units text in
@@ -759,11 +887,11 @@ let locale_compare a b =
     if case <> 0 then case else String.compare a b
   end
 
-(* Rust str::to_lowercase, via lowercase_cp *)
+(* Rust str::to_lowercase, via lowercase_cp, with the
+   context-sensitive final sigma *)
 let lowercase_string s =
   let buf = Buffer.create (String.length s) in
-  s |> codepoints |> List.concat_map lowercase_cp
-  |> List.iter (encode_cp buf);
+  s |> codepoints |> lowercase_cps |> List.iter (encode_cp buf);
   Buffer.contents buf
 
 (* dialogs/theme_list.rs + dialogs/settings.rs values(): theme
