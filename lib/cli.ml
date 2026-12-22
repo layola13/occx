@@ -10427,16 +10427,19 @@ let compaction_wake_ctx_hook : (context -> string -> unit) option ref =
 let title_in_flight : (string, unit) Hashtbl.t = Hashtbl.create 16
 let title_mutex = Mutex.create ()
 
-let maybe_generate_title ctx ~session ~model =
+let maybe_generate_title ctx ?(regenerate = false) ~session ~model () =
   let untitled = Session.is_exact_root_fallback session in
+  let captured_title = session.Session.title in
   let first_user =
     Session.history session
     |> List.find_map (function
-         | Message.User _ as message -> Some (Message.text_of message)
+         | Message.User _ as message ->
+             Some (Message.id message, Message.text_of message)
          | _ -> None)
   in
-  match (session.Session.parentID, untitled, first_user) with
-  | None, true, Some first_text when String.trim first_text <> "" ->
+  match (session.Session.parentID, untitled || regenerate, first_user) with
+  | None, true, Some (first_id, first_text)
+    when String.trim first_text <> "" ->
       Mutex.lock title_mutex;
       let already = Hashtbl.mem title_in_flight session.Session.id in
       if not already then
@@ -10472,10 +10475,67 @@ let maybe_generate_title ctx ~session ~model =
                               }
                         | None -> None)
                   in
+                  (* session/title.ts generate: a titled session
+                     regenerates from bounded conversation history
+                     and must produce a different title *)
                   let prompt =
-                    "Here is the first message of the conversation:\n\n<message>\n"
-                    ^ first_text
-                    ^ "\n</message>\n\nReply with only the title."
+                    match (regenerate, captured_title) with
+                    | true, Some current when not untitled ->
+                        let head text limit =
+                          if String.length text <= limit then text
+                          else String.sub text 0 limit
+                        in
+                        let tail text limit =
+                          if String.length text <= limit then text
+                          else
+                            String.sub text
+                              (String.length text - limit)
+                              limit
+                        in
+                        let original =
+                          "Original request:\n" ^ head first_text 2000
+                        in
+                        let recent =
+                          Session.history session
+                          |> List.filter_map (function
+                               | Message.User _ as message
+                                 when Message.id message <> first_id ->
+                                   Some
+                                     ("User: "
+                                     ^ String.trim
+                                         (Message.text_of message))
+                               | Message.Assistant _ as message ->
+                                   let text =
+                                     String.trim
+                                       (Message.text_of message)
+                                   in
+                                   if text = "" then None
+                                   else Some ("Assistant: " ^ text)
+                               | _ -> None)
+                          |> String.concat "\n\n"
+                        in
+                        let framing text =
+                          "Here is the conversation so far:\n\n<conversation>\n"
+                          ^ text
+                          ^ "\n</conversation>\n\nCurrent title: "
+                          ^ current
+                          ^ "\nReply with only a different title."
+                        in
+                        if recent = "" then framing original
+                        else
+                          let prefix =
+                            original ^ "\n\nRecent conversation:\n"
+                          in
+                          let budget =
+                            8000 - String.length (framing "")
+                            - String.length prefix
+                          in
+                          framing
+                            (prefix ^ tail recent (max 0 budget))
+                    | _ ->
+                        "Here is the first message of the conversation:\n\n<message>\n"
+                        ^ first_text
+                        ^ "\n</message>\n\nReply with only the title."
                   in
                   let attempt model_ref =
                     let text = Buffer.create 128 in
@@ -10536,7 +10596,7 @@ let maybe_generate_title ctx ~session ~model =
                             then None
                             else begin
                               Unix.sleepf delay;
-                              if not (Session.is_exact_root_fallback session)
+                              if session.Session.title <> captured_title
                               then None
                               else retry rest
                             end)
@@ -10546,7 +10606,7 @@ let maybe_generate_title ctx ~session ~model =
                   | Some raw ->
                       let title = Message.truncate_title (String.trim raw) in
                       let still_untitled =
-                        Session.is_exact_root_fallback session
+                        session.Session.title = captured_title
                       in
                       (* The title thread outlives the turn: only
                          write back when this exact session object
@@ -10967,7 +11027,7 @@ let rec stream_turn ?ask ?on_retry ?(settle_final = false) ctx ~session
         session.Session.time_busy <- Some (Message.now_ms ());
         if Session_deep.promote_inbox ~reach:`Input ctx.deep session > 0 then
           persist_session ctx session;
-        maybe_generate_title ctx ~session ~model;
+        maybe_generate_title ctx ~session ~model ();
         let emit =
           match (!acp_child_emit_hook, acp_child_of ctx session) with
           | Some hook, Some (root_session_id, child) -> (
@@ -19413,11 +19473,28 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
               match Session_store.get ctx.store session_id with
               | None -> Error ("Session not found: " ^ session_id)
               | Some target ->
-                  target.Session.title <- Some title;
-                  Session.touch target;
-                  persist_session ctx target;
-                  notify_title_changed ~session_id ~title;
-                  Ok ());
+                  if title = "" then begin
+                    (* /rename with no argument: title.generate
+                       regenerates instead of storing an empty
+                       title (routes/session rename run) *)
+                    (match
+                       match target.Session.model with
+                       | Some _ as model -> model
+                       | None -> (!current_session).Session.model
+                     with
+                     | Some model ->
+                         maybe_generate_title ctx ~regenerate:true
+                           ~session:target ~model ()
+                     | None -> ());
+                    Ok ()
+                  end
+                  else begin
+                    target.Session.title <- Some title;
+                    Session.touch target;
+                    persist_session ctx target;
+                    notify_title_changed ~session_id ~title;
+                    Ok ()
+                  end);
           on_session_delete =
             (fun session_id ->
               let result =

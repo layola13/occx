@@ -4349,6 +4349,62 @@ let palette_dialog_of state ?(filter = "") ?remote_session
     ~sessions:state.sessions ~projects:(palette_projects state) ~filter
     ?remote_session ~searching ()
 
+(* dialog-session-list.tsx sessionStatusGutter: attention
+   (permission "!" over question "?") and running read the whole
+   session family, not just the root row; the snapshot gutter only
+   knows the row's own permission/running state, and a pending
+   question lives in this state (form_owner). Slot numbers stay
+   the fallback in Tui_dialog.session_options. *)
+let sessions_with_gutters state =
+  let root_of id =
+    let rec go seen id =
+      if List.mem id seen then id
+      else
+        match
+          List.find_opt
+            (fun (entry : Tui_dialog.session_entry) -> entry.id = id)
+            state.sessions
+        with
+        | Some { parent_id = Some parent; _ } -> go (id :: seen) parent
+        | _ -> id
+    in
+    go [] id
+  in
+  let family_has root predicate =
+    List.exists
+      (fun (entry : Tui_dialog.session_entry) ->
+        root_of entry.id = root && predicate entry)
+      state.sessions
+  in
+  List.map
+    (fun (entry : Tui_dialog.session_entry) ->
+      let root = entry.id in
+      let gutter =
+        if
+          family_has root (fun e -> e.gutter = Some "!")
+          || (state.permission_owner <> None
+              && root_of (Option.value state.permission_owner ~default:"")
+                 = root
+              && state.live.Tui_live.permission <> None)
+        then Some "!"
+        else if
+          state.form_owner <> None
+          && root_of (Option.value state.form_owner ~default:"") = root
+          && state.form_prompt <> None
+        then Some "?"
+        else if
+          family_has root (fun e -> e.gutter = Some "\u{25d0}")
+          || family_has root (fun e -> drive_running e.id)
+          || (root_of (Session.id (tui state).Tui.session) = root
+              && is_running state)
+        then Some "\u{25d0}"
+        else None
+      in
+      match gutter with
+      | Some _ -> { entry with gutter }
+      | None -> { entry with gutter = None })
+    state.sessions
+
 let open_dialog state kind =
   let tui = tui state in
   let theme = tui.Tui.theme and color_enabled = tui.Tui.color_enabled in
@@ -4425,7 +4481,7 @@ let open_dialog state kind =
           ~directory:tui.Tui.directory
           ~project_id:state.screens.workspace_project_id
           ~project_name:(current_project_name state)
-          state.sessions
+          (sessions_with_gutters state)
     | Connect ->
         Connect.dialog ~theme ~color_enabled state.integrations
     | Variants ->
@@ -4779,12 +4835,20 @@ let composer_history_entry state : Tui_input.history_entry =
   }
 
 (* dialog-session-list.tsx rebuilds its options from the search
-   signal, scope preference, pins and delete arm; preserve the
-   filter and selection across those rebuilds. *)
+   signal, scope preference, pins and delete arm; DialogSelect
+   preserveSelection keeps the selected row by value across those
+   rebuilds (pinning a row moves it under Pinned and the cursor
+   follows it), falling back to the clamped index when the row is
+   gone (delete/scope toggle). *)
 let rebuild_sessions_dialog state =
   match state.dialog with
   | Some (Sessions, dialog) ->
       let tui = tui state in
+      let previous =
+        Option.map
+          (fun (item : Tui_dialog.item) -> item.value)
+          (Tui_dialog.selected_option dialog)
+      in
       let rebuilt =
         Tui_dialog.session_dialog ~theme:tui.Tui.theme
           ~color_enabled:tui.Tui.color_enabled
@@ -4803,7 +4867,21 @@ let rebuild_sessions_dialog state =
           ~directory:tui.Tui.directory
           ~project_id:state.screens.workspace_project_id
           ~project_name:(current_project_name state)
-          state.sessions
+          (sessions_with_gutters state)
+      in
+      let rebuilt =
+        match previous with
+        | None -> rebuilt
+        | Some value -> (
+            let options = Tui_dialog.visible_options rebuilt in
+            let rec find index = function
+              | [] -> rebuilt
+              | (item : Tui_dialog.item) :: rest ->
+                  if item.value = value then
+                    { rebuilt with Tui_dialog.selected = index }
+                  else find (index + 1) rest
+            in
+            find 0 options)
       in
       let rebuilt =
         {
@@ -6869,6 +6947,16 @@ let rec dispatch_command state command =
         Session.create_new ~projectID:current.Session.projectID
           ~location:current.Session.location ()
       in
+      (* app.tsx: /clear also closes the current tab
+         (sessionTabs.close) before navigating home; /new keeps it *)
+      let state =
+        if command = "session.clear" then
+          let tabs, _ =
+            Tui_sidebar.close_tab_by_id state.tabs (Session.id current)
+          in
+          { state with tabs }
+        else state
+      in
       (switch_session state fresh, Continue)
   | "session.timeline" -> (open_dialog state Timeline, Continue)
   | "session.fork" -> (open_dialog state Fork, Continue)
@@ -8716,7 +8804,12 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
       match Tui_slash.resolve name with
       | Some command -> (
           match command.Tui_slash.id with
-          | "session.rename" when args <> "" ->
+          | "session.rename" ->
+              (* routes/session rename run(input): the slash form
+                 always carries an argument (prompt/index.tsx
+                 argumentSlash, "" when bare), and an empty title
+                 regenerates via title.generate; only the palette/
+                 ctrl+r form (input undefined) opens the dialog *)
               ( state,
                 Rename_submit (Session.id (tui state).Tui.session, args) )
           | "session.cd" ->
@@ -15969,9 +16062,29 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  match Tui_effects.rename_submit state.rename_text with
                  | Tui_effects.Rename_noop -> (state, Continue)
                  | Rename_submit title ->
-                     ( close_dialog state,
-                       Rename_submit
-                         (Session.id (tui state).Tui.session, title) )
+                     (* same target/list update as the keyboard
+                        confirm: renaming from the session list
+                        targets that row, not the current session *)
+                     let session_id =
+                       Option.value state.rename_target
+                         ~default:(Session.id (tui state).Tui.session)
+                     in
+                     let sessions =
+                       List.map
+                         (fun (entry : Tui_dialog.session_entry) ->
+                           if entry.id = session_id then
+                             { entry with title }
+                           else entry)
+                         state.sessions
+                     in
+                     ( close_dialog
+                         {
+                           state with
+                           sessions;
+                           rename_target = None;
+                           rename_text = "";
+                         },
+                       Rename_submit (session_id, title) )
                else if
                  x < lay.prompt_box_x
                  || x >= lay.prompt_box_x + lay.prompt_box_width
@@ -18548,6 +18661,16 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       { state with session_to_delete = Some item.value },
                     Continue )
                 else
+                  let deleted_title =
+                    match
+                      List.find_opt
+                        (fun (entry : Tui_dialog.session_entry) ->
+                          entry.id = item.value)
+                        state.sessions
+                    with
+                    | Some entry -> Some entry.title
+                    | None -> None
+                  in
                   let sessions =
                     List.filter
                       (fun (entry : Tui_dialog.session_entry) ->
@@ -18558,14 +18681,44 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     List.filter (fun id -> id <> item.value)
                       state.session_pinned
                   in
-                  ( rebuild_sessions_dialog
-                      {
-                        state with
-                        sessions;
-                        session_pinned = pinned;
-                        session_to_delete = None;
-                      },
-                    Session_delete item.value ))
+                  let state =
+                    {
+                      state with
+                      sessions;
+                      session_pinned = pinned;
+                      session_to_delete = None;
+                    }
+                  in
+                  (* app.tsx session.deleted: deleting the current
+                     session navigates home with an info toast; the
+                     list dialog stays open over it *)
+                  let state =
+                    if item.value = Session.id (tui state).Tui.session
+                    then
+                      let current = (tui state).Tui.session in
+                      let fresh =
+                        Session.create_new
+                          ~projectID:current.Session.projectID
+                          ~location:current.Session.location ()
+                      in
+                      let title =
+                        match deleted_title with
+                        | Some _ as title -> title
+                        | None -> current.Session.title
+                      in
+                      let state =
+                        open_dialog (switch_session state fresh) Sessions
+                      in
+                      show_toast state
+                        (Tui_screens.toast_make
+                           ~variant:Tui_screens.Toast_info
+                           (match title with
+                            | Some title ->
+                                "Session \"" ^ title ^ "\" was deleted"
+                            | None -> "The current session was deleted"))
+                    else rebuild_sessions_dialog state
+                  in
+                  (state, Session_delete item.value))
         | Some (Sessions, dialog)
           when (not state.session_tabs_enabled)
                && bound state "session.pin.toggle" event -> (
