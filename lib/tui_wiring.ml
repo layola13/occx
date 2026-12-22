@@ -1208,7 +1208,8 @@ let sidebar_of ?context_limit ?(context_limits = [])
   Tui_sidebar.create_sidebar ~visible ~open_ ~animations ~mcp_open
     ~todo_open ~scroll
     ~title:(sidebar_title session)
-    ~title_pending:(session.title = None) ?tokens ?percent ?cached_percent
+    ~title_pending:(session.title = None) ?tokens ?raw_tokens ?percent
+    ?cached_percent
     ~cold_start
     ~cost ~subagent_cost
     ?limit_left ~limit_danger ~mcp ~todos:(todos_of_session session)
@@ -1686,6 +1687,7 @@ let refresh_sidebar_usage state data =
   in
   let sidebar = state.Tui_app.sidebar in
   if sidebar.Tui_sidebar.tokens = tokens
+     && sidebar.Tui_sidebar.raw_tokens = raw_tokens
      && sidebar.Tui_sidebar.percent = percent
      && sidebar.Tui_sidebar.cached_percent = cached_percent
      && sidebar.Tui_sidebar.cold_start = cold_start
@@ -1697,8 +1699,8 @@ let refresh_sidebar_usage state data =
       state with
       Tui_app.sidebar =
         { sidebar with
-          Tui_sidebar.tokens; percent; cached_percent; cold_start; cost;
-          subagent_cost };
+          Tui_sidebar.tokens; raw_tokens; percent; cached_percent;
+          cold_start; cost; subagent_cost };
     }
 
 (* component/usage.tsx useUsageAlerts: the warned set is module

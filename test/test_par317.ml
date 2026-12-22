@@ -165,8 +165,9 @@ let () =
   let lines_empty =
     Tui_app.form_lines ~color:false ~height:36 ~width:100 state view
   in
-  check "empty message adds no row"
-    (List.length lines_empty = List.length lines - 1);
+  (* par437: form.rs view() adds the row for Some("") too *)
+  check "empty message keeps its row"
+    (List.length lines_empty = List.length lines);
   let ext_field title description =
     Form_present.make_field ~key:"ext" ?title ?description
       ~url:"https://example.com" "external"
@@ -186,9 +187,9 @@ let () =
   let lines_full =
     Tui_app.form_lines ~color:false ~height:36 ~width:100 state view
   in
-  (* par433: each present title/description also brings its
-     gap row in the external column (par373), so +4 not +2 *)
-  check "external empty title/desc add no rows"
-    (List.length lines_full = List.length lines + 4)
+  (* par437: form.rs view() renders Some("") title/description
+     rows (with their gap rows) just like present text *)
+  check "external empty title/desc keep their rows"
+    (List.length lines_full = List.length lines)
 
 let () = print_endline "test_par317 ok"

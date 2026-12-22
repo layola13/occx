@@ -199,6 +199,10 @@ type sidebar = {
   title : string;
   title_pending : bool;
   tokens : int option;
+  (* sidebar_context.rs Usage.tokens, the raw total grouped()
+     rounds for the "N tokens" row: past the OCaml int range
+     the i64 cast saturates wider than [tokens] can hold *)
+  raw_tokens : float option;
   percent : int option;
   cached_percent : string option;
   cold_start : bool;
@@ -225,7 +229,7 @@ type sidebar = {
 
 let create_sidebar ?(visible = true) ?(open_ = false) ?(animations = true)
     ?(title = "Untitled session")
-    ?(title_pending = false) ?tokens ?percent ?cached_percent
+    ?(title_pending = false) ?tokens ?raw_tokens ?percent ?cached_percent
     ?(cold_start = false) ?(cost = 0.) ?(subagent_cost = 0.)
     ?limit_left
     ?(limit_danger = false) ?(mcp = []) ?(mcp_open = true) ?(todos = [])
@@ -239,6 +243,7 @@ let create_sidebar ?(visible = true) ?(open_ = false) ?(animations = true)
     title;
     title_pending;
     tokens;
+    raw_tokens;
     percent;
     cached_percent;
     cold_start;
@@ -353,7 +358,10 @@ let context_section ?color ~width s =
        | None -> []
        | Some tokens ->
            [ sidebar_line ?color ~inner:(width - 5) ~width s muted false
-               (group_thousands tokens ^ " tokens") ]
+               ((match s.raw_tokens with
+                 | Some raw -> Tui_util.grouped_float raw
+                 | None -> group_thousands tokens)
+                ^ " tokens") ]
            @ (match s.percent with
               | None -> []
               | Some percent ->

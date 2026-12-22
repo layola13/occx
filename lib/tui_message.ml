@@ -6506,19 +6506,10 @@ let diff_lines ?(color = true) ?(theme = Tui_theme.default) ?(view = Auto)
      when the last rows of the widest hunk are on the other
      side. Body rows past a header's declared counts do not
      widen it: the gutter reads the headers only. *)
-  let max_no =
-    String.split_on_char '\n' patch
-    |> List.fold_left
-         (fun acc line ->
-           match Tui_util.parse_hunk_header line with
-           | Some (old_start, old_count, new_start, new_count) ->
-               max acc
-                 (max (old_start + old_count - 1)
-                    (new_start + new_count - 1))
-           | None -> acc)
-         1
-  in
-  let digits = String.length (string_of_int max_no) in
+  (* ui/diff.rs last_line, not the hunk-header parse: a signed
+     or otherwise malformed range still widens the gutter *)
+  let max_no = Tui_util.diff_last_line patch in
+  let digits = String.length (Int64.to_string max_no) in
   let gutter no bg =
     let label =
       if no <= 0 then String.make digits ' '
@@ -8482,7 +8473,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
              match child_id with
              | Some id -> (
                  match List.assoc_opt id subagent_costs with
-                 | Some cost when cost > 0. ->
+                 | Some cost when Float.is_finite cost && cost > 0. ->
                      Some (Tui_util.money cost)
                  | _ -> None)
              | None -> None

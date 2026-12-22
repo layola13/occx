@@ -194,15 +194,17 @@ let () =
        (job "codemode" "ses_root" None)
      = "build it");
 
-  (* --- Intl USD money --- *)
-  check "money NaN" (Tui_util.money Float.nan = "$NaN");
-  check "money infinity" (Tui_util.money Float.infinity = "$\u{221e}");
+  (* --- sidebar_context.rs money (par437: the Rust cents cast,
+     not Intl) --- *)
+  check "money NaN" (Tui_util.money Float.nan = "$0.00");
+  check "money infinity"
+    (Tui_util.money Float.infinity = "$184,467,440,737,095,520.15");
   check "money -infinity"
-    (Tui_util.money Float.neg_infinity = "-$\u{221e}");
-  check "money -0" (Tui_util.money (-0.) = "-$0.00");
+    (Tui_util.money Float.neg_infinity = "-$184,467,440,737,095,520.15");
+  check "money -0" (Tui_util.money (-0.) = "$0.00");
   check "money plain" (Tui_util.money 1234.5 = "$1,234.50");
   check "formatDollars NaN" (Tui_util.format_dollars Float.nan = "$NaN");
   check "formatDollars infinity"
-    (Tui_util.format_dollars Float.infinity = "$\u{221e}");
-  check "formatDollars -0" (Tui_util.format_dollars (-0.) = "-$0");
+    (Tui_util.format_dollars Float.infinity = "$inf");
+  check "formatDollars -0" (Tui_util.format_dollars (-0.) = "$0");
   print_endline "par297 ok"

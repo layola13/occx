@@ -1642,7 +1642,7 @@ let subagent_label _state (entry : Tui_dialog.session_entry) prefix =
     List.filter_map
       (fun item -> item)
       [
-        (if cost > 0. then
+        (if Float.is_finite cost && cost > 0. then
            Some (Tui_util.money cost)
          else None);
         (if drive_running entry.id then Some (I18n.tr "Running") else None);
@@ -5371,6 +5371,8 @@ let set_usage state ?tokens ?percent ?cost () =
       {
         sidebar with
         tokens = (match tokens with Some _ -> tokens | None -> sidebar.tokens);
+        raw_tokens =
+          (match tokens with Some _ -> None | None -> sidebar.raw_tokens);
         percent =
           (match percent with Some _ -> percent | None -> sidebar.percent);
         cost = Option.value cost ~default:sidebar.cost;
@@ -17456,10 +17458,11 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
            ]
        | None -> [])
     @
-    (* form.tsx: metadata.message under the title, in text.base;
-       an empty message is falsy and shows nothing *)
+    (* form.rs view(): metadata.message under the title, in
+       text.base; a present-but-empty message still takes its
+       row (the Rust Option, not the TS falsy check) *)
     (match view.view_message with
-     | Some message when message <> "" ->
+     | Some message ->
          [
            row
              [
@@ -17581,15 +17584,15 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
             (* form.tsx external body: a gap=1 column of title,
                description, the URL in the action color, then the
                state line, so a blank row sits between each *)
-            (* form.tsx Show when={external().title}: an empty
-               title/description is falsy and renders no row *)
+            (* form.rs view(): a present-but-empty external
+               title/description still takes its row *)
             let external_rows =
               (match field.title with
-             | Some title when title <> "" ->
+             | Some title ->
                  [ row [ seg "  " base; seg (Tui.truncate (max 1 (width - 4)) title) base ] ]
              | _ -> [])
             @ (match field.description with
-               | Some description when description <> "" ->
+               | Some description ->
                    [
                      row
                        [
@@ -17687,7 +17690,7 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
                    [ seg (if custom then "\u{2713}" else " \u{2713}") ff.selected ]
                  else [])
               :: (match description with
-                 | Some description when description <> "" ->
+                 | Some description ->
                      [
                        row
                          [
@@ -17827,8 +17830,8 @@ let form_mouse_step_action state kind ~x ~y =
           + (if origin <> None then 1 else 0)
           +
           match view.view_message with
-          | Some message when message <> "" -> 1
-          | _ -> 0
+          | Some _ -> 1
+          | None -> 0
         in
         let tabs_row = 1 + title_rows in
         let has_tabs = not (Form_present.single view) in
@@ -17892,8 +17895,8 @@ let form_mouse_step_action state kind ~x ~y =
                         let span =
                           1
                           + match description with
-                            | Some d when d <> "" -> 1
-                            | _ -> 0
+                            | Some _ -> 1
+                            | None -> 0
                         in
                         if
                           row >= body_top + heading + at

@@ -86,12 +86,13 @@ let () =
     (contains (limit Float.infinity) "$inf remaining");
   check "NaN limit remaining" (contains (limit Float.nan) "$NaN remaining")
 
-(* --- Intl USD money at huge magnitudes --- *)
+(* --- sidebar_context.rs money at huge magnitudes: the u64
+   cents cast saturates (par437) --- *)
 let () =
   check "money 1e21"
-    (Tui_util.money 1e21 = "$1,000,000,000,000,000,000,000.00");
+    (Tui_util.money 1e21 = "$184,467,440,737,095,520.15");
   check "money -1e21"
-    (Tui_util.money (-1e21) = "-$1,000,000,000,000,000,000,000.00");
+    (Tui_util.money (-1e21) = "-$184,467,440,737,095,520.15");
   check "formatDollars 1e21"
     (Tui_util.format_dollars 1e21 = "$1,000,000,000,000,000,000,000");
   check "money ordinary still cents" (Tui_util.money 1234.5 = "$1,234.50")
