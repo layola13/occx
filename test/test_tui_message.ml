@@ -264,7 +264,10 @@ let () =
                    Message.Array
                      [ Message.Object
                          [ ("relativePath", Message.String "a.txt");
-                           ("patch", Message.String patch) ] ] ) ];
+                           ("patch", Message.String patch);
+                           ("status", Message.String "modified");
+                           ("additions", Message.Int 1);
+                           ("deletions", Message.Int 1) ] ] ) ];
          })
   in
   let text =

@@ -402,7 +402,9 @@ let permission_presentation (request : Permission.request) =
       let provider = meta "provider" in
       let title =
         if provider = "" then "Web Search"
-        else "Web Search via " ^ provider
+        else
+          "Web Search via "
+          ^ Tui_message.web_search_provider_name (Some provider)
       in
       ( "\u{25c8}",
         (if query = "" then title else title ^ " \"" ^ query ^ "\""),

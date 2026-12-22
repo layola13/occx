@@ -4000,11 +4000,20 @@ let json_string fields key =
   | Some (Message.String s) -> Some s
   | _ -> None
 
+(* util/tool-display.ts finiteNumber *)
 let json_number fields key =
   match List.assoc_opt key fields with
   | Some (Message.Int i) -> Some (float_of_int i)
-  | Some (Message.Float f) -> Some f
+  | Some (Message.Float f) when Float.is_finite f -> Some f
   | _ -> None
+
+(* util/tool-display.ts webSearchProviderName/Label *)
+let web_search_provider_name = function
+  | None | Some "" -> ""
+  | Some "opencode" -> "OpenCode"
+  | Some provider ->
+      String.make 1 (Char.uppercase_ascii provider.[0])
+      ^ String.sub provider 1 (String.length provider - 1)
 
 let tool_input = function
   | Message.Streaming _ -> []
@@ -4125,36 +4134,117 @@ let plain_body ~color ~theme ?fg lines =
   let fg = Option.value fg ~default:theme.Tui_theme.text_base in
   map_tail (fun l -> (l, styled ~color fg l)) lines
 
-let collapse_output output max_lines =
-  (* util/collapse-tool-output.ts: overflow keeps the tail,
-     prefixed with "(N earlier lines)" *)
-  let lines = String.split_on_char '\n' output in
-  let total = List.length lines in
-  if total <= max_lines then lines
-  else
-    let keep = max 1 (max_lines - 1) in
-    let earlier = total - keep in
-    Printf.sprintf "(%d earlier line%s)" earlier
-      (if earlier = 1 then "" else "s")
-    :: filteri_tail (fun i _ -> i >= earlier) lines
-
+(* routes/session parseApplyPatchFiles: a file needs a type (or a
+   status naming one), relativePath/file, filePath, patch and both
+   counts, or it is dropped. Returns
+   (type, relativePath, patch, additions, deletions). *)
 let metadata_files metadata =
   match List.assoc_opt "files" metadata with
   | Some (Message.Array items) ->
       items
       |> filter_map_tail (function
            | Message.Object fields ->
-               let patch = json_string fields "patch" in
-               let path =
-                 match json_string fields "relativePath" with
+               let status = json_string fields "status" in
+               let type_ =
+                 match json_string fields "type" with
                  | Some _ as v -> v
-                 | None -> json_string fields "path"
+                 | None -> (
+                     match status with
+                     | Some "added" -> Some "add"
+                     | Some "deleted" -> Some "delete"
+                     | Some "modified" -> Some "update"
+                     | _ -> None)
                in
-               (match (patch, path) with
-                | Some p, path -> Some (path, p)
-                | None, _ -> None)
+               let relative_path =
+                 match json_string fields "file" with
+                 | Some _ as v -> v
+                 | None -> json_string fields "relativePath"
+               in
+               let file_path =
+                 match json_string fields "filePath" with
+                 | Some _ as v -> v
+                 | None -> relative_path
+               in
+               (match
+                  ( type_,
+                    relative_path,
+                    file_path,
+                    json_string fields "patch",
+                    json_number fields "additions",
+                    json_number fields "deletions" )
+                with
+                | Some type_, Some path, Some file_path, Some patch,
+                  Some additions, Some deletions
+                  when type_ <> "" && path <> "" && file_path <> "" ->
+                    Some (type_, path, patch, additions, deletions)
+                | _ -> None)
            | _ -> None)
   | _ -> []
+
+(* routes/session Diagnostics + parseDiagnostics: severity-1 only,
+   at most 3, "Error [line+1:character+1] message" in error fg.
+   The lookup key is the input path (normalizePath is identity off
+   win32). *)
+let diagnostics_lines ~color ~theme metadata file_path =
+  let items =
+    match List.assoc_opt "diagnostics" metadata with
+    | Some (Message.Object fields) -> (
+        match List.assoc_opt file_path fields with
+        | Some (Message.Array items) -> items
+        | _ -> [])
+    | _ -> []
+  in
+  let errors =
+    items
+    |> filter_map_tail (function
+         | Message.Object fields -> (
+             let start =
+               match List.assoc_opt "range" fields with
+               | Some (Message.Object range) -> (
+                   match List.assoc_opt "start" range with
+                   | Some (Message.Object start) -> start
+                   | _ -> [])
+               | _ -> []
+             in
+             match
+               ( List.assoc_opt "severity" fields,
+                 json_number start "line",
+                 json_number start "character",
+                 json_string fields "message" )
+             with
+             | Some (Message.Int 1), Some line, Some character, Some message
+               when message <> "" ->
+                 Some
+                   (Printf.sprintf "Error [%d:%d] %s"
+                      (int_of_float line + 1)
+                      (int_of_float character + 1)
+                      message)
+             | Some (Message.Float 1.), Some line, Some character, Some message
+               when message <> "" ->
+                 Some
+                   (Printf.sprintf "Error [%d:%d] %s"
+                      (int_of_float line + 1)
+                      (int_of_float character + 1)
+                      message)
+             | _ -> None)
+         | _ -> None)
+  in
+  let errors = List.filteri (fun i _ -> i < 3) errors in
+  plain_body ~color ~theme
+    ~fg:theme.Tui_theme.text_feedback_error.base errors
+
+(* routes/session changeCounts: "+2 lines" / "-40 lines" /
+   "+5 -1 lines"; nothing when both counts are zero. *)
+let change_counts additions deletions =
+  if additions = 0. && deletions = 0. then None
+  else
+    Some
+      ((if additions > 0. then Printf.sprintf "+%d" (int_of_float additions)
+        else "")
+      ^ (if additions > 0. && deletions > 0. then " " else "")
+      ^ (if deletions > 0. then Printf.sprintf "-%d" (int_of_float deletions)
+         else "")
+      ^ if additions +. deletions = 1. then " line" else " lines")
 
 (* routes/session subagentModelLabel: "provider/model#variant"
    resolves to the catalog name when the model is known, else
@@ -4237,20 +4327,59 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
       let opt = Option.value ~default:"" in
       (match tool_display name with
        | "shell" ->
+           (* routes/session Shell + ShellDisplay: collapseShellOutput
+              over a 10-line budget, stripAnsi+trim output, a stopped
+              call splits its output from the notice, a background
+              call badges, an empty/absent command is still being
+              written. *)
            let command = str "command" in
            let workdir = str "workdir" in
            let running = status = "running" in
+           let stopped =
+             match error_message with
+             | Some message
+               when status = "error"
+                    && List.assoc_opt "interrupted" metadata
+                       = Some (Message.Bool true) -> (
+                 match json_string metadata "notice" with
+                 | Some notice when notice <> ""
+                     && String.length message >= String.length notice
+                     && String.sub message
+                          (String.length message - String.length notice)
+                          (String.length notice)
+                        = notice ->
+                     let out =
+                       String.sub message 0
+                         (String.length message - String.length notice)
+                     in
+                     let len = ref (String.length out) in
+                     while !len > 0 && out.[!len - 1] = '\n' do
+                       decr len
+                     done;
+                     Some (String.sub out 0 !len, notice)
+                 | _ -> None)
+             | _ -> None
+           in
+           let shown_output, shown_error =
+             match stopped with
+             | Some (out, notice) -> (out, Some notice)
+             | None ->
+                 (* BlockTool shows the part error as-is, denied
+                    included *)
+                 (output, error_message)
+           in
            let body =
              match command with
-             | None ->
+             | None | Some "" ->
                  [
-                   ( "Writing command…",
+                   ( "Writing command\u{2026}",
                      if running || status = "streaming" then
                        spinner_line ~color ~theme ~animations ~frame
-                         ~fg:theme.Tui_theme.text_base "Writing command…"
+                         ~fg:theme.Tui_theme.text_base
+                         "Writing command\u{2026}"
                      else
                        styled ~color theme.Tui_theme.text_muted
-                         "Writing command…" );
+                         "Writing command\u{2026}" );
                  ]
              | Some command ->
                  let prefix =
@@ -4262,8 +4391,19 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                  let shown =
                    (if running then "" else "$ ") ^ prefix ^ command
                  in
+                 let out =
+                   if status = "streaming" then ""
+                   else trim (Tui_util.strip_ansi shown_output)
+                 in
+                 let max_chars =
+                   10 * max 20 (width - 8 - if running then 2 else 0)
+                 in
+                 let collapsed_input, collapsed_output, _overflow =
+                   Tui_util.collapse_shell_output shown out 10 max_chars
+                 in
                  let command_lines =
-                   wrap (max 1 (width - 7)) shown
+                   wrap (max 1 (width - if running then 7 else 5))
+                     collapsed_input
                    |> filteri_tail (fun i _ -> i < 2)
                    |> mapi_tail (fun i l ->
                           ( l,
@@ -4272,57 +4412,117 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                                 ~fg:theme.Tui_theme.text_base l
                             else styled ~color theme.Tui_theme.text_base l ))
                  in
-                 let out = trim output in
                  let output_lines =
-                   if out = "" then []
+                   if collapsed_output = "" then []
                    else
                      (* ShellDisplay box gap=1 *)
                      ("", "")
-                     :: (collapse_output out 10
+                     :: (String.split_on_char '\n' collapsed_output
                          |> plain_body ~color ~theme
                               ~fg:theme.Tui_theme.text_muted)
                  in
                  append_tail command_lines output_lines
            in
            let body =
-             match (failed, error_message) with
-             | true, Some message ->
-                 body
-                 |> fun lines ->
-                 append_tail lines
-                   (plain_body ~color ~theme
-                      ~fg:theme.Tui_theme.text_feedback_error.base
-                      (String.split_on_char '\n' message))
-             | _ -> body
+             if
+               status = "completed"
+               && json_string metadata "status" = Some "running"
+             then
+               (* StatusBadge raised: " Background " *)
+               append_tail body
+                 [
+                   ("", "");
+                   ( " Background ",
+                     Tui_theme.style ~enabled:color
+                       ~fg:theme.Tui_theme.text_muted
+                       ~bg:
+                         (Tui_theme.decrease theme
+                            theme.Tui_theme.background_raised_base 1)
+                       " Background " );
+                 ]
+             else body
+           in
+           let body =
+             match shown_error with
+             | Some message ->
+                 (* BlockTool gap=1 before the error text *)
+                 append_tail body
+                   (("", "")
+                    :: plain_body ~color ~theme
+                         ~fg:theme.Tui_theme.text_feedback_error.base
+                         (String.split_on_char '\n'
+                            (Tui_util.strip_ansi message)))
+             | None -> body
            in
            block_tool_lines ~color ~theme ~width body
        | "read" ->
            let path = str "path" in
+           (* Read: the range shows when offset or limit is present
+              at all; finiteNumber(...) || 1 / || 0 fill the rest *)
            let range =
-             match (json_number input "offset", json_number input "limit") with
-             | None, None -> ""
-             | offset, limit ->
-                 let start =
-                   match offset with Some o when o <> 0. -> int_of_float o | _ -> 1
-                 in
-                 Printf.sprintf ":%d-%s" start
-                   (match limit with
-                    | Some l when l <> 0. ->
-                        string_of_int (start + int_of_float l - 1)
-                    | _ -> "")
+             if
+               List.assoc_opt "offset" input = None
+               && List.assoc_opt "limit" input = None
+             then ""
+             else
+               let start =
+                 match json_number input "offset" with
+                 | Some o when o <> 0. -> int_of_float o
+                 | _ -> 1
+               in
+               let limit_present =
+                 match List.assoc_opt "limit" input with
+                 | Some (Message.Int 0) -> false
+                 | Some (Message.Float 0.) -> false
+                 | Some (Message.Bool false) | Some Message.Null | None ->
+                     false
+                 | Some (Message.String "") -> false
+                 | Some _ -> true
+               in
+               Printf.sprintf ":%d-%s" start
+                 (if limit_present then
+                    let limit =
+                      match json_number input "limit" with
+                      | Some l -> int_of_float l
+                      | None -> 0
+                    in
+                    string_of_int (start + limit - 1)
+                  else "")
            in
-           row ~icon:"→" ~pending:"Reading file…" ~complete:(path <> None)
-             ~spinner:(status = "running")
-             ("Read " ^ opt path ^ range)
+           let rows =
+             row ~icon:"→" ~pending:"Reading file…"
+               ~complete:(match path with Some p -> p <> "" | None -> false)
+               ~spinner:(status = "running")
+               ("Read " ^ opt path ^ range)
+           in
+           (* Read: instruction files loaded by a completed read *)
+           let loaded =
+             if status <> "completed" then []
+             else
+               match List.assoc_opt "loaded" metadata with
+               | Some (Message.Array items) ->
+                   filter_map_tail
+                     (function Message.String p -> Some p | _ -> None)
+                     items
+               | _ -> []
+           in
+           append_tail rows
+             (map_tail
+                (fun filepath ->
+                  "   "
+                  ^ styled ~color theme.Tui_theme.text_muted
+                      ("↳ Loaded " ^ filepath))
+                loaded)
        | "glob" ->
            let pattern = str "pattern" in
            let count = json_number metadata "count" in
            row ~icon:"✱" ~pending:"Finding files…"
-             ~complete:(pattern <> None)
+             ~complete:
+               (match pattern with Some p -> p <> "" | None -> false)
              (Printf.sprintf "Glob \"%s\" %s%s" (opt pattern)
                 (match str "path" with
-                 | Some p -> "in " ^ p ^ " "
-                 | None -> "")
+                 | Some p when p <> "" -> "in " ^ p ^ " "
+                 | _ -> "")
                 (match count with
                  | Some c ->
                      Printf.sprintf "(%d %s)" (int_of_float c)
@@ -4332,11 +4532,12 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            let pattern = str "pattern" in
            let matches = json_number metadata "matches" in
            row ~icon:"✱" ~pending:"Searching content…"
-             ~complete:(pattern <> None)
+             ~complete:
+               (match pattern with Some p -> p <> "" | None -> false)
              (Printf.sprintf "Grep \"%s\" %s%s" (opt pattern)
                 (match str "path" with
-                 | Some p -> "in " ^ p ^ " "
-                 | None -> "")
+                 | Some p when p <> "" -> "in " ^ p ^ " "
+                 | _ -> "")
                 (match matches with
                  | Some c ->
                      Printf.sprintf "(%d %s)" (int_of_float c)
@@ -4344,16 +4545,17 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                  | None -> ""))
        | "webfetch" ->
            row ~icon:"%" ~pending:"Fetching from the web…"
-             ~complete:(str "url" <> None)
+             ~complete:
+               (match str "url" with Some u -> u <> "" | None -> false)
              ("WebFetch " ^ opt (str "url"))
        | "websearch" ->
-           let provider = json_string metadata "provider" in
+           let provider = web_search_provider_name (json_string metadata "provider") in
            row ~icon:"◈" ~pending:"Searching web…"
-             ~complete:(str "query" <> None)
+             ~complete:
+               (match str "query" with Some q -> q <> "" | None -> false)
              (Printf.sprintf "%s \"%s\""
-                (match provider with
-                 | Some p -> "Web Search via " ^ p
-                 | None -> "Web Search")
+                (if provider = "" then "Web Search"
+                 else "Web Search via " ^ provider)
                 (opt (str "query")))
        | "write" ->
            if status = "completed" then
@@ -4366,19 +4568,25 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                         styled ~color theme.Tui_theme.text_muted no
                         ^ styled ~color theme.Tui_theme.text_base l ))
              in
+             let diagnostics =
+               diagnostics_lines ~color ~theme metadata
+                 (opt (str "path"))
+             in
+             let body =
+               if diagnostics = [] then code_lines
+               else append_tail code_lines (("", "") :: diagnostics)
+             in
              block_tool_lines ~color ~theme ~width
                ~header:("# Wrote " ^ opt (str "path"))
-               code_lines
+               body
            else
              row ~icon:"←" ~pending:"Preparing write…"
-               ~complete:(str "path" <> None)
+               ~complete:
+                 (match str "path" with Some p -> p <> "" | None -> false)
                ("Write " ^ opt (str "path"))
        | "edit" -> (
            match metadata_files metadata with
-           | (path, patch) :: _ ->
-               let shown_path =
-                 match path with Some p -> p | None -> opt (str "path")
-               in
+           | (_type, path, patch, _additions, _deletions) :: _ ->
                let diff =
                  diff_lines ~color ~theme ~view:diff_view ~wrap:diff_wrap
                    ~width:(max 1 (width - 7)) patch
@@ -4391,21 +4599,117 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                      ( String.make (min (width - 5) (width - 5)) ' ', l ))
                    diff
                in
+               let diagnostics =
+                 diagnostics_lines ~color ~theme metadata
+                   (opt (str "path"))
+               in
+               let body =
+                 if diagnostics = [] then diff
+                 else append_tail diff (("", "") :: diagnostics)
+               in
                block_tool_lines ~color ~theme ~width
-                 ~header:("← Edit " ^ shown_path)
-                 diff
+                 ~header:("← Edit " ^ path)
+                 body
            | [] ->
                let header =
                  match str "path" with
-                 | Some p -> "← Edit " ^ p
-                 | None -> "# Preparing edit…"
+                 | Some p when p <> "" -> "← Edit " ^ p
+                 | _ -> "# Preparing edit…"
                in
                block_tool_lines ~color ~theme ~width ~header [])
        | "patch" -> (
+           (* ApplyPatch: changed files, else applied resources, else
+              the single target named in the patch text *)
+           let applied =
+             match List.assoc_opt "applied" metadata with
+             | Some (Message.Array items) ->
+                 filter_map_tail
+                   (function
+                     | Message.Object fields -> (
+                         match
+                           ( json_string fields "type",
+                             json_string fields "resource" )
+                         with
+                         | Some type_, Some resource
+                           when type_ <> "" && resource <> "" ->
+                             Some (type_, resource)
+                         | _ -> None)
+                     | _ -> None)
+                   items
+             | _ -> []
+           in
+           let targets =
+             (* /\*\*\* (?:Add|Update|Delete) File: ([^\r\n]+)/g,
+                trimmed: the marker may sit anywhere in a line *)
+             match str "patchText" with
+             | None -> []
+             | Some patch ->
+                 let prefixes =
+                   [
+                     "*** Add File: ";
+                     "*** Update File: ";
+                     "*** Delete File: ";
+                   ]
+                 in
+                 let len = String.length patch in
+                 let rec scan i acc =
+                   if i >= len then List.rev acc
+                   else
+                     match
+                       List.find_map
+                         (fun prefix ->
+                           let plen = String.length prefix in
+                           if
+                             i + plen <= len
+                             && String.sub patch i plen = prefix
+                           then Some (i + plen)
+                           else None)
+                         prefixes
+                     with
+                     | Some start when start < len
+                                       && patch.[start] <> '\n'
+                                       && patch.[start] <> '\r' ->
+                         let stop = ref start in
+                         while
+                           !stop < len && patch.[!stop] <> '\n'
+                           && patch.[!stop] <> '\r'
+                         do
+                           incr stop
+                         done;
+                         scan !stop
+                           (trim
+                              (String.sub patch start (!stop - start))
+                           :: acc)
+                     | _ -> scan (i + 1) acc
+                 in
+                 scan 0 []
+           in
            match metadata_files metadata with
+           | [] when applied <> [] ->
+               applied
+               |> concat_map_tail (fun (type_, resource) ->
+                      let label =
+                        if type_ = "add" then "# Created"
+                        else if type_ = "delete" then "# Deleted"
+                        else "← Patched"
+                      in
+                      let fg =
+                        if type_ = "delete" then
+                          theme.Tui_theme.diff.text_removed
+                        else theme.Tui_theme.text_muted
+                      in
+                      "" :: block_tool_lines ~color ~theme ~width
+                              ~header:(label ^ " " ^ resource)
+                              (plain_body ~color ~theme ~fg [ resource ]))
+               |> (function "" :: rest -> rest | lines -> lines)
            | [] ->
-               let header =
+               let label =
                  if status = "error" then "# Patch failed" else "Patching"
+               in
+               let header =
+                 match targets with
+                 | [ target ] -> label ^ " " ^ target
+                 | _ -> label
                in
                block_tool_lines ~color ~theme ~width ~header
                  ~header_fg:
@@ -4415,16 +4719,28 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                  []
            | files ->
                files
-               |> concat_map_tail (fun (path, patch) ->
-                      let diff =
-                        diff_lines ~color ~theme ~view:diff_view ~wrap:diff_wrap
-                          ~width:(max 1 (width - 7)) patch
-                        |> map_tail (fun l ->
-                               (String.make (max 0 (width - 5)) ' ', l))
+               |> concat_map_tail
+                    (fun (type_, path, patch, additions, deletions) ->
+                      let label =
+                        if type_ = "add" then "# Created"
+                        else if type_ = "delete" then "# Deleted"
+                        else "← Patched"
                       in
-                      block_tool_lines ~color ~theme ~width
-                        ~header:("← Patched " ^ opt path)
-                        diff))
+                      let body =
+                        if type_ <> "delete" && contains patch "@@" then
+                          diff_lines ~color ~theme ~view:diff_view
+                            ~wrap:diff_wrap ~width:(max 1 (width - 7)) patch
+                          |> map_tail (fun l ->
+                                 (String.make (max 0 (width - 5)) ' ', l))
+                        else
+                          match change_counts additions deletions with
+                          | Some counts ->
+                              plain_body ~color ~theme [ counts ]
+                          | None -> []
+                      in
+                      "" :: block_tool_lines ~color ~theme ~width
+                              ~header:(label ^ " " ^ path) body)
+               |> (function "" :: rest -> rest | lines -> lines))
        | "subagent" ->
            (* routes/session Subagent: child session from metadata
               (sessionID/sessionId), else the continuation input
@@ -4473,7 +4789,9 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                  | _ -> None)
              | None -> None
            in
-           row ~icon ~pending:"Delegating…" ~complete:(description <> None)
+           row ~icon ~pending:"Delegating…"
+             ~complete:
+               (match description with Some d -> d <> "" | None -> false)
              ~spinner:running
              (Printf.sprintf "%s — %s%s%s"
                 (if continuation then "Continue subagent"
@@ -4578,7 +4896,8 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                              json_string fields "status" )
                          with
                          | Some file,
-                           Some (("added" | "deleted" | "modified") as st) ->
+                           Some (("added" | "deleted" | "modified") as st)
+                           when file <> "" ->
                              Some
                                ( file,
                                  st,
@@ -4634,10 +4953,30 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                     "" :: block_tool_lines ~color ~theme ~width
                             ~header:(label ^ " " ^ file) body)
            in
+           (* Execute: a runtime error previews its output, collapsed
+              to 4 lines, under a ↳ marker *)
+           let output_preview =
+             let out = trim (Tui_util.strip_ansi output) in
+             if out = "" || not has_error then []
+             else
+               let preview, _overflow =
+                 Tui_util.collapse_tool_output out 4
+                   (4 * max 20 (width - 6))
+               in
+               String.split_on_char '\n' preview
+               |> mapi_tail (fun i line ->
+                      "   "
+                      ^ styled ~color
+                          theme.Tui_theme.text_feedback_error.base
+                          ((if i = 0 then "↳ " else "  ") ^ line))
+           in
            row ~icon ~pending:"execute" ~complete:true
              ~spinner:(status = "streaming" || status = "running")
              "execute"
-           |> fun rows -> append_tail rows (append_tail call_rows file_blocks)
+           |> fun rows ->
+           append_tail rows
+             (append_tail call_rows
+                (append_tail output_preview file_blocks))
        | "todowrite" -> (
            let todos =
              match List.assoc_opt "todos" input with
@@ -4646,13 +4985,17 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                  |> filter_map_tail (function
                       | Message.Object fields ->
                           (match json_string fields "content" with
-                           | Some content ->
-                               Some
-                                 ( content,
-                                   Option.value
-                                     (json_string fields "status")
-                                     ~default:"pending" )
-                           | None -> None)
+                           | Some content when content <> "" ->
+                               let status =
+                                 match json_string fields "status" with
+                                 | Some
+                                     (("pending" | "in_progress"
+                                      | "completed" | "cancelled") as st) ->
+                                     st
+                                 | _ -> "pending"
+                               in
+                               Some (content, status)
+                           | _ -> None)
                       | _ -> None)
              | _ -> []
            in
@@ -4691,13 +5034,13 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            let questions =
              match List.assoc_opt "questions" input with
              | Some (Message.Array items) ->
-                 List.map
+                 filter_map_tail
                    (function
-                     | Message.Object fields ->
-                         Option.value
-                           (json_string fields "question")
-                           ~default:""
-                     | _ -> "")
+                     | Message.Object fields -> (
+                         match json_string fields "question" with
+                         | Some q when q <> "" -> Some q
+                         | _ -> None)
+                     | _ -> None)
                    items
              | _ -> []
            in
@@ -4713,7 +5056,6 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                                 | Message.String value -> Some value
                                 | _ -> None)
                               values
-                        | Message.String value -> [ value ]
                         | _ -> [])
                       items)
              | _ -> None
@@ -4757,7 +5099,8 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
              | Some _ as v -> v
              | None -> str "id"
            in
-           row ~icon:"→" ~pending:"Loading skill…" ~complete:(name <> None)
+           row ~icon:"→" ~pending:"Loading skill…"
+             ~complete:(match name with Some n -> n <> "" | None -> false)
              (Printf.sprintf "Skill \"%s\"" (opt name))
        | _ ->
            (* GenericTool: summary tool [k=v, ...], pending is the
@@ -4782,9 +5125,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
              ^ (if args = [] then ""
                 else " [" ^ String.concat ", " args ^ "]")
            in
-           let summary =
-             replace_all ~pattern:"\n" ~with_:" " summary
-           in
+           let summary = collapse_whitespace summary in
            row
              ~icon:(if status = "error" then "✗" else "✓")
              ~pending:name ~complete:(status = "completed")
@@ -4899,23 +5240,15 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
       in
       let error_lines =
         match error with
-        | Some e when not interrupted && e.type_ = "provider.free-limit" ->
-            (* FreeLimitNotice (routes/session/index.tsx) *)
+        | Some e
+          when not interrupted && retry = None
+               && e.type_ = "provider.free-limit" ->
+            (* FreeLimitNotice (routes/session/index.tsx): the
+               retry-after is jittered on purpose, so no reset
+               time is shown *)
             let muted = styled ~color theme.Tui_theme.text_muted in
             let base = styled ~color theme.Tui_theme.text_base in
-            [
-              "   "
-              ^ muted
-                  ("You've used today's free messages."
-                  ^
-                  match e.retryAfterMs with
-                  | Some retry ->
-                      " They reset at "
-                      ^ Tui_screens.format_reset_time
-                          (Int64.to_float msg_base.Message.time_created
-                          +. float_of_int retry)
-                      ^ "."
-                  | None -> "");
+            [ "   " ^ muted "You've used today's free messages.";
               "   " ^ muted "Upgrade to OpenCode Go \u{2192} "
               ^ base "/connect" ^ muted " \u{00b7} Switch model \u{2192} "
               ^ base "/models";
@@ -4979,11 +5312,15 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
         match retry with
         | Some retry ->
             let seconds =
-              max 0
-                (Int64.to_int
-                   (Int64.div
-                      (Int64.sub retry.at (Message.now_ms ()))
-                      1000L))
+              (* AssistantRetry: ceil((at - now) / 1000), floored
+                 at 0 *)
+              let remaining =
+                Int64.sub retry.at (Message.now_ms ())
+              in
+              if remaining <= 0L then 0
+              else
+                Int64.to_int
+                  (Int64.div (Int64.add remaining 999L) 1000L)
             in
             [
               "   "
@@ -5190,16 +5527,13 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
              | None -> "finished"
            in
            let heading =
-             (if state = Some "completed" || state = None then "↳ " else "! ")
+             (if state = Some "completed" then "↳ " else "! ")
              ^ actor ^ " " ^ status
            in
            let description =
              match source with
              | "codemode" -> Option.value (meta "jobID") ~default:""
-             | "shell" ->
-                 text |> String.split_on_char '\n'
-                 |> List.map trim |> List.filter (fun l -> l <> "")
-                 |> String.concat " "
+             | "shell" -> trim (collapse_whitespace text)
              | _ -> text
            in
            let suffix =
@@ -5264,8 +5598,17 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
           | _ -> None
       in
       let shown = (if running then "" else "$ ") ^ command in
+      let out =
+        trim
+          (Tui_util.strip_ansi
+             (match output with Some o -> o.output | None -> ""))
+      in
+      let collapsed_input, collapsed_output, _overflow =
+        Tui_util.collapse_shell_output shown out 10
+          (10 * max 20 (width - 8 - if running then 2 else 0))
+      in
       let command_lines =
-        wrap (max 1 (width - 7)) shown
+        wrap (max 1 (width - if running then 7 else 5)) collapsed_input
         |> filteri_tail (fun i _ -> i < 2)
         |> map_tail (fun l ->
                ( l,
@@ -5274,24 +5617,21 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
                      ~fg:theme.Tui_theme.text_base l
                  else styled ~color theme.Tui_theme.text_base l ))
       in
-      let out =
-        trim
-          (match output with Some o -> o.output | None -> "")
-      in
       let output_lines =
-        if out = "" then []
+        if collapsed_output = "" then []
         else
           ("", "")
-          :: (collapse_output out 10
+          :: (String.split_on_char '\n' collapsed_output
               |> plain_body ~color ~theme ~fg:theme.Tui_theme.text_muted)
       in
       let error_lines =
         match error with
         | None -> []
         | Some message ->
-            plain_body ~color ~theme
-              ~fg:theme.Tui_theme.text_feedback_error.base
-              [ message ]
+            ("", "")
+            :: plain_body ~color ~theme
+                 ~fg:theme.Tui_theme.text_feedback_error.base
+                 [ message ]
       in
       block_tool_lines ~color ~theme ~width
         (append_tail (append_tail command_lines output_lines) error_lines)
@@ -5329,8 +5669,9 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
             let output = tokens.output +. tokens.reasoning in
             if input +. output <= 0. then ""
             else
-              Printf.sprintf " \u{00b7} %d in \u{00b7} %d out"
-                (int_of_float input) (int_of_float output)
+              Printf.sprintf " \u{00b7} %s in \u{00b7} %s out"
+                (Tui_util.locale_number input)
+                (Tui_util.locale_number output)
       in
       (* compaction_fold experiment (routes/session
          CompactionMessage): only a finished summary folds;
@@ -5862,7 +6203,8 @@ let activity_summary entries closed =
                               json_string fields "status" )
                           with
                           | Some tool_name, Some status
-                            when status <> "running" ->
+                            when status = "completed" || status = "error"
+                                 || status = "interrupted" ->
                               Some tool_name
                           | _ -> None)
                       | _ -> None)
