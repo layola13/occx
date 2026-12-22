@@ -11,9 +11,10 @@
    Gaps fixed:
    - sidebar_hit: the footer location row hits only while the
      sidebar.footer plugin is enabled (render_sidebar gates it).
-   - sidebar context/limit: cost > 0 shows even when infinite
-     ("$∞ spent/subagents"); a NaN/infinite limit left shows
-     "$NaN/$∞ remaining" instead of hiding the section.
+   - sidebar context/limit: a NaN/infinite limit left shows
+     "$NaN/$inf remaining" instead of hiding the section
+     (infinite cost: superseded by par425, sidebar_context.rs
+     finite guards hide it).
    - Intl USD money/formatDollars at huge magnitudes: exact
      grouped digits instead of an overflowing cents count.
    - empty parentID is falsy everywhere it gates: sessionFamily
@@ -69,8 +70,7 @@ let () =
   let rows =
     join (Tui_sidebar.context_section ~color:false ~width:42 infinite)
   in
-  check "infinite cost spent row" (contains rows "$\u{221e} spent");
-  check "infinite subagent row" (contains rows "$\u{221e} subagents");
+  check "infinite cost spent row hidden" (rows = "");
   let nan_cost =
     Tui_sidebar.create_sidebar ~cost:Float.nan ~color_enabled:false ()
   in
@@ -83,7 +83,7 @@ let () =
             ~color_enabled:false ()))
   in
   check "infinite limit remaining"
-    (contains (limit Float.infinity) "$\u{221e} remaining");
+    (contains (limit Float.infinity) "$inf remaining");
   check "NaN limit remaining" (contains (limit Float.nan) "$NaN remaining")
 
 (* --- Intl USD money at huge magnitudes --- *)

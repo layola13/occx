@@ -1166,10 +1166,8 @@ let sidebar_of ?context_limit ?(context_limits = [])
   ignore context_limit;
   let percent =
     match (raw_tokens, limit) with
-    | Some raw_tokens, Some limit when limit > 0 ->
-        Some
-          (int_of_float
-             (Float.round (raw_tokens /. float_of_int limit *. 100.)))
+    | Some raw_tokens, Some limit ->
+        Context_usage.percent_of ~raw_tokens ~limit
     | _ -> None
   in
   let mcp =
@@ -1682,10 +1680,8 @@ let refresh_sidebar_usage state data =
   (* no selected-model fallback, as in sidebar_of *)
   let percent =
     match (raw_tokens, limit) with
-    | Some raw_tokens, Some limit when limit > 0 ->
-        Some
-          (int_of_float
-             (Float.round (raw_tokens /. float_of_int limit *. 100.)))
+    | Some raw_tokens, Some limit ->
+        Context_usage.percent_of ~raw_tokens ~limit
     | _ -> None
   in
   let sidebar = state.Tui_app.sidebar in

@@ -261,24 +261,21 @@ let rows_of view (field : field) =
         configured @ extra
     | _ -> configured
 
-(* form.tsx answer(): an empty multiselect answer on an optional
-   field is stored as undefined (omitted from the reply), not [].
-   form.tsx answer() looks the key up in the ACTIVE fields
-   (fields().find), so an inactive required twin does not keep
-   the [] and an inactive optional twin does not drop a
-   required field's []. *)
+(* routes/session/form.rs answer(): an empty multiselect answer
+   is stored as undefined (omitted from the reply), not [], when
+   ANY visible field with the key is an optional multiselect
+   (fields().iter().any(...)), so an optional twin drops a
+   required twin's [] and a non-multiselect first twin does not
+   keep it; an inactive twin is not visible and does not count *)
 let set_answer view key value =
   let drop =
     match value with
-    | Json.Array [] -> (
-        match
-          List.find_opt
-            (fun (field : field) -> field.key = key)
-            (active_fields view)
-        with
-        | Some field ->
-            field.type_ = "multiselect" && not field.required
-        | None -> false)
+    | Json.Array [] ->
+        List.exists
+          (fun (field : field) ->
+            field.key = key && field.type_ = "multiselect"
+            && not field.required)
+          (active_fields view)
     | _ -> false
   in
   {
@@ -730,11 +727,13 @@ let set_multiselect_custom view (field : field) next =
   in
   set_answer view field.key (Json.Array values)
 
-(* form.tsx updateCustom: typing in the custom textarea updates
-   the answer live, so closing the edit (esc/up) keeps the typed
-   answer instead of discarding it. *)
+(* routes/session/form.rs update_custom: typing in the custom
+   textarea updates the answer live, so closing the edit
+   (esc/up) keeps the typed answer instead of discarding it.
+   Re-reporting the custom text already stored is a no-op: it
+   does not resurrect an answer a row toggle/pick since removed *)
 let update_custom view (field : field) text =
-  if custom_input view field = text && view.text = text then view
+  if List.assoc_opt field.key view.custom = Some text then { view with text }
   else
     let view =
       if field.type_ = "multiselect" then

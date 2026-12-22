@@ -239,16 +239,15 @@ let () =
   let text = join (Tui_sidebar.onboarding_lines ~width:42 ~height:30 sidebar) in
   check "onboarding connect muted"
     (contains text (fg_param theme.text_muted) && contains text "/connect");
-  (* non-finite spend/limit still show (cost > 0 gate,
-     Intl USD renders $∞; par309) *)
+  (* sidebar_context.rs: a non-finite cost sanitizes away, so
+     alone it hides the section (par425); a non-finite limit
+     left still shows its row *)
   let sidebar =
     Tui_sidebar.create_sidebar ~color_enabled:false ~cost:Float.infinity
       ~subagent_cost:Float.nan ()
   in
-  check "context infinite cost shown"
-    (contains
-       (join (Tui_sidebar.context_section ~width:42 sidebar))
-       "spent");
+  check "context infinite cost hidden"
+    (Tui_sidebar.context_section ~width:42 sidebar = []);
   let sidebar =
     Tui_sidebar.create_sidebar ~color_enabled:false
       ~limit_left:Float.infinity ()

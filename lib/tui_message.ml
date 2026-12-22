@@ -2671,10 +2671,18 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                         character: "[a][ ]" is a shortcut plus a
                         literal "[ ]", not a full reference (the
                         image form already shows it that way);
-                        the collapsed "[a][]" stays a reference *)
-                     if trim label = "" then None
-                     else if lab2 <> "" && trim lab2 = "" then
-                       Some ("", after)
+                        the collapsed "[a][]" stays a reference.
+                        The link text itself may be empty or
+                        whitespace when the reference label is
+                        not: "[][foo]", "[ ][foo]" and the image
+                        forms are full references, while the
+                        collapsed "[][]" / "[ ][]" and a bare
+                        "[]" stay literal, their label being
+                        the empty/whitespace text *)
+                     if lab2 <> "" && trim lab2 = "" then
+                       if trim label = "" then None
+                       else Some ("", after)
+                     else if lab2 = "" && trim label = "" then None
                      else Some (lab2, after2)
                  | None -> None
                else if after < n && text.[after] = ':' then
@@ -2786,10 +2794,15 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
                         if lab2 = "\000def" then
                           span_ctx link_ctx ("[" ^ label ^ "]")
                         else if img then
+                          (* a full-reference image conceals its
+                             label like the link form and the
+                             collapsed/shortcut image forms:
+                             "![alt][foo]" shows just the alt,
+                             not "alt[foo]" (the whitespace-label
+                             fallback above ends the token before
+                             the second bracket, so "![a][ ]"
+                             still shows "a[ ]") *)
                           span_ctx link_ctx (alt_render label ctx)
-                          ^ (if lab2 <> "" then
-                               span_ctx link_ctx ("[" ^ lab2 ^ "]")
-                             else "")
                         else
                           span_ctx link_ctx (label_render label ctx)
                     | Source -> span_ctx link_ctx raw

@@ -3883,15 +3883,33 @@ let format_day ms =
   let tm = Unix.localtime (ms /. 1000.) in
   Printf.sprintf "%s %d" month_abbrev.(tm.Unix.tm_mon) tm.Unix.tm_mday
 
-(* util/usage-limits.ts formatReset: the day, with the time unless
-   it is midnight here, or just the time when that is today *)
+(* dialogs/usage.rs format_reset: the day, with the time unless
+   it is midnight here, or just the time when that is today; an
+   instant with no Zone::Local reading (past the chrono years,
+   an infinite resetsAt) reads "Invalid Date" where the C
+   library reading wrapped it to some other day *)
 let format_reset ?(now_ms = Unix.gettimeofday () *. 1000.) ms =
-  let tm = Unix.localtime (ms /. 1000.) in
-  let today = Unix.localtime (now_ms /. 1000.) in
-  if tm.Unix.tm_year = today.Unix.tm_year && tm.Unix.tm_yday = today.Unix.tm_yday
-  then format_reset_time ms ^ " today"
-  else if tm.Unix.tm_hour = 0 && tm.Unix.tm_min = 0 then format_day ms
-  else format_day ms ^ ", " ^ format_reset_time ms
+  match Tui_dialog.local_at_opt ms with
+  | None -> "Invalid Date"
+  | Some (year, month, day, hour, minute) ->
+      let hour12 = match hour mod 12 with 0 -> 12 | h -> h in
+      let time =
+        Printf.sprintf "%d:%02d %s" hour12 minute
+          (if hour < 12 then "AM" else "PM")
+      in
+      let today =
+        match Tui_dialog.local_at_opt now_ms with
+        | Some (today_year, today_month, today_day, _, _) ->
+            (year, month, day) = (today_year, today_month, today_day)
+        | None -> false
+      in
+      if today then time ^ " today"
+      else
+        let day_text =
+          Printf.sprintf "%s %d" month_abbrev.(month - 1) day
+        in
+        if hour = 0 && minute = 0 then day_text
+        else day_text ^ ", " ^ time
 
 (* util/usage-limits.ts field scans over the raw response body:
    a quoted field name, colon, quoted value; first match wins *)

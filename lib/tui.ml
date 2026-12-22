@@ -880,13 +880,10 @@ let footer_line ?color ?(prefix = []) ?(live_width = 0) ?cost ?(hints = true)
               in
               let percent =
                 match limit with
-                | Some limit when limit > 0 ->
-                    Some
-                      (int_of_float
-                         (Float.round
-                            (usage.raw_tokens
-                            /. float_of_int limit *. 100.)))
-                | _ -> None
+                | Some limit ->
+                    Context_usage.percent_of ~raw_tokens:usage.raw_tokens
+                      ~limit
+                | None -> None
               in
               ( Some usage.tokens,
                 percent,

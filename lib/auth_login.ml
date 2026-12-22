@@ -288,11 +288,11 @@ let is_url text =
   in
   starts "http://" || starts "https://"
 
-(* util/form.ts email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/ -- the
-   domain dot needs text on both sides of SOME dot (".a.b" and
-   "a.." pass, ".com" / "com." / "." do not), and \s is the JS
-   whitespace set (tab, NBSP, FEFF, ...), not just the space.
-   ui/form.rs email() agrees on the dot rule. *)
+(* ui/form.rs email(): [^\s@]+@[^\s@]+\.[^\s@]+ with the
+   domain dot needing text on both sides of SOME dot (".a.b"
+   and "a.." pass, ".com" / "com." / "." do not), where \s is
+   Rust char::is_whitespace (White_Space: NEL U+0085 counts,
+   FEFF does not), not the JS whitespace set. *)
 let valid_email text =
   match String.split_on_char '@' text with
   | [ local; domain ] ->
@@ -304,7 +304,7 @@ let valid_email text =
           dot 0)
       && not
            (List.exists
-              (fun (cp, _) -> Tui_util.is_js_whitespace cp)
+              (fun (cp, _) -> Fuzzy.is_rust_whitespace cp)
               (Tui_util.codepoints text))
   | _ -> false
 
