@@ -1217,6 +1217,97 @@ let write_stored_json path json =
     close_out channel
   with _ -> ()
 
+(* frame/mod.rs layout storage: state/<channel>/tui/layout.json
+   holds the pane widths a drag committed (verticalTabsWidth,
+   sidebarWidth, paneWidth with the older terminalWidth read as
+   its fallback), tabsHidden/tabsHiddenHinted for the vertical
+   rail, and "sidebar" -- the session.sidebar value the toggle
+   last set, which overrides the config until the config itself
+   changes (follow_sidebar_setting clears it to null). Widths
+   read as serde as_u64 cast to u16: a float, a negative or a
+   non-number is no stored width, and an oversized integer
+   wraps. A stored array is an object to storage.rs read(), so
+   an update inserts nothing and writes it back unchanged. *)
+type stored_layout = {
+  vertical_tabs_width : int option;
+  sidebar_stored_width : int option;
+  pane_stored_width : int option;
+  tabs_hidden : bool;
+  tabs_hidden_hinted : bool;
+  sidebar_layout : string option;
+}
+
+let empty_layout =
+  {
+    vertical_tabs_width = None;
+    sidebar_stored_width = None;
+    pane_stored_width = None;
+    tabs_hidden = false;
+    tabs_hidden_hinted = false;
+    sidebar_layout = None;
+  }
+
+let layout_file_path () =
+  let state = (Platform.Paths.of_env Sys.getenv_opt).Platform.Paths.state in
+  Filename.concat state "latest/tui/layout.json"
+
+let layout_width_of_json = function
+  | Some (Json.Number raw) -> (
+      (* as_u64: integer syntax only, no sign, fits u64 *)
+      let digits =
+        String.length raw > 0
+        && String.for_all (fun c -> c >= '0' && c <= '9') raw
+      in
+      if not digits then None
+      else
+        match Int64.of_string_opt raw with
+        | Some value when value >= 0L ->
+            Some (Int64.to_int (Int64.rem value 65536L))
+        | _ -> (
+            (* past i64 but inside u64: reduce the digits *)
+            let rec reduce acc i =
+              if i = String.length raw then acc
+              else
+                reduce
+                  ((acc * 10 + (Char.code raw.[i] - Char.code '0'))
+                   mod 65536)
+                  (i + 1)
+            in
+            if String.length raw > 20 then None
+            else Some (reduce 0 0)))
+  | _ -> None
+
+let layout_of_json = function
+  | Some (Json.Object _ as json) ->
+      let width key = layout_width_of_json (Json.find key json) in
+      {
+        vertical_tabs_width = width "verticalTabsWidth";
+        sidebar_stored_width = width "sidebarWidth";
+        pane_stored_width =
+          (match width "paneWidth" with
+           | Some _ as stored -> stored
+           | None -> width "terminalWidth");
+        tabs_hidden = Json.find "tabsHidden" json = Some (Json.Bool true);
+        tabs_hidden_hinted =
+          Json.find "tabsHiddenHinted" json = Some (Json.Bool true);
+        sidebar_layout =
+          Option.bind (Json.find "sidebar" json) Json.as_string;
+      }
+  | _ -> empty_layout
+
+let load_layout ?path () =
+  let path = Option.value path ~default:(layout_file_path ()) in
+  layout_of_json (read_tabs_file path)
+
+(* save_layout: one key merged into the stored object under the
+   storage lock, other keys surviving; a missing/broken file
+   starts from {}, a stored array takes no insert. *)
+let save_layout_value ?path key value =
+  let path = Option.value path ~default:(layout_file_path ()) in
+  match read_tabs_file path with
+  | Some (Json.Array _ as stored) -> write_stored_json path stored
+  | _ -> write_stored_json path (merge_stored_field path key value)
+
 (* sidebar/footer.tsx storage.store("getting-started",
    {initial:{dismissed:false}}): state/<channel>/tui/
    getting-started.json (context/storage.tsx). *)

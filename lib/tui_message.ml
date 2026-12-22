@@ -6503,10 +6503,7 @@ let diff_lines ?(color = true) ?(theme = Tui_theme.default) ?(view = Auto)
      when the last rows of the widest hunk are on the other
      side. Body rows past a header's declared counts do not
      widen it: the gutter reads the headers only. *)
-  (* ui/diff.rs last_line, not the hunk-header parse: a signed
-     or otherwise malformed range still widens the gutter *)
-  let max_no = Tui_util.diff_last_line patch in
-  let digits = String.length (Int64.to_string max_no) in
+  let digits = Tui_util.diff_gutter_digits patch in
   let gutter no bg =
     let label =
       if no <= 0 then String.make digits ' '

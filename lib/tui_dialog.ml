@@ -984,6 +984,10 @@ let default_commands =
        terminal.close only while the terminal pane is open *)
     cmd ~shortcut:"ctrl+x b" "session.sidebar.toggle" "Show sidebar"
       (I18n.tr "Session");
+    (* frame/mod.rs install_rail_command: titled for where the
+       rail is, listed only while it can toggle *)
+    cmd ~shortcut:"ctrl+x v" "session.tabs.toggle" "Hide tabs"
+      (I18n.tr "Session");
     cmd ~shortcut:"ctrl+x t" "terminal.toggle" "Show terminal pane"
       (I18n.tr "Session");
     cmd ~shortcut:"ctrl+x down" "terminal.select" "Select terminal"
@@ -1221,6 +1225,7 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(has_prompt_text = true) ?(has_stash = true) ?(has_revert = true)
     ?(has_highlights = true)
     ?(has_queued_prompts = true) ?(tabs_enabled = true)
+    ?(tabs_toggle_available = false) ?(tabs_hidden = false)
     ?(settings = []) ?(sessions = [])
     ?(projects = []) ?(filter = "") ?remote_session ?(searching = false)
     () =
@@ -1297,6 +1302,8 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
                  (List.mem item.id
                     [ "session.tab.close"; "session.tab.reopen" ])
                || tabs_enabled)
+           (* frame/mod.rs install_rail_command palette_when *)
+           && (item.id <> "session.tabs.toggle" || tabs_toggle_available)
            (* session-frame.tsx: terminal rows register only while
               session terminals are available; close only while
               the terminal pane is open *)
@@ -1312,6 +1319,8 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
              match item.id with
              | "session.sidebar.toggle" ->
                  if sidebar_open then "Hide sidebar" else "Show sidebar"
+             | "session.tabs.toggle" ->
+                 if tabs_hidden then "Show tabs" else "Hide tabs"
              | "terminal.toggle" ->
                  if terminal_open then "Hide terminal pane"
                  else "Show terminal pane"
@@ -2562,16 +2571,21 @@ let move_section (state : state) direction =
   | _ ->
       let count = List.length sections in
       let current_index =
-        (* moveSection findIndex compares the section name with
-           selected()?.category itself: an uncategorized row
-           (undefined) matches no section, not even the unnamed
-           "" group its rows render under, so it counts as
-           section -1 like a missing selection. Only an explicit
-           "" category finds that section. *)
-        match selected_option state with
+        (* ui/select.rs move_section: the selected row's category
+           unwraps to "" when uncategorized, so it finds the
+           unnamed section its rows render under (the TS
+           findIndex left it at -1; the Rust select does not).
+           Only a selection past the list -- flat.get(selected)
+           is None, as a no-match filter leaves it -- counts as
+           section -1; the clamped selected_option would name
+           the last row's section instead. *)
+        match
+          if state.selected < 0 then None
+          else List.nth_opt options state.selected
+        with
         | None -> -1
-        | Some { category = None; _ } -> -1
-        | Some { category = Some category; _ } ->
+        | Some item ->
+            let category = Option.value item.category ~default:"" in
             let rec find index = function
               | [] -> -1
               | (name, _) :: rest ->
@@ -2840,6 +2854,7 @@ let leader_commands =
     ("m", "model.list");
     ("a", "agent.list");
     ("b", "session.sidebar.toggle");
+    ("v", "session.tabs.toggle");
     ("s", "opencode.status");
     ("x", "session.export");
     ("g", "session.timeline");

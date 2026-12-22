@@ -1248,7 +1248,11 @@ let dialog_options ~(roots : directory_entry list) ~current_directory ~(sessions
              session.project_id = project_id
              &&
              match session.subpath with
-             | Some subpath -> subpath <> "." && subpath <> "/"
+             (* dialogs/worktrees.rs options: a session at its
+                root (subpath None, "", "." or "/") adds no
+                subdirectory row *)
+             | Some subpath ->
+                 subpath <> "" && subpath <> "." && subpath <> "/"
              | None -> false)
       |> List.map (fun (session : session_binding) -> session.directory)
       |> List.filter (fun directory ->

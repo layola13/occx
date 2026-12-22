@@ -171,14 +171,12 @@ let () =
   check "toggle off width" ((Tui_app.layout state).sidebar_width = 0);
   check "toggle off persists hide"
     (action
-    = Tui_app.Setting_changed
-        ("session.sidebar", Tui_dialogs.SString "hide"));
+    = Tui_app.Layout_changed [ ("sidebar", Json.String "hide") ]);
   let state, action = leader_b state in
   check "toggle on width" ((Tui_app.layout state).sidebar_width = 42);
   check "toggle on persists auto"
     (action
-    = Tui_app.Setting_changed
-        ("session.sidebar", Tui_dialogs.SString "auto"));
+    = Tui_app.Layout_changed [ ("sidebar", Json.String "auto") ]);
   (* config hide: no docked sidebar until toggled on *)
   let settings_stored (setting : Tui_dialogs.setting) =
     if setting.path = [ "session"; "sidebar" ] then
@@ -233,8 +231,7 @@ let () =
     (not (Tui_app.layout state).sidebar_overlay);
   check "esc persists hide"
     (action
-    = Tui_app.Setting_changed
-        ("session.sidebar", Tui_dialogs.SString "hide"));
+    = Tui_app.Layout_changed [ ("sidebar", Json.String "hide") ]);
   let state, _ = leader_b state in
   check "overlay reopened" (Tui_app.layout state).sidebar_overlay;
   let state, _ =
@@ -297,7 +294,8 @@ let () =
 
 let () =
   (* toggle replacing a plugin panel: panel closes, sidebar
-     opens, and the config persist still fires *)
+     opens, and the layout persist still fires (par453:
+     layout.json "sidebar", not the config) *)
   let screens =
     {
       Tui_screens.default_data with
@@ -312,8 +310,8 @@ let () =
     ((Tui_app.layout state).sidebar_width = 42);
   check "panel toggle persists auto"
     (action
-    = Tui_app.Plugin_panel_close_setting
-        ("session.sidebar", Tui_dialogs.SString "auto"));
+    = Tui_app.Plugin_panel_close_layout
+        [ ("sidebar", Json.String "auto") ]);
   (* config animations=false from the start: pending title dim *)
   let settings_stored (setting : Tui_dialogs.setting) =
     if setting.path = [ "animations" ] then

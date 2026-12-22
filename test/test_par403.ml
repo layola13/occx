@@ -100,7 +100,8 @@ let () =
   in
   Model_preference.add_recent ~path:nested (model "p" "a");
   check "save creates parent directories" (Sys.file_exists nested);
-  (* moveSection: uncategorized selected row is section -1 *)
+  (* moveSection: uncategorized selected row is the unnamed
+     section (ui/select.rs unwrap_or_default; par451) *)
   let item value category =
     Tui_dialog.make_item ~value ~title:value ?category ()
   in
@@ -121,11 +122,10 @@ let () =
        (Tui_dialog.visible_options dialog)
      = [ "u1"; "u2"; "a1"; "b1" ]);
   let at selected = { dialog with Tui_dialog.selected } in
-  check "uncategorized alt+down lands on first section"
-    ((Tui_dialog.move_section (at 0) 1).selected = 0);
-  (* (-1 - 1 + sections) % sections: the second-to-last section *)
-  check "uncategorized alt+up lands on second-to-last section"
-    ((Tui_dialog.move_section (at 0) (-1)).selected = 2);
+  check "uncategorized alt+down lands on A"
+    ((Tui_dialog.move_section (at 0) 1).selected = 2);
+  check "uncategorized alt+up wraps to B"
+    ((Tui_dialog.move_section (at 0) (-1)).selected = 3);
   check "explicit empty category alt+down lands on A"
     ((Tui_dialog.move_section (at 1) 1).selected = 2);
   check "explicit empty category alt+up wraps to B"

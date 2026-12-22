@@ -47,28 +47,29 @@ let () =
   check "sidebar clamp unchanged"
     (Tui_sidebar.clamp_sidebar_width 42 100 = 36)
 
-(* --- split_added first header decides (ui/diff.rs) --- *)
+(* --- split_added first regex match decides (util/diff.ts;
+   supersedes this line's cli-rs ui/diff.rs reading, par452) --- *)
 
 let () =
   let split = Tui_util.split_added_patch in
   let later = "@@ -0,0 +1,1 @@\n+x\n" in
-  check "malformed count blocks later"
-    (split ("@@ -0,0 +1,x @@\n" ^ later) 10 = None);
-  check "empty count blocks later"
-    (split ("@@ -0,0 +1, @@\n" ^ later) 10 = None);
-  check "double space count blocks later"
-    (split ("@@ -0,0 +1,2  @@\n+x\n+y\n" ^ later) 10 = None);
-  check "missing closing blocks later"
-    (split ("@@ -0,0 +1,2\n+x\n+y\n" ^ later) 10 = None);
-  check "trailing junk count blocks later"
-    (split ("@@ -0,0 +1,1x @@\n" ^ later) 10 = None);
-  (* a Rust usize count accepts a leading '+' *)
-  check "plus count splits"
-    (match split "@@ -0,0 +1,+2 @@\n+x\n+y\n" 10 with
-     | Some [ chunk ] -> chunk.Tui_util.rows = 2
+  check "malformed count skipped for later"
+    (match split ("@@ -0,0 +1,x @@\n" ^ later) 10 with
+     | Some [ chunk ] -> chunk.Tui_util.rows = 1
      | _ -> false);
-  check "plus alone blocks later"
-    (split ("@@ -0,0 +1,+ @@\n" ^ later) 10 = None);
+  check "empty count skipped for later"
+    (split ("@@ -0,0 +1, @@\n" ^ later) 10 <> None);
+  check "double space count skipped for later"
+    (split ("@@ -0,0 +1,2  @@\n+x\n+y\n" ^ later) 10 <> None);
+  check "missing closing skipped for later"
+    (split ("@@ -0,0 +1,2\n+x\n+y\n" ^ later) 10 <> None);
+  check "trailing junk count skipped for later"
+    (split ("@@ -0,0 +1,1x @@\n" ^ later) 10 <> None);
+  (* the TS regex count is \d+ only: a leading '+' never matches *)
+  check "plus count does not split"
+    (split "@@ -0,0 +1,+2 @@\n+x\n+y\n" 10 = None);
+  check "plus alone skipped for later"
+    (split ("@@ -0,0 +1,+ @@\n" ^ later) 10 <> None);
   (* the clean header still splits, prefix kept *)
   check "clean still splits"
     (match split "diff --git a/f b/f\n@@ -0,0 +1,2 @@\n+x\n+y\n" 1 with

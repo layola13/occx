@@ -1679,7 +1679,8 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
        | _ -> [])
     ?variant_current:variant ~model_variants:data.model_variants
     ~themes:data.themes
-    ~theme_name:data.theme_name ~theme_mode:data.theme_mode tui
+    ~theme_name:data.theme_name ~theme_mode:data.theme_mode
+    ~layout:(Tui_sidebar.load_layout ()) tui
   |> fun state ->
   let state = Tui_app.set_plugin_menu_items state (plugin_menu_items_of data) in
   (* startup prompt (args.tsx takePrompt): fills the first composer,
@@ -5884,6 +5885,10 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
          | Mcp_selected _ | Skill_selected _
          | Setting_open_picker _ -> true
          | Setting_changed (id, value) -> (
+             (* frame/mod.rs follow_sidebar_setting: a config
+                change clears the toggle's layout override *)
+             if id = "session.sidebar" then
+               Tui_sidebar.save_layout_value "sidebar" Json.Null;
              match hooks.on_setting_changed id value with
              | Some message, Some revert ->
                  state :=
@@ -6257,6 +6262,17 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
              true
          | Sidebar_todo_open_changed open_ ->
              Tui_sidebar.save_todo_open open_;
+             true
+         | Layout_changed writes ->
+             List.iter
+               (fun (key, value) -> Tui_sidebar.save_layout_value key value)
+               writes;
+             true
+         | Plugin_panel_close_layout writes ->
+             hooks.on_plugin_panel_close ();
+             List.iter
+               (fun (key, value) -> Tui_sidebar.save_layout_value key value)
+               writes;
              true
          | Plugin_panel_close ->
              hooks.on_plugin_panel_close ();

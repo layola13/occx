@@ -110,29 +110,35 @@ let () =
   | Some usage -> check "plain cold start stands" usage.cold_start
   | None -> check "usage present" false
 
-(* --- diff gutter last_line (ui/diff.rs) --- *)
+(* --- diff gutter minDigits (component/patch-diff.tsx;
+   supersedes this line's cli-rs ui/diff.rs last_line, par452) --- *)
 
 let () =
-  let last = Tui_util.diff_last_line in
-  check "plain hunk" (last "@@ -1,2 +3,4 @@\n x\n" = 6L);
-  check "signed old widens" (last "@@ -+1000 +1 @@\n+x\n" = 1000L);
-  check "signed count" (last "@@ -1 +1,+999 @@\n" = 999L);
-  check "negative count" (last "@@ -1000,-5 +1 @@\n" = 994L);
-  check "junk count drops line" (last "@@ -1000,5x +1 @@\n" = 1L);
-  check "overflow drops line"
-    (last "@@ -99999999999999999999 +1 @@\n" = 1L);
-  check "no closing drops line" (last "@@ -1000 +1\n" = 1L);
-  check "floor is one" (last "no hunks\n" = 1L);
-  check "crlf count parses" (last "@@ -1 +1,999 @@\r\n+x\r\n" = 999L);
+  let digits = Tui_util.diff_gutter_digits in
+  check "plain hunk" (digits "@@ -1,2 +3,4 @@\n x\n" = 1);
+  check "widest end" (digits "@@ -1,2 +3,999 @@\n x\n" = 4);
+  check "signed old does not widen"
+    (digits "@@ -+1000 +1 @@\n+x\n" = 1);
+  check "signed count does not widen"
+    (digits "@@ -1 +1,+999 @@\n" = 1);
+  check "negative count does not widen"
+    (digits "@@ -1000,-5 +1 @@\n" = 1);
+  check "junk count drops line" (digits "@@ -1000,5x +1 @@\n" = 1);
+  check "huge start exponent form"
+    (digits "@@ -99999999999999999999 +1 @@\n" = 21);
+  check "no closing drops line" (digits "@@ -1000 +1\n" = 1);
+  check "floor is one" (digits "no hunks\n" = 1);
+  check "crlf count parses" (digits "@@ -1 +1,999 @@\r\n+x\r\n" = 3);
   (* the gutter itself: the signed header is a context row in a
-     four-digit gutter *)
+     one-digit gutter *)
   let rows =
     Tui_message.diff_lines ~color:false ~width:40 "@@ -+1000 +1 @@\n+x\n"
   in
-  check "gutter widened by signed range"
+  check "gutter not widened by signed range"
     (List.exists
        (fun row ->
-         String.length row >= 6 && String.sub row 0 6 = "      ")
+         String.length row >= 3 && String.sub row 0 3 = "   "
+         && not (String.length row >= 6 && String.sub row 0 6 = "      "))
        rows)
 
 (* --- form present-but-empty rows (form.rs view/field_view) --- *)
