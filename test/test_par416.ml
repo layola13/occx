@@ -90,7 +90,9 @@ let () =
   check "image space label unchanged" (md "![a][ ]" = "   a[ ]");
   check "collapsed reference unchanged" (md "[a][]" = "   a");
   check "full reference unchanged" (md "[a][b]" = "   a");
-  check "empty label unchanged" (md "[][b]" = "   []b")
+  (* par424: empty link text with a full-reference label is a
+     reference, concealing like "[a][b]" above *)
+  check "empty label full reference" (md "[][b]" = "   ")
 
 (* --- bare autolink stops at a matched code span --- *)
 let () =
