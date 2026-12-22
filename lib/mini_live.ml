@@ -1100,9 +1100,12 @@ let form_view_lines ~width ~height ~mono (view : Form_present.view) =
     | None -> false
   in
   let message_block =
+    (* mini footers/form.rs paint(): a metadata message that is
+       a string adds its line even when empty (unlike the session
+       form, where an empty message is falsy and shows nothing) *)
     match view.view_message with
-    | Some message when message <> "" -> [ pad_line message ]
-    | _ -> []
+    | Some message -> [ pad_line message ]
+    | None -> []
   in
   let body_block =
     match unsupported with
@@ -1498,6 +1501,9 @@ let panel_footer_lines ~width ~height state panel =
     Mini_service.panel_lines
       ?group_start:
         (if grouped then Some panel.panel_group.group_offset else None)
+      (* footers/mod.rs open_route specs: only the model panel
+         has background=false (no shade, no half-block bottom) *)
+      ~background:(panel.panel_kind <> Panel_model)
       ~width ~height ~mono
       ~title:(panel_title panel.panel_kind) ~count_visible
       ~query:panel.panel_query

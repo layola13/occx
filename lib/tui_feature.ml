@@ -537,145 +537,15 @@ let show_file_tree enabled file_count = enabled && file_count > 0
 let diff_tree_visible_rows ~height ~help =
   max 0 (height - if help then 7 else 4)
 
-(* ui/file-path.tsx truncateFilePath: keep the basename (with its
-   extension) and as many trailing parent segments as fit behind
-   an ellipsis prefix; a segment that only partly fits is cut
-   with its own ellipsis when more than one column remains. *)
-let take_start width text = Tui.truncate width text
-
-let take_end width text =
-  (* grapheme-naive tail take by display width *)
-  let rec drop text =
-    if Tui.text_width text <= width then text
-    else
-      let n = String.length text in
-      if n = 0 then text
-      else
-        let rec start i =
-          if i >= n then n
-          else if Char.code text.[i] land 0xC0 <> 0x80 then i
-          else start (i + 1)
-        in
-        drop (String.sub text (start 1) (n - start 1))
-  in
-  if width <= 0 then "" else drop text
-
-let truncate_basename value max_width =
-  if Tui.text_width value <= max_width then value
-  else if max_width <= 1 then take_start max_width "…"
-  else
-    let dot =
-      let rec find i =
-        if i < 0 then -1
-        else if value.[i] = '.' then i
-        else find (i - 1)
-      in
-      find (String.length value - 1)
-    in
-    let extension =
-      if dot > 0 then String.sub value dot (String.length value - dot)
-      else ""
-    in
-    let extension_width = Tui.text_width extension in
-    if extension_width >= max_width then
-      "…" ^ take_end (max_width - 1) extension
-    else
-      let stem =
-        if extension = "" then value else String.sub value 0 dot
-      in
-      take_start (max_width - extension_width - 1) stem
-      ^ "…" ^ extension
-
-let truncate_file_path value max_width =
-  if max_width <= 0 then ""
-  else if Tui.text_width value <= max_width then value
-  else
-    let is_drive =
-      String.length value >= 3
-      && ((value.[0] >= 'A' && value.[0] <= 'Z')
-          || (value.[0] >= 'a' && value.[0] <= 'z'))
-      && value.[1] = ':'
-      && (value.[2] = '\\' || value.[2] = '/')
-    in
-    let is_unc =
-      String.length value >= 2
-      && ((value.[0] = '\\' && value.[1] = '\\')
-          || (value.[0] = '/' && value.[1] = '/'))
-    in
-    let has_slash = String.contains value '/' in
-    let has_backslash = String.contains value '\\' in
-    let windows = is_drive || is_unc || ((not has_slash) && has_backslash) in
-    let separator =
-      if is_drive then String.make 1 value.[2]
-      else if is_unc && value.[0] = '/' then "/"
-      else if windows then "\\"
-      else "/"
-    in
-    let root, source =
-      if is_drive then
-        ( String.sub value 0 2 ^ separator,
-          String.sub value 3 (String.length value - 3) )
-      else if is_unc then
-        let rest = String.sub value 2 (String.length value - 2) in
-        let split_char = if windows && value.[0] = '\\' then '\\' else '/' in
-        (match
-           String.split_on_char split_char rest
-           |> List.filter (fun part -> part <> "")
-         with
-         | server :: share :: tail ->
-             let root =
-               String.sub value 0 2 ^ server ^ separator ^ share
-               ^ separator
-             in
-             (root, String.concat separator tail)
-         | _ -> (String.sub value 0 2, rest))
-      else if starts_with value "/" then
-        ("/", String.sub value 1 (String.length value - 1))
-      else ("", value)
-    in
-    let segments =
-      (if windows then
-         String.split_on_char '\\' source
-         |> List.concat_map (String.split_on_char '/')
-       else String.split_on_char '/' source)
-      |> List.filter (fun part -> part <> "")
-    in
-    let basename =
-      match List.rev segments with last :: _ -> last | [] -> value
-    in
-    if List.length segments < 2 then
-      let root_width = Tui.text_width root in
-      if root_width >= max_width then take_start max_width root
-      else root ^ truncate_basename basename (max_width - root_width)
-    else
-      let prefix = root ^ "…" ^ separator in
-      let basename_width = max_width - Tui.text_width prefix in
-      if basename_width <= 0 then take_start max_width prefix
-      else
-        let compact = truncate_basename basename basename_width in
-        if compact <> basename then prefix ^ compact
-        else
-          let separator_width = Tui.text_width separator in
-          let rec go selected width = function
-            | [] -> selected
-            | segment :: rest ->
-                let next = Tui.text_width segment + separator_width in
-                if width + next > max_width then
-                  let available = max_width - width - separator_width in
-                  if available > 1 then
-                    (take_start (available - 1) segment ^ "…") :: selected
-                  else selected
-                else go (segment :: selected) (width + next) rest
-          in
-          let parents =
-            List.rev segments |> List.tl |> List.rev
-          in
-          let selected =
-            go [ basename ]
-              (Tui.text_width (prefix ^ basename))
-              (List.rev parents)
-          in
-          prefix ^ String.concat separator selected
+(* ui/file-path.tsx truncateFilePath: the shared implementation
+   in Tui_util (the sidebar footer path uses it too). This module
+   used to carry a second copy whose UNC handling diverged: it
+   treated a lone "//host" or "\\host" as a UNC root and split
+   a mixed-separator UNC ("//host/share\file",
+   "\\host/share/file") on one separator only, while the
+   original unc regex needs host and share and allows either
+   separator between them (file-path.tsx:35-47). *)
+let truncate_file_path = Tui_util.truncate_file_path
 
 (* diff-viewer-file-tree.tsx truncateDirectoryChain: collapsed
    chains drop whole leading segments ("a/b/c/d" -> "…/c/d"). *)
