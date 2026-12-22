@@ -173,6 +173,21 @@ let is_exact_root_fallback session =
       in
       title = fallback
 
+(* util/session-title-fallback.ts withTimestampedFallback:
+   title, else "New|Child session - <created ISO8601 UTC ms>".
+   The sidebar title (routes/session/sidebar.tsx) uses this,
+   not "Untitled session". *)
+let with_timestamped_fallback session =
+  match session.title with
+  | Some title -> title
+  | None ->
+      let tm = Unix.gmtime (Int64.to_float session.time_created /. 1000.) in
+      Printf.sprintf "%s session - %04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+        (if session.parentID = None then "New" else "Child")
+        (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday tm.tm_hour
+        tm.tm_min tm.tm_sec
+        (Int64.to_int (Int64.rem session.time_created 1000L))
+
 let touch session = session.time_updated <- Message.now_ms ()
 
 (* Idempotent by message id: the same admitted prompt can reach

@@ -13,7 +13,9 @@
      minus own, root only) muted;
      shown only with usage or cost > 0.
    - feature-plugins/sidebar/limit.tsx: "Limit" bold,
-     "<dollars> remaining" muted, error color when out/reached.
+     "<formatDollars> remaining" muted, error color when
+     out/reached (integer dollars drop ".00", sub-cent is
+     "<$0.01").
    - feature-plugins/sidebar/mcp.tsx: "MCP" bold with ▼/▶ when more
      than 2 servers, collapsed " (N active[, M error[s]])", rows
      "• name  Connected|Connecting|Error|Disabled|Sign in".
@@ -159,6 +161,14 @@ let mcp_status_label = function
 
 type sidebar = {
   visible : bool;
+  (* component/session-frame.tsx sidebarOpen: set only by an
+     explicit toggle-on. Auto visibility (config session.sidebar
+     = "auto", the default) shows the docked sidebar only when
+     wide; an explicit open also shows it narrow, as an overlay.
+     [visible] mirrors the last toggle for legacy callers. *)
+  open_ : bool;
+  (* config.animations ?? true (sidebar.tsx title_shimmer) *)
+  animations : bool;
   title : string;
   title_pending : bool;
   tokens : int option;
@@ -180,7 +190,8 @@ type sidebar = {
   color_enabled : bool;
 }
 
-let create_sidebar ?(visible = true) ?(title = "Untitled session")
+let create_sidebar ?(visible = true) ?(open_ = false) ?(animations = true)
+    ?(title = "Untitled session")
     ?(title_pending = false) ?tokens ?percent ?cached_percent
     ?(cold_start = false) ?(cost = 0.) ?(subagent_cost = 0.)
     ?limit_left
@@ -189,6 +200,8 @@ let create_sidebar ?(visible = true) ?(title = "Untitled session")
     ?(theme = Tui_theme.default) ?(color_enabled = true) () =
   {
     visible;
+    open_;
+    animations;
     title;
     title_pending;
     tokens;
@@ -210,18 +223,26 @@ let create_sidebar ?(visible = true) ?(title = "Untitled session")
     color_enabled;
   }
 
+(* component/session-frame.tsx sidebarVisible: a child session
+   never shows the sidebar; an explicit open always does;
+   otherwise config session.sidebar "auto" (default) shows it
+   only when wide (width - verticalTabsWidth > 120). The
+   overlay form is shown && not wide. *)
+let sidebar_shown ~is_child ~config_hide ~wide s =
+  (not is_child) && (s.open_ || ((not config_hide) && wide))
+
 let styled ?color (s : sidebar) =
   Tui_theme.style
     ~enabled:(Option.value color ~default:s.color_enabled)
 
 (* One sidebar line: paddingLeft 2, content, right padding to width,
    all on background.raised.base. [visible] is the plain text. *)
-let sidebar_line ?color ~width s fg bold visible =
+let sidebar_line ?color ?(dim = false) ~width s fg bold visible =
   let bg = s.theme.background_raised_base in
   let inner = max 0 (width - 4) in
   let visible = truncate inner visible in
   styled ?color s ~bg (String.make (min 2 width) ' ')
-  ^ styled ?color s ~fg ~bg ~bold visible
+  ^ styled ?color s ~fg ~bg ~bold ~dim visible
   ^ styled ?color s ~bg
       (String.make (max 0 (width - 2 - text_width visible)) ' ')
 
@@ -269,7 +290,8 @@ let limit_section ?color ~width s =
       in
       [
         sidebar_line ?color ~width s s.theme.text_base true "Limit";
-        sidebar_line ?color ~width s fg false (money left ^ " remaining");
+        sidebar_line ?color ~width s fg false
+          (Tui_util.format_dollars left ^ " remaining");
       ]
 
 let mcp_section ?color ~width s =
@@ -580,11 +602,15 @@ let render_sidebar ?color ?(width = sidebar_width) ~height s =
     in
     (* sidebar.tsx title box paddingRight 2 inside padding 2/2,
        scrollbox reserves a cell: wrap at width - 7 *)
+    (* sidebar.tsx: bold title; while the title is pending and
+       animations are off it is DIM instead (with animations on
+       the shimmer keeps the bold base) *)
+    let title_dim = s.title_pending && not s.animations in
     let title =
       wrap_chars (max 1 (width - 8)) s.title
       |> List.map
-           (sidebar_line ?color ~width s s.theme.text_base
-              (not s.title_pending))
+           (sidebar_line ?color ~dim:title_dim ~width s s.theme.text_base
+              (not title_dim))
     in
     (* paddingTop 1, title, paddingBottom 1, content, footer pinned
        to the bottom with paddingTop 1 and paddingBottom 1 *)
@@ -1642,10 +1668,12 @@ let hover_marquee_active ~width state hovered =
 (* Sidebar visibility: <leader>b toggles; escape/ctrl+c close the
    overlay form when the content column is at most 120 wide. *)
 let step_sidebar ~total_width ~tabs_width sidebar = function
-  | Leader_b -> { sidebar with visible = not sidebar.visible }
+  | Leader_b ->
+      let visible = not sidebar.visible in
+      { sidebar with visible; open_ = visible }
   | Escape | Ctrl_c ->
-      if sidebar.visible && total_width - tabs_width <= 120 then
-        { sidebar with visible = false }
+      if sidebar.open_ && total_width - tabs_width <= 120 then
+        { sidebar with visible = false; open_ = false }
       else sidebar
   | _ -> sidebar
 

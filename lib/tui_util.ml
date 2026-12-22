@@ -2026,6 +2026,17 @@ let money amount =
     (if amount < 0. then "-" else "")
     (group (cents / 100)) (cents mod 100)
 
+(* util/usage-limits.ts formatDollars: <$0.01 for a positive
+   sub-cent amount; integer amounts drop the fraction ($5, not
+   $5.00), otherwise two fraction digits. Sidebar Limit uses
+   this, unlike the Context/prompt-footer money above. *)
+let format_dollars amount =
+  if amount > 0. && amount < 0.01 then "<$0.01"
+  else if Float.is_integer amount then
+    let grouped = money amount in
+    String.sub grouped 0 (String.length grouped - 3)
+  else money amount
+
 let format_context_usage tokens percent =
   let value = locale_number (float_of_int tokens) in
   match percent with
