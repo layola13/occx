@@ -20,5 +20,5 @@ let () =
       print_string
         "(-ccopt -static-pie -ccopt -fuse-ld=lld \
          -ccopt \
-         -Wl,-Bstatic,--whole-archive,-lbrotlidec,-lbrotlicommon,-lzstd,--no-whole-archive)"
+         -Wl,-Bstatic,--whole-archive,-l:libbrotlidec-static.a,-l:libbrotlicommon-static.a,-lzstd,--no-whole-archive)"
   | _ -> print_string "()"

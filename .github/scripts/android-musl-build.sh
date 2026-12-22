@@ -8,6 +8,7 @@ apk add --no-cache ocaml dune opam musl-dev gcc build-base linux-headers curl un
 opam init --bare --disable-sandboxing -y
 opam switch create musl ocaml-base-compiler.4.14.1 -y
 opam install -y dune uutf
+ls /usr/lib/libbrotli* /usr/lib/libzstd* || true
 opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
 file _build/default/bin/main.exe _build/default/sqrequest/sqrequest.exe
 # Static sqlite3 CLI from the amalgamation (only
