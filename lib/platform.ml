@@ -75,6 +75,26 @@ let is_wsl =
   && (Sys.getenv_opt "WSL_DISTRO_NAME" <> None
       || Sys.getenv_opt "WSL_INTEROP" <> None)
 
+(* Android/Termux: uname still says Linux and the process/path
+   semantics are POSIX, so [os] stays Linux; what moves is the
+   userland root.  Termux exports PREFIX (its private usr tree)
+   and TERMUX_VERSION; there is no /usr, /bin/sh, /etc/ssl or
+   writable /tmp outside that tree.  Phone-first: the TUI is
+   designed for a small portrait screen plus soft keyboard,
+   tablets just get a bigger terminal. *)
+let termux_prefix_of getenv =
+  match getenv "PREFIX" with
+  | Some prefix
+    when prefix <> ""
+         && (getenv "TERMUX_VERSION" <> None
+            || Filename.basename (Filename.dirname prefix) = "files") ->
+      Some prefix
+  | _ -> None
+
+let termux_prefix = termux_prefix_of Sys.getenv_opt
+let is_termux = termux_prefix <> None
+let is_android = is_termux || Sys.file_exists "/system/bin/linker64"
+
 (* process.platform spelling. *)
 let node_platform =
   match os with
@@ -152,7 +172,14 @@ module Ca = struct
     with
     | Some path -> Env_file path
     | None -> (
-        match bundle_candidates_for os with
+        (* Termux ca-certificates bundle lives under PREFIX;
+           Android has no /etc/ssl bundle to fall back to. *)
+        let termux_candidates =
+          match termux_prefix_of getenv with
+          | Some prefix -> [ prefix ^ "/etc/tls/cert.pem" ]
+          | None -> []
+        in
+        match termux_candidates @ bundle_candidates_for os with
         | [] -> System_store
         | candidates -> Bundle candidates)
 
@@ -2069,7 +2096,12 @@ let argv_for os exists target =
   in
   Option.map (fun program -> [| program; target |]) program
 
-let argv target = argv_for os Sys.file_exists target
+let argv target =
+  match termux_prefix with
+  | Some prefix
+    when Sys.file_exists (prefix ^ "/bin/termux-open-url") ->
+      Some [| "termux-open-url"; target |]
+  | _ -> argv_for os Sys.file_exists target
 end
 
 module Clipboard = struct
@@ -2094,7 +2126,9 @@ let write_commands_for os ~wsl =
           "clip.exe";
         ]
 
-let write_commands () = write_commands_for os ~wsl:is_wsl
+let write_commands () =
+  if is_termux then [ "termux-clipboard-set" ]
+  else write_commands_for os ~wsl:is_wsl
 
 (* A write command as an argv: single-tool commands exec
    directly everywhere; the two Linux flag forms keep the

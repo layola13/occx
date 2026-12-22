@@ -2942,10 +2942,15 @@ let ctx_set_alpn ctx csv =
       Ok ()
 
 let default_ca_paths =
-  [ "/etc/ssl/certs/ca-certificates.crt";
-    "/etc/pki/tls/certs/ca-bundle.crt";
-    "/etc/ssl/cert.pem";
-    "/etc/pki/tls/cert.pem" ]
+  (* Termux (Android) ca-certificates bundle under PREFIX first:
+     Android has no /etc/ssl bundle. *)
+  (match Sys.getenv_opt "PREFIX" with
+   | Some prefix when prefix <> "" -> [ prefix ^ "/etc/tls/cert.pem" ]
+   | _ -> [])
+  @ [ "/etc/ssl/certs/ca-certificates.crt";
+      "/etc/pki/tls/certs/ca-bundle.crt";
+      "/etc/ssl/cert.pem";
+      "/etc/pki/tls/cert.pem" ]
 
 let ctx_require_client_cert ctx ~ca_pem =
   let pem_result =

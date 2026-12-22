@@ -1,0 +1,93 @@
+name: android-termux
+# Android = Termux arm64, phone-first (portrait small screen +
+# soft keyboard; tablets just get a bigger terminal).  Simplest
+# route first, no recompilation: reuse the published
+# linux-arm64 artifact (only libc/libm/ld-linux NEEDED), patch
+# its ELF interpreter to Termux's glibc loader and ship a
+# wrapper.  If this gate passes, no NDK cross-compile and no
+# musl-static relink are needed.  APK is explicitly out of
+# scope for now (see docs/ANDROID.md).
+on:
+  push:
+    branches: [android]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag whose linux-arm64 asset is reused
+        default: v2.6.6-0.1.186
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ inputs.version || 'v2.6.6-0.1.186' }}
+      PREFIX: /data/data/com.termux/files/usr
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch published linux-arm64 artifact (reuse, no rebuild)
+        run: |
+          curl -fsSL -o linux-arm64.tar.gz \
+            "https://github.com/layola13/ococ/releases/download/${VERSION}/opencode-fast-linux-arm64.tar.gz"
+          mkdir -p stage/opencode/bin
+          tar xzf linux-arm64.tar.gz -C stage/opencode/bin \
+            ./opencode-fast ./sqrequest
+          file stage/opencode/bin/opencode-fast
+          readelf -d stage/opencode/bin/opencode-fast | grep NEEDED
+      - name: Patch ELF interpreter to Termux glibc loader
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq patchelf
+          for b in stage/opencode/bin/opencode-fast stage/opencode/bin/sqrequest; do
+            patchelf --set-interpreter "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" \
+                     --set-rpath "$PREFIX/glibc/lib" --force-rpath "$b"
+            strip "$b" || true
+            readelf -l "$b" | grep -A1 INTERP
+          done
+      - name: Wrapper + readme (phone-first install)
+        run: |
+          cat > stage/opencode/opencode <<'EOF'
+          #!/data/data/com.termux/files/usr/bin/sh
+          # Termux exports a bionic LD_PRELOAD (termux-exec) and
+          # LD_LIBRARY_PATH; both poison a glibc process.  Drop
+          # them for opencode itself (its bionic children are
+          # exec'd by absolute PATH lookup and do not need them).
+          unset LD_PRELOAD LD_LIBRARY_PATH
+          dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+          exec "$dir/bin/opencode-fast" "$@"
+          EOF
+          chmod +x stage/opencode/opencode
+          cp docs/ANDROID.md stage/opencode/README-ANDROID.md
+          tar -czf opencode-fast-android-termux-arm64.tar.gz -C stage opencode
+          ls -lh opencode-fast-android-termux-arm64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: special-opencode-fast-android-termux-arm64
+          path: opencode-fast-android-termux-arm64.tar.gz
+  gate:
+    needs: package
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: special-opencode-fast-android-termux-arm64
+      # Real Termux userland (bionic + prefix layout) on a native
+      # arm64 runner: no emulator, no qemu.  Gate shape is the
+      # phone: 44x24 portrait PTY, soft-keyboard-sized input.
+      - name: Termux gate (44x24 phone PTY)
+        run: |
+          docker run --rm -v "$PWD:/work" \
+            -e GATE_COLS=44 -e GATE_ROWS=24 \
+            termux/termux-docker:aarch64 bash -lc '
+              set -e
+              pkg install -y glibc-repo
+              pkg install -y glibc sqlite zstd git ca-certificates python
+              ls -l $PREFIX/glibc/lib/ld-linux-aarch64.so.1
+              mkdir -p $HOME/opencode-test
+              tar xzf /work/opencode-fast-android-termux-arm64.tar.gz \
+                -C $HOME/opencode-test
+              cd $HOME/opencode-test/opencode
+              ./opencode --version
+              ./opencode --help | head -5
+              unset LD_PRELOAD LD_LIBRARY_PATH
+              python3 /work/bench/windows_gate.py \
+                $HOME/opencode-test/opencode/bin/opencode-fast
+            '
