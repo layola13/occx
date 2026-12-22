@@ -2083,6 +2083,10 @@ type data = {
   session_verbosity : string; (* config session.verbosity, default low *)
   session_markdown_source : bool; (* config session.markdown, default rendered *)
   session_tps : bool; (* config session.tps, default true *)
+  (* config session.new_location: "launch" (default) | "inherit"
+     (config/new-session-location.ts) + the launch directory *)
+  session_new_location : string;
+  launch_directory : string;
   experiments_flag_enabled : string -> bool;
   experiments_flag_source_env : string -> bool;
   stash_entries : stash_entry list;
@@ -2152,6 +2156,8 @@ let default_data =
     session_verbosity = "low";
     session_markdown_source = false;
     session_tps = true;
+    session_new_location = "launch";
+    launch_directory = "";
     experiments_flag_enabled = (fun _ -> false);
     experiments_flag_source_env = (fun _ -> false);
     stash_entries = [];
