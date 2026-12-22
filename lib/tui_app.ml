@@ -600,6 +600,14 @@ type state = {
   (* prompt/index.tsx pendingDirectory: home /cd target shown in
      the footer location label until the change settles *)
   pending_directory : string option;
+  (* prompt/move.tsx destination: a worktree selection staged
+     on the home route (selecting New there only stages it; the
+     worktree is created by the next submit, getDirectory) *)
+  move_destination : Worktree.selection option;
+  (* prompt/move.tsx progress: "Creating worktree" /
+     "Creating session" / "Submitting prompt" while a staged
+     or immediate selection is being created *)
+  move_progress : string option;
   (* prompt footer location hover (opens Working directory) *)
   location_hovered : bool;
   (* execute.rs show_given: (title, label) over Execute_panel,
@@ -609,6 +617,19 @@ type state = {
      so the dialog follows the live part while it streams
      (dialog-execute.tsx reads the store object) *)
   execute_part : string option;
+}
+
+(* A home submit carrying a staged move destination: the host
+   creates the selection, then [complete_staged_submit] replays
+   the entry in the fresh session (steer re-enters the Submit
+   path, queue re-enters prompt.queue); [history_before] is the
+   composer history before the entry was appended, since the
+   original records history only after getDirectory succeeds. *)
+type staged_submit = {
+  staged_selection : Worktree.selection;
+  staged_entry : Tui_input.history_entry;
+  staged_history_before : Tui_input.history_entry list;
+  staged_delivery : [ `Steer | `Queue ];
 }
 
 type action =
@@ -665,6 +686,11 @@ type action =
   | Open_selected of Tui_screens.open_target
   | Open_new_worktree of string * string option (* project id, name *)
   | Workspace_selected of Worktree.selection
+  | Workspace_staged_submit of staged_submit
+      (* prompt/index.tsx submitInner getDirectory: the home
+         submit first creates the staged destination, then the
+         entry is resubmitted in the fresh session; on failure
+         the entry is restored and history stays unrecorded *)
   | Workspace_new
   | Workspace_delete of string
   | Workspace_refresh
@@ -3411,6 +3437,8 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       automations = None;
       working_directory_path = None;
       pending_directory = None;
+      move_destination = None;
+      move_progress = None;
       location_hovered = false;
       execute_given = None;
       execute_part = None;
@@ -10899,6 +10927,25 @@ and dispatch_command state command =
       else if (tui state).Tui.model = "" then prompt_model_warning state
       else if model_unavailable state <> None then
         model_unavailable_toast state
+      else if is_home state && state.move_destination <> None then
+        (* submitInner getDirectory runs for queue delivery too:
+           create the staged destination first, then queue in
+           the fresh session (complete_staged_submit) *)
+        let selection = Option.get state.move_destination in
+        let entry = composer_history_entry state in
+        let history_before = state.input.Tui_input.history in
+        let input = Tui_input.reset_composer state.input in
+        ( {
+            (sync_input { state with input }) with
+            move_progress = Some Worktree.move_progress_creating_worktree;
+          },
+          Workspace_staged_submit
+            {
+              staged_selection = selection;
+              staged_entry = entry;
+              staged_history_before = history_before;
+              staged_delivery = `Queue;
+            } )
       else
         (* server commands are queueable (autocomplete queueable):
            session.command with delivery queue admits the
@@ -15192,6 +15239,23 @@ and step_input state key =
           prompt_model_warning state
         else model_unavailable_toast state
       end
+      else if is_home state && state.move_destination <> None then
+        (* submitInner getDirectory: a staged destination is
+           created now, after the argument-slash and agent/model
+           checks, before history.append; failure restores the
+           entry unrecorded (complete/fail_staged_submit) *)
+        let selection = Option.get state.move_destination in
+        ( {
+            (drop_appended state) with
+            move_progress = Some Worktree.move_progress_creating_worktree;
+          },
+          Workspace_staged_submit
+            {
+              staged_selection = selection;
+              staged_entry = entry;
+              staged_history_before = history_before;
+              staged_delivery = `Steer;
+            } )
       else begin
         record_history ();
         (* kept attachments are read back before the shell/normal
@@ -15202,6 +15266,50 @@ and step_input state key =
         | Tui_input.Normal ->
             submit_prompt ~files ~mentions:submitted_mentions state text
       end)
+
+(* prompt/move.tsx finishSubmit + submitInner restore: both
+   outcomes clear the destination and progress and put the
+   entry back in the composer (cursor at the end, history as
+   it was before the submit appended it). Completion replays
+   the submit in the fresh session, which records history and
+   dispatches shell/normal/queue exactly as a typed submit. *)
+let staged_submit_restore state staged =
+  let entry = staged.staged_entry in
+  let input =
+    {
+      state.input with
+      Tui_input.text = entry.text;
+      cursor = String.length entry.text;
+      anchor = None;
+      mode = entry.mode;
+      pasted = entry.pasted;
+      mentions = entry.mentions;
+      files = entry.files;
+      history = staged.staged_history_before;
+      history_index = 0;
+      draft = None;
+      autocomplete = None;
+    }
+  in
+  sync_input
+    {
+      state with
+      input;
+      move_destination = None;
+      move_progress = None;
+    }
+
+let complete_staged_submit state staged =
+  let state = staged_submit_restore state staged in
+  match staged.staged_delivery with
+  | `Steer -> step_input state Tui_input.Enter
+  | `Queue -> dispatch_command state "prompt.queue"
+
+let fail_staged_submit state staged message =
+  show_toast
+    (staged_submit_restore state staged)
+    (Tui_screens.toast_make ~title:Worktree.move_error_create_title
+       ~variant:Tui_screens.Toast_error message)
 
 (* --- connect subview key handling --- *)
 
@@ -18598,7 +18706,37 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
            location label stays left. Shortcut labels read the
            resolved keymap; a side pane owning input dims them. *)
         let left =
-          if not (is_running state) then None
+          if not (is_running state) then
+            (* prompt/footer.tsx status Switch: move progress,
+               then the staged new worktree, then the location
+               label; both staged rows sit at paddingLeft 3 in
+               the accent hue, progress dots muted *)
+            let theme = (tui state).Tui.theme in
+            let accent = Tui_theme.hue_get theme.hue.accent 500 in
+            match state.move_progress with
+            | Some progress ->
+                let glyph =
+                  if animations_enabled state then
+                    List.nth Tui_sidebar.tab_spinner_frames
+                      ((((state.live.frame / 2)
+                         mod List.length Tui_sidebar.tab_spinner_frames)
+                        + List.length Tui_sidebar.tab_spinner_frames)
+                       mod List.length Tui_sidebar.tab_spinner_frames)
+                  else "⋯"
+                in
+                Some
+                  ( "   " ^ glyph ^ " " ^ progress ^ "...",
+                    "   "
+                    ^ styled ?color state ~fg:accent (glyph ^ " " ^ progress)
+                    ^ styled ?color state ~fg:theme.text_muted "..." )
+            | None -> (
+                match state.move_destination with
+                | Some (Worktree.New _) ->
+                    Some
+                      ( "   (new worktree)",
+                        "   "
+                        ^ styled ?color state ~fg:accent "(new worktree)" )
+                | _ -> None)
           else
             let theme = (tui state).Tui.theme in
             let visible =
@@ -26345,14 +26483,32 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                             if name = "" then None else Some name ) )
                     else if panel_kind = Worktree_name then
                       (* dialog-worktree-name.tsx onConfirm:
-                         slugify(value) || Slug.create() *)
+                         slugify(value) || Slug.create();
+                         prompt/move.tsx selectWorkspace: on the
+                         home route New only stages the
+                         destination (the footer shows "(new
+                         worktree)") and the next submit creates
+                         it; in a session it creates at once *)
                       let slug = Worktree.slugify state.rename_text in
-                      ( close_dialog
-                          { state with rename_text = ""; rename_cursor = 0 },
-                        Workspace_selected
-                          (Worktree.New
-                             (if slug = "" then Worktree.slug_create ()
-                              else slug)) )
+                      let selection =
+                        Worktree.New
+                          (if slug = "" then Worktree.slug_create ()
+                           else slug)
+                      in
+                      let state =
+                        close_dialog
+                          { state with rename_text = ""; rename_cursor = 0 }
+                      in
+                      if is_home state then
+                        ( { state with move_destination = Some selection },
+                          Continue )
+                      else
+                        ( {
+                            state with
+                            move_progress =
+                              Some Worktree.move_progress_creating_worktree;
+                          },
+                          Workspace_selected selection )
                     else if panel_kind = Btw_prompt then
                       (* btw.tsx + plugin/api.tsx dialog.prompt: the
                          dialog value is used raw (only slash input

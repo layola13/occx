@@ -6150,11 +6150,22 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
              state := Tui_app.open_dialog !state Tui_app.Workspaces;
              true
          | Workspace_selected selection ->
+             (* prompt/move.tsx selectWorkspace: paint the
+                creating progress before the synchronous
+                creation; finishSubmit clears the staged
+                destination and progress either way *)
+             if (!state).Tui_app.move_progress <> None then
+               draw ~force:true ();
              (match hooks.on_workspace_move !state `Select selection with
               | Ok session ->
                   state :=
                     Tui_app.switch_session
-                      { !state with Tui_app.workspace_recovery = false }
+                      {
+                        !state with
+                        Tui_app.workspace_recovery = false;
+                        move_destination = None;
+                        move_progress = None;
+                      }
                       session
               | Error message ->
                   let title =
@@ -6163,9 +6174,45 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                     | Worktree.Directory _ -> "Failed to move session"
                   in
                   state :=
-                    Tui_app.show_toast !state
+                    Tui_app.show_toast
+                      {
+                        !state with
+                        Tui_app.move_destination = None;
+                        move_progress = None;
+                      }
                       (Tui_screens.toast_make ~title
                          ~variant:Tui_screens.Toast_error message));
+             true
+         | Workspace_staged_submit staged ->
+             (* prompt/index.tsx submitInner getDirectory: paint
+                "Creating worktree..." before the synchronous
+                creation, then "Creating session..." while the
+                entry replays in the fresh session; failure
+                restores the entry unrecorded *)
+             draw ~force:true ();
+             (match
+                hooks.on_workspace_move !state `Select
+                  staged.Tui_app.staged_selection
+              with
+              | Ok session ->
+                  state :=
+                    Tui_app.switch_session
+                      { !state with Tui_app.workspace_recovery = false }
+                      session;
+                  state :=
+                    {
+                      !state with
+                      Tui_app.move_progress =
+                        Some Worktree.move_progress_creating_session;
+                    };
+                  draw ~force:true ();
+                  let next, action =
+                    Tui_app.complete_staged_submit !state staged
+                  in
+                  state := next;
+                  ignore (!execute_action_ref ~idle:false action)
+              | Error message ->
+                  state := Tui_app.fail_staged_submit !state staged message);
              true
          | Workspace_move directory ->
              (match
