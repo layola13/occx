@@ -3092,35 +3092,59 @@ let list_item line =
 type table_align = Align_left | Align_center | Align_right
 
 (* split a table row into cells on unescaped pipes outside code
-   spans; leading/trailing pipe optional *)
+   spans; leading/trailing pipe optional.  A code span protects
+   its pipes only when a closing run of the opening run's length
+   exists later in the row (a double-backtick span holding a pipe
+   is one cell, an unmatched backtick protects nothing), and
+   "\\|" is an escaped backslash followed by a separator, not an
+   escaped pipe. *)
 let split_table_row line =
   let t = trim line in
   let n = String.length t in
   let cells = ref [] in
   let buf = Buffer.create 32 in
-  let rec go i in_code =
-    if i >= n then begin
-      cells := Buffer.contents buf :: !cells
-    end
-    else if t.[i] = '\\' && i + 1 < n && t.[i + 1] = '|' then begin
-      Buffer.add_string buf "\\|";
-      go (i + 2) in_code
+  let ended_sep = ref false in
+  let tick_run i =
+    let rec go j = if j < n && t.[j] = '`' then go (j + 1) else j in
+    go i - i
+  in
+  let has_close i count =
+    let rec go j =
+      if j >= n then false
+      else if t.[j] = '`' then
+        let run = tick_run j in
+        run = count || go (j + run)
+      else go (j + 1)
+    in
+    go i
+  in
+  let rec go i code =
+    if i >= n then cells := Buffer.contents buf :: !cells
+    else if code = 0 && t.[i] = '\\' && i + 1 < n
+            && (t.[i + 1] = '|' || t.[i + 1] = '\\' || t.[i + 1] = '`')
+    then begin
+      Buffer.add_substring buf t i 2;
+      go (i + 2) code
     end
     else if t.[i] = '`' then begin
-      Buffer.add_char buf '`';
-      go (i + 1) (not in_code)
+      let run = tick_run i in
+      Buffer.add_substring buf t i run;
+      if code = 0 then
+        go (i + run) (if has_close (i + run) run then run else 0)
+      else go (i + run) (if run = code then 0 else code)
     end
-    else if t.[i] = '|' && not in_code then begin
+    else if t.[i] = '|' && code = 0 then begin
       cells := Buffer.contents buf :: !cells;
       Buffer.clear buf;
-      go (i + 1) in_code
+      ended_sep := i = n - 1;
+      go (i + 1) code
     end
     else begin
       Buffer.add_char buf t.[i];
-      go (i + 1) in_code
+      go (i + 1) code
     end
   in
-  go 0 false;
+  go 0 0;
   let cells = List.rev !cells in
   let cells =
     match cells with
@@ -3129,10 +3153,7 @@ let split_table_row line =
   in
   let cells =
     match List.rev cells with
-    | last :: rest
-      when trim last = "" && n > 0 && t.[n - 1] = '|'
-           && not (n > 1 && t.[n - 2] = '\\') ->
-        List.rev rest
+    | _last :: rest when !ended_sep -> List.rev rest
     | _ -> cells
   in
   map_tail trim cells
@@ -3569,33 +3590,39 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
           boundary ("<" ^ tag) || boundary ("</" ^ tag))
         [ "pre"; "script"; "style"; "textarea" ]
     then
-      let tag =
-        List.find
-          (fun tag ->
-            let boundary prefix =
-              starts_with prefix lower
-              && (String.length lower = String.length prefix
-                 || String.contains " \t>" lower.[String.length prefix])
-            in
-            boundary ("<" ^ tag) || boundary ("</" ^ tag))
-          [ "pre"; "script"; "style"; "textarea" ]
-      in
-      Some ("</" ^ tag)
+      (* type 1 end condition: a line containing an end tag
+         </pre>, </script>, </style> or </textarea>, which need
+         not match the opener (see html_block_ends) *)
+      Some "\000type1"
     else if
+      (* CommonMark type 6: an opening tag is followed by
+         whitespace, '>', "/>" or end of line, a closing tag by
+         whitespace, '>' or end of line -- <div/foo> and </div/>
+         are paragraph text, not blocks *)
       List.exists
         (fun tag ->
           let open_ = "<" ^ tag and close = "</" ^ tag in
-          (starts_with open_ lower
-           && (String.length lower = String.length open_
-               || String.contains " \t/>"
-                    lower.[String.length open_]))
-          || (starts_with close lower
-              && (String.length lower = String.length close
-                  || String.contains " \t/>"
-                       lower.[String.length close])))
+          let boundary prefix self_closing =
+            starts_with prefix lower
+            && (String.length lower = String.length prefix
+               || String.contains " \t>" lower.[String.length prefix]
+               || (self_closing
+                  && String.length lower > String.length prefix + 1
+                  && lower.[String.length prefix] = '/'
+                  && lower.[String.length prefix + 1] = '>'))
+          in
+          boundary open_ true || boundary close false)
         html_block_tags
     then Some ""
     else None
+  in
+  let html_block_ends terminator line =
+    if terminator = "\000type1" then
+      let lower = String.lowercase_ascii line in
+      List.exists
+        (fun tag -> contains lower ("</" ^ tag ^ ">"))
+        [ "pre"; "script"; "style"; "textarea" ]
+    else terminator <> "" && contains (String.lowercase_ascii line) terminator
   in
   (* Paragraph soft-wrap reflow (CommonMark/opentui markdown):
      consecutive paragraph lines are one paragraph -- soft line
@@ -3636,20 +3663,31 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
         | None -> false)
     | [] -> false
   in
+  (* a trailing backslash run is a hard break only when odd:
+     the last backslash is unescaped, the pairs before it stay
+     literal; an even run is escaped backslashes and soft-wraps *)
+  let trailing_backslash_odd line =
+    let len = String.length line in
+    let rec count i acc =
+      if i >= 0 && line.[i] = '\\' then count (i - 1) (acc + 1) else acc
+    in
+    count (len - 1) 0 mod 2 = 1
+  in
   let hard_break line =
     let len = String.length line in
     (len >= 2 && line.[len - 1] = ' ' && line.[len - 2] = ' ')
-    || (len >= 1 && line.[len - 1] = '\\'
-       && not (len >= 2 && line.[len - 2] = '\\'))
+    || trailing_backslash_odd line
   in
   let para_segment_text lines =
     lines
     |> map_tail (fun line ->
            let t = trim line in
            let len = String.length t in
-           if len >= 1 && t.[len - 1] = '\\'
-              && not (len >= 2 && t.[len - 2] = '\\')
-           then trim (String.sub t 0 (len - 1))
+           (* only a backslash immediately before the newline is
+              the hard-break marker: one before trailing spaces
+              (the two-space break) stays literal *)
+           if trailing_backslash_odd line then
+             trim (String.sub t 0 (len - 1))
            else t)
     |> List.filter (fun t -> t <> "")
     |> String.concat " "
@@ -3768,7 +3806,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
           go None true None ("" :: acc) rest
         else
           let rendered = styled ~color base_fg (Tui.truncate width line) in
-          if terminator <> "" && contains (String.lowercase_ascii line) terminator
+          if html_block_ends terminator line
           then go None false None (rendered :: acc) rest
           else go_html terminator (rendered :: acc) rest
   and go fence prev_blank last_para acc = function
@@ -3801,9 +3839,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                 let rendered =
                   styled ~color base_fg (Tui.truncate width line)
                 in
-                if
-                  terminator <> ""
-                  && contains (String.lowercase_ascii line) terminator
+                if html_block_ends terminator line
                 then go None false None (rendered :: acc) rest
                 else go_html terminator (rendered :: acc) rest
             | None -> go_line prev_blank acc line rest)
@@ -4087,12 +4123,11 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                             ]
                         else
                           let line =
-                            (* hard break: trailing backslash concealed *)
+                            (* hard break: the unescaped trailing
+                               backslash of an odd run is concealed,
+                               escaped pairs stay literal *)
                             let len = String.length line in
-                            if
-                              mode = Rendered && len >= 1
-                              && line.[len - 1] = '\\'
-                              && not (len >= 2 && line.[len - 2] = '\\')
+                            if mode = Rendered && trailing_backslash_odd line
                             then String.sub line 0 (len - 1)
                             else line
                           in
