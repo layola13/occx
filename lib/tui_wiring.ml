@@ -4742,7 +4742,11 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
           Tui_app.layout_of ~width:(Tui_app.width !state) !state
         in
         let strip = if layout.tabs_horizontal then 1 else 0 in
-        let pad = if layout.content_width < 44 then 1 else 2 in
+        let pad =
+          if Tui_app.is_home !state then 2
+          else if layout.content_width < 44 then 1
+          else 2
+        in
         let inner = max 1 (layout.content_width - (2 * pad)) in
         let form_len =
           List.length

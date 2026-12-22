@@ -104,13 +104,15 @@ let () =
   check "child esc goes to parent"
     (action = Tui_app.Activate_session "ses_parent");
 
-  (* --- child + form: the form replaces the picker --- *)
+  (* --- child + global form: the form replaces the picker
+     (forms() lists global only on a child route; the child's
+     own form is answered from the root, see par346) --- *)
   let _parent, child, state = make_family () in
   let state = Tui_app.switch_session state child in
   let state =
     {
       state with
-      Tui_app.form_owner = Some "ses_child";
+      Tui_app.form_owner = Some "global";
       form_prompt =
         Some
           (Form_present.create_view ~title:"FORMZZ" ~fields:[]);

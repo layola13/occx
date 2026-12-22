@@ -3581,27 +3581,33 @@ let clear_leader state =
       { state.live with app = { app with leader = Tui_dialog.Idle } };
   }
 
-(* The pending form renders in its owning session and in every
-   ancestor of it (form.rs SessionForms: the viewed session's
-   subtree asks, with origin/View context), not only in the
-   asker itself. *)
+(* routes/session/index.tsx forms(): a child route lists only
+   the "global" forms (MCP elicitations); a root route lists
+   its own + descendants' + global, so a child's own form is
+   answered from the root and never replaces the child's
+   subagents picker. Home (routes/home.tsx) likewise lists
+   global forms only. *)
+let viewed_is_child state =
+  match (tui state).Tui.session.Session.parentID with
+  | Some parent -> parent <> ""
+  | None -> false
+
+let form_visible_for state owner =
+  owner = "global"
+  || ((not (viewed_is_child state))
+     && (not (is_home state))
+     && in_viewed_subtree state owner)
+
 let visible_form state =
   match (state.form_prompt, state.form_owner) with
-  | Some view, Some owner
-    when owner = "global" || in_viewed_subtree state owner ->
-      Some view
+  | Some view, Some owner when form_visible_for state owner -> Some view
   | Some view, None -> Some view
   | _ -> None
 
-(* routes/session/index.tsx forms(): the "global" owner (MCP
-   elicitation) shows on every session route; a session form
-   shows on its own route and every ancestor's. *)
-let form_visible_for state owner =
-  owner = "global" || in_viewed_subtree state owner
-
-(* The pending permission renders only in its owning session
-   (or an ancestor of the requesting child session, matching
-   permissions() = route + descendants). *)
+(* routes/session/index.tsx permissions(): route + descendants,
+   with descendantSessionIDs empty for a child -- a child route
+   prompts only for its own requests, a grandchild's request
+   prompts at the root (or in the grandchild itself). *)
 let visible_permission state =
   match state.live.Tui_live.permission with
   | None -> None
@@ -3610,8 +3616,8 @@ let visible_permission state =
       let request = pending.Tui_live.request in
       if
         current = request.session_id
-        || state.permission_owner = Some current
-        || in_viewed_subtree state request.session_id
+        || ((not (viewed_is_child state))
+           && in_viewed_subtree state request.session_id)
       then Some pending
       else None
 
@@ -3643,11 +3649,13 @@ let location_unavailable state =
    permission && (composer.open || (parentID && no forms)).
    While it holds the picker replaces the prompt and its footer
    (the Switch's first match), so a child session opens on the
-   subagents picker with no editable prompt, a form in a child
-   hides the picker, and a form under an open root picker stays
-   behind it. The stored open_ flag is only the explicit open:
-   a child's default visibility never sets it, so a form
-   arriving in the child still hides the picker. *)
+   subagents picker with no editable prompt, a global form in
+   a child hides the picker (forms() lists global only there;
+   the child's own form is answered from the root), and a form
+   under an open root picker stays behind it. The stored open_
+   flag is only the explicit open: a child's default visibility
+   never sets it, so a global form arriving in the child still
+   hides the picker. *)
 let session_is_child state =
   match (tui state).Tui.session.Session.parentID with
   | Some parent -> parent <> ""
@@ -12061,11 +12069,13 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
 let on_turn_event state event =
   { state with live = Tui_live.on_turn_event state.live event }
 
-let request_permission state request =
+let request_permission state (request : Permission.request) =
   {
     state with
     live = Tui_live.request_permission state.live request;
-    permission_owner = Some (Session.id (tui state).Tui.session);
+    (* the owner is the requesting session (tui_wiring ask sets
+       the same), not whichever route happens to be viewed *)
+    permission_owner = Some request.session_id;
   }
 
 let tick ?now state =
@@ -16438,7 +16448,12 @@ let form_mouse_step_action state kind ~x ~y =
       let w = width state and h = height state in
       let layout = layout_of ~width:w state in
       let strip = if layout.tabs_horizontal then 1 else 0 in
-      let pad = if layout.content_width < 44 then 1 else 2 in
+      (* home overlay padding is a fixed 2 (routes/home.tsx) *)
+      let pad =
+        if is_home state then 2
+        else if layout.content_width < 44 then 1
+        else 2
+      in
       let inner = max 1 (layout.content_width - (2 * pad)) in
       let form_len =
         List.length
@@ -17321,6 +17336,28 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
       let lines =
         overlay_autocomplete ~prompt_start (autocomplete prompt_start)
           lines
+      in
+      (* routes/home.tsx: a global form (MCP elicitation) overlays
+         the home route -- absolute, bottom 1, paddingLeft/Right
+         2 -- with the prompt disabled under it; it does not
+         replace the prompt in the centered block *)
+      let lines =
+        match visible_form state with
+        | None -> lines
+        | Some view ->
+            let inner = max 1 (width - 4) in
+            let form =
+              form_lines ?color ~height ~width:inner state view
+              |> List.map (fun line -> "  " ^ line ^ "  ")
+            in
+            let form_len = List.length form in
+            let start = height - 1 - form_len in
+            List.mapi
+              (fun i line ->
+                if i >= start && i < height - 1 then
+                  List.nth form (i - start)
+                else line)
+              lines
       in
       (* routes/home.tsx: full-screen background.base *)
       let theme = (tui state).Tui.theme in
@@ -26765,6 +26802,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     bound state "session.interrupt" event
                     && state.input.autocomplete = None
                     && state.input.mode = Tui_input.Normal
+                    (* routes/session/index.tsx: the sidebar
+                       esc/ctrl+c layer is priority 10, above the
+                       prompt interrupt bindings -- esc closes an
+                       open sidebar overlay before arming *)
+                    && not
+                         ((event = `Key (`Escape, [])
+                          || (match event with
+                              | `Key (`ASCII ('c' | 'C'), mods) ->
+                                  Tui_notty.has_mod mods `Ctrl
+                              | _ -> false))
+                         && (layout state).sidebar_overlay)
                     && (is_running state
                        || Session_claim.foreign_active
                             (Session.id (tui state).Tui.session))
@@ -26876,12 +26924,13 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                             Tui_notty.has_mod mods `Ctrl
                         | _ -> false))
                     && state.input.autocomplete = None
-                    && state.input.mode = Tui_input.Normal
                     && (layout state).sidebar_overlay
                   then
                     (* routes/session/index.tsx: escape/ctrl+c
                        close the sidebar overlay (toggleSidebar:
-                       config hide + open cleared) *)
+                       config hide + open cleared); priority 10,
+                       so it also beats exit-shell-mode (priority
+                       1) -- no mode gate here *)
                     let previous = state.settings_stored in
                     let settings_stored candidate =
                       if
@@ -27439,7 +27488,11 @@ let form_cursor state =
         | Some field ->
             let layout = layout state in
             let strip = if layout.tabs_horizontal then 1 else 0 in
-            let pad = if layout.content_width < 44 then 1 else 2 in
+            let pad =
+              if is_home state then 2
+              else if layout.content_width < 44 then 1
+              else 2
+            in
             let inner = max 1 (layout.content_width - (2 * pad)) in
             let form_len =
               List.length
