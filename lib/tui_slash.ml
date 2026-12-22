@@ -22,7 +22,14 @@
      sorted by display. /fmt /form /permission exist only in
      mini/demo.ts (demo mode), not in the real mini or TUI.
    - /q /quit are aliases of /exit; /connect aliases login/auth.
-     There is no /model, /agent, /session, /theme singular. *)
+     The singular /model /agent /session /theme aliases are
+     retained on purpose and must not be deleted.
+   - Gating (keymap reachable commands only): highlights only
+     with release highlights, update only with an updater,
+     restart only with a restartable service, find only with
+     the session-find experiment, redo only with a staged
+     revert, terminal only while session terminals are
+     available. *)
 
 type context = App | Prompt | Session | Feature
 
@@ -90,20 +97,20 @@ let registry =
       (I18n.tr "Rename session") (I18n.tr "Session") "rename";
     cmd ~context:Session "session.timeline" (I18n.tr "Jump to message") (I18n.tr "Session")
       "timeline";
-    cmd ~context:Session "session.find" (I18n.tr "Find in session") (I18n.tr "Session")
+    cmd ~context:Session ~conditional:true "session.find" (I18n.tr "Find in session") (I18n.tr "Session")
       "find";
     cmd ~context:Session "session.fork" (I18n.tr "Fork session") (I18n.tr "Session") "fork";
     cmd ~context:Session "session.compact" (I18n.tr "Compact session") (I18n.tr "Session")
       "compact";
     cmd ~context:Session "session.undo" (I18n.tr "Undo previous message")
       (I18n.tr "Session") "undo";
-    cmd ~context:Session "session.redo" (I18n.tr "Redo") (I18n.tr "Session") "redo";
+    cmd ~context:Session ~conditional:true "session.redo" (I18n.tr "Redo") (I18n.tr "Session") "redo";
     cmd ~context:Session "messages.copy" (I18n.tr "Copy last assistant message")
       (I18n.tr "Session") "copy";
     cmd ~context:Session "session.export" (I18n.tr "Export session transcript")
       (I18n.tr "Session") "export";
     (* component/session-frame.tsx *)
-    cmd ~context:Session "session.terminal" (I18n.tr "New terminal") (I18n.tr "Session")
+    cmd ~context:Session ~conditional:true "session.terminal" (I18n.tr "New terminal") (I18n.tr "Session")
       "terminal";
     (* feature-plugins *)
     cmd ~context:Feature ~arguments:true
@@ -167,8 +174,8 @@ let builtin_server_commands =
   [
     ("goal", "keep working until an objective is met [pause|resume|clear]");
     ( "automation",
-      "create an automation, or list, pause, resume and delete \
-       this project's automations" );
+      "create an automation, or list, update, pause, resume and \
+       delete this project's automations" );
     ("review", "review changes [commit|branch|pr], defaults to uncommitted");
     ("init", "guided AGENTS.md setup");
   ]
@@ -177,8 +184,9 @@ let is_builtin_server_command name =
   List.mem_assoc name builtin_server_commands
 
 let completion_options ?(server = []) ?(plugin = []) ?(in_session = true)
-    ?(goal_enabled = true)
-    ?(highlights = false) ?(update = false) ?(restart = false) () :
+    ?(goal_enabled = true) ?(automation_enabled = true)
+    ?(highlights = false) ?(update = false) ?(restart = false)
+    ?(find = false) ?(redo = false) ?(terminal = true) () :
     Tui_input.completion_option list =
   let enabled c =
     (c.context <> Session || in_session)
@@ -187,6 +195,9 @@ let completion_options ?(server = []) ?(plugin = []) ?(in_session = true)
     | "highlights" -> highlights
     | "update" -> update
     | "restart" -> restart
+    | "find" -> find
+    | "redo" -> redo
+    | "terminal" -> terminal
     | _ -> true
   in
   let builtin =
@@ -210,8 +221,10 @@ let completion_options ?(server = []) ?(plugin = []) ?(in_session = true)
           }
           :: acc)
       server
-      (if goal_enabled then builtin_server_commands
-       else List.filter (fun (name, _) -> name <> "goal") builtin_server_commands)
+      (builtin_server_commands
+       |> List.filter (fun (name, _) ->
+              (goal_enabled || name <> "goal")
+              && (automation_enabled || name <> "automation")))
   in
   let server_options =
     List.map

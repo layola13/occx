@@ -592,6 +592,7 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(terminal_open = false) ?(terminal_available = true)
     ?(has_image_attachments = false) ?(rich_media = false)
     ?(has_prompt_text = true) ?(has_stash = true) ?(has_revert = true)
+    ?(has_highlights = true)
     ?(has_queued_prompts = true) ?(tabs_enabled = true)
     ?(settings = []) ?(sessions = [])
     ?(projects = []) ?(filter = "") ?remote_session ?(searching = false)
@@ -603,6 +604,9 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
            (* app.tsx variant.list: palette only when the current
               model has variants *)
            && (item.id <> "variant.list" || has_variants)
+           (* app.tsx: highlights registers only with release
+              highlights *)
+           && (item.id <> "opencode.highlights" || has_highlights)
            (* routes/session: enabled only with a foldable
               compaction shown (fold experiment on) *)
            && (item.id <> "session.compaction.toggle"

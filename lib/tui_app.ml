@@ -2289,19 +2289,37 @@ let set_candidates state candidates = { state with candidates }
 
 (* autocomplete candidates for the current route: session-route
    slash commands are absent on home (keymap layers register per
-   route in the original) *)
+   route in the original), and gated commands follow their
+   registration/enabled conditions (app.tsx highlights only with
+   release highlights; routes/session find only with the
+   session-find experiment, redo only with a staged revert;
+   feature-plugin commands vanish while their plugin is
+   deactivated). Server (queueable) and external plugin commands
+   are not gated here. *)
 let candidates_for state =
-  if not (is_home state) then state.candidates
-  else
-    {
-      state.candidates with
-      Tui_input.commands =
-        List.filter
-          (fun (o : Tui_input.completion_option) ->
-            o.queueable || o.command_id <> None
-            || not (Tui_slash.is_session_command_name o.value))
-          state.candidates.commands;
-    }
+  let home = is_home state in
+  let gated name =
+    match name with
+    | "find" -> state.screens.experiments_flag_enabled "session-find"
+    | "redo" -> (tui state).Tui.session.Session.revert <> None
+    | "highlights" -> state.screens.highlights_items <> []
+    | "diff" -> not (List.mem "opencode.diff" state.plugin_disabled)
+    | "stats" -> not (List.mem "opencode.stats" state.plugin_disabled)
+    | "btw" -> not (List.mem "opencode.btw" state.plugin_disabled)
+    | "plugins" ->
+        not (List.mem "opencode.plugins" state.plugin_disabled)
+    | _ -> true
+  in
+  {
+    state.candidates with
+    Tui_input.commands =
+      List.filter
+        (fun (o : Tui_input.completion_option) ->
+          o.queueable || o.command_id <> None
+          || (gated o.value
+              && not (home && Tui_slash.is_session_command_name o.value)))
+        state.candidates.commands;
+  }
 let set_commands state commands = { state with commands }
 let set_models state models = { state with models }
 
@@ -4446,7 +4464,21 @@ let palette_dialog_of state ?(filter = "") ?remote_session
     ?(searching = false) () =
   let tui = tui state in
   Tui_dialog.command_palette ~theme:tui.Tui.theme
-    ~color_enabled:tui.Tui.color_enabled ~commands:state.commands
+    ~color_enabled:tui.Tui.color_enabled
+    ~commands:
+      (List.filter
+         (fun (c : Tui_dialog.command) ->
+           match c.id with
+           | "diff.open" ->
+               not (List.mem "opencode.diff" state.plugin_disabled)
+           | "stats.open" ->
+               not (List.mem "opencode.stats" state.plugin_disabled)
+           | "session.aside" ->
+               not (List.mem "opencode.btw" state.plugin_disabled)
+           | "plugins.list" ->
+               not (List.mem "opencode.plugins" state.plugin_disabled)
+           | _ -> true)
+         state.commands)
     ~home:(is_home state)
     ~settings:
       (List.map
@@ -4464,6 +4496,7 @@ let palette_dialog_of state ?(filter = "") ?remote_session
             (Session.history tui.Tui.session))
     ~has_session_find:
       (state.screens.experiments_flag_enabled "session-find")
+    ~has_highlights:(state.screens.highlights_items <> [])
     ~sidebar_open:state.sidebar.visible
     ~terminal_open:state.terminal_active
     ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
@@ -7133,7 +7166,12 @@ let rec dispatch_command state command =
                 match last_user (index + 1) rest with
                 | Some _ as found -> found
                 | None ->
-                    if Message.type_name message = "user" then Some message
+                    (* routes/session undo: last user message with
+                       non-empty trimmed text *)
+                    if
+                      Message.type_name message = "user"
+                      && String.trim (Message.text_of message) <> ""
+                    then Some message
                     else None
         in
         (match last_user 0 history with
@@ -7203,7 +7241,10 @@ let rec dispatch_command state command =
       if List.mem "opencode.diff" state.plugin_disabled then
         (state, Continue)
       else (open_panel state Diff, Continue)
-  | "plugins.list" -> (open_plugins_dialog state, Continue)
+  | "plugins.list" ->
+      if List.mem "opencode.plugins" state.plugin_disabled then
+        (state, Continue)
+      else (open_plugins_dialog state, Continue)
   | "stats.open" ->
       if List.mem "opencode.stats" state.plugin_disabled then
         (state, Continue)
@@ -7371,7 +7412,9 @@ let rec dispatch_command state command =
   | "service.restart" -> (state, Command "service.restart")
   | "location.reload" -> (state, Command "location.reload")
   | "session.aside" ->
-      if is_home state then
+      if List.mem "opencode.btw" state.plugin_disabled then
+        (state, Continue)
+      else if is_home state then
         ( show_toast state
             (Tui_screens.toast_make ~variant:Tui_screens.Toast_warning
                "Open a session first"),
@@ -9013,7 +9056,9 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
                   Continue )
               else (state, Command ("session.cd:" ^ args))
           | "session.aside" ->
-              if is_home state then
+              if List.mem "opencode.btw" state.plugin_disabled then
+                (state, Continue)
+              else if is_home state then
                 ( show_toast state
                     (Tui_screens.toast_make
                        ~variant:Tui_screens.Toast_warning

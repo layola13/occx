@@ -19080,6 +19080,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
     Tui_wiring.data_of ~light ~directory
       ~goal_enabled:
         (Plugin.builtin_enabled_of_config ctx.config Goal.plugin_id)
+      ~automation_enabled:(ctx.config.Config.automations <> Some false)
       ~mcp_servers:(mcp_servers ())
       ~skills:
         (if light then Tui_dialogs.Loaded []
@@ -24615,7 +24616,7 @@ let server_command_registry ctx ~directory ~mcp_registry =
            subagent = None;
            description =
              Some
-               "create an automation, or list, pause, resume \
+               "create an automation, or list, update, pause, resume \
                 and delete this project's automations";
          });
   List.iter

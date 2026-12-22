@@ -89,12 +89,13 @@ let () =
   (* /goal submits through the transport so the kickoff drives a
      turn instead of sitting in history *)
   assert (action = Tui_app.Submit "/goal ship it");
-  (* /new switches to a fresh session with toast *)
+  (* /new switches to a fresh session (app.tsx session.new:
+     navigate home, no toast) *)
   let state = fresh () in
   let before = Session.id (Tui_app.tui state).Tui.session in
   let state, _ = type_enter state "/new" in
   assert (Session.id (Tui_app.tui state).Tui.session <> before);
-  assert (state.Tui_app.toast = Some "New session");
+  assert (state.Tui_app.toast = None);
   (* /sessions dialog shows at least the current session *)
   let state, _ = type_enter (fresh ()) "/sessions" in
   assert (contains (render state) "Search sessions");
@@ -113,10 +114,20 @@ let () =
       let _, action = Tui_app.submit_prompt (fresh ()) cmd in
       assert (action = Tui_app.Continue))
     [ "/undo"; "/redo" ];
-  (* compact/diff/plugins/stats/terminal open dedicated panels *)
+  (* compact/terminal run as commands (no panel: routes/session
+     compact fires session.compact, session-frame terminal
+     creates a terminal); diff/stats open panels, plugins a
+     dialog *)
+  List.iter
+    (fun (cmd, expected) ->
+      let _, action = Tui_app.submit_prompt (fresh ()) cmd in
+      assert (action = Tui_app.Command expected))
+    [ ("/compact", "session.compact"); ("/terminal", "session.terminal") ];
   List.iter
     (fun cmd ->
       let state, _ = Tui_app.submit_prompt (fresh ()) cmd in
       assert (state.Tui_app.panel <> None))
-    [ "/compact"; "/terminal"; "/diff"; "/plugins"; "/stats" ];
+    [ "/diff"; "/stats" ];
+  let state, _ = Tui_app.submit_prompt (fresh ()) "/plugins" in
+  assert (Tui_app.dialog_open state);
   print_endline "test_slash_audit ok"
