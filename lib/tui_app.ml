@@ -16661,11 +16661,13 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
             ]
           in
           if field.type_ = "external" then
-            (* form.tsx external body: title, description, the
-               URL in the action color, then the state line *)
+            (* form.tsx external body: a gap=1 column of title,
+               description, the URL in the action color, then the
+               state line, so a blank row sits between each *)
             (* form.tsx Show when={external().title}: an empty
                title/description is falsy and renders no row *)
-            (match field.title with
+            let external_rows =
+              (match field.title with
              | Some title when title <> "" ->
                  [ row [ seg "  " base; seg (Tui.truncate (max 1 (width - 4)) title) base ] ]
              | _ -> [])
@@ -16706,7 +16708,12 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
                        then theme.Tui_theme.text_feedback_success.base
                        else muted);
                   ];
-              ]
+                ]
+            in
+            List.concat
+              (List.mapi
+                 (fun i line -> if i = 0 then [ line ] else [ blank; line ])
+                 external_rows)
           else if Form_present.textual field then
             heading @ [ blank ]
             @ (if view.text = "" then
@@ -20593,9 +20600,13 @@ let location_hit state ~x ~y =
     | None -> false
     | Some (sidebar_x, sidebar_w) ->
         let strip = if layout.tabs_horizontal then 1 else 0 in
-        Tui_sidebar.sidebar_hit ~width:sidebar_w
+        Tui_sidebar.sidebar_hit ~terminal_height:h ~width:sidebar_w
           ~height:(max 1 (h - strip))
-          { state.sidebar with visible = true }
+          {
+            state.sidebar with
+            visible = true;
+            disabled_sections = state.plugin_disabled;
+          }
           ~x:(x - sidebar_x) ~y:(y - strip)
         = Tui_sidebar.Hit_location
   in
@@ -22593,9 +22604,13 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           | None -> state
           | Some (_sidebar_x, sidebar_w) -> (
               match
-                Tui_sidebar.scrollbar_geometry ~width:sidebar_w
+                Tui_sidebar.scrollbar_geometry ~terminal_height:h ~width:sidebar_w
                   ~height:(h - strip)
-                  { state.sidebar with visible = true }
+                  {
+                    state.sidebar with
+                    visible = true;
+                    disabled_sections = state.plugin_disabled;
+                  }
               with
               | None -> state
               | Some (head, body_height, total, _offset, _thumb_y, thumb_h) ->
@@ -22674,9 +22689,13 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
          | None -> false
          | Some (sidebar_x, sidebar_w) -> (
              match
-               Tui_sidebar.scrollbar_geometry ~width:sidebar_w
+               Tui_sidebar.scrollbar_geometry ~terminal_height:h ~width:sidebar_w
                  ~height:(h - strip)
-                 { state.sidebar with visible = true }
+                 {
+                   state.sidebar with
+                   visible = true;
+                   disabled_sections = state.plugin_disabled;
+                 }
              with
              | None -> false
              | Some (head, body_height, _total, _offset, _thumb_y, _thumb_h) ->
@@ -22692,9 +22711,13 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         ignore sidebar_x;
         let head, body_height, total, _offset, thumb_y, thumb_h =
           Option.get
-            (Tui_sidebar.scrollbar_geometry ~width:sidebar_w
+            (Tui_sidebar.scrollbar_geometry ~terminal_height:h ~width:sidebar_w
                ~height:(h - strip)
-               { state.sidebar with visible = true })
+               {
+                 state.sidebar with
+                 visible = true;
+                 disabled_sections = state.plugin_disabled;
+               })
         in
         let row = y - strip - head in
         let grab =
@@ -23923,7 +23946,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  | Some (sidebar_x, sidebar_w) ->
                      let strip = if layout.tabs_horizontal then 1 else 0 in
                      let body_height = max 1 (h - strip) in
-                     Tui_sidebar.sidebar_hit ~width:sidebar_w
+                     Tui_sidebar.sidebar_hit ~terminal_height:h ~width:sidebar_w
                        ~height:body_height
                        { state.sidebar with visible = true; disabled_sections = state.plugin_disabled }
                        ~x:(x - sidebar_x) ~y:(y - strip)
@@ -24004,7 +24027,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      Tui_sidebar.render_sidebar ~color:false
                        ~terminal_height:h ~width:sidebar_w
                        ~height:body_height
-                       { state.sidebar with visible = true; disabled_sections = state.plugin_disabled }
+                       {
+                         state.sidebar with
+                         visible = true;
+                         disabled_sections = state.plugin_disabled;
+                       }
                    in
                    let find_row needle =
                      let rec go i = function

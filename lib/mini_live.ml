@@ -1337,8 +1337,10 @@ let form_view_lines ~width ~height ~mono (view : Form_present.view) =
                 "up/down select   enter choose   tab next   esc dismiss"
               else "↑↓ select   enter choose   tab next   esc dismiss"
       in
-      (* a short error rides the right end of the hint row *)
-      if view.error = "" || error_long then [ pad_line hint ]
+      (* footer.form.tsx: the error rides the right end of the
+         hint row (truncated) even when a long error also shows
+         wrapped in the content above *)
+      if view.error = "" then [ pad_line hint ]
       else
         let available =
           width - Mini.text_width left - Mini.text_width hint - 1
@@ -1357,10 +1359,11 @@ let form_view_lines ~width ~height ~mono (view : Form_present.view) =
               ^ error);
           ]
   in
+  (* footer.form.tsx compact: the truncated error row shows
+     whenever an error is set, long ones included (they also
+     show wrapped in the content) *)
   let compact_error =
-    if compact && view.error <> "" && not error_long then
-      [ pad_line view.error ]
-    else []
+    if compact && view.error <> "" then [ pad_line view.error ] else []
   in
   gap @ [ title_line ] @ gap @ content @ textarea @ compact_error @ hints
   @ gap
