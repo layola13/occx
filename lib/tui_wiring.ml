@@ -1214,7 +1214,20 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
          = Some true)
       ~context_limits:data.context_limits
       ~cache_support_models:data.cache_support
-      ~tps_show:data.screens.session_tps session
+      ~tps_show:data.screens.session_tps
+      ~animations:
+        (match
+           List.find_opt
+             (fun (setting : Tui_dialogs.setting) ->
+               setting.path = [ "animations" ])
+             Tui_dialogs.settings
+         with
+         | Some setting -> (
+             match data.settings_stored setting with
+             | Some (Tui_dialogs.SBool value) -> value
+             | _ -> true)
+         | None -> true)
+      session
   in
   let sidebar =
     sidebar_of ~sessions:data.sessions
@@ -1546,7 +1559,13 @@ type hooks = {
      whether to keep waking. *)
   on_connect_action : Tui_app.state -> Tui_app.action -> Tui_app.state;
   on_connect_poll : Tui_app.state -> Tui_app.state * bool;
-  on_setting_changed : string -> Tui_dialogs.setting_value -> unit;
+  (* (error, revert lookup): config.update rejection toasts and
+     the stored value reverts (dialog-config.tsx) *)
+  on_setting_changed :
+    string ->
+    Tui_dialogs.setting_value ->
+    string option
+    * (Tui_dialogs.setting -> Tui_dialogs.setting_value option) option;
   on_mcp_toggle : string -> unit;
   on_mcp_sign_in : Tui_app.state -> string -> Tui_app.state;
   on_debug_copy : string -> bool;
@@ -1683,7 +1702,7 @@ let default_hooks =
     on_connect_prompt_warning = (fun state -> state);
     on_connect_action = (fun state _ -> state);
     on_connect_poll = (fun state -> (state, false));
-    on_setting_changed = (fun _ _ -> ());
+    on_setting_changed = (fun _ _ -> (None, None));
     on_mcp_toggle = (fun _ -> ());
     on_mcp_sign_in = (fun state _ -> state);
     on_debug_copy = (fun text -> Tui_effects.copy_to_clipboard text);
@@ -1913,10 +1932,15 @@ let hooks_of_env (env : Tui_data.env) =
       (fun id value ->
         match Tui_effects.find_setting id with
         | Some setting ->
-            config :=
-              Tui_effects.save_setting ~path:config_path !config setting
-                value
-        | None -> ());
+            let next, error =
+              Tui_effects.save_setting_result ~path:config_path !config
+                setting value
+            in
+            config := next;
+            ( error,
+              if error = None then None
+              else Some (Tui_effects.stored_lookup !config) )
+        | None -> (None, None));
     on_experiment_changed =
       (fun id next ->
         config := Tui_data.save_experiment ~path:config_path !config id next);
@@ -4442,8 +4466,17 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
              true
          | Mcp_selected _ | Skill_selected _
          | Setting_open_picker _ -> true
-         | Setting_changed (id, value) ->
-             hooks.on_setting_changed id value;
+         | Setting_changed (id, value) -> (
+             match hooks.on_setting_changed id value with
+             | Some message, Some revert ->
+                 state :=
+                   Tui_app.setting_save_failed !state revert message
+             | Some message, None ->
+                 state :=
+                   Tui_app.show_toast !state
+                     (Tui_screens.toast_make
+                        ~variant:Tui_screens.Toast_error message)
+             | None, _ -> ());
              true
          | Mcp_toggle name ->
              hooks.on_mcp_toggle name;
@@ -4664,9 +4697,18 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
          | Plugin_panel_close ->
              hooks.on_plugin_panel_close ();
              true
-         | Plugin_panel_close_setting (id, value) ->
+         | Plugin_panel_close_setting (id, value) -> (
              hooks.on_plugin_panel_close ();
-             hooks.on_setting_changed id value;
+             match hooks.on_setting_changed id value with
+             | Some message, Some revert ->
+                 state :=
+                   Tui_app.setting_save_failed !state revert message
+             | Some message, None ->
+                 state :=
+                   Tui_app.show_toast !state
+                     (Tui_screens.toast_make
+                        ~variant:Tui_screens.Toast_error message)
+             | None, _ -> ());
              true
          | Workspace_new | Error_back | Toast_action _ -> true
          | Shell_copy (_, text) | Error_copy text ->

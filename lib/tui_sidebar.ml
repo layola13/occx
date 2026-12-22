@@ -701,14 +701,19 @@ type tab = {
 let tab_spinner_frames =
   [ "⠋"; "⠙"; "⠹"; "⠸"; "⠼"; "⠴"; "⠦"; "⠧"; "⠇"; "⠏" ]
 
-let tab_marker ?(frame = 0) tab =
+(* session-tabs.tsx TabIndicator: busy + animations off (or
+   numbers mode) falls back to label(), whose busy case is the
+   spinner's first frame, held still. *)
+let tab_marker ?(frame = 0) ?(animations = true) tab =
   match tab.attention with
   | Some Attention_permission -> "!"
   | Some Attention_question -> "?"
   | None ->
       if tab.busy then
-        List.nth tab_spinner_frames
-          (((frame mod 10) + 10) mod 10)
+        if animations then
+          List.nth tab_spinner_frames
+            (((frame mod 10) + 10) mod 10)
+        else List.hd tab_spinner_frames
       else
         match tab.unread with
         | Some Error_unread -> "●"
@@ -1336,7 +1341,7 @@ let step_tabs state = function
 
 (* Vertical rail: paddingTop 1, gap 1 between tabs; each tab is a
    number+title row and a detail row (compact: one row, ⌕ control). *)
-let render_tabs ?color ?hovered ?(frame = 0) ?(width = sidebar_width) ~height state =
+let render_tabs ?color ?hovered ?(frame = 0) ?(animations = true) ?(width = sidebar_width) ~height state =
   let width = max 1 width and height = max 1 height in
   let theme = state.theme in
   let bg = theme.background_raised_base in
@@ -1364,7 +1369,7 @@ let render_tabs ?color ?hovered ?(frame = 0) ?(width = sidebar_width) ~height st
              if selected || is_hovered then theme.text_base
              else theme.text_muted
            in
-           let marker = tab_marker ~frame tab in
+           let marker = tab_marker ~frame ~animations tab in
            if compact then
              [
                line tab_bg fg selected
@@ -1579,7 +1584,7 @@ let add_at_horizontal ~width state x =
     in
     x >= start && x < start + 3
 
-let render_tabs_horizontal ?color ?hovered ?(frame = 0) ?(marquee_offset = 0) ~width state =
+let render_tabs_horizontal ?color ?hovered ?(frame = 0) ?(animations = true) ?(marquee_offset = 0) ~width state =
   let width = max 1 width in
   let theme = state.theme in
   let enabled = Option.value color ~default:state.color_enabled in
@@ -1608,11 +1613,12 @@ let render_tabs_horizontal ?color ?hovered ?(frame = 0) ?(marquee_offset = 0) ~w
       if selected || is_hovered then theme.text_base else theme.text_muted
     in
     let title = Option.value tab.title ~default:new_session_tab_title in
-    let marker = tab_marker ~frame tab in
+    let marker = tab_marker ~frame ~animations tab in
     let prefix = " " ^ marker ^ " " in
     let title_width = max 1 (cell_width - 3 - if is_hovered then 2 else 0) in
     let title =
-      if is_hovered then marquee_text title title_width marquee_offset
+      if is_hovered && animations then
+        marquee_text title title_width marquee_offset
       else truncate title_width title
     in
     let visible_text = prefix ^ title in

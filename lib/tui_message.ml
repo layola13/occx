@@ -4419,11 +4419,82 @@ let metadata_files metadata =
            | _ -> None)
   | _ -> []
 
+(* util/path.ts normalizePath: identity off win32; on win32
+   win32.normalize(win32.resolve(input with / -> \)) then
+   realpathSync.native when it succeeds. The diagnostics map is
+   keyed by the server's absolute path, so a relative or
+   forward-slash input path must resolve the same way or the
+   lookup misses. *)
+let normalize_win32_path ~cwd input =
+  let slash_to_back s =
+    String.map (fun c -> if c = '/' then '\\' else c) s
+  in
+  let input = slash_to_back input in
+  let cwd = slash_to_back cwd in
+  let is_drive s =
+    String.length s >= 2
+    && ((s.[0] >= 'a' && s.[0] <= 'z') || (s.[0] >= 'A' && s.[0] <= 'Z'))
+    && s.[1] = ':'
+  in
+  let drive_of s = if is_drive s then String.sub s 0 2 else "" in
+  (* split into (root, rest): root is "C:\\", "\\\\server\\share\\"
+     or "" for a still-relative path *)
+  let rec split_root s =
+    if String.length s >= 2 && s.[0] = '\\' && s.[1] = '\\' then
+      let parts =
+        String.split_on_char '\\' s |> List.filter (( <> ) "")
+      in
+      match parts with
+      | server :: share :: rest ->
+          ("\\\\" ^ server ^ "\\" ^ share ^ "\\", rest)
+      | _ -> ("\\\\", parts)
+    else if is_drive s && String.length s >= 3 && s.[2] = '\\' then
+      (drive_of s ^ "\\", String.split_on_char '\\' (String.sub s 3 (String.length s - 3)))
+    else if String.length s >= 1 && s.[0] = '\\' then
+      (* root-relative: current drive *)
+      (drive_of cwd ^ "\\", String.split_on_char '\\' s)
+    else if is_drive s then
+      (* drive-relative C:foo: cwd on that drive, else drive root *)
+      let rest = String.sub s 2 (String.length s - 2) in
+      if drive_of cwd = drive_of s then
+        split_root (cwd ^ "\\" ^ rest)
+      else (drive_of s ^ "\\", String.split_on_char '\\' rest)
+    else if cwd <> "" then split_root (cwd ^ "\\" ^ s)
+    else ("", String.split_on_char '\\' s)
+  in
+  let root, parts = split_root input in
+  let parts =
+    List.fold_left
+      (fun acc part ->
+        match part with
+        | "" | "." -> acc
+        | ".." -> ( match acc with [] -> [] | _ :: rest -> rest)
+        | _ -> part :: acc)
+      [] parts
+    |> List.rev
+  in
+  match parts with
+  | [] -> if root = "" then "." else root
+  | _ -> root ^ String.concat "\\" parts
+
+let normalize_diagnostics_path ?(windows = Platform.is_windows)
+    ?(cwd = Sys.getcwd ()) file_path =
+  if not windows then file_path
+  else
+    let resolved = normalize_win32_path ~cwd file_path in
+    (* realpathSync.native: canonical case/8.3 expansion when the
+       file exists; the resolved path otherwise *)
+    match Unix.realpath resolved with
+    | real -> String.map (fun c -> if c = '/' then '\\' else c) real
+    | exception _ -> resolved
+
 (* routes/session Diagnostics + parseDiagnostics: severity-1 only,
    at most 3, "Error [line+1:character+1] message" in error fg.
-   The lookup key is the input path (normalizePath is identity off
-   win32). *)
-let diagnostics_lines ~color ~theme metadata file_path =
+   line/character are finiteNumber (any finite float, printed as
+   a JS number, not truncated). The lookup key is
+   normalizePath(input.path). *)
+let diagnostics_lines ?windows ?cwd ~color ~theme metadata file_path =
+  let file_path = normalize_diagnostics_path ?windows ?cwd file_path in
   let items =
     match List.assoc_opt "diagnostics" metadata with
     | Some (Message.Object fields) -> (
@@ -4450,12 +4521,15 @@ let diagnostics_lines ~color ~theme metadata file_path =
                  json_number start "character",
                  json_string fields "message" )
              with
-             | Some (Message.Int 1), Some line, Some character, Some message
+             | ( Some (Message.Int 1 | Message.Float 1.),
+                 Some line,
+                 Some character,
+                 Some message )
                when message <> "" ->
                  Some
-                   (Printf.sprintf "Error [%d:%d] %s"
-                      (int_of_float line + 1)
-                      (int_of_float character + 1)
+                   (Printf.sprintf "Error [%s:%s] %s"
+                      (Json.js_number_text (line +. 1.))
+                      (Json.js_number_text (character +. 1.))
                       message)
              | Some (Message.Float 1.), Some line, Some character, Some message
                when message <> "" ->
@@ -4812,7 +4886,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
              in
              let body =
                if diagnostics = [] then code_lines
-               else append_tail code_lines (("", "") :: diagnostics)
+               else append_tail code_lines diagnostics
              in
              block_tool_lines ~color ~theme ~width
                ~header:("# Wrote " ^ opt (str "path"))
@@ -4843,7 +4917,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                in
                let body =
                  if diagnostics = [] then diff
-                 else append_tail diff (("", "") :: diagnostics)
+                 else append_tail diff diagnostics
                in
                block_tool_lines ~color ~theme ~width
                  ~header:("← Edit " ^ path)
