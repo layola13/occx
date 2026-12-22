@@ -53,6 +53,10 @@ type state = {
      and the cost-tier cache-support check *)
   context_limits : (string * int) list;
   cache_support_models : (string * bool) list;
+  (* prompt metadata limitLabel (component/usage.tsx): what the
+     workspace's limits leave for the selected model once it runs
+     low, (text, danger); None while plenty or unlimited *)
+  limit_label : (string * bool) option;
 }
 
 (* routes/home.tsx placeholders *)
@@ -156,21 +160,32 @@ let metadata_line state =
           Printf.sprintf "%s · %s %s" agent (model_label state)
             (provider_label state)
       in
-      (match state.variant with
-       | None -> base
-       | Some variant -> base ^ " · " ^ variant)
+      let base =
+        match state.variant with
+        | None -> base
+        | Some variant -> base ^ " · " ^ variant
+      in
+      (* metadata.tsx: the limit sits after the variant with a
+         gap plus marginLeft, two spaces in text form; it only
+         renders inside the model box *)
+      match state.limit_label with
+      | Some (text, _) when state.model <> "" -> base ^ "  " ^ text
+      | _ -> base
 
 (* component/prompt/metadata.tsx promptMetadataLayout: under
    terminal width 44 the agent and provider drop; candidates
    shed auto first, then the provider; if none fits the row,
    the model truncates (min 9 cells, ellipsis) keeping agent,
-   variant. The usage-limit label is not carried yet. *)
+   variant, then the usage-limit label (two spaces: row gap plus
+   its marginLeft), kept in every candidate and in the truncated
+   suffix. *)
 type metadata_layout = {
   m_agent : string;
   m_auto : bool;
   m_model : string;
   m_provider : string;
   m_variant : string option;
+  m_limit : (string * bool) option;
 }
 
 let metadata_layout_text layout =
@@ -186,6 +201,9 @@ let metadata_layout_text layout =
        else [])
     @ (match layout.m_variant with
        | Some variant when layout.m_model <> "" -> [ "\u{00b7}"; variant ]
+       | _ -> [])
+    @ (match layout.m_limit with
+       | Some (text, _) when layout.m_model <> "" -> [ " " ^ text ]
        | _ -> [])
   in
   String.concat " " parts
@@ -205,6 +223,9 @@ let metadata_measure_text layout =
     @ (match layout.m_variant with
        | Some variant -> [ "\u{00b7}"; variant ]
        | None -> [])
+    @ (match layout.m_limit with
+       | Some (text, _) -> [ " " ^ text ]
+       | None -> [])
   in
   String.concat " " parts
 
@@ -217,6 +238,7 @@ let metadata_layout ~width ~terminal_width state =
         m_model = "";
         m_provider = "";
         m_variant = None;
+        m_limit = None;
       }
   | Normal when state.agent = "" ->
       (* metadata.tsx Show gate: (shell || agent) && (agent ||
@@ -229,6 +251,7 @@ let metadata_layout ~width ~terminal_width state =
         m_model = "";
         m_provider = "";
         m_variant = None;
+        m_limit = None;
       }
   | Normal ->
       let agent = if terminal_width < 44 then "" else agent_label state in
@@ -244,6 +267,7 @@ let metadata_layout ~width ~terminal_width state =
           m_model = model;
           m_provider = provider;
           m_variant = state.variant;
+          m_limit = state.limit_label;
         }
       in
       let candidates =
@@ -263,8 +287,12 @@ let metadata_layout ~width ~terminal_width state =
       | None ->
           let prefix = if agent <> "" then agent ^ " \u{00b7} " else "" in
           let suffix =
-            match state.variant with
-            | Some variant -> " \u{00b7} " ^ variant
+            (match state.variant with
+             | Some variant -> " \u{00b7} " ^ variant
+             | None -> "")
+            ^
+            match state.limit_label with
+            | Some (text, _) -> "  " ^ text
             | None -> ""
           in
           let truncated =
@@ -299,7 +327,7 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
     ?(tps_show = true) ?(debug_turn_tokens = "off") ?(animations = true) ?agent_color_override
     ?agent_index
     ?(auto = false) ?context_limit ?(context_limits = [])
-    ?(cache_support_models = []) session =
+    ?(cache_support_models = []) ?limit_label session =
   {
     session;
     input = "";
@@ -333,6 +361,7 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
     context_limit;
     context_limits;
     cache_support_models;
+    limit_label;
   }
 
 let styled ?color state = Tui_theme.style ~enabled:(Option.value color ~default:state.color_enabled)
@@ -553,7 +582,19 @@ let metadata_segments_layout ?color state layout =
             ^ styled ?color state ~fg:theme.text_feedback_warning.base
                 ~bold:true variant
       in
-      agent ^ model_part ^ variant_part
+      let limit_part =
+        match layout.m_limit with
+        | None -> ""
+        | Some _ when layout.m_model = "" -> ""
+        | Some (text, danger) ->
+            "  "
+            ^ styled ?color state
+                ~fg:
+                  (if danger then theme.text_feedback_error.base
+                   else theme.text_muted)
+                text
+      in
+      agent ^ model_part ^ variant_part ^ limit_part
 
 let metadata_segments ?color state =
   metadata_segments_layout ?color state

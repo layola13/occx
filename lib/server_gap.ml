@@ -13473,7 +13473,41 @@ let handler state (request : Http_server.request)
                      (fun value -> (key, value))
                      (Json.find key state.flags))
                  [ "full_codemode"; "mcp_apps"; "env_secrets" ])))
-  | "experimental.usage.limits" -> Some (loc Json.Null)
+  | "experimental.usage.limits" ->
+      (* handlers/usage.ts: UsageLimits.get, null when the
+         location is not signed in to Console, Unavailable as
+         ServiceUnavailableError service "opencode" *)
+      ignore (sync_credentials state);
+      let credential =
+        !(collection state "credential")
+        |> List.filter (fun item ->
+               string_field item "integrationID" = Some "opencode")
+        |> List.sort (fun a b ->
+               let active item =
+                 Json.find "active" item = Some (Json.Bool true)
+               in
+               match (active a, active b) with
+               | true, false -> -1
+               | false, true -> 1
+               | _ -> 0)
+        |> function
+        | item :: _ ->
+            Option.bind (Json.find "value" item) (fun value ->
+                Result.to_option (Credential.value_of_json value))
+        | [] -> None
+      in
+      let service =
+        Usage_limits.make_service
+          ~credential:(fun () -> Ok credential)
+          ~http:Usage_limits.engine_http ~refresh:(fun _ -> ())
+          ~now_ms:(fun () ->
+            int_of_float (Unix.gettimeofday () *. 1000.))
+      in
+      Some
+        (match Usage_limits.get service with
+         | Ok (Some info) -> loc (Usage_limits.info_to_json info)
+         | Ok None -> loc Json.Null
+         | Error failure -> unavailable "opencode" failure.message)
   | "location.get" ->
       let directory = requested_directory state request in
       let explicit =

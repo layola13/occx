@@ -968,6 +968,17 @@ let usage_no_limits model_name = "No limits apply to " ^ model_name ^ "."
    (I18n.tr "Console limits") when Go exists; a model row's "$X left" footer
    shows only while selected and is error-colored at out/reached.
    Selecting a model row opens DialogUsageModel. *)
+(* DialogUsageModel: every limit on one model, the binding one
+   marked. [limits] are (spent, budget, scope) preformatted. *)
+type usage_model_detail = {
+  model_name : string;
+  left : string option; (* "$X" *)
+  resets : string option;
+  short : bool; (* out / reached: remaining in error color *)
+  reached : bool;
+  limits : (string * string * string) list;
+}
+
 type usage_row = {
   usage_value : string; (* go:<window> or provider/model *)
   usage_title : string;
@@ -980,10 +991,17 @@ type usage_row = {
   usage_left : float option;
   usage_footer_danger : bool;
   usage_footer_selected_only : bool;
+  (* prompt metadata limitLabel (component/usage.tsx): text and
+     danger, present only once the model runs low; the sidebar
+     shows [usage_left] whenever a limit applies, the prompt row
+     only this label *)
+  usage_label : (string * bool) option;
+  (* DialogUsageModel payload for a model row *)
+  usage_detail : usage_model_detail option;
 }
 
 let usage_row ?category ?description ?footer ?left ?(footer_danger = false)
-    ?(footer_selected_only = false) ~value ~title () =
+    ?(footer_selected_only = false) ?label ?detail ~value ~title () =
   {
     usage_value = value;
     usage_title = title;
@@ -993,6 +1011,8 @@ let usage_row ?category ?description ?footer ?left ?(footer_danger = false)
     usage_left = left;
     usage_footer_danger = footer_danger;
     usage_footer_selected_only = footer_selected_only;
+    usage_label = label;
+    usage_detail = detail;
   }
 
 type usage_view =
@@ -1023,17 +1043,6 @@ let usage_dialog ?theme ?color_enabled ~description rows =
     ~title:usage_title ~title_placeholder:"Search models"
     ?description:(if description = "" then None else Some description)
     ~empty_view:usage_empty_text options
-
-(* DialogUsageModel: every limit on one model, the binding one
-   marked. [limits] are (spent, budget, scope) preformatted. *)
-type usage_model_detail = {
-  model_name : string;
-  left : string option; (* "$X" *)
-  resets : string option;
-  short : bool; (* out / reached: remaining in error color *)
-  reached : bool;
-  limits : (string * string * string) list;
-}
 
 (* --- info panel rendering (ui/dialog.tsx DialogLayout) --- *)
 

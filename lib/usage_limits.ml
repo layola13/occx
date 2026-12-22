@@ -344,3 +344,285 @@ let get service =
                          budgets;
                        })))
       | _ -> Ok None)
+
+(* --- schema/usage-limits.ts Info JSON (the usage.limits wire
+   shape): workspace{id,name?,usageURL}, go?{rolling,weekly,
+   monthly} meters {percent,limited,resetsAt ms}, budgets[] with
+   money as plain dollar numbers and resetsAt as epoch ms.
+   Optional fields are omitted, never null. --- *)
+
+let number value =
+  if Float.is_integer value && Float.abs value < 9.007199254740992e15
+  then Json.Number (Printf.sprintf "%.0f" value)
+  else Json.Number (Printf.sprintf "%.17g" value)
+
+let meter_to_json (meter : meter) =
+  Json.Object
+    [
+      ("percent", number meter.percent);
+      ("limited", Json.Bool meter.limited);
+      ("resetsAt", Json.Number (string_of_int meter.resets_at));
+    ]
+
+let budget_to_json (budget : budget) =
+  Json.Object
+    ([
+       ("id", Json.String budget.id);
+       ("limit", number budget.limit);
+       ("spent", number budget.spent);
+       ("scope", Json.String budget.scope);
+       ("per", Json.String budget.per);
+       ("coverage", Json.String budget.coverage);
+       ( "models",
+         Json.Array
+           (List.map
+              (fun (model : budget_model) ->
+                Json.Object
+                  ([
+                     ("providerID", Json.String model.provider_id);
+                     ("modelID", Json.String model.model_id);
+                     ("name", Json.String model.name);
+                   ]
+                  @
+                  match model.spent with
+                  | Some spent -> [ ("spent", number spent) ]
+                  | None -> []))
+              budget.models) );
+       ( "vendors",
+         Json.Array (List.map (fun name -> Json.String name) budget.vendors) );
+     ]
+    @ (match budget.input_price_at_least with
+       | Some price -> [ ("inputPriceAtLeast", number price) ]
+       | None -> [])
+    @ [
+        ("picked", Json.Bool budget.picked);
+        ("shared", Json.Bool budget.shared);
+        ("resetsAt", Json.Number (string_of_int budget.resets_at));
+      ])
+
+let info_to_json (info : info) =
+  Json.Object
+    ([
+       ( "workspace",
+         Json.Object
+           ([
+              ("id", Json.String info.workspace_id);
+            ]
+           @ (match info.workspace_name with
+              | Some name -> [ ("name", Json.String name) ]
+              | None -> [])
+           @ [ ("usageURL", Json.String info.usage_url) ]) );
+     ]
+    @ (match info.go with
+       | Some go ->
+           [
+             ( "go",
+               Json.Object
+                 [
+                   ("rolling", meter_to_json go.rolling);
+                   ("weekly", meter_to_json go.weekly);
+                   ("monthly", meter_to_json go.monthly);
+                 ] );
+           ]
+       | None -> [])
+    @ [
+        ( "budgets",
+          Json.Array (List.map budget_to_json info.budgets) );
+      ])
+
+let meter_of_wire = function
+  | Json.Object fields -> (
+      match
+        ( finite_field fields "percent",
+          bool_field fields "limited",
+          finite_field fields "resetsAt" )
+      with
+      | Some percent, Some limited, Some resets_at
+        when percent >= 0. && percent <= 100. ->
+          Some
+            { percent; limited; resets_at = int_of_float resets_at }
+      | _ -> None)
+  | _ -> None
+
+let budget_of_wire = function
+  | Json.Object fields ->
+      let models =
+        match List.assoc_opt "models" fields with
+        | Some (Json.Array items) ->
+            List.fold_right
+              (fun item acc ->
+                match (item, acc) with
+                | Json.Object model, Some rest -> (
+                    match
+                      ( string_field model "providerID",
+                        string_field model "modelID",
+                        string_field model "name" )
+                    with
+                    | Some provider_id, Some model_id, Some name ->
+                        Some
+                          ({
+                             provider_id;
+                             model_id;
+                             name;
+                             spent = finite_field model "spent";
+                           }
+                          :: rest)
+                    | _ -> None)
+                | _ -> None)
+              items (Some [])
+        | _ -> None
+      in
+      let vendors =
+        match List.assoc_opt "vendors" fields with
+        | Some (Json.Array items) ->
+            List.fold_right
+              (fun item acc ->
+                match (Json.as_string item, acc) with
+                | Some name, Some rest -> Some (name :: rest)
+                | _ -> None)
+              items (Some [])
+        | _ -> None
+      in
+      (match
+         ( string_field fields "id",
+           finite_field fields "limit",
+           finite_field fields "spent",
+           literal_field fields "scope" [ "each"; "combined" ],
+           literal_field fields "per" [ "set"; "model" ],
+           literal_field fields "coverage" [ "all"; "models" ],
+           models,
+           vendors,
+           bool_field fields "picked",
+           bool_field fields "shared",
+           finite_field fields "resetsAt" )
+       with
+      | ( Some id,
+          Some limit,
+          Some spent,
+          Some scope,
+          Some per,
+          Some coverage,
+          Some models,
+          Some vendors,
+          Some picked,
+          Some shared,
+          Some resets_at ) ->
+          Some
+            {
+              id;
+              limit;
+              spent;
+              scope;
+              per;
+              coverage;
+              models;
+              vendors;
+              input_price_at_least =
+                finite_field fields "inputPriceAtLeast";
+              picked;
+              shared;
+              resets_at = int_of_float resets_at;
+            }
+      | _ -> None)
+  | _ -> None
+
+let info_of_json = function
+  | Json.Object fields -> (
+      let workspace =
+        match List.assoc_opt "workspace" fields with
+        | Some (Json.Object workspace) -> (
+            match
+              ( string_field workspace "id",
+                string_field workspace "usageURL" )
+            with
+            | Some id, Some usage_url ->
+                Some (id, string_field workspace "name", usage_url)
+            | _ -> None)
+        | _ -> None
+      in
+      let go =
+        match List.assoc_opt "go" fields with
+        | None -> Some None
+        | Some (Json.Object windows) -> (
+            match
+              ( Option.bind (List.assoc_opt "rolling" windows)
+                  meter_of_wire,
+                Option.bind (List.assoc_opt "weekly" windows)
+                  meter_of_wire,
+                Option.bind (List.assoc_opt "monthly" windows)
+                  meter_of_wire )
+            with
+            | Some rolling, Some weekly, Some monthly ->
+                Some (Some { rolling; weekly; monthly })
+            | _ -> None)
+        | Some _ -> None
+      in
+      let budgets =
+        match List.assoc_opt "budgets" fields with
+        | Some (Json.Array items) ->
+            List.fold_right
+              (fun item acc ->
+                match (budget_of_wire item, acc) with
+                | Some budget, Some rest -> Some (budget :: rest)
+                | _ -> None)
+              items (Some [])
+        | _ -> None
+      in
+      match (workspace, go, budgets) with
+      | Some (workspace_id, workspace_name, usage_url), Some go, Some budgets
+        ->
+          Some { workspace_id; workspace_name; usage_url; go; budgets }
+      | _ -> None)
+  | _ -> None
+
+(* Signed in to Console for usage purposes: an active opencode
+   credential that is not external and names a workspace
+   (usage-limits.ts get() returning undefined otherwise). *)
+let signed_in = function
+  | None | Some (Credential.External _) -> false
+  | Some credential -> (
+      match List.assoc_opt "orgID" (metadata_of credential) with
+      | Some (Json.String _) -> true
+      | _ -> false)
+
+(* The production transport: Http_engine GET with the 15 second
+   overall deadline usage-limits.ts puts on the pair of reads
+   (each read carries it here; they run sequentially). *)
+let engine_http : http =
+  {
+    get =
+      (fun ~url ~headers ->
+        let curl_argv _config =
+          [ "curl"; "-sSL"; "-i"; "--max-time"; "15" ]
+          @ List.concat_map
+              (fun (name, value) -> [ "-H"; name ^ ": " ^ value ])
+              headers
+          @ [ url ]
+        in
+        match
+          Http_engine.request ~method_:"GET" ~url ~headers ~body:None
+            ~redirects:5 ~curl_argv
+            ~deadline:(Unix.gettimeofday () +. 15.0)
+            ()
+        with
+        | Error message -> Error message
+        | Ok collected when collected.timed_out ->
+            Error "OpenCode Console usage limits timed out"
+        | Ok collected -> (
+            let rec final raw =
+              match Http_engine.split_head raw with
+              | Some (status, _headers, body)
+                when status >= 300 && status < 400
+                     && String.length body >= 5
+                     && String.sub body 0 5 = "HTTP/" ->
+                  final body
+              | other -> other
+            in
+            match final collected.raw with
+            | Some (status, _headers, body) -> Ok (status, body)
+            | None ->
+                Error
+                  (let stderr = String.trim collected.stderr in
+                   if stderr <> "" then stderr
+                   else "usage limits request failed")));
+  }

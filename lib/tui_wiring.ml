@@ -1059,6 +1059,19 @@ let limit_of_usage usage_view provider model =
         rows
   | _ -> None
 
+(* component/prompt/index.tsx limit: limitLabel for the selected
+   model from the usage snapshot rows (computed with the row, so
+   plenty/unlimited models carry no label) *)
+let limit_label_of_usage usage_view provider model =
+  match usage_view with
+  | Tui_dialogs.Usage_limits_view { rows; _ } ->
+      let value = provider ^ "/" ^ model in
+      List.find_map
+        (fun (row : Tui_dialogs.usage_row) ->
+          if row.usage_value = value then row.usage_label else None)
+        rows
+  | _ -> None
+
 let sidebar_title = session_title_fallback
 
 let sidebar_of ?context_limit ?(context_limits = [])
@@ -1464,6 +1477,11 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
          = Some true)
       ~context_limits:data.context_limits
       ~cache_support_models:data.cache_support
+      ?limit_label:
+        (match (provider, model) with
+         | Some provider, Some model ->
+             limit_label_of_usage data.usage_view provider model
+         | _ -> None)
       ~tps_show:data.screens.session_tps
       ~debug_turn_tokens:data.screens.debug_turn_tokens
       ~animations:
@@ -1744,6 +1762,18 @@ let refresh_data state data =
     Tui_sidebar.save_stored_tabs
       ~scope:(tabs_scope_of data.settings_stored)
       ~directory:tui.Tui.directory tabs;
+    let s =
+      let tui = Tui_app.tui s in
+      let tui =
+        {
+          tui with
+          Tui.limit_label =
+            limit_label_of_usage data.usage_view tui.Tui.provider
+              tui.Tui.model;
+        }
+      in
+      { s with Tui_app.live = { s.Tui_app.live with app = { s.Tui_app.live.app with tui } } }
+    in
     {
       s with
       Tui_app.tabs = { s.Tui_app.tabs with Tui_sidebar.tabs };

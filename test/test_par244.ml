@@ -1,5 +1,30 @@
 open Ocaml_opencode_lib
 
+let usage_catalog models =
+  let model_json (id, name) =
+    Printf.sprintf
+      {|"%s": {"id": "%s", "type": "chat", "name": "%s",
+        "release_date": "2026-01-01",
+        "modalities": {"input": ["text/plain"], "output": ["text/plain"]},
+        "capabilities": {"tools": {"supported": true},
+          "reasoning": {"supported": false}},
+        "limit": {"context": 200000, "output": 32000},
+        "cost": {"text": {"input": {"price": 2, "cache": {"read": 0}},
+          "output": {"price": 8}}},
+        "api": {"chat-completions":
+          {"base_url": "https://example.invalid/v1",
+           "sdk": {"aisdk": "@ai-sdk/openai-compatible"}}}}|}
+      id id name
+  in
+  let text =
+    Printf.sprintf
+      {|{"p": {"id": "p", "name": "P", "env": [], "models": {%s}}}|}
+      (String.concat ", " (List.map model_json models))
+  in
+  match Models_catalog.decode_catalog_text text with
+  | Ok catalog -> Models_catalog.prepare catalog
+  | Error error -> failwith (Json.error_to_string error)
+
 (* par244 sidebar/footer/status/context-usage scan vs original
    2.6.6 (packages/tui):
    - util/todo.ts sessionTodos slices before the revert boundary
@@ -121,16 +146,26 @@ let () =
   let json =
     match
       Json.parse
-        {|{"workspace":{"name":"ws"},"limits":[
-           {"name":"A","providerID":"p","id":"a","left":5},
-           {"name":"B","providerID":"p","id":"b","left":0.005},
-           {"name":"C","providerID":"p","id":"c","left":1234.5}]}|}
+        {|{"workspace":{"id":"wrk_1","name":"ws",
+             "usageURL":"https://opencode.ai/console/wrk_1/activity/overview"},
+           "budgets":[{"id":"b1","limit":2000,"spent":1995,"scope":"each",
+             "per":"model","coverage":"models",
+             "models":[
+               {"providerID":"p","modelID":"a","name":"A","spent":1995},
+               {"providerID":"p","modelID":"b","name":"B","spent":1999.9921875},
+               {"providerID":"p","modelID":"c","name":"C","spent":765.5}],
+             "vendors":[],"picked":true,"shared":false,
+             "resetsAt":1798761600000}]}|}
     with
     | Ok json -> json
     | Error error -> failwith (Json.error_to_string error)
   in
   let rows =
-    match Tui_data.usage_view_of_json json with
+    match
+      Tui_data.usage_view_of_json
+        ~catalog:(usage_catalog [ ("a", "A"); ("b", "B"); ("c", "C") ])
+        json
+    with
     | Tui_dialogs.Usage_limits_view { rows; _ } -> rows
     | _ -> failwith "par244: usage view shape"
   in
@@ -148,7 +183,7 @@ let () =
         (fun (row : Tui_dialogs.usage_row) -> row.usage_value = "p/b")
         rows)
        .usage_left
-    = Some 0.005);
+    = Some 0.0078125);
 
   (* sidebar Limit from the exact amount / comma footer parse *)
   let bare_session = Session.create "ses_par244_limit" in

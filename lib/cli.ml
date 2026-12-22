@@ -19323,6 +19323,61 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
   in
   let paths = Platform.Paths.current () in
   let tokens, cost, _, _, _ = Tui_wiring.usage_of_session session in
+  (* component/usage.tsx useUsageLimits: limits load once and
+     refresh (dialog mount, turn end) keeping the loaded ones
+     meanwhile. Snapshots re-feed on those same beats, so the
+     fetch returns the cached Info (or Null signed out) and
+     reloads in the background at most once a minute; the first
+     load reports Loading (None) instead of blocking a frame on
+     the Console request. *)
+  let usage_cache : Json.t option ref = ref None in
+  let usage_loading = ref false in
+  let usage_loaded_at = ref 0. in
+  let usage_service =
+    Usage_limits.make_service
+      ~credential:(fun () ->
+        Ok
+          (Option.map
+             (fun (entry : Credential.entry) -> entry.value)
+             (Credential.active_entry ctx.credentials "opencode")))
+      ~http:Usage_limits.engine_http
+      ~refresh:(fun _ -> ())
+      ~now_ms:(fun () -> int_of_float (Unix.gettimeofday () *. 1000.))
+  in
+  let fetch_limits () =
+    let now = Unix.gettimeofday () in
+    if
+      (not !usage_loading)
+      && (!usage_cache = None || now -. !usage_loaded_at >= 60.)
+    then begin
+      usage_loading := true;
+      ignore
+        (Thread.create
+           (fun () ->
+             (try
+                match Usage_limits.get usage_service with
+                | Ok (Some info) ->
+                    usage_cache := Some (Usage_limits.info_to_json info);
+                    usage_loaded_at := Unix.gettimeofday ()
+                | Ok None ->
+                    usage_cache := Some Json.Null;
+                    usage_loaded_at := Unix.gettimeofday ()
+                | Error _ ->
+                    (* load() swallows the failure; the next beat
+                       retries after the same throttle *)
+                    usage_loaded_at := Unix.gettimeofday ()
+              with _ -> usage_loaded_at := Unix.gettimeofday ());
+             usage_loading := false)
+           ())
+    end;
+    !usage_cache
+  in
+  let console_signed_in () =
+    Usage_limits.signed_in
+      (Option.map
+         (fun (entry : Credential.entry) -> entry.value)
+         (Credential.active_entry ctx.credentials "opencode"))
+  in
   let env : Tui_data.env =
     {
       paths;
@@ -19336,8 +19391,8 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
         (match server_endpoint with
          | Some endpoint -> [ endpoint.Service.url ]
          | None -> Tui_data.server_urls ~port:0xc0de ());
-      signed_in = ctx.connected;
-      fetch_limits = (fun () -> None);
+      signed_in = console_signed_in ();
+      fetch_limits;
       project_info =
         Option.map
           (fun wired project_id ->
@@ -19503,12 +19558,17 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
       { env with
         Tui_data.tokens;
         cost;
+        signed_in = console_signed_in ();
         current_session_id = Some !current_session.Session.id;
       }
     in
     let directory =
       let current = !current_session.Session.location.directory in
       if current <> "" then current else directory
+    in
+    let available_catalog =
+      Models_catalog.available_catalog ~getenv:Sys.getenv_opt
+        ~connected_ids:ctx.connected_ids ctx.catalog
     in
     Tui_wiring.data_of ~light ~directory
       ~project_id:!current_session.Session.projectID
@@ -19638,9 +19698,7 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
          | Some panel -> panel ()
          | None -> None)
       ?workspace_name:(workspace_name ())
-      ~catalog:
-        (Models_catalog.available_catalog ~getenv:Sys.getenv_opt
-           ~connected_ids:ctx.connected_ids ctx.catalog)
+      ~catalog:available_catalog
       ~agents:ctx.agents ~store:ctx.store
       ~screens:
         (let screens =
@@ -19681,7 +19739,10 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
              workspace_current_directory =
                Some !current_session.Session.location.directory;
            })
-      ~usage_view:(Tui_data.usage_view_of_env env)
+      ~usage_lines:
+        (Tui_data.usage_lines_of_env ~catalog:available_catalog env)
+      ~usage_view:
+        (Tui_data.usage_view_of_env ~catalog:available_catalog env)
       ~settings_stored:(Tui_data.settings_stored_of_env env)
       ~integrations:
         (match connect_executor with

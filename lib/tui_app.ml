@@ -11471,9 +11471,28 @@ let select_dialog state kind value =
         (open_dialog state Usage_select, Continue)
       else
         let detail =
-          match state.usage_model with
-          | Some detail -> detail
-          | None ->
+          (* DialogUsageModel reads the same limits snapshot: the
+             row carries its detail (left/resets/per-limit scope) *)
+          match state.usage_view with
+          | Tui_dialogs.Usage_limits_view { rows; _ } -> (
+              match
+                List.find_map
+                  (fun (row : Tui_dialogs.usage_row) ->
+                    if row.usage_value = value then row.usage_detail
+                    else None)
+                  rows
+              with
+              | Some detail -> detail
+              | None ->
+                  {
+                    Tui_dialogs.model_name = value;
+                    left = None;
+                    resets = None;
+                    short = false;
+                    reached = false;
+                    limits = [];
+                  })
+          | _ ->
               {
                 Tui_dialogs.model_name = value;
                 left = None;
@@ -15546,6 +15565,22 @@ let prompt_lines ?color ~width ~height state =
             (styled ?color state ~fg:theme.text_muted ~bg
                (Tui.truncate inner ("\u{2502} " ^ preview)));
         ]
+  in
+  (* prompt/index.tsx limit: limitLabel of the currently selected
+     model, read off the usage snapshot rows so a model switch
+     re-labels without waiting for the next data refresh *)
+  let tui =
+    let label =
+      match state.usage_view with
+      | Tui_dialogs.Usage_limits_view { rows; _ } ->
+          let value = tui.Tui.provider ^ "/" ^ tui.Tui.model in
+          List.find_map
+            (fun (row : Tui_dialogs.usage_row) ->
+              if row.usage_value = value then row.usage_label else None)
+            rows
+      | _ -> None
+    in
+    { tui with Tui.limit_label = label }
   in
   let metadata_layout =
     Tui.metadata_layout ~width:inner
