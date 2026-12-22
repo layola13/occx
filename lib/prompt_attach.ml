@@ -7,31 +7,39 @@
 let max_local_attachment_bytes = 20 * 1024 * 1024
 let max_pasted_filepaths = 32
 
-(* Path::extension: the suffix after the last dot of the final
-   component; a dotfile named ".png" has no extension, and a
-   trailing separator does not hide one ("a.png/" is a png). *)
+(* node:path extname (local-attachment.ts mimeTypes lookup and
+   readKeptAttachments' video/<ext> fallback, both then
+   toLowerCase): the suffix from the last dot of the final
+   component; a dotfile named ".png" and a ".." component have no
+   extension, and a trailing separator does not hide one
+   ("a.png/" is a png). Only the platform separator splits
+   components: on POSIX a backslash is an ordinary filename
+   character, so a.png-backslash has that backslash in its
+   extension and does not attach. toLowerCase is full Unicode (an extension spelled
+   with U+0130 or U+212A folds like the original's). *)
 let extension_of_path path =
+  let separator c = c = '/' || (Platform.is_windows && c = '\\') in
   let rec trim_end i =
-    if i > 0 && (path.[i - 1] = '/' || path.[i - 1] = '\\') then
-      trim_end (i - 1)
-    else i
+    if i > 0 && separator path.[i - 1] then trim_end (i - 1) else i
   in
   let stop = trim_end (String.length path) in
   let rec component_start i =
     if i <= 0 then 0
-    else if path.[i - 1] = '/' || path.[i - 1] = '\\' then i
+    else if separator path.[i - 1] then i
     else component_start (i - 1)
   in
   let start = component_start stop in
-  let rec dot i =
-    if i <= start then None
-    else if path.[i - 1] = '.' then Some (i - 1)
-    else dot (i - 1)
-  in
-  match dot stop with
-  | Some i when i > start ->
-      String.lowercase_ascii (String.sub path i (stop - i))
-  | _ -> ""
+  if String.sub path start (stop - start) = ".." then ""
+  else
+    let rec dot i =
+      if i <= start then None
+      else if path.[i - 1] = '.' then Some (i - 1)
+      else dot (i - 1)
+    in
+    match dot stop with
+    | Some i when i > start ->
+        Tui_input.lowercase_unicode (String.sub path i (stop - i))
+    | _ -> ""
 
 let mime_of_path path =
   let ext = extension_of_path path in
@@ -452,7 +460,15 @@ let decode_file_url value =
               go (i + 1)
             end
           in
-          go 0
+          (* decodeURIComponent throws on a percent-decoded pathname
+             that is not valid UTF-8 (%FF, an overlong %C0%AF, a
+             surrogate %ED%A0%80, a truncated sequence), so the
+             paste keeps its text instead of naming a file with
+             those bytes. utf8_lossy is the identity exactly on
+             valid UTF-8. *)
+          match go 0 with
+          | Some decoded when utf8_lossy decoded = decoded -> Some decoded
+          | _ -> None
 
 (* normalizePastedFilepath (non-win32): strip quotes, file:// decode,
    WSL drive mapping, backslash unescape (a backslash before a line
