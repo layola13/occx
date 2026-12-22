@@ -3898,7 +3898,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               (title, Some "Open", Some session_id)
       in
       state :=
-        Tui_app.show_toast !state
+        Tui_app.show_toast_plugin !state
           (Tui_screens.toast_make ?title
              ?duration_ms:toast.duration_ms ?action_label
              ?action_session ~variant toast.message)

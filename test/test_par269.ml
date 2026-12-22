@@ -116,8 +116,8 @@ let () =
       {|{"keybinds":{"command.palette.show":"none"}}|}
   in
   let state, _ = Tui_app.dispatch_command state "help.show" in
-  check "help unbound label empty"
-    (contains (lines_text state) "Press  to see");
+  check "help unbound label undefined"
+    (contains (lines_text state) "Press undefined to see");
 
   (* --- palette session label: projectName + Locale.truncate --- *)
   let session_id = "ses_" ^ String.make 26 'b' in

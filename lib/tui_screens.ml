@@ -3774,10 +3774,13 @@ type toast = {
   (* plugin/api.tsx toast sessionID adaptation: the Open
      action navigates to this session *)
   action_session : string option;
+  (* ui/toast.rs keep: a host notice stays for its full
+     duration; a plugin toast waits behind it *)
+  keep : bool;
 }
 
 let toast_make ?title ?(duration_ms = 5000) ?action_label ?action_session
-    ~variant message =
+    ?(keep = false) ~variant message =
   {
     toast_title = title;
     message;
@@ -3785,6 +3788,7 @@ let toast_make ?title ?(duration_ms = 5000) ?action_label ?action_session
     duration_ms;
     action_label;
     action_session;
+    keep;
   }
 
 (* ---------- component/theme-error-toast.tsx ---------- *)
@@ -3798,58 +3802,78 @@ let toast_error message = toast_make ~variant:Toast_error message
 
 type toast_queue = {
   current : toast option;
+  (* the host's queue: shown while one is paused *)
   queue : toast list;
+  (* plugin toasts waiting behind a kept host notice, behind
+     every host toast; at most plugin_waiting, oldest dropped *)
+  waiting : toast list;
   paused : bool;
   remaining_ms : int;
   started_at_ms : float;
 }
 
-let toast_empty =
-  { current = None; queue = []; paused = false; remaining_ms = 0; started_at_ms = 0.0 }
+let plugin_waiting = 4
 
-(* show(): replace current unless paused or a queue already formed *)
+let toast_empty =
+  {
+    current = None;
+    queue = [];
+    waiting = [];
+    paused = false;
+    remaining_ms = 0;
+    started_at_ms = 0.0;
+  }
+
+let toast_present ~now_ms state toast =
+  {
+    state with
+    current = Some toast;
+    remaining_ms = toast.duration_ms;
+    started_at_ms = now_ms;
+  }
+
+(* ui/toast.rs show(): replace current unless paused or a queue
+   already formed; identical toasts are not coalesced *)
 let toast_show ~now_ms state toast =
-  (* Identical toasts coalesce instead of queueing: repeated
-     copies while the clipboard toast is hover-paused used to
-     stack a backlog that flashed one after another at the
-     top-right when the pointer moved away. A repeat of the
-     current toast refreshes its timer; a repeat of a queued
-     toast adds nothing. *)
-  let same (a : toast) (b : toast) =
-    a.toast_title = b.toast_title && a.message = b.message
-    && a.variant = b.variant
-    && a.action_label = b.action_label
-    && a.action_session = b.action_session
-  in
   match state.current with
-  | Some current when same current toast ->
-      {
-        state with
-        current = Some toast;
-        queue =
-          List.filter (fun queued -> not (same queued toast)) state.queue;
-        remaining_ms = toast.duration_ms;
-        started_at_ms = now_ms;
-      }
-  | Some _ when List.exists (same toast) state.queue -> state
   | Some _ when state.paused || state.queue <> [] ->
       { state with queue = state.queue @ [ toast ] }
-  | _ ->
-      {
-        current = Some toast;
-        queue = state.queue;
-        paused = state.paused;
-        remaining_ms = toast.duration_ms;
-        started_at_ms = now_ms;
-      }
+  | _ -> toast_present ~now_ms state toast
 
+(* ui/toast.rs show_behind_kept(): a plugin toast waits while
+   the toast on screen is kept, or while others wait (paused,
+   host queue, or plugin waiting), behind every host toast *)
+let toast_show_plugin ~now_ms state toast =
+  let held =
+    state.paused || state.queue <> [] || state.waiting <> []
+  in
+  match state.current with
+  | Some current when current.keep || held ->
+      let waiting =
+        if List.length state.waiting = plugin_waiting then
+          match state.waiting with _ :: rest -> rest | [] -> []
+        else state.waiting
+      in
+      { state with waiting = waiting @ [ toast ] }
+  | _ -> toast_present ~now_ms state toast
+
+(* dismiss(): the host's next first, then the plugins' *)
 let toast_dismiss ~now_ms state =
-  match state.queue with
-  | [] -> { toast_empty with paused = false }
-  | next :: rest ->
+  let next, queue, waiting =
+    match state.queue with
+    | next :: rest -> (Some next, rest, state.waiting)
+    | [] -> (
+        match state.waiting with
+        | next :: rest -> (Some next, [], rest)
+        | [] -> (None, [], []))
+  in
+  match next with
+  | None -> { toast_empty with paused = false }
+  | Some next ->
       {
         current = Some next;
-        queue = rest;
+        queue;
+        waiting;
         paused = state.paused;
         remaining_ms = next.duration_ms;
         started_at_ms = now_ms;
@@ -3891,7 +3915,8 @@ let toast_expired ~now_ms state =
       (not state.paused)
       && now_ms -. state.started_at_ms >= float_of_int state.remaining_ms
 
-let toast_pending state = List.length state.queue
+let toast_pending state =
+  List.length state.queue + List.length state.waiting
 
 let toast_variant_color theme = function
   | Toast_info -> theme.Tui_theme.text_feedback_info.base
