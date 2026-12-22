@@ -502,6 +502,10 @@ type state = {
      or hides the sidebar live past the collapse threshold;
      the release keeps what shows (frame/resize.rs finish). *)
   sidebar_resize_drag : (bool * bool * int option) option;
+  (* routes/session/sidebar.rs floating: floated by a click on
+     the footer indicator, an overlay at any width that no
+     layout state records (the key docks or hides instead) *)
+  sidebar_floating : bool;
   (* frame/mod.rs layout storage, loaded at startup and written
      back on every commit: the vertical rail hidden by
      session.tabs.toggle or its handle drag (tabsHidden, with
@@ -2141,16 +2145,42 @@ let sidebar_wide_at ~width ~tabs_width state =
   Tui_sidebar.sidebar_wide ~room:(width - tabs_width)
     ~width:(sidebar_panel_width_at ~width ~tabs_width state)
 
+(* A bool config setting as stored, [default] when unset or
+   not a bool (the settings dialog's stored read) *)
+let setting_bool_of state path default =
+  match
+    List.find_opt
+      (fun (setting : Tui_dialogs.setting) -> setting.path = path)
+      Tui_dialogs.settings
+  with
+  | Some setting -> (
+      match state.settings_stored setting with
+      | Some (Tui_dialogs.SBool value) -> value
+      | _ -> default)
+  | None -> default
+
+(* sidebar.rs wanted()/layout(): a floated sidebar overlays at
+   any width; a plugin panel (the diff viewer included) takes
+   its place and it shows nothing, while a terminal pane
+   stays under the overlay *)
+let sidebar_floating_shown state =
+  state.sidebar_floating && not (is_home state)
+  && state.screens.plugin_panel = None
+  && (match state.panel with Some (Diff, _) -> false | _ -> true)
+  && not (Gc_policy.minimal_ui ())
+
 let sidebar_shown_at ~width ~tabs_width state =
   (* sidebar.rs wanted(): a handle drag under way shows or
-     hides the sidebar as it goes, over the toggle/config *)
+     hides the sidebar as it goes, over the toggle/config;
+     a floated sidebar shows over the toggle/config too *)
   match state.sidebar_resize_drag with
   | Some (_, hidden_now, _) -> not hidden_now
   | None ->
-      Tui_sidebar.sidebar_shown ~is_child:(sidebar_is_child state)
-        ~config_hide:(sidebar_config_hide state)
-        ~wide:(sidebar_wide_at ~width ~tabs_width state)
-        state.sidebar
+      sidebar_floating_shown state
+      || Tui_sidebar.sidebar_shown ~is_child:(sidebar_is_child state)
+           ~config_hide:(sidebar_config_hide state)
+           ~wide:(sidebar_wide_at ~width ~tabs_width state)
+           state.sidebar
 
 (* app.tsx copyOnSelectEnabled: terminal.copy config, default
    "select" (win32 "manual"); manual copies on right-click /
@@ -2537,6 +2567,7 @@ let layout_of ~width state =
     | _ ->
         if
           (not home)
+          && (not (sidebar_floating_shown state))
           && sidebar_wide_at ~width ~tabs_width state
           && sidebar_shown_at ~width ~tabs_width state
           (* --mem 32 and below: minimal UI, no sidebar *)
@@ -2545,10 +2576,11 @@ let layout_of ~width state =
         else 0
   in
   let sidebar_overlay =
-    (not (right_pane_at ~width state)) && (not home)
-    && (not (sidebar_wide_at ~width ~tabs_width state))
-    && sidebar_shown_at ~width ~tabs_width state
-    && not (Gc_policy.minimal_ui ())
+    sidebar_floating_shown state
+    || ((not (right_pane_at ~width state)) && (not home)
+        && (not (sidebar_wide_at ~width ~tabs_width state))
+        && sidebar_shown_at ~width ~tabs_width state
+        && not (Gc_policy.minimal_ui ()))
   in
   {
     tabs_width;
@@ -2602,9 +2634,7 @@ let update_notification_geometry ?terminal_width ?terminal_height state
    docked after tabs+content, or the narrow overlay at the
    right edge. *)
 let sidebar_geometry ~width state layout =
-  if layout.sidebar_width > 0 then
-    Some (layout.tabs_width + layout.content_width, layout.sidebar_width)
-  else if layout.sidebar_overlay then
+  if layout.sidebar_overlay then
     let overlay_width =
       min
         (Tui_sidebar.clamp_sidebar_width
@@ -2614,6 +2644,8 @@ let sidebar_geometry ~width state layout =
         (max 0 width)
     in
     Some (max 0 (width - overlay_width), overlay_width)
+  else if layout.sidebar_width > 0 then
+    Some (layout.tabs_width + layout.content_width, layout.sidebar_width)
   else None
 
 (* Hover marquee runs only on the horizontal strip and only
@@ -3438,6 +3470,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       pane_width = layout.Tui_sidebar.pane_stored_width;
       sidebar_custom_width = layout.Tui_sidebar.sidebar_stored_width;
       sidebar_resize_drag = None;
+      sidebar_floating = false;
       tabs_hidden = layout.Tui_sidebar.tabs_hidden;
       tabs_hidden_hinted = layout.Tui_sidebar.tabs_hidden_hinted;
       tabs_resize_drag = None;
@@ -5400,6 +5433,20 @@ let set_usage_lines state usage_lines =
 let set_usage_view state usage_view = { state with usage_view }
 let set_usage_model state usage_model = { state with usage_model }
 let set_screens state (screens : Tui_screens.data) =
+  (* sidebar.rs wanted(): a plugin panel that appears takes
+     the sidebar's place; what the toggle or the indicator
+     opened closes with it *)
+  let state =
+    if
+      state.screens.plugin_panel = None && screens.plugin_panel <> None
+    then
+      {
+        state with
+        sidebar = { state.sidebar with open_ = false };
+        sidebar_floating = false;
+      }
+    else state
+  in
   let app = state.live.app in
   let tui =
     {
@@ -6680,13 +6727,14 @@ let palette_dialog_of state ?(filter = "") ?remote_session
          "Show sidebar" even though the legacy visible flag
          is still true; a child shows its own sidebar *)
       (let layout = layout state in
-       (not (is_home state))
-       && state.screens.plugin_panel = None
-       && (not state.terminal_active)
-       && (not (diff_panel_open state))
-       && (layout.sidebar_width > 0 || layout.sidebar_overlay)
-       && sidebar_shown_at ~width:(width state)
-            ~tabs_width:layout.tabs_width state)
+       sidebar_floating_shown state
+       || ((not (is_home state))
+           && state.screens.plugin_panel = None
+           && (not state.terminal_active)
+           && (not (diff_panel_open state))
+           && (layout.sidebar_width > 0 || layout.sidebar_overlay)
+           && sidebar_shown_at ~width:(width state)
+                ~tabs_width:layout.tabs_width state))
     ~terminal_open:state.terminal_active
     ~tabs_toggle_available:
       (tabs_toggle_available state && not state.media_viewer)
@@ -8010,6 +8058,7 @@ let open_panel state kind =
             screens = { state.screens with plugin_panel = None };
             plugin_panel_focused = false;
             sidebar = { state.sidebar with open_ = false };
+            sidebar_floating = false;
           }
     | Diff -> refresh_diff_previews state
     | Stats
@@ -9242,6 +9291,7 @@ let open_terminal_pane ?id state ~title ~cols ~rows =
     screens = { state.screens with plugin_panel = None };
     plugin_panel_focused = false;
     sidebar = { state.sidebar with open_ = false };
+    sidebar_floating = false;
   }
 
 let close_terminal_pane state =
@@ -11413,15 +11463,17 @@ and dispatch_command state command =
          layout's sidebar_width field also carries the pane
          width, so it alone does not mean the sidebar shows *)
       let shown =
-        (not had_panel) && (not state.terminal_active)
-        && (not (diff_panel_open state))
-        && (layout.sidebar_width > 0 || layout.sidebar_overlay)
+        sidebar_floating_shown state
+        || ((not had_panel) && (not state.terminal_active)
+            && (not (diff_panel_open state))
+            && (layout.sidebar_width > 0 || layout.sidebar_overlay))
       in
       let next = if shown then "hide" else "auto" in
       let state =
         {
           state with
           layout_sidebar = Some next;
+          sidebar_floating = false;
           screens = { state.screens with plugin_panel = None };
           plugin_panel_focused = false;
           sidebar =
@@ -18878,10 +18930,11 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
                 state.sidebar.Tui_sidebar.subagent_cost )
             ~show_cost:(setting_bool [ "session"; "footer_cost" ] false)
             ~sidebar_open:
-              ((not home) && state.panel = None
-               && (not state.terminal_active)
-               && sidebar_shown_at ~width:state.live.app.width
-                    ~tabs_width:(layout state).tabs_width state)
+              (sidebar_floating_shown state
+               || ((not home) && state.panel = None
+                   && (not state.terminal_active)
+                   && sidebar_shown_at ~width:state.live.app.width
+                        ~tabs_width:(layout state).tabs_width state))
             ~home
             ~show_details:
               (state.live.interrupt_armed_at = None
@@ -22926,12 +22979,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
          && state.pane_resizing = None
          &&
          (let layout = layout_of ~width:(width state) state in
-          x >= layout.tabs_width + layout.content_width
-          || kind = `Drag || kind = `Release) -> (
+          let pane_x = layout.tabs_width + layout.content_width in
+          x >= pane_x
+          || ((kind = `Drag || kind = `Release)
+              &&
+              match state.mouse_press with
+              | Some (px, _) -> px >= pane_x
+              | None -> false)) -> (
       (* pane.rs mouse: a press in the right pane focuses it
          (interact claims the size); a child that enabled
          reporting gets the events at pane-relative cells,
-         otherwise the wheel scrolls the terminal history *)
+         otherwise the wheel scrolls the terminal history. A
+         drag/release only follows a press in the pane, so a
+         footer click beside the terminal still lands. *)
       let layout = layout_of ~width:(width state) state in
       let pane_x = layout.tabs_width + layout.content_width in
       let strip = if layout.tabs_horizontal then 1 else 0 in
@@ -22939,7 +22999,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       let state =
         match kind with
         | `Press _ when x >= pane_x ->
-            { state with terminal_focused = true }
+            {
+              state with
+              terminal_focused = true;
+              mouse_press = Some (x, y);
+            }
+        | `Release -> { state with mouse_press = None }
         | _ -> state
       in
       match state.terminal_screen with
@@ -23517,6 +23582,82 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           label ~x ~y
       in
       if
+        (* sidebar.rs overlay on_mouse: a click on the scrim,
+           outside the panel, closes any sidebar shown over the
+           transcript -- a floated one with no layout state
+           recorded, the toggle-opened one as its key would *)
+        plain_click && state.dialog = None && state.panel = None
+        && state.connect_view = None && not (is_home state)
+        &&
+        let layout = layout_of ~width:w state in
+        layout.sidebar_overlay
+        &&
+        match sidebar_geometry ~width:w state layout with
+        | Some (panel_x, _) -> x < panel_x
+        | None -> false
+      then
+        if sidebar_floating_shown state then
+          ({ state with sidebar_floating = false }, Continue)
+        else
+          ( {
+              state with
+              layout_sidebar = Some "hide";
+              sidebar =
+                { state.sidebar with visible = false; open_ = false };
+            },
+            Layout_changed [ ("sidebar", Json.String "hide") ] )
+      else if
+        (* prompt_footer.rs indicator Click: session.sidebar.toggle
+           with input "float" -- floats the hidden sidebar over
+           the transcript at any width (no layout state
+           recorded), or closes the shown one as the key would.
+           A panel holding the right pane leaves it hidden, as
+           layout clears a float it cannot place. *)
+        plain_click && state.dialog = None && state.panel = None
+        && state.connect_view = None && not (is_home state)
+        && state.screens.plugin_panel = None
+        && not (diff_panel_open state)
+        && y >= h - 3
+        && (state.live.interrupt_armed_at = None || w >= 80)
+        &&
+        let layout = layout_of ~width:w state in
+        (not layout.sidebar_overlay)
+        &&
+        let live_width =
+          match footer_pill state with
+          | Some (label, _) -> Tui.text_width label + 2
+          | None -> 0
+        in
+        let label =
+          Tui.footer_indicator_visible
+            ~hints:(setting_bool_of state [ "prompt"; "hints" ] true)
+            ~live_width
+            ~cost:
+              ( state.sidebar.Tui_sidebar.cost,
+                state.sidebar.Tui_sidebar.subagent_cost )
+            ~show_cost:
+              (setting_bool_of state [ "session"; "footer_cost" ] false)
+            ~sidebar_open:
+              (sidebar_floating_shown state
+               || ((not state.terminal_active)
+                   && sidebar_shown_at ~width:w
+                        ~tabs_width:layout.tabs_width state))
+            ~commands_key:
+              (Tui_dialog.shortcut_label state.screens.keybinds
+                 "command.palette.show")
+            ~terminal_width:w (tui state)
+        in
+        label <> ""
+        && label_at
+             (render_lines ~color:false ~width:w ~height:h state)
+             label ~x ~y
+      then
+        let layout = layout_of ~width:w state in
+        if (not state.terminal_active) && layout.sidebar_width > 0 then
+          (* placed docked: float() toggles, persisting hide *)
+          dispatch_command state "session.sidebar.toggle"
+        else ({ state with sidebar_floating = true }, Continue)
+      else if
         plain_click && state.dialog = None && state.panel = None
         && state.connect_view = None && state.tab_menu = None
         && split_other_hit state ~x ~y
@@ -29471,22 +29612,27 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     && (layout state).sidebar_overlay
                   then
                     (* routes/session/sidebar.rs install_layers:
-                       escape/ctrl+c close the sidebar overlay as
-                       its toggle does (layout hide + open
+                       escape/ctrl+c close the sidebar overlay:
+                       a floated one closes with no layout state
+                       recorded (close_float), the toggle-opened
+                       one as its toggle does (layout hide + open
                        cleared); priority 10, so it also beats
                        exit-shell-mode (priority 1) -- no mode
                        gate here *)
-                    ( {
-                        state with
-                        layout_sidebar = Some "hide";
-                        sidebar =
-                          {
-                            state.sidebar with
-                            visible = false;
-                            open_ = false;
-                          };
-                      },
-                      Layout_changed [ ("sidebar", Json.String "hide") ] )
+                    if sidebar_floating_shown state then
+                      ({ state with sidebar_floating = false }, Continue)
+                    else
+                      ( {
+                          state with
+                          layout_sidebar = Some "hide";
+                          sidebar =
+                            {
+                              state.sidebar with
+                              visible = false;
+                              open_ = false;
+                            };
+                        },
+                        Layout_changed [ ("sidebar", Json.String "hide") ] )
                   else if
                     bound state "app.exit" event
                     && state.input.text = ""
