@@ -14,10 +14,21 @@
  * RELRO -- passed).  The fix is -z norelro on every bundled
  * binary; this simulator is the gate that catches the class:
  * it maps the ELF, applies RELATIVE relocs, mprotects RELRO
- * full pages read-only, builds an auxv like linker64
- * (AT_PHDR/AT_PHNUM/AT_BASE=load bias/AT_ENTRY/AT_RANDOM),
- * and jumps to the entry point.  A RELRO build segfaults
- * here; a norelro build runs.
+ * full pages read-only, builds an auxv like linker64, and
+ * jumps to the entry point.  A RELRO build segfaults here;
+ * a norelro build runs.
+ *
+ * Auxv shape is the REAL linker64 one (device evidence
+ * 2026-12-22): AT_BASE=0 and AT_PHDR pointing at linker64's
+ * OWN phdrs, whose PT_DYNAMIC p_vaddr (0x1261a8 on the test
+ * device) musl _dlstart then uses to derive a wrong load
+ * base; its relocation loop walks off the image and
+ * segfaults (opencode-fast/sqlite3; small-rela binaries
+ * survived by luck).  The android-entry.S stub rewrites
+ * AT_PHDR/AT_PHNUM/AT_BASE before musl _start.  This sim
+ * therefore passes a fake linker phdr array, NOT the
+ * program's: a build without the entry stub segfaults here
+ * exactly as on the phone.
  *
  * Usage: bionic-linker-sim <elf> [args...]
  * Exit status is the loaded program's.
@@ -135,13 +146,21 @@ int main(int argc, char **argv) {
   unsigned char *rnd = (unsigned char *)sp;
   for (int i = 0; i < 16; i++) rnd[i] = 0x41 + i;
   sp = (char *)((size_t)sp & ~(size_t)15);
+  /* Fake linker64 phdrs: PT_DYNAMIC p_vaddr is linker64's
+   * own (0x1261a8 on the evidence device), not the loaded
+   * program's.  See header comment. */
+  static Elf64_Phdr fake_phdr[2];
+  memset(fake_phdr, 0, sizeof fake_phdr);
+  fake_phdr[0].p_type = PT_LOAD;
+  fake_phdr[1].p_type = PT_DYNAMIC;
+  fake_phdr[1].p_vaddr = 0x1261a8;
   typedef struct { size_t k, v; } Aux;
   Aux aux[] = {
-    {AT_PHDR, (size_t)base + eh.e_phoff},
+    {AT_PHDR, (size_t)fake_phdr},
     {AT_PHENT, sizeof(Elf64_Phdr)},
-    {AT_PHNUM, eh.e_phnum},
+    {AT_PHNUM, 2},
     {AT_PAGESZ, (size_t)pagesz},
-    {AT_BASE, (size_t)base},
+    {AT_BASE, 0},
     {AT_ENTRY, (size_t)base + eh.e_entry},
     {AT_UID, getuid()}, {AT_EUID, getuid()},
     {AT_GID, getgid()}, {AT_EGID, getgid()},

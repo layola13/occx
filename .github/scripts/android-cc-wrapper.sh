@@ -27,8 +27,14 @@ echo "android-cc-wrapper: $*" >&2
 # under lld even whole-archive at link end (CI evidence);
 # the build script compiles brotli dec+common from source
 # into $SQ_DECODER_ARCHIVE.  Fall back to system archives.
+# Entry stub (android-entry.S): fixes AT_PHDR auxv that
+# linker64 passes pointing at its own phdrs; without it musl
+# _dlstart relocates from a wrong base and segfaults on a
+# real phone.  OCC_ENTRY_OBJ is set by the build script.
+ENTRY_OBJ=${OCC_ENTRY_OBJ:-}
 if [ -n "${SQ_DECODER_ARCHIVE:-}" ]; then
   exec clang -fuse-ld=lld -static-pie -Wl,-z,norelro "$@" \
+    $ENTRY_OBJ -Wl,-e,occ_android_entry \
     -Wl,--start-group \
     -Wl,--whole-archive \
     "$SQ_DECODER_ARCHIVE" /usr/lib/libzstd.a \
@@ -36,6 +42,7 @@ if [ -n "${SQ_DECODER_ARCHIVE:-}" ]; then
     -Wl,--end-group
 fi
 exec clang -fuse-ld=lld -static-pie -Wl,-z,norelro "$@" \
+  $ENTRY_OBJ -Wl,-e,occ_android_entry \
   -Wl,--start-group \
   -Wl,--whole-archive \
   /usr/lib/libbrotlidec.a /usr/lib/libbrotlicommon.a \

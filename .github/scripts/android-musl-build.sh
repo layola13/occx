@@ -24,6 +24,13 @@ export SQ_DECODER_ARCHIVE
 # sqrequest links through the -cc wrapper (decoder archives
 # appended at link-line end in start-group/end-group).
 chmod +x /work/.github/scripts/android-cc-wrapper.sh
+# Entry stub fixing the auxv linker64 passes (AT_PHDR points
+# at linker64's own phdrs; musl _dlstart then relocates from
+# a wrong base and segfaults -- real phone, docker gate
+# passed).  Linked into all four binaries as the entry.
+gcc -c /work/.github/scripts/android-entry.S -o /tmp/android-entry.o
+OCC_ENTRY_OBJ=/tmp/android-entry.o
+export OCC_ENTRY_OBJ
 OCC_CC_WRAPPER=/work/.github/scripts/android-cc-wrapper.sh
 export OCC_CC_WRAPPER
 opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
@@ -33,11 +40,11 @@ file _build/default/bin/main.exe _build/default/sqrequest/sqrequest.exe
 curl -fsSL -o /tmp/sqlite.zip https://sqlite.org/2025/sqlite-amalgamation-3500400.zip
 cd /tmp && unzip -q sqlite.zip && cd sqlite-amalgamation-3500400
 gcc -O2 -static-pie -fuse-ld=lld -Wl,-z,norelro -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
-  -o /work/sqlite3-static shell.c sqlite3.c -lm
+  -o /work/sqlite3-static shell.c sqlite3.c /tmp/android-entry.o -Wl,-e,occ_android_entry -lm
 cd /work
 # Static zstd CLI (optional dep, bundled anyway).
 curl -fsSL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz | tar xz -C /tmp
-make -C /tmp/zstd-1.5.7/programs -j4 LDFLAGS="-static-pie -fuse-ld=lld -Wl,-z,norelro" zstd
+make -C /tmp/zstd-1.5.7/programs -j4 LDFLAGS="-static-pie -fuse-ld=lld -Wl,-z,norelro /tmp/android-entry.o -Wl,-e,occ_android_entry" zstd
 cp /tmp/zstd-1.5.7/programs/zstd /work/zstd-static
 file sqlite3-static zstd-static
 mkdir -p stage-musl/opencode/bin

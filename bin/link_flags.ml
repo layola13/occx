@@ -50,11 +50,24 @@ let () =
      link with -fuse-ld=lld; the CI gate asserts Type DYN,
      PT_PHDR in LOAD, and no GNU_RELRO on every bundled
      binary, and runs each through a linker64 simulation. *)
-  if enabled "OCC_STATIC" then
+  if enabled "OCC_STATIC" then begin
     flags :=
       "-ccopt -static-pie -ccopt -fuse-ld=lld \
        -ccopt -Wl,-z,norelro -ccopt -Wl,--no-export-dynamic"
       :: !flags;
+    (* OCC_ENTRY_OBJ: android-entry.S stub object.  linker64
+       passes AT_PHDR pointing at its own phdrs, so musl
+       _dlstart derives a wrong load base and its relocation
+       loop segfaults on a real phone; the stub rewrites
+       AT_PHDR/AT_PHNUM/AT_BASE in the stack auxv before
+       jumping to _start.  See .github/scripts/android-entry.S. *)
+    match Sys.getenv_opt "OCC_ENTRY_OBJ" with
+    | Some obj when obj <> "" ->
+        flags :=
+          Printf.sprintf "-ccopt %s -ccopt -Wl,-e,occ_android_entry" obj
+          :: !flags
+    | _ -> ()
+  end;
   if enabled "OCC_NO_EXPORT_DYNAMIC" then
     flags :=
       "-ccopt -Wl,--no-export-dynamic -ccopt -Wl,--no-as-needed \
