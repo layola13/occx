@@ -178,10 +178,10 @@ let () =
   let shown = Tui_sidebar.sidebar_shown in
   let closed = Tui_sidebar.create_sidebar () in
   let opened = Tui_sidebar.create_sidebar ~open_:true () in
-  check "child sidebar auto wide hidden"
-    (not (shown ~is_child:true ~config_hide:false ~wide:true closed));
-  check "child sidebar open narrow hidden"
-    (not (shown ~is_child:true ~config_hide:true ~wide:false opened));
+  check "child sidebar auto wide shown (sidebar.rs wanted)"
+    (shown ~is_child:true ~config_hide:false ~wide:true closed);
+  check "child sidebar open narrow shown (overlay)"
+    (shown ~is_child:true ~config_hide:true ~wide:false opened);
   (* todo wrap keeps every word *)
   let content =
     "alpha bravo charlie delta echo foxtrot golf hotel india juliet"

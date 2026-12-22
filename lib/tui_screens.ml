@@ -278,11 +278,14 @@ let open_session_label session =
   let base = basename session.directory in
   match session.project_name with
   | Some name
-    when Some session.directory <> session.project_canonical
+    when name <> ""
+         && Some session.directory <> session.project_canonical
          && Fuzzy.lowercase_string name <> Fuzzy.lowercase_string base ->
       name ^ " · " ^ base
-  | Some name -> name
-  | None -> base
+  (* session_list.rs session_label: an empty project name labels
+     the row with the directory basename alone, never " · base" *)
+  | Some name when name <> "" -> name
+  | _ -> base
 
 (* dialog-open.tsx / dialogs/open.rs: the project and worktree
    footers are truncateFilePath'd to the row's spare content width

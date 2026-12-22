@@ -2054,8 +2054,7 @@ let sidebar_shown_at ~width ~tabs_width state =
   (* sidebar.rs wanted(): a handle drag under way shows or
      hides the sidebar as it goes, over the toggle/config *)
   match state.sidebar_resize_drag with
-  | Some (_, hidden_now, _) ->
-      (not (sidebar_is_child state)) && not hidden_now
+  | Some (_, hidden_now, _) -> not hidden_now
   | None ->
       Tui_sidebar.sidebar_shown ~is_child:(sidebar_is_child state)
         ~config_hide:(sidebar_config_hide state)
@@ -6514,7 +6513,7 @@ let palette_dialog_of state ?(filter = "") ?remote_session
          sidebar actually is -- narrow auto / config hide /
          child / a right pane holding the slot all read
          "Show sidebar" even though the legacy visible flag
-         is still true *)
+         is still true; a child shows its own sidebar *)
       (let layout = layout state in
        (not (is_home state))
        && state.screens.plugin_panel = None
@@ -11195,7 +11194,7 @@ and dispatch_command state command =
          config session.sidebar hide (was shown) / auto (was
          hidden), flip the explicit open flag, and close any
          panel/terminal pane the sidebar replaces. A child
-         session still never shows it (sidebarVisible). *)
+         session keeps its own sidebar (sidebar.rs wanted). *)
       let layout = layout state in
       let had_panel = state.screens.plugin_panel <> None in
       (* rightPane(): the sidebar is shown only when no panel,
@@ -23451,10 +23450,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
          (* frame/mod.rs sync_sidebar_edge: the sidebar handle
             sits on its inner edge while docked and at the
             screen's right edge while hidden; an overlay has
-            none, and neither do home (session route only), a
-            child session, or a panel/terminal/diff right pane *)
+            none, and neither do home (session route only) or a
+            panel/terminal/diff right pane; a child session
+            keeps its handle (frame/mod.rs sidebar_state) *)
          ((not (is_home state))
-          && (not (sidebar_is_child state))
           && state.panel = None
           && state.screens.plugin_panel = None
           && (not state.terminal_active)
