@@ -4605,9 +4605,21 @@ let tab_menu_actions state =
                 (fun (entry : Tui_sidebar.closed_tab) ->
                   {
                     menu_title =
-                      (match entry.tab.title with
-                       | Some title when title <> "" -> title
-                       | _ -> I18n.tr "Untitled session");
+                      (* context/session-tabs.tsx recentlyClosed:
+                         the live session title wins over the
+                         title stored when the tab closed *)
+                      (match
+                         List.find_opt
+                           (fun (session : Tui_dialog.session_entry) ->
+                             session.id = entry.tab.session_id)
+                           state.sessions
+                       with
+                       | Some session when session.title <> "" ->
+                           session.title
+                       | _ -> (
+                           match entry.tab.title with
+                           | Some title when title <> "" -> title
+                           | _ -> I18n.tr "Untitled session"));
                     menu_run = true;
                   })
                 closed)
@@ -9453,14 +9465,60 @@ and dispatch_command state command =
           ({ state with live }, Submit text)
         end
         end))
-  | "session.tab.close" | "session.tab.reopen" ->
+  (* app.tsx session tab commands (enabled only with tabs on):
+     keymap dispatch honors the configured keybinds, so every
+     command routes here, not only close/reopen *)
+  | "session.tab.close" | "session.tab.reopen" | "session.tab.next"
+  | "session.tab.previous" | "session.tab.next_unread"
+  | "session.tab.previous_unread" | "session.tab.history.back"
+  | "session.tab.history.forward" | "session.tab.select.1"
+  | "session.tab.select.2" | "session.tab.select.3"
+  | "session.tab.select.4" | "session.tab.select.5"
+  | "session.tab.select.6" | "session.tab.select.7"
+  | "session.tab.select.8" | "session.tab.select.9"
+  | "session.tab.select.10" ->
       if not state.session_tabs_enabled then (state, Continue)
       else
         let key =
-          if command = "session.tab.close" then Tui_sidebar.Leader_w
-          else Tui_sidebar.Ctrl_shift_t
+          match command with
+          | "session.tab.close" -> Tui_sidebar.Leader_w
+          | "session.tab.reopen" -> Tui_sidebar.Ctrl_shift_t
+          | "session.tab.next" -> Tui_sidebar.Ctrl_tab
+          | "session.tab.previous" -> Tui_sidebar.Ctrl_shift_tab
+          | "session.tab.next_unread" -> Tui_sidebar.Alt_shift_down
+          | "session.tab.previous_unread" -> Tui_sidebar.Alt_shift_up
+          | "session.tab.history.back" -> Tui_sidebar.History_back
+          | "session.tab.history.forward" -> Tui_sidebar.Ctrl_i
+          | select ->
+              Tui_sidebar.Leader_digit
+                (int_of_string
+                   (String.sub select 19 (String.length select - 19)))
         in
-        let tabs, action = Tui_sidebar.step_tabs state.tabs key in
+        (* cycleUnread reads live status, which the stored tabs
+           do not carry: overlay it for the step, then strip it
+           back off (step_tabs_key) *)
+        let overlaid =
+          {
+            state.tabs with
+            Tui_sidebar.tabs = List.map (tab_status_of state) state.tabs.tabs;
+          }
+        in
+        let tabs, action = Tui_sidebar.step_tabs overlaid key in
+        let tabs =
+          {
+            tabs with
+            Tui_sidebar.tabs =
+              List.map
+                (fun (tab : Tui_sidebar.tab) ->
+                  {
+                    tab with
+                    Tui_sidebar.busy = false;
+                    attention = None;
+                    unread = None;
+                  })
+                tabs.tabs;
+          }
+        in
         let state = sync_tab_window { state with tabs } in
         (match action with
          | Tui_sidebar.Activate session_id ->
@@ -12594,6 +12652,15 @@ let global_bound_commands =
     "diff.open"; "theme.switch";
     "theme.switch_mode"; "theme.mode.lock";
     "session.sidebar.toggle";
+    "session.tab.next"; "session.tab.previous";
+    "session.tab.next_unread"; "session.tab.previous_unread";
+    "session.tab.close"; "session.tab.reopen";
+    "session.tab.history.back"; "session.tab.history.forward";
+    "session.tab.select.1"; "session.tab.select.2";
+    "session.tab.select.3"; "session.tab.select.4";
+    "session.tab.select.5"; "session.tab.select.6";
+    "session.tab.select.7"; "session.tab.select.8";
+    "session.tab.select.9"; "session.tab.select.10";
     "pane.focus.left"; "pane.focus.right";
     "terminal.toggle"; "terminal.close";
     "terminal.select"; "terminal.title.toggle";
@@ -12630,6 +12697,50 @@ let bound state name event =
   match event_key_string event with
   | Some key -> Tui_keybind.matches state.screens.keybinds name key
   | None -> false
+
+(* app.tsx sessionTabBindingCommands in registration order:
+   the tab layer is global-mode and resolves through the
+   configured keybinds, so a rebound or disabled ("none")
+   binding moves/stops the key instead of the hardcoded
+   defaults in tab_key_of_event always firing. Leader
+   bindings resolve in the leader layer, not here
+   (Tui_keybind.matches excludes <leader> keys). *)
+let tab_binding_commands =
+  [
+    "session.tab.next";
+    "session.tab.previous";
+    "session.tab.next_unread";
+    "session.tab.previous_unread";
+    "session.tab.close";
+    "session.tab.reopen";
+    "session.tab.select.1";
+    "session.tab.select.2";
+    "session.tab.select.3";
+    "session.tab.select.4";
+    "session.tab.select.5";
+    "session.tab.select.6";
+    "session.tab.select.7";
+    "session.tab.select.8";
+    "session.tab.select.9";
+    "session.tab.select.10";
+    "session.tab.history.back";
+    "session.tab.history.forward";
+  ]
+
+let tab_command_of_event state event =
+  if not state.session_tabs_enabled then None
+  else List.find_opt (fun name -> bound state name event) tab_binding_commands
+
+(* Is [key] still the leader sequence bound to [name]? *)
+let leader_bound state name key =
+  List.exists
+    (fun bound_key ->
+      String.length bound_key > 8
+      && String.sub bound_key 0 8 = "<leader>"
+      && Tui_keybind.key_equal
+           (String.sub bound_key 8 (String.length bound_key - 8))
+           key)
+    (Tui_keybind.keys_for state.screens.keybinds name)
 
 (* Composer mode layer (routes/session/composer): left/right tab
    switch, escape/ctrl+c close and ctrl+a filter toggle are fixed
@@ -21046,6 +21157,13 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             | None -> (state, Continue))
         | `Drag -> (
             match state.tab_dragging with
+            | Some source
+              when List.exists
+                     (fun (tab : Tui_sidebar.tab) ->
+                       tab.session_id = source && tab.draft)
+                     tabs ->
+                (* the promoted new-session slot does not drag *)
+                (state, Continue)
             | Some source ->
                 let target =
                   Option.value
@@ -21217,6 +21335,13 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             | _ -> (state, Continue))
         | `Drag -> (
             match state.tab_dragging with
+            | Some source
+              when List.exists
+                     (fun (tab : Tui_sidebar.tab) ->
+                       tab.session_id = source && tab.draft)
+                     tabs ->
+                (* drag(): the new-session tab does not drag *)
+                (state, Continue)
             | Some source ->
                 (* drag(): target index clamped, preview reorder *)
                 let target =
@@ -22485,7 +22610,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         && state.connect_view = None
         && visible_form state = None
         && not (awaiting_visible_permission state)
-        && tab_key_of_event event = None
+        && tab_command_of_event state event = None
       then
         (* location-missing.tsx replaces the prompt: Enter /
            Choose directory is the only action, typing never
@@ -22584,7 +22709,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
          | "" -> (state, Continue)
          | text -> (state, Copy_selection text))
       else if
-        tab_key_of_event event <> None
+        tab_command_of_event state event <> None
         && not
              (* dialog-select.tsx sectionNavigation is a modal-layer
                 alt+up/down binding: inside such a dialog (Open) it
@@ -22599,7 +22724,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         (* session tab bindings are global-mode (app.tsx):
            they switch tabs under a dialog, permission footer,
            form or terminal pane alike *)
-        step_tabs_key state (Option.get (tab_key_of_event event))
+        dispatch_command state
+          (Option.get (tab_command_of_event state event))
       else if step_find_key state event <> None then
         Option.get (step_find_key state event)
       else if
@@ -25344,28 +25470,54 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                | Some ("escape" | "backspace") -> (state, Continue)
                | Some digit
                  when String.length digit = 1
-                      && digit.[0] >= '0' && digit.[0] <= '9' ->
+                      && digit.[0] >= '0' && digit.[0] <= '9'
+                      && (let n =
+                            if digit = "0" then 10
+                            else Char.code digit.[0] - Char.code '0'
+                          in
+                          (* app.tsx: session.tab.select.N registers
+                             only with tabs enabled,
+                             session.quick_switch.N only without;
+                             leader+0 is tab 10 only. A rebound or
+                             disabled binding leaves the digit to
+                             the generic leader layer below. *)
+                          if state.session_tabs_enabled then
+                            leader_bound state
+                              ("session.tab.select." ^ string_of_int n)
+                              digit
+                          else
+                            n <= 9
+                            && leader_bound state
+                                 ("session.quick_switch."
+                                  ^ string_of_int n)
+                                 digit) ->
                    let n =
                      if digit = "0" then 10
                      else Char.code digit.[0] - Char.code '0'
                    in
-                   (* app.tsx: session.tab.select.N registers only
-                      with tabs enabled, session.quick_switch.N
-                      only without; leader+0 is tab 10 only *)
                    if state.session_tabs_enabled then
                      step_tabs_key state (Tui_sidebar.Leader_digit n)
-                   else if n <= 9 then quick_switch state n
-                   else (state, Continue)
-               | Some "w" ->
-                   if state.session_tabs_enabled then
-                     step_tabs_key state Tui_sidebar.Leader_w
-                   else (state, Continue)
+                   else quick_switch state n
+               | Some "w"
+                 when state.session_tabs_enabled
+                      && leader_bound state "session.tab.close" "w" ->
+                   step_tabs_key state Tui_sidebar.Leader_w
                | Some key -> (
                    match
                      List.find_opt
                        (fun (c : Tui_dialog.command) ->
-                         c.shortcut = "<leader>" ^ key
-                         || c.shortcut = "ctrl+x " ^ key)
+                         (c.shortcut = "<leader>" ^ key
+                          || c.shortcut = "ctrl+x " ^ key)
+                         (* tab commands resolve through the
+                            configured keybinds: their static
+                            palette shortcut must not resurrect a
+                            rebound/disabled leader binding *)
+                         && ((not
+                                (List.mem c.id tab_binding_commands
+                                 || String.length c.id > 21
+                                    && String.sub c.id 0 21
+                                       = "session.quick_switch."))
+                             || leader_bound state c.id key))
                        state.commands
                    with
                    | Some command -> dispatch_command state command.id
@@ -25412,8 +25564,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                        | None -> (state, Continue)))
                | None -> (state, Continue))
             else
-              match tab_key_of_event event with
-              | Some key -> step_tabs_key state key
+              match tab_command_of_event state event with
+              | Some command -> dispatch_command state command
               | None ->
                   (* Global bindings resolve through the keybind
                      registry (config/keybind.ts + tui config
