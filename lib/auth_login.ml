@@ -570,6 +570,21 @@ let form_valid_date_time value =
      || value.[10] = 'T' || value.[10] = ' ')
 
 
+(* JS string length counts UTF-16 code units; minLength/
+   maxLength compare against that, not UTF-8 bytes. *)
+let utf16_length text =
+  let length = String.length text in
+  let rec loop i units =
+    if i >= length then units
+    else
+      let byte = Char.code text.[i] in
+      if byte < 0x80 then loop (i + 1) (units + 1)
+      else if byte < 0xe0 then loop (i + 2) (units + 1)
+      else if byte < 0xf0 then loop (i + 3) (units + 1)
+      else loop (i + 4) (units + 2)
+  in
+  loop 0 0
+
 (* form.ts validateText + formValidateValue essentials. Returns the
    bare message; callers prefix "<key>: ". *)
 let validate_value field value =
@@ -592,7 +607,7 @@ let validate_value field value =
              | Json.String text ->
                  if
                    match field.min_length with
-                   | Some min -> String.length text < min
+                   | Some min -> utf16_length text < min
                    | None -> false
                  then
                    Some
@@ -600,7 +615,7 @@ let validate_value field value =
                         (Option.get field.min_length))
                  else if
                    match field.max_length with
-                   | Some max -> String.length text > max
+                   | Some max -> utf16_length text > max
                    | None -> false
                  then
                    Some
@@ -654,16 +669,16 @@ let validate_value field value =
                    | None -> false
                  then
                    Some
-                     (Printf.sprintf "Must be at least %g"
-                        (Option.get field.minimum))
+                     ("Must be at least "
+                     ^ Json.js_number_text (Option.get field.minimum))
                  else if
                    match field.maximum with
                    | Some maximum -> number > maximum
                    | None -> false
                  then
                    Some
-                     (Printf.sprintf "Must be at most %g"
-                        (Option.get field.maximum))
+                     ("Must be at most "
+                     ^ Json.js_number_text (Option.get field.maximum))
                  else None)
          | "boolean" -> (
              match value with

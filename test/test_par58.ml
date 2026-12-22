@@ -279,16 +279,10 @@ let () =
   (* --- form footer: answer and cancel --- *)
   let form_fields : Form_present.field list =
     [
-      {
-        key = "color";
-        title = Some "Pick a color";
-        description = None;
-        type_ = "string";
-        required = true;
-        custom = false;
-        default = None;
-        options = [ ("red", "Red", None); ("blue", "Blue", None) ];
-      };
+      Form_present.make_field ~key:"color" ~title:"Pick a color"
+        ~required:true
+        ~options:[ ("red", "Red", None); ("blue", "Blue", None) ]
+        "string";
     ]
   in
   let run_form answer_it =

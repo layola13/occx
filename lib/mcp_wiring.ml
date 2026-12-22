@@ -295,8 +295,9 @@ let form_field_json (field : Auth_login.form_field) =
     @ opt_num "minLength" string_of_int field.min_length
     @ opt_num "maxLength" string_of_int field.max_length
     @ opt "pattern" field.pattern
-    @ opt_num "minimum" string_of_float field.minimum
-    @ opt_num "maximum" string_of_float field.maximum
+    @ opt "placeholder" field.placeholder
+    @ opt_num "minimum" Json.js_number_text field.minimum
+    @ opt_num "maximum" Json.js_number_text field.maximum
     @ opt_num "minItems" string_of_int field.min_items
     @ opt_num "maxItems" string_of_int field.max_items
     @ (match field.options with
@@ -308,10 +309,13 @@ let form_field_json (field : Auth_login.form_field) =
                  (List.map
                     (fun (value, label) ->
                       Json.Object
-                        [
-                          ("value", Json.String value);
-                          ("label", Json.String label);
-                        ])
+                        ([
+                           ("value", Json.String value);
+                           ("label", Json.String label);
+                         ]
+                        @ opt "description"
+                            (List.assoc_opt value
+                               field.option_descriptions)))
                     options) );
            ])
     @ (if field.custom then [ ("custom", Json.Bool true) ] else [])
@@ -774,10 +778,21 @@ let note_connect_failure registry server ~refusal =
 (* The ask a registry elicits through: the injected seam, else the
    Form service state (forms.ask), else none and elicitation is not
    advertised. *)
+(* Attached-surface presenter for elicitation forms (the CLI
+   registers its Form.ask): register + present + settle, instead
+   of the register-and-poll default below which no TUI surface
+   ever answers. *)
+let elicitation_present_hook :
+    (Session_deep.state -> Mcp.form_request -> Mcp.form_state) option ref =
+  ref None
+
 let elicitation_ask_of registry =
   match registry.elicitation_ask with
   | Some ask -> Some ask
-  | None -> Option.map form_ask_of_state registry.form_state
+  | None -> (
+      match (!elicitation_present_hook, registry.form_state) with
+      | Some present, Some state -> Some (present state)
+      | _ -> Option.map form_ask_of_state registry.form_state)
 
 let elicitation_reply_of registry form_id =
   match registry.elicitation_reply with

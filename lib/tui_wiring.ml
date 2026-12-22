@@ -4556,7 +4556,46 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
         draw ~force:true ();
         Some outcome
       in
+      (* form.tsx openExternal/copyExternal side effects: ready
+         only on success; open failure shows the copy-manually
+         error, copy success toasts, copy failure toasts error *)
+      let run_effect () =
+        match !view.effect with
+        | None -> ()
+        | Some (`Open_external url) ->
+            let key =
+              match Form_present.external_field !view with
+              | Some field -> field.key
+              | None -> ""
+            in
+            view :=
+              if Tui_effects.open_url url then
+                Form_present.external_opened !view key
+              else Form_present.external_failed !view
+        | Some (`Copy_external url) ->
+            let key =
+              match Form_present.external_field !view with
+              | Some field -> field.key
+              | None -> ""
+            in
+            if Tui_effects.copy_to_clipboard url then begin
+              view := Form_present.external_copied !view key;
+              state :=
+                Tui_app.show_toast !state
+                  (Tui_screens.toast_make ~variant:Tui_screens.Toast_info
+                     "Copied URL to clipboard")
+            end
+            else begin
+              view := { !view with effect = None };
+              state :=
+                Tui_app.show_toast !state
+                  (Tui_screens.toast_make
+                     ~variant:Tui_screens.Toast_error
+                     "Could not copy URL to clipboard")
+            end
+      in
       let rec wait () =
+        run_effect ();
         state := Tui_app.set_form_prompt !state (Some !view);
         draw ~force:true ();
         if

@@ -45,6 +45,18 @@ let field ?(custom = true) ?(type_ = "string") key options :
     custom;
     default = None;
     options;
+    hidden = false;
+    format = None;
+    min_length = None;
+    max_length = None;
+    pattern = None;
+    placeholder = None;
+    minimum = None;
+    maximum = None;
+    min_items = None;
+    max_items = None;
+    when_ = [];
+    url = None;
   }
 
 let () =

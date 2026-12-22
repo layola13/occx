@@ -4,16 +4,8 @@
    once more before the answer is sent. *)
 open Ocaml_opencode_lib
 let field key type_ options : Form_present.field =
-  {
-    key;
-    title = Some key;
-    description = None;
-    type_;
-    required = true;
-    custom = true;
-    default = None;
-    options;
-  }
+  Form_present.make_field ~key ~title:key ~required:true ~custom:true
+    ~options type_
 
 let () =
   (* single multiselect question: toggle, tab to Submit, confirm *)

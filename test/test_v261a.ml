@@ -164,6 +164,18 @@ let () =
             custom = false;
             default = None;
             options = [ ("x", "X", None); ("y", "Y", None) ];
+            hidden = false;
+            format = None;
+            min_length = None;
+            max_length = None;
+            pattern = None;
+            placeholder = None;
+            minimum = None;
+            maximum = None;
+            min_items = None;
+            max_items = None;
+            when_ = [];
+            url = None;
           };
         ]
   in
