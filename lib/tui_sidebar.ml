@@ -1483,8 +1483,29 @@ let vertical_scroll_top ~width ~height state =
         let scroll = max 0 (row + rows - view) in
         min scroll (total - view)
 
+(* component/session-tabs.tsx compact tooltip geometry: shown
+   right of the rail while a compact tab is hovered (not while
+   dragging or with the context menu open), width
+   min(54, terminal - rail), 4 rows (half row, title, detail,
+   half row), top clamped to hoverY - 1 within the frame.
+   Title Locale.truncateWidth, detail Locale.takeWidth, both
+   at tooltipWidth - 2 (paddingX 1). *)
+let compact_tab_tooltip ~terminal_width ~terminal_height ~rail_width
+    ~hover_y tab =
+  let tooltip_width = min 54 (terminal_width - rail_width) in
+  if tooltip_width <= 2 || terminal_height < 4 then None
+  else
+    let top = max 0 (min (hover_y - 1) (terminal_height - 4)) in
+    Some
+      ( rail_width,
+        top,
+        tooltip_width,
+        Tui_util.truncate_width (tab_title tab) (tooltip_width - 2),
+        Tui_util.take_width tab.detail (tooltip_width - 2) )
+
 let render_tabs ?color ?hovered ?dragging ?(frame = 0)
     ?(animations = true) ?(numbers = false) ?(marquee_offset = 0)
+    ?(add_hovered = false) ?(search_hovered = false)
     ?(width = sidebar_width) ~height state =
   let width = max 1 width and height = max 1 height in
   let theme = state.theme in
@@ -1547,16 +1568,42 @@ let render_tabs ?color ?hovered ?dragging ?(frame = 0)
         else
           match tab_marker ~frame ~animations tab with
           | "" ->
-              let title = String.trim (tab_title tab) in
-              if title = "" then "U" else truncate 1 title
+              (* idleLabel: first grapheme of title.trimStart(),
+                 "U" when nothing remains; a wide grapheme keeps
+                 its full glyph (truncate 1 would drop it) *)
+              let title = tab_title tab in
+              let rec skip i =
+                if
+                  i < String.length title
+                  && (title.[i] = ' ' || title.[i] = '\t'
+                     || title.[i] = '\n' || title.[i] = '\r')
+                then skip (i + 1)
+                else i
+              in
+              let start = skip 0 in
+              if start >= String.length title then "U"
+              else
+                (match
+                   Tui_util.graphemes
+                     (String.sub title start
+                        (String.length title - start))
+                 with
+                 | first :: _ -> first
+                 | [] -> "U")
           | marker -> marker
       in
       let left = max 0 ((width - text_width label) / 2) in
+      (* TabIndicator color: the selected compact tab reads
+         text.base even while busy/unread *)
+      let label_fg =
+        if selected then theme.text_base
+        else indicator_color tab selected
+      in
       [
         line tab_bg
           [
             (String.make left ' ', fg, selected);
-            (label, indicator_color tab selected, selected);
+            (label, label_fg, selected);
           ];
       ]
     else
@@ -1564,11 +1611,16 @@ let render_tabs ?color ?hovered ?dragging ?(frame = 0)
         if numbers && not tab.draft then string_of_int (index + 1)
         else tab_marker ~frame ~animations tab
       in
-      let prefix =
-        String.make (max 0 (number_width - text_width label)) ' '
-        ^ label ^ " "
+      (* the promoted new-session slot is paddingLeft 1 + a
+         width-2 "+", never the number column, however many
+         tabs widen that column *)
+      let prefix, prefix_width =
+        if tab.draft then (" + ", 3)
+        else
+          ( String.make (max 0 (number_width - text_width label)) ' '
+            ^ label ^ " ",
+            number_width + 1 )
       in
-      let prefix_width = number_width + 1 in
       let resting_title_width = max 1 (width - prefix_width - 1) in
       let title_width =
         if is_hovered then max 1 (resting_title_width - 1)
@@ -1612,23 +1664,25 @@ let render_tabs ?color ?hovered ?dragging ?(frame = 0)
         ]
   in
   let add_lines =
+    (* add slot hover: raised.high background, text.base glyph
+       and title (session-tabs.tsx addHovered) *)
+    let add_bg = if add_hovered then theme.background_raised_high else bg in
+    let add_fg = if add_hovered then theme.text_base else theme.text_muted in
     if List.exists (fun tab -> tab.draft) state.tabs then []
     else if compact then
       [
-        line bg
+        line add_bg
           [
-            ( String.make (max 0 ((width - 1) / 2)) ' ',
-              theme.text_muted,
-              false );
-            ("+", theme.text_muted, false);
+            (String.make (max 0 ((width - 1) / 2)) ' ', add_fg, false);
+            ("+", add_fg, false);
           ];
       ]
     else
       [
-        line bg
+        line add_bg
           [
-            (" + ", theme.text_muted, false);
-            (new_session_tab_title, theme.text_muted, false);
+            (" + ", add_fg, false);
+            (new_session_tab_title, add_fg, false);
           ];
       ]
   in
@@ -1647,7 +1701,7 @@ let render_tabs ?color ?hovered ?dragging ?(frame = 0)
                  let below =
                    match List.nth_opt state.tabs i with
                    | Some tab -> highlighted tab
-                   | None -> false
+                   | None -> add_hovered
                  in
                  let above =
                    match List.nth_opt state.tabs (i - 1) with
@@ -1669,16 +1723,24 @@ let render_tabs ?color ?hovered ?dragging ?(frame = 0)
         | tab :: _ -> highlighted tab
         | [] -> false
       in
+      (* session-tabs-rail.tsx SessionTabsRailControls hover:
+         raised.high row, the half rows above/below take the
+         hover tint (▀ under the control while hovered) *)
+      let search_bg =
+        if search_hovered then theme.background_raised_high else bg
+      in
       [
         half_row "\u{2584}";
-        line bg
+        line search_bg
           [
             ( String.make (max 0 ((width - 1) / 2)) ' ',
               theme.text_action_secondary.base,
               false );
             ("\u{2315}", theme.text_action_secondary.base, false);
           ];
-        (if below_highlighted then half_row "\u{2584}" else blank);
+        (if search_hovered then half_row "\u{2580}"
+         else if below_highlighted then half_row "\u{2584}"
+         else blank);
       ]
     else [ blank ]
   in
@@ -1940,7 +2002,7 @@ let add_at_horizontal ?previous_start ~width state x =
 
 let render_tabs_horizontal ?color ?hovered ?dragging ?previous_start
     ?(frame = 0) ?(animations = true) ?(numbers = false)
-    ?(marquee_offset = 0) ~width state =
+    ?(marquee_offset = 0) ?(add_hovered = false) ~width state =
   let width = max 1 width in
   let theme = state.theme in
   let enabled = Option.value color ~default:state.color_enabled in
@@ -2056,6 +2118,11 @@ let render_tabs_horizontal ?color ?hovered ?dragging ?previous_start
   let has_draft = List.exists (fun tab -> tab.draft) tabs in
   let add =
     if has_draft then ""
+    else if add_hovered then
+      (* session-tabs.tsx plus hover: text.base on
+         background.action.primary.hovered *)
+      Tui_theme.style ~enabled ~fg:theme.text_base
+        ~bg:theme.background_action_primary.hovered " + "
     else
       Tui_theme.style ~enabled ~fg:theme.text_muted
         ~bg:theme.background_base " + "

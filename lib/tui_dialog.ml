@@ -2329,7 +2329,24 @@ let mouse_step ~width ~height (state : state) kind ~x ~y =
                       (state, Mouse_continue)
                     else (state, Mouse_close)))
 
-let render_lines ?color ~width ~height (state : state) =
+(* component/spinner.tsx: SPINNER_FRAMES at 80ms while
+   animations run, "⋯" when they are off. The session-list /
+   open-dialog running gutter carries the "◐" sentinel from
+   the snapshot layer; it renders as this spinner, never as
+   the sentinel glyph itself. *)
+let spinner_frames =
+  [ "⠋"; "⠙"; "⠹"; "⠸"; "⠼"; "⠴"; "⠦"; "⠧"; "⠇"; "⠏" ]
+
+let spinner_glyph ~frame ~animations =
+  if not animations then "\u{22ef}"
+  else
+    List.nth spinner_frames
+      (((frame mod List.length spinner_frames)
+       + List.length spinner_frames)
+      mod List.length spinner_frames)
+
+let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
+    (state : state) =
   let theme = state.theme in
   let width, height = Tui_util.clamp_terminal_size width height in
   let box_width = min (dialog_width state.size) (max 1 (width - 2)) in
@@ -2407,12 +2424,41 @@ let render_lines ?color ~width ~height (state : state) =
     (* legacy rows have no selection bar (1-cell scroll pad) and
        mark current with ●; new designs ┃ + ▪ *)
     let bar = if active && state.new_designs then "┃" else " " in
-    (* DialogSelectRow: a gutter takes the current marker's cell *)
-    let marker =
+    (* DialogSelectRow: a gutter takes the current marker's cell.
+       dialog-session-list.tsx sessionStatusGutter colors: the
+       attention ! / ? is feedback-warning bold (the focused
+       row color wins there), the running spinner takes the row
+       color, and the slot-number / open-tab ▪ fallbacks are
+       hue.accent[200]. The bare current marker is
+       text.formfield.selected under new designs, the row text
+       color otherwise. *)
+    let marker, marker_fg, marker_bold =
       match item.gutter with
-      | Some glyph -> glyph
+      | Some ("!" | "?" as glyph) ->
+          ( glyph,
+            (if active then theme.text_action_primary.focused
+             else theme.text_feedback_warning.base),
+            true )
+      | Some "\u{25d0}" ->
+          ( spinner_glyph ~frame ~animations,
+            (if current && not active then theme.text_formfield.selected
+             else title_fg),
+            false )
+      | Some glyph
+        when glyph = "\u{25aa}"
+             || (glyph <> ""
+                 && String.for_all
+                      (fun c -> c >= '0' && c <= '9')
+                      glyph) ->
+          (glyph, Tui_theme.hue_get theme.hue.accent 200, false)
+      | Some glyph -> (glyph, theme.text_formfield.selected, false)
       | None ->
-          if current then if state.new_designs then "▪" else "●" else " "
+          if current then
+            ( (if state.new_designs then "▪" else "●"),
+              (if state.new_designs then theme.text_formfield.selected
+               else title_fg),
+              false )
+          else (" ", theme.text_formfield.selected, false)
     in
     (* bar(1) + padding to list inset, marker in the gutter cell *)
     let title_col = dialog_list_inset in
@@ -2441,7 +2487,7 @@ let render_lines ?color ~width ~height (state : state) =
       [
         (1, styled ?color state ~fg:theme.text_formfield.focused ~bg:row_bg bar);
         (1, styled ?color state ~bg:row_bg " ");
-        (1, styled ?color state ~fg:theme.text_formfield.selected ~bg:row_bg marker);
+        (1, styled ?color state ~fg:marker_fg ~bg:row_bg ~bold:marker_bold marker);
         (1, styled ?color state ~bg:row_bg " ");
         ( text_width title_visible,
           styled ?color state ~fg:title_fg ~bg:row_bg

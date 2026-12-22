@@ -415,6 +415,9 @@ type state = {
   scrollbar_drag : int option;
   (* transcript scrollbar thumb drag: grab offset within thumb *)
   tab_hovered : string option;
+  tab_hover_y : int; (* compact rail tooltip anchor row *)
+  tab_add_hovered : bool;
+  tab_search_hovered : bool;
   tab_marquee_offset : int;
   tab_marquee_at : float; (* last marquee step, 80ms cadence *)
   (* session-tabs.tsx drag: dragging session, preview target
@@ -875,6 +878,152 @@ let with_registry_lock f =
 let drive_running session_id =
   with_registry_lock (fun () -> Hashtbl.mem drive_registry session_id)
 
+(* component/session-tabs.tsx detail(): sessionTabDetail of
+   the project name (util/project.ts projectName) and, in a
+   worktree on a non-default branch, "project ⎇ branch".
+   Tabs carry no detail of their own, so resolve it from the
+   sessions snapshot (the current session reads its live
+   location); branch reads are cached briefly per directory
+   so a frame never walks .git per tab. *)
+let tab_detail_cache :
+    (string * string * float * string) list ref =
+  ref []
+
+let tab_detail_of state (tab : Tui_sidebar.tab) =
+  if tab.detail <> "" || tab.draft then tab.detail
+  else
+    let session = (tui state).Tui.session in
+    let entry =
+      List.find_opt
+        (fun (entry : Tui_dialog.session_entry) ->
+          entry.id = tab.session_id)
+        state.sessions
+    in
+    let directory, project_id, subpath =
+      match entry with
+      | Some entry -> (entry.directory, entry.project_id, entry.subpath)
+      | None ->
+          if tab.session_id = session.Session.id then
+            ( session.Session.location.directory,
+              session.Session.projectID,
+              session.Session.subpath )
+          else ("", "", None)
+    in
+    if directory = "" then ""
+    else
+      let now = Unix.gettimeofday () in
+      let key = directory ^ "\n" ^ project_id in
+      match
+        List.find_opt
+          (fun (cached_key, _, at, _) ->
+            cached_key = key && now -. at < 5.0)
+          !tab_detail_cache
+      with
+      | Some (_, _, _, detail) -> detail
+      | None ->
+          let root =
+            match subpath with
+            | Some subpath when subpath <> "" ->
+                let depth =
+                  List.length
+                    (List.filter
+                       (fun part -> part <> "" && part <> ".")
+                       (String.split_on_char '/' subpath))
+                in
+                let rec up n path =
+                  if n <= 0 then path
+                  else up (n - 1) (Filename.dirname path)
+                in
+                up depth directory
+            | _ -> directory
+          in
+          let project =
+            List.find_opt
+              (fun (project : Tui_screens.open_project) ->
+                project.project_id = Some project_id)
+              state.screens.open_projects
+          in
+          let canonical =
+            match project with
+            | Some project -> project.canonical
+            | None -> root
+          in
+          let project_name =
+            if canonical = "/" then Filename.basename directory
+            else
+              match project with
+              | Some { name = Some name; _ } when name <> "" -> name
+              | _ -> Filename.basename canonical
+          in
+          let worktree = root <> canonical in
+          let current_branch =
+            if worktree then Tui.git_branch root else None
+          in
+          let default_branch =
+            if not worktree then None
+            else
+              (* refs/remotes/origin/HEAD in the common git dir *)
+              let read path =
+                try
+                  let ic = open_in path in
+                  let line = input_line ic in
+                  close_in ic;
+                  Some line
+                with _ -> None
+              in
+              let git = Filename.concat root ".git" in
+              let gitdir =
+                if Sys.is_directory git then Some git
+                else
+                  match read git with
+                  | Some line
+                    when String.length line > 8
+                         && String.sub line 0 8 = "gitdir: " ->
+                      Some
+                        (String.sub line 8
+                           (String.length line - 8))
+                  | _ -> None
+              in
+              match gitdir with
+              | None -> None
+              | Some gitdir ->
+                  let common =
+                    match read (Filename.concat gitdir "commondir") with
+                    | Some rel when rel <> "" && rel.[0] <> '/' ->
+                        Filename.concat gitdir rel
+                    | Some abs -> abs
+                    | None -> gitdir
+                  in
+                  match
+                    read
+                      (Filename.concat common
+                         "refs/remotes/origin/HEAD")
+                  with
+                  | Some line ->
+                      let prefix = "ref: refs/remotes/origin/" in
+                      if
+                        String.length line > String.length prefix
+                        && String.sub line 0 (String.length prefix)
+                           = prefix
+                      then
+                        Some
+                          (String.sub line (String.length prefix)
+                             (String.length line
+                            - String.length prefix))
+                      else None
+                  | None -> None
+          in
+          let detail =
+            Tui_sidebar.tab_detail ~project:project_name
+              ~current:current_branch ~default_branch ~worktree
+          in
+          tab_detail_cache :=
+            (key, directory, now, detail)
+            :: List.filter
+                 (fun (cached_key, _, _, _) -> cached_key <> key)
+                 !tab_detail_cache;
+          detail
+
 (* context/session-tabs.tsx status(): busy while the session
    (or a background drive for it) runs, attention "permission"
    while its permission ask is pending, else "question" while
@@ -928,7 +1077,13 @@ let tab_status_of state (tab : Tui_sidebar.tab) =
     | Some `Activity -> Some Tui_sidebar.Activity
     | None -> None
   in
-  { tab with Tui_sidebar.busy; attention; unread }
+  {
+    tab with
+    Tui_sidebar.busy;
+    attention;
+    unread;
+    detail = tab_detail_of state tab;
+  }
 
 (* Merge a fresh attention poll for the open tabs (the wiring's
    idle-tick read of the session rows, the event-fed
@@ -1847,6 +2002,35 @@ let layout_of ~width state =
 
 let layout state = layout_of ~width:(width state) state
 
+(* routes/home.tsx UpdateNotification: a box as wide as the
+   logo (never narrower than its text, capped by the content
+   column), centered under it; hover fills the box with
+   background.action.primary.hovered, the /update or /exit
+   lead reads text.action.primary.selected over muted text.
+   Returns (box left, box width, text, notification) in
+   content-column coordinates. *)
+let update_notification_geometry state ~width ~height =
+  if
+    state.update_dismissed
+    || List.mem "opencode.home" state.plugin_disabled
+  then None
+  else
+    match
+      Tui_screens.update_notification_of_state
+        ~remote:state.screens.update_remote state.screens.update_state
+    with
+    | None -> None
+    | Some notification -> (
+        match Tui_feature.update_notification_text notification with
+        | None -> None
+        | Some text ->
+            let logo_w = Tui.logo_width ~width ~height in
+            let box_width =
+              min width (max logo_w (Tui.text_width text))
+            in
+            let left = max 0 ((width - box_width + 1) / 2) in
+            Some (left, box_width, text, notification))
+
 (* Effective sidebar column (x, width) for mouse hit-testing:
    docked after tabs+content, or the narrow overlay at the
    right edge. *)
@@ -2633,6 +2817,9 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       sel_autoscroll = None;
       scrollbar_drag = None;
       tab_hovered = None;
+      tab_hover_y = 0;
+      tab_add_hovered = false;
+      tab_search_hovered = false;
       tab_marquee_offset = 0;
       tab_marquee_at = 0.;
       tab_dragging = None;
@@ -14521,23 +14708,39 @@ let content_lines_inner ?color ~width ~height state =
          logo gap when an update is available/installed and not
          dismissed (routes/home.tsx) *)
       let update_line =
-        if state.update_dismissed
-           || List.mem "opencode.home" state.plugin_disabled then []
-        else
-          match
-            Tui_screens.update_notification_of_state
-              ~remote:state.screens.update_remote
-              state.screens.update_state
-          with
-          | Some notification -> (
-              match Tui_feature.update_notification_text notification with
-              | Some text ->
-                  let text_w = Tui.text_width text in
-                  let logo_x = max 0 ((width - 39 + 1) / 2) in
-                  let left = logo_x + max 0 ((39 - text_w) / 2) in
-                  [ Tui.pad width (String.make left ' ' ^ text) ]
-              | None -> [])
-          | None -> []
+        match update_notification_geometry state ~width ~height with
+        | None -> []
+        | Some (left, box_width, text, notification) ->
+            let theme = (tui state).Tui.theme in
+            let text_w = Tui.text_width text in
+            let inner_left = max 0 ((box_width - text_w) / 2) in
+            let bg =
+              if state.update_hovered then
+                Some theme.background_action_primary.hovered
+              else None
+            in
+            let lead, rest =
+              if notification.remote then ("", text)
+              else
+                match String.index_opt text ' ' with
+                | Some at ->
+                    ( String.sub text 0 at,
+                      String.sub text at (String.length text - at) )
+                | None -> (text, "")
+            in
+            let rendered =
+              String.make left ' '
+              ^ styled ?color state ?bg
+                  (String.make inner_left ' ')
+              ^ styled ?color state ?bg
+                  ~fg:theme.text_action_primary.selected lead
+              ^ styled ?color state ?bg ~fg:theme.text_muted rest
+              ^ styled ?color state ?bg
+                  (String.make
+                     (max 0 (box_width - inner_left - text_w))
+                     ' ')
+            in
+            [ Tui.pad width rendered ]
       in
       let block =
         logo @ [ Tui.pad width "" ] @ update_line @ [ Tui.pad width "" ]
@@ -15528,7 +15731,10 @@ let render_lines_base ?color ~width ~height state =
       Tui_dialogs.render_panel_lines ~width ~height panel
   | _ -> (
   match state.dialog with
-  | Some (_, dialog) -> Tui_dialog.render_lines ?color ~width ~height dialog
+  | Some (_, dialog) ->
+      Tui_dialog.render_lines ?color
+        ~frame:(int_of_float (Unix.gettimeofday () /. 0.08))
+        ~animations:(animations_enabled state) ~width ~height dialog
   | None ->
       let layout = layout_of ~width state in
       let strip = if layout.tabs_horizontal then 1 else 0 in
@@ -15543,6 +15749,8 @@ let render_lines_base ?color ~width ~height state =
             ~animations:(animations_enabled state)
             ~numbers:(tabs_numbers state)
             ~marquee_offset:state.tab_marquee_offset
+            ~add_hovered:state.tab_add_hovered
+            ~search_hovered:state.tab_search_hovered
             ?hovered:state.tab_hovered ?dragging:state.tab_dragging
             ~width:layout.tabs_width ~height:body_height
             (tabs_with_status state
@@ -15669,6 +15877,7 @@ let render_lines_base ?color ~width ~height state =
             ~numbers:(tabs_numbers state)
             ~previous_start:state.tab_window_start
             ?hovered:state.tab_hovered ?dragging:state.tab_dragging
+            ~add_hovered:state.tab_add_hovered
             ~marquee_offset:state.tab_marquee_offset ~width
             (tabs_with_status state
                (match state.tab_preview with
@@ -15756,6 +15965,81 @@ let render_lines_base ?color ~width ~height state =
                   ~bg:theme.Tui_theme.background_raised_base label
               in
               (Tui.pad (width - label_w) first ^ styled_label) :: rest))
+
+(* component/session-tabs.tsx compact hover tooltip: half-row
+   bracketed title + detail right of the compact rail, hidden
+   while dragging or with the tab context menu open *)
+let overlay_tab_tooltip ?color ~width ~height state lines =
+  let layout = layout_of ~width state in
+  if
+    layout.tabs_width = 0
+    || layout.tabs_width >= Tui_sidebar.tabs_compact_breakpoint
+    || state.tab_dragging <> None || state.tab_menu <> None
+    || state.dialog <> None || state.panel <> None
+  then lines
+  else
+    match state.tab_hovered with
+    | None -> lines
+    | Some session_id -> (
+        match
+          List.find_opt
+            (fun (tab : Tui_sidebar.tab) ->
+              tab.session_id = session_id)
+            (tabs_with_status state state.tabs).Tui_sidebar.tabs
+        with
+        | None -> lines
+        | Some tab -> (
+            match
+              Tui_sidebar.compact_tab_tooltip ~terminal_width:width
+                ~terminal_height:height
+                ~rail_width:layout.tabs_width
+                ~hover_y:state.tab_hover_y tab
+            with
+            | None -> lines
+            | Some (left, top, tooltip_width, title, detail) ->
+                let theme = (tui state).Tui.theme in
+                let raised = theme.background_raised_base in
+                let half glyph =
+                  styled ?color state ~fg:raised
+                    ~bg:theme.background_base
+                    (String.concat ""
+                       (List.init tooltip_width (fun _ -> glyph)))
+                in
+                let row text fg =
+                  styled ?color state ~fg ~bg:raised
+                    (" " ^ text
+                    ^ String.make
+                        (max 0
+                           (tooltip_width - 1 - Tui.text_width text))
+                        ' ')
+                in
+                let tooltip =
+                  [
+                    half "\u{2584}";
+                    row title theme.text_base;
+                    row detail theme.text_muted;
+                    half "\u{2580}";
+                  ]
+                in
+                lines
+                |> List.mapi (fun i line ->
+                       let index = i - top in
+                       if index < 0 || index >= 4 then line
+                       else
+                         let plain = Tui.truncate left line in
+                         let plain =
+                           plain
+                           ^ String.make
+                               (max 0 (left - Tui.text_width plain))
+                               ' '
+                         in
+                         plain
+                         ^ List.nth tooltip index
+                         ^ styled ?color state
+                             (String.make
+                                (max 0
+                                   (width - left - tooltip_width))
+                                ' '))))
 
 let overlay_tab_menu ?color ~width ~height:_ state lines =
   match tab_menu_geometry state with
@@ -16142,7 +16426,8 @@ let render_lines ?color ~width ~height state =
         render_split ?color ~width ~height state pane
     | _ -> render_lines_base ?color ~width ~height state
   in
-  let lines = overlay_tab_menu ?color ~width ~height state base in
+  let lines = overlay_tab_tooltip ?color ~width ~height state base in
+  let lines = overlay_tab_menu ?color ~width ~height state lines in
   let lines = overlay_reply_menu ?color ~width ~height state lines in
   let lines = overlay_diff_menu ?color ~width ~height state lines in
   let lines = overlay_status_chips ?color ~width ~height state lines in
@@ -16767,6 +17052,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       let unchanged =
         action = Continue
         && next.tab_hovered = state.tab_hovered
+        && next.tab_hover_y = state.tab_hover_y
+        && next.tab_add_hovered = state.tab_add_hovered
+        && next.tab_search_hovered = state.tab_search_hovered
         && next.footer_hover = state.footer_hover
         && next.toast_hovered = state.toast_hovered
         (* the queue itself: a pause/resume transition under a
@@ -17033,6 +17321,78 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           state with
           live = { state.live with app = { app with mouse = Some (x, y) } };
         }
+      in
+      (* hover-only affordances the Drag branches below do not
+         own: the compact rail tooltip anchor, the add/search
+         hover fills, and the home update notification box *)
+      let state =
+        if kind <> `Drag then state
+        else
+          let w = width state and h = height state in
+          let layout = layout_of ~width:w state in
+          let strip = if layout.tabs_horizontal then 1 else 0 in
+          let body_h =
+            max 1 (h - strip - List.length (app_slot_lines state))
+          in
+          let add_hovered =
+            state.dialog = None && state.panel = None
+            && state.connect_view = None
+            && ((layout.tabs_width > 0 && x < layout.tabs_width
+                 && Tui_sidebar.add_at_vertical ~height:body_h
+                      ~width:layout.tabs_width state.tabs y)
+                || (layout.tabs_horizontal && y = 0
+                    && Tui_sidebar.add_at_horizontal
+                         ~previous_start:state.tab_window_start ~width:w
+                         state.tabs x))
+          in
+          let search_hovered =
+            state.dialog = None && state.panel = None
+            && layout.tabs_width > 0 && x < layout.tabs_width
+            && Tui_sidebar.search_at_vertical
+                 ~width:layout.tabs_width y
+          in
+          let update_hovered =
+            if not (is_home state) then false
+            else
+              match
+                update_notification_geometry state
+                  ~width:layout.content_width ~height:body_h
+              with
+              | None -> false
+              | Some (left, box_width, text, _) ->
+                  x >= layout.tabs_width + left
+                  && x < layout.tabs_width + left + box_width
+                  &&
+                  let lines =
+                    render_lines ~color:false ~width:w ~height:h state
+                  in
+                  let rec find i = function
+                    | [] -> false
+                    | line :: rest ->
+                        let lt = String.length text in
+                        let rec contains j =
+                          j + lt <= String.length line
+                          && (String.sub line j lt = text
+                              || contains (j + 1))
+                        in
+                        if contains 0 then i = y else find (i + 1) rest
+                  in
+                  find 0 lines
+          in
+          {
+            state with
+            tab_hover_y =
+              (if
+                 layout.tabs_width > 0
+                 && layout.tabs_width
+                    < Tui_sidebar.tabs_compact_breakpoint
+                 && x < layout.tabs_width
+               then y
+               else state.tab_hover_y);
+            tab_add_hovered = add_hovered;
+            tab_search_hovered = search_hovered;
+            update_hovered;
+          }
       in
       (* frame: a click in the session pane takes input back
          from the right pane, a click in it focuses it *)
@@ -18887,8 +19247,33 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                                  then Some i
                                  else find (i + 1) rest
                            in
+                           (* the click box is the logo-width
+                              notification box, not the whole row *)
+                           let layout = layout_of ~width:w state in
+                           let strip =
+                             if layout.tabs_horizontal then 1 else 0
+                           in
+                           let body_h =
+                             max 1
+                               (h - strip
+                               - List.length (app_slot_lines state))
+                           in
+                           let in_box =
+                             match
+                               update_notification_geometry state
+                                 ~width:layout.content_width
+                                 ~height:body_h
+                             with
+                             | Some (left, box_width, _, _) ->
+                                 x >= layout.tabs_width + left
+                                 && x
+                                    < layout.tabs_width + left
+                                      + box_width
+                             | None -> false
+                           in
                            (match find 0 lines with
-                            | Some row when row = y -> Some notification
+                            | Some row when row = y && in_box ->
+                                Some notification
                             | _ -> None))
                    | None -> None
                in
@@ -21385,16 +21770,6 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       { state with session_to_delete = Some item.value },
                     Continue )
                 else
-                  let deleted_title =
-                    match
-                      List.find_opt
-                        (fun (entry : Tui_dialog.session_entry) ->
-                          entry.id = item.value)
-                        state.sessions
-                    with
-                    | Some entry -> Some entry.title
-                    | None -> None
-                  in
                   let sessions =
                     List.filter
                       (fun (entry : Tui_dialog.session_entry) ->
@@ -21425,11 +21800,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                           ~projectID:current.Session.projectID
                           ~location:current.Session.location ()
                       in
-                      let title =
-                        match deleted_title with
-                        | Some _ as title -> title
-                        | None -> current.Session.title
-                      in
+                      (* app.tsx reads the raw active title, not
+                         the timestamped fallback the list row
+                         shows: an untitled session gets the
+                         generic message *)
+                      let title = current.Session.title in
                       let state =
                         open_dialog (switch_session state fresh) Sessions
                       in
