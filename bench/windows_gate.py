@@ -264,7 +264,16 @@ def tui_windows(exe, cwd, env):
         return False
 
     t0 = time.time()
-    wait_for(b'\x1b[', 30)
+    # Wait for a real frame, not just the first escape: with the
+    # 5ms poll the first bytes arrive before 200B accumulate.
+    end = time.time() + 30
+    while time.time() < end:
+        with lock:
+            if len(screen) > 200 and b'\x1b[' in bytes(screen):
+                break
+        if k32.WaitForSingleObject(pi.hProcess, 0) == 0:
+            break
+        time.sleep(0.005)
     print(f'TIMING tui-render-ms={int((time.time()-t0)*1000)}', flush=True)
     with lock:
         rendered = len(screen) > 200 and b'\x1b[' in bytes(screen)
@@ -436,7 +445,7 @@ def main():
         if echo_ms is not None:
             check('input-echo', echo_ms < 500, f'median={echo_ms}ms')
         if not (rendered and replied):
-            print(repr(screen[-3000:]))
+            print(repr(screen[-3000:]).encode('ascii', 'backslashreplace').decode())
     except Exception as e:
         check('tui-render', False, f'exception {e!r}')
         check('tui-hi-reply', False, 'not reached')
