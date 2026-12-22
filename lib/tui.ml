@@ -57,6 +57,9 @@ type state = {
      workspace's limits leave for the selected model once it runs
      low, (text, danger); None while plenty or unlimited *)
   limit_label : (string * bool) option;
+  (* config/index.tsx useNewDesigns: on unless turned off; the
+     agent/shell highlight steps key off it *)
+  new_designs : bool;
 }
 
 (* routes/home.tsx placeholders *)
@@ -118,23 +121,41 @@ let titlecase s =
 let agent_label state = titlecase state.agent
 
 (* context/local.tsx agent color: agent.color override
-   (RGBA.fromHex) wins; else categorical[400] by visible-agent
+   (RGBA.fromHex) wins; else the categorical colors at step 400
+   (new designs) or 200, deduplicated by value, by visible-agent
    index (unknown agent -> colors()[0]). *)
+let categorical_colors state =
+  let step = if state.new_designs then 400 else 200 in
+  List.fold_left
+    (fun acc scale ->
+      let color = Tui_theme.hue_get scale step in
+      if List.mem color acc then acc else acc @ [ color ])
+    [] state.theme.categorical
+
 let agent_color state =
+  let fallback () =
+    match categorical_colors state with
+    | [] -> state.theme.border_base
+    | colors ->
+        List.nth colors (state.agent_index mod List.length colors)
+  in
   match state.agent_color_override with
   | Some hex -> (
       match Tui_theme.of_hex hex with
       | color -> color
-      | exception Invalid_argument _ ->
-          let scales = state.theme.categorical in
-          Tui_theme.hue_get
-            (List.nth scales (state.agent_index mod List.length scales))
-            400)
-  | None ->
-      let scales = state.theme.categorical in
-      Tui_theme.hue_get
-        (List.nth scales (state.agent_index mod List.length scales))
-        400
+      | exception Invalid_argument _ -> fallback ())
+  | None -> fallback ()
+
+(* component/prompt/index.tsx highlight, shell mode: the second
+   categorical color at step 400 under new designs (the first
+   when there is only one), else text.action.primary.selected *)
+let shell_color state =
+  if not state.new_designs then state.theme.text_action_primary.selected
+  else
+    match state.theme.categorical with
+    | _ :: second :: _ -> Tui_theme.hue_get second 400
+    | [ only ] -> Tui_theme.hue_get only 400
+    | [] -> state.theme.text_action_primary.selected
 
 let model_label state =
   if state.model_label <> "" then state.model_label else state.model
@@ -327,7 +348,7 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
     ?(tps_show = true) ?(debug_turn_tokens = "off") ?(animations = true) ?agent_color_override
     ?agent_index
     ?(auto = false) ?context_limit ?(context_limits = [])
-    ?(cache_support_models = []) ?limit_label session =
+    ?(cache_support_models = []) ?limit_label ?(new_designs = true) session =
   {
     session;
     input = "";
@@ -362,6 +383,7 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
     context_limits;
     cache_support_models;
     limit_label;
+    new_designs;
   }
 
 let styled ?color state = Tui_theme.style ~enabled:(Option.value color ~default:state.color_enabled)
@@ -545,17 +567,20 @@ let logo_block ?color ?terminal_width ?terminal_height ~width ~height state =
 
 (* Prompt box: left border, padding 2 (1 under width 44), input line,
    metadata line, bottom-left ╹. See component/prompt/index.tsx. *)
-let metadata_segments_layout ?color state layout =
+let metadata_segments_layout ?color ?(muted = false) state layout =
   let theme = state.theme in
   match state.mode with
   | Shell ->
       styled ?color state
-        ~fg:(Tui_theme.hue_get theme.hue.purple 400)
+        ~fg:(if muted then theme.border_base else shell_color state)
         "Shell"
   | Normal ->
       let agent =
         (if layout.m_agent = "" then ""
-         else styled ?color state ~fg:(agent_color state) layout.m_agent)
+         else
+             styled ?color state
+               ~fg:(if muted then theme.border_base else agent_color state)
+               layout.m_agent)
         ^ (if layout.m_auto then
              (if layout.m_agent = "" then "" else " ")
              ^ styled ?color state ~fg:theme.text_muted "auto"
@@ -567,7 +592,9 @@ let metadata_segments_layout ?color state layout =
           (if layout.m_agent = "" then
              if layout.m_auto then " " else ""
            else styled ?color state ~fg:theme.text_muted " \u{00b7} ")
-          ^ styled ?color state ~fg:theme.text_base layout.m_model
+          ^ styled ?color state
+              ~fg:(if muted then theme.text_muted else theme.text_base)
+              layout.m_model
           ^ (if layout.m_provider = "" then ""
              else
                " "
@@ -600,7 +627,7 @@ let metadata_segments ?color state =
   metadata_segments_layout ?color state
     (metadata_layout ~width:max_int ~terminal_width:80 state)
 
-let prompt_lines ?color ?terminal_width ~width state =
+let prompt_lines ?color ?terminal_width ?(muted = false) ~width state =
   let terminal_width = Option.value terminal_width ~default:width in
   let theme = state.theme in
   (* paddingLeft/paddingRight key off the terminal width *)
@@ -611,9 +638,11 @@ let prompt_lines ?color ?terminal_width ~width state =
      mode under new designs, else border.base. *)
   let bg = Tui_theme.decrease theme theme.background_raised_base 1 in
   let border_color =
-    match state.mode with
-    | Shell -> Tui_theme.hue_get theme.hue.purple 400
-    | Normal -> agent_color state
+    if muted then theme.border_base
+    else
+      match state.mode with
+      | Shell -> shell_color state
+      | Normal -> agent_color state
   in
   let line visible rendered =
     styled ?color state ~fg:border_color ~bg "┃"
@@ -638,7 +667,9 @@ let prompt_lines ?color ?terminal_width ~width state =
       |> List.map (fun (a, b) ->
              let visible = String.sub state.input a (b - a) in
              line visible
-               (styled ?color state ~fg:theme.text_base ~bg visible))
+               (styled ?color state
+                  ~fg:(if muted then theme.text_muted else theme.text_base)
+                  ~bg visible))
   in
   let layout = metadata_layout ~width:inner ~terminal_width state in
   let metadata_visible = truncate inner (metadata_layout_text layout) in
@@ -647,7 +678,7 @@ let prompt_lines ?color ?terminal_width ~width state =
       line "" "";
     line metadata_visible
       (if metadata_visible = metadata_layout_text layout then
-         metadata_segments_layout ?color state layout
+         metadata_segments_layout ?color ~muted state layout
        else styled ?color state ~fg:theme.text_muted ~bg metadata_visible);
     styled ?color state ~fg:bg
       ("╹" ^ String.concat "" (List.init (max 0 (width - 1)) (fun _ -> "▀")));

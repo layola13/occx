@@ -568,9 +568,269 @@ let url_authority url =
       in
       (start, String.sub rest 0 stop)
 
+(* new URL(...).href / .hostname normalization for the pair
+   links: scheme and host lowercase, a percent-encoded ASCII
+   host decodes, IPv4 shorthand (127.1, 0x7f.1) and IPv6
+   ([0:0::1]) canonicalize, a default or empty port drops and
+   other ports lose leading zeros. Without it a LOCALHOST or
+   127.1 server read as not loopback and its link kept the
+   un-normalized authority. *)
+let pair_ipv4 host =
+  let parts = String.split_on_char '.' host in
+  let parts =
+    match List.rev parts with
+    | "" :: rest when List.length parts > 1 -> List.rev rest
+    | _ -> parts
+  in
+  let parse_part part =
+    if part = "" then None
+    else
+      let radix, digits =
+        if
+          String.length part >= 2
+          && (String.sub part 0 2 = "0x" || String.sub part 0 2 = "0X")
+        then (16, String.sub part 2 (String.length part - 2))
+        else if String.length part >= 2 && part.[0] = '0' then
+          (8, String.sub part 1 (String.length part - 1))
+        else (10, part)
+      in
+      if digits = "" then Some 0L
+      else
+        let digit c =
+          match c with
+          | '0' .. '9' -> Char.code c - Char.code '0'
+          | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+          | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+          | _ -> -1
+        in
+        let rec go i acc =
+          if i >= String.length digits then Some acc
+          else
+            let d = digit digits.[i] in
+            if d < 0 || d >= radix || acc > 0xffffffffL then None
+            else
+              go (i + 1)
+                (Int64.add (Int64.mul acc (Int64.of_int radix))
+                   (Int64.of_int d))
+        in
+        go 0 0L
+  in
+  let count = List.length parts in
+  if count = 0 || count > 4 then None
+  else
+    match List.map parse_part parts with
+    | values when List.exists Option.is_none values -> None
+    | values ->
+        let values = List.map Option.get values in
+        let head, last =
+          match List.rev values with
+          | last :: rest -> (List.rev rest, last)
+          | [] -> ([], 0L)
+        in
+        let last_limit =
+          Int64.shift_left 1L (8 * (5 - count))
+        in
+        if
+          List.exists (fun value -> value > 255L) head
+          || last >= last_limit
+        then None
+        else
+          let address =
+            List.fold_left
+              (fun acc value -> Int64.add (Int64.shift_left acc 8) value)
+              0L head
+          in
+          let address =
+            Int64.add
+              (Int64.shift_left address (8 * (4 - List.length head)))
+              last
+          in
+          Some
+            (Printf.sprintf "%Ld.%Ld.%Ld.%Ld"
+               (Int64.shift_right_logical address 24)
+               (Int64.logand (Int64.shift_right_logical address 16) 255L)
+               (Int64.logand (Int64.shift_right_logical address 8) 255L)
+               (Int64.logand address 255L))
+
+let pair_ipv6 host =
+  (* host includes the brackets *)
+  let inner = String.sub host 1 (String.length host - 2) in
+  let parse_piece piece =
+    if piece = "" || String.length piece > 4 then None
+    else int_of_string_opt ("0x" ^ piece)
+  in
+  let parse_side side =
+    if side = "" then Some []
+    else
+      let pieces = String.split_on_char ':' side in
+      let rec go acc = function
+        | [] -> Some (List.rev acc)
+        | [ last ] when String.contains last '.' -> (
+            match pair_ipv4 last with
+            | None -> None
+            | Some dotted -> (
+                match
+                  List.map int_of_string_opt (String.split_on_char '.' dotted)
+                with
+                | [ Some a; Some b; Some c; Some d ] ->
+                    Some
+                      (List.rev acc
+                      @ [ (a lsl 8) lor b; (c lsl 8) lor d ])
+                | _ -> None))
+        | piece :: rest -> (
+            match parse_piece piece with
+            | Some value -> go (value :: acc) rest
+            | None -> None)
+      in
+      go [] pieces
+  in
+  let pieces =
+    match String.split_on_char ':' inner with
+    | _ -> (
+        (* split on the "::" compression, if any *)
+        let rec find i =
+          if i + 1 >= String.length inner then None
+          else if inner.[i] = ':' && inner.[i + 1] = ':' then Some i
+          else find (i + 1)
+        in
+        match find 0 with
+        | None -> (
+            match parse_side inner with
+            | Some pieces when List.length pieces = 8 -> Some pieces
+            | _ -> None)
+        | Some at -> (
+            let left = String.sub inner 0 at in
+            let right =
+              String.sub inner (at + 2) (String.length inner - at - 2)
+            in
+            match (parse_side left, parse_side right) with
+            | Some left, Some right
+              when List.length left + List.length right < 8 ->
+                Some
+                  (left
+                  @ List.init
+                      (8 - List.length left - List.length right)
+                      (fun _ -> 0)
+                  @ right)
+            | _ -> None))
+  in
+  match pieces with
+  | None -> None
+  | Some pieces ->
+      let pieces = Array.of_list pieces in
+      (* longest run of zero pieces, at least two, first wins *)
+      let best_start = ref (-1) and best_len = ref 1 in
+      let i = ref 0 in
+      while !i < 8 do
+        if pieces.(!i) = 0 then begin
+          let start = !i in
+          while !i < 8 && pieces.(!i) = 0 do
+            incr i
+          done;
+          if !i - start > !best_len then begin
+            best_start := start;
+            best_len := !i - start
+          end
+        end
+        else incr i
+      done;
+      let hex first last =
+        List.init (last - first) (fun i ->
+            Printf.sprintf "%x" pieces.(first + i))
+        |> String.concat ":"
+      in
+      Some
+        (if !best_start < 0 then "[" ^ hex 0 8 ^ "]"
+         else
+           "[" ^ hex 0 !best_start ^ "::"
+           ^ hex (!best_start + !best_len) 8
+           ^ "]")
+
+let pair_normalize_host host =
+  if
+    String.length host >= 2
+    && host.[0] = '['
+    && host.[String.length host - 1] = ']'
+  then
+    Option.value (pair_ipv6 host)
+      ~default:(String.lowercase_ascii host)
+  else
+    let decoded =
+      let buffer = Buffer.create (String.length host) in
+      let rec go i =
+        if i >= String.length host then Some (Buffer.contents buffer)
+        else if host.[i] = '%' && i + 2 < String.length host then
+          match int_of_string_opt ("0x" ^ String.sub host (i + 1) 2) with
+          | Some byte
+            when byte > 0x20 && byte < 0x7f
+                 && not (String.contains "#/:<>?@[\\]^|" (Char.chr byte)) ->
+              Buffer.add_char buffer (Char.chr byte);
+              go (i + 3)
+          | _ -> None
+        else begin
+          Buffer.add_char buffer host.[i];
+          go (i + 1)
+        end
+      in
+      go 0
+    in
+    let host =
+      String.lowercase_ascii (Option.value decoded ~default:host)
+    in
+    Option.value (pair_ipv4 host) ~default:host
+
 let pair_link ~code url =
   let start, authority = url_authority url in
-  String.sub url 0 start ^ authority ^ "/auth/connect/" ^ code
+  if start = 0 then authority ^ "/auth/connect/" ^ code
+  else
+    let scheme =
+      String.lowercase_ascii (String.sub url 0 (start - 3))
+    in
+    let userinfo, hostport =
+      match String.rindex_opt authority '@' with
+      | Some index ->
+          ( String.sub authority 0 (index + 1),
+            String.sub authority (index + 1)
+              (String.length authority - index - 1) )
+      | None -> ("", authority)
+    in
+    let host, port =
+      if String.length hostport > 0 && hostport.[0] = '[' then
+        match String.index_opt hostport ']' with
+        | Some index ->
+            ( String.sub hostport 0 (index + 1),
+              String.sub hostport (index + 1)
+                (String.length hostport - index - 1) )
+        | None -> (hostport, "")
+      else
+        match String.index_opt hostport ':' with
+        | Some index ->
+            ( String.sub hostport 0 index,
+              String.sub hostport index (String.length hostport - index) )
+        | None -> (hostport, "")
+    in
+    let port =
+      if port = "" || port = ":" then ""
+      else
+        let digits = String.sub port 1 (String.length port - 1) in
+        match int_of_string_opt digits with
+        | Some value
+          when String.for_all
+                 (fun c -> c >= '0' && c <= '9')
+                 digits ->
+            let default =
+              match scheme with
+              | "http" | "ws" -> Some 80
+              | "https" | "wss" -> Some 443
+              | "ftp" -> Some 21
+              | _ -> None
+            in
+            if default = Some value then ""
+            else ":" ^ string_of_int value
+        | _ -> port
+    in
+    scheme ^ "://" ^ userinfo ^ pair_normalize_host host ^ port
+    ^ "/auth/connect/" ^ code
 
 let url_hostname url =
   let _, authority = url_authority url in
@@ -623,7 +883,9 @@ let pair_info_of ~urls ~code ~expires_in =
     loopback =
       List.exists
         (fun url ->
-          List.mem (url_hostname url) [ "localhost"; "127.0.0.1"; "[::1]" ])
+          List.mem
+            (pair_normalize_host (url_hostname url))
+            [ "localhost"; "127.0.0.1"; "[::1]" ])
         urls;
   }
 
@@ -1198,10 +1460,15 @@ let describe_terminal ~env =
     | Some value when value <> "" -> " " ^ value
     | _ -> ""
   in
+  (* util/system.ts: an empty TMUX/STY is falsy, like the
+     program/version reads above *)
   let multiplexer =
-    if env "TMUX" <> None then " in tmux"
-    else if env "STY" <> None then " in screen"
-    else ""
+    match env "TMUX" with
+    | Some value when value <> "" -> " in tmux"
+    | _ -> (
+        match env "STY" with
+        | Some value when value <> "" -> " in screen"
+        | _ -> "")
   in
   program ^ version ^ multiplexer
 
@@ -2973,40 +3240,46 @@ let shell_status_label = function
   | Shell_exited None -> "Exited"
   | Shell_exited (Some code) -> "Exited · code " ^ string_of_int code
 
-(* stripAnsi + CRLF normalization (text memo) *)
+(* stripAnsi + CRLF normalization (text memo): the full
+   strip_ansi_sequences (OSC hyperlinks, DCS/APC strings, C1
+   introducers, charset escapes), not CSI alone *)
 let shell_text output =
-  let buffer = Buffer.create (String.length output) in
-  let rec go i =
-    if i < String.length output then
-      if output.[i] = '\027' && i + 1 < String.length output && output.[i + 1] = '['
-      then begin
-        let rec skip j =
-          if j >= String.length output then j
-          else
-            let c = output.[j] in
-            if c >= '@' && c <= '~' then j + 1 else skip (j + 1)
-        in
-        go (skip (i + 2))
-      end
-      else if output.[i] = '\r' then begin
-        Buffer.add_char buffer '\n';
-        go (if i + 1 < String.length output && output.[i + 1] = '\n' then i + 2 else i + 1)
-      end
-      else begin
-        Buffer.add_char buffer output.[i];
-        go (i + 1)
-      end
-  in
-  go 0;
-  Buffer.contents buffer
+  Tui_input.normalize_newlines (Tui_input.strip_ansi output)
 
-(* tail page: keep last PAGE_BYTES, omitted when head was skipped *)
+(* TextBoundary.tail(next, PAGE_BYTES): the budget counts UTF-16
+   units and never splits a character, so a multibyte tail keeps
+   more than PAGE_BYTES bytes and an astral character counts
+   two. Omitted when the head was skipped. *)
 let shell_tail output =
-  if String.length output <= shell_page_bytes then (output, false)
+  let n = String.length output in
+  (* (byte offset, UTF-16 units) per character, forward *)
+  let chars = Array.make (n + 1) (0, 0) in
+  let count = ref 0 in
+  let i = ref 0 in
+  while !i < n do
+    let decode = String.get_utf_8_uchar output !i in
+    let step = max 1 (Uchar.utf_decode_length decode) in
+    let units =
+      if
+        Uchar.utf_decode_is_valid decode
+        && Uchar.to_int (Uchar.utf_decode_uchar decode) >= 0x10000
+      then 2
+      else 1
+    in
+    chars.(!count) <- (!i, units);
+    incr count;
+    i := !i + step
+  done;
+  let units = ref 0 in
+  let first = ref !count in
+  while !first > 0 && !units + snd chars.(!first - 1) <= shell_page_bytes do
+    units := !units + snd chars.(!first - 1);
+    decr first
+  done;
+  if !first = 0 then (output, false)
   else
-    ( String.sub output (String.length output - shell_page_bytes)
-        shell_page_bytes,
-      true )
+    let start = fst chars.(!first) in
+    (String.sub output start (n - start), true)
 
 type shell_copy = Shell_copy_command | Shell_copy_output
 
@@ -3103,7 +3376,9 @@ let error_panel ?theme ?color_enabled ?(new_designs = true)
   let _, shown = scroll_window ~max_height:error_max_height ~offset body in
   let source_lines =
     match details.source with
-    | Some source when source <> "" -> [ Tui.truncate inner source ]
+    (* dialog-error-details.tsx FilePath: segment-aware
+       truncation, as the pixel renderer already does *)
+    | Some source when source <> "" -> [ truncate_file_path inner source ]
     | _ -> []
   in
   let reference_lines =

@@ -1136,6 +1136,33 @@ let save_stored_tabs ?path ?(scope = "cwd") ~directory tabs =
     Unix.rename tmp path
   with _ -> ()
 
+(* plugins/host.rs storage_merge: the fold/dismiss commands merge
+   their one field into the stored object, so other keys already
+   in the file survive; a non-object stored value is replaced. *)
+let merge_stored_field path key value =
+  let fields =
+    match read_tabs_file path with
+    | Some (Json.Object fields) ->
+        List.filter (fun (name, _) -> name <> key) fields
+    | _ -> []
+  in
+  Json.Object (fields @ [ (key, value) ])
+
+let write_stored_json path json =
+  try
+    let dir = Filename.dirname path in
+    let rec mkdir_p dir =
+      if dir <> "" && dir <> "." && not (Sys.file_exists dir) then begin
+        mkdir_p (Filename.dirname dir);
+        try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ()
+      end
+    in
+    mkdir_p dir;
+    let channel = open_out_bin path in
+    output_string channel (Json.to_string json);
+    close_out channel
+  with _ -> ()
+
 (* sidebar/footer.tsx storage.store("getting-started",
    {initial:{dismissed:false}}): state/<channel>/tui/
    getting-started.json (context/storage.tsx). *)
@@ -1151,20 +1178,7 @@ let onboarding_dismissed ?path () =
 
 let dismiss_onboarding ?path () =
   let path = Option.value path ~default:(onboarding_file_path ()) in
-  try
-    let dir = Filename.dirname path in
-    let rec mkdir_p dir =
-      if dir <> "" && dir <> "." && not (Sys.file_exists dir) then begin
-        mkdir_p (Filename.dirname dir);
-        try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ()
-      end
-    in
-    mkdir_p dir;
-    let channel = open_out_bin path in
-    output_string channel
-      (Json.to_string (Json.Object [ ("dismissed", Json.Bool true) ]));
-    close_out channel
-  with _ -> ()
+  write_stored_json path (merge_stored_field path "dismissed" (Json.Bool true))
 
 
 (* feature-plugins/sidebar/{mcp,todo}.tsx storage.store("view",
@@ -1184,20 +1198,7 @@ let load_sidebar_open ?path plugin =
 
 let save_sidebar_open ?path plugin open_ =
   let path = Option.value path ~default:(sidebar_view_path plugin) in
-  try
-    let dir = Filename.dirname path in
-    let rec mkdir_p dir =
-      if dir <> "" && dir <> "." && not (Sys.file_exists dir) then begin
-        mkdir_p (Filename.dirname dir);
-        try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ()
-      end
-    in
-    mkdir_p dir;
-    let channel = open_out_bin path in
-    output_string channel
-      (Json.to_string (Json.Object [ ("open", Json.Bool open_) ]));
-    close_out channel
-  with _ -> ()
+  write_stored_json path (merge_stored_field path "open" (Json.Bool open_))
 
 let load_mcp_open ?path () = load_sidebar_open ?path "opencode.sidebar.mcp"
 let load_todo_open ?path () = load_sidebar_open ?path "opencode.sidebar.todo"

@@ -2719,7 +2719,9 @@ let apply_theme_to_state state theme =
    | Some screen -> Tui_feature.vt_apply_theme_palette screen theme
    | None -> ());
   let app = state.live.app in
-  let tui = { app.tui with Tui.theme } in
+  let tui =
+    { app.tui with Tui.theme; new_designs = new_designs state }
+  in
   let color_enabled = tui.Tui.color_enabled in
   {
     state with
@@ -7532,7 +7534,23 @@ let shell_view_of_job (job : Background_jobs.job) =
                 else offset
               in
               let length = fill 0 in
-              ( Some (Bytes.sub_string buffer 0 length),
+              (* core shell output: a character straddling the
+                 page start is dropped whole, not shown as its
+                 trailing continuation bytes *)
+              let first =
+                if start = 0 then 0
+                else
+                  let rec skip i =
+                    if
+                      i < length
+                      && Char.code (Bytes.get buffer i) >= 0x80
+                      && Char.code (Bytes.get buffer i) < 0xc0
+                    then skip (i + 1)
+                    else i
+                  in
+                  skip 0
+              in
+              ( Some (Bytes.sub_string buffer first (length - first)),
                 start > 0,
                 None ))
         with Unix.Unix_error (Unix.ENOENT, _, _) ->
@@ -11825,6 +11843,25 @@ let select_dialog state kind value =
                     { state.screens with experiments_config = config };
                 }
               in
+              let state =
+                let app = state.live.app in
+                {
+                  state with
+                  live =
+                    {
+                      state.live with
+                      app =
+                        {
+                          app with
+                          tui =
+                            {
+                              app.tui with
+                              Tui.new_designs = new_designs state;
+                            };
+                        };
+                    };
+                }
+              in
               (reopen_dialog state Experiments, Experiment_changed (id, next))
           | Tui_screens.Experiment_env_locked message ->
               ( open_dialog
@@ -16057,7 +16094,7 @@ let prompt_lines ?color ~width ~height state =
     if leader_muted then theme.border_base
     else
       match state.input.mode with
-      | Tui_input.Shell -> Tui_theme.hue_get theme.hue.purple 400
+      | Tui_input.Shell -> Tui.shell_color tui
       | Tui_input.Normal -> Tui.agent_color tui
   in
   let line visible rendered =
@@ -16194,7 +16231,8 @@ let prompt_lines ?color ~width ~height state =
       line "" "";
       line metadata_visible
         (if metadata_visible = Tui.metadata_layout_text metadata_layout then
-           Tui.metadata_segments_layout ?color tui metadata_layout
+           Tui.metadata_segments_layout ?color ~muted:leader_muted tui
+             metadata_layout
          else
            styled ?color state ~fg:theme.text_muted ~bg metadata_visible);
       styled ?color state ~fg:bg

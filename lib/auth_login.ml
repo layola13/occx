@@ -243,6 +243,10 @@ let login_choices integrations =
 
 type answer = (string * Json.t) list
 
+(* auth/form.ts active(): an array answer includes
+   String(condition.value) -- a number condition reads in JS
+   spelling (1.0 -> "1", 1e2 -> "100", 1e21 -> "1e+21"), not the
+   raw JSON text it arrived as; a scalar compares strictly. *)
 let field_active field answer =
   if field.field_type = "external" || field.when_ = [] then true
   else
@@ -258,7 +262,10 @@ let field_active field answer =
                     (fun item ->
                       match (item, expected) with
                       | Json.String text, Json.String want -> text = want
-                      | Json.String text, Json.Number want -> text = want
+                      | Json.String text, Json.Number want -> (
+                          match float_of_string_opt want with
+                          | Some number -> text = Json.js_number_text number
+                          | None -> text = want)
                       | Json.String text, Json.Bool want ->
                           text = string_of_bool want
                       | _ -> Json.equal item expected)
