@@ -6384,7 +6384,9 @@ let draft_media_eligible (f : Tui_input.file_chip) =
   in
   Tui_screens.media_kind_of ~mime:(draft_media_mime f) ?name:f.name ()
   <> Tui_screens.Media_other
-  && (starts "data:" || f.path <> None || starts "file:")
+  && (starts "data:"
+     || (match f.path with Some path -> path <> "" | None -> false)
+     || starts "file:")
 
 (* prompt/index.tsx prompt.images.view enabled: legacy counts
    data:image draft attachments; rich_media counts draftMedia

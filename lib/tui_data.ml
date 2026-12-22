@@ -487,12 +487,43 @@ let serialize_stash entries =
          ^ "\n")
   |> String.concat ""
 
+(* stash.tsx compares entries with Node isDeepStrictEqual (the
+   signal equals and remove's findLastIndex): unlike [Json.equal]'s
+   float equality, -0 and 0 are different values, in the timestamp
+   and in any number inside the prompt. Another terminal rewriting
+   the file turns a stored -0 into 0 (JSON.stringify), so the row
+   the dialog holds no longer matches and remove leaves it alone. *)
+let stash_number_equal left right =
+  left = right
+  && (left <> 0. || Float.sign_bit left = Float.sign_bit right)
+
+let rec stash_json_equal left right =
+  match (left, right) with
+  | Json.Number x, Json.Number y -> (
+      match (float_of_string_opt x, float_of_string_opt y) with
+      | Some fx, Some fy -> stash_number_equal fx fy
+      | _ -> x = y)
+  | Json.Array xs, Json.Array ys ->
+      List.length xs = List.length ys
+      && List.for_all2 stash_json_equal xs ys
+  | Json.Object xs, Json.Object ys ->
+      List.length xs = List.length ys
+      && List.for_all
+           (fun (key, value) ->
+             match Json.find key (Json.Object ys) with
+             | Some other -> stash_json_equal value other
+             | None -> false)
+           xs
+  | _ -> Json.equal left right
+
+let stash_entry_equal (a : Tui_screens.stash_entry)
+    (b : Tui_screens.stash_entry) =
+  stash_number_equal a.timestamp_ms b.timestamp_ms
+  && stash_json_equal a.prompt b.prompt
+
 let stash_entries_equal left right =
   List.length left = List.length right
-  && List.for_all2
-       (fun (a : Tui_screens.stash_entry) (b : Tui_screens.stash_entry) ->
-         a.timestamp_ms = b.timestamp_ms && Json.equal a.prompt b.prompt)
-       left right
+  && List.for_all2 stash_entry_equal left right
 
 let load_stash ~path =
   match Tui_effects.read_file path with
@@ -853,10 +884,7 @@ let stash_remove_entry ~path (target : Tui_screens.stash_entry) =
         | [] -> found
         | (entry : Tui_screens.stash_entry) :: rest ->
             let found =
-              if
-                entry.timestamp_ms = target.timestamp_ms
-                && Json.equal entry.prompt target.prompt
-              then Some index
+              if stash_entry_equal entry target then Some index
               else found
             in
             find_last (index + 1) found rest
@@ -882,10 +910,7 @@ let stash_remove ~path stash_id =
               | [] -> found
               | (entry : Tui_screens.stash_entry) :: rest ->
                   let found =
-                    if
-                      entry.timestamp_ms = target.timestamp_ms
-                      && Json.equal entry.prompt target.prompt
-                    then Some index
+                    if stash_entry_equal entry target then Some index
                     else found
                   in
                   find_last (index + 1) found rest
