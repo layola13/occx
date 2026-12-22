@@ -1742,17 +1742,13 @@ let untracked_too_large ~directory file =
   | _ -> None
   | exception _ -> None
 
-let diff_files_of_source ~directory ~mode ?(turn_files = []) ?base () =
+let diff_files_of_source ~directory ~mode ?base () =
   (* diff resource error: outside a repository the vcs.diff /
      session.diff load fails, it is not an empty diff *)
   let git_code, _, _ =
     Worktree.git_run ~cwd:directory [ "rev-parse"; "--git-dir" ]
   in
-  if git_code <> 0 then
-    ( [],
-      Some
-        (if mode = "turn" then "Diff unavailable"
-         else "Base or diff unavailable") )
+  if git_code <> 0 then ([], Some "Base or diff unavailable")
   else
   let patch args =
     let _, stdout, _ = Worktree.git_run ~cwd:directory args in
@@ -1987,68 +1983,31 @@ let diff_files_of_source ~directory ~mode ?(turn_files = []) ?base () =
         (sort_files (files @ untracked_patch files), Some "vs HEAD")
       else (track_no_head (), Some "vs HEAD")
   | "committed" -> with_base true
-  | "turn" ->
-      let files =
-        if turn_files = [] then []
-        else
-          patch
-            ([ "diff"; "--no-color"; "--no-ext-diff"; "--no-renames"; "-U12"; "HEAD"; "--" ]
-            @ List.map (fun f -> ":(literal)" ^ f) turn_files)
-      in
-      let untracked =
-        untracked_patch files
-        |> List.filter (fun (f : Tui_feature.diff_file) ->
-               List.mem f.file turn_files)
-      in
-      (files @ untracked, None)
+  (* diffs/load.rs: "turn" with a session fetches session.diff
+     (turn_diff_files below); without one it falls through to
+     the vcs diff, whose mode for Turn is Branch. *)
   | _ -> with_base false
 
-(* session.diff turn files: paths edit/write/patch tools touched
-   in the latest assistant turn (after the last user message),
-   relative to the session directory. *)
-let turn_files_of_messages ~directory messages =
-  let rec last_turn acc = function
-    | [] -> acc
-    | Message.User _ :: rest -> last_turn [] rest
-    | Message.Assistant { content; _ } :: rest ->
-        let files =
-          List.concat_map
-            (function
-              | Message.Tool { name; state; _ }
-                when List.mem name [ "edit"; "write"; "patch"; "apply_patch" ] ->
-                  let input =
-                    match state with
-                    | Message.Running { input; _ }
-                    | Message.Completed { input; _ }
-                    | Message.Error { input; _ } ->
-                        input
-                    | Message.Streaming _ -> []
-                  in
-                  List.filter_map
-                    (fun key ->
-                      match List.assoc_opt key input with
-                      | Some (Message.String path) -> Some path
-                      | _ -> None)
-                    [ "filePath"; "path"; "file" ]
-              | _ -> [])
-            content
-        in
-        last_turn (acc @ files) rest
-    | _ :: rest -> last_turn acc rest
-  in
-  last_turn [] messages
-  |> List.map (fun path ->
-         if Filename.is_relative path then path
-         else
-           let prefix = directory ^ "/" in
-           if
-             String.length path > String.length prefix
-             && String.sub path 0 (String.length prefix) = prefix
-           then
-             String.sub path (String.length prefix)
-               (String.length path - String.length prefix)
-           else path)
-  |> List.sort_uniq String.compare
+(* diffs/load.rs Turn: session.diff for the latest turn with
+   context 12 (VCS_DIFF_CONTEXT_LINES); a failed load shows
+   "Diff unavailable" (viewer.rs source_detail). *)
+let turn_diff_files ~history ~active ~snapshot () =
+  match
+    Session_diff.turn ~history ~active ~snapshot ~context:12 ()
+  with
+  | Ok diffs ->
+      ( List.map
+          (fun (diff : Tool_edit.file_diff) ->
+            {
+              Tui_feature.file = diff.file;
+              patch = diff.patch;
+              additions = diff.additions;
+              deletions = diff.deletions;
+              status = Tool_edit.status_to_string diff.status;
+            })
+          diffs,
+        None )
+  | Error _ -> ([], Some "Diff unavailable")
 
 (* stats page: experimental.session.stats from Jan 1 local,
    tools none. *)

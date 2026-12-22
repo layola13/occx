@@ -2147,10 +2147,7 @@ let layout state = layout_of ~width:(width state) state
    content-column coordinates. *)
 let update_notification_geometry ?terminal_width ?terminal_height state
     ~width ~height =
-  if
-    state.update_dismissed
-    || List.mem "opencode.home" state.plugin_disabled
-  then None
+  if state.update_dismissed then None
   else
     match
       Tui_screens.update_notification_of_state
@@ -3031,13 +3028,16 @@ let set_candidates state candidates = { state with candidates }
    feature-plugin commands vanish while their plugin is
    deactivated). Server (queueable) and external plugin commands
    are not gated here. *)
-(* feature-plugins/system/diff-viewer.tsx plugin id is
-   opencode.diffs; the singular spelling shipped in ococ's
-   builtin list for a while, so a config disabling either
-   spelling deactivates the viewer *)
-let diff_plugin_disabled state =
-  List.mem "opencode.diffs" state.plugin_disabled
-  || List.mem "opencode.diff" state.plugin_disabled
+(* A built-in TUI plugin is deactivated while its id is in
+   plugin_disabled; the spellings ococ shipped before the table
+   was aligned (opencode.diff / opencode.home) still count. *)
+let builtin_disabled state id =
+  List.mem id state.plugin_disabled
+  || List.exists
+       (fun disabled -> Plugin.legacy_tui_plugin_id disabled = Some id)
+       state.plugin_disabled
+
+let diff_plugin_disabled state = builtin_disabled state "opencode.diffs"
 
 let candidates_for state =
   let home = is_home state in
@@ -15659,7 +15659,10 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
               :: rest
           | [] -> [ Tui.truncate prompt_width inline ]
       in
-      center_prompt (slot_compose state "prompt.footer" prompt_footer)
+      center_prompt
+        (slot_compose state "prompt.footer"
+           (if builtin_disabled state "opencode.prompt.footer" then []
+            else prompt_footer))
     in
     let prompt_footer =
       if state.find_open && not home then
@@ -15844,16 +15847,25 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
             ^ styled ?color state ~fg:theme.text_muted version_visible)
         else Tui.pad width ""
       in
+      (* opencode.home.footer deactivated: its surface (MCP /
+         plugin-failed / version row) is gone; other plugins'
+         home.footer claims still show *)
+      let home_footer_disabled =
+        builtin_disabled state "opencode.home.footer"
+      in
       let home_footer_lines =
-        slot_compose state "home.footer" [ home_footer ]
+        slot_compose state "home.footer"
+          (if home_footer_disabled then [] else [ home_footer ])
         |> List.map (fun line ->
-               if line = home_footer then line
+               if (not home_footer_disabled) && line = home_footer then line
                else Tui.pad width ("  " ^ line))
       in
       let slot_lines =
-        match List.rev home_footer_lines with
-        | _ :: rest -> List.rev rest
-        | [] -> []
+        if home_footer_disabled then home_footer_lines
+        else
+          match List.rev home_footer_lines with
+          | _ :: rest -> List.rev rest
+          | [] -> []
       in
       let home_footer =
         match List.rev home_footer_lines with
@@ -15865,7 +15877,8 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
          bottom 0, so the builtin footer is 2 rows, then 1,
          then 0 (additive home.footer claims still show) *)
       let footer_rows =
-        if terminal_height >= 16 && terminal_width >= 44 then
+        if home_footer_disabled then []
+        else if terminal_height >= 16 && terminal_width >= 44 then
           [ Tui.pad width ""; home_footer ]
         else if terminal_height >= 14 && terminal_width >= 44 then
           [ home_footer ]
@@ -16975,7 +16988,7 @@ let render_lines_base ?color ~width ~height state =
           let lines =
             Tui_sidebar.render_sidebar ?color ~terminal_height:height
               ~width:layout.sidebar_width ~height:body_height
-              { state.sidebar with visible = true }
+              { state.sidebar with visible = true; disabled_sections = state.plugin_disabled }
           in
           (* sidebar.content children are the built-in sections;
              a replace claim takes them over, additive claims
@@ -17033,7 +17046,7 @@ let render_lines_base ?color ~width ~height state =
           let overlay =
             Tui_sidebar.render_sidebar ?color ~terminal_height:height
               ~width:overlay_width ~height:body_height
-              { state.sidebar with visible = true }
+              { state.sidebar with visible = true; disabled_sections = state.plugin_disabled }
           in
           let overlay_arr = Array.of_list overlay in
           List.mapi
@@ -18234,7 +18247,10 @@ let prompt_mouse_geometry state =
            state.composer)
     in
     let footer_rows =
-      List.length (slot_compose state "prompt.footer" [ "" ])
+      List.length
+        (slot_compose state "prompt.footer"
+           (if builtin_disabled state "opencode.prompt.footer" then []
+            else [ "" ]))
     in
     let app_shift = if home then 0 else -app_rows in
     let row, excess =
@@ -18246,10 +18262,7 @@ let prompt_mouse_geometry state =
           else 4
         in
         let update_rows =
-          if
-            state.update_dismissed
-            || List.mem "opencode.home" state.plugin_disabled
-          then 0
+          if state.update_dismissed then 0
           else
             match
               Tui_screens.update_notification_of_state
@@ -18265,9 +18278,12 @@ let prompt_mouse_geometry state =
             | None -> 0
         in
         let slot_lines =
-          max 0
-            (List.length (slot_compose state "home.footer" [ "" ])
-            - 1)
+          if builtin_disabled state "opencode.home.footer" then
+            List.length (slot_compose state "home.footer" [])
+          else
+            max 0
+              (List.length (slot_compose state "home.footer" [ "" ])
+              - 1)
         in
         let block =
           logo + 2 + update_rows + composer + shown + 4
@@ -18275,7 +18291,8 @@ let prompt_mouse_geometry state =
           + (if state.reply_target <> None then 2 else 0)
         in
         let home_footer_rows =
-          if height state >= 16 && width state >= 44 then 2
+          if builtin_disabled state "opencode.home.footer" then 0
+          else if height state >= 16 && width state >= 44 then 2
           else if height state >= 14 && width state >= 44 then 1
           else 0
         in
@@ -21024,7 +21041,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      sidebar =
                        Tui_sidebar.scroll_sidebar
                          ~body_height:(max 0 (body_height - 5))
-                         ~delta state.sidebar;
+                         ~delta
+                         {
+                           state.sidebar with
+                           disabled_sections = state.plugin_disabled;
+                         };
                    },
                    Continue )
                else if over_transcript then
@@ -21050,7 +21071,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      let body_height = max 1 (h - strip) in
                      Tui_sidebar.sidebar_hit ~width:sidebar_w
                        ~height:body_height
-                       { state.sidebar with visible = true }
+                       { state.sidebar with visible = true; disabled_sections = state.plugin_disabled }
                        ~x:(x - sidebar_x) ~y:(y - strip)
                in
                match sidebar_hit with
@@ -21127,7 +21148,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      Tui_sidebar.render_sidebar ~color:false
                        ~terminal_height:h ~width:sidebar_w
                        ~height:body_height
-                       { state.sidebar with visible = true }
+                       { state.sidebar with visible = true; disabled_sections = state.plugin_disabled }
                    in
                    let find_row needle =
                      let rec go i = function
@@ -21180,10 +21201,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  && not (is_running state)
                in
                let update_click =
-                 if
-                 not home || state.update_dismissed
-                 || List.mem "opencode.home" state.plugin_disabled
-               then None
+                 if not home || state.update_dismissed then None
                  else
                    match
                      Tui_screens.update_notification_of_state
@@ -25298,7 +25316,11 @@ let cursor_of_state state =
     in
     let footer_rows =
       if state.find_open && not home then 1
-      else List.length (slot_compose state "prompt.footer" [ "" ])
+      else
+        List.length
+          (slot_compose state "prompt.footer"
+             (if builtin_disabled state "opencode.prompt.footer" then []
+              else [ "" ]))
     in
     (* app claims sit below the route box: a session frame's
        bottom-anchored prompt moves up by their rows; the home
@@ -25314,10 +25336,7 @@ let cursor_of_state state =
           else 4
         in
         let update_rows =
-          if
-            state.update_dismissed
-            || List.mem "opencode.home" state.plugin_disabled
-          then 0
+          if state.update_dismissed then 0
           else
             match
               Tui_screens.update_notification_of_state
@@ -25331,8 +25350,11 @@ let cursor_of_state state =
             | None -> 0
         in
         let slot_lines =
-          max 0
-            (List.length (slot_compose state "home.footer" [ "" ]) - 1)
+          if builtin_disabled state "opencode.home.footer" then
+            List.length (slot_compose state "home.footer" [])
+          else
+            max 0
+              (List.length (slot_compose state "home.footer" [ "" ]) - 1)
         in
         (* block: logo + 2 gap + update + composer + prompt
            (pad + shown + pad + metadata + border) + footer *)
@@ -25343,7 +25365,8 @@ let cursor_of_state state =
         (* same footer row count as content_lines_inner: the
            builtin home footer is 2/1/0 rows by terminal size *)
         let home_footer_rows =
-          if height state >= 16 && width state >= 44 then 2
+          if builtin_disabled state "opencode.home.footer" then 0
+          else if height state >= 16 && width state >= 44 then 2
           else if height state >= 14 && width state >= 44 then 1
           else 0
         in

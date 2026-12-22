@@ -204,47 +204,16 @@ let () =
     List.exists
       (fun (f : Tui_feature.diff_file) -> contains f.patch "+three")
       working_files);
-  (* turn: only files the latest turn touched *)
-  let turn_messages =
-    [
-      Message.user "edit it";
-      assistant
-        [
-          Message.Tool
-            {
-              id = "call1";
-              name = "edit";
-              state =
-                Message.Completed
-                  {
-                    input =
-                      [
-                        ( "filePath",
-                          Message.String (Filename.concat dir "a.txt") );
-                      ];
-                    content = [];
-                    metadata = None;
-                  };
-              executed = None;
-              native = None;
-              time_created = 0L;
-              time_ran = None;
-              time_completed = Some 1L;
-            };
-          Message.Text { text = "done"; native = None };
-        ];
-    ]
-  in
-  let turn_files =
-    Tui_data.turn_files_of_messages ~directory:dir turn_messages
-  in
-  assert (turn_files = [ "a.txt" ]);
+  (* turn with a session is session.diff (test_par299); the
+     vcs loader's turn mode without one falls through to the
+     branch diff (diffs/load.rs) *)
   let turn_diff, turn_detail =
-    Tui_data.diff_files_of_source ~directory:dir ~mode:"turn"
-      ~turn_files ()
+    Tui_data.diff_files_of_source ~directory:dir ~mode:"turn" ()
   in
-  assert (turn_detail = None);
-  assert (List.length turn_diff = 1);
+  assert (turn_detail = Some "vs main");
+  assert (
+    List.map (fun (f : Tui_feature.diff_file) -> f.file) turn_diff
+    = List.map (fun (f : Tui_feature.diff_file) -> f.file) branch_files);
   sh ("cd / && rm -rf " ^ Filename.quote dir);
 
   (* --- terminal SGR / title / resize --- *)
