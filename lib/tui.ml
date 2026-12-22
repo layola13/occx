@@ -792,9 +792,10 @@ let footer_location_label directory =
   if directory = "" then ""
   else
     let shown =
+      (* prompt/index.tsx locationLabel abbreviates against
+         paths.home (Global.Path.home), not $HOME alone *)
       Tui_util.abbreviate_home
-        ~home:(Option.value (Sys.getenv_opt "HOME") ~default:"")
-        directory
+        ~home:(Platform.Paths.current ()).Platform.Paths.home directory
     in
     match git_branch directory with
     | Some branch -> shown ^ ":" ^ branch

@@ -1372,10 +1372,14 @@ let directory_options candidates query =
     if candidates.directory_root <> "" then candidates.directory_root
     else Sys.getcwd ()
   in
+  (* autocomplete.tsx passes paths.home (Global.Path.home:
+     OPENCODE_TEST_HOME, else os.homedir() -- USERPROFILE on
+     Windows, the passwd entry when $HOME is unset), not $HOME
+     alone, so ~/ completion works where $HOME is absent *)
   let home =
-    match Sys.getenv_opt "HOME" with
-    | Some home when home <> "" -> home
-    | _ -> root
+    match (Platform.Paths.current ()).Platform.Paths.home with
+    | "" -> root
+    | home -> home
   in
   let directory, prefix, leaf = directory_search ~root ~home query in
   let directory = normalize_posix_path directory in
@@ -1450,10 +1454,12 @@ let directory_recent_value ~home directory =
    described "recent" and carrying the ctrl+d destructive
    remove (id = absolute directory, in server_path). *)
 let directory_recent_options candidates =
+  (* prompt/index.tsx directoryRecentValue(item.directory,
+     paths.home), as in directory_options above *)
   let home =
-    match Sys.getenv_opt "HOME" with
-    | Some home when home <> "" -> home
-    | _ -> candidates.directory_root
+    match (Platform.Paths.current ()).Platform.Paths.home with
+    | "" -> candidates.directory_root
+    | home -> home
   in
   List.map
     (fun directory ->

@@ -1235,8 +1235,10 @@ let sidebar_of ?context_limit ?(context_limits = [])
     ~onboarding
     ~directory:
       (let shown =
+         (* sidebar directory abbreviates against paths.home
+            (Global.Path.home), not $HOME alone *)
          Tui_util.abbreviate_home
-           ~home:(Option.value (Sys.getenv_opt "HOME") ~default:"")
+           ~home:(Platform.Paths.current ()).Platform.Paths.home
            directory
        in
        match Tui.git_branch directory with

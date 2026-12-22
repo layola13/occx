@@ -12923,8 +12923,10 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
                    pending label *)
                 let state =
                   if is_home state then
+                    (* session.cd expands ~ against paths.home
+                       (Global.Path.home), not $HOME alone *)
                     let home =
-                      Option.value (Sys.getenv_opt "HOME") ~default:""
+                      (Platform.Paths.current ()).Platform.Paths.home
                     in
                     let expanded =
                       Session_deep.expand_home home args

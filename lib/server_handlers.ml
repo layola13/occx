@@ -2501,8 +2501,12 @@ let session_move ctx request params =
           Error (invalid_request ~field:"directory" "directory is required")
       | Some directory -> (
           let current = location_of ctx session in
+          (* session.move resolves ~ against Global.Path.home,
+             not $HOME alone *)
           let home =
-            Option.value (Sys.getenv_opt "HOME") ~default:current.directory
+            match (Platform.Paths.current ()).Platform.Paths.home with
+            | "" -> current.directory
+            | home -> home
           in
           match
             Session_deep.resolve_destination

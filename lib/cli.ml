@@ -13980,9 +13980,13 @@ let workspace_wiring_for_session ctx (session : Session.t) =
    source-unavailable applies now, active takes inbox handoff,
    same-directory children follow. *)
 let move_session_to ctx (session : Session.t) directory =
+  (* session.cd / session.move resolve ~ against paths.home
+     (Global.Path.home: OPENCODE_TEST_HOME, else os.homedir()),
+     not $HOME alone -- on Windows $HOME is usually unset *)
   let home =
-    Option.value (Sys.getenv_opt "HOME")
-      ~default:session.Session.location.directory
+    match (Platform.Paths.current ()).Platform.Paths.home with
+    | "" -> session.Session.location.directory
+    | home -> home
   in
   match
     Session_deep.resolve_destination
@@ -20479,8 +20483,11 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                     (* ordinary Enter: navigate home at the
                        location (new empty session there) *)
                     let home =
-                      Option.value (Sys.getenv_opt "HOME")
-                        ~default:directory
+                      match
+                        (Platform.Paths.current ()).Platform.Paths.home
+                      with
+                      | "" -> directory
+                      | home -> home
                     in
                     (match
                        Session_deep.resolve_destination
