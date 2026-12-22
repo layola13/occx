@@ -1013,201 +1013,193 @@ let shell_view_of ~command ~status poll =
 
 (* ---------- DialogUsage ---------- *)
 
-(* usage.limits: null = not signed in to Console; an object with
-   workspace/go/limits = loaded. Model rows come from the limits
-   entries (name + footer), Go windows first. *)
-let usage_state_of_json = function
+(* usage.limits wire shape (schema/usage-limits.ts Info, decoded
+   by Usage_limits.info_of_json): null = not signed in to Console;
+   an Info object = loaded. Rows are computed the way
+   component/usage.tsx computes them: Go windows first, then every
+   catalog model a budget limits (modelUsage over the model's
+   cost/context and its provider's integration), sorted by model
+   name localeCompare. Without a catalog no model row can be
+   priced, so only Go windows list. *)
+
+let limited_model_of (_snapshot : Models_catalog.snapshot)
+    (model : Models_catalog.model_info) : Tui_screens.limited_model =
+  {
+    Tui_screens.limited_id = model.id;
+    limited_provider_id = model.provider_id;
+    limited_cost_input =
+      List.map (fun (cost : Models_catalog.cost) -> cost.input) model.cost;
+    limited_context = model.limit_context;
+  }
+
+let usage_rows_of_info ?(catalog = []) ?now_ms (info : Usage_limits.info) =
+  let go =
+    match info.go with
+    | None -> []
+    | Some go ->
+        [
+          ("rolling", "5-hour", go.rolling);
+          ("weekly", "Weekly", go.weekly);
+          ("monthly", "Monthly", go.monthly);
+        ]
+        |> List.map (fun (window, title, (meter : Usage_limits.meter)) ->
+               Tui_dialogs.usage_row
+                 ~value:("go:" ^ window) ~title ~category:"OpenCode Go"
+                 ~description:
+                   ("resets "
+                   ^ Tui_screens.format_reset ?now_ms
+                       (float_of_int meter.resets_at))
+                 ~footer:
+                   (Printf.sprintf "%d%% used"
+                      (int_of_float (Float.round meter.percent)))
+                 ~footer_danger:meter.limited ())
+  in
+  let models =
+    catalog
+    |> List.concat_map (fun (snapshot : Models_catalog.snapshot) ->
+           List.map
+             (fun (model : Models_catalog.model_info) ->
+               let limited = limited_model_of snapshot model in
+               let provider =
+                 Some
+                   ( snapshot.provider.id,
+                     snapshot.provider.integration_id )
+               in
+               (model, limited, Tui_screens.model_usage_of info limited provider))
+             snapshot.models)
+    |> List.filter_map (fun (model, limited, usage) ->
+           Option.map (fun usage -> (model, limited, usage)) usage)
+    |> List.sort (fun ((a : Models_catalog.model_info), _, _)
+                      ((b : Models_catalog.model_info), _, _) ->
+           Fuzzy.locale_compare a.name b.name)
+  in
+  let rows =
+    List.map
+      (fun ((model : Models_catalog.model_info), limited,
+            (usage : Tui_screens.model_usage)) ->
+        let level = Tui_screens.usage_level_of usage limited in
+        let detail : Tui_dialogs.usage_model_detail =
+          {
+            model_name = model.name;
+            left = Some (Tui_util.format_dollars usage.usage_left);
+            resets =
+              Some
+                (Tui_screens.format_reset ?now_ms
+                   (float_of_int usage.usage_resets_at));
+            short =
+              level = Tui_screens.Usage_out
+              || level = Tui_screens.Usage_reached;
+            reached = usage.usage_reached;
+            limits =
+              List.map
+                (fun (item : Tui_screens.model_limit) ->
+                  ( Tui_util.format_dollars item.limit_spent,
+                    Tui_util.format_dollars item.limit_budget.limit,
+                    Tui_screens.limit_scope item.limit_budget
+                      info.workspace_name ))
+                usage.usage_limits;
+          }
+        in
+        Tui_dialogs.usage_row
+          ~value:(model.provider_id ^ "/" ^ model.id) ~title:model.name
+          ?category:(if go <> [] then Some "Console limits" else None)
+          ~footer:
+            (Tui_util.format_dollars usage.usage_left ^ " left")
+          ~left:usage.usage_left
+          ~footer_danger:
+            (level = Tui_screens.Usage_out
+            || level = Tui_screens.Usage_reached)
+          ~footer_selected_only:true
+          ?label:(Tui_screens.limit_label (Some usage) limited)
+          ~detail ())
+      models
+  in
+  let resets =
+    match models with
+    | [] -> None
+    | (_, _, first) :: rest ->
+        let earliest =
+          List.fold_left
+            (fun acc (_, _, (usage : Tui_screens.model_usage)) ->
+              min acc usage.usage_resets_at)
+            first.usage_resets_at rest
+        in
+        Some
+          ((if go <> [] then "Console limits reset" else "Resets")
+          ^ " "
+          ^ Tui_screens.format_reset ?now_ms (float_of_int earliest))
+  in
+  (go, rows, resets)
+
+let usage_state_of_json ?catalog ?now_ms = function
   | Json.Null -> Tui_effects.Usage_signed_out
-  | Json.Object _ as json ->
-      let workspace =
-        match Json.find "workspace" json with
-        | Some workspace -> (
-            match Json.find "name" workspace with
-            | Some (Json.String name) -> Some name
-            | _ -> None)
-        | None -> None
-      in
-      let go =
-        match Json.find "go" json with
-        | Some (Json.Object windows) ->
-            windows
-            |> List.filter_map (fun (window, meter) ->
-                   match
-                     ( Json.find "percent" meter,
-                       Json.find "resetsAt" meter )
-                   with
-                   | Some (Json.Number percent), resets ->
-                       let title =
-                         match window with
-                         | "fiveHour" -> "5-hour limit"
-                         | "weekly" -> "Weekly limit"
-                         | "monthly" -> "Monthly limit"
-                         | other -> other
-                       in
-                       let description =
-                         match resets with
-                         | Some (Json.Number raw) ->
-                             "resets " ^ raw
-                         | _ -> ""
-                       in
-                       Some
-                         ( title,
-                           description,
-                           Printf.sprintf "%d%% used"
-                             (int_of_float
-                                (Float.round (float_of_string percent))) )
-                   | _ -> None)
-        | _ -> []
-      in
-      let rows =
-        match Json.find "limits" json with
-        | Some (Json.Array entries) ->
-            entries
-            |> List.filter_map (fun entry ->
-                   match Json.find "name" entry with
-                   | Some (Json.String name) ->
-                       let footer =
-                         match Json.find "left" entry with
-                         | Some (Json.Number raw) ->
-                             Some
-                               (Tui_util.format_dollars (float_of_string raw)
-                                  ^ " left")
-                         | _ -> None
-                       in
-                       Some (name, footer)
-                   | _ -> None)
-            (* dialogs/usage.rs rows: localeCompare on the model
-               name, not byte order *)
-            |> List.sort (fun (a, _) (b, _) -> Fuzzy.locale_compare a b)
-        | _ -> []
-      in
-      Tui_effects.Usage_limits { workspace; resets = None; go; rows }
-  | _ -> Tui_effects.Usage_loading
+  | json -> (
+      match Usage_limits.info_of_json json with
+      | None -> Tui_effects.Usage_loading
+      | Some info ->
+          let go, rows, resets =
+            usage_rows_of_info ?catalog ?now_ms info
+          in
+          Tui_effects.Usage_limits
+            {
+              workspace = info.workspace_name;
+              resets;
+              go =
+                List.map
+                  (fun (row : Tui_dialogs.usage_row) ->
+                    ( row.usage_title,
+                      Option.value row.usage_description ~default:"",
+                      Option.value row.usage_footer ~default:"" ))
+                  go;
+              rows =
+                List.map
+                  (fun (row : Tui_dialogs.usage_row) ->
+                    (row.usage_title, row.usage_footer))
+                  rows;
+            })
 
 (* Signed-in check mirrors usage.tsx: no Console credential means
-   limits resolve to null without a request. *)
-let usage_lines_of ~signed_in ~fetch_limits ~tokens ~cost ~model_name =
+   limits resolve to null without a request. A signed-in fetch
+   that has not landed yet is Loading, not session figures. *)
+let usage_lines_of ?catalog ?now_ms ~signed_in ~fetch_limits ~tokens:_ ~cost:_
+    ~model_name:_ () =
   if not signed_in then Tui_effects.usage_lines Tui_effects.Usage_signed_out
   else
     match fetch_limits () with
-    | None ->
-        Tui_effects.usage_lines_of_session ~tokens ~cost ~model_name
-    | Some json -> Tui_effects.usage_lines (usage_state_of_json json)
+    | None -> Tui_effects.usage_lines Tui_effects.Usage_loading
+    | Some json ->
+        Tui_effects.usage_lines
+          (usage_state_of_json ?catalog ?now_ms json)
 
-
-(* Structured DialogUsage view from the same limits JSON: Go
-   windows (limited -> error footer) then model rows sorted by
-   name (footer "$X left" selected-only, error at out/reached). *)
-let usage_view_of_json = function
+let usage_view_of_json ?catalog ?now_ms = function
   | Json.Null -> Tui_dialogs.Usage_signed_out_view
-  | Json.Object _ as json ->
-      let workspace =
-        match Json.find "workspace" json with
-        | Some workspace -> (
-            match Json.find "name" workspace with
-            | Some (Json.String name) -> Some name
-            | _ -> None)
-        | None -> None
-      in
-      let go =
-        match Json.find "go" json with
-        | Some (Json.Object windows) ->
-            [ ("fiveHour", "5-hour"); ("weekly", "Weekly"); ("monthly", "Monthly") ]
-            |> List.filter_map (fun (window, title) ->
-                   match Json.find window (Json.Object windows) with
-                   | Some meter -> (
-                       match Json.find "percent" meter with
-                       | Some (Json.Number percent) ->
-                           let description =
-                             match Json.find "resetsAt" meter with
-                             | Some (Json.Number raw) -> Some ("resets " ^ raw)
-                             | Some (Json.String raw) -> Some ("resets " ^ raw)
-                             | _ -> None
-                           in
-                           let danger =
-                             Json.find "limited" meter = Some (Json.Bool true)
-                           in
-                           Some
-                             (Tui_dialogs.usage_row
-                                ~value:("go:" ^ window) ~title
-                                ~category:"OpenCode Go" ?description
-                                ~footer:
-                                  (Printf.sprintf "%d%% used"
-                                     (int_of_float
-                                        (Float.round
-                                           (float_of_string percent))))
-                                ~footer_danger:danger ())
-                       | _ -> None)
-                   | None -> None)
-        | _ -> []
-      in
-      let rows =
-        match Json.find "limits" json with
-        | Some (Json.Array entries) ->
-            entries
-            |> List.filter_map (fun entry ->
-                   match Json.find "name" entry with
-                   | Some (Json.String name) ->
-                       let value =
-                         match
-                           ( Json.find "providerID" entry,
-                             Json.find "id" entry )
-                         with
-                         | Some (Json.String provider), Some (Json.String id) ->
-                             provider ^ "/" ^ id
-                         | _ -> name
-                       in
-                       let footer =
-                         match Json.find "left" entry with
-                         | Some (Json.Number raw) ->
-                             Some
-                               (Tui_util.format_dollars (float_of_string raw)
-                                  ^ " left")
-                         | _ -> None
-                       in
-                       let danger =
-                         match Json.find "level" entry with
-                         | Some (Json.String ("out" | "reached")) -> true
-                         | _ ->
-                             Json.find "reached" entry
-                             = Some (Json.Bool true)
-                       in
-                       let left =
-                         match Json.find "left" entry with
-                         | Some (Json.Number raw) ->
-                             float_of_string_opt raw
-                         | _ -> None
-                       in
-                       Some
-                         (Tui_dialogs.usage_row ~value ~title:name ?left
-                            ?category:
-                              (if go <> [] then Some "Console limits"
-                               else None)
-                            ?footer ~footer_danger:danger
-                            ~footer_selected_only:true ())
-                   | _ -> None)
-            (* dialogs/usage.rs rows: localeCompare on the model
-               name, not byte order *)
-            |> List.sort (fun a b ->
-                   Fuzzy.locale_compare a.Tui_dialogs.usage_title
-                     b.Tui_dialogs.usage_title)
-        | _ -> []
-      in
-      let description =
-        [ Option.map (fun name -> "Workspace: " ^ name) workspace ]
-        |> List.filter_map Fun.id |> String.concat " \u{00b7} "
-      in
-      Tui_dialogs.Usage_limits_view { description; rows = go @ rows }
-  | _ -> Tui_dialogs.Usage_loading_view
+  | json -> (
+      match Usage_limits.info_of_json json with
+      | None -> Tui_dialogs.Usage_loading_view
+      | Some info ->
+          let go, rows, resets =
+            usage_rows_of_info ?catalog ?now_ms info
+          in
+          let description =
+            [
+              Option.map
+                (fun name -> "Workspace: " ^ name)
+                info.workspace_name;
+              resets;
+            ]
+            |> List.filter_map Fun.id
+            |> String.concat " \u{00b7} "
+          in
+          Tui_dialogs.Usage_limits_view
+            { description; rows = go @ rows })
 
-let usage_view_of ~signed_in ~fetch_limits ~tokens ~cost ~model_name =
+let usage_view_of ?catalog ?now_ms ~signed_in ~fetch_limits ~tokens:_ ~cost:_
+    ~model_name:_ () =
   if not signed_in then Tui_dialogs.Usage_signed_out_view
   else
     match fetch_limits () with
-    | None ->
-        Tui_dialogs.Usage_lines_view
-          (Tui_effects.usage_lines_of_session ~tokens ~cost ~model_name)
-    | Some json -> usage_view_of_json json
+    | None -> Tui_dialogs.Usage_loading_view
+    | Some json -> usage_view_of_json ?catalog ?now_ms json
 
 (* ---------- assembled screens snapshot ---------- *)
 
@@ -2291,13 +2283,15 @@ let screens_of_env ?(plugin_lines = []) ?(plugin_infos = [])
         diff_branches_search_result env.directory ~search ~limit:100);
   }
 
-let usage_lines_of_env env =
-  usage_lines_of ~signed_in:env.signed_in ~fetch_limits:env.fetch_limits
-    ~tokens:env.tokens ~cost:env.cost ~model_name:env.model_name
+let usage_lines_of_env ?catalog env =
+  usage_lines_of ?catalog ~signed_in:env.signed_in
+    ~fetch_limits:env.fetch_limits ~tokens:env.tokens ~cost:env.cost
+    ~model_name:env.model_name ()
 
-let usage_view_of_env env =
-  usage_view_of ~signed_in:env.signed_in ~fetch_limits:env.fetch_limits
-    ~tokens:env.tokens ~cost:env.cost ~model_name:env.model_name
+let usage_view_of_env ?catalog env =
+  usage_view_of ?catalog ~signed_in:env.signed_in
+    ~fetch_limits:env.fetch_limits ~tokens:env.tokens ~cost:env.cost
+    ~model_name:env.model_name ()
 
 let settings_stored_of_env env =
   let config = Tui_effects.load_config (tui_config_path env.paths) in

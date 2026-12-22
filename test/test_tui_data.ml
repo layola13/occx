@@ -1,5 +1,30 @@
 open Ocaml_opencode_lib
 
+let usage_catalog models =
+  let model_json (id, name) =
+    Printf.sprintf
+      {|"%s": {"id": "%s", "type": "chat", "name": "%s",
+        "release_date": "2026-01-01",
+        "modalities": {"input": ["text/plain"], "output": ["text/plain"]},
+        "capabilities": {"tools": {"supported": true},
+          "reasoning": {"supported": false}},
+        "limit": {"context": 200000, "output": 32000},
+        "cost": {"text": {"input": {"price": 2, "cache": {"read": 0}},
+          "output": {"price": 8}}},
+        "api": {"chat-completions":
+          {"base_url": "https://example.invalid/v1",
+           "sdk": {"aisdk": "@ai-sdk/openai-compatible"}}}}|}
+      id id name
+  in
+  let text =
+    Printf.sprintf
+      {|{"p": {"id": "p", "name": "P", "env": [], "models": {%s}}}|}
+      (String.concat ", " (List.map model_json models))
+  in
+  match Models_catalog.decode_catalog_text text with
+  | Ok catalog -> Models_catalog.prepare catalog
+  | Error error -> failwith (Json.error_to_string error)
+
 let assert_eq name expected actual =
   if expected <> actual then
     failwith
@@ -146,19 +171,35 @@ let () =
     (List.hd
        (Tui_data.usage_lines_of ~signed_in:false
           ~fetch_limits:(fun () -> None) ~tokens:None ~cost:0.
-          ~model_name:None));
+          ~model_name:None ()));
   let limits =
     Json.parse
-      {|{"workspace":{"name":"Acme"},"go":{"weekly":{"percent":42.4,"resetsAt":123}},"limits":[{"name":"Model B","left":1.5},{"name":"Model A"}]}|}
+      {|{"workspace":{"id":"wrk_1","name":"Acme",
+           "usageURL":"https://opencode.ai/console/wrk_1/activity/overview"},
+         "go":{"rolling":{"percent":10,"limited":false,"resetsAt":1798761600000},
+               "weekly":{"percent":42.4,"limited":false,"resetsAt":1798761600000},
+               "monthly":{"percent":5,"limited":false,"resetsAt":1798761600000}},
+         "budgets":[{"id":"b1","limit":10,"spent":8.5,"scope":"each",
+           "per":"model","coverage":"models",
+           "models":[{"providerID":"p","modelID":"b","name":"Model B","spent":8.5}],
+           "vendors":[],"picked":true,"shared":false,
+           "resetsAt":1798761600000}]}|}
     |> Result.get_ok
   in
   let lines =
-    Tui_data.usage_lines_of ~signed_in:true
+    Tui_data.usage_lines_of
+      ~catalog:(usage_catalog [ ("b", "Model B") ])
+      ~signed_in:true
       ~fetch_limits:(fun () -> Some limits) ~tokens:None ~cost:0.
-      ~model_name:None
+      ~model_name:None ()
   in
   assert_eq "usage workspace" "Workspace: Acme" (List.hd lines);
-  assert (List.mem "Weekly limit  resets 123  42% used" lines);
+  assert
+    (List.mem
+       ("Weekly  resets "
+       ^ Tui_screens.format_reset 1798761600000.
+       ^ "  42% used")
+       lines);
   assert (List.mem "Model B  $1.50 left" lines);
   (* Assembled env snapshot + hooks persistence *)
   let paths : Platform.Paths.t =
