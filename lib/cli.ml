@@ -19576,13 +19576,15 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                              with _ -> ())
                            ())));
           on_mcp_sign_in =
-            (fun state integration ->
+            (fun state integration server ->
               match connect_executor with
               | Some executor ->
                   Connect_exec.set_on_connected executor
                     (Some
                        (fun _integration_id state ->
-                         Tui_app.open_dialog state Tui_app.Mcps));
+                         (* dialog-mcp.tsx: DialogMcp
+                            initialServer=server.name *)
+                         Tui_app.open_mcp_focused state server));
                   let state =
                     Tui_app.set_integrations state
                       (Connect_exec.integrations executor)

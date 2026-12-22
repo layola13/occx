@@ -520,7 +520,7 @@ type action =
   | Setting_changed of string * Tui_dialogs.setting_value
   | Setting_open_picker of string
   | Mcp_toggle of string
-  | Mcp_sign_in of string
+  | Mcp_sign_in of string * string (* integrationID, server name *)
   | Debug_copy of string
   | Rename_submit of string * string (* session id, title *)
   | Session_delete of string
@@ -5264,7 +5264,8 @@ let open_dialog state kind =
           ~project_name:(current_project_name state)
           (sessions_with_gutters state)
     | Connect ->
-        Connect.dialog ~theme ~color_enabled state.integrations
+        Connect.dialog ~theme ~color_enabled
+          ~new_designs:(new_designs state) state.integrations
     | Variants ->
         Tui_dialogs.variant_dialog ~theme ~color_enabled
           ?current:state.variant_current ~new_designs:(new_designs state)
@@ -9001,6 +9002,14 @@ and open_connect_method_direct state (choice : Connect.choice) =
       (state, Connect_method_selected (integration.id, method_value))
   | None -> (state, Continue)
 
+(* keybind.ts dialog.integration.*: footer/confirm labels and
+   the bound keys follow the user's keybind config ("none"
+   hides the footer action). *)
+let integration_shortcut state name =
+  match Tui_keybind.keys_for state.screens.keybinds name with
+  | key :: _ -> key
+  | [] -> ""
+
 let open_connect_accounts state integration =
   let members = Connect.members integration state.integrations in
   let choices = Connect.choices members in
@@ -9008,12 +9017,63 @@ let open_connect_accounts state integration =
   let dialog =
     Connect.accounts_dialog ~theme:tui.Tui.theme
       ~color_enabled:tui.Tui.color_enabled
-      ~new_designs:(new_designs state) members choices
+      ~new_designs:(new_designs state)
+      ~rename_shortcut:(integration_shortcut state "dialog.integration.rename")
+      ~delete_shortcut:(integration_shortcut state "dialog.integration.delete")
+      members choices
   in
   set_connect_view state
     (Some
        (Connect_accounts
           { integration_id = integration.id; dialog; deleting = None }))
+
+(* manageConnections preserveSelection across activate/delete:
+   same filter/scroll, reselect by value or clamped index. *)
+let open_connect_accounts_preserving state integration ~selected
+    ~selected_index ~filter ~scroll_offset =
+  let members = Connect.members integration state.integrations in
+  let choices = Connect.choices members in
+  let tui = tui state in
+  let dialog =
+    Connect.accounts_dialog ~theme:tui.Tui.theme
+      ~color_enabled:tui.Tui.color_enabled
+      ~new_designs:(new_designs state) ~selected ~selected_index ~filter
+      ~scroll_offset
+      ~rename_shortcut:(integration_shortcut state "dialog.integration.rename")
+      ~delete_shortcut:(integration_shortcut state "dialog.integration.delete")
+      members choices
+  in
+  set_connect_view state
+    (Some
+       (Connect_accounts
+          { integration_id = integration.id; dialog; deleting = None }))
+
+(* dialog-mcp.tsx onConnected returns to DialogMcp with
+   initialServer: the signed-in server focused. *)
+let open_mcp_focused state name =
+  let state = open_dialog state Mcps in
+  match state.dialog with
+  | Some (kind, dialog) ->
+      let options = Tui_dialog.visible_options dialog in
+      let rec go i = function
+        | [] -> dialog.Tui_dialog.selected
+        | (item : Tui_dialog.item) :: _ when item.value = name -> i
+        | _ :: rest -> go (i + 1) rest
+      in
+      {
+        state with
+        dialog =
+          Some
+            ( kind,
+              {
+                dialog with
+                Tui_dialog.selected = go 0 options;
+                footer_actions =
+                  Tui_dialogs.mcp_footer_actions state.mcp_servers
+                    (Some name);
+              } );
+      }
+  | None -> state
 
 let open_connect_methods ?choices state integration =
   let members = Connect.members integration state.integrations in
@@ -9323,7 +9383,7 @@ let select_dialog state kind value =
          dialog stays open except for sign-in (dialog-mcp select) *)
       match Tui_dialogs.mcp_select state.mcp_servers value with
       | Tui_dialogs.Mcp_sign_in integration ->
-          (state, Mcp_sign_in integration)
+          (state, Mcp_sign_in (integration, value))
       | Tui_dialogs.Mcp_detail server ->
           (* DialogErrorDetails in the same medium dialog: body is
              the error only, context feeds copy/investigate;
@@ -11659,12 +11719,31 @@ let step_connect_form state form key =
       let label = form_field_label field in
       ignore label;
       match key with
+      | Tui_dialog.Ctrl_c
+        when form.cf_text <> ""
+             && (form.cf_editing
+                || field.field_type = "number"
+                || field.field_type = "integer"
+                || (field.field_type = "string" && field.options = [])) ->
+          (* ui/dialog.tsx ctrl+c clears the focused editor text
+             before it closes the dialog *)
+          ( set_connect_view state
+              (Some
+                 (Connect_form
+                    { form with cf_text = ""; cf_cursor = 0 })),
+            Continue )
+      | Tui_dialog.Ctrl_c when form.cf_filter <> "" ->
+          ( set_connect_view state
+              (Some
+                 (Connect_form
+                    { form with cf_filter = ""; cf_selected = 0 })),
+            Continue )
       | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
           if form.cf_editing && field.field_type = "multiselect" then
             (* multiselect customAnswer is its own DialogPrompt:
                esc cancels the whole form *)
             (close_connect state, Continue)
-          else if form.cf_editing then
+          else if form.cf_editing && key = Tui_dialog.Escape then
             ( set_connect_view state
                 (Some (Connect_form { form with cf_editing = false })),
               Continue )
@@ -12124,7 +12203,8 @@ let connect_form_dialog state form (field : Auth_login.form_field) =
   let build options =
     let dialog =
       Tui_dialog.create ~theme:tui.Tui.theme
-        ~color_enabled:tui.Tui.color_enabled ~kind:Tui_dialog.Commands
+        ~color_enabled:tui.Tui.color_enabled
+        ~new_designs:(new_designs state) ~kind:Tui_dialog.Commands
         ~title ~title_placeholder:(I18n.tr "Search") options
     in
     {
@@ -12214,23 +12294,41 @@ let connect_form_dialog state form (field : Auth_login.form_field) =
 let step_connect_view state view key =
   match view with
   | Connect_accounts { integration_id; dialog; deleting } -> (
-      let refresh deleting selected =
+      let refresh ?(from = dialog) deleting selected =
         match connect_integration state integration_id with
         | None -> close_connect state
         | Some integration ->
             let members = Connect.members integration state.integrations in
             let choices = Connect.choices members in
             let tui = tui state in
+            (* DialogSelect keeps filter/scroll while typing and
+               moving; rebuilding the row set must not reset the
+               search (onMove only clears the delete confirm). *)
             let dialog =
               Connect.accounts_dialog ~theme:tui.Tui.theme
                 ~color_enabled:tui.Tui.color_enabled
                 ~new_designs:(new_designs state) ?deleting ~selected
+                ~selected_index:from.Tui_dialog.selected
+                ~filter:from.Tui_dialog.filter
+                ~scroll_offset:from.Tui_dialog.scroll_offset
+                ~rename_shortcut:
+                  (integration_shortcut state "dialog.integration.rename")
+                ~delete_shortcut:
+                  (integration_shortcut state "dialog.integration.delete")
                 members choices
             in
             set_connect_view state
               (Some (Connect_accounts { integration_id; dialog; deleting }))
       in
       match key with
+      | Tui_dialog.Ctrl_c when dialog.Tui_dialog.filter <> "" ->
+          let cleared = Tui_dialog.with_filter dialog "" in
+          let selected =
+            match Tui_dialog.selected_option cleared with
+            | Some item -> item.Tui_dialog.value
+            | None -> "add"
+          in
+          (refresh ~from:cleared None selected, Continue)
       | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
           (close_connect state, Continue)
       | Tui_dialog.Char "r" when false -> (state, Continue)
@@ -12289,7 +12387,7 @@ let step_connect_view state view key =
               else if deleting <> Some selected then
                 (refresh (Some selected) selected, Continue)
               else
-                ( refresh None "add",
+                ( refresh None selected,
                   Connect_account_delete selected )
           | _ -> (
               let dialog, action = Tui_dialog.step dialog key in
@@ -12344,9 +12442,18 @@ let step_connect_view state view key =
                     | Some item -> item.Tui_dialog.value
                     | None -> selected
                   in
-                  (refresh None selected, Continue))))
+                  (refresh ~from:dialog None selected, Continue))))
   | Connect_methods { integration_id; dialog } -> (
       match key with
+      | Tui_dialog.Ctrl_c when dialog.Tui_dialog.filter <> "" ->
+          ( set_connect_view state
+              (Some
+                 (Connect_methods
+                    {
+                      integration_id;
+                      dialog = Tui_dialog.with_filter dialog "";
+                    })),
+            Continue )
       | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
           (close_connect state, Continue)
       | _ -> (
@@ -12377,6 +12484,12 @@ let step_connect_view state view key =
                 Continue )))
   | Connect_key prompt -> (
       match key with
+      | Tui_dialog.Ctrl_c when prompt.cp_text <> "" ->
+          ( set_connect_view state
+              (Some
+                 (Connect_key
+                    { prompt with cp_text = ""; cp_cursor = 0 })),
+            Continue )
       | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
           (close_connect state, Continue)
       | Tui_dialog.Enter -> (
@@ -12409,6 +12522,12 @@ let step_connect_view state view key =
       | _ -> (state, Continue))
   | Connect_oauth_code (prompt, attempt) -> (
       match key with
+      | Tui_dialog.Ctrl_c when prompt.cp_text <> "" ->
+          ( set_connect_view state
+              (Some
+                 (Connect_oauth_code
+                    ({ prompt with cp_text = ""; cp_cursor = 0 }, attempt))),
+            Continue )
       | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
           (close_connect state, Continue)
       | Tui_dialog.Enter -> (
@@ -12426,6 +12545,12 @@ let step_connect_view state view key =
           | None -> (state, Continue)))
   | Connect_oauth_paste (prompt, attempt) -> (
       match key with
+      | Tui_dialog.Ctrl_c when prompt.cp_text <> "" ->
+          ( set_connect_view state
+              (Some
+                 (Connect_oauth_paste
+                    ({ prompt with cp_text = ""; cp_cursor = 0 }, attempt))),
+            Continue )
       | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
           (close_connect state, Continue)
       | Tui_dialog.Tab ->
@@ -12459,6 +12584,12 @@ let step_connect_view state view key =
         }
       in
       match key with
+      | Tui_dialog.Ctrl_c when rename.text <> "" ->
+          ( set_connect_view state
+              (Some
+                 (Connect_rename_account
+                    { rename with text = ""; cursor = 0 })),
+            Continue )
       | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
           (close_connect state, Continue)
       | Tui_dialog.Enter -> (
@@ -12548,16 +12679,59 @@ let step_connect_mouse state view kind ~x ~y =
         Tui_dialog.footer_action_at ~width:w ~height:h dialog ~x ~y
       in
       let state = { state with footer_hover } in
+      (* manageConnections onMove fires for mouse/wheel moves too:
+         the delete confirm clears and rename/delete footer
+         visibility follows the newly selected row. *)
+      let accounts_view dialog =
+        let before =
+          Option.map
+            (fun (item : Tui_dialog.item) -> item.value)
+            (Tui_dialog.selected_option
+               (match view with
+                | Connect_accounts { dialog; _ } -> dialog
+                | Connect_methods { dialog; _ } -> dialog
+                | _ -> dialog))
+        in
+        let after =
+          Option.map
+            (fun (item : Tui_dialog.item) -> item.value)
+            (Tui_dialog.selected_option dialog)
+        in
+        match view with
+        | Connect_accounts _ when before <> after -> (
+            match (connect_integration state integration_id, after) with
+            | Some integration, Some selected ->
+                let members =
+                  Connect.members integration state.integrations
+                in
+                let choices = Connect.choices members in
+                let tui = tui state in
+                let dialog =
+                  Connect.accounts_dialog ~theme:tui.Tui.theme
+                    ~color_enabled:tui.Tui.color_enabled
+                    ~new_designs:(new_designs state) ~selected
+                    ~selected_index:dialog.Tui_dialog.selected
+                    ~filter:dialog.Tui_dialog.filter
+                    ~scroll_offset:dialog.Tui_dialog.scroll_offset
+                    ~rename_shortcut:
+                      (integration_shortcut state
+                         "dialog.integration.rename")
+                    ~delete_shortcut:
+                      (integration_shortcut state
+                         "dialog.integration.delete")
+                    members choices
+                in
+                Connect_accounts
+                  { integration_id; dialog; deleting = None }
+            | _ -> Connect_accounts { integration_id; dialog; deleting })
+        | Connect_accounts _ ->
+            Connect_accounts { integration_id; dialog; deleting }
+        | _ -> Connect_methods { integration_id; dialog }
+      in
       match scroll_delta with
       | Some delta ->
           let dialog = Tui_dialog.move dialog delta in
-          let view =
-            match view with
-            | Connect_accounts _ ->
-                Connect_accounts { integration_id; dialog; deleting }
-            | _ -> Connect_methods { integration_id; dialog }
-          in
-          (set_connect_view state (Some view), Continue)
+          (set_connect_view state (Some (accounts_view dialog)), Continue)
       | None -> (
           match mouse_kind with
           | None -> (state, Continue)
@@ -12566,12 +12740,7 @@ let step_connect_mouse state view kind ~x ~y =
                 Tui_dialog.mouse_step ~width:w ~height:h dialog
                   mouse_kind ~x ~y
               in
-              let view =
-                match view with
-                | Connect_accounts _ ->
-                    Connect_accounts { integration_id; dialog; deleting }
-                | _ -> Connect_methods { integration_id; dialog }
-              in
+              let view = accounts_view dialog in
               let state = set_connect_view state (Some view) in
               match action with
               | Tui_dialog.Mouse_continue -> (state, Continue)
@@ -12584,9 +12753,9 @@ let step_connect_mouse state view kind ~x ~y =
                     (if index < 0 then None
                      else List.nth_opt dialog.footer_actions index)
                   with
-                  | Some (_, "ctrl+r") ->
+                  | Some ("rename", _) ->
                       step_connect_view state view Tui_dialog.Ctrl_r
-                  | Some (_, "ctrl+d") ->
+                  | Some (("delete" | "remove account"), _) ->
                       step_connect_view state view Tui_dialog.Ctrl_d
                   | _ -> (state, Continue)))))
   | Connect_key prompt ->
@@ -18440,8 +18609,26 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       else if state.connect_view <> None then
         match state.connect_view with
         | Some view ->
-            step_connect_view state view
-              (Tui_notty.dialog_key_of_event event)
+            (* dialog.integration.* actions resolve through the
+               keybind config; the defaults (ctrl+r/ctrl+d/tab)
+               stop working when rebound or set to "none" *)
+            let key = Tui_notty.dialog_key_of_event event in
+            (match view with
+             | Connect_accounts _
+               when bound state "dialog.integration.rename" event ->
+                 step_connect_view state view Tui_dialog.Ctrl_r
+             | Connect_accounts _
+               when bound state "dialog.integration.delete" event ->
+                 step_connect_view state view Tui_dialog.Ctrl_d
+             | Connect_accounts _
+               when key = Tui_dialog.Ctrl_r || key = Tui_dialog.Ctrl_d ->
+                 (state, Continue)
+             | Connect_oauth_paste _
+               when bound state "dialog.integration.copy" event ->
+                 step_connect_view state view Tui_dialog.Tab
+             | Connect_oauth_paste _ when key = Tui_dialog.Tab ->
+                 (state, Continue)
+             | _ -> step_connect_view state view key)
         | None -> (state, Continue)
       else
         match state.panel with
@@ -20086,7 +20273,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       state.mcp_servers name
                   with
                   | Tui_effects.Mcp_sign_in integration ->
-                      (state, Mcp_sign_in integration)
+                      (state, Mcp_sign_in (integration, name))
                   | Mcp_busy | Mcp_unknown -> (state, Continue)
                   | Mcp_connect _ | Mcp_disconnect _ ->
                       let state =
@@ -20961,8 +21148,9 @@ let connect_view_image state view =
         ?error:prompt.cp_error ~value:prompt.cp_text
         ~cursor:prompt.cp_cursor ()
   | Connect_oauth_paste (prompt, attempt) ->
-      Tui_pixel.connect_oauth_paste_image ~base ~new_designs ~theme
-        ~width ~height ~title:prompt.cp_title ~attempt
+      Tui_pixel.connect_oauth_paste_image ~base ~new_designs
+        ~copy_key:(integration_shortcut state "dialog.integration.copy")
+        ~theme ~width ~height ~title:prompt.cp_title ~attempt
         ?error:prompt.cp_error ~value:prompt.cp_text
         ~cursor:prompt.cp_cursor ()
   | Connect_command { title; output; message; _ } ->

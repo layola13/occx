@@ -192,10 +192,32 @@ let start_method t state ~integration_id ~method_id ~answer =
       | Error message -> fail_close t state message)
   | Some (Auth_login.Env_method _) -> state
 
-let reopen_accounts t state integration_id =
+(* Rename success reopens manageConnections fresh (selected
+   resets to add/first); activate and delete keep the reactive
+   DialogSelect alive, so selection/filter/scroll are preserved
+   (preserveSelection, clamped when the row was deleted). *)
+let reopen_accounts ?(preserve = false) t state integration_id =
+  let prior =
+    match state.Tui_app.connect_view with
+    | Some (Tui_app.Connect_accounts { dialog; _ }) when preserve ->
+        Some dialog
+    | _ -> None
+  in
   let state = refresh t state in
   match find_integration t integration_id with
-  | Some integration -> Tui_app.open_connect_accounts state integration
+  | Some integration -> (
+      match prior with
+      | Some dialog ->
+          let selected =
+            match Tui_dialog.selected_option dialog with
+            | Some item -> item.Tui_dialog.value
+            | None -> "add"
+          in
+          Tui_app.open_connect_accounts_preserving state integration
+            ~selected ~selected_index:dialog.Tui_dialog.selected
+            ~filter:dialog.Tui_dialog.filter
+            ~scroll_offset:dialog.Tui_dialog.scroll_offset
+      | None -> Tui_app.open_connect_accounts state integration)
   | None -> Tui_app.close_connect state
 
 let integration_of_credential t credential_id =
@@ -273,7 +295,7 @@ let handle t state (action : Tui_app.action) =
       match t.env.activate_credential credential_id with
       | Ok () -> (
           match integration_id with
-          | Some id -> reopen_accounts t state id
+          | Some id -> reopen_accounts ~preserve:true t state id
           | None -> refresh t state)
       | Error message -> toast_error state message)
   | Tui_app.Connect_account_rename (credential_id, label) -> (
@@ -326,12 +348,14 @@ let handle t state (action : Tui_app.action) =
               (Connect.disconnected_toast ~integration_name:name ~identity)
           else (
             match integration with
-            | Some item -> reopen_accounts t state item.Connect.id
+            | Some item ->
+                reopen_accounts ~preserve:true t state item.Connect.id
             | None -> refresh t state)
       | Error message -> (
           let state = toast_error state message in
           match integration with
-          | Some item -> reopen_accounts t state item.Connect.id
+          | Some item ->
+              reopen_accounts ~preserve:true t state item.Connect.id
           | None -> state))
   | _ -> state
 

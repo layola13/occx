@@ -519,6 +519,10 @@ let () =
   in
   let lay = Tui_dialog.layout ~width:80 ~height:40 dialog in
   let bob_y = lay.list_y + 4 in
+  let state, _ =
+    Tui_app.step_term_event state
+      (`Mouse (`Press `Left, (lay.box_x + 5, bob_y), []))
+  in
   let state, action =
     Tui_app.step_term_event state
       (`Mouse (`Release, (lay.box_x + 5, bob_y), []))
@@ -577,6 +581,10 @@ let () =
     Tui_pixel.connect_oauth_geometry ~theme ~width:80 ~height:40
       ~attempt ~message:Connect.waiting_authorization
   in
+  let state, _ =
+    Tui_app.step_term_event state
+      (`Mouse (`Press `Left, (footer_x + 1, footer_y), []))
+  in
   let state, action =
     Tui_app.step_term_event state
       (`Mouse (`Release, (footer_x + 1, footer_y), []))
@@ -585,6 +593,9 @@ let () =
   let _state = Connect_exec.handle executor state action in
   assert (mock.copied = [ "R283-GOUEO" ]);
   (* backdrop click closes *)
+  let state, _ =
+    Tui_app.step_term_event state (`Mouse (`Press `Left, (0, 0), []))
+  in
   let state, action =
     Tui_app.step_term_event state (`Mouse (`Release, (0, 0), []))
   in
