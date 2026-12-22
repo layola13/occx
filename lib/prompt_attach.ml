@@ -1736,6 +1736,25 @@ type frecency_entry = {
 let max_frecency_entries = 1000
 let frecency_path state_dir = Filename.concat state_dir "frecency.jsonl"
 
+(* JS String(value) for a JSON value: an array joins with ","
+   (null elements empty, nested arrays joining recursively --
+   String([[1,2],3]) is "1,2,3", String([[null]]) is ""), an
+   object is "[object Object]". *)
+let rec js_string_of_json = function
+  | Json.String text -> text
+  | Json.Null -> "null"
+  | Json.Bool flag -> if flag then "true" else "false"
+  | Json.Number raw ->
+      Json.js_number_text
+        (Option.value (float_of_string_opt raw) ~default:Float.nan)
+  | Json.Array items ->
+      items
+      |> List.map (function
+           | Json.Null -> ""
+           | item -> js_string_of_json item)
+      |> String.concat ","
+  | Json.Object _ -> "[object Object]"
+
 (* JS Number(value) for a JSON value: null/bool coerce, a string
    parses (blank is 0), an array joins then parses, an object is
    NaN, a missing field is undefined -> NaN. *)
@@ -1751,26 +1770,11 @@ let js_number_of_json = function
       else if text = "Infinity" || text = "+Infinity" then Float.infinity
       else if text = "-Infinity" then Float.neg_infinity
       else Option.value (float_of_string_opt text) ~default:Float.nan
-  | Some (Json.Array items) ->
-      let rec join = function
-        | [] -> ""
-        | Json.Null :: rest -> "," ^ join rest
-        | Json.String text :: rest -> text ^ "," ^ join rest
-        | Json.Number raw :: rest ->
-            Json.js_number_text
-              (Option.value (float_of_string_opt raw) ~default:Float.nan)
-            ^ "," ^ join rest
-        | Json.Bool flag :: rest ->
-            (if flag then "true" else "false") ^ "," ^ join rest
-        | Json.Array nested :: rest -> join nested ^ "," ^ join rest
-        | Json.Object _ :: rest -> "[object Object]," ^ join rest
-      in
-      let text = join items in
-      let text =
-        if text = "" then text
-        else String.sub text 0 (String.length text - 1)
-      in
+  | Some (Json.Array _ as value) ->
+      let text = Tui_input.trim_unicode (js_string_of_json value) in
       if text = "" then 0.
+      else if text = "Infinity" || text = "+Infinity" then Float.infinity
+      else if text = "-Infinity" then Float.neg_infinity
       else Option.value (float_of_string_opt text) ~default:Float.nan
   | Some (Json.Object _) -> Float.nan
 
@@ -1779,25 +1783,7 @@ let js_number_of_json = function
 let frecency_key_of_json json =
   match Json.find "path" json with
   | None -> "undefined"
-  | Some (Json.String path) -> path
-  | Some Json.Null -> "null"
-  | Some (Json.Bool flag) -> if flag then "true" else "false"
-  | Some (Json.Number raw) ->
-      Json.js_number_text
-        (Option.value (float_of_string_opt raw) ~default:Float.nan)
-  | Some (Json.Array items) ->
-      items
-      |> List.map (function
-           | Json.Null -> ""
-           | Json.String text -> text
-           | Json.Number raw ->
-               Json.js_number_text
-                 (Option.value (float_of_string_opt raw)
-                    ~default:Float.nan)
-           | Json.Bool flag -> if flag then "true" else "false"
-           | Json.Array _ | Json.Object _ -> "[object Object]")
-      |> String.concat ","
-  | Some (Json.Object _) -> "[object Object]"
+  | Some value -> js_string_of_json value
 
 let parse_frecency text =
   let lines =

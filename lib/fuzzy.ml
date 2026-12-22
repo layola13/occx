@@ -322,6 +322,24 @@ let trim_js s =
   List.iter (encode_cp buf) kept;
   Buffer.contents buf
 
+(* JS s.replace(/\s+/g, " "): every run of JS whitespace becomes
+   one space, leading/trailing runs included. *)
+let collapse_js_whitespace s =
+  let buf = Buffer.create (String.length s) in
+  let in_run = ref false in
+  List.iter
+    (fun cp ->
+      if is_js_whitespace cp then begin
+        if not !in_run then Buffer.add_char buf ' ';
+        in_run := true
+      end
+      else begin
+        encode_cp buf cp;
+        in_run := false
+      end)
+    (codepoints s);
+  Buffer.contents buf
+
 (* Rust char::is_whitespace (the Unicode White_Space property):
    JS whitespace except U+FEFF, plus U+0085. The cli-rs dialogs
    trim and split with it (str::trim / split_whitespace). *)

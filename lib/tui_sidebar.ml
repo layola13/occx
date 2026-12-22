@@ -3086,7 +3086,18 @@ let render_composer ?color ~width composer =
                let row_bg =
                  if selected then theme.background_action_primary.focused
                  else if current then
-                   theme.background_action_primary.selected
+                   (* subagents/terminals-tab.tsx: the current
+                      row's selected background composites over
+                      the composer box's raised background; the
+                      builtin themes' selected is transparent, so
+                      the raised band shows through (a bare
+                      transparent segment would reset to the
+                      terminal default instead) *)
+                   let selected_bg =
+                     theme.background_action_primary.selected
+                   in
+                   if Tui_theme.is_transparent selected_bg then bg
+                   else selected_bg
                  else bg
                in
                let row_fg =

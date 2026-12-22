@@ -25669,9 +25669,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                              (if slug = "" then Worktree.slug_create ()
                               else slug)) )
                     else if panel_kind = Btw_prompt then
-                      let question = String.trim state.rename_text in
+                      (* btw.tsx + plugin/api.tsx dialog.prompt: the
+                         dialog value is used raw (only slash input
+                         is trimmed); an empty confirm closes, a
+                         whitespace-only question still submits *)
+                      let question = state.rename_text in
                       if question = "" then
-                        (* btw.tsx: empty confirm closes, no command *)
                         ( close_dialog
                             { state with rename_text = ""; rename_cursor = 0 },
                           Continue )

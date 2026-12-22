@@ -2835,9 +2835,8 @@ let btw_image ?base ?(new_designs = true) ~theme ~width ~height
         [ copy_action "copy"; footer_action "scroll" "j/k ↑/↓" ]
       ()
   in
-  let question =
-    question |> String.split_on_char '\n' |> String.concat " "
-  in
+  (* btw.tsx Answer header: question.replace(/\s+/g, " ") *)
+  let question = Fuzzy.collapse_js_whitespace question in
   dialog_image ?base ~new_designs ~theme ~width ~height
     ~size:Tui_dialog.Large ~centered:true ~title:Tui_screens.btw_title
     ~title_bold:true ~header_gap:2
