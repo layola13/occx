@@ -166,7 +166,8 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/work" -w /work \
             -e OCC_STATIC=1 -e GATE_COLS=44 -e GATE_ROWS=24 \
-            alpine:edge sh -ec '
+            alpine:3.21 sh -ec '
+              export CFLAGS=-std=gnu17
               apk add --no-cache ocaml dune opam musl-dev gcc build-base linux-headers curl \
                 sqlite zstd git python3 ca-certificates
               opam init --bare --disable-sandboxing -y
