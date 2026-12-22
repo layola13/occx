@@ -3668,7 +3668,10 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                   | Tui_dialog.Enter -> Form_present.Enter_key
                   | Tui_dialog.Escape -> Form_present.Escape_key
                   | Tui_dialog.Backspace -> Form_present.Backspace_key
-                  | Tui_dialog.Ctrl_c -> Form_present.Escape_key
+                  | Tui_dialog.Left -> Form_present.Left_key
+                  | Tui_dialog.Right -> Form_present.Right_key
+                  | Tui_dialog.Ctrl_c -> Form_present.Ctrl_c_key
+                  | Tui_dialog.Ctrl_d -> Form_present.Ctrl_d_key
                   | Tui_dialog.Char " " -> Form_present.Space_key
                   | Tui_dialog.Char text -> Form_present.Char_key text
                   | _ -> Form_present.Char_key ""

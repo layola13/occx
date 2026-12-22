@@ -312,7 +312,15 @@ let request_permission state request =
 
 (* routes/session/permission.tsx + util/permission.ts:
    permissionPresentation per action. *)
-let permission_presentation (request : Permission.request) =
+let permission_presentation ?(base = "") ?home
+    (request : Permission.request) =
+  (* util/permission.ts formatPath: relative to the session
+     directory, home-abbreviated outside it. Without a base
+     (unit surfaces) the raw path stands. *)
+  let fmt path =
+    if base = "" || path = "" then path
+    else Tui_util.format_path ?home ~base (Some path)
+  in
   let action =
     match request.action with
     | "bash" -> "shell"
@@ -353,13 +361,13 @@ let permission_presentation (request : Permission.request) =
   match action with
   | "edit" ->
       let file = if path <> "" then path else first_resource in
-      ("\u{2192}", "Edit " ^ file, [])
+      ("\u{2192}", "Edit " ^ fmt file, [])
   | "read" | "list" ->
       let value = if path <> "" then path else first_resource in
       let title = if action = "read" then "Read" else "List" in
       ( "\u{2192}",
-        title ^ " " ^ value,
-        if value = "" then [] else [ "Path: " ^ value ] )
+        title ^ " " ^ fmt value,
+        if value = "" then [] else [ "Path: " ^ fmt value ] )
   | "glob" | "grep" ->
       let pattern =
         let p = field "pattern" in
@@ -414,11 +422,39 @@ let permission_presentation (request : Permission.request) =
         let o = field "operation" in
         if o = "" then "request" else o
       in
+      let number name =
+        match input with
+        | Message.Object fields -> (
+            match List.assoc_opt name fields with
+            | Some (Message.Int value) -> Some (string_of_int value)
+            | Some (Message.Float value)
+              when Float.is_finite value ->
+                Some
+                  (if Float.is_integer value then
+                     string_of_int (int_of_float value)
+                   else string_of_float value)
+            | _ -> None)
+        | _ -> None
+      in
+      let position =
+        match (number "line", number "character") with
+        | Some line, Some character -> Some (line ^ ":" ^ character)
+        | _ -> None
+      in
       ( "\u{2192}",
-        "LSP " ^ operation ^ (if path = "" then "" else " " ^ path),
+        "LSP " ^ operation
+        ^ (if path = "" then ""
+           else
+             " " ^ fmt path
+             ^ match position with
+               | Some position -> ":" ^ position
+               | None -> ""),
         (if field "operation" = "" then []
          else [ "Operation: " ^ operation ])
-        @ if path = "" then [] else [ "Path: " ^ path ] )
+        @ (if path = "" then [] else [ "Path: " ^ fmt path ])
+        @ match position with
+          | Some position -> [ "Position: " ^ position ]
+          | None -> [] )
   | "external_directory" ->
       let raw =
         let r = meta "parentDir" in
@@ -430,16 +466,31 @@ let permission_presentation (request : Permission.request) =
         | None -> raw
         | Some i ->
             let prefix = String.sub raw 0 i in
-            let rec strip s =
-              let n = String.length s in
-              if n > 1 && (s.[n - 1] = '/' || s.[n - 1] = '\\') then
-                strip (String.sub s 0 (n - 1))
-              else s
+            (* util/permission.ts wildcardDirectory: a root
+               prefix ("/", "//", "C:\\") keeps its slash *)
+            let is_root =
+              let rec all_slashes i =
+                i >= String.length prefix
+                || ((prefix.[i] = '/' || prefix.[i] = '\\')
+                    && all_slashes (i + 1))
+              in
+              (prefix <> "" && all_slashes 0)
+              || (String.length prefix = 3
+                  && prefix.[1] = ':'
+                  && (prefix.[2] = '/' || prefix.[2] = '\\'))
             in
-            strip prefix
+            if is_root then prefix
+            else
+              let rec strip s =
+                let n = String.length s in
+                if n > 1 && (s.[n - 1] = '/' || s.[n - 1] = '\\') then
+                  strip (String.sub s 0 (n - 1))
+                else s
+              in
+              strip prefix
       in
       ( "\u{2190}",
-        "Access external directory " ^ directory,
+        "Access external directory " ^ fmt directory,
         List.map (fun r -> "- " ^ r) request.resources )
   | "artifact_publish" ->
       ( "\u{2191}",
@@ -493,12 +544,29 @@ let permission_edit_diff (request : Permission.request) =
   match from_files with
   | Some _ as v -> v
   | None -> (
+      (* util/permission.ts: metadata.diff is the next fallback
+         before the patchText patch body *)
+      let from_metadata =
+        match List.assoc_opt "diff" request.metadata with
+        | Some value when value <> "" -> Some value
+        | _ -> (
+            match request.metadata_json with
+            | Some metadata -> (
+                match List.assoc_opt "diff" metadata with
+                | Some (Message.String value) when value <> "" ->
+                    Some value
+                | _ -> None)
+            | None -> None)
+      in
+      match from_metadata with
+      | Some _ as v -> v
+      | None -> (
       match request.tool_input with
       | Some (Message.Object fields) -> (
           match List.assoc_opt "patchText" fields with
           | Some (Message.String v) when v <> "" -> Some v
           | _ -> None)
-      | _ -> None)
+      | _ -> None))
 
 (* SessionQuestion box (permission.tsx): left ┃ border, raised bg,
    header △ + icon/title, body, actions bar on decreased bg with
@@ -531,7 +599,10 @@ let permission_lines ?color ?(diff_view = "auto") ?(diff_wrap = Tui_message.Wrap
       let blank ?bg ?border_fg () = row ?bg ?border_fg [] in
       let base = theme.Tui_theme.text_base in
       let muted = theme.Tui_theme.text_muted in
-      let icon, title, lines = permission_presentation request in
+      let icon, title, lines =
+        permission_presentation ~base:state.app.tui.Tui.directory
+          ?home:(Sys.getenv_opt "HOME") request
+      in
       let reject = footer.stage = Mini_service.Reject_stage in
       let always_stage = footer.stage = Mini_service.Always in
       let header =
@@ -1081,7 +1152,16 @@ let rec step_permission state event =
       let reply decision message =
         ( { state with permission = None },
           Permission_reply
-            (Mini_service.make_reply footer decision message) )
+            (* permission.tsx reply: the reject message goes
+               out untrimmed (message || undefined); the trim
+               in Mini_service.make_reply is mini-only
+               (mini/permission.shared.ts permissionReply) *)
+            {
+              Mini_service.session_id = footer.session_id;
+              request_id = footer.request_id;
+              decision;
+              message;
+            } )
       in
       let child =
         state.app.tui.Tui.session.Session.parentID <> None
@@ -1129,7 +1209,9 @@ let rec step_permission state event =
       in
       if footer.stage = Mini_service.Reject_stage then
         if Tui_notty.is_ctrl 'c' event || Tui_notty.is_ctrl 'd' event then
-          if footer.message <> "" then
+          (* RejectPrompt app.exit: ctrl+c with text clears it;
+             ctrl+d, or ctrl+c on an empty message, cancels back *)
+          if Tui_notty.is_ctrl 'c' event && footer.message <> "" then
             (with_footer { footer with message = "" }, Continue)
           else
             ( with_footer
@@ -1155,7 +1237,7 @@ let rec step_permission state event =
                 Continue )
           | _ when Tui_notty.is_return event ->
               reply Permission.Reject
-                (if String.trim footer.message = "" then None
+                (if footer.message = "" then None
                  else Some footer.message)
           | _ -> (
               match Tui_notty.text_of_event event with
@@ -1197,11 +1279,6 @@ let rec step_permission state event =
                      List.nth options ((idx 0 options - 1 + n) mod n);
                  }),
               Continue )
-        | `Key (`Tab, mods) ->
-            (* mini footer.permission.tsx: tab/shift-tab cycle *)
-            if List.mem `Shift mods then
-              step_permission state (`Key (`Arrow `Left, []))
-            else step_permission state (`Key (`Arrow `Right, []))
         | `Key (`Arrow `Right, _) ->
             ( with_footer
                 (let options = permission_options_for footer pending.request in

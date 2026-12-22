@@ -203,15 +203,19 @@ let () =
         List.assoc_opt "tags" answers
         = Some (Json.Array [ Json.String "a" ]))
   | _ -> assert false);
-  (* tab cycles through review back to first field *)
-  let view, _ = Form_present.step_view multi Form_present.Tab_key in
+  (* tab cycles through review back to first field; the name
+     field is required, so tab first commits a typed value
+     (form.tsx submitInput: a failed commit blocks forward tab) *)
+  let view, _ = Form_present.step_view multi (Form_present.Char_key "x") in
+  let view, _ = Form_present.step_view view Form_present.Tab_key in
   let view, _ = Form_present.step_view view Form_present.Tab_key in
   assert (Form_present.confirm view);
   let view, _ = Form_present.step_view view Form_present.Tab_key in
   assert (view.tab = 0);
-  (* required multiselect unanswered blocks submit at review *)
-  let view, _ = Form_present.step_view multi Form_present.Tab_key in
-  let view, _ = Form_present.step_view view Form_present.Tab_key in
+  (* required multiselect unanswered blocks submit at review;
+     shift-tab from the first field wraps to review even when
+     the required textual commit fails *)
+  let view, _ = Form_present.step_view multi Form_present.Shift_tab_key in
   assert (Form_present.confirm view);
   let view, outcome = Form_present.step_view view Form_present.Enter_key in
   assert (outcome = None && view.error <> "");
