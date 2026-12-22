@@ -1874,13 +1874,81 @@ type menu_tone =
   | Menu_search
   | Menu_border
 
+(* footer.menu.tsx groupedRows / footers/menu.rs grouped_rows:
+   a category change inserts a spacer (except before the first
+   row) and a header; an empty category never starts a group. *)
+let menu_grouped_rows items =
+  let rec build category acc index = function
+    | [] -> List.rev acc
+    | (item : menu_item) :: rest ->
+        let acc, category =
+          if item.category <> "" && item.category <> category then
+            let acc = if acc <> [] then `Spacer :: acc else acc in
+            (`Header item.category :: acc, item.category)
+          else (acc, category)
+        in
+        build category (`Item (index, item) :: acc) (index + 1) rest
+  in
+  build "" [] 0 items
+
+(* footer.menu.tsx groupOffset effect / footers/menu.rs Groups:
+   the grouped window is stateful. A one-row move steps it with
+   the moveSelectionOffset margin (up to two rows kept between
+   the selection and the window edge, in grouped-row space,
+   headers/spacers included); any other selection change only
+   reveals the selected row. [group_previous] is the last
+   selected item index the effect saw. *)
+type group_state = { group_offset : int; group_previous : int option }
+
+let empty_group_state = { group_offset = 0; group_previous = None }
+
+let group_follow ~limit items selected state =
+  let limit = max 1 limit in
+  let rows = menu_grouped_rows items in
+  let count = List.length rows in
+  let rec find index = function
+    | [] -> None
+    | `Item (item_index, _) :: _ when item_index = selected -> Some index
+    | _ :: rest -> find (index + 1) rest
+  in
+  match find 0 rows with
+  | None -> { group_offset = 0; group_previous = Some selected }
+  | Some row ->
+      let max_offset = max 0 (count - limit) in
+      let offset = max 0 (min max_offset state.group_offset) in
+      let step =
+        match state.group_previous with
+        | Some previous when selected = previous + 1 -> Some 1
+        | Some previous when previous > 0 && selected = previous - 1 ->
+            Some (-1)
+        | _ -> None
+      in
+      let group_offset =
+        match step with
+        | Some dir ->
+            let margin = max 0 (min 2 ((limit - 1) / 2)) in
+            if dir < 0 && row < offset + margin then
+              max 0 (min max_offset (row - margin))
+            else if dir > 0 && row > offset + limit - margin - 1 then
+              min max_offset (row - limit + margin + 1)
+            else offset
+        | None ->
+            if row < offset then min max_offset row
+            else if row >= offset + limit then
+              min max_offset (row - limit + 1)
+            else offset
+      in
+      { group_offset; group_previous = Some selected }
+
 (* RunFooterMenu rows (border=false): grouped headers/spacers
    when [grouped], description column aligned past the widest
    described display, footer right-aligned when it fits. Rows
    are (tone, plain line) padded to [width]; the caller styles.
-   [rows] is the window height; grouped rows scroll so the
-   selected item stays visible (groupOffset reveal). *)
-let menu_lines ~width ~mono ~grouped ~empty ~selected ~offset ~rows items =
+   [rows] is the window height; the grouped window starts at
+   [group_start] (the groupOffset effect's state) when given,
+   else reveals the selected item from [offset]. *)
+let menu_lines ?group_start ~width ~mono ~grouped ~empty ~selected ~offset
+    ~rows items =
   let pad = if width < footer_compact_width then 1 else 2 in
   let available = max 0 (width - (pad * 2)) in
   let indent = String.make pad ' ' in
@@ -1965,21 +2033,7 @@ let menu_lines ~width ~mono ~grouped ~empty ~selected ~offset ~rows items =
     let all_rows =
       if not grouped then
         List.mapi (fun index item -> `Item (index, item)) items
-      else
-        let rec build category acc index = function
-          | [] -> List.rev acc
-          | (item : menu_item) :: rest ->
-              let acc, category =
-                if item.category <> "" && item.category <> category then
-                  let acc =
-                    if acc <> [] then `Spacer :: acc else acc
-                  in
-                  (`Header item.category :: acc, item.category)
-                else (acc, category)
-              in
-              build category (`Item (index, item) :: acc) (index + 1) rest
-        in
-        build "" [] 0 items
+      else menu_grouped_rows items
     in
     let start =
       if grouped then
@@ -1992,10 +2046,15 @@ let menu_lines ~width ~mono ~grouped ~empty ~selected ~offset ~rows items =
           find 0 all_rows
         in
         let max_start = max 0 (List.length all_rows - rows) in
-        if selected_row < offset then min max_start selected_row
-        else if selected_row >= offset + rows then
+        (* the groupOffset state already stepped with the margin;
+           only clamp it to this window and keep the selection
+           visible when the window shrank below the follow limit *)
+        let base = Option.value group_start ~default:offset in
+        let base = max 0 (min max_start base) in
+        if selected_row < base then min max_start selected_row
+        else if selected_row >= base + rows then
           min max_start (selected_row - rows + 1)
-        else min max_start offset
+        else base
       else offset
     in
     let visible =
@@ -2015,9 +2074,9 @@ let menu_lines ~width ~mono ~grouped ~empty ~selected ~offset ~rows items =
    input, blank, menu rows, half-block bottom border (omitted in
    compact/mono). The search field shows the query or the
    placeholder; the caller parks the cursor on it. *)
-let panel_lines ~width ~height ~mono ~title ~count_visible ~query ~count
-    ~total ~placeholder ~hint ~grouped ~empty ~selected ~offset
-    ?(limit = panel_list_rows) ?rows entries =
+let panel_lines ?group_start ~width ~height ~mono ~title ~count_visible
+    ~query ~count ~total ~placeholder ~hint ~grouped ~empty ~selected
+    ~offset ?(limit = panel_list_rows) ?rows entries =
   let compact, frame, limit = panel_layout ~height ~limit () in
   let rows = Option.value rows ~default:limit in
   let pad = if width < footer_compact_width || mono then 1 else 2 in
@@ -2061,7 +2120,8 @@ let panel_lines ~width ~height ~mono ~title ~count_visible ~query ~count
   in
   let blank = Mini.pad width "" in
   let menu =
-    menu_lines ~width ~mono ~grouped ~empty ~selected ~offset ~rows
+    menu_lines ?group_start ~width ~mono ~grouped ~empty ~selected ~offset
+      ~rows
       (List.map (fun entry -> entry.item) entries)
   in
   let top =

@@ -120,6 +120,8 @@ type panel = {
   panel_kind : panel_kind;
   panel_query : string;
   panel_menu : Mini_service.menu_state;
+  (* footer.menu.tsx groupOffset state for the grouped window *)
+  panel_group : Mini_service.group_state;
   panel_entries : Mini_service.panel_entry list; (* query-filtered *)
   panel_total : int;
 }
@@ -1417,14 +1419,32 @@ let panel_empty state = function
       ignore state;
       "No pending prompts"
 
+let panel_grouped panel =
+  match panel.panel_kind with
+  | Panel_command | Panel_model | Panel_settings ->
+      String.trim panel.panel_query = ""
+  | Panel_agent | Panel_variant | Panel_queued -> false
+
+(* footer.menu.tsx groupOffset effect: runs while grouped, on
+   every selection/items change; ungrouped it leaves the state
+   (and its previous selection) untouched. *)
+let sync_panel_group panel =
+  if not (panel_grouped panel) then panel
+  else
+    {
+      panel with
+      panel_group =
+        Mini_service.group_follow
+          ~limit:(panel_limit panel.panel_kind)
+          (List.map
+             (fun (entry : Mini_service.panel_entry) -> entry.item)
+             panel.panel_entries)
+          panel.panel_menu.selected panel.panel_group;
+    }
+
 let panel_footer_lines ~width ~height state panel =
   let mono = state.mini.Mini.options.mono in
-  let grouped =
-    match panel.panel_kind with
-    | Panel_command | Panel_model | Panel_settings ->
-        String.trim panel.panel_query = ""
-    | Panel_agent | Panel_variant | Panel_queued -> false
-  in
+  let grouped = panel_grouped panel in
   let count_visible =
     match panel.panel_kind with
     | Panel_command | Panel_settings -> false
@@ -1468,7 +1488,10 @@ let panel_footer_lines ~width ~height state panel =
     | _ -> panel_limit panel.panel_kind
   in
   let lines, _limit, _search_row =
-    Mini_service.panel_lines ~width ~height ~mono
+    Mini_service.panel_lines
+      ?group_start:
+        (if grouped then Some panel.panel_group.group_offset else None)
+      ~width ~height ~mono
       ~title:(panel_title panel.panel_kind) ~count_visible
       ~query:panel.panel_query
       ~count:(List.length panel.panel_entries) ~total:panel.panel_total
@@ -2158,13 +2181,15 @@ let open_panel state kind =
     completion = None;
     panel =
       Some
-        {
-          panel_kind = kind;
-          panel_query = "";
-          panel_menu = menu;
-          panel_entries = entries;
-          panel_total = List.length entries;
-        };
+        (sync_panel_group
+           {
+             panel_kind = kind;
+             panel_query = "";
+             panel_menu = menu;
+             panel_group = Mini_service.empty_group_state;
+             panel_entries = entries;
+             panel_total = List.length entries;
+           });
   }
 
 let () =
@@ -2180,14 +2205,15 @@ let refresh_panel state =
         state with
         panel =
           Some
-            {
-              panel with
-              panel_entries = entries;
-              panel_total = List.length all;
-              panel_menu =
-                Mini_service.menu_reconcile panel.panel_menu
-                  (List.length entries);
-            };
+            (sync_panel_group
+               {
+                 panel with
+                 panel_entries = entries;
+                 panel_total = List.length all;
+                 panel_menu =
+                   Mini_service.menu_reconcile panel.panel_menu
+                     (List.length entries);
+               });
       }
 
 let close_panel state = { state with panel = None }
@@ -2441,7 +2467,10 @@ let panel_select state entry =
 let step_panel state panel key =
   let count = List.length panel.panel_entries in
   let with_menu menu =
-    { state with panel = Some { panel with panel_menu = menu } }
+    {
+      state with
+      panel = Some (sync_panel_group { panel with panel_menu = menu });
+    }
   in
   let move dir =
     ( with_menu (Mini_service.menu_move panel.panel_menu count dir),

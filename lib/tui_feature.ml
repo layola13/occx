@@ -695,6 +695,46 @@ let truncate_directory_chain name max_width =
     if kept = [] then truncate_file_path name max_width
     else "…/" ^ String.concat "/" kept
 
+(* diff-viewer.tsx file heading / view.rs heading_line: the
+   card is inset (FULL_INSET 2, compact flush), heading
+   paddingLeft compact 2 / full 1 and paddingRight 1, the path
+   (FilePath, maxWidth patchPaneWidth - countsWidth - 2) grows
+   and the reviewed check, then Image or +additions -deletions,
+   sit at the right edge with gap 1 between segments.
+   countsWidth is 6 for an image, else the digit counts + 5,
+   plus 2 when reviewed. [width] is the body column the card
+   row paints in (patch pane plus both insets when full). *)
+let diff_heading_line ~width ~compact ~reviewed (file : diff_file) =
+  let image = is_diff_image_file file.file in
+  let counts =
+    (if reviewed then "✓ " else "")
+    ^
+    if image then "Image"
+    else Printf.sprintf "+%d -%d" file.additions file.deletions
+  in
+  let counts_width =
+    (if image then 6
+     else
+       String.length (string_of_int file.additions)
+       + String.length (string_of_int file.deletions)
+       + 5)
+    + if reviewed then 2 else 0
+  in
+  let inset = if compact then 0 else 2 in
+  let pane = width - (inset * 2) in
+  let path =
+    truncate_file_path file.file (max 1 (pane - counts_width - 2))
+  in
+  let left = inset + if compact then 2 else 1 in
+  let right = inset + 1 in
+  let gap =
+    max 1
+      (width - left - right - Tui.text_width path
+     - Tui.text_width counts)
+  in
+  String.make left ' ' ^ path ^ String.make gap ' ' ^ counts
+  ^ String.make right ' '
+
 (* diff-viewer-file-tree.tsx fileTreeRowStatus *)
 let tree_row_status (files : diff_file list) row ~reviewed =
   match row.row_file_index with
@@ -900,7 +940,9 @@ let diff_help_height ~terminal_height groups =
    Returns lines plus (file_index, header_line) and
    (file_index, hunk_index, line) anchors for jump navigation,
    mirroring patchNode/hunk node positions. *)
-let diff_body_lines_mode ~mode ~files ~visible ~reviewed ?(terminal_height = 24) ?(previews = []) () =
+let diff_body_lines_mode ~mode ~files ~visible ~reviewed
+    ?(terminal_height = 24) ?(previews = []) ?(width = 80)
+    ?(compact = false) () =
   let lines = ref [] in
   let line_count = ref 0 in
   let file_anchors = ref [] in
@@ -921,14 +963,8 @@ let diff_body_lines_mode ~mode ~files ~visible ~reviewed ?(terminal_height = 24)
           file_anchors := (file_index, header_line) :: !file_anchors;
           let is_reviewed = List.mem file.file reviewed in
           push
-            (if is_diff_image_file file.file then
-               Printf.sprintf "%s%s  Image"
-                 (if is_reviewed then "✓ " else "")
-                 file.file
-             else
-               Printf.sprintf "%s%s  +%d -%d"
-                 (if is_reviewed then "✓ " else "")
-                 file.file file.additions file.deletions);
+            (diff_heading_line ~width ~compact ~reviewed:is_reviewed
+               file);
           (* a reviewed file collapses to its header card; a
              patch-less / committed-image file shows its fallback
              line; neither contributes hunk anchors *)

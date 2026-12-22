@@ -16058,23 +16058,7 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
      fields only (when-hidden fields leave no tab) *)
   let fields = Form_present.active_fields view in
   let count = List.length fields in
-  (* form.rs truncate(label, max): overlong labels keep max-1
-     chars, trimmed, plus an ellipsis *)
-  let truncate_label max label =
-    let chars = Tui_util.graphemes label in
-    if List.length chars <= max then label
-    else
-      let head =
-        List.filteri (fun i _ -> i < max - 1) chars |> String.concat ""
-      in
-      let rec trim text =
-        let n = String.length text in
-        if n > 0 && (text.[n - 1] = ' ' || text.[n - 1] = '\t') then
-          trim (String.sub text 0 (n - 1))
-        else text
-      in
-      trim head ^ "\u{2026}"
-  in
+  let truncate_label = Form_present.truncate_label in
   let origin =
     match state.form_owner with
     | Some owner -> ask_origin state owner
@@ -16128,7 +16112,7 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
          session column, close enough at the same threshold *)
       let total =
         List.fold_left
-          (fun acc l -> acc + Tui.text_width l + 3)
+          (fun acc l -> acc + Form_present.label_char_count l + 3)
           0
           (List.filteri (fun i _ -> i < count) labels)
         + String.length "Submit" + 3
@@ -16468,22 +16452,7 @@ let form_mouse_step_action state kind ~x ~y =
         let tabs_row = 1 + title_rows in
         let has_tabs = not (Form_present.single view) in
         let body_top = tabs_row + if has_tabs then 2 else 0 in
-        let truncate_label max label =
-          let chars = Tui_util.graphemes label in
-          if List.length chars <= max then label
-          else
-            let head =
-              List.filteri (fun i _ -> i < max - 1) chars
-              |> String.concat ""
-            in
-            let rec trim text =
-              let n = String.length text in
-              if n > 0 && (text.[n - 1] = ' ' || text.[n - 1] = '\t')
-              then trim (String.sub text 0 (n - 1))
-              else text
-            in
-            trim head ^ "\u{2026}"
-        in
+        let truncate_label = Form_present.truncate_label in
         (* tab labels: row prefix is border + two spaces, each
            label truncated to 24 plus two trailing spaces; the
            compact Field x of N row is not clickable in the
@@ -16502,7 +16471,7 @@ let form_mouse_step_action state kind ~x ~y =
             let count = List.length active in
             let total =
               List.fold_left
-                (fun acc l -> acc + Tui.text_width l + 3)
+                (fun acc l -> acc + Form_present.label_char_count l + 3)
                 0
                 (List.filteri (fun i _ -> i < count) labels)
               + String.length "Submit" + 3
@@ -17633,14 +17602,14 @@ let diff_body ~width state =
               file_anchors := (file_index, !line_count) :: !file_anchors;
               let is_reviewed = List.mem file.file reviewed in
               push
-                (if Tui_feature.is_diff_image_file file.file then
-                   Printf.sprintf "%s%s  Image"
-                     (if is_reviewed then "✓ " else "")
-                     file.file
-                 else
-                   Printf.sprintf "%s%s  +%d -%d"
-                     (if is_reviewed then "✓ " else "")
-                     file.file file.additions file.deletions);
+                (Tui_feature.diff_heading_line
+                   ~width:
+                     (width
+                     - if show_tree then
+                         Tui_feature.diff_file_tree_width width
+                       else 0)
+                   ~compact:(diff_is_compact ~width state)
+                   ~reviewed:is_reviewed file);
               let view =
                 if file.status <> "modified" then Tui_message.Unified
                 else if state.diff_view = "split" && pane >= 100 then
@@ -17949,8 +17918,17 @@ let diff_panel_lines ~width ~height state =
     let count =
       Printf.sprintf "%d/%d" reviewed_count (List.length files)
     in
+    (* diff-viewer.tsx HelpShortcut / view.rs header+footer: the
+       help affordance only renders while diff.help is bound *)
+    let help_key =
+      match Tui_keybind.keys_for state.screens.keybinds "diff.help" with
+      | key :: _ -> Some key
+      | [] -> None
+    in
     (* source header: label + detail left, reviewed/total right;
-       with the file tree it sits over the tree column instead *)
+       with the file tree it sits over the tree column instead.
+       PaddingRight is compact 1, full 2, and 0 while the "?"
+       help cell takes the header's last cell. *)
     let header_for header_width =
       let left =
         "  "
@@ -17964,7 +17942,8 @@ let diff_panel_lines ~width ~height state =
       let right =
         if show_tree then count ^ "  "
         else if compact then count ^ " "
-        else count ^ " ?"
+        else if help_key <> None then count ^ " ?"
+        else count ^ "  "
       in
       let gap =
         max 1
@@ -17988,14 +17967,22 @@ let diff_panel_lines ~width ~height state =
             "  " ^ first "pane.focus.left" ^ " focus prompt"
           else "  " ^ first "diff.close" ^ " close"
         in
-        let right = first "diff.help" ^ " see all " in
+        let right =
+          match help_key with
+          | Some key -> key ^ " see all "
+          | None -> ""
+        in
         let gap =
           max 1 (width - Tui.text_width left - Tui.text_width right)
         in
         (if docked then
            [ String.concat "" (List.init width (fun _ -> "▀")) ]
          else [])
-        @ [ pad_line width (left ^ String.make gap ' ' ^ right) ]
+        @ [
+            pad_line width
+              (if right = "" then left
+               else left ^ String.make gap ' ' ^ right);
+          ]
     in
     let body_state =
       Tui_feature.diff_body_state ~loading ~mode ~detail
@@ -18003,14 +17990,26 @@ let diff_panel_lines ~width ~height state =
     in
     match Tui_feature.diff_body_state_text body_state with
     | Some text ->
-        (* loading/error/unavailable/empty: padded text under the
-           header, compact footer still pinned at the bottom *)
+        (* loading/error/unavailable/empty (diff-viewer.tsx body
+           switch / view.rs message): padding 2 with paddingTop
+           compact 1 / full 2 under the source header, which the
+           file tree replaces; compact footer pinned at bottom *)
+        let head =
+          if show_tree then []
+          else
+            List.init (header_rows - 1) (fun _ -> pad_line width "")
+            @ [ header_for width ]
+        in
+        let top_pad = if compact then 1 else 2 in
         let lines =
-          List.init (header_rows - 1) (fun _ -> pad_line width "")
-          @ header_for width :: "" :: ("  " ^ text)
-          :: List.init
-               (max 0 (height - header_rows - 2 - List.length footer))
-               (fun _ -> pad_line width "")
+          head
+          @ List.init top_pad (fun _ -> pad_line width "")
+          @ ("  " ^ text)
+            :: List.init
+                 (max 0
+                    (height - List.length head - top_pad - 1
+                   - List.length footer))
+                 (fun _ -> pad_line width "")
         in
         List.map (pad_line width) lines @ footer
     | None ->
@@ -19643,8 +19642,13 @@ let diff_mouse_hit state kind x y =
                 if x < pane_x + tree_w - count_width - 3 then
                   Some Diff_header_source
                 else None
-              else if (not compact) && x >= pane_x + pane_w - 2 then
-                Some Diff_header_help
+              else if
+                (not compact)
+                && Tui_keybind.keys_for state.screens.keybinds
+                     "diff.help"
+                   <> []
+                && x >= pane_x + pane_w - 1
+              then Some Diff_header_help
               else if
                 x
                 < pane_x + pane_w - count_width
@@ -19655,17 +19659,18 @@ let diff_mouse_hit state kind x y =
               (* compact footer: focus prompt / close left, help
                  "see all" right *)
               let help_width =
-                (match
-                   Tui_keybind.keys_for state.screens.keybinds
-                     "diff.help"
-                 with
-                 | key :: _ -> String.length key
-                 | [] -> 0)
-                + 9
+                match
+                  Tui_keybind.keys_for state.screens.keybinds
+                    "diff.help"
+                with
+                | key :: _ -> Some (String.length key + 9)
+                | [] -> None
               in
-              if x >= pane_x + pane_w - help_width then
-                Some Diff_header_help
-              else Some Diff_footer_left
+              (match help_width with
+               | Some help_width
+                 when x >= pane_x + pane_w - help_width ->
+                   Some Diff_header_help
+               | _ -> Some Diff_footer_left)
             else if y < body_y || y >= body_y + view_height then None
             else
               let row = y - body_y in

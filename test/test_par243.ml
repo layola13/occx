@@ -262,7 +262,7 @@ let () =
   in
   let state = open_diff (make_state files) in
   let text = lines_text state in
-  check "image header" (contains text "img.png  Image");
+  check "image header" (contains text "img.png" && contains text "Image");
   check "no patch line" (contains text "No patch available for this file.");
 
   print_endline "par243 ok"
