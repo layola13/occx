@@ -84,11 +84,31 @@ jobs:
           chmod +x stage/opencode/opencode stage/opencode/install.sh
           cp docs/ANDROID.md stage/opencode/README-ANDROID.md
           tar -czf opencode-fast-android-termux-arm64.tar.gz -C stage opencode
-          ls -lh opencode-fast-android-termux-arm64.tar.gz
+          # Termux .deb (borrowed packaging shape from
+          # guysoft/opencode-termux: wrapper in $PREFIX/bin,
+          # deps declared; glibc itself comes from glibc-repo,
+          # which install.sh enables, so it is not a Depends).
+          mkdir -p deb/DEBIAN "deb$PREFIX/bin"
+          install -m755 stage/opencode/opencode "deb$PREFIX/bin/opencode"
+          install -m755 stage/opencode/bin/opencode-fast "deb$PREFIX/bin/opencode-fast"
+          install -m755 stage/opencode/bin/sqrequest "deb$PREFIX/bin/sqrequest"
+          cat > deb/DEBIAN/control <<CTRL
+          Package: opencode-fast
+          Version: ${VERSION#v}
+          Architecture: aarch64
+          Maintainer: lion
+          Depends: sqlite, zstd, git, ca-certificates, ripgrep
+          Description: OCaml opencode replica for Termux (phone-first)
+          CTRL
+          dpkg-deb --build deb opencode-fast-android-termux-arm64.deb
+          ls -lh opencode-fast-android-termux-arm64.tar.gz \
+                 opencode-fast-android-termux-arm64.deb
       - uses: actions/upload-artifact@v4
         with:
           name: special-opencode-fast-android-termux-arm64
-          path: opencode-fast-android-termux-arm64.tar.gz
+          path: |
+            opencode-fast-android-termux-arm64.tar.gz
+            opencode-fast-android-termux-arm64.deb
   gate:
     needs: package
     runs-on: ubuntu-24.04-arm
