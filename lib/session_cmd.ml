@@ -24,14 +24,16 @@ let rec json_of_message_json = function
   | Message.Bool b -> Json.Bool b
   | Message.Int i -> Json.Number (string_of_int i)
   | Message.Float f ->
-      Json.Number
-        (if Float.is_integer f then Printf.sprintf "%.0f" f
-         else Printf.sprintf "%g" f)
+      (* JSON.stringify: JS number text, non-finite becomes null *)
+      if Float.is_finite f then Json.Number (Json.js_number_text f)
+      else Json.Null
   | Message.String s -> Json.String s
   | Message.Array items -> Json.Array (List.map json_of_message_json items)
   | Message.Object fields ->
       Json.Object
-        (List.map (fun (k, v) -> (k, json_of_message_json v)) fields)
+        (List.map
+           (fun (k, v) -> (k, json_of_message_json v))
+           (Json.js_entries fields))
 
 let rec message_json_of_json = function
   | Json.Null -> Message.Null

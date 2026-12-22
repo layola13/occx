@@ -1217,6 +1217,13 @@ let titlecase s =
    zero ((1.25).toFixed(1) = "1.3"), where printf %.1f rounds to
    even ("1.2"). Non-ties keep printf's exact-binary rounding. *)
 let js_to_fixed_1 num =
+  (* JS toFixed: NaN/Infinity keep their names, and |num| >= 1e21
+     falls back to Number::toString (exponential), not %f digits *)
+  if Float.is_nan num then "NaN"
+  else if num = Float.infinity then "Infinity"
+  else if num = Float.neg_infinity then "-Infinity"
+  else if abs_float num >= 1e21 then Json.js_number_text num
+  else
   let text = Printf.sprintf "%.1f" num in
   let scaled = abs_float num *. 10. in
   (* printf already rounded an odd-digit tie up to even, which is
@@ -1233,11 +1240,14 @@ let js_to_fixed_1 num =
     else text
   else text
 
+(* util/locale.ts number: below 1000 it is num.toString() verbatim
+   (fractions, small exponentials, negative magnitudes and NaN
+   included), not an OCaml int/float rendering *)
 let locale_number num =
-  if num >= 999950. then js_to_fixed_1 (num /. 1000000.) ^ "M"
+  if Float.is_nan num then "NaN"
+  else if num >= 999950. then js_to_fixed_1 (num /. 1000000.) ^ "M"
   else if num >= 1000. then js_to_fixed_1 (num /. 1000.) ^ "K"
-  else if Float.is_integer num then string_of_int (int_of_float num)
-  else string_of_float num
+  else Json.js_number_text num
 
 (* Truncate to [width] visible cells. Render lines carry ANSI
    SGR sequences (one per styled segment, e.g. each knight-rider
@@ -2018,7 +2028,13 @@ let cache_hit_percent ~input ~cache_read ~cache_write =
   else
     let raw = read /. prompt *. 100. in
     if raw >= 99. && raw < 100. then
-      Some (Printf.sprintf "%.1f" (Float.floor (raw *. 10.) /. 10.))
+      (* the floored value is a JS number: 99.0 interpolates as
+         "99", only a real tenth keeps its decimal *)
+      let value = Float.floor (raw *. 10.) /. 10. in
+      Some
+        (if Float.is_integer value then
+           string_of_int (int_of_float value)
+         else Printf.sprintf "%.1f" value)
     else Some (string_of_int (int_of_float (Float.round raw)))
 
 (* feature-plugins/prompt/footer.tsx promptFooterLayout (2.6.4):
