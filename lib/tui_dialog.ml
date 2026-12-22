@@ -2243,12 +2243,17 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
     | None -> None
   in
   let scoped (session : session_entry) =
-    (* dialog-session-list.tsx scope: all projects, else the
-       picker directory exactly (server list project + exact
-       subpath, or directory for the global project) -- a sibling
-       directory of the same project is out of scope. Legacy rows
-       with no directory fall back to the project match. *)
-    all_projects || session.directory = directory
+    (* dialogs/session_list.rs local_sessions scope: all projects,
+       else the current project *and* picker directory exactly --
+       a same-directory session belonging to another project, or a
+       sibling directory of the same project, is out of scope.
+       Legacy rows with no directory fall back to the project
+       match; an unresolved (empty) project id on either side
+       keeps the directory-only match those rows relied on. *)
+    all_projects
+    || (session.directory = directory
+        && (project_id = "" || session.project_id = ""
+           || session.project_id = project_id))
     || (session.directory = "" && project_id <> ""
         && session.project_id = project_id)
   in
