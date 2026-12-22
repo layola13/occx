@@ -1851,6 +1851,7 @@ let screens_of_env ?(plugin_lines = []) ?(plugin_infos = [])
           channel = env.channel;
         };
     experiments_config = experiments_config_of config;
+    attention = Tui_attention.config_of_json config;
     session_scrollbar =
       (match Tui_effects.get_path config [ "session"; "scrollbar" ] with
        | Some (Json.Bool value) -> value

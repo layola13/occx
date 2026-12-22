@@ -365,6 +365,14 @@ type state = {
   terminal_entries : (string * string) list;
   update_dismissed : bool;
   update_hovered : bool;
+  (* component/migration-overlay.tsx: running progress chip *)
+  migration_progress : Tui_screens.migration_progress option;
+  (* component/startup-loading.tsx + app.tsx ready/label *)
+  startup_loading : Tui_screens.startup_loading;
+  startup_ready : bool;
+  startup_label : string;
+  (* component/reconnecting.tsx: Some managed while visible *)
+  reconnecting : bool option;
   workspace_changes_title : string option;
   workspace_changes_message : string option;
   mouse_press : (int * int) option;
@@ -2183,10 +2191,7 @@ let apply_theme_to_state state theme =
    rejected by has() and keeps the current theme. *)
 let theme_fallback state name message =
   let theme = Tui_theme.opencode state.theme_mode in
-  let toast =
-    Tui_screens.toast_make ~variant:Tui_screens.Toast_error
-      ~title:("Failed to load theme: " ^ name) message
-  in
+  let toast = Tui_screens.theme_error_toast ~name ~message in
   {
     (apply_theme_to_state state theme) with
     theme_name = "opencode";
@@ -2480,6 +2485,11 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       terminal_entries = [];
       update_dismissed = false;
       update_hovered = false;
+      migration_progress = None;
+      startup_loading = Tui_screens.startup_loading_empty;
+      startup_ready = false;
+      startup_label = "Loading plugins…";
+      reconnecting = None;
       workspace_changes_title = None;
       workspace_changes_message = None;
       mouse_press = None;
@@ -15488,6 +15498,92 @@ let render_split ?color ~width ~height state pane =
                     | _ -> fallback ())
                | None -> fallback ()))
 
+
+(* component/reconnecting.tsx (z 10000, centered box),
+   component/migration-overlay.tsx (z 10000, top-right chip),
+   component/startup-loading.tsx (z 5000, bottom-center chip):
+   absolute overlays spliced over the base frame. *)
+let overlay_status_chips ?color ~width ~height state lines =
+  let theme = (tui state).Tui.theme in
+  let spinner =
+    if animations_enabled state then
+      List.nth Tui_sidebar.tab_spinner_frames
+        (((state.live.frame / 2) mod 10 + 10) mod 10)
+    else "⋯"
+  in
+  let splice ~row ~col ~fg ~bg text lines =
+    if row < 0 || row >= height then lines
+    else
+      List.mapi
+        (fun i line ->
+          if i <> row then line
+          else
+            let text = Tui.truncate (max 0 (width - col)) text in
+            let plain = Tui.truncate col line in
+            let plain =
+              plain ^ String.make (max 0 (col - Tui.text_width plain)) ' '
+            in
+            plain ^ styled ?color state ~fg ~bg text
+            ^ styled ?color state
+                (String.make
+                   (max 0 (width - col - Tui.text_width text))
+                   ' '))
+        lines
+  in
+  let lines =
+    match state.migration_progress with
+    | None -> lines
+    | Some progress ->
+        let text =
+          "┃  " ^ spinner ^ " " ^ Tui_screens.migration_line progress ^ "  "
+        in
+        let col = max 0 (width - 2 - Tui.text_width text) in
+        splice ~row:1 ~col ~fg:theme.Tui_theme.text_feedback_info.Tui_theme.base
+          ~bg:theme.Tui_theme.background_raised_high text lines
+  in
+  let lines =
+    if not state.startup_loading.Tui_screens.startup_show then lines
+    else
+      let text =
+        " " ^ spinner ^ " "
+        ^ Tui_screens.startup_loading_text ~ready:state.startup_ready
+            ~label:(Some state.startup_label)
+        ^ " "
+      in
+      let col = max 0 ((width - Tui.text_width text) / 2) in
+      splice ~row:(height - 2) ~col ~fg:theme.Tui_theme.text_muted
+        ~bg:theme.Tui_theme.background_raised_base text lines
+  in
+  match state.reconnecting with
+  | None -> lines
+  | Some managed ->
+      let box_width = Tui_screens.reconnecting_box_width ~width in
+      let col = max 0 ((width - box_width) / 2) in
+      let top = max 0 ((height - 4) / 2) in
+      let rows =
+        match Tui_screens.reconnecting_lines ~managed with
+        | [ title; detail ] ->
+            [
+              "";
+              "  " ^ spinner ^ " " ^ title;
+              "  " ^ detail;
+              "";
+            ]
+        | rows -> rows
+      in
+      List.fold_left
+        (fun lines (index, text) ->
+          let text =
+            Tui.pad box_width (Tui.truncate box_width text)
+          in
+          splice ~row:(top + index) ~col
+            ~fg:
+              (if index = 1 then theme.Tui_theme.text_base
+               else theme.Tui_theme.text_muted)
+            ~bg:theme.Tui_theme.background_raised_base text lines)
+        lines
+        (List.mapi (fun i text -> (i, text)) rows)
+
 let render_lines ?color ~width ~height state =
   let base =
     match state.split with
@@ -15499,6 +15595,7 @@ let render_lines ?color ~width ~height state =
   in
   let lines = overlay_tab_menu ?color ~width ~height state base in
   let lines = overlay_reply_menu ?color ~width ~height state lines in
+  let lines = overlay_status_chips ?color ~width ~height state lines in
   if color = Some false then lines
   else
     let layout = layout_of ~width state in
@@ -17762,7 +17859,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                match update_click with
                | Some notification ->
                    if notification.remote then
-                     ({ state with update_dismissed = true }, Continue)
+                     ( { state with update_dismissed = true },
+                       Update_action Tui_screens.Update_skip )
                    else if notification.kind = `Installed then (state, Exit)
                    else dispatch_command state "opencode.update"
                | None -> (
