@@ -1159,8 +1159,14 @@ let console_sso_message organization =
 (* normalizeServer: `new URL(input)`, http(s) only, origin +
    pathname without trailing slashes. WHATWG parsing: scheme and
    host lowercase, userinfo/query/fragment dropped, default port
-   dropped, backslashes are slashes, dot segments resolve, and
-   the path is percent-encoded. Error wording verbatim. *)
+   dropped (a port's leading zeros do not count against it),
+   backslashes are slashes, dot segments resolve, and the path
+   is percent-encoded. The host is percent-decoded before the
+   forbidden-domain-code-point check, an ends-in-a-number host
+   is an IPv4 address (shorthand, octal and hex pieces
+   serialize dotted-decimal, anything else there fails), and a
+   bracketed host must be an IPv6 address, serialized with its
+   longest zero run compressed. Error wording verbatim. *)
 let normalize_server input =
   let fail message =
     Error (Printf.sprintf "Invalid OpenCode server URL: %s" message)
@@ -1273,11 +1279,16 @@ let normalize_server input =
           match port_text with
           | None | Some "" -> Ok None
           | Some text ->
-              if
-                String.for_all (fun c -> c >= '0' && c <= '9') text
-                && String.length text <= 5
-              then
-                let value = int_of_string text in
+              if String.for_all (fun c -> c >= '0' && c <= '9') text then
+                (* WHATWG port state: digits accumulate, so any
+                   number of leading zeros is fine and only the
+                   value is capped at 65535 *)
+                let value =
+                  String.fold_left
+                    (fun acc c ->
+                      min 65536 ((acc * 10) + Char.code c - Char.code '0'))
+                    0 text
+                in
                 if value > 65535 then Error ()
                 else if
                   (scheme = "http" && value = 80)
@@ -1286,22 +1297,308 @@ let normalize_server input =
                 else Ok (Some value)
               else Error ()
         in
-        let host_ok =
-          host <> ""
-          && String.for_all
-               (fun c ->
-                 Char.code c > 0x20 && Char.code c <> 0x7f
-                 && not (List.mem c [ '#'; '/'; ':'; '<'; '>'; '?'; '@'; '['; '\\'; ']'; '^'; '|' ]))
-               (if
-                  String.length host > 1
-                  && host.[0] = '['
-                  && host.[String.length host - 1] = ']'
-                then String.sub host 1 (String.length host - 2)
-                else host)
+        (* WHATWG host parser: a bracketed host is IPv6, anything
+           else is percent-decoded, checked for forbidden domain
+           code points, and read as IPv4 when it ends in a
+           number. A percent-encoded non-ASCII byte keeps its
+           spelling (domain-to-ASCII punycode is not done here),
+           as a literal non-ASCII host already did. *)
+        let normalized_host =
+          let hex_value c =
+            match c with
+            | '0' .. '9' -> Char.code c - Char.code '0'
+            | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
+            | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
+            | _ -> -1
+          in
+          if
+            String.length host > 1
+            && host.[0] = '['
+            && host.[String.length host - 1] = ']'
+          then
+            let text = String.sub host 1 (String.length host - 2) in
+            let hex_group group =
+              let length = String.length group in
+              if length = 0 || length > 4 then None
+              else if String.for_all (fun c -> hex_value c >= 0) group
+              then
+                Some
+                  (String.fold_left
+                     (fun acc c -> (acc * 16) + hex_value c)
+                     0 group)
+              else None
+            in
+            (* an embedded dotted quad is the last two pieces;
+               its parts are decimal, no leading zeros *)
+            let expanded =
+              match String.rindex_opt text ':' with
+              | Some index
+                when String.contains
+                       (String.sub text (index + 1)
+                          (String.length text - index - 1))
+                       '.' -> (
+                  let part text =
+                    let length = String.length text in
+                    if
+                      length = 0 || length > 3
+                      || (length > 1 && text.[0] = '0')
+                      || not
+                           (String.for_all
+                              (fun c -> c >= '0' && c <= '9')
+                              text)
+                    then None
+                    else
+                      let value = int_of_string text in
+                      if value <= 255 then Some value else None
+                  in
+                  match
+                    String.split_on_char '.'
+                      (String.sub text (index + 1)
+                         (String.length text - index - 1))
+                  with
+                  | [ a; b; c; d ] -> (
+                      match (part a, part b, part c, part d) with
+                      | Some a, Some b, Some c, Some d ->
+                          Some
+                            (Printf.sprintf "%s:%x:%x"
+                               (String.sub text 0 index)
+                               ((a lsl 8) lor b) ((c lsl 8) lor d))
+                      | _ -> None)
+                  | _ -> None)
+              | _ -> Some text
+            in
+            let groups_of text =
+              if text = "" then Some []
+              else
+                let rec loop acc = function
+                  | [] -> Some (List.rev acc)
+                  | part :: rest -> (
+                      match hex_group part with
+                      | Some value -> loop (value :: acc) rest
+                      | None -> None)
+                in
+                loop [] (String.split_on_char ':' text)
+            in
+            let pieces =
+              match expanded with
+              | None -> None
+              | Some text -> (
+                  let rec find_double from =
+                    if from + 1 >= String.length text then None
+                    else if text.[from] = ':' && text.[from + 1] = ':'
+                    then Some from
+                    else find_double (from + 1)
+                  in
+                  match find_double 0 with
+                  | None -> (
+                      match groups_of text with
+                      | Some groups when List.length groups = 8 ->
+                          Some (Array.of_list groups)
+                      | _ -> None)
+                  | Some index -> (
+                      let left = String.sub text 0 index in
+                      let right =
+                        String.sub text (index + 2)
+                          (String.length text - index - 2)
+                      in
+                      let rec second_double from =
+                        from + 1 < String.length right
+                        && ((right.[from] = ':' && right.[from + 1] = ':')
+                           || second_double (from + 1))
+                      in
+                      if second_double 0 then None
+                      else
+                        match (groups_of left, groups_of right) with
+                        | Some left, Some right
+                          when List.length left + List.length right <= 7
+                          ->
+                            let out = Array.make 8 0 in
+                            List.iteri (fun i v -> out.(i) <- v) left;
+                            let offset = 8 - List.length right in
+                            List.iteri
+                              (fun i v -> out.(offset + i) <- v)
+                              right;
+                            Some out
+                        | _ -> None))
+            in
+            match pieces with
+            | None -> None
+            | Some pieces ->
+                (* IPv6 serializer: the first longest zero run,
+                   compressed only when longer than one piece *)
+                let best_start = ref (-1) and best_len = ref 0 in
+                let run_start = ref 0 in
+                for i = 0 to 8 do
+                  if i < 8 && pieces.(i) = 0 then begin
+                    if i = 0 || pieces.(i - 1) <> 0 then run_start := i
+                  end
+                  else if i > 0 && pieces.(i - 1) = 0 then begin
+                    let length = i - !run_start in
+                    if length > !best_len then begin
+                      best_start := !run_start;
+                      best_len := length
+                    end
+                  end
+                done;
+                let hex i = Printf.sprintf "%x" pieces.(i) in
+                let join first last =
+                  List.init (last - first) (fun i -> hex (first + i))
+                  |> String.concat ":"
+                in
+                Some
+                  ("["
+                  ^ (if !best_len < 2 then join 0 8
+                     else
+                       join 0 !best_start ^ "::"
+                       ^ join (!best_start + !best_len) 8)
+                  ^ "]")
+          else
+            let decoded =
+              let buffer = Buffer.create (String.length host) in
+              let rec scan i =
+                if i < String.length host then
+                  if
+                    host.[i] = '%'
+                    && i + 2 < String.length host
+                    && hex_value host.[i + 1] >= 0
+                    && hex_value host.[i + 2] >= 0
+                  then begin
+                    let byte =
+                      (hex_value host.[i + 1] * 16)
+                      + hex_value host.[i + 2]
+                    in
+                    if byte < 0x80 then
+                      Buffer.add_char buffer (Char.chr byte)
+                    else Buffer.add_substring buffer host i 3;
+                    scan (i + 3)
+                  end
+                  else begin
+                    Buffer.add_char buffer host.[i];
+                    scan (i + 1)
+                  end
+              in
+              scan 0;
+              Buffer.contents buffer
+            in
+            let forbidden =
+              let rec scan i =
+                if i >= String.length decoded then false
+                else
+                  let c = decoded.[i] in
+                  if
+                    c = '%'
+                    && i + 2 < String.length decoded
+                    && hex_value decoded.[i + 1] >= 0
+                    && hex_value decoded.[i + 2] >= 0
+                    && (hex_value decoded.[i + 1] * 16)
+                       + hex_value decoded.[i + 2]
+                       >= 0x80
+                  then scan (i + 3)
+                  else if
+                    Char.code c <= 0x20 || Char.code c = 0x7f
+                    || List.mem c
+                         [ '%'; '#'; '/'; ':'; '<'; '>'; '?'; '@'; '[';
+                           '\\'; ']'; '^'; '|' ]
+                  then true
+                  else scan (i + 1)
+              in
+              scan 0
+            in
+            if decoded = "" || forbidden then None
+            else
+              (* IPv4 number: 0x hex, a leading 0 octal, else
+                 decimal; an empty digit run after the prefix
+                 reads as 0 *)
+              let ipv4_number part =
+                if part = "" then None
+                else
+                  let radix, digits =
+                    if
+                      String.length part >= 2
+                      && part.[0] = '0'
+                      && (part.[1] = 'x' || part.[1] = 'X')
+                    then (16, String.sub part 2 (String.length part - 2))
+                    else if String.length part >= 2 && part.[0] = '0'
+                    then (8, String.sub part 1 (String.length part - 1))
+                    else (10, part)
+                  in
+                  if digits = "" then Some 0
+                  else
+                    let rec loop i acc =
+                      if i >= String.length digits then Some acc
+                      else
+                        let value = hex_value digits.[i] in
+                        if value < 0 || value >= radix then None
+                        else
+                          let acc = (acc * radix) + value in
+                          if acc > 0xffffffff then None
+                          else loop (i + 1) acc
+                    in
+                    loop 0 0
+              in
+              let parts = String.split_on_char '.' decoded in
+              let ends_in_number =
+                let candidate =
+                  match List.rev parts with
+                  | "" :: second :: _ -> second
+                  | last :: _ -> last
+                  | [] -> ""
+                in
+                candidate <> ""
+                && (String.for_all
+                      (fun c -> c >= '0' && c <= '9')
+                      candidate
+                   || ipv4_number candidate <> None)
+              in
+              if not ends_in_number then
+                Some (String.lowercase_ascii decoded)
+              else
+                let parts =
+                  match List.rev parts with
+                  | "" :: rest when List.length parts > 1 -> List.rev rest
+                  | _ -> parts
+                in
+                let numbers =
+                  if parts = [] || List.length parts > 4 then None
+                  else
+                    let rec loop acc = function
+                      | [] -> Some (List.rev acc)
+                      | part :: rest -> (
+                          match ipv4_number part with
+                          | Some value -> loop (value :: acc) rest
+                          | None -> None)
+                    in
+                    loop [] parts
+                in
+                match numbers with
+                | None -> None
+                | Some numbers ->
+                    let count = List.length numbers in
+                    let rec check = function
+                      | [] -> true
+                      | [ last ] -> last < 1 lsl (8 * (5 - count))
+                      | value :: rest -> value <= 255 && check rest
+                    in
+                    if not (check numbers) then None
+                    else
+                      let ipv4 =
+                        List.fold_left
+                          (fun acc (index, value) ->
+                            if index = count - 1 then acc + value
+                            else acc + (value lsl (8 * (3 - index))))
+                          0
+                          (List.mapi (fun i v -> (i, v)) numbers)
+                      in
+                      Some
+                        (Printf.sprintf "%d.%d.%d.%d"
+                           ((ipv4 lsr 24) land 0xff)
+                           ((ipv4 lsr 16) land 0xff)
+                           ((ipv4 lsr 8) land 0xff)
+                           (ipv4 land 0xff))
         in
-        (match (host_ok, port) with
-         | false, _ | _, Error () -> fail "Invalid URL"
-         | true, Ok port ->
+        (match (normalized_host, port) with
+         | None, _ | _, Error () -> fail "Invalid URL"
+         | Some host, Ok port ->
              let raw_path =
                let stop =
                  let rec scan i =
@@ -1368,7 +1665,7 @@ let normalize_server input =
                    String.sub joined 0 !len
              in
              Ok
-               (scheme ^ "://" ^ String.lowercase_ascii host
+               (scheme ^ "://" ^ host
                ^ (match port with
                   | Some value -> ":" ^ string_of_int value
                   | None -> "")
@@ -1527,14 +1824,18 @@ let console_verification_url ~server verification_uri_complete =
            in
            fail detail
        | Ok normalized ->
-           let encode text =
+           (* WHATWG percent-encode sets: the special-query set
+              takes the single quote and leaves the backtick, the
+              fragment set the other way round; both take C0
+              controls, space, DEL and non-ASCII *)
+           let encode extra text =
              let buffer = Buffer.create (String.length text) in
              String.iter
                (fun c ->
                  let code = Char.code c in
                  if
                    code <= 0x20 || code >= 0x7f
-                   || List.mem c [ '"'; '<'; '>'; '`' ]
+                   || List.mem c ('"' :: '<' :: '>' :: extra)
                  then
                    Buffer.add_string buffer (Printf.sprintf "%%%02X" code)
                  else Buffer.add_char buffer c)
@@ -1569,10 +1870,10 @@ let console_verification_url ~server verification_uri_complete =
              (normalized
              ^ (if trailing then "/" else "")
              ^ (match query with
-                | Some query -> "?" ^ encode query
+                | Some query -> "?" ^ encode [ '\'' ] query
                 | None -> "")
              ^ match fragment with
-               | Some fragment -> "#" ^ encode fragment
+               | Some fragment -> "#" ^ encode [ '`' ] fragment
                | None -> ""))
 
 type device_poll =
