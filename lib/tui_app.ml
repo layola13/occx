@@ -10216,7 +10216,45 @@ let select_dialog state kind value =
                  { state with dialog = Some (Mcps, dialog) }
              | _ -> open_dialog state Mcps),
             Continue ))
-  | Skills -> (state, Skill_selected value)
+  | Skills ->
+      (* prompt.skills DialogSkill onSelect: insert "@skill "
+         at the cursor as a skill mention chip; an already
+         attached skill inserts nothing *)
+      if
+        List.exists
+          (fun (m : Tui_input.mention) ->
+            m.kind = Tui_input.Skill && m.name = value)
+          state.input.Tui_input.mentions
+      then (state, Skill_selected value)
+      else
+        let start =
+          match Tui_input.selection_range state.input with
+          | Some (a, _) -> a
+          | None -> state.input.Tui_input.cursor
+        in
+        let shown = "@" ^ value in
+        let input = Tui_input.insert_text state.input (shown ^ " ") in
+        let input =
+          {
+            input with
+            Tui_input.mentions =
+              input.Tui_input.mentions
+              @ [
+                  {
+                    Tui_input.kind = Tui_input.Skill;
+                    name = value;
+                    start;
+                    stop = start + String.length shown;
+                    text = shown;
+                    path = None;
+                  };
+                ];
+          }
+        in
+        let input =
+          Tui_input.refresh_autocomplete input (candidates_for state)
+        in
+        (sync_input { state with input }, Skill_selected value)
   | Open -> (
       match Tui_screens.open_decode_target value with
       | Some target -> (state, Open_selected target)
@@ -12305,6 +12343,11 @@ let rec apply_paste_text state text =
                 | None -> input))
           state.input attachments
       in
+      (* insertText fires onContentChange: an open autocomplete
+         rechecks (the chip label's space hides it) *)
+      let input =
+        Tui_input.refresh_autocomplete input (candidates_for state)
+      in
       (sync_input { state with input }, Continue)
 
 and apply_clipboard state content =
@@ -12319,6 +12362,9 @@ and apply_clipboard state content =
            let input =
              Tui_input.insert_file_chip state.input ~uri
                ~name:(Some "clipboard") ~path:None ~label
+           in
+           let input =
+             Tui_input.refresh_autocomplete input (candidates_for state)
            in
            (sync_input { state with input }, Continue)
        | None -> (state, Continue))
@@ -12346,9 +12392,31 @@ and step_input state key =
   let submitted_mentions = state.input.Tui_input.mentions in
   let history_before = state.input.Tui_input.history in
   let mode_before = state.input.Tui_input.mode in
+  (* insertPart counts a picked file/reference mention in
+     frecency.jsonl (tab expanding a directory picks nothing) *)
+  let frecency_visit =
+    match (key, state.input.Tui_input.autocomplete) with
+    | (Tui_input.Enter | Tui_input.Tab), Some ac
+      when ac.Tui_input.mode = Tui_input.Reference -> (
+        match List.nth_opt ac.Tui_input.options ac.Tui_input.selected with
+        | Some opt
+          when (opt.Tui_input.kind = Tui_input.OFile
+               || opt.Tui_input.kind = Tui_input.OReference)
+               && not (key = Tui_input.Tab && opt.Tui_input.is_directory) ->
+            Some (Tui_util.strip_file_line_range opt.Tui_input.value)
+        | _ -> None)
+    | _ -> None
+  in
   let input, action =
     Tui_input.step_with_candidates state.input (candidates_for state) key
   in
+  (match frecency_visit with
+   | Some path ->
+       ignore
+         (Prompt_attach.record_frecency
+            (Platform.Paths.current ()).Platform.Paths.state
+            ~cwd:(Sys.getcwd ()) path)
+   | None -> ());
   let state = sync_input { state with input } in
   (* entering shell mode re-rolls the shell placeholder
      (setStore("placeholder", randomIndex(shell().length))) *)
@@ -20297,7 +20365,20 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       in
       let text = state.paste_buffer in
       let state = { state with paste_buffer = "" } in
-      if text = "" then (state, Continue)
+      if
+        text = ""
+        && (not (awaiting_visible_permission state))
+        && visible_form state = None && state.connect_view = None
+        && state.panel = None && state.dialog = None
+        && not state.find_open
+        && not (state.terminal_active && state.terminal_focused)
+        && location_unavailable state = None
+      then
+        (* prompt/index.tsx onPaste: an empty bracketed paste is
+           Windows Terminal surfacing an image-only clipboard;
+           dispatch prompt.paste to read the clipboard *)
+        (state, Paste_clipboard)
+      else if text = "" then (state, Continue)
       else if awaiting_visible_permission state then
         (* prompt is replaced by the footer: paste lands in
            the reject message, never the hidden composer *)

@@ -1084,6 +1084,26 @@ let directory_matches name query =
   else
     starts_with (lowercase_unicode query) (lowercase_unicode value)
 
+(* path.resolve lexical normalization for a POSIX absolute path:
+   "." and empty segments drop, ".." pops (never past the root).
+   directoryAutocompleteSearch resolves the search directory, so
+   the exact row's absolute and subdirectory absolutes are the
+   resolved forms the recent-directory dedup compares against;
+   an unresolved "/proj/../" never matched a recent "/". *)
+let normalize_posix_path path =
+  if path = "" || path.[0] <> '/' then path
+  else
+    let segments =
+      List.fold_left
+        (fun acc segment ->
+          match segment with
+          | "" | "." -> acc
+          | ".." -> ( match acc with _ :: rest -> rest | [] -> [])
+          | segment -> segment :: acc)
+        [] (String.split_on_char '/' path)
+    in
+    "/" ^ String.concat "/" (List.rev segments)
+
 (* directoryAutocomplete: the exact typed directory first (when
    the query already names one), then matching subdirectories of
    the search directory as prefix ^ basename ^ "/". A failed
@@ -1101,6 +1121,7 @@ let directory_options candidates query =
     | _ -> root
   in
   let directory, prefix, leaf = directory_search ~root ~home query in
+  let directory = normalize_posix_path directory in
   let exact =
     if query <> "" && prefix <> "" && leaf = "" then
       [
@@ -1130,15 +1151,21 @@ let directory_options candidates query =
 (* directory-completion.ts directoryRecentValue: home itself is
    "~", under home "~/rel", anything else the absolute path. *)
 let directory_recent_value ~home directory =
-  if directory = home then "~"
+  (* path.relative resolves both sides first: "/home/u/./src"
+     is "~/src", "/home/u/../x" is outside and stays as stored *)
+  let home = normalize_posix_path home in
+  let resolved = normalize_posix_path directory in
+  if resolved = home then "~"
   else if
-    String.length directory > String.length home
-    && String.sub directory 0 (String.length home) = home
-    && directory.[String.length home] = '/'
+    String.length resolved > String.length home
+    && String.sub resolved 0 (String.length home) = home
+    && (home = "/" || resolved.[String.length home] = '/')
   then
     "~/"
-    ^ String.sub directory (String.length home + 1)
-        (String.length directory - String.length home - 1)
+    ^ String.sub resolved
+        (String.length home + if home = "/" then 0 else 1)
+        (String.length resolved - String.length home
+        - if home = "/" then 0 else 1)
   else directory
 
 (* component/prompt/index.tsx directoryOptions: recent
@@ -1247,7 +1274,21 @@ let refresh_autocomplete state candidates =
                         (String.length subquery - slash - 1) )
               in
               let leaf = lowercase_unicode leaf in
-              candidates.files
+              (* listReferenceEntries: ".." segments list nothing,
+                 empty and "." segments are skipped while walking,
+                 so "@alias/./src/" and "@alias/src//" list src *)
+              let dir_segments =
+                if dir = "" then []
+                else String.split_on_char '/' dir
+              in
+              if List.mem ".." dir_segments || starts_with "/" dir then []
+              else
+                let dir =
+                  dir_segments
+                  |> List.filter (fun segment -> segment <> "" && segment <> ".")
+                  |> String.concat "/"
+                in
+                candidates.files
               |> List.filter (fun (o : completion_option) ->
                      o.kind = OReference
                      && starts_with (reference.value ^ "/") o.value)
@@ -1282,7 +1323,10 @@ let refresh_autocomplete state candidates =
                                   || contains (i + 1))
                             in
                             contains 0))
-              |> take 20 |> with_line_range query
+                (* visibleFileOptions rows carry no kind label;
+                   only the alias row is labelled "reference" *)
+                |> List.map (fun (o : completion_option) -> { o with kind = OFile })
+                |> take 20 |> with_line_range query
           | None, None ->
               let non_file =
                 candidates.skills @ candidates.references @ candidates.agents

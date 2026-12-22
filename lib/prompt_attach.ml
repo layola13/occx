@@ -388,6 +388,15 @@ let normalize_filepath value =
         go 0;
         Buffer.contents buf
 
+(* JS /\s/ at a byte offset, safe on a truncated UTF-8 tail *)
+let js_whitespace_at value i =
+  let byte = Char.code value.[i] in
+  if byte < 0x80 then Tui_input.is_whitespace_cp byte
+  else
+    let width = if byte < 0xE0 then 2 else if byte < 0xF0 then 3 else 4 in
+    i + width <= String.length value
+    && Tui_input.is_whitespace_cp (Tui_input.cp_at value i)
+
 (* parsePastedFilepaths: shell-ish split with quotes/escapes.
    Comment lines of a file:// list are skipped, and each path is
    only file://-decoded: the WSL drive mapping and quote stripping
@@ -411,12 +420,12 @@ let parse_filepaths value =
                  String.sub line 0 (String.length line - 1)
                else line
              in
+             (* trimStart is JS whitespace: NBSP/U+3000/U+FEFF too *)
              let rec skip i =
                if
                  i < String.length line
-                 && (line.[i] = ' ' || line.[i] = '\t' || line.[i] = '\r'
-                    || line.[i] = '\x0b' || line.[i] = '\x0c')
-               then skip (i + 1)
+                 && js_whitespace_at line i
+               then skip (Tui_input.next_cp line i)
                else i
              in
              let start = skip 0 in
@@ -464,12 +473,12 @@ let parse_filepaths value =
             go (i + 2)
           end
           else if
-            c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\x0b'
-            || c = '\x0c'
+            (* /\s/ separator: JS whitespace, not ASCII only *)
+            js_whitespace_at value i
           then begin
             push ();
             if List.length !result > max_pasted_filepaths then ok := false;
-            go (i + 1)
+            go (Tui_input.next_cp value i)
           end
           else begin
             Buffer.add_char current c;
@@ -495,7 +504,7 @@ let is_video_mime mime =
    by extension alone; reads nothing. The paste flow only warns
    about an oversized video when this holds. *)
 let may_attach ?(video = false) text =
-  let pasted = String.trim text in
+  let pasted = Tui_input.trim_unicode text in
   let filepath = normalize_filepath pasted in
   if is_web_url filepath then false
   else
@@ -512,7 +521,7 @@ let may_attach ?(video = false) text =
 (* resolvePastedAttachments: single path, else multi-path within the
    shared 20MB budget; any failure leaves the paste as text *)
 let resolve_pasted ?(video = false) text =
-  let pasted = String.trim text in
+  let pasted = Tui_input.trim_unicode text in
   let filepath = normalize_filepath pasted in
   if is_web_url filepath then None
   else
@@ -565,7 +574,7 @@ let resolve_pasted ?(video = false) text =
    video also crosses, and a single-path reading whose sizes are
    known settles the question without the list reading. *)
 let oversized_video text =
-  let pasted = String.trim text in
+  let pasted = Tui_input.trim_unicode text in
   let check files =
     if files = [] then `Unknown
     else
@@ -1350,6 +1359,159 @@ let write_history path entries =
     close_out oc
   with _ -> ()
 
+(* --- frecency (prompt/frecency.tsx) ---
+   insertPart counts a file/reference mention in
+   state/frecency.jsonl; the provider loads it on mount, keeps
+   the latest entry per path, sorts by lastOpen descending,
+   caps at 1000 and rewrites the retained lines. The ranking
+   factor score*(1+frecency) only ever reads obj.path, which
+   the non-file options never carry, so the file is the
+   observable behavior (shared with the original). *)
+type frecency_entry = {
+  frecency_path : string;
+  frequency : float;
+  last_open : float;
+}
+
+let max_frecency_entries = 1000
+let frecency_path state_dir = Filename.concat state_dir "frecency.jsonl"
+
+let parse_frecency text =
+  let latest =
+    String.split_on_char '\n' text
+    |> List.filter (fun line -> line <> "")
+    |> List.filter_map (fun line ->
+           match Json.parse line with
+           | Ok json -> (
+               match Json.find "path" json with
+               | Some (Json.String path) ->
+                   let number key =
+                     match Json.find key json with
+                     | Some (Json.Number value) ->
+                         Option.value (float_of_string_opt value) ~default:0.
+                     | _ -> 0.
+                   in
+                   Some
+                     {
+                       frecency_path = path;
+                       frequency = number "frequency";
+                       last_open = number "lastOpen";
+                     }
+               | _ -> None)
+           | Error _ -> None)
+    |> List.fold_left
+         (fun acc entry ->
+           (* latest per path wins; first-seen order is kept *)
+           if
+             List.exists
+               (fun e -> e.frecency_path = entry.frecency_path)
+               acc
+           then
+             List.map
+               (fun e ->
+                 if e.frecency_path = entry.frecency_path then entry else e)
+               acc
+           else acc @ [ entry ])
+         []
+  in
+  latest
+  |> List.stable_sort (fun a b -> compare b.last_open a.last_open)
+  |> List.filteri (fun i _ -> i < max_frecency_entries)
+
+let frecency_entry_json entry =
+  let number value =
+    if value = Float.trunc value && Float.abs value < 9.007199254740992e15
+    then Json.Number (Printf.sprintf "%.0f" value)
+    else Json.Number (Printf.sprintf "%g" value)
+  in
+  Json.Object
+    [
+      ("path", Json.String entry.frecency_path);
+      ("frequency", number entry.frequency);
+      ("lastOpen", number entry.last_open);
+    ]
+
+let write_frecency state_dir entries =
+  try
+    let oc = open_out (frecency_path state_dir) in
+    List.iter
+      (fun entry ->
+        output_string oc (Json.to_string (frecency_entry_json entry));
+        output_char oc '\n')
+      entries;
+    close_out oc
+  with _ -> ()
+
+let read_frecency state_dir =
+  let text =
+    try
+      let ic = open_in (frecency_path state_dir) in
+      let data = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      data
+    with _ -> ""
+  in
+  parse_frecency text
+
+(* FrecencyProvider onMount: load, then rewrite retained lines *)
+let load_frecency state_dir =
+  let entries = read_frecency state_dir in
+  if entries <> [] then write_frecency state_dir entries;
+  entries
+
+(* calculateFrecency: frequency decayed by age in days *)
+let frecency_score entries ~now_ms path =
+  match
+    List.find_opt (fun entry -> entry.frecency_path = path) entries
+  with
+  | None -> 0.
+  | Some entry ->
+      entry.frequency /. (1. +. ((now_ms -. entry.last_open) /. 86400000.))
+
+(* updateFrecency: resolve against the launch cwd, bump the
+   count, append the line; past 1000 distinct paths the file is
+   rewritten with the 1000 most recent. *)
+let record_frecency ?now_ms state_dir ~cwd path =
+  let now_ms =
+    Option.value now_ms ~default:(Unix.gettimeofday () *. 1000.)
+  in
+  let absolute =
+    let joined =
+      if Filename.is_relative path then Filename.concat cwd path else path
+    in
+    Tui_input.normalize_posix_path joined
+  in
+  let entries = read_frecency state_dir in
+  let frequency =
+    match
+      List.find_opt (fun entry -> entry.frecency_path = absolute) entries
+    with
+    | Some entry -> entry.frequency +. 1.
+    | None -> 1.
+  in
+  let entry =
+    { frecency_path = absolute; frequency; last_open = now_ms }
+  in
+  (try
+     let oc =
+       open_out_gen [ Open_append; Open_creat; Open_text ] 0o644
+         (frecency_path state_dir)
+     in
+     output_string oc (Json.to_string (frecency_entry_json entry));
+     output_char oc '\n';
+     close_out oc
+   with _ -> ());
+  let entries =
+    entry
+    :: List.filter (fun e -> e.frecency_path <> absolute) entries
+  in
+  if List.length entries > max_frecency_entries then
+    write_frecency state_dir
+      (entries
+      |> List.stable_sort (fun a b -> compare b.last_open a.last_open)
+      |> List.filteri (fun i _ -> i < max_frecency_entries));
+  entry
+
 (* Load + self-heal: rewrite valid retained entries, enforcing cap *)
 let load_history state_dir =
   let path = history_path state_dir in
@@ -1363,6 +1525,8 @@ let load_history state_dir =
   in
   let entries = parse_history text in
   if entries <> [] then write_history path entries;
+  (* the frecency provider mounts beside prompt history *)
+  ignore (load_frecency state_dir);
   prune_prompt_media state_dir;
   entries
 
