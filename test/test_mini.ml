@@ -53,7 +53,9 @@ let () =
   assert (contains view "Build");
   assert (contains view "gpt-5 [high]");
   assert (contains view "OpenAI");
-  assert (contains view "ctrl+p menu");
+  (* action key and label are separate tones (footer.width.ts),
+     so the styled line carries ANSI between them *)
+  assert (contains view "ctrl+p" && contains view " menu");
   assert (List.length (Mini.render_lines ~width:80 ~height:24 state) = 24);
   (* Submit enters scrollback with the user mark and session history *)
   let state = type_text state "hello mini" in
@@ -88,7 +90,9 @@ let () =
   let state, _ = Mini.step state (Mini.Char "!") in
   assert (state.Mini.mode = Mini.Shell);
   assert (contains (Mini.placeholder_text state) "Run a command…");
-  assert (contains (Mini.statusline ~width:80 state) "esc normal");
+  assert (
+    contains (Mini.statusline ~width:80 state) "esc"
+    && contains (Mini.statusline ~width:80 state) " normal");
   let state = type_text state "git status" in
   let state, action = Mini.step state Mini.Enter in
   assert (action = Mini.Shell_submit "git status");

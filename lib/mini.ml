@@ -1197,70 +1197,409 @@ let prompt_lines ~width ~height state =
   @ body
   @ if padding = 1 then [ blank ] else []
 
-(* footer.view.tsx statusText + footer.width.ts statusline policy:
-   status, esc escape, agent, model [variant], provider, ctrl+p menu,
-   lower-priority groups dropped when they do not fit. *)
-let status_text state =
-  if state.exit_armed then "Press ctrl+c again to exit"
-  else if state.phase = Running && state.interrupt_armed then
-    "Press esc again to interrupt"
-  else if trim state.notice <> "" then trim state.notice
+(* footer.view.tsx statusText + footer.width.ts
+   footerStatuslinePolicy (cli-rs mini prompt/status.rs is the
+   same policy): required groups (spinner, status, escape) take
+   space first and may wrap; optional groups are then admitted
+   in stage order -- work hints, model identity truncated to 8
+   cells, agent, compact context, identity 24, full context,
+   cost, provider, menu, full identity, expanded work labels,
+   expanded status -- stopping at the first stage that does not
+   fit (no backfilling shorter lower-priority groups, so
+   resizing is stable). Display order is spinner, status,
+   escape, queued, subagents, agent, model, context, provider,
+   cost, menu; the spinner is followed by one space, the rest
+   by the separator. *)
+
+type statusline_tone = Tone_text | Tone_muted | Tone_agent | Tone_status
+
+type statusline_group_id =
+  | Group_spinner
+  | Group_status
+  | Group_escape
+  | Group_queued
+  | Group_subagents
+  | Group_agent
+  | Group_model
+  | Group_context
+  | Group_provider
+  | Group_cost
+  | Group_menu
+
+type statusline_action = {
+  action_key : string;
+  action_label : string;
+  action_expanded : string option;
+}
+
+type statusline_group = {
+  group_id : statusline_group_id;
+  group_parts : (string * statusline_tone) list;
+}
+
+let statusline_group_rank = function
+  | Group_spinner -> 0
+  | Group_status -> 1
+  | Group_escape -> 2
+  | Group_queued -> 3
+  | Group_subagents -> 4
+  | Group_agent -> 5
+  | Group_model -> 6
+  | Group_context -> 7
+  | Group_provider -> 8
+  | Group_cost -> 9
+  | Group_menu -> 10
+
+let statusline_text ~mono groups =
+  let separator = if mono then " - " else " \u{b7} " in
+  let rec go previous = function
+    | [] -> ""
+    | group :: rest ->
+        let prefix =
+          match previous with
+          | None -> ""
+          | Some Group_spinner -> " "
+          | Some _ -> separator
+        in
+        prefix
+        ^ String.concat "" (List.map fst group.group_parts)
+        ^ go (Some group.group_id) rest
+  in
+  go None groups
+
+let footer_statusline_policy ~width ~mono ?status ?escape ?(work = [])
+    ?model ?agent ?context ?cost ?provider ?menu ?spinner () =
+  let mk_group id text tone = { group_id = id; group_parts = [ (text, tone) ] } in
+  let action id value expanded =
+    {
+      group_id = id;
+      group_parts =
+        [
+          (value.action_key, Tone_text);
+          ( " "
+            ^ (if expanded then
+                 Option.value value.action_expanded
+                   ~default:value.action_label
+               else value.action_label),
+            Tone_muted );
+        ];
+    }
+  in
+  let identity cells =
+    match model with
+    | None -> None
+    | Some (name, variant) ->
+        let ellipsis = if mono then "..." else "\u{2026}" in
+        let text =
+          if text_width name - text_width ellipsis > cells then
+            (* Locale.takeWidth(name, cells).trimEnd() + ellipsis *)
+            let taken = Tui_util.take_width name cells in
+            let rec drop = function
+              | (cp, _) :: rest when Tui_util.is_js_whitespace cp ->
+                  drop rest
+              | rest -> rest
+            in
+            (Tui_util.codepoints taken |> List.rev |> drop |> List.rev
+             |> List.map snd |> String.concat "")
+            ^ ellipsis
+          else name
+        in
+        Some
+          (mk_group Group_model
+             (text
+             ^ match variant with
+               | Some variant -> " [" ^ variant ^ "]"
+               | None -> "")
+             Tone_text)
+  in
+  let replace selected stage =
+    stage
+    :: List.filter (fun g -> g.group_id <> stage.group_id) selected
+    |> List.sort (fun a b ->
+           compare (statusline_group_rank a.group_id)
+             (statusline_group_rank b.group_id))
+  in
+  let fits selected =
+    let text = statusline_text ~mono selected in
+    text_width text <= width && not (String.contains text '\n')
+  in
+  let selected =
+    []
+    |> (fun selected ->
+         match spinner with
+         | Some spinner -> replace selected (mk_group Group_spinner spinner Tone_text)
+         | None -> selected)
+    |> (fun selected ->
+         match status with
+         | Some (text, _) when text <> "" ->
+             replace selected (mk_group Group_status text Tone_status)
+         | _ -> selected)
+    |> fun selected ->
+    match escape with
+    | Some escape -> replace selected (action Group_escape escape false)
+    | None -> selected
+  in
+  if not (fits selected) then selected
+  else
+    let stages =
+      List.map (fun (id, item) -> Some (action id item false)) work
+      @ [
+          identity 8;
+          Option.map (fun agent -> mk_group Group_agent agent Tone_agent) agent;
+          Option.map
+            (fun (compact, _) -> mk_group Group_context compact Tone_muted)
+            context;
+          identity 24;
+          Option.map
+            (fun (_, full) -> mk_group Group_context full Tone_muted)
+            context;
+          Option.map (fun cost -> mk_group Group_cost cost Tone_muted) cost;
+          Option.map
+            (fun provider -> mk_group Group_provider provider Tone_muted)
+            provider;
+          Option.map (fun menu -> action Group_menu menu false) menu;
+          identity max_int;
+        ]
+      @ List.filter_map
+          (fun (id, item) ->
+            match item.action_expanded with
+            | Some _ -> Some (Some (action id item true))
+            | None -> None)
+          work
+      @ [
+          (match status with
+           | Some (_, Some expanded) ->
+               Some (mk_group Group_status expanded Tone_status)
+           | _ -> None);
+        ]
+    in
+    let rec go selected = function
+      | [] -> selected
+      | None :: rest -> go selected rest
+      | Some stage :: rest ->
+          let next = replace selected stage in
+          if fits next then go next rest else selected
+    in
+    go selected stages
+
+(* footer.view.tsx statusText: the armed exit/interrupt phrases
+   shrink to fit statusWidth (width less the busy spinner box
+   and its gap); a busy "reconnecting" status wins over the
+   interrupt hint. Shortcuts are the keybind.ts defaults
+   (prompt.clear ctrl+c, session.interrupt escape shown as esc),
+   as elsewhere in this frontend. *)
+let status_text ?(width = max_int) state =
+  let busy = state.phase = Running in
+  if state.exit_armed || (busy && state.interrupt_armed) then
+    let key = if state.exit_armed then "ctrl+c" else "esc" in
+    let verb = if state.exit_armed then "exit" else "interrupt" in
+    let action = if state.exit_armed then "exit" else "stop" in
+    let status_width = max 1 (width - if busy then 2 else 0) in
+    let phrases =
+      [
+        "Press " ^ key ^ " again to " ^ verb;
+        key ^ " again to " ^ verb;
+        key ^ " again: " ^ action;
+        key ^ " " ^ action;
+      ]
+    in
+    match
+      List.find_opt (fun text -> text_width text <= status_width) phrases
+    with
+    | Some text -> text
+    | None -> key ^ " " ^ action
+  else if Tui_util.trim_js state.notice <> "" then
+    Tui_util.trim_js state.notice
   else if not state.options.footer_show then
     if state.mode = Shell then "Shell" else ""
-  else if state.phase = Running then "esc stop"
-  else if trim state.status <> "" then trim state.status
+  else if busy then
+    if Tui_util.trim_js state.status = "reconnecting" then "reconnecting"
+    else "esc stop"
+  else if Tui_util.trim_js state.status <> "" then
+    Tui_util.trim_js state.status
   else if state.mode = Shell then "Shell"
   else ""
 
-let statusline ~width state =
-  let separator = if state.options.mono then " - " else " · " in
-  let status = status_text state in
+(* footer.view.tsx statusColor: exit error, armed warning, busy /
+   notice / state status in text.base, otherwise muted. *)
+let status_color state =
+  if state.exit_armed then mini_theme.text_feedback_error.base
+  else if state.interrupt_armed then
+    mini_theme.text_feedback_warning.base
+  else if
+    state.phase = Running
+    || Tui_util.trim_js state.notice <> ""
+    || Tui_util.trim_js state.status <> ""
+  then mini_theme.text_base
+  else mini_theme.text_muted
+
+let statusline_groups ?(queued = 0) ?(subagents = 0) ?context ?cost ~width
+    state =
+  let mono = state.options.mono in
+  let busy = state.phase = Running in
   let takeover =
     state.exit_armed
-    || (state.phase = Running && state.interrupt_armed)
-    || trim state.notice <> ""
+    || (busy && state.interrupt_armed)
+    || Tui_util.trim_js state.notice <> ""
   in
   let details = state.options.footer_show && not takeover in
-  let groups =
-    (if status = "" then [] else [ (status, mini_theme.text_muted) ])
-    @ (if state.mode = Shell && not takeover then
-         [ ("esc normal", mini_theme.text_muted) ]
-       else [])
-    @ (if details && state.mode = Normal then
-         [ (display_label state.agent, agent_color state) ]
-       else [])
-    @ (if details && state.mode = Normal && state.model <> "" then
+  let prompt = state.mode = Normal in
+  let work =
+    if details && prompt then
+      (if queued > 0 then
          [
-           ( display_label state.model
-             ^ (match state.variant with
-                | Some variant -> " [" ^ variant ^ "]"
-                | None -> ""),
-             mini_theme.text_base );
+           ( Group_queued,
+             {
+               action_key = "ctrl+x q";
+               action_label = string_of_int queued ^ " pending";
+               action_expanded = None;
+             } );
          ]
        else [])
-    @ (if details && state.mode = Normal && state.provider <> "" then
-         [ (display_label state.provider, mini_theme.text_muted) ]
-       else [])
-    @ if (not takeover) && state.mode = Normal then
-        [ ("ctrl+p menu", mini_theme.text_base) ]
+      @
+      if subagents > 0 then
+        [
+          ( Group_subagents,
+            {
+              action_key = (if mono then "down" else "\u{2193}");
+              action_label = string_of_int subagents ^ " sub";
+              action_expanded =
+                Some
+                  (string_of_int subagents ^ " subagent"
+                  ^ if subagents = 1 then "" else "s");
+            } );
+        ]
       else []
+    else []
   in
-  let plain groups = String.concat separator (List.map fst groups) in
-  let rec fit groups =
-    if text_width (plain groups) <= width || List.length groups <= 1 then
-      groups
-    else fit (List.rev (List.tl (List.rev groups)))
+  let model =
+    if details && prompt && Tui_util.trim_js state.model <> "" then
+      Some (display_label state.model, state.variant)
+    else None
   in
-  let groups = fit groups in
-  let colored =
-    groups
-    |> List.map (fun (text, fg) -> styled state fg text)
-    |> String.concat (styled state mini_theme.text_muted separator)
-  in
-  pad width colored
+  footer_statusline_policy ~width ~mono
+    ~status:
+      ( status_text ~width state,
+        if details && busy then Some "esc interrupt" else None )
+    ?escape:
+      (if state.mode = Shell && not takeover then
+         Some
+           {
+             action_key = "esc";
+             action_label = "normal";
+             action_expanded = None;
+           }
+       else None)
+    ~work ?model
+    ?agent:
+      (if details && prompt then Some (display_label state.agent) else None)
+    ?context:(if details && prompt then context else None)
+    ?cost:(if details then cost else None)
+    ?provider:
+      (match model with
+       | Some _ when state.provider <> "" ->
+           Some (display_label state.provider)
+       | _ -> None)
+    ?menu:
+      (if prompt && not takeover then
+         Some
+           {
+             action_key = "ctrl+p";
+             action_label = "menu";
+             action_expanded = None;
+           }
+       else None)
+    ?spinner:(if busy then Some (if mono then "*" else "\u{25aa}") else None)
+    ()
 
-let footer_lines ~width ~height state =
-  prompt_lines ~width ~height state @ [ statusline ~width state ]
+(* The statusline rows: the busy spinner box (one cell plus the
+   row gap, agent-colored; the policy's placeholder glyph, the
+   animated frames are not ported) beside the sections word-
+   wrapped at statusWidth, so required groups grow the footer
+   instead of being dropped or truncated. *)
+let statusline_lines ?queued ?subagents ?context ?cost ~width state =
+  let mono = state.options.mono in
+  let busy = state.phase = Running in
+  let groups =
+    statusline_groups ?queued ?subagents ?context ?cost ~width state
+  in
+  let spinner, sections =
+    List.partition (fun g -> g.group_id = Group_spinner) groups
+  in
+  let separator = if mono then " - " else " \u{b7} " in
+  let tone_color = function
+    | Tone_text -> mini_theme.text_base
+    | Tone_muted -> mini_theme.text_muted
+    | Tone_agent -> agent_color state
+    | Tone_status -> status_color state
+  in
+  (* plain text with a color per byte, for word wrapping *)
+  let plain = Buffer.create 64 in
+  let colors = ref [] in
+  let add text color =
+    Buffer.add_string plain text;
+    colors :=
+      !colors @ List.init (String.length text) (fun _ -> color)
+  in
+  List.iteri
+    (fun index group ->
+      if index > 0 then add separator mini_theme.text_muted;
+      List.iter
+        (fun (text, tone) -> add text (tone_color tone))
+        group.group_parts)
+    sections;
+  let plain = Buffer.contents plain in
+  let colors = Array.of_list !colors in
+  let status_width = max 1 (width - if busy then 2 else 0) in
+  let rows =
+    if plain = "" then [ (0, 0) ]
+    else Tui_util.wrap_rows status_width plain
+  in
+  List.mapi
+    (fun row (start, stop) ->
+      let stop =
+        let rec trim stop =
+          if stop > start && plain.[stop - 1] = ' ' then trim (stop - 1)
+          else stop
+        in
+        trim stop
+      in
+      let body = Buffer.create 64 in
+      let rec emit i =
+        if i < stop then begin
+          let color = colors.(i) in
+          let j = ref i in
+          while !j < stop && colors.(!j) = color do
+            incr j
+          done;
+          Buffer.add_string body
+            (styled state color (String.sub plain i (!j - i)));
+          emit !j
+        end
+      in
+      emit start;
+      let prefix =
+        if busy then
+          if row = 0 then
+            styled state (agent_color state)
+              (match spinner with
+               | group :: _ ->
+                   String.concat "" (List.map fst group.group_parts)
+               | [] -> if mono then "*" else "\u{25aa}")
+            ^ " "
+          else "  "
+        else ""
+      in
+      pad width (prefix ^ Buffer.contents body))
+    rows
+
+let statusline ?queued ?subagents ?context ?cost ~width state =
+  String.concat "\n"
+    (statusline_lines ?queued ?subagents ?context ?cost ~width state)
+
+let footer_lines ?queued ?subagents ?context ?cost ~width ~height state =
+  prompt_lines ~width ~height state
+  @ statusline_lines ?queued ?subagents ?context ?cost ~width state
 
 (* (row, col) of the input insertion point within footer_lines,
    so paint can park the terminal cursor there instead of at the

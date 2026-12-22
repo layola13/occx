@@ -1533,13 +1533,13 @@ let completion_footer_lines ~width ~height state completion =
 
 let footer_lines ~width ~height state =
   let statusline_with status =
-    Mini.statusline ~width
+    Mini.statusline_lines ~width
       { state.mini with Mini.notice = status; status = "" }
   in
   match footer_view state with
   | Permission_blocker ->
       permission_lines ~width state
-      @ [ statusline_with (blocker_status Permission_blocker) ]
+      @ statusline_with (blocker_status Permission_blocker)
   | Form_blocker ->
       let lines =
         match state.form_view with
@@ -1548,7 +1548,7 @@ let footer_lines ~width ~height state =
               ~mono:state.mini.Mini.options.mono view
         | None -> form_lines ~width state
       in
-      lines @ [ statusline_with (blocker_status Form_blocker) ]
+      lines @ statusline_with (blocker_status Form_blocker)
   | Prompt_blocker -> (
       match state.panel with
       | Some panel -> panel_footer_lines ~width ~height state panel
@@ -1558,12 +1558,13 @@ let footer_lines ~width ~height state =
               (* menu replaces the statusline (footer.view.tsx) *)
               Mini.prompt_lines ~width ~height state.mini
               @ completion_footer_lines ~width ~height state completion
-          | None -> (
-              match Mini_service.pending_label state.pending with
-              | Some label ->
-                  Mini.prompt_lines ~width ~height state.mini
-                  @ [ statusline_with label ]
-              | None -> Mini.footer_lines ~width ~height state.mini)))
+          | None ->
+              (* footer.view.tsx contextHintCandidates: pending
+                 prompts are the queued work group (ctrl+x q
+                 "N pending") admitted by the statusline policy,
+                 not a notice takeover hiding agent/model/menu *)
+              Mini.footer_lines ~queued:(List.length state.pending)
+                ~width ~height state.mini))
 
 (* (row, col) of the insertion point within footer_lines, when
    the footer has a text input (prompt, panel search, textual/
