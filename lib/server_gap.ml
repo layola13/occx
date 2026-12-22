@@ -13491,15 +13491,57 @@ let handler state (request : Http_server.request)
                | false, true -> 1
                | _ -> 0)
         |> function
-        | item :: _ ->
-            Option.bind (Json.find "value" item) (fun value ->
-                Result.to_option (Credential.value_of_json value))
+        | item :: _ -> (
+            match
+              ( string_field item "id",
+                Option.bind (Json.find "value" item) (fun value ->
+                    Result.to_option (Credential.value_of_json value)) )
+            with
+            | Some id, Some value -> Some (id, value)
+            | _ -> None)
         | [] -> None
       in
       let service =
         Usage_limits.make_service
-          ~credential:(fun () -> Ok credential)
-          ~http:Usage_limits.engine_http ~refresh:(fun _ -> ())
+          ~credential:(fun () ->
+            (* usage-limits.ts get(): connection.resolve refreshes
+               an expiring Console OAuth token (persisted back to
+               the credential table) instead of reading with the
+               stale access token; a resolution failure is
+               Unavailable. *)
+            match credential with
+            | None -> Ok None
+            | Some (_, (Credential.Key _ | Credential.External _ as value))
+              ->
+                Ok (Some value)
+            | Some (id, (Credential.OAuth _ as value)) -> (
+                let store = Credential.create_store () in
+                ignore
+                  (Credential.create store ~id ~integration_id:"opencode"
+                     value);
+                match
+                  Oauth_exec.resolve_credential (oauth_env state) store
+                    ~id ()
+                with
+                | Ok (Some refreshed) ->
+                    if refreshed = value then Ok (Some refreshed)
+                    else (
+                      match state.db with
+                      | Some db -> (
+                          match
+                            Sqlite_store.credential_update db id
+                              ~value:refreshed ()
+                          with
+                          | Ok _ ->
+                              ignore (sync_credentials state);
+                              Ok (Some refreshed)
+                          | Error error ->
+                              Error (Sqlite_store.error_to_string error))
+                      | None -> Ok (Some refreshed))
+                | Ok None -> Ok None
+                | Error error ->
+                    Error (Oauth_refresh.error_message error)))
+          ~http:Usage_limits.engine_http ~refresh:Provider_refresh.request
           ~now_ms:(fun () ->
             int_of_float (Unix.gettimeofday () *. 1000.))
       in

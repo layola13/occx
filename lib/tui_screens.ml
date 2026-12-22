@@ -3896,6 +3896,11 @@ type toast = {
   variant : toast_variant;
   duration_ms : int;
   action_label : string option;
+  (* ui/toast.tsx action.run for a host toast: the keymap command
+     the action dispatches (usage alerts: model.list / usage.show).
+     Plugin toasts carry no command; their callback is not
+     representable here. *)
+  action_command : string option;
   (* plugin/api.tsx toast sessionID adaptation: the Open
      action navigates to this session *)
   action_session : string option;
@@ -3904,17 +3909,51 @@ type toast = {
   keep : bool;
 }
 
-let toast_make ?title ?(duration_ms = 5000) ?action_label ?action_session
-    ?(keep = false) ~variant message =
+let toast_make ?title ?(duration_ms = 5000) ?action_label ?action_command
+    ?action_session ?(keep = false) ~variant message =
   {
     toast_title = title;
     message;
     variant;
     duration_ms;
     action_label;
+    action_command;
     action_session;
     keep;
   }
+
+(* component/usage.tsx useUsageAlerts: each warning shows once per
+   model while OpenCode runs, however many sessions use the model.
+   [warned] is that process-lifetime set (keys
+   "provider/model:low" and "provider/model:reached"); the caller
+   threads the returned set back in. Plenty never warns and never
+   marks; low and out share the one "low" warning, reached is its
+   own. [left] and [resets] arrive formatted the way the usage
+   rows format them (formatDollars / formatReset). *)
+let usage_alert ~warned ~provider_id ~model_id ~model_name ~level ~left
+    ~resets =
+  match level with
+  | Usage_plenty -> (warned, None)
+  | Usage_reached ->
+      let key = provider_id ^ "/" ^ model_id ^ ":reached" in
+      if List.mem key warned then (warned, None)
+      else
+        ( key :: warned,
+          Some
+            (toast_make ~variant:Toast_error
+               ~title:(model_name ^ " limit reached")
+               ~action_label:"Switch model" ~action_command:"model.list"
+               ("Resets " ^ resets)) )
+  | Usage_low | Usage_out ->
+      let key = provider_id ^ "/" ^ model_id ^ ":low" in
+      if List.mem key warned then (warned, None)
+      else
+        ( key :: warned,
+          Some
+            (toast_make ~variant:Toast_warning
+               ~title:("Running low on " ^ model_name)
+               ~action_label:"View usage" ~action_command:"usage.show"
+               (left ^ " left \u{00b7} resets " ^ resets)) )
 
 (* ---------- component/theme-error-toast.tsx ---------- *)
 

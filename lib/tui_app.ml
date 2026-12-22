@@ -23215,6 +23215,13 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    | Some (tx, ty, tw, th)
                      when x >= tx && x < tx + tw && y >= ty
                           && y < ty + th ->
+                       (* ui/toast.tsx activate(): dismiss first,
+                          then run the action (usage alerts dispatch
+                          model.list / usage.show) *)
+                       let command =
+                         Option.bind state.toast_queue.current
+                           (fun toast -> toast.Tui_screens.action_command)
+                       in
                        let queue, action, session =
                          Tui_screens.toast_activate
                            ~now_ms:(now *. 1000.0) state.toast_queue
@@ -23226,11 +23233,14 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                            toast_hovered = false;
                          }
                        in
-                       (match (session, action) with
-                        | Some session_id, _ ->
+                       (match (session, command, action) with
+                        | Some session_id, _, _ ->
                             (state, Toast_open_session session_id)
-                        | None, Some label -> (state, Toast_action label)
-                        | None, None -> (state, Continue))
+                        | None, Some command, _ ->
+                            dispatch_command state command
+                        | None, None, Some label ->
+                            (state, Toast_action label)
+                        | None, None, None -> (state, Continue))
                    | _ -> (state, Continue)))))))))
            | _ -> (
            (* toast hover pauses, click activates (ui/toast.tsx) *)
@@ -23248,6 +23258,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                in
                match kind with
                | `Release ->
+                   let command =
+                     Option.bind state.toast_queue.current
+                       (fun toast -> toast.Tui_screens.action_command)
+                   in
                    let queue, action, session =
                      Tui_screens.toast_activate
                        ~now_ms:(now *. 1000.0) state.toast_queue
@@ -23255,11 +23269,13 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    let state =
                      { state with toast_queue = queue; toast_hovered = false }
                    in
-                   (match (session, action) with
-                    | Some session_id, _ ->
+                   (match (session, command, action) with
+                    | Some session_id, _, _ ->
                         (state, Toast_open_session session_id)
-                    | None, Some label -> (state, Toast_action label)
-                    | None, None -> (state, Continue))
+                    | None, Some command, _ ->
+                        dispatch_command state command
+                    | None, None, Some label -> (state, Toast_action label)
+                    | None, None, None -> (state, Continue))
                | _ -> (state, Continue))
            | _ ->
                ( {

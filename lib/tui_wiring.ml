@@ -1615,6 +1615,54 @@ let refresh_sidebar_usage state data =
           subagent_cost };
     }
 
+(* component/usage.tsx useUsageAlerts: the warned set is module
+   state in the original (once per model while OpenCode runs,
+   however many sessions use it). The effect re-runs when the
+   selected model or the loaded limits change; here both land
+   through refresh_data (turn end reloads limits, dialog/model
+   beats re-feed the snapshot), so the check rides the refresh.
+   The row already carries limitLabel's verdict: no label is
+   plenty (or unlimited), "Limit reached" is reached, a "$X left"
+   label is low/out. *)
+let usage_warned : string list ref = ref []
+
+let usage_alert_state state =
+  let tui = Tui_app.tui state in
+  let provider_id = tui.Tui.provider and model_id = tui.Tui.model in
+  match state.Tui_app.usage_view with
+  | Tui_dialogs.Usage_limits_view { rows; _ } -> (
+      let value = provider_id ^ "/" ^ model_id in
+      match
+        List.find_opt
+          (fun (row : Tui_dialogs.usage_row) -> row.usage_value = value)
+          rows
+      with
+      | Some row -> (
+          match (row.usage_label, row.usage_detail) with
+          | Some (text, danger),
+            Some
+              {
+                Tui_dialogs.left = Some left;
+                resets = Some resets;
+                _;
+              } ->
+              let level =
+                if text = "Limit reached" then Tui_screens.Usage_reached
+                else if danger then Tui_screens.Usage_out
+                else Tui_screens.Usage_low
+              in
+              let warned, toast =
+                Tui_screens.usage_alert ~warned:!usage_warned ~provider_id
+                  ~model_id ~model_name:row.usage_title ~level ~left ~resets
+              in
+              usage_warned := warned;
+              (match toast with
+               | Some toast -> Tui_app.show_toast state toast
+               | None -> state)
+          | _ -> state)
+      | None -> state)
+  | _ -> state
+
 (* Refresh the caller-fed snapshots in place (catalog/store may
    have changed under a running turn); dialog and input survive.
    The diff viewer's session-local picks (base/source/detail and
@@ -1789,12 +1837,13 @@ let refresh_data state data =
           tui.Tui.session;
     }
   in
-  match state.Tui_app.panel with
-  | Some (kind, _) -> Tui_app.open_panel state kind
-  | None -> (
-      (* reactive DialogModel/DialogIntegration: fresh model and
-         integration snapshots rebuild the open dialog, keeping
-         the filter text and selection position *)
+  let state =
+    match state.Tui_app.panel with
+    | Some (kind, _) -> Tui_app.open_panel state kind
+    | None -> (
+        (* reactive DialogModel/DialogIntegration: fresh model and
+           integration snapshots rebuild the open dialog, keeping
+           the filter text and selection position *)
       match state.Tui_app.dialog with
       | Some (Tui_app.Palette, _) -> Tui_app.rebuild_palette_dialog state
       | Some ((Tui_app.Models | Tui_app.Connect) as kind, old) ->
@@ -1814,7 +1863,9 @@ let refresh_data state data =
                in
                { state with Tui_app.dialog = Some (kind, dialog) }
            | None -> state)
-      | _ -> state)
+        | _ -> state)
+  in
+  usage_alert_state state
 
 (* --- terminal run loop --- *)
 
