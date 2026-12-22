@@ -244,25 +244,120 @@ let utf16_length s =
   in
   go 0 0
 
-(* Display width approximation: wide CJK/fullwidth ranges count 2. *)
-let cp_width cp =
-  if cp = 0x09 then 1
-  else if
-    (cp >= 0x1100 && cp <= 0x115F)
-    || (cp >= 0x2E80 && cp <= 0xA4CF)
-    || (cp >= 0xAC00 && cp <= 0xD7A3)
-    || (cp >= 0xF900 && cp <= 0xFAFF)
-    || (cp >= 0xFE30 && cp <= 0xFE6F)
-    || (cp >= 0xFF00 && cp <= 0xFF60)
-    || (cp >= 0x20000 && cp <= 0x2FFFD)
-  then 2
-  else 1
+(* Rust char::is_whitespace (Unicode White_Space): the original's
+   trim / trigger / popup-hide checks are Unicode, not ASCII, so
+   NBSP, U+3000 and friends count. *)
+let is_whitespace_cp cp =
+  (cp >= 0x09 && cp <= 0x0D)
+  || cp = 0x20 || cp = 0x85 || cp = 0xA0 || cp = 0x1680
+  || (cp >= 0x2000 && cp <= 0x200A)
+  || cp = 0x2028 || cp = 0x2029 || cp = 0x202F || cp = 0x205F
+  || cp = 0x3000
 
-let text_width_range s a b =
-  let rec go i acc =
-    if i >= b then acc else go (next_cp s i) (acc + cp_width (cp_at s i))
+let trim_unicode s =
+  let n = String.length s in
+  let rec first i =
+    if i < n && is_whitespace_cp (cp_at s i) then first (next_cp s i) else i
   in
-  go a 0
+  let rec last i =
+    if i > 0 then
+      let j = prev_cp s i in
+      if is_whitespace_cp (cp_at s j) then last j else i
+    else i
+  in
+  let a = first 0 in
+  let b = max a (last n) in
+  String.sub s a (b - a)
+
+let trim_end_unicode s =
+  let rec last i =
+    if i > 0 then
+      let j = prev_cp s i in
+      if is_whitespace_cp (cp_at s j) then last j else i
+    else i
+  in
+  String.sub s 0 (last (String.length s))
+
+(* split_whitespace().join(" "): description rows collapse every
+   Unicode whitespace run, edges dropped. *)
+let collapse_whitespace s =
+  let buf = Buffer.create (String.length s) in
+  let pending = ref false in
+  let rec go i =
+    if i < String.length s then
+      let j = next_cp s i in
+      if is_whitespace_cp (cp_at s i) then begin
+        if Buffer.length buf > 0 then pending := true;
+        go j
+      end
+      else begin
+        if !pending then Buffer.add_char buf ' ';
+        pending := false;
+        Buffer.add_substring buf s i (j - i);
+        go j
+      end
+  in
+  go 0;
+  Buffer.contents buf
+
+(* Rust to_lowercase for the ranges directory names meet: ASCII,
+   Latin-1/Latin Extended-A pairs, Greek, Cyrillic. U+0130 lowers
+   to i + combining dot above, as in Rust. *)
+let lowercase_unicode s =
+  let buf = Buffer.create (String.length s) in
+  let add_cp cp =
+    if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
+    else if cp < 0x800 then begin
+      Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+    end
+    else if cp < 0x10000 then begin
+      Buffer.add_char buf (Char.chr (0xE0 lor (cp lsr 12)));
+      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+    end
+    else begin
+      Buffer.add_char buf (Char.chr (0xF0 lor (cp lsr 18)));
+      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 12) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
+    end
+  in
+  let lower cp =
+    if cp >= 0x41 && cp <= 0x5A then cp + 0x20
+    else if cp >= 0xC0 && cp <= 0xDE && cp <> 0xD7 then cp + 0x20
+    else if cp >= 0x100 && cp <= 0x12F && cp mod 2 = 0 then cp + 1
+    else if cp >= 0x132 && cp <= 0x137 && cp mod 2 = 0 then cp + 1
+    else if cp >= 0x139 && cp <= 0x148 && cp mod 2 = 1 then cp + 1
+    else if cp >= 0x14A && cp <= 0x177 && cp mod 2 = 0 then cp + 1
+    else if cp = 0x178 then 0xFF
+    else if cp >= 0x179 && cp <= 0x17E && cp mod 2 = 1 then cp + 1
+    else if cp >= 0x391 && cp <= 0x3A1 then cp + 0x20
+    else if cp >= 0x3A3 && cp <= 0x3AB then cp + 0x20
+    else if cp >= 0x400 && cp <= 0x40F then cp + 0x50
+    else if cp >= 0x410 && cp <= 0x42F then cp + 0x20
+    else cp
+  in
+  let rec go i =
+    if i < String.length s then begin
+      let cp = cp_at s i in
+      if cp = 0x130 then begin
+        Buffer.add_char buf 'i';
+        add_cp 0x307
+      end
+      else add_cp (lower cp);
+      go (next_cp s i)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+(* Display width of a byte range, measured as the renderer does
+   (Tui_util grapheme widths): combining marks and ZWJ sequences
+   count once, so up/down goal columns agree with the painted
+   cursor. *)
+let text_width_range s a b =
+  Tui_util.string_width (String.sub s a (b - a))
 
 let is_space_cp cp = cp = 0x20 || cp = 0x09 || cp = 0x0A || cp = 0x0D
 
@@ -299,16 +394,17 @@ let visual_row state cursor =
   | None -> (String.length state.text, String.length state.text)
 
 let visual_col state cursor =
-  let start, _ = visual_row state cursor in
-  text_width_range state.text start cursor
+  let _, col = Tui_util.wrap_cursor state.width state.text cursor in
+  col
 
 let offset_at_visual_col state row_start row_end col =
   let s = state.text in
   let rec go i acc =
     if i >= row_end || acc >= col then i
     else
-      let w = cp_width (cp_at s i) in
-      if acc + w > col then i else go (next_cp s i) (acc + w)
+      let j = min row_end (next_grapheme s i) in
+      let w = text_width_range s i j in
+      if acc + w > col then i else go j (acc + w)
   in
   go row_start 0
 
@@ -583,9 +679,23 @@ let history_next state =
 let strip_ansi s =
   let buf = Buffer.create (String.length s) in
   let n = String.length s in
+  (* C1 introducers (U+0090/98/9B/9D/9E/9F) start the same
+     sequences as their ESC forms; paste.rs strips those too. *)
+  let c1 i =
+    if i + 1 < n && Char.code s.[i] = 0xC2 then
+      match Char.code s.[i + 1] with
+      | 0x90 | 0x98 | 0x9B | 0x9D | 0x9E | 0x9F as cp -> Some cp
+      | _ -> None
+    else None
+  in
+  let is_st j =
+    (s.[j] = '\027' && j + 1 < n && s.[j + 1] = '\\')
+    || (j + 1 < n && Char.code s.[j] = 0xC2 && Char.code s.[j + 1] = 0x9C)
+  in
   let rec go i =
     if i < n then
-      if s.[i] = '\027' && i + 1 < n && s.[i + 1] = '[' then begin
+      if s.[i] = '\027' && i + 1 < n && s.[i + 1] = '[' || c1 i = Some 0x9B
+      then begin
         let rec skip j =
           if j < n && not (s.[j] >= '@' && s.[j] <= '~') then skip (j + 1)
           else j + 1
@@ -593,23 +703,26 @@ let strip_ansi s =
         go (skip (i + 2))
       end
       else if
-        s.[i] = '\027' && i + 1 < n
-        && (s.[i + 1] = 'P' || s.[i + 1] = 'X' || s.[i + 1] = '^'
-           || s.[i + 1] = '_')
+        (s.[i] = '\027' && i + 1 < n
+         && (s.[i + 1] = 'P' || s.[i + 1] = 'X' || s.[i + 1] = '^'
+             || s.[i + 1] = '_'))
+        || (match c1 i with Some (0x90 | 0x98 | 0x9E | 0x9F) -> true | _ -> false)
       then begin
-        (* DCS/SOS/PM/APC string sequences end at ST (ESC \\) *)
+        (* DCS/SOS/PM/APC string sequences end at ST *)
         let rec skip j =
           if j >= n then n
-          else if s.[j] = '\027' && j + 1 < n && s.[j + 1] = '\\' then j + 2
+          else if is_st j then j + 2
           else skip (j + 1)
         in
         go (skip (i + 2))
       end
-      else if s.[i] = '\027' && i + 1 < n && s.[i + 1] = ']' then begin
+      else if
+        (s.[i] = '\027' && i + 1 < n && s.[i + 1] = ']') || c1 i = Some 0x9D
+      then begin
         let rec skip j =
           if j >= n then n
           else if s.[j] = '\007' then j + 1
-          else if s.[j] = '\027' && j + 1 < n && s.[j + 1] = '\\' then j + 2
+          else if is_st j then j + 2
           else skip (j + 1)
         in
         go (skip (i + 2))
@@ -657,7 +770,7 @@ let count_lines s =
 
 let paste state raw =
   let normalized = normalize_newlines (strip_ansi raw) in
-  let content = String.trim normalized in
+  let content = trim_unicode normalized in
   let line_count = count_lines content in
   if (line_count >= 3 || utf16_length content > 150) && not state.paste_full then
     (* Pasting the same folded text again next to its chip expands it. *)
@@ -727,7 +840,17 @@ let expanded_text state =
 
 (* --- autocomplete triggers (prompt/display.ts) --- *)
 
-let is_ws_byte c = c = ' ' || c = '\t' || c = '\n' || c = '\r'
+(* parse.rs mention/slash triggers: the char before must be
+   Unicode whitespace and the query holds none. *)
+let has_whitespace s =
+  let rec go i =
+    i < String.length s
+    && (is_whitespace_cp (cp_at s i) || go (next_cp s i))
+  in
+  go 0
+
+let before_is_whitespace s index =
+  index = 0 || is_whitespace_cp (cp_at s (prev_cp s index))
 
 let mention_trigger text cursor =
   let before = String.sub text 0 cursor in
@@ -740,11 +863,8 @@ let mention_trigger text cursor =
   | None -> None
   | Some index ->
       let query = String.sub before index (String.length before - index) in
-      let before_ok = index = 0 || is_ws_byte before.[index - 1] in
-      let has_ws =
-        let rec go i = i < String.length query && (is_ws_byte query.[i] || go (i + 1)) in
-        go 0
-      in
+      let before_ok = before_is_whitespace before index in
+      let has_ws = has_whitespace query in
       if before_ok && not has_ws then Some index else None
 
 let slash_trigger text cursor =
@@ -754,15 +874,10 @@ let slash_trigger text cursor =
     else if before.[i] <> '/' then find (i - 1)
     else
       let query = String.sub before i (String.length before - i) in
-      let before_ok = i = 0 || is_ws_byte before.[i - 1] in
+      let before_ok = before_is_whitespace before i in
       if not before_ok then find (i - 1)
       else
-        let has_ws =
-          let rec go j =
-            j < String.length query && (is_ws_byte query.[j] || go (j + 1))
-          in
-          go 0
-        in
+        let has_ws = has_whitespace query in
         let inner_slash =
           String.length query > 1
           && (let rec go j =
@@ -781,11 +896,7 @@ let slash_trigger text cursor =
    is not carried by completion_option, so that factor is 1. *)
 let fuzzy_score query target = Fuzzy.single_score query target
 
-let trim_end s =
-  let rec go i =
-    if i > 0 && (s.[i - 1] = ' ' || s.[i - 1] = '\t') then go (i - 1) else i
-  in
-  String.sub s 0 (go (String.length s))
+let trim_end s = trim_end_unicode s
 
 let starts_with prefix s =
   String.length s >= String.length prefix
@@ -905,16 +1016,18 @@ let directory_argument_index text cursor =
   let before = String.sub text 0 cursor in
   if String.length before < 2 || before.[0] <> '/' then None
   else
+    (* slash_head: first Unicode whitespace ends the head, the
+       argument starts after that one char *)
     let rec find i =
       if i >= String.length before then None
-      else if is_ws_byte before.[i] then Some i
-      else find (i + 1)
+      else if is_whitespace_cp (cp_at before i) then Some i
+      else find (next_cp before i)
     in
     match find 1 with
     | None -> None
     | Some sep ->
-        if sep = String.length before then None
-        else if String.sub before 1 (sep - 1) = "cd" then Some (sep + 1)
+        if String.sub before 1 (sep - 1) = "cd" then
+          Some (next_cp before sep)
         else None
 
 (* directoryAutocompleteSearch: resolve the query's parent
@@ -961,9 +1074,7 @@ let directory_matches name query =
   let value = String.sub name start (String.length name - start) in
   if query = "" && starts_with "." value then false
   else
-    starts_with
-      (String.lowercase_ascii query)
-      (String.lowercase_ascii value)
+    starts_with (lowercase_unicode query) (lowercase_unicode value)
 
 (* directoryAutocomplete: the exact typed directory first (when
    the query already names one), then matching subdirectories of
@@ -1070,7 +1181,7 @@ let refresh_autocomplete state candidates =
                       String.sub subquery (slash + 1)
                         (String.length subquery - slash - 1) )
               in
-              let leaf = String.lowercase_ascii leaf in
+              let leaf = lowercase_unicode leaf in
               candidates.files
               |> List.filter (fun (o : completion_option) ->
                      o.kind = OReference
@@ -1097,7 +1208,7 @@ let refresh_autocomplete state candidates =
                      in
                      parent = dir
                      && (leaf = ""
-                         || String.lowercase_ascii name
+                         || lowercase_unicode name
                             |> fun lower ->
                             let rec contains i =
                               i + String.length leaf <= String.length lower
@@ -1122,41 +1233,48 @@ let refresh_autocomplete state candidates =
       | Command | Reference -> false
     in
     let span_has_ws index =
-      let span = String.sub state.text index (state.cursor - index) in
-      let rec go i =
-        i < String.length span && (is_ws_byte span.[i] || go (i + 1))
-      in
-      go 0
+      has_whitespace (String.sub state.text index (state.cursor - index))
+    in
+    (* refresh(): selection resets only when the search text
+       changes; a same-search refresh (delete after the cursor,
+       catalog sync) keeps it, clamped to the new options. *)
+    let selected_for mode index query options =
+      match state.autocomplete with
+      | Some old
+        when old.mode = mode && old.index = index && old.query = query ->
+          min old.selected (max 0 (List.length options - 1))
+      | _ -> 0
     in
     match directory_argument_index state.text state.cursor with
     | Some index ->
         (* onInput checks the slash argument first, ahead of the
            visible-popup whitespace rule: "/cd foo bar" keeps
            completing directories with the whole argument as
-           query. Selection resets on every input. *)
+           query. *)
         let query = String.sub state.text index (state.cursor - index) in
         let options = options_for Directory query in
         let failed = failed_for Directory query in
+        let selected = selected_for Directory index query options in
         {
           state with
           autocomplete =
-            Some
-              { mode = Directory; index; query; options; selected = 0; failed };
+            Some { mode = Directory; index; query; options; selected; failed };
         }
     | None -> (
         match state.autocomplete with
         | Some ac when state.cursor <= ac.index || span_has_ws ac.index ->
         { state with autocomplete = None }
     | Some ac ->
-        let query =
-          String.sub state.text (ac.index + 1) (state.cursor - ac.index - 1)
-        in
+        (* Directory index is the argument start itself; the
+           other modes index the trigger char. *)
+        let start = if ac.mode = Directory then ac.index else ac.index + 1 in
+        let query = String.sub state.text start (state.cursor - start) in
         let options = options_for ac.mode query in
         let failed = failed_for ac.mode query in
+        let selected = selected_for ac.mode ac.index query options in
         {
           state with
-          autocomplete =
-            Some { ac with query; options; selected = 0; failed };
+          autocomplete = Some { ac with query; options; selected; failed };
         }
     | None ->
         if state.cursor = 0 then { state with autocomplete = None }
@@ -1244,7 +1362,9 @@ let mention_kind_of_option = function
 (* insertPart: replace trigger..cursor with @value, plus a trailing space
    unless one already follows; record the mention chip. *)
 let select_reference state ac opt =
-  (* insertPart: a skill already attached returns before inserting,
+  (* insertPart: file dedup is by URI (name+server path here), so
+     a same-named file under a reference root is its own part.
+     A skill already attached returns before inserting,
      so the typed "@query" stays and only the popup closes. Agents
      are pushed again (no dedup); a second chip for an attached
      file (references are file parts too) moves the first part's
@@ -1284,7 +1404,7 @@ let select_reference state ac opt =
               if
                 (not !moved)
                 && (m.kind = File || m.kind = Reference)
-                && m.name = opt.value
+                && m.name = opt.value && m.path = opt.server_path
               then begin
                 moved := true;
                 mention
@@ -1413,22 +1533,140 @@ let apply_editor_result state = function
       if content = "" then state
       else
         let text = normalize_editor_content content in
-        let search_from = ref 0 in
+        (* realign_mentions: files/agents/skills together, longer
+           texts claim occurrences first (UTF-16 length, locale
+           tie-break), each group paired to the nearest available
+           occurrences; a part whose text is gone drops, an
+           empty-text part stays. Attachment chips realign by
+           their label like file mentions. *)
+        let items =
+          List.mapi
+            (fun i (m : mention) -> (i, m.start, m.text))
+            state.mentions
+          @ List.mapi
+              (fun i (f : file_chip) ->
+                (List.length state.mentions + i, f.start, f.label))
+              state.files
+        in
+        let aligned = Array.make (List.length items) None in
+        let groups =
+          List.fold_left
+            (fun groups ((_, _, label) as item) ->
+              if label = "" then begin
+                let index, start, _ = item in
+                aligned.(index) <- Some start;
+                groups
+              end
+              else
+                match List.assoc_opt label groups with
+                | Some _ ->
+                    List.map
+                      (fun (key, list) ->
+                        if key = label then (key, item :: list)
+                        else (key, list))
+                      groups
+                | None -> (label, [ item ]) :: groups)
+            [] items
+        in
+        let groups =
+          List.sort
+            (fun (a, _) (b, _) ->
+              let by_len = compare (utf16_length b) (utf16_length a) in
+              if by_len <> 0 then by_len else Fuzzy.locale_compare a b)
+            groups
+        in
+        let protected = ref [] in
+        List.iter
+          (fun (label, group) ->
+            let occurrences =
+              let rec go from acc =
+                if from + String.length label > String.length text then
+                  List.rev acc
+                else if
+                  String.sub text from (String.length label) = label
+                then go (from + String.length label) (from :: acc)
+                else go (from + 1) acc
+              in
+              go 0 []
+            in
+            let available =
+              List.filter
+                (fun start ->
+                  not
+                    (List.exists
+                       (fun (a, b) ->
+                         start < b && start + String.length label > a)
+                       !protected))
+                occurrences
+            in
+            (* assign: most pairs, then least total distance from
+               the old starts; matched, skip item, skip candidate
+               in that order on ties *)
+            let group =
+              List.sort
+                (fun (i, a, _) (j, b, _) ->
+                  let by_start = compare a b in
+                  if by_start <> 0 then by_start else compare i j)
+                group
+            in
+            let items_arr = Array.of_list group in
+            let cands = Array.of_list available in
+            let ni = Array.length items_arr and nc = Array.length cands in
+            let best = Array.make ((ni + 1) * (nc + 1)) (0, 0) in
+            let at i j = best.(i * (nc + 1) + j) in
+            let matched i j =
+              let pairs, dist = at (i + 1) (j + 1) in
+              let _, old, _ = items_arr.(i) in
+              (pairs + 1, dist + abs (cands.(j) - old))
+            in
+            let better (p1, d1) (p2, d2) =
+              if p1 <> p2 then p1 > p2 else d1 < d2
+            in
+            for i = ni - 1 downto 0 do
+              for j = nc - 1 downto 0 do
+                let value =
+                  List.fold_left
+                    (fun acc next -> if better next acc then next else acc)
+                    (matched i j)
+                    [ at (i + 1) j; at i (j + 1) ]
+                in
+                best.(i * (nc + 1) + j) <- value
+              done
+            done;
+            let rec walk i j =
+              if i < ni && j < nc then
+                if at i j = matched i j then begin
+                  let index, _, _ = items_arr.(i) in
+                  aligned.(index) <- Some cands.(j);
+                  walk (i + 1) (j + 1)
+                end
+                else if at i j = at (i + 1) j then walk (i + 1) j
+                else walk i (j + 1)
+            in
+            walk 0 0;
+            protected :=
+              List.map
+                (fun start -> (start, start + String.length label))
+                occurrences
+              @ !protected)
+          groups;
         let mentions =
           List.filter_map
-            (fun (m : mention) ->
-              let rec find i =
-                if i + String.length m.text > String.length text then None
-                else if String.sub text i (String.length m.text) = m.text then
-                  Some i
-                else find (i + 1)
-              in
-              match find !search_from with
+            (fun (i, (m : mention)) ->
+              match aligned.(i) with
               | None -> None
               | Some start ->
-                  search_from := start + String.length m.text;
                   Some { m with start; stop = start + String.length m.text })
-            state.mentions
+            (List.mapi (fun i m -> (i, m)) state.mentions)
+        in
+        let files =
+          List.filter_map
+            (fun (i, (f : file_chip)) ->
+              match aligned.(List.length state.mentions + i) with
+              | None -> None
+              | Some start ->
+                  Some { f with start; stop = start + String.length f.label })
+            (List.mapi (fun i f -> (i, f)) state.files)
         in
         {
           state with
@@ -1437,6 +1675,7 @@ let apply_editor_result state = function
           anchor = None;
           pasted = [];
           mentions;
+          files;
           autocomplete = None;
           (* prompt.editor applies the result with input.setText:
              undo/redo do not survive it *)
@@ -1449,45 +1688,110 @@ let apply_editor_result state = function
 let open_editor ?cwd ?(suspend = fun () -> ()) ?(resume = fun () -> ()) value =
   match editor_command () with
   | None -> Error "Set $VISUAL or $EDITOR to open an external editor"
-  | Some editor ->
-      let file =
-        Filename.concat (Filename.get_temp_dir_name ())
-          (Printf.sprintf "%d.md" (int_of_float (Unix.gettimeofday () *. 1000.)))
-      in
-      let write () =
-        let oc = open_out_bin file in
-        output_string oc value;
-        close_out oc
-      in
-      (try write ()
-       with Sys_error message -> raise (Failure message));
-      suspend ();
-      let result =
-        try
-          let parts = String.split_on_char ' ' editor |> List.filter (fun p -> p <> "") in
-          let argv = Array.of_list (parts @ [ file ]) in
-          let pid =
-            Unix.create_process_env argv.(0) argv (Unix.environment ())
-              Unix.stdin Unix.stdout Unix.stderr
+  | Some editor -> (
+      (* owner-only, newly created temp file: the draft may hold
+         a pasted secret; a taken stamp bumps by one *)
+      let create () =
+        let stamp =
+          ref (int_of_float (Unix.gettimeofday () *. 1000.))
+        in
+        let rec go () =
+          let file =
+            Filename.concat (Filename.get_temp_dir_name ())
+              (Printf.sprintf "%d.md" !stamp)
           in
-          ignore cwd;
-          match Unix.waitpid [] pid with
-          | _, Unix.WEXITED 0 ->
-              let ic = open_in_bin file in
-              let content = really_input_string ic (in_channel_length ic) in
-              close_in ic;
-              if content = "" then Ok None else Ok (Some content)
-          | _, Unix.WEXITED code ->
-              Error (Printf.sprintf "Editor exited with code %d" code)
-          | _, Unix.WSIGNALED signal ->
-              Error (Printf.sprintf "Editor exited with signal %d" signal)
-          | _, Unix.WSTOPPED signal ->
-              Error (Printf.sprintf "Editor exited with signal %d" signal)
-        with Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+          match
+            Unix.openfile file
+              [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_EXCL ]
+              0o600
+          with
+          | fd ->
+              let oc = Unix.out_channel_of_descr fd in
+              (try
+                 output_string oc value;
+                 close_out oc;
+                 Ok file
+               with Sys_error message ->
+                 (try close_out oc with Sys_error _ -> ());
+                 (try Sys.remove file with Sys_error _ -> ());
+                 Error message)
+          | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
+              incr stamp;
+              go ()
+          | exception Unix.Unix_error (error, _, _) ->
+              Error (Unix.error_message error)
+        in
+        go ()
       in
-      (try Sys.remove file with Sys_error _ -> ());
-      resume ();
-      result
+      match create () with
+      | Error _ as error -> error
+      | Ok file ->
+          suspend ();
+          (* waitpid reports OCaml's abstract signal numbers *)
+          let signal_name signal =
+            if signal = Sys.sighup then "SIGHUP"
+            else if signal = Sys.sigint then "SIGINT"
+            else if signal = Sys.sigquit then "SIGQUIT"
+            else if signal = Sys.sigabrt then "SIGABRT"
+            else if signal = Sys.sigkill then "SIGKILL"
+            else if signal = Sys.sigterm then "SIGTERM"
+            else string_of_int signal
+          in
+          let result =
+            try
+              (* editor.split(" "): empty parts stay arguments *)
+              let parts = String.split_on_char ' ' editor in
+              let argv = Array.of_list (parts @ [ file ]) in
+              (* child cwd is the project directory when it exists *)
+              let restore_cwd =
+                match cwd with
+                | Some dir
+                  when (try Sys.is_directory dir with Sys_error _ -> false) ->
+                    let here = Sys.getcwd () in
+                    Sys.chdir dir;
+                    Some here
+                | _ -> None
+              in
+              let pid =
+                try
+                  Unix.create_process_env argv.(0) argv
+                    (Unix.environment ()) Unix.stdin Unix.stdout
+                    Unix.stderr
+                with exn ->
+                  (match restore_cwd with
+                   | Some here -> Sys.chdir here
+                   | None -> ());
+                  raise exn
+              in
+              (match restore_cwd with
+               | Some here -> Sys.chdir here
+               | None -> ());
+              match Unix.waitpid [] pid with
+              | _, Unix.WEXITED 0 ->
+                  let ic = open_in_bin file in
+                  let content =
+                    really_input_string ic (in_channel_length ic)
+                  in
+                  close_in ic;
+                  if content = "" then Ok None else Ok (Some content)
+              | _, Unix.WEXITED code ->
+                  Error (Printf.sprintf "Editor exited with code %d" code)
+              | _, Unix.WSIGNALED signal ->
+                  Error
+                    (Printf.sprintf "Editor exited with signal %s"
+                       (signal_name signal))
+              | _, Unix.WSTOPPED signal ->
+                  Error
+                    (Printf.sprintf "Editor exited with signal %s"
+                       (signal_name signal))
+            with
+            | Unix.Unix_error (error, _, _) ->
+                Error (Unix.error_message error)
+            | Sys_error message -> Error message
+          in
+          (try Sys.remove file with Sys_error _ -> ());
+          resume ();
+          result)
 
 (* --- submit / clear --- *)
 
@@ -1513,7 +1817,7 @@ let reset_composer state =
 let submit state =
   if state.autocomplete <> None then (state, Continue)
   else
-    let trimmed = String.trim state.text in
+    let trimmed = trim_unicode state.text in
     if trimmed = "" then (state, Continue)
     else if trimmed = "exit" || trimmed = "quit" || trimmed = ":q" then
       (state, Exit)
@@ -1539,8 +1843,9 @@ let submit state =
 let clear_prompt state =
   (* clearPrompt: trimmed length (JS .length), pasted, files or
      agents retain the draft; a skill-only mention does not *)
+  (* editor.rs clear: trimmed chars().count(), not UTF-16 units *)
   let keep =
-    utf16_length (String.trim state.text) >= draft_retention_min_chars
+    cp_count (trim_unicode state.text) >= draft_retention_min_chars
     || state.pasted <> [] || state.files <> []
     || List.exists
          (fun (m : mention) -> m.kind = File || m.kind = Agent || m.kind = Reference)
@@ -1827,19 +2132,42 @@ let step state key =
 (* After a text-changing key the caller refreshes autocomplete with fresh
    candidates (Autocomplete.onInput); this is the combined convenience. *)
 let step_with_candidates state candidates key =
-  let before = state.text in
+  let before_ac = state.autocomplete in
+  let before_text = state.text in
   let state, action = step state key in
+  (* select()/complete() recheck completion on the new text
+     (on_input after the edit): "/cd " opens directory
+     completion, a mention picked before a following space
+     reopens its list, an already-attached skill stays listed.
+     Undo/redo edits fire on_change the same way. A reopened
+     list with the same search keeps its selection. *)
+  let recheck state =
+    let state = refresh_autocomplete state candidates in
+    match (before_ac, state.autocomplete) with
+    | Some old, Some ac
+      when old.mode = ac.mode && old.index = ac.index
+           && old.query = ac.query ->
+        {
+          state with
+          autocomplete =
+            Some
+              {
+                ac with
+                selected =
+                  min old.selected (max 0 (List.length ac.options - 1));
+              };
+        }
+    | _ -> state
+  in
   let state =
     match key with
     | Char _ | Backspace | Delete | Delete_word_backward | Delete_word_forward
     | Delete_line | Delete_to_line_end | Delete_to_line_start | Newline
     | Paste _ ->
         refresh_autocomplete state candidates
-    | Tab when state.text <> before ->
-        (* insertText fires onInput: a tab-expanded directory
-           lists its children; a tab that changed nothing (an
-           already-attached skill) stays dismissed *)
-        refresh_autocomplete state candidates
+    | (Enter | Tab) when before_ac <> None && action = Continue ->
+        recheck state
+    | (Undo | Redo) when state.text <> before_text -> recheck state
     | _ -> state
   in
   (state, action)

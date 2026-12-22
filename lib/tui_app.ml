@@ -8160,7 +8160,7 @@ and dispatch_command state command =
          commands cannot be queued; the admitted text is the
          expanded prompt (pasted chips unfolded), untrimmed *)
       let raw = Tui_input.expanded_text state.input in
-      let text = String.trim raw in
+      let text = Tui_input.trim_unicode raw in
       if text = "" then (state, Continue)
       else if
         state.input.Tui_input.mode = Tui_input.Shell
@@ -11679,7 +11679,7 @@ and step_input state key =
   match key with
   | Tui_input.Paste text -> apply_paste_text state text
   | Tui_input.Enter
-    when String.trim state.input.Tui_input.text = ""
+    when Tui_input.trim_unicode state.input.Tui_input.text = ""
          && state.input.Tui_input.autocomplete = None
          && queued_for_current state <> [] ->
       (* onEmptySubmit: blank Enter steers the next queued prompt *)
@@ -13228,7 +13228,12 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
       in
       if ac.options = [] then
         [
-          line theme.text_muted false
+          (* render(): only a failed reference search is an error *)
+          line
+            (if ac.mode = Tui_input.Reference && ac.failed then
+               theme.text_feedback_error.base
+             else theme.text_muted)
+            false
             ("\u{2503} "
             ^ Tui_input.autocomplete_empty_message ~failed:ac.failed
                 ac.mode);
@@ -13249,22 +13254,8 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
         |> List.mapi (fun offset (option : Tui_input.completion_option) ->
                let i = start + offset in
                let selected = i = ac.selected in
-               let collapse text =
-                 (* description.replace(/\s+/g, " ").trim() *)
-                 let buf = Buffer.create (String.length text) in
-                 let pending_space = ref false in
-                 String.iter
-                   (fun c ->
-                     if c = ' ' || c = '\t' || c = '\n' || c = '\r' then
-                       pending_space := Buffer.length buf > 0
-                     else begin
-                       if !pending_space then Buffer.add_char buf ' ';
-                       pending_space := false;
-                       Buffer.add_char buf c
-                     end)
-                   text;
-                 Buffer.contents buf
-               in
+               (* split_whitespace().join(" ") *)
+               let collapse = Tui_input.collapse_whitespace in
                let description =
                  match option.description with
                  | Some description -> " " ^ collapse description
