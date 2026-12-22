@@ -2562,16 +2562,21 @@ let move_section (state : state) direction =
   | _ ->
       let count = List.length sections in
       let current_index =
-        (* moveSection findIndex compares the section name with
-           selected()?.category itself: an uncategorized row
-           (undefined) matches no section, not even the unnamed
-           "" group its rows render under, so it counts as
-           section -1 like a missing selection. Only an explicit
-           "" category finds that section. *)
-        match selected_option state with
+        (* ui/select.rs move_section: the selected row's category
+           unwraps to "" when uncategorized, so it finds the
+           unnamed section its rows render under (the TS
+           findIndex left it at -1; the Rust select does not).
+           Only a selection past the list -- flat.get(selected)
+           is None, as a no-match filter leaves it -- counts as
+           section -1; the clamped selected_option would name
+           the last row's section instead. *)
+        match
+          if state.selected < 0 then None
+          else List.nth_opt options state.selected
+        with
         | None -> -1
-        | Some { category = None; _ } -> -1
-        | Some { category = Some category; _ } ->
+        | Some item ->
+            let category = Option.value item.category ~default:"" in
             let rec find index = function
               | [] -> -1
               | (name, _) :: rest ->
