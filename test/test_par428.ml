@@ -28,13 +28,14 @@
      the next line still completes the definition verbatim,
      title line included, and a footnote "[^a]:" is
      unchanged.
-   - changeCounts' separating space required both counts
-     positive: with a negative count (finiteNumber admits
-     one from patch/script metadata) the space vanished.
-     Upstream separates on JS truthiness
-     (counts().additions && counts().deletions), so (-1, 2)
-     shows " -2 line", (2, -1) "+2  line" and (-1, -1)
-     "  lines", each negative span itself staying empty.
+   - changeCounts' separating space: corrected in par440.
+     counts().additions/deletions are the count *strings*
+     ("" unless positive), so the Show truthiness test is
+     string non-emptiness and the separator needs both
+     counts positive: (-1, 2) shows "-2 line", (2, -1)
+     "+2 line", (-1, -1) " lines".  The original par428
+     reading (numeric truthiness, extra space) was wrong
+     and turned par404 red.
 
    Rescanned without a further provable gap: link/image
    inline and reference forms (adjacency of "](" and "][",
@@ -125,12 +126,12 @@ let () =
   check "counts deletions only" (counts 0. 2. = Some "-2 lines");
   check "counts singular" (counts 1. 0. = Some "+1 line");
   check "counts both positive" (counts 2. 1. = Some "+2 -1 lines");
-  check "counts negative additions separates"
-    (counts (-1.) 2. = Some " -2 line");
-  check "counts negative deletions separates"
-    (counts 2. (-1.) = Some "+2  line");
-  check "counts both negative separates"
-    (counts (-1.) (-1.) = Some "  lines");
+  check "counts negative additions no separator"
+    (counts (-1.) 2. = Some "-2 line");
+  check "counts negative deletions no separator"
+    (counts 2. (-1.) = Some "+2 line");
+  check "counts both negative no separator"
+    (counts (-1.) (-1.) = Some " lines");
   check "counts negative alone" (counts (-1.) 0. = Some " lines");
   check "counts negative deletions alone"
     (counts 0. (-1.) = Some " lines");
@@ -141,6 +142,6 @@ let () =
       ~theme:Tui_theme.default a d
     |> List.map fst |> String.concat "\n"
   in
-  check "counts body negative additions" (body (-1.) 2. = " -2 line");
-  check "counts body negative deletions" (body 2. (-1.) = "+2  line");
+  check "counts body negative additions" (body (-1.) 2. = "-2 line");
+  check "counts body negative deletions" (body 2. (-1.) = "+2 line");
   check "counts body both positive" (body 2. 1. = "+2 -1 lines")

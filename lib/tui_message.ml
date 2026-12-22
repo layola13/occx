@@ -7614,15 +7614,16 @@ let diagnostics_lines ?windows ?cwd ~color ~theme ?(width = 0) metadata file_pat
 (* routes/session changeCounts: "+2 lines" / "-40 lines" /
    "+5 -1 lines"; nothing when both counts are zero.  The
    separating space is counts().additions && counts().deletions
-   -- JS truthiness, so a negative count (finiteNumber admits
-   one) still separates even though its own span is empty:
-   (-1, 2) shows " -2 line", (2, -1) "+2  line". *)
+   over the count *strings* changeCounts returns ("" when the
+   count is not positive), so a negative count (finiteNumber
+   admits one) shows no separator: (-1, 2) shows "-2 line",
+   (2, -1) "+2 line", (-1, -1) " lines". *)
 let change_counts additions deletions =
   if additions = 0. && deletions = 0. then None
   else
     Some
       ((if additions > 0. then "+" ^ Json.js_number_text additions else "")
-      ^ (if additions <> 0. && deletions <> 0. then " " else "")
+      ^ (if additions > 0. && deletions > 0. then " " else "")
       ^ (if deletions > 0. then "-" ^ Json.js_number_text deletions else "")
       ^ if additions +. deletions = 1. then " line" else " lines")
 
@@ -7641,7 +7642,7 @@ let change_counts_body ~color ~theme additions deletions =
            span theme.Tui_theme.diff.text_added
              ("+" ^ Json.js_number_text additions)
          else "")
-        ^ (if additions <> 0. && deletions <> 0. then
+        ^ (if additions > 0. && deletions > 0. then
              span (Tui_theme.rgb 255 255 255) " "
            else "")
         ^ (if deletions > 0. then
