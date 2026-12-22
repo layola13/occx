@@ -1010,8 +1010,14 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
     | None -> None
   in
   let scoped (session : session_entry) =
+    (* dialog-session-list.tsx scope: all projects, else the
+       picker directory exactly (server list project + exact
+       subpath, or directory for the global project) -- a sibling
+       directory of the same project is out of scope. Legacy rows
+       with no directory fall back to the project match. *)
     all_projects || session.directory = directory
-    || (project_id <> "" && session.project_id = project_id)
+    || (session.directory = "" && project_id <> ""
+        && session.project_id = project_id)
   in
   let listed =
     sessions

@@ -262,13 +262,42 @@ let cost_of_session (session : Session.t) =
    outside the current directory. *)
 let session_entry_of ?directory (session : Session.t) =
   let footer =
+    (* dialog-session-list.tsx: root is the session directory
+       resolved up its subpath; the footer (basename, Locale.
+       truncate 25) shows only when that root lies outside the
+       project tree -- approximated here against the current
+       directory, so same-project sibling/subdirectory sessions
+       carry no footer *)
     match directory with
-    | Some current
-      when session.location.directory <> ""
-           && session.location.directory <> current ->
-        let base = Filename.basename session.location.directory in
-        Some
-          (if String.length base > 25 then String.sub base 0 25 else base)
+    | Some current when session.location.directory <> "" ->
+        let root =
+          match session.subpath with
+          | Some subpath when subpath <> "" ->
+              let depth =
+                List.length
+                  (List.filter
+                     (fun part -> part <> "" && part <> ".")
+                     (String.split_on_char '/' subpath))
+              in
+              let rec up n path =
+                if n <= 0 then path else up (n - 1) (Filename.dirname path)
+              in
+              up depth session.location.directory
+          | _ -> session.location.directory
+        in
+        let within ancestor path =
+          path = ancestor
+          || (String.length path > String.length ancestor
+              && String.sub path 0 (String.length ancestor + 1)
+                 = ancestor ^ "/")
+        in
+        if within root current || within current root then None
+        else
+          let base = Filename.basename root in
+          Some
+            (if String.length base > 25 then
+               String.sub base 0 24 ^ "\u{2026}"
+             else base)
     | _ -> None
   in
   let gutter =
@@ -1970,8 +1999,12 @@ let hooks_of_env (env : Tui_data.env) =
       (fun session_id title ->
         match Session_store.get env.store session_id with
         | Some session ->
-            session.title <- Some title;
-            Session.touch session;
+            (* an empty title is the regenerate request
+               (title.generate); never store it as the title *)
+            if title <> "" then begin
+              session.title <- Some title;
+              Session.touch session
+            end;
             Ok ()
         | None -> Error ("Session not found: " ^ session_id));
     on_fork =
