@@ -1300,8 +1300,13 @@ let session_dialog ?theme ?color_enabled ?current ?(all_projects = false)
     | None -> Some default
     | Some bindings -> shortcut_label bindings name
   in
+  (* session_list.rs: an unbound delete key leaves the confirm
+     title's key empty ("Press  again to confirm"), it does not
+     fall back to the default binding *)
   let delete_label =
-    Option.value (label "session.delete" "ctrl+d") ~default:"ctrl+d"
+    match keybinds with
+    | None -> "ctrl+d"
+    | Some _ -> Option.value (label "session.delete" "ctrl+d") ~default:""
   in
   let options =
     session_options ?theme ~all_projects ~tabs_enabled ~pinned ?to_delete

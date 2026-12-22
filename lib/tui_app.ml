@@ -14918,96 +14918,79 @@ let content_lines_inner ?color ~width ~height state =
         live_item @ goal_item
       in
       let prompt_footer =
-      if is_running state then
-        (* prompt/index.tsx running footer: spinner + esc
-           interrupt left, shortcut hints right; no location *)
-        let theme = (tui state).Tui.theme in
-        let left_visible =
-          if state.live.interrupt_armed_at <> None then
-            "         esc again to interrupt"
-          else "         esc interrupt"
+        let setting_bool path default =
+          match
+            List.find_opt
+              (fun (setting : Tui_dialogs.setting) -> setting.path = path)
+              Tui_dialogs.settings
+          with
+          | Some setting -> (
+              match state.settings_stored setting with
+              | Some (Tui_dialogs.SBool value) -> value
+              | _ -> default)
+          | None -> default
         in
-        (* footerInput showDetails = interrupt === 0 ||
-           width >= 80: while the interrupt is armed on a
-           narrow terminal the shortcut hints hide *)
-        let hints =
-          if
-            prompt_width >= 44
-            && (state.live.interrupt_armed_at = None
-             || state.live.app.width >= 80)
-          then
-            "shift+tab " ^ I18n.tr "agents" ^ "  ctrl+p "
-            ^ I18n.tr "commands"
-          else ""
-        in
-        let gap =
-          max 1 (prompt_width - String.length left_visible
-                 - String.length hints)
+        (* prompt/index.tsx footerInput + prompt_footer.rs view():
+           running, the left status is spinner + esc interrupt (no
+           location) and the right cluster is the same pill / goal
+           / indicator / commands row as idle, with showDetails =
+           interrupt === 0 || terminal width >= 80. Idle, the
+           location label stays left. Shortcut labels read the
+           resolved keymap; a side pane owning input dims them. *)
+        let left =
+          if not (is_running state) then None
+          else
+            let theme = (tui state).Tui.theme in
+            let visible =
+              if state.live.interrupt_armed_at <> None then
+                "         esc again to interrupt"
+              else "         esc interrupt"
+            in
+            Some
+              ( visible,
+                " "
+                ^ Tui_message.knight_rider_line
+                    ~color:
+                      (Option.value color
+                         ~default:(tui state).Tui.color_enabled)
+                    ~theme ~frame:state.live.frame
+                    ~animations:(animations_enabled state)
+                    ~fg:(Tui.agent_color (tui state)) ()
+                ^ " "
+                ^ Tui_message.interrupt_hint
+                    ~color:
+                      (Option.value color
+                         ~default:(tui state).Tui.color_enabled)
+                    ~theme
+                    ~armed:(state.live.interrupt_armed_at <> None) () )
         in
         [
-              " "
-              ^ Tui_message.knight_rider_line
-                  ~color:(Option.value color
-                            ~default:(tui state).Tui.color_enabled)
-                  ~theme ~frame:state.live.frame
-                  ~animations:(animations_enabled state)
-                  ~fg:(Tui.agent_color (tui state)) ()
-              ^ " "
-              ^ Tui_message.interrupt_hint
-                  ~color:(Option.value color
-                            ~default:(tui state).Tui.color_enabled)
-                  ~theme
-                  ~armed:(state.live.interrupt_armed_at <> None) ()
-              ^ String.make gap ' '
-              ^ styled ?color state ~fg:theme.text_muted hints;
+          Tui.footer_line ?color ~prefix:footer_prefix
+            ~hints:(setting_bool [ "prompt"; "hints" ] true)
+            ~cost:
+              ( state.sidebar.Tui_sidebar.cost,
+                state.sidebar.Tui_sidebar.subagent_cost )
+            ~show_cost:(setting_bool [ "session"; "footer_cost" ] false)
+            ~sidebar_open:
+              ((not home) && state.panel = None
+               && (not state.terminal_active)
+               && sidebar_shown_at ~width:state.live.app.width
+                    ~tabs_width:(layout state).tabs_width state)
+            ~home
+            ~show_details:
+              (state.live.interrupt_armed_at = None
+               || state.live.app.width >= 80)
+            ~interactive:
+              ((not state.terminal_active)
+               && not state.plugin_panel_focused)
+            ~agents_key:
+              (Tui_dialog.shortcut_label state.screens.keybinds
+                 "agent.cycle")
+            ~commands_key:
+              (Tui_dialog.shortcut_label state.screens.keybinds
+                 "command.palette.show")
+            ?left ~width:prompt_width (tui state);
         ]
-      else
-          [
-            Tui.footer_line ?color ~prefix:footer_prefix
-              ~hints:
-                (match
-                   List.find_opt
-                     (fun (setting : Tui_dialogs.setting) ->
-                       setting.path = [ "prompt"; "hints" ])
-                     Tui_dialogs.settings
-                 with
-                 | Some setting -> (
-                     match state.settings_stored setting with
-                     | Some (Tui_dialogs.SBool value) -> value
-                     | _ -> true)
-                 | None -> true)
-              ~cost:
-                ( state.sidebar.Tui_sidebar.cost,
-                  state.sidebar.Tui_sidebar.subagent_cost )
-              ~show_cost:
-                (match
-                   List.find_opt
-                     (fun (setting : Tui_dialogs.setting) ->
-                       setting.path = [ "session"; "footer_cost" ])
-                     Tui_dialogs.settings
-                 with
-                 | Some setting -> (
-                     match state.settings_stored setting with
-                     | Some (Tui_dialogs.SBool value) -> value
-                     | _ -> false)
-                 | None -> false)
-              ~sidebar_open:
-                ((not home) && state.panel = None
-                 && (not state.terminal_active)
-                 && sidebar_shown_at ~width:state.live.app.width
-                      ~tabs_width:(layout state).tabs_width state)
-              ~width:prompt_width (tui state);
-          ]
-      in
-      let prompt_footer =
-        if (not (is_running state)) || footer_prefix = [] then prompt_footer
-        else
-          let label = String.concat "  " (List.map snd footer_prefix) in
-          match prompt_footer with
-          | first :: rest ->
-              Tui.truncate prompt_width (label ^ "  " ^ first)
-              :: rest
-          | [] -> [ label ]
       in
       let status_inline =
         slot_compose_inline state "prompt.footer.status" []
