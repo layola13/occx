@@ -1335,16 +1335,23 @@ let subagent_label state (entry : Tui_dialog.session_entry) prefix =
     in
     scan 0
   in
-  let agent, shown_title =
+  (* subagents-tab.tsx: the "@{agent} subagent" match is stripped
+     from the title whether or not SessionInfo.agent names the
+     agent; the agent label prefers SessionInfo.agent *)
+  let shown_title =
+    match agent_match with
+    | Some (_, stripped) ->
+        let stripped = Fuzzy.trim_js stripped in
+        if stripped = "" then title else stripped
+    | None -> title
+  in
+  let agent =
     match entry.agent with
-    | Some agent when agent <> "" -> (Tui.titlecase agent, title)
+    | Some agent when agent <> "" -> Tui.titlecase agent
     | _ -> (
         match agent_match with
-        | Some (agent, stripped) ->
-            let stripped = String.trim stripped in
-            ( Tui.titlecase agent,
-              if stripped = "" then title else stripped )
-        | None -> ("Subagent", title))
+        | Some (agent, _) -> Tui.titlecase agent
+        | None -> "Subagent")
   in
   let subtree = subagent_subtree_ids state entry.id in
   let cost =
@@ -5422,6 +5429,13 @@ let models_connected state =
          model.provider_id <> "opencode")
        state.models
 
+(* session_gallery is defined below (media viewer section); the
+   palette's session.media.view gate reads it through this hook,
+   wired right after session_gallery (same pattern as the
+   split-pick hook) *)
+let session_gallery_nonempty_hook : (state -> bool) ref =
+  ref (fun _ -> false)
+
 (* command-palette.tsx options from live state: enabled gating
    (stash/redo/queued/tabs/media) follows the command layers, so
    the open and filter-rebuild paths share one construction. *)
@@ -5483,8 +5497,24 @@ let palette_dialog_of state ?(filter = "") ?remote_session
               && span.span_offset + 1 < offset + view
               && span.span_offset + span.span_height + 1 > offset))
     ~has_stuck_group:(stuck_header_of state <> None)
+    (* routes/session actions.rs find_enabled: the experiment
+       and a mounted prompt (not home, no permission/form
+       replacing it, location present) *)
     ~has_session_find:
-      (state.screens.experiments_flag_enabled "session-find")
+      (state.screens.experiments_flag_enabled "session-find"
+       && not (is_home state)
+       && not (awaiting_visible_permission state)
+       && visible_form state = None
+       && location_unavailable state = None)
+    (* prompt/editor.rs shown(): the textarea is hidden while a
+       permission/form replaces the prompt or the location is
+       missing *)
+    ~prompt_shown:
+      (not (awaiting_visible_permission state)
+       && visible_form state = None
+       && location_unavailable state = None)
+    ~has_session_media:(!session_gallery_nonempty_hook state)
+    ~has_pip:(state.pip_item <> None)
     ~has_highlights:(state.screens.highlights_items <> [])
     ~sidebar_open:state.sidebar.visible
     ~terminal_open:state.terminal_active
@@ -8046,6 +8076,10 @@ let session_gallery state =
                 | _ -> [])
          | _ -> [])
 
+let () =
+  session_gallery_nonempty_hook :=
+    fun state -> session_gallery state <> []
+
 let open_media_viewer state items index ?(playing = true) ?(position = 0.)
     ?(muted = false) ?(volume = 1.) ?(loop = false) () =
   match items with
@@ -8365,7 +8399,7 @@ and dispatch_command state command =
                        non-empty trimmed text *)
                     if
                       Message.type_name message = "user"
-                      && String.trim (Message.text_of message) <> ""
+                      && Fuzzy.trim_js (Message.text_of message) <> ""
                     then Some message
                     else None
         in
@@ -8518,15 +8552,17 @@ and dispatch_command state command =
       let history = Session.history (tui state).Tui.session in
       let anchors = timeline_anchors_of state in
       let boundary message =
+        (* text.trim() is JS whitespace: a message of only
+           U+3000/U+00A0 is not a boundary *)
         let eligible =
           match message with
           | Message.User _ ->
-              String.trim (Message.text_of message) <> ""
+              Fuzzy.trim_js (Message.text_of message) <> ""
           | Message.Assistant { content; _ } ->
               (not user_only)
               && List.exists
                    (function
-                     | Message.Text { text; _ } -> String.trim text <> ""
+                     | Message.Text { text; _ } -> Fuzzy.trim_js text <> ""
                      | _ -> false)
                    content
           | _ -> false
@@ -8583,7 +8619,7 @@ and dispatch_command state command =
         |> List.rev
         |> List.find_opt (fun m ->
                Message.type_name m = "user"
-               && String.trim (Message.text_of m) <> "")
+               && Fuzzy.trim_js (Message.text_of m) <> "")
       in
       (match target with
        | Some message ->

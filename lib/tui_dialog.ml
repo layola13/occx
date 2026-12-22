@@ -681,6 +681,12 @@ let default_commands =
        palette only, listed while the first line shows an open
        group's header *)
     cmd "session.group.collapse" "Collapse group" (I18n.tr "Session");
+    (* media/pip.rs commands(): registered only while the
+       picture-in-picture is open, gated in command_palette
+       by ~has_pip *)
+    cmd "media.pip.toggle" "Picture-in-picture: play or pause" "Media";
+    cmd "media.pip.expand" "Picture-in-picture: open in viewer" "Media";
+    cmd "media.pip.close" "Picture-in-picture: close" "Media";
   ]
 
 let session_only_commands =
@@ -827,6 +833,7 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(has_session_find = false) ?(sidebar_open = false)
     ?(terminal_open = false) ?(terminal_available = true)
     ?(has_image_attachments = false) ?(rich_media = false)
+    ?has_session_media ?(has_pip = false) ?(prompt_shown = true)
     ?(has_prompt_text = true) ?(has_stash = true) ?(has_revert = true)
     ?(has_highlights = true)
     ?(has_queued_prompts = true) ?(tabs_enabled = true)
@@ -855,20 +862,42 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
            && (item.id <> "session.find" || has_session_find)
            (* prompt/index.tsx: enabled only with attachments *)
            && (item.id <> "prompt.images.view" || has_image_attachments)
-           (* prompt/index.tsx stashCommands: stash needs prompt
-              text, pop/list need a non-empty stash; disabled
-              commands are not reachable, so no palette row *)
+           (* prompt/editor.rs + stash.rs: editor/skills and the
+              stash commands are enabled only while the prompt
+              is shown (a permission/form or a read-only child
+              hides it); stash also needs prompt text, pop/list
+              a non-empty stash. Disabled commands are not
+              reachable, so no palette row *)
+           && (not
+                 (List.mem item.id
+                    [
+                      "prompt.editor"; "prompt.skills"; "prompt.stash";
+                      "prompt.stash.pop"; "prompt.stash.list";
+                    ])
+               || prompt_shown)
            && (item.id <> "prompt.stash" || has_prompt_text)
            && (not
                  (List.mem item.id
                     [ "prompt.stash.pop"; "prompt.stash.list" ])
                || has_stash)
            (* routes/session: redo enabled only with a staged
-              revert, queued prompts only while some are queued,
-              media view only with the rich-media gallery *)
+              revert, queued prompts only while some are queued;
+              session.media.view enabled only while the session
+              gallery is non-empty (media::has_media, which the
+              rich-media flag alone does not imply) *)
            && (item.id <> "session.redo" || has_revert)
            && (item.id <> "session.queued_prompts" || has_queued_prompts)
-           && (item.id <> "session.media.view" || rich_media)
+           && (item.id <> "session.media.view"
+               || Option.value has_session_media ~default:rich_media)
+           (* media/pip.rs: the pip commands register only while
+              the picture-in-picture is open *)
+           && (not
+                 (List.mem item.id
+                    [
+                      "media.pip.toggle"; "media.pip.expand";
+                      "media.pip.close";
+                    ])
+               || has_pip)
            (* app.tsx: tab close/reopen enabled only with session
               tabs on *)
            && (not
