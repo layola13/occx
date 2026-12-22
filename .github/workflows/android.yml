@@ -270,9 +270,10 @@ jobs:
             -e GATE_COLS=44 -e GATE_ROWS=24 \
             termux/termux-docker:aarch64 bash -lc '
               set -e
-              # Only python for the gate harness itself; the
+              # Only python+git for the gate harness itself
+              # (windows_gate.py git-inits its fixture); the
               # package must need no sqlite/zstd/git/ca pkg.
-              pkg install -y python
+              pkg install -y python git
               mkdir -p $HOME/opencode-test
               tar xzf /work/opencode-fast-android-termux-musl-arm64.tar.gz \
                 -C $HOME/opencode-test
