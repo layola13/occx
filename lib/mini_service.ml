@@ -599,9 +599,12 @@ let form_create (form : form) =
     form_from_entries
       (List.filter_map
          (fun field ->
-           (* util/form.ts formInitialValues: only answer fields
-              (never external) start from their default *)
-           if field.field_type = F_external then None
+           (* ui/form.rs initial_values: external and unknown
+              fields carry no initial answer *)
+           if
+             field.field_type = F_external
+             || (match field.field_type with F_unknown _ -> true | _ -> false)
+           then None
            else
              match field.default with
              | Some value -> Some (field.key, value)

@@ -2490,35 +2490,48 @@ type added_patch_chunk = {
 let split_added_patch patch size =
   if size <= 0 then None
   else
-  (* find "@@ -0,0 +1,N @@" header line: the original regex is
-     /^@@ -0,0 \+1,(\d+) @@[^\n]*\n/m, so the closing @@ and a
-     trailing newline are required.  N=0 matches the line count
-     only when the body is exactly the no-newline marker (the
-     marker pops, leaving zero lines and zero chunks); an empty
-     body slice is [""] and never matches.  The regex takes the
-     FIRST match: a count-0 or overflowing first header yields
-     undefined even when a later header would split cleanly. *)
+  (* ui/diff.rs split_added: the FIRST line starting
+     "@@ -0,0 +1," decides -- the count is the text before its
+     first " @@" parsed as a Rust usize (a leading '+' is
+     accepted), and a malformed, missing or overflowing count
+     yields None even when a later header would split cleanly.
+     N=0 matches the line count only when the body is exactly
+     the no-newline marker (the marker pops, leaving zero lines
+     and zero chunks); an empty body slice is [""] and never
+     matches, so a header on the final line never splits. *)
   let lines_all = String.split_on_char '\n' patch in
   let total = List.length lines_all in
+  let parse_count text =
+    let digits =
+      if starts_with "+" text then
+        String.sub text 1 (String.length text - 1)
+      else text
+    in
+    if
+      digits <> ""
+      && String.for_all (fun c -> c >= '0' && c <= '9') digits
+    then int_of_string_opt digits
+    else None
+  in
   let rec find_header index = function
     | [] -> None
     | line :: rest ->
-        (* a header on the final line has no trailing newline,
-           so the regex cannot match it *)
-        if index < total - 1 && starts_with "@@ -0,0 +1," line then
-          let after = String.sub line 11 (String.length line - 11) in
-          match String.index_opt after ' ' with
-          | Some i
-            when i > 0
-                 && String.for_all
-                      (fun c -> c >= '0' && c <= '9')
-                      (String.sub after 0 i)
-                 && starts_with " @@"
-                      (String.sub after i (String.length after - i)) -> (
-              match int_of_string_opt (String.sub after 0 i) with
-              | Some count -> Some (index, count)
-              | None -> None)
-          | _ -> find_header (index + 1) rest
+        if starts_with "@@ -0,0 +1," line then
+          if index >= total - 1 then None
+          else
+            let after = String.sub line 11 (String.length line - 11) in
+            (* split_once(" @@"): the first occurrence *)
+            let rec seek i =
+              if i + 3 > String.length after then None
+              else if String.sub after i 3 = " @@" then Some i
+              else seek (i + 1)
+            in
+            (match seek 0 with
+             | None -> None
+             | Some i -> (
+                 match parse_count (String.sub after 0 i) with
+                 | Some count -> Some (index, count)
+                 | None -> None))
         else find_header (index + 1) rest
   in
   match find_header 0 lines_all with

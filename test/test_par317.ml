@@ -67,19 +67,21 @@ let () =
   let view = step view Form_present.Shift_tab_key in
   check "cleared answer stays empty" (view.text = "")
 
-(* --- empty placeholder falls through to format --- *)
+(* --- empty placeholder stays empty (par433: routes/session/
+       form.rs placeholder() takes the field's own placeholder
+       as-is, unlike the TS falsy fall-through) --- *)
 let () =
   let email =
     Form_present.make_field ~key:"e" ~format:"email" ~placeholder:""
       "string"
   in
-  check "empty placeholder uses format"
-    (Form_present.placeholder email = "name@example.com");
+  check "empty placeholder kept over format"
+    (Form_present.placeholder email = "");
   let plain =
     Form_present.make_field ~key:"p" ~placeholder:"" "string"
   in
-  check "empty placeholder default"
-    (Form_present.placeholder plain = "Type your answer");
+  check "empty placeholder kept over default"
+    (Form_present.placeholder plain = "");
   let given =
     Form_present.make_field ~key:"g" ~placeholder:"e.g. hi" "string"
   in
@@ -184,7 +186,9 @@ let () =
   let lines_full =
     Tui_app.form_lines ~color:false ~height:36 ~width:100 state view
   in
+  (* par433: each present title/description also brings its
+     gap row in the external column (par373), so +4 not +2 *)
   check "external empty title/desc add no rows"
-    (List.length lines_full = List.length lines + 2)
+    (List.length lines_full = List.length lines + 4)
 
 let () = print_endline "test_par317 ok"

@@ -144,14 +144,21 @@ let textual (field : field) =
   field.type_ = "number" || field.type_ = "integer"
   || (field.type_ = "string" && not field.has_options)
 
+(* ui/form.rs rows(): only boolean (Yes/No), multiselect and
+   string-with-options carry choice rows; a number, external or
+   unknown field that happens to carry options shows none *)
 let rows (field : field) =
   if field.type_ = "boolean" then
     [ (Json.Bool true, "Yes", None); (Json.Bool false, "No", None) ]
-  else
+  else if
+    field.type_ = "multiselect"
+    || (field.type_ = "string" && field.has_options)
+  then
     List.map
       (fun (value, label, description) ->
         (Json.String value, label, description))
       field.options
+  else []
 
 let has_custom (field : field) =
   field.custom
@@ -1226,10 +1233,11 @@ let action_label view =
 let placeholder (field : field) =
   if field.type_ = "string" then
     match field.placeholder with
-    (* placeholder memo: if (current.placeholder) -- an empty
-       placeholder is falsy and falls through to the format *)
-    | Some placeholder when placeholder <> "" -> placeholder
-    | _ -> (
+    (* routes/session/form.rs placeholder(): the field's own
+       placeholder wins as-is -- a present-but-empty one stays
+       empty, it does not fall through to the format *)
+    | Some placeholder -> placeholder
+    | None -> (
         match field.format with
         | Some "email" -> "name@example.com"
         | Some "uri" -> "https://example.com"
