@@ -634,53 +634,48 @@ let paste_submit value =
 
 let code_submit code = if code = "" then None else Some code
 
-(* LinkRows: at most two rows, broken where a URL would wrap, the
-   second truncated. Width is dialog medium minus insets.
-   Locale.takeWidth decides the one-row case by display width;
-   the head is url.slice(0, width) in UTF-16 units, and the
-   second row is Locale.truncateWidth (ellipsis included). *)
+(* dialogs/integration link_rows/link_text: at most two rows,
+   broken where a URL would wrap, the second truncated. Width is
+   dialog medium minus insets, saturating; every count is in
+   characters (code points), not display width or UTF-16 units,
+   and the second row is select::truncate (width-1 chars plus
+   the ellipsis). *)
 let link_rows ~terminal_width url =
   let width =
-    min (Tui_dialog.dialog_width Tui_dialog.Medium) (terminal_width - 2)
-    - (Tui_dialog.dialog_inset * 2)
+    max 0
+      (min (Tui_dialog.dialog_width Tui_dialog.Medium)
+         (max 0 (terminal_width - 2))
+      - (Tui_dialog.dialog_inset * 2))
   in
-  let width = max 1 width in
-  if Tui.text_width url <= width then [ url ]
+  let chars = Array.of_list (Fuzzy.codepoints url) in
+  let count = Array.length chars in
+  let text_of first last =
+    let buf = Buffer.create 64 in
+    for i = first to last - 1 do
+      Fuzzy.encode_cp buf chars.(i)
+    done;
+    Buffer.contents buf
+  in
+  if count <= width then [ url ]
   else
-    (* byte offset just past the first [width] UTF-16 units,
-       stopping at a code point boundary *)
-    let head_end =
-      let rec go index units =
-        if index >= String.length url || units >= width then index
-        else
-          let decode = String.get_utf_8_uchar url index in
-          let step = max 1 (Uchar.utf_decode_length decode) in
-          let cp = Uchar.to_int (Uchar.utf_decode_uchar decode) in
-          go (index + step) (units + if cp >= 0x10000 then 2 else 1)
-      in
-      go 0 0
-    in
-    let head = String.sub url 0 head_end in
-    let last_index char =
+    let head = min width count in
+    let last_index cp =
       let rec find i =
-        if i < 0 then -1 else if head.[i] = char then i else find (i - 1)
+        if i < 0 then -1 else if chars.(i) = cp then i else find (i - 1)
       in
-      find (String.length head - 1)
+      find (head - 1)
     in
     let cut =
-      max (last_index '/') (max (last_index '?') (last_index '&'))
+      max (last_index (Char.code '/'))
+        (max (last_index (Char.code '?')) (last_index (Char.code '&')))
     in
-    (* cut/at are UTF-16 indices upstream; the break characters
-       are ASCII, so the byte index of the break is the same
-       position in the string *)
-    let at = if cut > 0 then cut + 1 else head_end in
-    let rest = String.sub url at (String.length url - at) in
+    let at = if cut > 0 && cut + 1 < width then cut + 1 else width in
+    let rest_count = count - at in
     let second =
-      if Tui.text_width rest <= width then rest
-      else if width = 1 then "\u{2026}"
-      else Tui.truncate (width - 1) rest ^ "\u{2026}"
+      if rest_count <= width then text_of at count
+      else text_of at (at + max 0 (width - 1)) ^ "\u{2026}"
     in
-    [ String.sub url 0 at; second ]
+    [ text_of 0 at; second ]
 
 (* --- form answers (dialog-integration formAnswer) --- *)
 
@@ -690,6 +685,49 @@ let link_rows ~terminal_width url =
    unknown field types outright, and a hidden external field
    contributes no answer (initial_values has no external value),
    so both leave the plan entirely. *)
+(* dialogs/integration/form.rs when_string / text initial: a
+   whole number prints with format!("{number:.0}"), any other
+   with Rust f64 Display -- shortest digits, never an exponent,
+   inf/NaN spelled so. The JS shortest text carries the same
+   digits; expand its exponent form. *)
+let form_number_text value =
+  if Float.is_nan value then "NaN"
+  else if value = Float.infinity then "inf"
+  else if value = Float.neg_infinity then "-inf"
+  else if Float.is_integer value then Printf.sprintf "%.0f" value
+  else
+    let text = Json.js_number_text value in
+    match String.index_opt text 'e' with
+    | None -> text
+    | Some at ->
+        let mantissa = String.sub text 0 at in
+        let exponent =
+          int_of_string
+            (String.sub text (at + 1) (String.length text - at - 1))
+        in
+        let sign, mantissa =
+          if String.starts_with ~prefix:"-" mantissa then
+            ("-", String.sub mantissa 1 (String.length mantissa - 1))
+          else ("", mantissa)
+        in
+        let digits, point =
+          match String.index_opt mantissa '.' with
+          | Some dot ->
+              ( String.sub mantissa 0 dot
+                ^ String.sub mantissa (dot + 1)
+                    (String.length mantissa - dot - 1),
+                dot + exponent )
+          | None -> (mantissa, String.length mantissa + exponent)
+        in
+        let len = String.length digits in
+        if point <= 0 then
+          sign ^ "0." ^ String.make (-point) '0' ^ digits
+        else if point >= len then
+          sign ^ digits ^ String.make (point - len) '0'
+        else
+          sign ^ String.sub digits 0 point ^ "."
+          ^ String.sub digits point (len - point)
+
 (* dialogs/integration/form.rs active(): every `when` holds on
    the answers so far, external fields included -- the CLI form
    (Auth_login.field_active) exempts external fields, the TUI
@@ -703,14 +741,21 @@ let form_field_active (field : Auth_login.form_field) answer =
           let matches =
             match value with
             | Json.Array items ->
+                (* form.rs active: the array holds strings, and
+                   the wanted value reads as when_string -- a
+                   number 1.0 or 1e2 wants "1" / "100" *)
+                let want =
+                  match expected with
+                  | Json.String want -> want
+                  | Json.Number want -> (
+                      match float_of_string_opt want with
+                      | Some number -> form_number_text number
+                      | None -> want)
+                  | Json.Bool want -> string_of_bool want
+                  | _ -> ""
+                in
                 List.exists
-                  (fun item ->
-                    match (item, expected) with
-                    | Json.String text, Json.String want -> text = want
-                    | Json.String text, Json.Number want -> text = want
-                    | Json.String text, Json.Bool want ->
-                        text = string_of_bool want
-                    | _ -> Json.equal item expected)
+                  (function Json.String text -> text = want | _ -> false)
                   items
             | _ -> Json.equal value expected
           in
@@ -889,7 +934,12 @@ let form_validate_value (field : Auth_login.form_field) value =
 let form_text_initial (field : Auth_login.form_field) =
   match field.default with
   | Some (Json.String text) -> text
-  | Some (Json.Number text) -> text
+  | Some (Json.Number text) -> (
+      (* form.rs text(): the initial number reads as
+         form_number_text, not the raw JSON spelling *)
+      match float_of_string_opt text with
+      | Some number -> form_number_text number
+      | None -> text)
   | Some (Json.Bool value) -> string_of_bool value
   | _ -> ""
 

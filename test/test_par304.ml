@@ -214,10 +214,12 @@ let () =
   check "link short url one row"
     (Connect.link_rows ~terminal_width:80 "https://example.com/x"
      = [ "https://example.com/x" ]);
-  (* 30 wide CJK chars display 60 cells: wraps despite 30 chars *)
+  (* dialogs/integration link_text counts characters, not
+     display width: 50 chars fit the 54-char row even though
+     the 30 CJK chars display 60 cells (par319) *)
   let wide = "https://example.com/" ^ String.concat "" (List.init 30 (fun _ -> "\u{4e2d}")) in
-  check "link wide url two rows"
-    (List.length (Connect.link_rows ~terminal_width:80 wide) = 2);
+  check "link wide url one row by chars"
+    (Connect.link_rows ~terminal_width:80 wide = [ wide ]);
 
   (* --- normalizeServer WHATWG --- *)
   let norm input =
