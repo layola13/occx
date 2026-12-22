@@ -1158,6 +1158,96 @@ let update_restart = function
   | Update_installed | Update_installed_version _ -> true
   | _ -> false
 
+(* ---------- app.tsx terminal title + util/renderer.ts ---------- *)
+
+(* util/session-title-fallback.ts isFallbackTitle: no title, or
+   exactly "New|Child session - <ISO8601 UTC with millis>". A user
+   title merely starting with that prefix is a real title. *)
+let is_fallback_title = function
+  | None -> true
+  | Some title ->
+      let stamp =
+        if String.starts_with ~prefix:"New session - " title then
+          Some (String.sub title 14 (String.length title - 14))
+        else if String.starts_with ~prefix:"Child session - " title then
+          Some (String.sub title 16 (String.length title - 16))
+        else None
+      in
+      (match stamp with
+       | None -> false
+       | Some stamp ->
+           let shape = "dddd-dd-ddTdd:dd:dd.dddZ" in
+           String.length stamp = String.length shape
+           &&
+           let rec go i =
+             i = String.length shape
+             ||
+             let expected = shape.[i] and actual = stamp.[i] in
+             (if expected = 'd' then actual >= '0' && actual <= '9'
+              else actual = expected)
+             && go (i + 1)
+           in
+           go 0)
+
+(* app.tsx: home and a session without a real title read
+   "OpenCode"; a titled session and a plugin route read
+   "OC | <title>", the session title cut at 40 UTF-16 units
+   (slice(0, 37) + "…" past that). An empty title is no title
+   (!title in the original). *)
+let window_title = function
+  | `Home -> "OpenCode"
+  | `Plugin name -> "OC | " ^ name
+  | `Session title -> (
+      match title with
+      | None | Some "" -> "OpenCode"
+      | Some title when is_fallback_title (Some title) -> "OpenCode"
+      | Some title ->
+          let codepoints = Fuzzy.codepoints title in
+          let units cp = if cp > 0xFFFF then 2 else 1 in
+          let total =
+            List.fold_left (fun acc cp -> acc + units cp) 0 codepoints
+          in
+          if total <= 40 then "OC | " ^ title
+          else
+            let buffer = Buffer.create 64 in
+            let rec take used = function
+              | [] -> ()
+              | cp :: rest ->
+                  if used + units cp <= 37 then begin
+                    Fuzzy.encode_cp buffer cp;
+                    take (used + units cp) rest
+                  end
+            in
+            take 0 codepoints;
+            "OC | " ^ Buffer.contents buffer ^ "…")
+
+(* util/renderer.ts setTerminalTitle: each run of C0/C1 controls
+   collapses to one space, so a title with a newline cannot break
+   the escape sequence. OpenTUI sends ESC ] 0 ; <title> BEL and
+   takes at most 4091 title bytes (its 4096-byte sequence cap),
+   cut on a character boundary. *)
+let terminal_title_text title =
+  let buffer = Buffer.create (String.length title) in
+  let control = ref false in
+  List.iter
+    (fun cp ->
+      let is_control = cp <= 0x1F || (cp >= 0x7F && cp <= 0x9F) in
+      if is_control && not !control then Buffer.add_char buffer ' ';
+      if not is_control then Fuzzy.encode_cp buffer cp;
+      control := is_control)
+    (Fuzzy.codepoints title);
+  let text = Buffer.contents buffer in
+  if String.length text <= 4091 then text
+  else
+    let rec boundary i =
+      if i = 0 || Char.code text.[i] land 0xC0 <> 0x80 then i
+      else boundary (i - 1)
+    in
+    String.sub text 0 (boundary 4091)
+
+let terminal_title_escape title =
+  "\x1b]0;" ^ terminal_title_text title ^ "\x07"
+
 (* ---------- component/reconnecting.tsx + app.tsx grace ---------- *)
 
 (* app.tsx: connected hides at once; "reconnecting" surfaces

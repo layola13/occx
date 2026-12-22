@@ -3294,24 +3294,26 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
         (3, styled ?color state ~fg:theme.text_muted ~bg "esc");
       ]
   in
-  let first_current_index =
+  (* ui/select.rs option_line: a value shown twice is marked
+     current on every copy in the first copy's category
+     (index_of == index_in(category) does not name the row), and
+     on no copy in another category (Favorites vs provider) *)
+  let first_current_category =
     match state.current with
     | None -> None
     | Some value ->
-        let rec find index = function
-          | [] -> None
-          | (item : item) :: rest ->
-              if item.value = value then Some index
-              else find (index + 1) rest
-        in
-        find 0 (visible_options state)
+        List.find_map
+          (fun (item : item) ->
+            if item.value = value then Some item.category else None)
+          (visible_options state)
   in
   let row index (item : item) =
     let active = (not state.locked) && index = state.selected in
     let current =
       item.current
       || (match state.current with
-          | Some value -> value = item.value && first_current_index = Some index
+          | Some value -> value = item.value
+              && first_current_category = Some item.category
           | None -> false)
     in
     let description = option_description state item in

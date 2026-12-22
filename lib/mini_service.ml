@@ -2100,7 +2100,17 @@ let menu_lines ?group_start ?(compact = false) ~width ~mono ~grouped ~empty
         else if selected_row >= base + rows then
           min max_start (selected_row - rows + 1)
         else base
-      else offset
+      else
+        (* ungrouped: the offset was stepped against the full
+           panel limit, so in a short terminal (rows shrunk by
+           panel_layout) it can leave the selection below the
+           window; clamp/reveal like the grouped branch *)
+        let max_start = max 0 (List.length all_rows - rows) in
+        let base = max 0 (min max_start offset) in
+        if selected < base then min max_start selected
+        else if selected >= base + rows then
+          min max_start (selected - rows + 1)
+        else base
     in
     let visible =
       all_rows
@@ -2123,7 +2133,11 @@ let panel_lines ?group_start ?(background = true) ~width ~height ~mono
     ~title ~count_visible ~query ~count ~total ~placeholder ~hint ~grouped
     ~empty ~selected ~offset ?(limit = panel_list_rows) ?rows entries =
   let compact, frame, limit = panel_layout ~height ~limit () in
-  let rows = Option.value rows ~default:limit in
+  (* footers/panel.rs paint: fixed panels take layout.limit rows
+     and non-fixed take Selection::rows(len, layout.limit), so
+     the menu window never exceeds the layout limit a short
+     terminal shrinks it to, whatever rows the caller asks for *)
+  let rows = min limit (Option.value rows ~default:limit) in
   let pad = if width < footer_compact_width || mono then 1 else 2 in
   let indent = String.make pad ' ' in
   let count_label =

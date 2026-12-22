@@ -11212,16 +11212,83 @@ let set_connect_error state error =
               ({ prompt with cp_error = Some error }, attempt)))
   | _ -> state
 
+(* dialogs/integration/form.rs Run::next walks the fields in
+   order: an unknown or inactive (`when` against the answers so
+   far) field is skipped for good, a hidden field inserts its
+   default as it is passed, and the first remaining field is
+   asked. A field whose `when` names a later field therefore
+   never resurrects once that later answer lands, a hidden field
+   before its `when` source contributes nothing, and duplicate
+   keys are each asked (the answer map keeps the first position
+   and the last value). cf_done marks passed fields by key, with
+   later duplicates index-qualified so they stay distinct. *)
+let connect_form_marker fields index (field : Auth_login.form_field) =
+  let rec occurrence at = function
+    | [] -> 0
+    | (other : Auth_login.form_field) :: rest ->
+        if at >= index then 0
+        else
+          (if other.key = field.key then 1 else 0)
+          + occurrence (at + 1) rest
+  in
+  if occurrence 0 fields = 0 then field.key
+  else "\000" ^ string_of_int index ^ ":" ^ field.key
+
+(* Pass unknown/inactive/hidden fields in order until the first
+   field to ask, inserting hidden defaults as they are passed. *)
+let connect_form_advance form =
+  let rec go index answers done_ = function
+    | [] -> (answers, done_)
+    | field :: rest ->
+        let marker = connect_form_marker form.cf_fields index field in
+        if List.mem marker done_ then go (index + 1) answers done_ rest
+        else
+          match Connect.form_plan [ field ] answers with
+          | [] -> go (index + 1) answers (marker :: done_) rest
+          | [ `Default field ] ->
+              let answers =
+                match field.Auth_login.default with
+                | Some value -> (field.key, value) :: answers
+                | None -> answers
+              in
+              go (index + 1) answers (marker :: done_) rest
+          | _ -> (answers, done_)
+  in
+  let answers, done_ = go 0 form.cf_answers form.cf_done form.cf_fields in
+  { form with cf_answers = answers; cf_done = done_ }
+
+let connect_form_current_index form =
+  let rec go index = function
+    | [] -> None
+    | field :: rest ->
+        let marker = connect_form_marker form.cf_fields index field in
+        if List.mem marker form.cf_done then go (index + 1) rest
+        else
+          match Connect.form_plan [ field ] form.cf_answers with
+          | [ `Ask field ] -> Some (index, field)
+          | _ -> go (index + 1) rest
+  in
+  go 0 form.cf_fields
+
+let connect_form_current_of form =
+  Option.map snd (connect_form_current_index form)
+
+(* The answer object: insertion order, a repeated key keeping its
+   first position with its last value (FormAnswer is a map). *)
+let connect_form_answers form =
+  let chronological = List.rev form.cf_answers in
+  let keys =
+    List.fold_left
+      (fun keys (key, _) ->
+        if List.mem key keys then keys else keys @ [ key ])
+      [] chronological
+  in
+  List.map (fun key -> (key, List.assoc key form.cf_answers)) keys
+
 (* A form field starts from its default (formInitialValues /
    formSelected / multiselect default / text initial). *)
-let connect_form_current_of form =
-  Connect.form_plan form.cf_fields form.cf_answers
-  |> List.find_map (function
-       | `Ask field when not (List.mem field.Auth_login.key form.cf_done) ->
-           Some field
-       | _ -> None)
-
 let connect_form_init form =
+  let form = connect_form_advance form in
   let current = connect_form_current_of form in
   match current with
   | None -> form
@@ -11256,62 +11323,51 @@ let rec open_connect_method state (choice : Connect.choice) =
     | _ -> None
   in
   match form with
-  | Some fields
-    when not
-           (List.exists
-              (function `Ask _ -> true | `Default _ -> false)
-              (Connect.form_plan fields [])) ->
-      (* Hidden-only form (the OpenCode account server field), and
-         an empty form list alike: dialogs/integration with_form
-         answers Some(fields) even when it is empty, so the
-         connect request carries an empty answer object rather
-         than none. The original submits the defaults immediately
-         instead of showing a form. Parking in Connect_form rendered
-         (I18n.tr "Connecting...") and only finished on the next keypress,
-         so the login panel appeared seconds late (or never
-         until input). Open the method view now and hand the
-         executor the default answers, exactly as
-         connect_form_finish does after the last field. *)
-      let answers =
-        Connect.form_plan fields []
-        |> List.filter_map (function
-             | `Default field ->
-                 Option.map (fun value -> (field.Auth_login.key, value)) field.default
-             | `Ask _ -> None)
-      in
-      let state, _action = open_connect_method_direct state choice in
-      ( state,
-        Connect_form_answer
-          (integration.id, Connect.method_value method_, answers) )
-  | Some fields when fields <> [] ->
+  | Some fields ->
       let title =
         match method_ with
         | Auth_login.Key_method _ ->
             Connect.key_title integration method_
         | _ -> Connect.method_title method_
       in
-      ( set_connect_view state
-          (Some
-             (Connect_form
-                (connect_form_init
-                   {
-                     cf_integration = integration.id;
-                     cf_method = Connect.method_value method_;
-                     cf_title = title;
-                     cf_fields = fields;
-                     cf_answers = [];
-                     cf_done = [];
-                     cf_selected = 0;
-                     cf_editing = false;
-                     cf_text = "";
-                     cf_cursor = 0;
-                     cf_error = None;
-                     cf_opened = false;
-        cf_opening = false;
-                     cf_multi = [];
-                     cf_filter = "";
-                   }))),
-        Continue )
+      let form =
+        connect_form_init
+          {
+            cf_integration = integration.id;
+            cf_method = Connect.method_value method_;
+            cf_title = title;
+            cf_fields = fields;
+            cf_answers = [];
+            cf_done = [];
+            cf_selected = 0;
+            cf_editing = false;
+            cf_text = "";
+            cf_cursor = 0;
+            cf_error = None;
+            cf_opened = false;
+            cf_opening = false;
+            cf_multi = [];
+            cf_filter = "";
+          }
+      in
+      if connect_form_current_of form <> None then
+        (set_connect_view state (Some (Connect_form form)), Continue)
+      else
+        (* Hidden-only form (the OpenCode account server field), and
+           an empty form list alike: dialogs/integration with_form
+           answers Some(fields) even when it is empty, so the
+           connect request carries an empty answer object rather
+           than none. The original submits the defaults immediately
+           instead of showing a form; which fields those are is the
+           sequential Run::next walk above, so a hidden field can
+           activate a later field's `when` (and an earlier field
+           naming a later answer stays skipped). *)
+        let state, _action = open_connect_method_direct state choice in
+        ( state,
+          Connect_form_answer
+            ( integration.id,
+              Connect.method_value method_,
+              connect_form_answers form ) )
   | _ -> open_connect_method_direct state choice
 
 and open_connect_method_direct state (choice : Connect.choice) =
@@ -14481,17 +14537,10 @@ let connect_prompt_edit prompt key =
 let connect_form_current form = connect_form_current_of form
 
 let connect_form_finish state form =
-  let answers =
-    Connect.form_plan form.cf_fields form.cf_answers
-    |> List.fold_left
-         (fun answers -> function
-           | `Default field -> (
-               match field.Auth_login.default with
-               | Some value -> (field.key, value) :: answers
-               | None -> answers)
-           | `Ask _ -> answers)
-         form.cf_answers
-  in
+  (* Hidden defaults were inserted as their fields were passed;
+     advancing once more only settles a form built by hand. *)
+  let form = connect_form_advance form in
+  let answers = connect_form_answers form in
   match connect_integration state form.cf_integration with
   | None -> (close_connect state, Continue)
   | Some integration -> (
@@ -14511,21 +14560,51 @@ let connect_form_finish state form =
           let state, _action = open_connect_method_direct state choice in
           ( state,
             Connect_form_answer
-              (form.cf_integration, form.cf_method, List.rev answers) ))
+              (form.cf_integration, form.cf_method, answers) ))
 
 let connect_form_answer state form value =
-  match connect_form_current form with
+  match connect_form_current_index form with
   | None -> connect_form_finish state form
-  | Some field ->
+  | Some (at, field) ->
+      (* Everything up to the answered field has been passed, even
+         in a form that never went through connect_form_init: mark
+         it (inserting hidden defaults on the pre-answer answers)
+         so a skipped field cannot resurrect on this answer. *)
+      let form =
+        let rec pass index answers done_ = function
+          | [] -> (answers, done_)
+          | passed :: rest ->
+              if index > at then (answers, done_)
+              else
+                let marker =
+                  connect_form_marker form.cf_fields index passed
+                in
+                if List.mem marker done_ then
+                  pass (index + 1) answers done_ rest
+                else if index = at then
+                  pass (index + 1) answers (marker :: done_) rest
+                else
+                  match Connect.form_plan [ passed ] answers with
+                  | [ `Default passed ] ->
+                      let answers =
+                        match passed.Auth_login.default with
+                        | Some value -> (passed.key, value) :: answers
+                        | None -> answers
+                      in
+                      pass (index + 1) answers (marker :: done_) rest
+                  | _ -> pass (index + 1) answers (marker :: done_) rest
+        in
+        let answers, done_ =
+          pass 0 form.cf_answers form.cf_done form.cf_fields
+        in
+        { form with cf_answers = answers; cf_done = done_ }
+      in
       let answers =
         match value with
         | Some value -> (field.key, value) :: form.cf_answers
         | None -> form.cf_answers
       in
-      let form =
-        connect_form_init
-          { form with cf_answers = answers; cf_done = field.key :: form.cf_done }
-      in
+      let form = connect_form_init { form with cf_answers = answers } in
       if connect_form_current form = None then
         connect_form_finish state form
       else (set_connect_view state (Some (Connect_form form)), Continue)
@@ -14696,8 +14775,12 @@ let step_connect_form state form key =
                esc cancels the whole form *)
             (close_connect state, Continue)
           else if form.cf_editing && key = Tui_dialog.Escape then
+            (* dialogs/integration/form.rs Choice::back clears the
+               error as it returns to the rows *)
             ( set_connect_view state
-                (Some (Connect_form { form with cf_editing = false })),
+                (Some
+                   (Connect_form
+                      { form with cf_editing = false; cf_error = None })),
               Continue )
           else (close_connect state, Continue)
       | _ -> (
@@ -14851,17 +14934,50 @@ let step_connect_form state form key =
                        selected_index >= 0
                        && selected_index < List.length options
                      then
-                       connect_form_answer state form
-                         (Some (snd (List.nth options selected_index)))
+                       let value =
+                         Some (snd (List.nth options selected_index))
+                       in
+                       (* dialogs/integration/form.rs Choice::select
+                          submits through validate, so a listed
+                          option that breaks minLength/pattern/format
+                          (or a required empty value) stays with the
+                          error; the plain DialogSelect string and
+                          boolean fields pick without validating *)
+                       if custom_choice then
+                         match Connect.form_validate_value field value with
+                         | Some error ->
+                             ( set_connect_view state
+                                 (Some
+                                    (Connect_form
+                                       { form with cf_error = Some error })),
+                               Continue )
+                         | None -> connect_form_answer state form value
+                       else connect_form_answer state form value
                      else if field.custom
                              && selected_index = List.length options
                      then
                        ( set_connect_view state
                            (Some
-                              (Connect_form { form with cf_editing = true })),
+                              (Connect_form
+                                 {
+                                   form with
+                                   cf_editing = true;
+                                   cf_error = None;
+                                 })),
                          Continue )
                      else if selected_index >= 0 then
-                       connect_form_answer state form None
+                       (* Choice::select on Skip submits None through
+                          the same validate *)
+                       if custom_choice then
+                         match Connect.form_validate_value field None with
+                         | Some error ->
+                             ( set_connect_view state
+                                 (Some
+                                    (Connect_form
+                                       { form with cf_error = Some error })),
+                               Continue )
+                         | None -> connect_form_answer state form None
+                       else connect_form_answer state form None
                      else (state, Continue)
                  | Tui_dialog.Char text when not custom_choice ->
                      ( set_connect_view state
@@ -15055,7 +15171,15 @@ let step_connect_form state form key =
                        else
                          let multi =
                            if List.mem value form.cf_multi then
-                             List.filter (( <> ) value) form.cf_multi
+                             (* ui/form.rs toggle_multiselect removes
+                                the first occurrence only, so a
+                                duplicated default stays checked *)
+                             let rec remove_first = function
+                               | [] -> []
+                               | item :: rest when item = value -> rest
+                               | item :: rest -> item :: remove_first rest
+                             in
+                             remove_first form.cf_multi
                            else form.cf_multi @ [ value ]
                          in
                          ( set_connect_view state
@@ -15986,37 +16110,48 @@ let step_connect_mouse state view kind ~x ~y =
                       Some (List.length rows + 1)
                     else None
                 in
+                (* dialogs/integration/form.rs Choice rows answer
+                   MouseEventKind::Up only: press and hover leave the
+                   selection alone (ui/select.rs row_mouse likewise),
+                   and a release selects the row even while editing
+                   -- an option or Skip submits through validate,
+                   the custom row (re)enters editing. The header esc
+                   backs out of editing; a backdrop release cancels
+                   the whole form. *)
+                let esc_close =
+                  kind = `Release && y = box_y + 1
+                  && x >= box_x + bw - Tui_dialog.dialog_inset - 3
+                  && x < box_x + bw - Tui_dialog.dialog_inset
+                in
                 (match (kind, row_at) with
-                 | (`Drag | `Press `Left), Some index ->
-                     ( set_connect_view state
-                         (Some
-                            (Connect_form
-                               { form with cf_selected = index })),
-                       Continue )
                  | `Release, Some index ->
-                     let form = { form with cf_selected = index } in
-                     let state =
-                       set_connect_view state (Some (Connect_form form))
-                     in
-                     if form.cf_editing then
-                       (* editing: custom row submit, others back *)
-                       if index = List.length rows then
-                         step_connect_form state form Tui_dialog.Enter
-                       else
-                         ( set_connect_view state
-                             (Some
-                                (Connect_form
-                                   { form with cf_editing = false })),
-                           Continue )
-                     else step_connect_form state form Tui_dialog.Enter
-                 | _ when backdrop_close ->
+                     if form.cf_editing && index = List.length rows then
+                       (state, Continue)
+                     else
+                       let form =
+                         {
+                           form with
+                           cf_selected = index;
+                           cf_editing = false;
+                         }
+                       in
+                       let state =
+                         set_connect_view state (Some (Connect_form form))
+                       in
+                       step_connect_form state form Tui_dialog.Enter
+                 | _ when esc_close ->
                      if form.cf_editing then
                        ( set_connect_view state
                            (Some
                               (Connect_form
-                                 { form with cf_editing = false })),
+                                 {
+                                   form with
+                                   cf_editing = false;
+                                   cf_error = None;
+                                 })),
                          Continue )
                      else (close_connect state, Continue)
+                 | _ when backdrop_close -> (close_connect state, Continue)
                  | _ -> (state, Continue))
               else
                 (* text / multiselect custom prompt *)
