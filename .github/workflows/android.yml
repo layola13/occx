@@ -170,8 +170,8 @@ jobs:
               apk add --no-cache ocaml dune opam musl-dev gcc build-base linux-headers curl \
                 sqlite zstd git python3 ca-certificates
               opam init --bare --disable-sandboxing -y
-              opam switch create musl ocaml-system -y
-              opam install -y uutf
+              opam switch create musl ocaml-base-compiler.4.14.1 -y
+              opam install -y dune uutf
               opam exec -- dune build bin/main.exe sqrequest/sqrequest.exe
               file _build/default/bin/main.exe
               mkdir -p stage-musl/opencode/bin
