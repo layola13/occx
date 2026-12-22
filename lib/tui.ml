@@ -68,6 +68,12 @@ let normal_placeholders =
 
 let shell_placeholders = [ "ls -la"; "git status"; "pwd" ]
 
+(* component/prompt/index.tsx randomIndex: the placeholder is a
+   fresh random pick at mount, on session change, and on entering
+   shell mode -- never a deterministic +1 rotation, and a re-roll
+   may land on the same example again *)
+let random_placeholder_index () = Random.int 3
+
 (* component/prompt/index.tsx placeholderText *)
 let placeholder_text state =
   match state.mode with
@@ -380,7 +386,7 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
     (* prompt/index.tsx: placeholder starts at a random index *)
     placeholder_index =
       (Random.self_init ();
-       Random.int 1000);
+       random_placeholder_index ());
     theme;
     color_enabled;
     thinking_show;
@@ -1128,14 +1134,19 @@ let step state key =
       if text = "" then (state, Continue)
       else begin
         Session.add_user state.session text;
-        ( { state with input = ""; placeholder_index = state.placeholder_index + 1 },
+        ( { state with input = ""; placeholder_index = random_placeholder_index () },
           Submit text )
       end
   | Backspace -> ({ state with input = drop_last_char state.input }, Continue)
   | Ctrl_l -> (state, Continue)
   | Char "!" when state.input = "" && state.mode = Normal ->
-      (* only a ! typed into an empty prompt enters shell mode *)
-      ({ state with mode = Shell }, Continue)
+      (* only a ! typed into an empty prompt enters shell mode,
+         re-rolling the shell placeholder *)
+      ( { state with
+          mode = Shell;
+          placeholder_index = random_placeholder_index ()
+        },
+        Continue )
   | Char text -> ({ state with input = state.input ^ text }, Continue)
   | Other -> (state, Continue)
 

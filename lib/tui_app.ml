@@ -7002,6 +7002,53 @@ let prompt_model_warning state =
   if connected then (state, Continue)
   else (open_dialog state Connect, Connect_prompt_warning)
 
+(* prompt/index.tsx submitInner model availability: a selection
+   the location catalog does not carry is refused before the
+   snapshot clear / history.append, with a warning toast titled
+   "Model unavailable"; the draft stays in the composer. A
+   provider that uses an identity has no models while signed
+   out, so it is exempt and the server asks for the sign-in
+   (the TUI state only carries the identity on a connection).
+   An empty catalog is not proof of unavailability here: with
+   no models at all the selection is empty and
+   promptModelWarning above owns that path. *)
+let model_unavailable state =
+  let tui = tui state in
+  if tui.Tui.model = "" || state.models = [] then None
+  else if
+    List.exists
+      (fun (model : Tui_dialog.model_entry) ->
+        model.provider_id = tui.Tui.provider
+        && model.model_id = tui.Tui.model)
+      state.models
+  then None
+  else if
+    List.exists
+      (fun (item : Connect.integration) ->
+        item.id = tui.Tui.provider
+        && List.exists
+             (function
+               | Auth_models.Credential_connection { identity = Some identity; _ }
+                 ->
+                   identity <> ""
+               | _ -> false)
+             item.connections)
+      state.integrations
+  then None
+  else Some (tui.Tui.provider, tui.Tui.model)
+
+let model_unavailable_toast state =
+  match model_unavailable state with
+  | None -> (state, Continue)
+  | Some (provider, model) ->
+      ( show_toast state
+          (Tui_screens.toast_make ~title:"Model unavailable"
+             ~variant:Tui_screens.Toast_warning
+             (Printf.sprintf
+                "%s/%s is not available in this session's location"
+                provider model)),
+        Continue )
+
 (* dialog-session-list.tsx rebuilds its options from the search
    signal, scope preference, pins and delete arm; DialogSelect
    preserveSelection keeps the selected row by value across those
@@ -10175,6 +10222,8 @@ and dispatch_command state command =
            draft stays in the composer *)
         (state, Continue)
       else if (tui state).Tui.model = "" then prompt_model_warning state
+      else if model_unavailable state <> None then
+        model_unavailable_toast state
       else
         (* server commands are queueable (autocomplete queueable):
            session.command with delivery queue admits the
@@ -12069,7 +12118,7 @@ let submit_prompt_inner ?(files = []) ?(mentions = []) ?(admit = true) state tex
     if admit then admit_user ~files state text;
     let app = state.live.app in
     let tui =
-      { app.tui with placeholder_index = app.tui.placeholder_index + 1 }
+      { app.tui with placeholder_index = Tui.random_placeholder_index () }
     in
     let live =
       Tui_live.begin_turn
@@ -12179,35 +12228,34 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
                        "Directory is required"),
                   Continue )
               else
-                (* prompt/index.tsx home /cd: pendingDirectory
-                   shows the resolved target in the footer label
-                   until location.get settles (session /cd moves
-                   without pending) *)
+                (* prompt/index.tsx session.cd run(input): the
+                   trimmed value expands ~ / ~/ (path.join, so
+                   "~/" alone is home) and path.resolve folds it
+                   against the current directory for home's
+                   pendingDirectory footer label, until
+                   location.get settles; a session move instead
+                   sends the raw, untrimmed input to
+                   session.move (directory: input) and shows no
+                   pending label *)
                 let state =
                   if is_home state then
                     let home =
                       Option.value (Sys.getenv_opt "HOME") ~default:""
                     in
                     let expanded =
-                      if args = "~" then home
-                      else if
-                        String.length args > 2
-                        && String.sub args 0 2 = "~/"
-                      then
-                        Filename.concat home
-                          (String.sub args 2 (String.length args - 2))
-                      else args
+                      Session_deep.expand_home home args
                     in
                     let resolved =
-                      if Filename.is_relative expanded then
-                        Filename.concat (tui state).Tui.directory
-                          expanded
-                      else expanded
+                      Session_deep.normalize_path
+                        (if Filename.is_relative expanded then
+                           Filename.concat (tui state).Tui.directory
+                             expanded
+                         else expanded)
                     in
                     { state with pending_directory = Some resolved }
                   else state
                 in
-                (state, Cd_directory args)
+                (state, Cd_directory raw_args)
           | "session.aside" ->
               if List.mem "opencode.btw" state.plugin_disabled then
                 (state, Continue)
@@ -14132,6 +14180,10 @@ and step_input state key =
         state.input.Tui_input.mode = Tui_input.Normal
         && (tui state).Tui.model = ""
       then prompt_model_warning state
+      else if
+        state.input.Tui_input.mode = Tui_input.Normal
+        && model_unavailable state <> None
+      then model_unavailable_toast state
       else
       let index, entry = List.hd (queued_for_current state) in
       !pending_update_hook entry.pending_session_id entry.pending_id
@@ -14192,7 +14244,7 @@ and step_input state key =
     then
       let app = state.live.app in
       let tui =
-        { app.tui with Tui.placeholder_index = app.tui.Tui.placeholder_index + 1 }
+        { app.tui with Tui.placeholder_index = Tui.random_placeholder_index () }
       in
       { state with live = { state.live with app = { app with tui } } }
     else state
@@ -14299,7 +14351,13 @@ and step_input state key =
            any discarded value) never lands in prompt history *)
         submit_prompt ~files ~mentions:submitted_mentions
           (drop_appended state) text
-      else if (tui state).Tui.agent = "" || (tui state).Tui.model = ""
+      else if
+        (tui state).Tui.agent = "" || (tui state).Tui.model = ""
+        (* submitInner usesModel: a shell command in a session
+           does not use the model, one on home does (it creates
+           the session) *)
+        || ((is_home state || entry.mode <> Tui_input.Shell)
+           && model_unavailable state <> None)
       then begin
         (* submitInner agent/model checks run before the snapshot
            clear and history.append: the draft stays in the
@@ -14321,7 +14379,9 @@ and step_input state key =
         in
         let state = sync_input { state with input } in
         if (tui state).Tui.agent = "" then (state, Continue)
-        else prompt_model_warning state
+        else if (tui state).Tui.model = "" then
+          prompt_model_warning state
+        else model_unavailable_toast state
       end
       else begin
         record_history ();
