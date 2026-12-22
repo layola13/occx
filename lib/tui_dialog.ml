@@ -368,23 +368,42 @@ let is_setting_option item =
    multibyte punctuation mark (an em dash, a middle dot) is a
    separator, not a word character. The ranges below cover the
    punctuation/symbol blocks; letters and digits outside them
-   (CJK, accented Latin, other scripts) stay alphanumeric. *)
+   (CJK, accented Latin, other scripts) stay alphanumeric.
+   Inside those blocks the number forms still count (the
+   superscripts and fractions, roman and circled numerals),
+   and the format/space characters outside them do not (a
+   no-break space, a byte-order mark, variation selectors). *)
 let is_unicode_alphanumeric cp =
   (cp >= 0x30 && cp <= 0x39)
   || (cp >= 0x41 && cp <= 0x5A)
   || (cp >= 0x61 && cp <= 0x7A)
+  || List.mem cp
+       [ 0xB2; 0xB3; 0xB9; 0xBC; 0xBD; 0xBE; 0x2070; 0x2071; 0x207F; 0x24EA ]
+  || (cp >= 0x2074 && cp <= 0x2079)
+  || (cp >= 0x2080 && cp <= 0x2089)
+  || (cp >= 0x2090 && cp <= 0x209C)
+  || (cp >= 0x2150 && cp <= 0x215F)
+  || (cp >= 0x2160 && cp <= 0x2189)
+  || (cp >= 0x2460 && cp <= 0x249B)
   || (cp >= 0x80
       && not
-           ((cp >= 0xA1 && cp <= 0xBF && cp <> 0xAA && cp <> 0xB5
-             && cp <> 0xBA)
-            || cp = 0xD7 || cp = 0xF7
+           (cp = 0xA0
+            || (cp >= 0xA1 && cp <= 0xBF && cp <> 0xAA && cp <> 0xB5
+                && cp <> 0xBA)
+            || cp = 0xD7 || cp = 0xF7 || cp = 0x61C || cp = 0x6DD
+            || cp = 0x70F || cp = 0x890 || cp = 0x891 || cp = 0x8E2
+            || cp = 0x1680 || cp = 0x180E
             || (cp >= 0x2000 && cp <= 0x2BFF)
+            || (cp >= 0x2E00 && cp <= 0x2E7F)
             || (cp >= 0x3000 && cp <= 0x303F)
+            || (cp >= 0xFE00 && cp <= 0xFE0F)
             || (cp >= 0xFE30 && cp <= 0xFE6F)
+            || cp = 0xFEFF
             || (cp >= 0xFF01 && cp <= 0xFF0F)
             || (cp >= 0xFF1A && cp <= 0xFF20)
             || (cp >= 0xFF3B && cp <= 0xFF40)
             || (cp >= 0xFF5B && cp <= 0xFF65)
+            || (cp >= 0xFFF0 && cp <= 0xFFFF)
             || (cp >= 0x1F000 && cp <= 0x1FAFF)))
 
 (* util/path.rs Flavor::basename (Node path.basename): trailing

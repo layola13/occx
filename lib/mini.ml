@@ -692,6 +692,118 @@ let clean_text text =
   go 0;
   Buffer.contents buf
 
+(* mini/mono.ts + cli-rs mini theme.rs mono_text/mono_prefix/
+   mono_tool_text/mono_snapshot: mono scrollback is ASCII only.
+   Streaming assistant/reasoning text expands known glyphs
+   (mono_text: em dash "--", ellipsis "...", unknown "?");
+   static entries (user/tool/system/error/summary, splash) go
+   through the snapshot cell map instead, one ASCII cell per
+   painted cell (ellipsis ".", wide glyph "? " keeping its two
+   cells, box-drawing "-" / "|"). The cli-rs ascii table is the
+   one used here: it has no ballot-box arm, so U+2610/U+2611
+   read "?" where the TS markdown table expands "[ ]"/"[x]". *)
+let mono_prefix_glyph cp =
+  match cp with
+  | 0x2192 -> Some "->"
+  | 0x2190 -> Some "<-"
+  | 0x2731 | 0x2699 | 0x25c8 | 0x25c9 | 0x27f3 -> Some "*"
+  | 0x2716 | 0x2717 -> Some "!"
+  | _ -> None
+
+let mono_ascii cp =
+  match mono_prefix_glyph cp with
+  | Some _ as glyph -> glyph
+  | None -> (
+      match cp with
+      | 0x00a0 -> Some " "
+      | 0x00b7 | 0x2010 | 0x2011 | 0x2012 | 0x2013 -> Some "-"
+      | 0x2014 -> Some "--"
+      | 0x2018 | 0x2019 -> Some "'"
+      | 0x201c | 0x201d -> Some "\""
+      | 0x2022 -> Some "*"
+      | 0x2026 -> Some "..."
+      | 0x2191 -> Some "up"
+      | 0x2193 -> Some "down"
+      | _ -> None)
+
+let mono_text value =
+  Tui_util.codepoints value
+  |> List.map (fun (cp, text) ->
+         if cp = 0x09 || cp = 0x0a || (cp >= 0x20 && cp <= 0x7e) then text
+         else Option.value (mono_ascii cp) ~default:"?")
+  |> String.concat ""
+
+let mono_prefix value mono =
+  if not mono then value
+  else
+    match Tui_util.codepoints value with
+    | (cp, text) :: _ -> (
+        match mono_prefix_glyph cp with
+        | Some glyph ->
+            glyph
+            ^ String.sub value (String.length text)
+                (String.length value - String.length text)
+        | None -> value)
+    | [] -> value
+
+let mono_tool_text value mono =
+  let result = mono_prefix value mono in
+  if not mono then result
+  else
+    let separator = " \xc2\xb7 " in
+    let sep_len = String.length separator in
+    let rec last index i =
+      if i + sep_len > String.length result then index
+      else if String.sub result i sep_len = separator then
+        last (Some i) (i + 1)
+      else last index (i + 1)
+    in
+    match last None 0 with
+    | None -> result
+    | Some index ->
+        let head = String.sub result 0 index in
+        let contains needle =
+          let n = String.length needle in
+          let rec go i =
+            i + n <= String.length head
+            && (String.sub head i n = needle || go (i + 1))
+          in
+          go 0
+        in
+        let questions =
+          let suffix = " questions" in
+          let n = String.length suffix in
+          String.length head > n
+          && String.sub head (String.length head - n) n = suffix
+          &&
+          let count = String.sub head 0 (String.length head - n) in
+          String.for_all (fun c -> c >= '0' && c <= '9') count
+        in
+        if (not (contains " completed")) && head <> "patch" && not questions
+        then result
+        else
+          head ^ " - "
+          ^ String.sub result (index + sep_len)
+              (String.length result - index - sep_len)
+
+let mono_snapshot_text value =
+  Tui_util.codepoints value
+  |> List.map (fun (cp, text) ->
+         if cp <= 0x7f then text
+         else
+           let cell =
+             if cp = 0x2500 then "-"
+             else if cp = 0x2502 then "|"
+             else
+               match mono_ascii cp with
+               | Some ascii -> String.sub ascii 0 1
+               | None -> "?"
+           in
+           let width = text_width text in
+           if width <= 0 then ""
+           else cell ^ String.make (width - 1) ' ')
+  |> String.concat ""
+
 (* splash.ts entrySplashLayout: stages label -> leaf -> version ->
    progressively longer paths (…/b/c) -> full detail, stopping at
    the first stage that does not fit (no backfilling). Label in
@@ -766,7 +878,8 @@ let entry_splash_lines ~width state =
       styled state mini_theme.text_base label
       ^ styled state mini_theme.text_muted metadata
     in
-    [ pad width ""; pad width colored ]
+    let lines = [ pad width ""; pad width colored ] in
+    if state.options.mono then List.map mono_snapshot_text lines else lines
 
 (* splash.rs title(): split_whitespace (Rust Unicode White_Space,
    so NBSP/NEL/ideographic runs collapse too, FEFF does not) joined
@@ -810,6 +923,7 @@ let exit_splash_lines ~width state =
   let body_left = text_width (List.hd mark) + 2 in
   let label = "Continue " in
   let wide = body_left + text_width (label ^ command) <= width in
+  let lines =
   if not wide then
     (* command wraps by char at full width, bold right tone *)
     let rec wrap text acc =
@@ -872,9 +986,14 @@ let exit_splash_lines ~width state =
       go 0;
       Buffer.contents buf
     in
+    (* height = top(1) + max(mark rows, 2): the mono "[O]" mark
+       is one row, so the Continue row sits under a blank mark
+       cell instead of dropping with the second logo row *)
     let rows =
-      List.mapi
-        (fun index row ->
+      List.init (max (List.length mark) 2) (fun index ->
+          let row =
+            match List.nth_opt mark index with Some row -> row | None -> ""
+          in
           let side =
             if index = 0 then
               styled state mini_theme.text_muted "Session  "
@@ -886,21 +1005,47 @@ let exit_splash_lines ~width state =
                   ~fg:mini_theme.text_base ~bold:true command
             else ""
           in
-          pad width (draw row ^ "  " ^ side))
-        mark
+          let drawn = draw row in
+          pad width
+            (drawn
+            ^ String.make (max 0 (body_left - text_width drawn)) ' '
+            ^ side))
     in
-    (* height = top(1) + max(mark rows, 2) *)
     pad width "" :: rows
+  in
+  if state.options.mono then List.map mono_snapshot_text lines else lines
 
-(* entry.body.ts: user "› text" (mono "> text"), assistant markdown
-   as-is, reasoning "Thinking:" mark, system trimmed. *)
+(* entry.body.ts / cli-rs scrollback.rs entry_body: user
+   "› text" (mono "> text") behind any leading newlines,
+   assistant markdown as-is, reasoning "Thinking:" mark (the
+   rest trim_start-ed, one space after the mark), system/error
+   trimmed with a mono prefix glyph, tool mono_tool_text.
+   Trims are Rust str::trim (NBSP/NEL count, FEFF does not).
+   Mono: assistant/reasoning stream through mono_text, the
+   static kinds through the snapshot cell map after wrapping. *)
 let entry_lines ~width ~mono entry =
   let raw = clean_text entry.text in
+  let leading_newlines text =
+    let rec count i =
+      if i < String.length text && text.[i] = '\n' then count (i + 1) else i
+    in
+    let n = count 0 in
+    (String.sub text 0 n, String.sub text n (String.length text - n))
+  in
+  let trim_start_rust text =
+    let rec drop = function
+      | (cp, _) :: rest when Fuzzy.is_rust_whitespace cp -> drop rest
+      | rest -> rest
+    in
+    Tui_util.codepoints text |> drop |> List.map snd |> String.concat ""
+  in
   let body =
     match entry.kind with
     | User ->
-        if trim raw = "" then ""
-        else (if mono then "> " else "› ") ^ raw
+        if trim_rust raw = "" then ""
+        else
+          let lead, rest = leading_newlines raw in
+          lead ^ (if mono then "> " else "› ") ^ rest
     | Reasoning ->
         let clean =
           let needle = "[REDACTED]" in
@@ -919,11 +1064,23 @@ let entry_lines ~width ~mono entry =
           strip raw
         in
         if clean = "" then ""
-        else if String.length clean >= 9 && String.sub clean 0 9 = "Thinking:"
-        then clean
-        else clean
-    | System | Summary -> trim raw
-    | Assistant | Tool | Error_entry -> raw
+        else
+          let lead, rest = leading_newlines clean in
+          if String.length rest >= 9 && String.sub rest 0 9 = "Thinking:"
+          then
+            lead ^ "Thinking: "
+            ^ trim_start_rust
+                (String.sub rest 9 (String.length rest - 9))
+          else clean
+    | System | Error_entry -> mono_prefix (trim_rust raw) mono
+    | Summary -> trim_rust raw
+    | Tool -> mono_tool_text raw mono
+    | Assistant -> raw
+  in
+  let body =
+    if mono && (entry.kind = Assistant || entry.kind = Reasoning) then
+      mono_text body
+    else body
   in
   if body = "" then []
   else
@@ -943,6 +1100,12 @@ let entry_lines ~width ~mono entry =
              Tui_util.wrap_rows (max 1 width) line
              |> List.map (fun (a, b) -> String.sub line a (b - a)))
     |> List.map (fun line ->
+           let line =
+             if
+               mono && entry.kind <> Assistant && entry.kind <> Reasoning
+             then mono_snapshot_text line
+             else line
+           in
            pad width (Tui_theme.style ~enabled ~fg line))
 
 let scrollback_lines ~width state =
@@ -1296,10 +1459,13 @@ let footer_statusline_policy ~width ~mono ?status ?escape ?(work = [])
         let ellipsis = if mono then "..." else "\u{2026}" in
         let text =
           if text_width name - text_width ellipsis > cells then
-            (* Locale.takeWidth(name, cells).trimEnd() + ellipsis *)
+            (* take_width(name, cells).trim_end() + ellipsis:
+               cli-rs status.rs trims the Rust White_Space set
+               (NEL counts, FEFF does not), not the JS trimEnd
+               set footer.width.ts uses *)
             let taken = Tui_util.take_width name cells in
             let rec drop = function
-              | (cp, _) :: rest when Tui_util.is_js_whitespace cp ->
+              | (cp, _) :: rest when Fuzzy.is_rust_whitespace cp ->
                   drop rest
               | rest -> rest
             in

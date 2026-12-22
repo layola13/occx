@@ -472,7 +472,9 @@ let utf16_length text =
    chars (codepoints), not graphemes or display width, so a
    wide-char label keeps max-1 chars and the tabbed threshold
    sums char counts + 3 per tab. Overlong labels trim trailing
-   whitespace before the ellipsis. *)
+   whitespace before the ellipsis: head.trim_end() is the Rust
+   White_Space set (NEL counts, FEFF does not), matching the
+   char count above, not the JS trimEnd set form.tsx uses. *)
 let label_char_count label = List.length (Tui_util.codepoints label)
 
 let truncate_label max label =
@@ -483,7 +485,7 @@ let truncate_label max label =
       List.filteri (fun i _ -> i < max - 1) chars
     in
     let rec trim = function
-      | (cp, _) :: rest when Tui_util.is_js_whitespace cp -> trim rest
+      | (cp, _) :: rest when Fuzzy.is_rust_whitespace cp -> trim rest
       | rest -> rest
     in
     (head |> List.rev |> trim |> List.rev |> List.map snd
