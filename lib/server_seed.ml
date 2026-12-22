@@ -36,8 +36,8 @@ let builtin_commands =
     ("goal", Some "keep working until an objective is met [pause|resume|clear]");
     ( "automation",
       Some
-        "create an automation, or list, pause, resume and delete \
-         this project's automations" );
+        "create an automation, or list, update, pause, resume and \
+         delete this project's automations" );
   ]
 
 let command_info name description =
@@ -336,10 +336,12 @@ let commands_with ?(plugin_commands = []) ~entries ~mcp_prompts (config : Config
               if key = name then (key, description) else (key, value))
             acc
         else acc @ [ (name, description) ])
-      ((if Plugin.builtin_enabled_of_config config "opencode.goal" then
-          builtin_commands
-        else
-          List.filter (fun (name, _) -> name <> "goal") builtin_commands)
+      ((builtin_commands
+        |> List.filter (fun (name, _) ->
+               (name <> "goal"
+                || Plugin.builtin_enabled_of_config config "opencode.goal")
+               && (name <> "automation"
+                   || config.Config.automations <> Some false)))
       @ mcp_commands)
       (configured @ plugin_commands)
   in
