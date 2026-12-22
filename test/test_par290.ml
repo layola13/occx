@@ -100,8 +100,12 @@ let () =
     && not (contains links "ma@@b\027")
     && not (contains links "ma@\027")
     && contains links "mfoo@bar.baz\027");
-  check "email single label domain"
-    (contains (mdc "<foo@bar>") "mfoo@bar\027");
+  (* par412: the domain needs a dot, so a single-label domain
+     is literal text, not a mailto link; this expectation was
+     left red by that change and is corrected here (par444) *)
+  check "email single label domain not link"
+    (not (contains (mdc "<foo@bar>") "mfoo@bar\027")
+    && contains (md "<foo@bar>") "<foo@bar>");
   check "email hyphen label edge not link"
     (not (contains (mdc "<foo@-bar.baz>") "mfoo@-bar.baz\027"));
 
