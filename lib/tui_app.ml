@@ -8448,7 +8448,16 @@ let plugins_dialog state ?filter ?selected () =
             (if entry.updating then Some "updating"
              else Tui_feature.plugin_footer entry)
           ~footer_danger:(entry.status = "failed")
-          ?gutter:(if entry.status = "failed" then Some "x" else None)
+          (* plugins.tsx footerColor: outdated reads feedback
+             info (a failed row keeps the error color) *)
+          ~footer_info:(entry.outdated && entry.status <> "failed")
+          (* plugins.tsx gutter: an updating plugin shows the
+             spinner (the ◐ sentinel the row renderers turn
+             into a spinner frame), ahead of the failed x *)
+          ?gutter:
+            (if entry.updating then Some "\u{25d0}"
+             else if entry.status = "failed" then Some "x"
+             else None)
           ())
       entries
   in
@@ -27816,7 +27825,8 @@ let image_of_state state =
           base_lines state
       | Some (_, dialog) ->
           Tui_pixel.select_image ~new_designs:(new_designs state)
-            ~base:
+            ~frame:state.live.frame
+            ~animations:state.sidebar.animations ~base:
               (dim_base_lines
                  {
                    state with
