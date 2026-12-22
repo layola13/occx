@@ -12653,7 +12653,7 @@ let form_lines ?color ~width state (view : Form_present.view) =
                   ];
               ]
           else
-            let rows = Form_present.rows field in
+            let rows = Form_present.rows_of view field in
             let answer = Form_present.answer_of view field.key in
             let picked value =
               match answer with
@@ -12714,16 +12714,21 @@ let form_lines ?color ~width state (view : Form_present.view) =
             in
             let custom_rows =
               if Form_present.has_custom field then
+                let input = Form_present.custom_input view field in
                 option_row (List.length rows)
-                  (if view.text = "" then (I18n.tr "Type your own answer")
-                   else view.text)
+                  (if input = "" then (I18n.tr "Type your own answer")
+                   else input)
                   None
                   (match answer with
                    | Some (Json.String value) ->
-                       value = view.text && view.text <> ""
+                       value = input && input <> ""
                    | Some (Json.Array values) ->
-                       List.mem (Json.String view.text) values
-                   | _ -> false)
+                       List.mem (Json.String input) values
+                       || (view.editing
+                           && view.selected = List.length rows)
+                   | _ ->
+                       field.type_ = "multiselect" && view.editing
+                       && view.selected = List.length rows)
               else []
             in
             heading @ [ blank ] @ option_rows @ custom_rows
@@ -12837,7 +12842,7 @@ let form_mouse_step state kind ~x ~y =
                   (* heading row always renders
                      (description ?? label) *)
                   let heading = 2 (* heading + blank *) in
-                  let rows = Form_present.rows field in
+                  let rows = Form_present.rows_of view field in
                   let rec go index at = function
                     | [] ->
                         if
@@ -19816,7 +19821,7 @@ let form_cursor state =
                   form_top + body_top )
             else if view.editing && Form_present.has_custom field
             then
-              let rows = Form_present.rows field in
+              let rows = Form_present.rows_of view field in
               let spans =
                 List.fold_left
                   (fun acc (_, _, description) ->

@@ -39,12 +39,16 @@ let present ~session_id ~title ~fields ~timeout_ms =
 (* routes/session/form.tsx FormPrompt view state: the form
    replaces the prompt in the session route (not a dialog).
    Single boolean/options field submits directly; multi-field
-   forms get field tabs plus a Submit review tab. *)
+   forms get field tabs plus a Submit review tab. [custom] is
+   form.tsx store.custom: the per-field custom-answer text,
+   kept across tab switches and option picks; [text] is the
+   current field's textarea buffer (textual or custom edit). *)
 type view = {
   view_title : string;
   view_fields : field list;
   tab : int; (* fields index, or List.length fields = review *)
   answers : (string * Json.t) list;
+  custom : (string * string) list;
   selected : int;
   editing : bool; (* custom-answer textarea focused *)
   text : string; (* textual / custom input *)
@@ -54,11 +58,15 @@ type view = {
 type view_key =
   | Tab_key
   | Shift_tab_key
+  | Left_key
+  | Right_key
   | Up_key
   | Down_key
   | Enter_key
   | Space_key
   | Escape_key
+  | Ctrl_c_key
+  | Ctrl_d_key
   | Backspace_key
   | Char_key of string
 
@@ -97,44 +105,106 @@ let current_field view = List.nth_opt view.view_fields view.tab
 
 let answer_of view key = List.assoc_opt key view.answers
 
+let custom_input view (field : field) =
+  Option.value (List.assoc_opt field.key view.custom) ~default:""
+
+let set_custom view key value =
+  {
+    view with
+    custom =
+      (key, value) :: List.filter (fun (k, _) -> k <> key) view.custom;
+  }
+
+(* form.tsx rows memo: a multiselect answer carrying values
+   outside the configured options (defaults, earlier custom
+   picks) grows extra rows for them, except the value currently
+   held in the custom input, which the custom row represents. *)
+let rows_of view (field : field) =
+  let configured = rows field in
+  if field.type_ <> "multiselect" then configured
+  else
+    match answer_of view field.key with
+    | Some (Json.Array values) ->
+        let known =
+          List.map (fun (value, _, _) -> value) configured
+        in
+        let extra =
+          List.filter_map
+            (fun value ->
+              match value with
+              | Json.String item
+                when (not (List.mem value known))
+                     && item <> custom_input view field ->
+                  Some (value, item, None)
+              | _ -> None)
+            values
+        in
+        configured @ extra
+    | _ -> configured
+
+let field_of view key =
+  List.find_opt (fun (field : field) -> field.key = key) view.view_fields
+
+(* form.tsx answer(): an empty multiselect answer on an optional
+   field is stored as undefined (omitted from the reply), not []. *)
 let set_answer view key value =
+  let drop =
+    match (field_of view key, value) with
+    | Some field, Json.Array [] ->
+        field.type_ = "multiselect" && not field.required
+    | _ -> false
+  in
   {
     view with
     answers =
-      (key, value)
-      :: List.filter (fun (k, _) -> k <> key) view.answers;
+      (if drop then [] else [ (key, value) ])
+      @ List.filter (fun (k, _) -> k <> key) view.answers;
+    error = "";
+  }
+
+let remove_answer view key =
+  {
+    view with
+    answers = List.filter (fun (k, _) -> k <> key) view.answers;
     error = "";
   }
 
 let field_label (field : field) =
   Option.value field.title ~default:field.key
 
+(* util/form.ts formSelected: array answers select row 0; an
+   unmatched string answer on a custom field selects the custom
+   row; anything else unmatched selects row 0. *)
 let selected_for view (field : field) =
   match answer_of view field.key with
-  | None -> 0
+  | None | Some (Json.Array _) -> 0
   | Some value ->
       let rec find i = function
-        | [] -> if has_custom field then List.length (rows field) else 0
+        | [] -> if has_custom field then List.length (rows_of view field) else 0
         | (row_value, _, _) :: rest ->
             if row_value = value then i else find (i + 1) rest
       in
-      find 0 (rows field)
+      find 0 (rows_of view field)
 
 let text_for view (field : field) =
-  match answer_of view field.key with
-  | Some (Json.String value)
-    when textual field
-         || not
-              (List.exists
-                 (fun (row_value, _, _) -> row_value = Json.String value)
-                 (rows field)) ->
-      value
-  | Some (Json.Number value) -> value
-  | _ -> Option.value field.default ~default:""
+  if textual field then
+    match List.assoc_opt field.key view.custom with
+    | Some text -> text
+    | None -> (
+        match answer_of view field.key with
+        | Some (Json.String value) -> value
+        | Some (Json.Number value) -> value
+        | _ -> Option.value field.default ~default:"")
+  else custom_input view field
 
 let focus_tab view tab =
   let count = List.length view.view_fields in
-  let tab = ((tab mod (count + 1)) + count + 1) mod (count + 1) in
+  (* form.tsx tabs(): a single field has one tab, so tab/left/
+     right navigation stays on it instead of reaching review *)
+  let tab =
+    if single view then 0
+    else ((tab mod (count + 1)) + count + 1) mod (count + 1)
+  in
   let view = { view with tab; editing = false; error = "" } in
   match current_field view with
   | None -> view
@@ -159,12 +229,31 @@ let create_view ~title ~fields =
             else Some (field.key, Json.String default))
       fields
   in
+  (* util/form.ts formInitialValues custom: a string-options
+     custom field whose default is not a configured option
+     starts with that default in the custom input. *)
+  let custom =
+    List.filter_map
+      (fun (field : field) ->
+        match field.default with
+        | Some default
+          when field.type_ = "string" && field.options <> []
+               && field.custom
+               && not
+                    (List.exists
+                       (fun (value, _, _) -> value = default)
+                       field.options) ->
+            Some (field.key, default)
+        | _ -> None)
+      fields
+  in
   focus_tab
     {
       view_title = title;
       view_fields = fields;
       tab = 0;
       answers;
+      custom;
       selected = 0;
       editing = false;
       text = "";
@@ -172,23 +261,78 @@ let create_view ~title ~fields =
     }
     0
 
-let answered_count view =
-  List.length
-    (List.filter
-       (fun (field : field) -> answer_of view field.key <> None)
-       view.view_fields)
+(* util/form.ts formValidateValue, over the field data this
+   presenter carries (length/pattern/format/range constraints
+   are not part of [field]; see form_elicitation). *)
+let validate_field view (field : field) =
+  match answer_of view field.key with
+  | None -> if field.required then Some "Answer required" else None
+  | Some value ->
+      if
+        field.required
+        && (value = Json.String "" || value = Json.Array [])
+      then
+        Some
+          (if field.type_ = "multiselect" then
+             "Select at least one option"
+           else "Answer required")
+      else if field.type_ = "string" then
+        match value with
+        | Json.String text ->
+            if
+              field.options <> [] && not field.custom
+              && not
+                   (List.exists
+                      (fun (option, _, _) -> option = text)
+                      field.options)
+            then Some "Select an available option"
+            else None
+        | _ -> Some "Expected text"
+      else if field.type_ = "number" || field.type_ = "integer" then
+        match value with
+        | Json.Number text -> (
+            match float_of_string_opt text with
+            | None -> Some "Expected a number"
+            | Some number ->
+                if field.type_ = "integer" && not (Float.is_integer number)
+                then Some "Expected an integer"
+                else None)
+        | _ -> Some "Expected a number"
+      else if field.type_ = "boolean" then
+        match value with
+        | Json.Bool _ -> None
+        | _ -> Some "Expected yes or no"
+      else
+        match value with
+        | Json.Array values ->
+            if
+              (not field.custom)
+              && List.exists
+                   (fun item ->
+                     not
+                       (List.exists
+                          (fun (option, _, _) ->
+                            Json.String option = item)
+                          field.options))
+                   values
+            then Some "Select only available options"
+            else None
+        | _ -> Some "Expected selections"
 
 let validate view =
   List.find_map
-    (fun (field : field) ->
-      match answer_of view field.key with
-      | None -> if field.required then Some "Answer required" else None
-      | Some (Json.String "") when field.required ->
-          Some "Answer required"
-      | Some (Json.Array []) when field.required ->
-          Some "Select at least one option"
-      | _ -> None)
+    (fun (field : field) -> validate_field view field)
     view.view_fields
+
+(* form.tsx answered/completed: a field counts only when its
+   current answer validates. *)
+let answered_count view =
+  List.length
+    (List.filter
+       (fun (field : field) ->
+         answer_of view field.key <> None
+         && validate_field view field = None)
+       view.view_fields)
 
 let advance view =
   if single view then
@@ -216,58 +360,189 @@ let toggle_multi view (field : field) value =
   in
   set_answer view field.key (Json.Array values)
 
-(* form.tsx submitInput: tab/shift-tab commit the in-progress
-   text/custom entry before switching fields, never discard it *)
-let commit_text view =
-  match current_field view with
-  | None -> view
-  | Some field ->
-      if textual field then
-        let text = String.trim view.text in
-        if field.type_ = "number" || field.type_ = "integer" then
-          match float_of_string_opt text with
-          | Some number
-            when field.type_ <> "integer" || Float.is_integer number ->
-              set_answer view field.key
-                (Json.Number
-                   (if Float.is_integer number then
-                      string_of_int (int_of_float number)
-                    else string_of_float number))
-          | _ -> view
-        else set_answer view field.key (Json.String view.text)
-      else if view.editing then
-        if field.type_ = "multiselect" then
-          let view =
-            if String.trim view.text = "" then view
-            else
-              toggle_multi view field
-                (Json.String (String.trim view.text))
-          in
-          { view with editing = false }
-        else
-          {
-            (set_answer view field.key (Json.String view.text)) with
-            editing = false;
-          }
-      else view
+(* util/form.ts formSetMultiselectCustom: replace the previous
+   custom value in the selection with [next] (empty removes it),
+   never duplicate. *)
+let set_multiselect_custom view (field : field) next =
+  let previous = custom_input view field in
+  let values =
+    match answer_of view field.key with
+    | Some (Json.Array values) -> values
+    | _ -> []
+  in
+  let values =
+    if previous = "" then values
+    else List.filter (fun v -> v <> Json.String previous) values
+  in
+  let values =
+    if next <> "" && not (List.mem (Json.String next) values) then
+      values @ [ Json.String next ]
+    else values
+  in
+  set_answer view field.key (Json.Array values)
 
-let rec step_view view key =
+(* form.tsx updateCustom: typing in the custom textarea updates
+   the answer live, so closing the edit (esc/up) keeps the typed
+   answer instead of discarding it. *)
+let update_custom view (field : field) text =
+  if custom_input view field = text && view.text = text then view
+  else
+    let view =
+      if field.type_ = "multiselect" then
+        set_multiselect_custom view field text
+      else if text = "" then remove_answer view field.key
+      else set_answer view field.key (Json.String text)
+    in
+    { (set_custom view field.key text) with text }
+
+let custom_picked view (field : field) =
+  let input = custom_input view field in
+  if input = "" then false
+  else
+    match answer_of view field.key with
+    | Some (Json.Array values) -> List.mem (Json.String input) values
+    | Some value -> value = Json.String input
+    | None -> false
+
+(* form.tsx commitInput: commit the trimmed textarea text.
+   Returns (view, ok); on a validation error the view carries
+   the error and the caller stays (tab) or still leaves
+   backwards (shift-tab). *)
+let commit_input view =
+  match current_field view with
+  | None -> (view, false)
+  | Some field ->
+      let text = String.trim view.text in
+      let is_textual = textual field in
+      let is_multi = field.type_ = "multiselect" in
+      if text = "" then
+        if is_multi && not is_textual then
+          let view = set_multiselect_custom view field "" in
+          ({ (set_custom view field.key "") with editing = false }, true)
+        else if field.required then
+          ({ view with error = "Answer required" }, false)
+        else
+          let view = remove_answer view field.key in
+          ({ (set_custom view field.key "") with editing = false }, true)
+      else
+        let committed =
+          if is_textual && (field.type_ = "number" || field.type_ = "integer")
+          then
+            match float_of_string_opt text with
+            | None -> Error "Expected a number"
+            | Some number ->
+                if
+                  field.type_ = "integer"
+                  && not (Float.is_integer number)
+                then Error "Expected an integer"
+                else
+                  Ok
+                    (set_answer view field.key
+                       (Json.Number
+                          (if Float.is_integer number then
+                             string_of_int (int_of_float number)
+                           else string_of_float number)))
+          else if is_multi && not is_textual then
+            Ok (set_multiselect_custom view field text)
+          else Ok (set_answer view field.key (Json.String text))
+        in
+        (match committed with
+         | Error error -> ({ view with error }, false)
+         | Ok view ->
+             (* a committed value that is a configured string
+                option is not a custom answer *)
+             let configured =
+               field.type_ = "string"
+               && List.exists
+                    (fun (option, _, _) -> option = text)
+                    field.options
+             in
+             let view =
+               set_custom view field.key (if configured then "" else text)
+             in
+             ({ view with editing = false; text }, true))
+
+(* form.tsx submitInput: tab/shift-tab/return on a textarea.
+   A failed commit blocks forward motion only. *)
+let submit_input view direction =
+  let view, ok = commit_input view in
+  if not ok then
+    if direction < 0 then focus_tab view (view.tab - 1) else view
+  else if single view then view
+  else focus_tab view (view.tab + direction)
+
+(* form.tsx pick: validate, answer, then reply (single) or
+   advance to the next tab. *)
+let pick view (field : field) value =
+  let candidate = set_answer view field.key value in
+  match validate_field candidate field with
+  | Some error -> ({ view with error }, None)
+  | None -> advance candidate
+
+(* form.tsx selectOption: enter/space/digit/mouse-up on a row. *)
+let select_option_at view (field : field) =
+  let field_rows = rows_of view field in
+  if has_custom field && view.selected = List.length field_rows then
+    if field.type_ <> "multiselect" then
+      ({ view with editing = true; text = custom_input view field }, None)
+    else if custom_picked view field then
+      (toggle_multi view field (Json.String (custom_input view field)), None)
+    else
+      ({ view with editing = true; text = custom_input view field }, None)
+  else
+    match List.nth_opt field_rows view.selected with
+    | None -> (view, None)
+    | Some (value, _, _) ->
+        if field.type_ = "multiselect" then
+          (toggle_multi view field value, None)
+        else pick view field value
+
+let step_view view key =
+  let field = current_field view in
+  let is_textual =
+    match field with Some field -> textual field | None -> false
+  in
+  (* form.tsx keymap layers: the editing/textual layer
+     (priority 1) owns escape/tab/shift-tab/up/return and
+     prompt.clear (ctrl+c); the plain layer owns app.exit
+     (ctrl+c/ctrl+d), left/h, right/l, tab/shift-tab and, per
+     stage, digits/up/down/j/k/return/space/escape. *)
   match key with
   | Escape_key ->
-      if view.editing then ({ view with editing = false }, None)
+      if view.editing && not is_textual then
+        ({ view with editing = false }, None)
+      else (view, Some Cancelled)
+  | Ctrl_c_key ->
+      if view.editing || is_textual then
+        if view.text <> "" then
+          (* prompt.clear: clear the textarea; a custom edit
+             live-updates the answer to empty, a textual field
+             keeps its committed answer until the next commit *)
+          let view =
+            match field with
+            | Some field when view.editing && not is_textual ->
+                update_custom view field ""
+            | _ -> { view with text = "" }
+          in
+          (view, None)
+        else if is_textual then (view, Some Cancelled)
+        else ({ view with editing = false }, None)
+      else (view, Some Cancelled)
+  | Ctrl_d_key ->
+      if view.editing || is_textual then (view, None)
       else (view, Some Cancelled)
   | Tab_key ->
-      if single view then (view, None)
-      else
-        let view = commit_text view in
-        (focus_tab view (view.tab + 1), None)
+      if view.editing || is_textual then (submit_input view 1, None)
+      else (focus_tab view (view.tab + 1), None)
   | Shift_tab_key ->
-      if single view then (view, None)
-      else
-        let view = commit_text view in
-        (focus_tab view (view.tab - 1), None)
+      if view.editing || is_textual then (submit_input view (-1), None)
+      else (focus_tab view (view.tab - 1), None)
+  | Left_key | Char_key "h" when not view.editing && not is_textual ->
+      (focus_tab view (view.tab - 1), None)
+  | Right_key | Char_key "l" when not view.editing && not is_textual ->
+      (focus_tab view (view.tab + 1), None)
   | _ -> (
-      match current_field view with
+      match field with
       | None -> (
           (* review / Submit tab *)
           match key with
@@ -277,9 +552,9 @@ let rec step_view view key =
               | None -> (view, Some (Answered view.answers)))
           | _ -> (view, None))
       | Some field ->
+          let field_rows = rows_of view field in
           let row_count =
-            List.length (rows field)
-            + if has_custom field then 1 else 0
+            List.length field_rows + if has_custom field then 1 else 0
           in
           let move delta =
             if row_count = 0 then view
@@ -291,92 +566,75 @@ let rec step_view view key =
                   mod row_count;
               }
           in
+          let edit_text text =
+            if view.editing && not is_textual then
+              update_custom view field text
+            else { view with text }
+          in
           (match key with
-          | Up_key -> (move (-1), None)
-          | Down_key -> (move 1, None)
-          | Char_key "k" when not (textual field) && not view.editing ->
+          | Up_key ->
+              if view.editing && not is_textual then
+                (* leave the custom edit upwards (single-line
+                   buffer: the cursor is always on the top row);
+                   on the first row there is nowhere to leave to *)
+                if view.selected = 0 then (view, None)
+                else
+                  ( { view with
+                      editing = false;
+                      selected = view.selected - 1;
+                    },
+                    None )
+              else if is_textual then (view, None)
+              else (move (-1), None)
+          | Down_key ->
+              if view.editing || is_textual then (view, None)
+              else (move 1, None)
+          | Char_key "k" when not is_textual && not view.editing ->
               (move (-1), None)
-          | Char_key "j" when not (textual field) && not view.editing ->
+          | Char_key "j" when not is_textual && not view.editing ->
               (move 1, None)
           | Char_key digit
-            when (not (textual field)) && not view.editing
+            when (not is_textual) && not view.editing
                  && String.length digit = 1
                  && digit.[0] >= '1' && digit.[0] <= '9' ->
               let index = Char.code digit.[0] - Char.code '1' in
               if index < row_count then
-                step_view { view with selected = index } Enter_key
+                select_option_at { view with selected = index } field
               else (view, None)
-          | Backspace_key when textual field || view.editing ->
-              ({ view with text = drop_last view.text }, None)
-          | Space_key when textual field || view.editing ->
-              ({ view with text = view.text ^ " " }, None)
-          | Char_key text when textual field || view.editing ->
-              ({ view with text = view.text ^ text }, None)
-          | Space_key when field.type_ = "multiselect" -> (
-              match List.nth_opt (rows field) view.selected with
-              | Some (value, _, _) -> (toggle_multi view field value, None)
-              | None -> (view, None))
+          | Backspace_key when is_textual || view.editing ->
+              (edit_text (drop_last view.text), None)
+          | Space_key when is_textual || view.editing ->
+              (edit_text (view.text ^ " "), None)
+          | Char_key text when is_textual || view.editing ->
+              (edit_text (view.text ^ text), None)
+          | Space_key when field.type_ = "multiselect" ->
+              select_option_at view field
+          | Char_key text
+            when has_custom field
+                 && (view.selected = List.length field_rows
+                     (* paste: a multi-grapheme chunk jumps to the
+                        custom row from anywhere (pasteCustom) *)
+                     || List.length (Tui_util.graphemes text) > 1) ->
+              (* typing on the custom row starts the edit with
+                 that character (keymap interceptor) *)
+              let view =
+                {
+                  view with
+                  selected = List.length field_rows;
+                  editing = true;
+                  text = custom_input view field;
+                }
+              in
+              (update_custom view field (view.text ^ text), None)
           | Enter_key ->
-              if textual field then
+              if is_textual then (submit_input view 1, None)
+              else if view.editing then
                 let text = String.trim view.text in
-                if field.required && text = "" then
-                  ({ view with error = "Answer required" }, None)
-                else if
-                  field.type_ = "number" || field.type_ = "integer"
-                then
-                  match float_of_string_opt text with
-                  | None ->
-                      ({ view with error = "Expected a number" }, None)
-                  | Some number ->
-                      if
-                        field.type_ = "integer"
-                        && not (Float.is_integer number)
-                      then
-                        ( { view with error = "Expected an integer" },
-                          None )
-                      else
-                        advance
-                          (set_answer view field.key
-                             (Json.Number
-                                (if Float.is_integer number then
-                                   string_of_int (int_of_float number)
-                                 else string_of_float number)))
-                else
-                  advance
-                    (set_answer view field.key (Json.String view.text))
-              else if
-                has_custom field
-                && view.selected = List.length (rows field)
-              then
-                if not view.editing then
-                  ({ view with editing = true; text = text_for view field }, None)
-                else if field.type_ = "multiselect" then
-                  let view =
-                    if String.trim view.text = "" then view
-                    else
-                      toggle_multi view field
-                        (Json.String (String.trim view.text))
-                  in
-                  ({ view with editing = false }, None)
-                else
-                  advance
-                    {
-                      (set_answer view field.key
-                         (Json.String view.text))
-                      with
-                      editing = false;
-                    }
-              else if field.type_ = "multiselect" then
-                (* form.tsx selectOption toggles; advancing is
-                   tab/right to the next field or Submit review *)
-                (match List.nth_opt (rows field) view.selected with
-                 | Some (value, _, _) -> (toggle_multi view field value, None)
-                 | None -> (view, None))
-              else (
-                match List.nth_opt (rows field) view.selected with
-                | Some (value, _, _) ->
-                    advance (set_answer view field.key value)
-                | None -> (view, None))
+                let view, ok = commit_input view in
+                if (not ok) || field.type_ = "multiselect" || text = ""
+                then (view, None)
+                else advance view
+              else select_option_at view field
           | _ -> (view, None)))
 
 let action_label view =
@@ -386,55 +644,72 @@ let action_label view =
     | None -> "submit"
     | Some field ->
         if field.type_ = "multiselect" then
-          if view.editing then "done"
-          else if has_custom field
-                  && view.selected = List.length (rows field)
-                  && view.text = "" then "edit"
+          let other =
+            has_custom field
+            && view.selected = List.length (rows_of view field)
+          in
+          if other && view.editing then "done"
+          else if other && custom_input view field = "" then "edit"
           else "toggle"
         else if single view then "submit"
         else "confirm"
 
+(* form.tsx review row: the validation error replaces the
+   value; an unanswered optional field is "(not answered)". *)
 let display_value view (field : field) =
-  match answer_of view field.key with
-  | None -> if field.required then "(required)" else "(not answered)"
-  | Some (Json.Array values) ->
-      if values = [] then "(none)"
-      else
-        String.concat ", "
-          (List.map
-             (fun value ->
-               match
-                 List.find_opt
-                   (fun (row_value, _, _) -> row_value = value)
-                   (rows field)
-               with
-               | Some (_, label, _) -> label
-               | None -> (
-                   match value with
-                   | Json.String s -> s
-                   | Json.Bool b -> string_of_bool b
-                   | Json.Number n -> n
-                   | _ -> ""))
-             values)
-  | Some value -> (
-      match
-        List.find_opt
-          (fun (row_value, _, _) -> row_value = value)
-          (rows field)
-      with
-      | Some (_, label, _) -> label
-      | None -> (
-          match value with
-          | Json.String s -> s
-          | Json.Bool b -> string_of_bool b
-          | Json.Number n -> n
-          | _ -> ""))
+  match validate_field view field with
+  | Some error -> error
+  | None -> (
+      match answer_of view field.key with
+      | None -> "(not answered)"
+      | Some (Json.Array values) ->
+          if values = [] then "(none)"
+          else
+            String.concat ", "
+              (List.map
+                 (fun value ->
+                   match
+                     List.find_opt
+                       (fun (row_value, _, _) -> row_value = value)
+                       (rows field)
+                   with
+                   | Some (_, label, _) -> label
+                   | None -> (
+                       match value with
+                       | Json.String s -> s
+                       | Json.Bool b -> string_of_bool b
+                       | Json.Number n -> n
+                       | _ -> ""))
+                 values)
+      | Some value -> (
+          match
+            List.find_opt
+              (fun (row_value, _, _) -> row_value = value)
+              (rows field)
+          with
+          | Some (_, label, _) -> label
+          | None -> (
+              match value with
+              | Json.String s -> s
+              | Json.Bool b -> string_of_bool b
+              | Json.Number n -> n
+              | _ -> "")))
 
 (* form.tsx mouse layer: option onMouseMove/onMouseDown selects,
    onMouseUp selectOption (the Enter semantics); tab onMouseUp
-   selectTabFromMouse (jump straight to that field / review). *)
+   selectTabFromMouse commits a textual/custom edit first and
+   only moves backwards when that commit fails validation. *)
 let select_option view index = { view with selected = index }
 
-let select_tab view tab = focus_tab view tab
+let select_tab view tab =
+  let is_textual =
+    match current_field view with
+    | Some field -> textual field
+    | None -> false
+  in
+  if (not is_textual) && not view.editing then focus_tab view tab
+  else
+    let view, ok = commit_input view in
+    if ok || tab < view.tab then focus_tab view tab else view
 
 let confirm_option view = step_view view Enter_key

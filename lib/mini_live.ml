@@ -783,7 +783,7 @@ let form_view_lines ~width (view : Form_present.view) =
         if Form_present.textual field then
           label @ [ pad_line ("┃ " ^ view.text) ]
         else
-          let rows = Form_present.rows field in
+          let rows = Form_present.rows_of view field in
           let checked value =
             match Form_present.answer_of view field.key with
             | Some (Json.Array values) -> List.mem value values
@@ -1037,7 +1037,11 @@ let step_form_view state key =
         | Mini.Up -> Some Form_present.Up_key
         | Mini.Down -> Some Form_present.Down_key
         | Mini.Enter -> Some Form_present.Enter_key
-        | Mini.Escape | Mini.Ctrl_c -> Some Form_present.Escape_key
+        | Mini.Escape -> Some Form_present.Escape_key
+        | Mini.Ctrl_c -> Some Form_present.Ctrl_c_key
+        | Mini.Ctrl_d -> Some Form_present.Ctrl_d_key
+        | Mini.Left -> Some Form_present.Left_key
+        | Mini.Right -> Some Form_present.Right_key
         | Mini.Backspace -> Some Form_present.Backspace_key
         | Mini.Char " " -> Some Form_present.Space_key
         | Mini.Char text -> Some (Form_present.Char_key text)

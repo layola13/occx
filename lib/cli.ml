@@ -15546,7 +15546,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                                                 option_json ~label
                                                   ~description:desc
                                                   ~checked:(checked value))
-                                              (Form_present.rows field))
+                                              (Form_present.rows_of view field))
                                          ~answer:
                                            (Form_present.display_value view
                                               field))
