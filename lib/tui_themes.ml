@@ -919,7 +919,15 @@ let all_names registry =
   (* system always present: generated, else custom system, else opencode *)
   if List.mem "system" unique then unique else unique @ [ "system" ]
 
-let has_theme registry name = name <> "" && List.mem name (all_names registry)
+(* context/theme.tsx alias: "opencode2" was the new theme's name
+   before it became "opencode" (unless a custom opencode2 exists) *)
+let alias_name registry name =
+  if name = "opencode2" && not (List.mem_assoc "opencode2" registry.custom)
+  then "opencode"
+  else name
+
+let has_theme registry name =
+  name <> "" && List.mem (alias_name registry name) (all_names registry)
 
 (* dialog-theme-list: sorted localeCompare sensitivity base *)
 let theme_list registry =
@@ -940,6 +948,7 @@ let rec resolve registry name mode =
   with Not_found -> Error ("Theme not found: " ^ name)
 
 and resolve_inner registry name mode =
+  let name = alias_name registry name in
   let custom name = List.assoc_opt name registry.custom in
   match name with
   | "system" -> (

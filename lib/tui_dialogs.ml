@@ -225,24 +225,53 @@ let mcp_footer_actions (servers : mcp_server list) focused =
   in
   [ (mcp_toggle_title server, "space") ]
   @ (match server with
-     | Some { error = Some _; _ } -> [ ("view error", "enter") ]
+     (* focusedError: enter starts sign-in for auth-gated
+        integrations instead of showing the auth reason *)
+     | Some { status = "failed"; error = Some _; _ }
+     | Some
+         { status = "needs_auth"; error = Some _; integration_id = None; _ } ->
+         [ ("view error", "enter") ]
      | _ -> [])
 
-let mcp_dialog ?theme ?color_enabled ?initial ?(loading = []) (servers : mcp_server list) =
+let mcp_dialog ?theme ?color_enabled ?initial ?(loading = [])
+    ?(new_designs = true) (servers : mcp_server list) =
   let servers =
     List.stable_sort (fun (a : mcp_server) (b : mcp_server) -> compare a.name b.name) servers
   in
   let options =
     servers
     |> List.map (fun (server : mcp_server) ->
+           (* footerColor: pending/loading muted, connected success
+              (bold span), failed error, needs_auth warning *)
+           let pending =
+             List.mem server.name loading || server.status = "pending"
+           in
            Tui_dialog.make_item ~value:server.name ~title:server.name
              ~footer:(mcp_status_label ~loading:(List.mem server.name loading) server)
+             ~footer_success:(not pending && server.status = "connected")
+             ~footer_bold:(not pending && server.status = "connected")
+             ~footer_danger:(not pending && server.status = "failed")
+             ~footer_warning:(not pending && server.status = "needs_auth")
              ())
   in
-  Tui_dialog.create ?theme ?color_enabled ?current:initial
-    ~kind:Tui_dialog.Commands ~title:(I18n.tr "MCP servers")
-    ~title_placeholder:"Search MCP servers" ~search_in_title:true
-    ~footer_actions:(mcp_footer_actions servers initial) options
+  (* focusTarget=initialServer, no current marker *)
+  let dialog =
+    Tui_dialog.create ?theme ?color_enabled ~new_designs
+      ~kind:Tui_dialog.Commands ~title:(I18n.tr "MCP servers")
+      ~title_placeholder:"Search MCP servers" ~search_in_title:true
+      ~footer_actions:(mcp_footer_actions servers initial) options
+  in
+  match initial with
+  | None -> dialog
+  | Some name ->
+      let rec find index = function
+        | [] -> dialog
+        | (item : Tui_dialog.item) :: rest ->
+            if item.value = name then
+              { dialog with Tui_dialog.selected = index }
+            else find (index + 1) rest
+      in
+      find 0 (Tui_dialog.visible_options dialog)
 
 type mcp_select =
   | Mcp_sign_in of string (* integrationID *)
@@ -298,6 +327,10 @@ let setting ?rich_media_default ?values ?labels ?step ?min_value ?max_value
     keywords;
     opens_picker;
   }
+
+(* dialog-config.tsx Copy behavior default: win32 manual, else select *)
+let copy_behavior_default ~windows =
+  SString (if windows then "manual" else "select")
 
 let bool_values = [ SBool false; SBool true ]
 let bool_labels = [ "off"; "on" ]
@@ -487,7 +520,8 @@ let settings =
     setting ~title:"Copy behavior" ~category:(I18n.tr "Terminal")
       ~path:[ "terminal"; "copy" ]
       ~description:"Whether selecting text copies it"
-      ~default:(SString "select") ~values:(strings [ "manual"; "select" ])
+      ~default:(copy_behavior_default ~windows:Platform.is_windows)
+      ~values:(strings [ "manual"; "select" ])
       ~keywords:[ "selection"; "clipboard" ] ();
     setting ~title:"Developer tools" ~category:"Debug"
       ~path:[ "debug"; "devtools" ]
@@ -506,8 +540,8 @@ let setting_value ?(rich_media = false) stored setting =
       | true, Some value -> value
       | _ -> setting.default)
 
-let setting_display stored setting =
-  let current = setting_value stored setting in
+let setting_display ?(rich_media = false) stored setting =
+  let current = setting_value ~rich_media stored setting in
   match setting.format with
   | Some format -> format current
   | None -> (
@@ -542,8 +576,9 @@ let setting_display stored setting =
 
 (* change(direction): cycle values with wrap, or step clamped;
    None when unchanged (saving/no-op in the original) *)
-let setting_change ?theme_names stored setting direction =
-  let current = setting_value stored setting in
+let setting_change ?theme_names ?(rich_media = false) stored setting
+    direction =
+  let current = setting_value ~rich_media stored setting in
   let choices =
     if setting_id setting = "theme.name" then
       Option.map
@@ -581,23 +616,43 @@ let setting_change ?theme_names stored setting direction =
       | _ -> None)
 
 let config_dialog ?theme ?color_enabled ?current ?selected_id
-    ?(new_designs = true) ~stored () =
+    ?(new_designs = true) ?(rich_media = false) ?theme_name ~stored () =
+  (* value(): theme.name names themes.selected (alias-resolved),
+     not the raw stored config value *)
+  let stored setting =
+    match (setting_id setting, theme_name) with
+    | "theme.name", Some name -> Some (SString name)
+    | _ -> stored setting
+  in
   (* dialog-config.tsx: new designs show the selected setting
      description in the detail area and a DialogSelectChoice
      footer (selected: \xe2\x80\xb9 value \xe2\x80\xba, theme: value \xe2\x86\xb5;
      unselected padded), no current marker, no footer hints.
      Legacy: current marker + change \xe2\x86\x90/\xe2\x86\x92 hint. *)
+  (* selected signal starts at the current index (0 when the
+     current id is absent), so its choice footer is active on
+     open, before any move *)
   let selected_id =
-    match selected_id with Some _ as value -> value | None -> current
+    match selected_id with
+    | Some _ as value -> value
+    | None -> (
+        match current with
+        | Some _ as value -> value
+        | None -> Some (setting_id (List.hd settings)))
   in
   let options =
     settings
     |> List.mapi (fun index setting ->
-           let value = setting_display (stored setting) setting in
+           let value =
+             setting_display ~rich_media (stored setting) setting
+           in
+           (* DialogSelectChoice: active open "  value \xe2\x86\xb5",
+              active cycle "\xe2\x80\xb9 value \xe2\x80\xba", inactive padded;
+              footerOverhang 2 under new designs *)
            let footer =
              if not new_designs then value
              else if selected_id = Some (setting_id setting) then
-               if setting_id setting = "theme.name" then value ^ " \xe2\x86\xb5"
+               if setting.opens_picker then "  " ^ value ^ " \xe2\x86\xb5"
                else "\xe2\x80\xb9 " ^ value ^ " \xe2\x80\xba"
              else "  " ^ value ^ "  "
            in
@@ -605,7 +660,11 @@ let config_dialog ?theme ?color_enabled ?current ?selected_id
              ~value:(string_of_int index) ~title:setting.title
              ~category:setting.category
              ~search_text:(String.concat " " setting.keywords)
-             ~footer ~detail:setting.description ())
+             ~footer
+             ~footer_overhang:(if new_designs then 2 else 0)
+             ?detail:
+               (if new_designs then Some setting.description else None)
+             ())
   in
   let current_index =
     match current with
@@ -619,7 +678,7 @@ let config_dialog ?theme ?color_enabled ?current ?selected_id
         in
         find 0 settings
   in
-  Tui_dialog.create ?theme ?color_enabled
+  Tui_dialog.create ?theme ?color_enabled ~new_designs
     ?current:(if new_designs then None else current_index)
     ~kind:Tui_dialog.Commands ~title:(I18n.tr "Settings")
     ~title_placeholder:"Search settings" ~filter_threshold:0.7

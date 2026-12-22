@@ -31,6 +31,9 @@ type item = {
   detail : string option; (* reserved detail area below the list *)
   gutter : string option; (* marker cell glyph (connect check) *)
   footer_warning : bool; (* footerColor = feedback warning *)
+  footer_success : bool; (* footerColor = feedback success (mcp connected) *)
+  footer_bold : bool; (* footer span TextAttributes.BOLD (mcp connected) *)
+  footer_overhang : int; (* footerOverhang: cells into right padding *)
   row_bg : Tui_theme.color option; (* activeBackground override *)
   row_fg : Tui_theme.color option; (* activeColor override *)
   search_category : string option; (* dialog-model search key: provider/Free *)
@@ -44,7 +47,9 @@ let make_item ?description ?search_description ?footer ?search_footer ?category
     ?(search_text = "") ?(current = false) ?(disabled = false)
     ?(suggested = false) ?(footer_danger = false)
     ?(footer_selected_only = false) ?(details = []) ?detail ?gutter
-    ?(footer_warning = false) ?row_bg ?row_fg ?search_category
+    ?(footer_warning = false) ?(footer_success = false)
+    ?(footer_bold = false) ?(footer_overhang = 0) ?row_bg ?row_fg
+    ?search_category
     ?(free = false) ?(favorite_priority = false) ~value ~title () =
   {
     value;
@@ -64,6 +69,9 @@ let make_item ?description ?search_description ?footer ?search_footer ?category
     detail;
     gutter;
     footer_warning;
+    footer_success;
+    footer_bold;
+    footer_overhang;
     row_bg;
     row_fg;
     search_category;
@@ -1992,9 +2000,12 @@ let render_lines ?color ~width ~height (state : state) =
     let secondary_fg =
       if active then theme.text_action_secondary.focused else theme.text_muted
     in
+    (* DialogSelectRow: footerColor only off the active row *)
     let footer_fg =
-      if item.footer_danger && not active then
-        theme.text_feedback_error.base
+      if active then secondary_fg
+      else if item.footer_danger then theme.text_feedback_error.base
+      else if item.footer_warning then theme.text_feedback_warning.base
+      else if item.footer_success then theme.text_feedback_success.base
       else secondary_fg
     in
     (* legacy rows have no selection bar (1-cell scroll pad) and
@@ -2007,7 +2018,7 @@ let render_lines ?color ~width ~height (state : state) =
     let title_col = dialog_list_inset in
     let footer_text = Option.value footer ~default:"" in
     let title_budget =
-      box_width - title_col - dialog_list_inset
+      box_width - title_col - dialog_list_inset + item.footer_overhang
       - (if footer_text = "" then 0 else text_width footer_text + 1)
     in
     let title_visible = truncate (max 0 title_budget) item.title in
@@ -2022,7 +2033,9 @@ let render_lines ?color ~width ~height (state : state) =
       title_col + text_width title_visible + text_width description_visible
     in
     let gap =
-      max 0 (box_width - dialog_list_inset - text_width footer_text - used)
+      max 0
+        (box_width - dialog_list_inset + item.footer_overhang
+        - text_width footer_text - used)
     in
     dialog_line
       [
@@ -2036,7 +2049,9 @@ let render_lines ?color ~width ~height (state : state) =
         ( text_width description_visible,
           styled ?color state ~fg:secondary_fg ~bg:row_bg description_visible );
         (gap, styled ?color state ~bg:row_bg (String.make gap ' '));
-        (text_width footer_text, styled ?color state ~fg:footer_fg ~bg:row_bg footer_text);
+        ( text_width footer_text,
+          styled ?color state ~fg:footer_fg ~bg:row_bg
+            ~bold:item.footer_bold footer_text );
       ]
   in
   let list_lines =
