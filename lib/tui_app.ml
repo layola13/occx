@@ -1332,10 +1332,16 @@ let script_label state (job : Codemode_exec.job_info) =
       |> Option.value ~default:"Code Mode script"
 
 (* jobs-tab.tsx elapsed: floor seconds under a minute, else
-   Locale.duration (util/duration.ts), whose top unit is days. *)
+   Locale.duration (util/duration.ts), whose top unit is days.
+   A non-finite start (a 1e999 timestamp) reaches duration as
+   Infinity or NaN, whose day/hour fields interpolate as JS
+   numbers ("Infinityd NaNh" / "NaNd NaNh"), not through a
+   saturating int_of_float; a huge finite span likewise keeps
+   its exact JS day count. *)
 let elapsed_label_of_ms ms =
   let ms = max 0. ms in
-  if ms < 60_000. then Printf.sprintf "%ds" (int_of_float (ms /. 1000.))
+  if Float.is_nan ms then "NaNd NaNh"
+  else if ms < 60_000. then Printf.sprintf "%ds" (int_of_float (ms /. 1000.))
   else if ms < 3_600_000. then
     let seconds = int_of_float (ms /. 1000.) in
     Printf.sprintf "%dm %ds" (seconds / 60) (seconds mod 60)
@@ -1343,8 +1349,12 @@ let elapsed_label_of_ms ms =
     let minutes = int_of_float (ms /. 60_000.) in
     Printf.sprintf "%dh %dm" (minutes / 60) (minutes mod 60)
   else
-    let hours = int_of_float (ms /. 3_600_000.) in
-    Printf.sprintf "%dd %dh" (hours / 24) (hours mod 24)
+    let days = Float.floor (ms /. 86_400_000.) in
+    let hours =
+      Float.floor (mod_float ms 86_400_000. /. 3_600_000.)
+    in
+    Printf.sprintf "%sd %sh" (Json.js_number_text days)
+      (Json.js_number_text hours)
 
 let script_elapsed (job : Codemode_exec.job_info) =
   elapsed_label_of_ms ((Unix.gettimeofday () -. job.started_at) *. 1000.)
@@ -1410,10 +1420,16 @@ let job_progress_label (progress : Json.t option) =
             | Some total when total <> 0. -> share /. total
             | _ -> share
           in
+          (* jobProgress: Math.round of the clamped share; a NaN
+             share (1e999 progress over a 1e999 total) stays NaN
+             through Math.min/max and reads "NaN%", not 0% via
+             int_of_float *)
           Some
-            (Printf.sprintf "%d%%"
-               (int_of_float
-                  (Float.round (min 1. (max 0. share) *. 100.))))
+            (if Float.is_nan share then "NaN%"
+             else
+               Printf.sprintf "%d%%"
+                 (int_of_float
+                    (Float.round (min 1. (max 0. share) *. 100.))))
       | None -> (
           match text "message" with
           | Some _ as message -> message
