@@ -10837,6 +10837,21 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
               else
                 ( open_btw state ~question:args ~answer:"",
                   Command ("btw:" ^ args) )
+          | "mcp.list" ->
+              (* dialogs/mcp.rs show_server(input, details): a named
+                 failed server opens its error detail directly, any
+                 other name focuses that row in the list *)
+              if args = "" then dispatch_command state "mcp.list"
+              else
+                (match
+                   List.find_opt
+                     (fun (server : Tui_dialogs.mcp_server) ->
+                       server.name = args)
+                     state.mcp_servers
+                 with
+                 | Some server when server.status = "failed" ->
+                     select_dialog (open_mcp_focused state args) Mcps args
+                 | _ -> (open_mcp_focused state args, Continue))
           | id -> dispatch_command state id)
       | None -> (
           (* plugin keymap slash (arguments or not): typed form

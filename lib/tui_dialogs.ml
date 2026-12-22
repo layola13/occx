@@ -435,15 +435,15 @@ let mcp_dialog ?theme ?color_enabled ?initial ?(loading = [])
   let options =
     servers
     |> List.map (fun (server : mcp_server) ->
-           (* footerColor: pending/loading muted, connected success
-              (bold span), failed error, needs_auth warning *)
+           (* dialogs/mcp.rs footer_color: pending/loading muted,
+              connected success, failed error, needs_auth warning;
+              the footer text itself is never bold *)
            let pending =
              List.mem server.name loading || server.status = "pending"
            in
            Tui_dialog.make_item ~value:server.name ~title:server.name
              ~footer:(mcp_status_label ~loading:(List.mem server.name loading) server)
              ~footer_success:(not pending && server.status = "connected")
-             ~footer_bold:(not pending && server.status = "connected")
              ~footer_danger:(not pending && server.status = "failed")
              ~footer_warning:(not pending && server.status = "needs_auth")
              ())
@@ -451,6 +451,7 @@ let mcp_dialog ?theme ?color_enabled ?initial ?(loading = [])
   (* focusTarget=initialServer, no current marker *)
   let dialog =
     Tui_dialog.create ?theme ?color_enabled ~new_designs
+      ~preserve_selection:true
       ~kind:Tui_dialog.Commands ~title:(I18n.tr "MCP servers")
       ~title_placeholder:"Search MCP servers" ~search_in_title:true
       ~footer_actions:(mcp_footer_actions ?toggle_key servers initial)
@@ -530,6 +531,14 @@ let copy_behavior_default ~windows =
 let bool_values = [ SBool false; SBool true ]
 let bool_labels = [ "off"; "on" ]
 let strings values = List.map (fun value -> SString value) values
+
+(* JS String(number): NaN/Infinity spelled out, else the shortest
+   round-trip decimal (number_to_string). *)
+let js_number value =
+  if Float.is_nan value then "NaN"
+  else if value = Float.infinity then "Infinity"
+  else if value = Float.neg_infinity then "-Infinity"
+  else Json.js_number_text value
 
 (* dialog-config.tsx settings registry, verbatim order *)
 let settings =
@@ -646,8 +655,9 @@ let settings =
       ~description:"How far each scroll step moves" ~default:(SNumber 3.0)
       ~step:0.25 ~min_value:0.25 ~max_value:10.0
       ~format:(function
+        | SNumber value when Float.is_nan value -> "NaN"
         | SNumber value -> Printf.sprintf "%.2f" value
-        | _ -> "")
+        | _ -> "NaN")
       ~keywords:[ "scrolling" ] ();
     setting ~title:"Acceleration" ~category:"Input"
       ~path:[ "scroll"; "acceleration" ]
@@ -687,8 +697,8 @@ let settings =
       ~default:(SNumber 2000.0) ~step:250.0 ~min_value:250.0
       ~max_value:10000.0
       ~format:(function
-        | SNumber value -> Printf.sprintf "%g ms" value
-        | _ -> "")
+        | SNumber value -> js_number value ^ " ms"
+        | _ -> "NaN ms")
       ~keywords:[ "leader key"; "shortcut timeout" ] ();
     setting ~title:(I18n.tr "Notifications") ~category:(I18n.tr "Alerts")
       ~path:[ "attention"; "notifications" ]
@@ -704,8 +714,12 @@ let settings =
       ~description:"Volume of alert sounds" ~default:(SNumber 0.4) ~step:0.1
       ~min_value:0.0 ~max_value:1.0
       ~format:(function
-        | SNumber value -> Printf.sprintf "%d%%" (int_of_float (Float.round (value *. 100.0)))
-        | _ -> "")
+        | SNumber value when Float.is_nan value -> "NaN%"
+        | SNumber value ->
+            (* Math.round rounds halves up: floor(x * 100 + 0.5) *)
+            Printf.sprintf "%d%%"
+              (int_of_float (Float.floor ((value *. 100.0) +. 0.5)))
+        | _ -> "NaN%")
       ~keywords:[ "sound volume"; "audio volume" ] ();
     setting ~title:"Release highlights" ~category:(I18n.tr "Alerts")
       ~path:[ "highlights" ]
@@ -750,7 +764,7 @@ let setting_display ?(rich_media = false) stored setting =
           match current with
           | SBool value -> string_of_bool value
           | SString value -> value
-          | SNumber value -> Printf.sprintf "%g" value)
+          | SNumber value -> js_number value)
       | Some values -> (
           let rec index_of index = function
             | [] -> None
@@ -763,7 +777,7 @@ let setting_display ?(rich_media = false) stored setting =
               match current with
               | SBool value -> string_of_bool value
               | SString value -> value
-              | SNumber value -> Printf.sprintf "%g" value)
+              | SNumber value -> js_number value)
           | Some index -> (
               match setting.labels with
               | Some labels when index < List.length labels ->
@@ -772,7 +786,7 @@ let setting_display ?(rich_media = false) stored setting =
                   match current with
                   | SBool value -> string_of_bool value
                   | SString value -> value
-                  | SNumber value -> Printf.sprintf "%g" value))))
+                  | SNumber value -> js_number value))))
 
 (* change(direction): cycle values with wrap, or step clamped;
    None when unchanged (saving/no-op in the original) *)
@@ -879,6 +893,7 @@ let config_dialog ?theme ?color_enabled ?current ?selected_id
   in
   Tui_dialog.create ?theme ?color_enabled ~new_designs
     ?current:(if new_designs then None else current_index)
+    ?focus_target:current_index ~preserve_selection:true
     ~kind:Tui_dialog.Commands ~title:(I18n.tr "Settings")
     ~title_placeholder:"Search settings" ~filter_threshold:0.7
     ~search_in_title:true
