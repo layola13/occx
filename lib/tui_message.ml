@@ -1079,6 +1079,14 @@ let interrupt_hint ?(color = true) ?(theme = Tui_theme.default) ~armed () =
     styled ~color theme.Tui_theme.text_base "esc"
     ^ " " ^ styled ~color theme.Tui_theme.text_muted "interrupt"
 
+(* The running footer's left status as plain text, for width
+   accounting beside the styled form: marginLeft 1, the spinner
+   (8 cells, or the 3-cell "[⋯]" fallback with animations off),
+   gap 1, then the interrupt hint. *)
+let interrupt_status_visible ~animations ~armed =
+  String.make (1 + (if animations then knight_rider_width else 3) + 1) ' '
+  ^ if armed then "esc again to interrupt" else "esc interrupt"
+
 (* --- markdown (markdown theme tokens, generateSyntax scopes) --- *)
 
 (* visible width of a styled string (ANSI SGR sequences are

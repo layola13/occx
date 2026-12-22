@@ -1740,6 +1740,15 @@ let leader_pending state =
   | Tui_dialog.Leader_pending _ -> true
   | Idle -> false
 
+(* component/session-frame.tsx activePane: the right pane (a
+   plugin/diff panel or the terminal pane) owns input, so the
+   session prompt is muted (promptMuted) and its footer hints
+   read disabled (InteractivityProvider). An open but unfocused
+   terminal pane does not mute the prompt. *)
+let right_pane_focused state =
+  state.plugin_panel_focused || state.diff_focused
+  || (state.terminal_active && state.terminal_focused)
+
 let leader_deadline state =
   match state.live.app.leader with
   | Tui_dialog.Leader_pending deadline -> Some deadline
@@ -3762,7 +3771,7 @@ let session_is_child state =
 
 let composer_visible state =
   (not (awaiting_visible_permission state))
-  && (state.composer.open_
+  && ((state.composer.open_ && not (right_pane_focused state))
      || ((not (is_home state)) && session_is_child state
         && visible_form state = None))
 
@@ -10728,14 +10737,21 @@ and dispatch_command state command =
           },
           Continue )
   | "pane.focus.right" ->
+      (* routes/session/index.tsx: promptMuted closes an open
+         composer (the child's default picker is not the open
+         flag and stays) *)
       if state.dialog <> None then (state, Continue)
-      else if state.screens.plugin_panel <> None then
-        ({ state with plugin_panel_focused = true }, Continue)
-      else if diff_docked_at ~width:(width state) state then
-        ({ state with diff_focused = true }, Continue)
-      else if state.terminal_active then
-        ({ state with terminal_focused = true }, Continue)
-      else (state, Continue)
+      else
+        let closed =
+          { state with composer = { state.composer with open_ = false } }
+        in
+        if state.screens.plugin_panel <> None then
+          ({ closed with plugin_panel_focused = true }, Continue)
+        else if diff_docked_at ~width:(width state) state then
+          ({ closed with diff_focused = true }, Continue)
+        else if state.terminal_active then
+          ({ closed with terminal_focused = true }, Continue)
+        else (state, Continue)
   | "session.child.first" -> open_subagents_composer state
   | "session.background" -> (state, Background)
   | "session.parent" -> (
@@ -16429,10 +16445,11 @@ let prompt_lines ?color ~width ~height state =
   let padding = narrow_pad state.live.app.width in
   let inner = max 0 (width - 1 - (2 * padding)) in
   let bg = Tui_theme.decrease theme theme.background_raised_base 1 in
-  (* prompt/index.tsx muted: leader pending mutes border + text;
-     with no agent resolved yet agentColor is undefined and the
+  (* prompt/index.tsx muted: leader pending or a focused right
+     pane (session-frame promptMuted) mutes border + text; with
+     no agent resolved yet agentColor is undefined and the
      border highlight stays border.base *)
-  let leader_muted = leader_pending state in
+  let leader_muted = leader_pending state || right_pane_focused state in
   let border_color =
     if leader_muted then theme.border_base
     else
@@ -17828,9 +17845,9 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
           else
             let theme = (tui state).Tui.theme in
             let visible =
-              if state.live.interrupt_armed_at <> None then
-                "         esc again to interrupt"
-              else "         esc interrupt"
+              Tui_message.interrupt_status_visible
+                ~animations:(animations_enabled state)
+                ~armed:(state.live.interrupt_armed_at <> None)
             in
             Some
               ( visible,
@@ -17871,9 +17888,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
             ~show_details:
               (state.live.interrupt_armed_at = None
                || state.live.app.width >= 80)
-            ~interactive:
-              ((not state.terminal_active)
-               && not state.plugin_panel_focused)
+            ~interactive:(not (right_pane_focused state))
             ~agents_key:
               (Tui_dialog.shortcut_label state.screens.keybinds
                  "agent.cycle")
@@ -18240,7 +18255,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
              under an explicitly open one; the background hint
              rows ahead of it are transcript content and stay *)
           let dock =
-            if state.composer.open_ then
+            if state.composer.open_ && not (right_pane_focused state) then
               let queued_rows =
                 List.length (queued_dock_lines ~width state)
               in
@@ -18249,8 +18264,9 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
                 dock
             else dock
           in
-          List.map (Tui.pad width) composer_top
-          @ dock @ composer @ [ Tui.pad width "" ]
+          dock
+          @ List.map (Tui.pad width) composer_top
+          @ composer @ [ Tui.pad width "" ]
         else if visible_form state <> None then
           List.map (Tui.pad width) composer_top
           @ composer
@@ -18258,14 +18274,19 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
               (Option.get (visible_form state))
           @ [ Tui.pad width "" ]
         else if location_unavailable state <> None then
-          List.map (Tui.pad width) composer_top
-          @ dock @ composer
+          dock
+          @ List.map (Tui.pad width) composer_top
+          @ composer
           @ location_missing_lines ?color ~terminal_width ~width state
               (Option.get (location_unavailable state))
           @ [ Tui.pad width "" ]
         else
-          List.map (Tui.pad width) composer_top
-          @ dock @ composer @ prompt @ prompt_footer
+          (* routes/session/index.tsx + session/mod.rs: the queued
+             dock sits above the session.composer.top slot, which
+             sits above the composer/prompt *)
+          dock
+          @ List.map (Tui.pad width) composer_top
+          @ composer @ prompt @ prompt_footer
           @ [ Tui.pad width "" ]
       in
       (* routes/session: height-1 row under the scrollbox,
@@ -18348,7 +18369,7 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
             styled ?color state ~bg:surface (header ^ tail) :: rest
         | _ -> body
       in
-      (* prompt row: body + jump row + composer.top + dock +
+      (* prompt row: body + jump row + dock + composer.top +
          composer (bottom layout above) *)
       let prompt_start =
         body_height + 1 + List.length composer_top + List.length dock
