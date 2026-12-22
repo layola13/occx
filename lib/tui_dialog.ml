@@ -1692,16 +1692,71 @@ let wrap_line_count width text =
 let search_in_title (state : state) =
   state.new_designs && state.search_in_title && state.render_filter
 
+(* DialogLayout inset: select dialogs pad to DIALOG_LIST_INSET
+   (header/footer line up with the list gutter), the generic
+   confirm/alert/prompt/show dialogs keep DIALOG_INSET. *)
+let inset_of (state : state) =
+  if state.hide_list then dialog_inset else dialog_list_inset
+
+(* confirm/alert/show body message (DialogConfirm/DialogAlert
+   children, not the header description): always shown, word
+   wrapped, below a blank row under the header. It occupies the
+   list area of the layout model. A prompt description instead
+   sits in the header block above the input, also always shown
+   (dialog-prompt.tsx description element). Only a select
+   dialog's header description is new-designs-only. *)
+let body_message (state : state) =
+  if state.hide_list && not state.render_filter then state.description
+  else None
+
 let header_height ~width (state : state) =
   if search_in_title state then 1
+  else if body_message state <> None then 1
   else
     1
-    + (match if state.new_designs then state.description else None with
+    + (match
+         if state.hide_list || state.new_designs then state.description
+         else None
+       with
        | Some text ->
-           let inner = max 1 (min (dialog_width state.size) (max 1 (width - 2)) - (2 * dialog_list_inset)) in
+           let inner =
+             max 1
+               (min (dialog_width state.size) (max 1 (width - 2))
+               - (2 * inset_of state))
+           in
            max 1 (wrap_line_count inner text)
        | None -> 0)
     + (if state.render_filter then 2 else 0)
+
+(* word-wrap (wrapMode="word"), same algorithm as
+   Tui_screens.wrap_words, for the line renderer *)
+let wrap_words width text =
+  if width <= 0 then [ text ]
+  else
+    text |> String.split_on_char '\n'
+    |> List.concat_map (fun paragraph ->
+           let words =
+             String.split_on_char ' ' paragraph
+             |> List.filter (( <> ) "")
+           in
+           match words with
+           | [] -> [ "" ]
+           | _ ->
+               let lines, current =
+                 List.fold_left
+                   (fun (lines, current) word ->
+                     let word =
+                       if text_width word > width then truncate width word
+                       else word
+                     in
+                     if current = "" then (lines, word)
+                     else if
+                       text_width current + 1 + text_width word <= width
+                     then (lines, current ^ " " ^ word)
+                     else (lines @ [ current ], word))
+                   ([], "") words
+               in
+               lines @ [ current ])
 
 let detail_text (state : state) =
   match selected_option state with
@@ -1818,9 +1873,13 @@ let layout ~width ~height (state : state) =
   in
   let limit = max 0 (height / 2 - 6) in
   let list_height =
-    if state.hide_list then 0
-    else if listed = [] then 1
-    else min total_rows limit
+    match body_message state with
+    | Some text ->
+        max 1 (wrap_line_count (max 1 (bw - (2 * dialog_inset))) text)
+    | None ->
+        if state.hide_list then 0
+        else if listed = [] then 1
+        else min total_rows limit
   in
   let detail_height =
     if has_detail state then
@@ -1837,7 +1896,11 @@ let layout ~width ~height (state : state) =
     || state.footer_text <> None
   in
   (* loose box: pad + header + gap + list + detail + footer
-     gap/band or trailing pad (DialogLayout chrome) *)
+     gap/band or trailing pad (DialogLayout chrome). The footer
+     term is blank + content + bottom row: a new-designs footer
+     band pads its content with a row above and below (rows + 3
+     with the gap), a legacy footer / DialogButtons row /
+     footer text is blank + row + bottom pad. *)
   let footer_row_count =
     if state.footer_actions <> [] then
       footer_rows ~new_designs:state.new_designs ~inset:1 ~box_width:bw
@@ -1846,9 +1909,14 @@ let layout ~width ~height (state : state) =
     else if has_footer then 1
     else 0
   in
+  let footer_term =
+    if state.footer_actions <> [] then
+      footer_row_count + if state.new_designs then 3 else 2
+    else if has_footer then 3
+    else 1
+  in
   let loose_height =
-    1 + header_h + 1 + list_height + detail_height
-    + if has_footer then 3 + footer_row_count else 1
+    1 + header_h + 1 + list_height + detail_height + footer_term
   in
   (* ui/dialog.tsx fit/tight: tight once content exceeds the
      terminal, dropping pad/gap/trailing rows; top gap raised
@@ -1897,9 +1965,17 @@ let layout ~width ~height (state : state) =
       max 0 (min (max 0 (total_rows - list_height)) desired)
   in
   let after_list = list_y + list_height + detail_height in
+  (* first footer content row: the blank gap row sits at
+     after_list, and a new-designs footer band adds its own top
+     padding row before the actions. Buttons/footer-text/legacy
+     actions start one row below the gap. *)
   let footer_y =
     if has_footer then
-      Some (after_list + if tight then 1 else 2)
+      Some
+        (after_list
+        + if tight then 0
+          else if state.footer_actions <> [] && state.new_designs then 2
+          else 1)
     else None
   in
   {
@@ -1968,8 +2044,31 @@ let inside_box ~width ~height (state : state) ~x ~y =
 let close_at ~width ~height (state : state) ~x ~y =
   let lay = layout ~width ~height state in
   y = lay.header_y
-  && x >= lay.box_x + lay.box_width - dialog_list_inset - 3
-  && x < lay.box_x + lay.box_width - dialog_list_inset
+  && x >= lay.box_x + lay.box_width - inset_of state - 3
+  && x < lay.box_x + lay.box_width - inset_of state
+
+(* DialogButtons cell span: right-aligned at the layout inset,
+   each button padded 1 cell a side, no gap (ui/dialog.tsx
+   DialogButtons onMouseOver/onMouseUp). *)
+let button_at ~width ~height (state : state) ~x ~y =
+  let lay = layout ~width ~height state in
+  match lay.footer_y with
+  | Some fy when y = fy && state.buttons <> [] ->
+      let total =
+        List.fold_left
+          (fun acc label -> acc + text_width label + 2)
+          0 state.buttons
+      in
+      let start = lay.box_x + lay.box_width - inset_of state - total in
+      let rec go index cx = function
+        | [] -> None
+        | label :: rest ->
+            let w = text_width label + 2 in
+            if x >= cx && x < cx + w then Some index
+            else go (index + 1) (cx + w) rest
+      in
+      go 0 start state.buttons
+  | _ -> None
 
 (* Footer action index at a cell: the exact cells the footer
    renders (footer_cells), including narrow stacking. *)
@@ -1997,41 +2096,51 @@ type mouse_action =
   | Mouse_close
   | Mouse_select of string
   | Mouse_footer of int
+  | Mouse_button of int (* DialogButtons index *)
 
 let mouse_step ~width ~height (state : state) kind ~x ~y =
   match kind with
   | Mouse_move | Mouse_down -> (
-      match option_at ~width ~height state ~x ~y with
-      | Some (index, _) ->
-          let lay = layout ~width ~height state in
-          ( {
-              state with
-              selected = index;
-              scroll_offset = lay.scroll_offset;
-              scroll_reveal = false;
-            },
-            Mouse_continue )
-      | None -> (state, Mouse_continue))
+      match button_at ~width ~height state ~x ~y with
+      | Some index ->
+          (* DialogButtons onMouseOver sets the active button *)
+          ({ state with selected = index }, Mouse_continue)
+      | None -> (
+          match option_at ~width ~height state ~x ~y with
+          | Some (index, _) ->
+              let lay = layout ~width ~height state in
+              ( {
+                  state with
+                  selected = index;
+                  scroll_offset = lay.scroll_offset;
+                  scroll_reveal = false;
+                },
+                Mouse_continue )
+          | None -> (state, Mouse_continue)))
   | Mouse_up -> (
-      match option_at ~width ~height state ~x ~y with
-      | Some (index, item) ->
-          let lay = layout ~width ~height state in
-          ( {
-              state with
-              selected = index;
-              scroll_offset = lay.scroll_offset;
-              scroll_reveal = false;
-            },
-            Mouse_select (strip_suggested item.value) )
-      | None ->
-          if close_at ~width ~height state ~x ~y then (state, Mouse_close)
-          else
-            match footer_action_at ~width ~height state ~x ~y with
-            | Some index -> (state, Mouse_footer index)
-            | None ->
-                if inside_box ~width ~height state ~x ~y then
-                  (state, Mouse_continue)
-                else (state, Mouse_close))
+      match button_at ~width ~height state ~x ~y with
+      | Some index -> ({ state with selected = index }, Mouse_button index)
+      | None -> (
+          match option_at ~width ~height state ~x ~y with
+          | Some (index, item) ->
+              let lay = layout ~width ~height state in
+              ( {
+                  state with
+                  selected = index;
+                  scroll_offset = lay.scroll_offset;
+                  scroll_reveal = false;
+                },
+                Mouse_select (strip_suggested item.value) )
+          | None ->
+              if close_at ~width ~height state ~x ~y then
+                (state, Mouse_close)
+              else
+                match footer_action_at ~width ~height state ~x ~y with
+                | Some index -> (state, Mouse_footer index)
+                | None ->
+                    if inside_box ~width ~height state ~x ~y then
+                      (state, Mouse_continue)
+                    else (state, Mouse_close)))
 
 let render_lines ?color ~width ~height (state : state) =
   let theme = state.theme in
@@ -2051,7 +2160,7 @@ let render_lines ?color ~width ~height (state : state) =
     ^ styled ?color state ~bg (String.make (max 0 (box_width - visible)) ' ')
     ^ String.make (max 0 (width - left - box_width)) ' '
   in
-  let inset_line ?(inset = dialog_list_inset) text fg bold =
+  let inset_line ?(inset = inset_of state) text fg bold =
     let visible = truncate (box_width - (inset * 2)) text in
     dialog_line
       [
@@ -2156,7 +2265,14 @@ let render_lines ?color ~width ~height (state : state) =
   in
   let list_lines =
     let options = visible_options state in
-    if state.hide_list then []
+    if state.hide_list then
+      (* confirm/alert/show body message: muted, word-wrapped *)
+      match body_message state with
+      | Some text ->
+          wrap_words (max 1 (box_width - (2 * dialog_inset))) text
+          |> List.map (fun line ->
+                 inset_line ~inset:dialog_inset line theme.text_muted false)
+      | None -> []
     else if options = [] then
       [
         inset_line
@@ -2218,10 +2334,10 @@ let render_lines ?color ~width ~height (state : state) =
         @ [
           dialog_line
             [
-              ( max 0 (box_width - dialog_list_inset - visible),
+              ( max 0 (box_width - inset_of state - visible),
                 styled ?color state ~bg
                   (String.make
-                     (max 0 (box_width - dialog_list_inset - visible))
+                     (max 0 (box_width - inset_of state - visible))
                      ' ') );
               (visible, rendered);
             ];
@@ -2284,15 +2400,49 @@ let render_lines ?color ~width ~height (state : state) =
                  ' ')
           ^ String.make (max 0 (width - left - box_width)) ' '
         in
-        (if tight then [] else [ dialog_line [] ])
+        (if tight then []
+         else
+           [ dialog_line [] ]
+           @
+           if state.new_designs then
+             [
+               String.make left ' '
+               ^ styled ?color state ~bg:band_bg
+                   (String.make box_width ' ')
+               ^ String.make (max 0 (width - left - box_width)) ' ';
+             ]
+           else [])
         @ List.init rows render_row
   in
   let body_lines =
     if search_in_title state then []
     else
-      inset_line state.title theme.text_base (not state.new_designs)
-      :: (match if state.new_designs then state.description else None with
-          | Some text -> [ inset_line text theme.text_muted false ]
+      (* DialogHeader: title left, esc close label right *)
+      (let inset = inset_of state in
+       let inner = box_width - (2 * inset) in
+       let shown = truncate (max 0 (inner - 4)) state.title in
+       let gap = max 1 (inner - text_width shown - 3) in
+       dialog_line
+         [
+           (inset, styled ?color state ~bg (String.make inset ' '));
+           ( text_width shown,
+             styled ?color state ~fg:theme.text_base ~bg
+               ~bold:(not state.new_designs) shown );
+           (gap, styled ?color state ~bg (String.make gap ' '));
+           (3, styled ?color state ~fg:theme.text_muted ~bg "esc");
+         ])
+      :: (match
+            if body_message state <> None then None
+            else if state.hide_list || state.new_designs then
+              state.description
+            else None
+          with
+          | Some text ->
+              wrap_words
+                (max 1 (box_width - (2 * inset_of state)))
+                text
+              |> List.map (fun line ->
+                     inset_line line theme.text_muted false)
           | None -> [])
       @
       if state.render_filter then

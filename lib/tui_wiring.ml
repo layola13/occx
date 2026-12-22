@@ -3347,12 +3347,9 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
         | "xlarge" -> Tui_dialog.Xlarge
         | _ -> Tui_dialog.Medium
       in
-      let titlecase text =
-        if text = "" then text
-        else
-          String.make 1 (Char.uppercase_ascii text.[0])
-          ^ String.sub text 1 (String.length text - 1)
-      in
+      (* util/locale.ts titlecase: every word-boundary letter *)
+      let titlecase = Tui.titlecase in
+      let new_designs = Tui_app.new_designs !state in
       let select_items indices =
         List.filter_map
           (fun i ->
@@ -3378,7 +3375,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
             (* DialogConfirm: buttons [cancel, confirm] titlecased,
                confirm active, message muted *)
             {
-              (Tui_dialog.create ~theme ~color_enabled ~size ~centered:request.centered
+              (Tui_dialog.create ~theme ~color_enabled ~size ~new_designs ~centered:request.centered
                  ~kind:Tui_dialog.Commands ~title:request.title
                  ~title_placeholder:"" ?description:request.message
                  ~render_filter:false ~hide_list:true
@@ -3398,7 +3395,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
             (* DialogPrompt: description, textarea placeholder
                "Enter text", Submit button *)
             {
-              (Tui_dialog.create ~theme ~color_enabled ~size ~centered:request.centered
+              (Tui_dialog.create ~theme ~color_enabled ~size ~new_designs ~centered:request.centered
                  ~kind:Tui_dialog.Commands ~title:request.title
                  ~title_placeholder:
                    (Option.value request.placeholder
@@ -3424,7 +3421,7 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                     Option.value action.action_bind ~default:"" ))
                 request.actions
             in
-            Tui_dialog.create ~theme ~color_enabled ~size ~centered:request.centered
+            Tui_dialog.create ~theme ~color_enabled ~size ~new_designs ~centered:request.centered
               ~kind:Tui_dialog.Commands ~title:request.title
               ~title_placeholder:
                 (Option.value request.placeholder ~default:(I18n.tr "Search"))
@@ -3433,9 +3430,23 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
               ?current:
                 (Option.map string_of_int request.current_index)
               (select_items indices)
+        | "alert" when new_designs ->
+            (* DialogAlert new designs: footer primary ok/enter *)
+            Tui_dialog.create ~theme ~color_enabled ~size ~new_designs
+              ~centered:request.centered ~kind:Tui_dialog.Commands
+              ~title:request.title ~title_placeholder:""
+              ?description:request.message ~render_filter:false
+              ~hide_list:true ~footer_actions:[ ("ok", "enter") ] []
+        | "alert" ->
+            (* DialogAlert legacy: right-aligned ok, padding 3 *)
+            Tui_dialog.create ~theme ~color_enabled ~size ~new_designs
+              ~centered:request.centered ~kind:Tui_dialog.Commands
+              ~title:request.title ~title_placeholder:""
+              ?description:request.message ~render_filter:false
+              ~hide_list:true ~buttons:[ "  ok  " ] []
         | _ ->
-            (* DialogAlert / dialog.show: message muted, ok button *)
-            Tui_dialog.create ~theme ~color_enabled ~size ~centered:request.centered
+            (* dialog.show fallback: message muted, ok button *)
+            Tui_dialog.create ~theme ~color_enabled ~size ~new_designs ~centered:request.centered
               ~kind:Tui_dialog.Commands ~title:request.title
               ~title_placeholder:"" ?description:request.message
               ~render_filter:false ~hide_list:true ~buttons:[ "ok" ] []
@@ -3502,8 +3513,17 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                 | Tui_dialog.Mouse_continue -> wait dialog
                 | Tui_dialog.Mouse_close -> Json.Null
                 | Tui_dialog.Mouse_footer index ->
-                    trigger_action dialog index;
-                    wait dialog
+                    if request.kind = "alert" then Json.Null
+                    else begin
+                      trigger_action dialog index;
+                      wait dialog
+                    end
+                | Tui_dialog.Mouse_button index -> (
+                    (* DialogButtons onMouseUp runs the button *)
+                    match request.kind with
+                    | "confirm" -> Json.Bool (index = 1)
+                    | "prompt" -> Json.String dialog.filter
+                    | _ -> Json.Null)
                 | Tui_dialog.Mouse_select value -> answer dialog value))
         | #Notty.Unescape.event as event -> (
             let key = Tui_notty.dialog_key_of_event event in
@@ -3544,8 +3564,11 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
                       (if dialog.selected = 1 then 0 else 1);
                   }
             | "confirm", Tui_dialog.Escape, _ ->
-                (* new-designs escape chooses cancel *)
-                Json.Bool false
+                (* DialogConfirm binds escape to cancel only under
+                   new designs; legacy escape is the generic dialog
+                   close, settling undefined *)
+                if Tui_app.new_designs !state then Json.Bool false
+                else Json.Null
             | "confirm", Tui_dialog.Enter, _ ->
                 Json.Bool (dialog.selected = 1)
             | "prompt", Tui_dialog.Enter, _ -> Json.String dialog.filter
