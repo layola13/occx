@@ -22,6 +22,11 @@ let enabled name =
 let () =
   let flags = ref [] in
   if enabled "OCC_NO_PIE" then flags := "-ccopt -no-pie" :: !flags;
+  (* OCC_STATIC=1: musl-static arm64 formal Android build
+     (Alpine CI).  Static PIE keeps ET_DYN so Android/Termux
+     exec accepts it like the patchelf POC. *)
+  if enabled "OCC_STATIC" then
+    flags := "-ccopt -static-pie" :: !flags;
   if enabled "OCC_NO_EXPORT_DYNAMIC" then
     flags :=
       "-ccopt -Wl,--no-export-dynamic -ccopt -Wl,--no-as-needed \

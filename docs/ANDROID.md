@@ -6,11 +6,11 @@ keyboard; tablets just get a bigger terminal. No APK for now.
 ## Install (Termux from F-Droid/GitHub, not the Play build)
 
 ```sh
-pkg install glibc-repo
-pkg install glibc sqlite zstd git ca-certificates
 tar xzf opencode-fast-android-termux-arm64.tar.gz
 cd opencode
-./opencode
+./install.sh   # pkg glibc/sqlite/zstd/git/ca-certificates,
+               # installs into $PREFIX/bin, seeds glibc resolv.conf
+opencode
 ```
 
 Recommended Termux extra-keys row (Esc/Ctrl/Tab are not on a
@@ -39,9 +39,14 @@ tool round, PTY TUI render + input-echo + focus flood + hi
 reply, free-model hi) at a phone-shaped 44x24 PTY. No
 artifact is publishable if the gate is red.
 
-Fallbacks if this route fails on device: musl-static arm64
-relink (Alpine OCaml, full CI rebuild, static binary runs
-anywhere), then NDK/DkML bionic cross-compile. APK is a
+Formal route: musl-static arm64 (Alpine CI, OCC_STATIC=1
+static PIE, same Termux gate) replaces this POC once green;
+then the release is five platforms.  NDK/DkML bionic
+cross-compile and Termux-native builds are not used
+(estimated weeks, no benefit over musl-static here).
+DNS note: the glibc build reads $PREFIX/glibc/etc/resolv.conf
+(install.sh seeds it); SSL_CERT_FILE defaults to
+$PREFIX/etc/tls/cert.pem in the wrapper. APK is a
 separate, much larger project: terminal emulator + JNI PTY,
 jniLibs packaging under Android 10+ W^X exec restrictions,
 signing, Play targetSdk/16 KB page-size policy and

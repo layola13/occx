@@ -6,7 +6,7 @@
   (language c)
   (names sq_stubs)
   (flags (:include c_flags.sexp)))
- (link_flags (:include c_library_flags.sexp)))
+ (link_flags (:include c_library_flags.sexp) (:include link_flags.sexp)))
 
 ; See lib/dune: Windows/mingw drops -fPIC.
 (rule
@@ -36,3 +36,11 @@
  (targets c_library_flags.sexp)
  (enabled_if (<> %{os_type} Win32))
  (action (with-stdout-to c_library_flags.sexp (echo "()"))))
+
+(rule
+ (targets link_flags.sexp)
+ (deps link_flags.ml (env_var OCC_STATIC))
+ (action
+  (with-stdout-to
+   link_flags.sexp
+   (run %{ocaml} %{dep:link_flags.ml}))))
