@@ -5092,6 +5092,11 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             code_first || heading_level item <> None
             || quote_strip item <> None || fence_open item <> None
             || list_item item <> None
+            (* a thematic break opening the item ("- ***",
+               "- ___") is block content like a heading/quote,
+               not literal marker text; "- ---" never reaches
+               here, the whole line is already a rule *)
+            || is_hr item
           in
           let strip_indent l =
             let n = min content_indent (leading_spaces l) in
@@ -9883,10 +9888,15 @@ let tool_toggle_spans ctx level entry lines =
         | Message.Error { error; _ } -> Some error.message
         | _ -> None
       in
+      (* InlineTool: the error is ANSI-stripped before the
+         denied/failed checks, as in the paint, so an ANSI-only
+         error has no error span and a denied phrase split by
+         ANSI codes is still denied *)
+      let inline_error = Option.map Tui_util.strip_ansi error_message in
       let failed =
-        (match error_message with Some m -> m <> "" | None -> false)
+        (match inline_error with Some m -> m <> "" | None -> false)
         && not
-             (match error_message with
+             (match inline_error with
               | Some m -> denied_error m
               | None -> false)
       in
@@ -9904,79 +9914,100 @@ let tool_toggle_spans ctx level entry lines =
        | "shell" ->
            let command = json_string input "command" in
            let overflow =
-             match command with
-             | Some command when command <> "" ->
-                 let running = status = "running" in
-                 let workdir =
-                   match json_string input "workdir" with
-                   | Some dir when dir <> "" && dir <> "." ->
-                       "cd " ^ dir ^ " && "
-                   | _ -> ""
-                 in
-                 let shown =
-                   (if running then "" else "$ ") ^ workdir ^ command
-                 in
-                 (* the output the row collapses (tools/shell.rs
-                    output_text): a stopped call's output comes
-                    from its error message ahead of the notice,
-                    not from its content, and a collapsed
-                    background call with a shell ID shows none *)
-                 let stopped_output =
-                   match error_message with
-                   | Some message
-                     when status = "error"
-                          && List.assoc_opt "interrupted" metadata
-                             = Some (Message.Bool true) -> (
-                       match json_string metadata "notice" with
-                       | Some notice
-                         when notice <> ""
-                              && String.length message
-                                 >= String.length notice
-                              && String.sub message
-                                   (String.length message
-                                  - String.length notice)
-                                   (String.length notice)
-                                 = notice ->
-                           let out =
-                             String.sub message 0
+             let running = status = "running" in
+             (* the painted prefix formats the workdir
+                (relative to the session directory, ~ for
+                home), so overflow is measured over that
+                text, not the raw input path *)
+             let format_path path =
+               let base =
+                 match ctx.rc_directory with
+                 | Some dir when dir <> "" -> dir
+                 | _ -> Sys.getcwd ()
+               in
+               let home =
+                 match Sys.getenv_opt "HOME" with
+                 | Some _ as v -> v
+                 | None -> Sys.getenv_opt "USERPROFILE"
+               in
+               Tui_util.format_path ?home ~base path
+             in
+             let workdir =
+               match format_path (json_string input "workdir") with
+               | dir when dir <> "" && dir <> "." ->
+                   "cd " ^ dir ^ " && "
+               | _ -> ""
+             in
+             (* an empty/absent command still collapses its
+                output (ShellDisplay input is "" then), so a
+                long output alone makes the row expandable *)
+             let shown =
+               match command with
+               | Some command when command <> "" ->
+                   (if running then "" else "$ ") ^ workdir
+                   ^ command
+               | _ -> ""
+             in
+             (* the output the row collapses (tools/shell.rs
+                output_text): a stopped call's output comes
+                from its error message ahead of the notice,
+                not from its content, and a collapsed
+                background call with a shell ID shows none *)
+             let stopped_output =
+               match error_message with
+               | Some message
+                 when status = "error"
+                      && List.assoc_opt "interrupted" metadata
+                         = Some (Message.Bool true) -> (
+                   match json_string metadata "notice" with
+                   | Some notice
+                     when notice <> ""
+                          && String.length message
+                             >= String.length notice
+                          && String.sub message
                                (String.length message
                               - String.length notice)
-                           in
-                           let len = ref (String.length out) in
-                           while !len > 0 && out.[!len - 1] = '\n' do
-                             decr len
-                           done;
-                           Some (String.sub out 0 !len)
-                       | _ -> None)
-                   | _ -> None
-                 in
-                 let background_hidden =
-                   status = "completed"
-                   && json_string metadata "status" = Some "running"
-                   && json_string metadata "shellID" <> None
-                   && not
-                        (List.mem (tool_shell_key id)
-                           ctx.rc_expanded_groups)
-                 in
-                 let out =
-                   if status = "streaming" || background_hidden then ""
-                   else
-                     Tui_util.strip_ansi
-                       (js_trim
-                          (match stopped_output with
-                           | Some out -> out
-                           | None ->
-                               Option.value (tool_output state)
-                                 ~default:""))
-                 in
-                 let max_chars =
-                   10 * max 20 (ctx.rc_width - 8 - if running then 2 else 0)
-                 in
-                 let _, _, overflow =
-                   Tui_util.collapse_shell_output shown out 10 max_chars
-                 in
-                 overflow
-             | _ -> false
+                               (String.length notice)
+                             = notice ->
+                       let out =
+                         String.sub message 0
+                           (String.length message
+                          - String.length notice)
+                       in
+                       let len = ref (String.length out) in
+                       while !len > 0 && out.[!len - 1] = '\n' do
+                         decr len
+                       done;
+                       Some (String.sub out 0 !len)
+                   | _ -> None)
+               | _ -> None
+             in
+             let background_hidden =
+               status = "completed"
+               && json_string metadata "status" = Some "running"
+               && json_string metadata "shellID" <> None
+               && not
+                    (List.mem (tool_shell_key id)
+                       ctx.rc_expanded_groups)
+             in
+             let out =
+               if status = "streaming" || background_hidden then ""
+               else
+                 Tui_util.strip_ansi
+                   (js_trim
+                      (match stopped_output with
+                       | Some out -> out
+                       | None ->
+                           Option.value (tool_output state)
+                             ~default:""))
+             in
+             let max_chars =
+               10 * max 20 (ctx.rc_width - 8 - if running then 2 else 0)
+             in
+             let _, _, overflow =
+               Tui_util.collapse_shell_output shown out 10 max_chars
+             in
+             overflow
            in
            (* tools/shell.rs clickable: shell.is_some() -- an
               empty shell ID still counts -- or the collapsed
@@ -10047,6 +10078,29 @@ let tool_toggle_spans ctx level entry lines =
                (mapi_tail (fun i input -> (i, input)) calls)
            in
            List.rev spans
+       | "subagent" ->
+           (* while the child still works the call's error is
+              hidden (paint suppresses it), so there is no error
+              span to expand; the click navigates instead *)
+           let child_id =
+             match json_string metadata "sessionID" with
+             | Some _ as v -> v
+             | None -> (
+                 match json_string metadata "sessionId" with
+                 | Some _ as v -> v
+                 | None ->
+                     if status = "error" then None
+                     else json_string input "sessionID")
+           in
+           let running =
+             status = "running"
+             ||
+             match child_id with
+             | Some id -> List.mem id ctx.rc_subagent_running
+             | None -> false
+           in
+           if failed && not running then whole (tool_error_key id)
+           else []
        | "generic" ->
            if failed then whole (tool_error_key id)
            else
@@ -10636,6 +10690,10 @@ let group_summary_spans ?color ?theme ?thinking ?tps ?turn_tokens ?expanded_reas
     ^ "|"
     ^ string_of_turn_tokens
         (Option.value turn_tokens ~default:Turn_tokens_off)
+    (* a running child suppresses the subagent error span, so
+       the running set is part of what the spans depend on *)
+    ^ "|"
+    ^ String.concat "," (Option.value subagent_running ~default:[])
   in
   match !group_summary_spans_cache with
   | Some (cached_messages, cached_key, spans)
