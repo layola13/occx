@@ -165,16 +165,23 @@ let provider_label state =
   else state.provider
 
 (* component/prompt/metadata.tsx: agent · model provider · variant,
-   labels are display names (Build · Big Pickle OpenCode) *)
+   labels are display names (Build · Big Pickle OpenCode).
+   context/local.tsx parsed(): with no selection the model reads
+   "No provider selected" and the provider "Connect a provider"
+   (and variant.current() is undefined, so no variant segment);
+   with no agent resolved the metadata row is blank. *)
 let metadata_line state =
   match state.mode with
   | Shell -> "Shell"
+  | Normal when state.agent = "" -> ""
   | Normal ->
       let agent =
         agent_label state ^ if state.auto then " auto" else ""
       in
       let base =
-        if state.model = "" then agent
+        if state.model = "" then
+          Printf.sprintf "%s · No provider selected Connect a provider"
+            agent
         else if state.provider = "" then
           Printf.sprintf "%s · %s" agent (model_label state)
         else
@@ -183,8 +190,8 @@ let metadata_line state =
       in
       let base =
         match state.variant with
-        | None -> base
-        | Some variant -> base ^ " · " ^ variant
+        | Some variant when state.model <> "" -> base ^ " · " ^ variant
+        | _ -> base
       in
       (* metadata.tsx: the limit sits after the variant with a
          gap plus marginLeft, two spaces in text form; it only
@@ -276,19 +283,29 @@ let metadata_layout ~width ~terminal_width state =
       }
   | Normal ->
       let agent = if terminal_width < 44 then "" else agent_label state in
+      (* context/local.tsx parsed(): no selection reads
+         "No provider selected" / "Connect a provider", with no
+         variant (variant.current() is undefined) and no limit;
+         under terminal width 44 the provider still drops *)
       let provider =
-        if terminal_width < 44 || state.provider = "" then ""
+        if terminal_width < 44 then ""
+        else if state.model = "" then "Connect a provider"
+        else if state.provider = "" then ""
         else provider_label state
       in
-      let model = if state.model = "" then "" else model_label state in
+      let model =
+        if state.model = "" then "No provider selected"
+        else model_label state
+      in
       let base =
         {
           m_agent = agent;
           m_auto = state.auto;
           m_model = model;
           m_provider = provider;
-          m_variant = state.variant;
-          m_limit = state.limit_label;
+          m_variant = (if state.model = "" then None else state.variant);
+          m_limit =
+            (if state.model = "" then None else state.limit_label);
         }
       in
       let candidates =
@@ -308,11 +325,11 @@ let metadata_layout ~width ~terminal_width state =
       | None ->
           let prefix = if agent <> "" then agent ^ " \u{00b7} " else "" in
           let suffix =
-            (match state.variant with
+            (match base.m_variant with
              | Some variant -> " \u{00b7} " ^ variant
              | None -> "")
             ^
-            match state.limit_label with
+            match base.m_limit with
             | Some (text, _) -> "  " ^ text
             | None -> ""
           in
@@ -635,13 +652,16 @@ let prompt_lines ?color ?terminal_width ?(muted = false) ~width state =
   let inner = max 0 (width - 1 - (2 * padding)) in
   (* prompt/index.tsx: promptBg = decrease(background.raised.base);
      border highlight is the agent color, categorical purple in shell
-     mode under new designs, else border.base. *)
+     mode under new designs, else border.base. With no agent
+     resolved yet promptDisplay().agentColor is undefined, so the
+     highlight (and the border) stays border.base. *)
   let bg = Tui_theme.decrease theme theme.background_raised_base 1 in
   let border_color =
     if muted then theme.border_base
     else
       match state.mode with
       | Shell -> shell_color state
+      | Normal when state.agent = "" -> theme.border_base
       | Normal -> agent_color state
   in
   let line visible rendered =

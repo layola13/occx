@@ -15984,12 +15984,17 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
       let bg = theme.background_raised_high in
       if ac.options = [] then begin
         (* render(): rail, padding 1 each side, right border;
-           the message truncates to width - 4, and only a
+           under new designs the message is Locale.truncate to
+           width - 4 (ellipsis inside the budget), and only a
            failed reference search is an error *)
         let message =
-          Tui.truncate (max 1 (width - 4))
-            (Tui_input.autocomplete_empty_message ~failed:ac.failed
-               ac.mode)
+          let raw =
+            Tui_input.autocomplete_empty_message ~failed:ac.failed
+              ac.mode
+          in
+          if new_designs state then
+            Tui_screens.truncate_locale (max 1 (width - 4)) raw
+          else Tui.truncate (max 1 (width - 4)) raw
         in
         [
           styled ?color state ~fg:theme.border_base ~bg "\u{2503} "
@@ -16155,13 +16160,16 @@ let prompt_lines ?color ~width ~height state =
   let padding = narrow_pad state.live.app.width in
   let inner = max 0 (width - 1 - (2 * padding)) in
   let bg = Tui_theme.decrease theme theme.background_raised_base 1 in
-  (* prompt/index.tsx muted: leader pending mutes border + text *)
+  (* prompt/index.tsx muted: leader pending mutes border + text;
+     with no agent resolved yet agentColor is undefined and the
+     border highlight stays border.base *)
   let leader_muted = leader_pending state in
   let border_color =
     if leader_muted then theme.border_base
     else
       match state.input.mode with
       | Tui_input.Shell -> Tui.shell_color tui
+      | Tui_input.Normal when tui.Tui.agent = "" -> theme.border_base
       | Tui_input.Normal -> Tui.agent_color tui
   in
   let line visible rendered =
@@ -17564,7 +17572,11 @@ let content_lines_inner ?color ?terminal_width ?terminal_height ~width
                          ~default:(tui state).Tui.color_enabled)
                     ~theme ~frame:state.live.frame
                     ~animations:(animations_enabled state)
-                    ~fg:(Tui.agent_color (tui state)) ()
+                    ~fg:
+                      (if (tui state).Tui.agent = "" then
+                         theme.border_base
+                       else Tui.agent_color (tui state))
+                    ()
                 ^ " "
                 ^ Tui_message.interrupt_hint
                     ~color:

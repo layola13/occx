@@ -153,9 +153,11 @@ let () =
   (match Tui_app.autocomplete_lines ~width:30 state with
    | [ row ] ->
        check "empty row width" (Tui.text_width row = 30);
-       (* width - 4 = 26 cells of message, then padding+border *)
+       (* width - 4 = 26 cells of message, then padding+border;
+          Locale.truncate puts the ellipsis inside the budget
+          (par374) *)
        check "empty message truncated to width - 4"
-         (contains row "Could not search files. Ke ┃")
+         (contains row "Could not search files. K… ┃")
    | _ -> check "one empty row" false);
 
   (* ---- draft image dedup identity ---- *)

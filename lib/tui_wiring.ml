@@ -1489,6 +1489,27 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
           data.models
     | _ -> None
   in
+  (* context/local.tsx parsed(): a selection the catalog does not
+     carry reads "<modelID> (unavailable)"; the provider reads its
+     display name when the provider is known (any catalog entry
+     for it), else the provider id *)
+  let model_label, provider_label =
+    match (entry, provider, model) with
+    | Some e, _, _ -> (Some e.Tui_dialog.name, Some e.provider_name)
+    | None, Some provider_id, Some model_id ->
+        let provider_name =
+          match
+            List.find_opt
+              (fun (e : Tui_dialog.model_entry) ->
+                e.provider_id = provider_id)
+              data.models
+          with
+          | Some e -> e.provider_name
+          | None -> provider_id
+        in
+        (Some (model_id ^ " (unavailable)"), Some provider_name)
+    | _ -> (None, None)
+  in
   (* context/local.tsx current(): no explicit choice falls back
      to agents().at(0), i.e. the selected default (default_agent
      config / build / first selectable), list order puts it first *)
@@ -1511,9 +1532,7 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
         (Option.value (List.assoc_opt agent_id data.agent_colors)
            ~default:None)
       ~agent_index
-      ?model_label:(Option.map (fun e -> e.Tui_dialog.name) entry)
-      ?provider_label:
-        (Option.map (fun e -> e.Tui_dialog.provider_name) entry)
+      ?model_label ?provider_label
       ?variant ~directory ~theme ?color_enabled ~auto
       ?context_limit:
         (match (provider, model) with
