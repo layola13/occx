@@ -1262,11 +1262,61 @@ let install_term_restore () =
         end)
   end
 
+(* Whether the live term was created with mouse capture, for
+   the focus-in re-assert below and resume (which used to
+   re-enable 1003 unconditionally). *)
+let term_mouse_enabled = ref true
+
+(* Vendored notty console setup (vendor/notty/winsize.c):
+   re-applying it recomputes the raw console mode from the
+   current one -- VT input/output on, line/echo/quick-edit
+   off, mouse capture on -- while keeping the first saved
+   original for restore.  POSIX no-op. *)
+external console_setup : Unix.file_descr -> bool -> int
+  = "caml_notty_console_setup"
+
+let last_mode_reassert = ref 0.
+
+(* Focus-in mode re-assert (Windows focus lag, 2026-12-22:
+   fine at start, very laggy after switching to another
+   window and back).  A terminal/console can drop or reset
+   the modes the TUI set while unfocused -- legacy conhost
+   quick-edit selection pauses output, VT mouse/focus
+   reporting can be cleared -- and nothing re-asserted them,
+   so input/output stayed degraded for the rest of the
+   session.  On focus-in (CSI I for mode 1004, or a console
+   FOCUS_EVENT_RECORD surfaced by the reader) re-assert the
+   console mode and the DECSET modes, and flag a full
+   repaint.  Throttled: real focus changes are rare, a
+   report flood must not become a write flood. *)
+let reassert_terminal_modes () =
+  if !term_active then begin
+    let now = Unix.gettimeofday () in
+    if now -. !last_mode_reassert >= 0.25 then begin
+      last_mode_reassert := now;
+      if Platform.is_windows then
+        ignore (console_setup Unix.stdin true);
+      write_stdout_early
+        ((if !term_mouse_enabled then
+            "\027[?1000;1002;1003;1005;1015;1006h"
+          else "")
+         ^ "\027[?2004h\027[?1004h")
+    end
+  end
+
 let create_term ?(mouse = true) () =
   install_term_restore ();
   disable_cr_translation ();
   let term = Notty_unix.Term.create ~mouse ~bpaste:true () in
-  if mouse then write_stdout_early "\027[?1003h";
+  term_mouse_enabled := mouse;
+  (* 1003 any-event mouse (above) + 1004 focus reporting: the
+     decoder already consumes CSI I/O and the original tracks
+     renderer focus/blur, but 1004 was only queried in the
+     caps batch, never enabled, so no terminal ever sent a
+     focus report and the focus repaint/re-assert could not
+     fire. *)
+  write_stdout_early
+    ((if mouse then "\027[?1003h" else "") ^ "\027[?1004h");
   term_active := true;
   (try term_restore_set_active true with _ -> ());
   term
@@ -1287,7 +1337,9 @@ let release_term term =
 let resume_term term =
   disable_cr_translation ();
   Notty_unix.Term.refresh term;
-  write_stdout_early "\027[?1003h";
+  write_stdout_early
+    ((if !term_mouse_enabled then "\027[?1003h" else "")
+     ^ "\027[?1004h");
   term_active := true;
   try term_restore_set_active true with _ -> ()
 
@@ -1886,7 +1938,10 @@ let decoder_feed decoder bytes =
           if body = "" && (text.[!j] = 'I' || text.[!j] = 'O') then begin
             (* focus in/out (mode 1004) *)
             note_terminal_focus (text.[!j] = 'I');
-            if text.[!j] = 'I' then focus_repaint_pending := true;
+            if text.[!j] = 'I' then begin
+              focus_repaint_pending := true;
+              reassert_terminal_modes ()
+            end;
             true
           end
           else if blen > 0 && body.[0] = '?' then
@@ -2028,6 +2083,10 @@ type input_reader = {
   mutable pending_size : (int * int) option;
   mutable last_size : int * int;
   mutable unwinch : (unit -> unit) option;
+  (* Consecutive exceptional-only select returns (Windows
+     non-byte console records discarded, nothing readable):
+     the anti-spin guard in reader_event. *)
+  mutable exceptional_streak : int;
 }
 
 let create_input_reader term =
@@ -2038,6 +2097,7 @@ let create_input_reader term =
       pending_size = None;
       last_size = Notty_unix.Term.size term;
       unwinch = None;
+      exceptional_streak = 0;
     }
   in
   (try
@@ -2084,37 +2144,61 @@ let take_resize reader term : term_event option =
   end
   else None
 
+(* Legacy conhost focus-in: the console stub discards the
+   FOCUS_EVENT_RECORD and flags it; consume the flag here so
+   the mode re-assert + repaint happen even when no key
+   follows the refocus.  VT terminals take the CSI I path in
+   the decoder instead. *)
+let check_console_focus () =
+  if Platform.is_windows && Platform.Process.console_take_focus_in ()
+  then begin
+    note_terminal_focus true;
+    focus_repaint_pending := true;
+    reassert_terminal_modes ()
+  end
+
+let stdin_readable_now () =
+  try
+    (* Windows: PeekConsoleInput directly (no select probe
+       exception per poll); POSIX: zero-timeout select. *)
+    if Platform.is_windows then
+      Platform.Process.console_available Unix.stdin
+    else
+      match Platform.Process.select [ Unix.stdin ] [] [] 0. with
+      | [], _, _ -> false
+      | _ -> true
+  with Unix.Unix_error _ -> false
+
 let reader_pending reader =
-  decoder_pending reader.decoder || reader.resized
-  ||
-  (match Notty_unix.winsize Unix.stdout with
-   | Some size -> size <> reader.last_size
-   | None -> false)
-  ||
-  (* stdin readable: without this the mid-turn poller never
-     consumes terminal input at all (esc/mouse sat in the tty
-     buffer until the turn ended) *)
-  (try
-     (* Windows: PeekConsoleInput directly (no select probe
-        exception per poll); POSIX: zero-timeout select. *)
-     if Platform.is_windows then Platform.Process.console_available Unix.stdin
-     else
-       match Platform.Process.select [ Unix.stdin ] [] [] 0. with
-       | [], _, _ -> false
-       | _ -> true
-   with Unix.Unix_error _ -> false)
+  let pending =
+    decoder_pending reader.decoder || reader.resized
+    ||
+    (match Notty_unix.winsize Unix.stdout with
+     | Some size -> size <> reader.last_size
+     | None -> false)
+    ||
+    (* stdin readable: without this the mid-turn poller never
+       consumes terminal input at all (esc/mouse sat in the tty
+       buffer until the turn ended) *)
+    stdin_readable_now ()
+  in
+  check_console_focus ();
+  pending
 
 let reader_event ?timeout reader term : term_event option =
-  let rec loop deadline =
+  let rec loop deadline zero_reads =
     match decoder_next reader.decoder with
     | Some event ->
+        reader.exceptional_streak <- 0;
         (* useKeyboard(onFocus): a key proves the terminal has
            focus even if no focus-in report ever arrived *)
         (match event with `Key _ -> note_terminal_focus true | _ -> ());
         Some event
     | None -> (
         match take_resize reader term with
-        | Some _ as resize -> resize
+        | Some _ as resize ->
+            reader.exceptional_streak <- 0;
+            resize
         | None ->
             let wait =
               match deadline with
@@ -2131,45 +2215,86 @@ let reader_event ?timeout reader term : term_event option =
               if Platform.is_windows && (wait < 0. || wait > 0.1) then 0.1
               else wait
             in
-            if wait = 0. && deadline <> None then None
+            let read_and_feed next_zero_reads =
+              let buffer = Bytes.create 8192 in
+              let count =
+                try Unix.read Unix.stdin buffer 0 8192
+                with Unix.Unix_error (err, _, _) ->
+                  Debug_log.logf "tui reader: stdin read error %s"
+                    (Unix.error_message err);
+                  0
+              in
+              Debug_log.logf "tui reader: stdin read count=%d" count;
+              if count = 0 then Some `End
+              else begin
+                decoder_feed reader.decoder
+                  (Bytes.sub_string buffer 0 count);
+                loop deadline next_zero_reads
+              end
+            in
+            if wait = 0. && deadline <> None then
+              (* Zero-timeout poll (motion drain, key batching):
+                 bytes already queued in the console/tty but not
+                 yet read must still be consumed, or coalescing
+                 only sees the decoder queue and a motion/key
+                 flood is stepped one read-chunk per loop turn
+                 with a frame between chunks.  Bounded so a
+                 continuous flood cannot trap the caller past
+                 its deadline. *)
+              if zero_reads < 32 && stdin_readable_now () then begin
+                check_console_focus ();
+                read_and_feed (zero_reads + 1)
+              end
+              else None
             else
               match Platform.Process.select [ Unix.stdin ] [] [] wait with
-              | [], _, _ -> (
+              | [], _, exceptional -> (
+                  check_console_focus ();
+                  (* Exceptional-only on Windows: non-byte console
+                     records (focus/resize/key-up/menu) were
+                     discarded and nothing is readable.  This
+                     used to fall into the plain timeout branch
+                     indistinguishably; a continuous generator
+                     (resize storm, focus flapping) then spun
+                     the loop at full CPU, starving input.  The
+                     stub now drains the whole non-byte head, so
+                     one return empties the queue; if returns
+                     still repeat back-to-back, sleep briefly
+                     instead of spinning. *)
+                  if Platform.is_windows && exceptional <> [] then begin
+                    reader.exceptional_streak <-
+                      reader.exceptional_streak + 1;
+                    if reader.exceptional_streak > 8 then begin
+                      reader.exceptional_streak <- 0;
+                      ignore
+                        (Platform.Process.select [] [] [] 0.01)
+                    end
+                  end;
                   (* idle timeout: re-check the size before
                      reporting nothing, so a missed SIGWINCH
                      still reflows within one idle tick *)
                   match take_resize reader term with
-                  | Some _ as resize -> resize
+                  | Some _ as resize ->
+                      reader.exceptional_streak <- 0;
+                      resize
                   | None ->
                       if
                         Platform.is_windows
                         && (deadline = None
                            || Unix.gettimeofday ()
                               < Option.value deadline ~default:0.)
-                      then loop deadline
+                      then loop deadline zero_reads
                       else None)
               | _ ->
-                  let buffer = Bytes.create 8192 in
-                  let count =
-                    try Unix.read Unix.stdin buffer 0 8192
-                    with Unix.Unix_error (err, _, _) ->
-                      Debug_log.logf "tui reader: stdin read error %s"
-                        (Unix.error_message err);
-                      0
-                  in
-                  Debug_log.logf "tui reader: stdin read count=%d" count;
-                  if count = 0 then Some `End
-                  else begin
-                    decoder_feed reader.decoder
-                      (Bytes.sub_string buffer 0 count);
-                    loop deadline
-                  end
+                  check_console_focus ();
+                  reader.exceptional_streak <- 0;
+                  read_and_feed zero_reads
               | exception Unix.Unix_error (Unix.EINTR, _, _) ->
                   (* SIGWINCH interrupts the select; loop back
                      to take_resize at the top *)
-                  loop deadline)
+                  loop deadline zero_reads)
   in
   let deadline =
     Option.map (fun timeout -> Unix.gettimeofday () +. timeout) timeout
   in
-  loop deadline
+  loop deadline 0

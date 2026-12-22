@@ -163,16 +163,36 @@ CAMLprim value ocaml_term_restore_set_active(value active) {
   CAMLreturn(Val_unit);
 }
 
-/* Console mode / code page access for lib/term_mode.ml
- * (Windows stage 3).  On Windows the file_descr is the console
- * HANDLE; GetConsoleMode fails (-1) for pipes/files, which
- * term_mode treats as "no console to configure".  On POSIX
- * these are never called (term_mode uses tcgetattr/tcsetattr)
- * and return -1/false. */
+/* Console mode / code page access for Platform.Terminal
+ * (Windows stage 3).  GetConsoleMode fails (-1) for
+ * pipes/files, which Platform.Terminal treats as "no console
+ * to configure".  On POSIX these are never called (termios
+ * handling stays in OCaml) and return -1/false.
+ *
+ * A Win32 Unix.file_descr is a boxed struct filedescr
+ * { HANDLE handle; enum descr_kind kind; }, not a bare HANDLE
+ * (see Spawn_handle_val in spawn_stubs.c, where the fd repr
+ * probe proved it): reading it with Long_val produced a
+ * pointer-derived garbage handle, GetConsoleMode always
+ * failed, and every Platform.Terminal apply/restore on
+ * Windows silently did nothing -- only the vendored notty
+ * setup (GetStdHandle based) ever set a console mode, so
+ * mini/wizard/selector/secret surfaces never got their raw
+ * mode and no surface could re-assert its mode after a focus
+ * switch.  Read the handle from the first word of the block;
+ * a long value (never produced by the Unix library) is taken
+ * as the HANDLE itself. */
+#ifdef _WIN32
+static HANDLE term_handle_val(value v) {
+  if (Is_block(v)) return ((HANDLE *)Data_custom_val(v))[0];
+  return (HANDLE)Long_val(v);
+}
+#endif
+
 CAMLprim value ocaml_term_console_get_mode(value fd) {
 #ifdef _WIN32
   DWORD mode;
-  HANDLE h = (HANDLE) Long_val(fd);
+  HANDLE h = term_handle_val(fd);
   if (h == NULL || h == INVALID_HANDLE_VALUE) return Val_int(-1);
   if (!GetConsoleMode(h, &mode)) return Val_int(-1);
   return Val_int((int) mode);
@@ -184,7 +204,7 @@ CAMLprim value ocaml_term_console_get_mode(value fd) {
 
 CAMLprim value ocaml_term_console_set_mode(value fd, value mode) {
 #ifdef _WIN32
-  HANDLE h = (HANDLE) Long_val(fd);
+  HANDLE h = term_handle_val(fd);
   if (h == NULL || h == INVALID_HANDLE_VALUE) return Val_false;
   return Val_bool(SetConsoleMode(h, (DWORD) Int_val(mode)));
 #else

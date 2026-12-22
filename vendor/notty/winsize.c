@@ -40,6 +40,18 @@
 #ifndef ENABLE_VIRTUAL_TERMINAL_INPUT
 #define ENABLE_VIRTUAL_TERMINAL_INPUT 0x0200
 #endif
+#ifndef ENABLE_WINDOW_INPUT
+#define ENABLE_WINDOW_INPUT 0x0008
+#endif
+#ifndef ENABLE_MOUSE_INPUT
+#define ENABLE_MOUSE_INPUT 0x0010
+#endif
+#ifndef ENABLE_QUICK_EDIT_MODE
+#define ENABLE_QUICK_EDIT_MODE 0x0040
+#endif
+#ifndef ENABLE_EXTENDED_FLAGS
+#define ENABLE_EXTENDED_FLAGS 0x0080
+#endif
 
 CAMLprim value caml_notty_winsize(value fd)
 {
@@ -109,7 +121,20 @@ CAMLprim value caml_notty_console_setup(value fd, value nosig)
     }
     raw &= ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
     if (Bool_val(nosig)) raw &= ~ENABLE_PROCESSED_INPUT;
-    raw |= ENABLE_VIRTUAL_TERMINAL_INPUT;
+    /* Mouse capture, the crossterm shape: quick-edit must be
+       off or the click that refocuses a legacy conhost window
+       starts a text selection instead of delivering mouse
+       input, and conhost pauses console output until the
+       selection ends -- the TUI reads as frozen/laggy after
+       switching back to it.  Extended flags make the
+       quick-edit bit take effect.  The saved mode is restored
+       on release, so the user's selection setting returns
+       with the shell.  Re-calling setup (focus-in re-assert)
+       recomputes from the current mode and keeps the first
+       saved original. */
+    raw &= ~ENABLE_QUICK_EDIT_MODE;
+    raw |= ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_MOUSE_INPUT
+         | ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS;
     SetConsoleMode(hin, raw);
   }
   setup_output(GetStdHandle(STD_OUTPUT_HANDLE),
@@ -152,22 +177,33 @@ static int record_produces_bytes(const INPUT_RECORD *record)
 
 CAMLprim value caml_notty_console_input_available(value fd)
 {
+  /* Drain non-byte records from the queue head, looping past
+     the first 64-record peek (same shape as spawn_stubs.c):
+     a queue accumulated while unfocused must not be emptied
+     64 records per poll, and a key behind more than 64
+     non-byte records is readable now, not after the head
+     clears.  The cap bounds a continuous generator. */
   INPUT_RECORD records[64];
-  DWORD count = 0;
-  DWORD i;
   HANDLE hin;
+  int budget = 8192;
   (void)fd;
   hin = GetStdHandle(STD_INPUT_HANDLE);
   if (hin == NULL || hin == INVALID_HANDLE_VALUE) return Val_int(1);
-  if (!PeekConsoleInputW(hin, records, 64, &count)) return Val_int(1);
-  if (count == 0) return Val_int(0);
-  for (i = 0; i < count; i++)
-    if (record_produces_bytes(&records[i])) return Val_int(1);
-  {
-    DWORD read_count = 0;
-    ReadConsoleInputW(hin, records, count, &read_count);
+  for (;;) {
+    DWORD count = 0;
+    DWORD i;
+    if (!PeekConsoleInputW(hin, records, 64, &count)) return Val_int(1);
+    if (count == 0) return Val_int(0);
+    for (i = 0; i < count; i++)
+      if (record_produces_bytes(&records[i])) break;
+    if (i > 0) {
+      DWORD read_count = 0;
+      ReadConsoleInputW(hin, records, i, &read_count);
+      budget -= (int)i;
+    }
+    if (i < count) return Val_int(1);
+    if (budget <= 0) return Val_int(0);
   }
-  return Val_int(0);
 }
 
 CAMLprim value caml_notty_console_restore(value unit)

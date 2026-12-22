@@ -191,10 +191,47 @@ gated on `Sys.os_type = "Win32"`.
   strip the CR `input_line` leaves on Windows.
 - Controlling terminal: mini opens `CONIN$` instead of
   `/dev/tty` when stdin is piped.
-- Mouse/quick-edit/window-input console bits are left exactly
-  as the user configured them. Windows Terminal / conpty
-  deliver VT mouse reports as input bytes once the app enables
-  mouse tracking; legacy conhost text selection keeps working.
+- Mouse capture on raw surfaces: `ENABLE_MOUSE_INPUT` +
+  `ENABLE_WINDOW_INPUT` + `ENABLE_EXTENDED_FLAGS` set,
+  quick-edit cleared (both in `Platform.Terminal` mode
+  transforms and the vendored notty console setup; secret
+  prompts keep the configured bits). With quick-edit left on,
+  the click that refocuses a legacy conhost window started a
+  text selection instead of delivering mouse input and
+  conhost paused console output until the selection ended —
+  the TUI read as very laggy after switching away and back
+  (user report 2026-12-22). The captured mode is restored on
+  exit, so the user's selection setting returns with the
+  shell. (Earlier slices left these bits exactly as
+  configured; that is superseded.)
+- Focus switching: mode 1004 focus reporting is enabled at
+  term creation (it was only queried in the caps batch
+  before, so no focus report ever arrived). On focus-in —
+  CSI I from a VT terminal, or a console
+  `FOCUS_EVENT_RECORD` flagged by the spawn stub when it
+  discards the record — the TUI re-asserts the console mode
+  and the mouse/paste/focus DECSET modes (throttled to
+  250ms) and flags a full repaint, so a terminal/console
+  that dropped modes while unfocused recovers instead of
+  staying degraded. The console readiness stub drains the
+  whole non-byte head of the input queue (focus/resize/
+  key-up/menu records, capped at 8192) instead of 64 records
+  per select call, so a key queued behind records
+  accumulated while unfocused is readable immediately;
+  exceptional-only select returns are counted in the reader
+  and backed off with a 10ms sleep instead of spinning.
+  Zero-timeout reader polls also consume already-queued
+  stdin bytes (bounded), so motion/key coalescing sees the
+  console queue, not just the decoder queue. The gate
+  (`bench/windows_gate.py`) injects focus out/in + a
+  3000-report mouse-motion flood + a resize toggle storm
+  (ResizePseudoConsole on Windows) and asserts input echo
+  stays steady-state and idle CPU does not spin.
+  `Platform.Terminal` console get/set mode also read the
+  HANDLE from the boxed `Unix.file_descr` block now (the
+  `Long_val` shape always failed, so apply/restore silently
+  did nothing on Windows and only the notty setup ever set a
+  mode).
 
 Not yet verified on real Windows hardware in this slice:
 conhost vs Windows Terminal key/mouse shapes, editor suspend

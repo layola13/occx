@@ -183,32 +183,77 @@ CAMLprim value caml_spawn_process_alive(value pid) {
   return Val_bool(alive);
 }
 
-CAMLprim value caml_spawn_console_available(value fd) {
-  HANDLE h = Spawn_handle_val(fd);
-  INPUT_RECORD records[64];
-  DWORD count = 0;
-  DWORD i;
-  if (!PeekConsoleInputW(h, records, 64, &count)) {
-    /* Not a console input handle (or it went away): report
-       readable so the caller's read surfaces EOF/error instead
-       of polling a dead handle forever. */
-    return Val_true;
-  }
-  if (count == 0) return Val_false;
-  for (i = 0; i < count; i++)
-    if (record_produces_bytes(&records[i])) return Val_true;
-  /* Only non-byte records queued (resize/focus/key-up/...):
-     discard exactly the records peeked so the queue does not
-     grow and the handle does not stay signaled; resize itself
-     is observed by polling the console size. */
-  {
-    DWORD read_count = 0;
-    ReadConsoleInputW(h, records, count, &read_count);
-  }
-  return Val_false;
+/* Set when a discarded FOCUS_EVENT_RECORD reported focus-in.
+   The TUI polls it (caml_spawn_console_take_focus_in) to
+   re-assert console/VT modes after the user switches back to
+   the window: legacy conhost delivers focus as a record, not
+   as the CSI I a VT terminal sends for mode 1004, and the
+   click that refocuses a quick-edit console otherwise leaves
+   it in selection mode with output paused. */
+static volatile LONG spawn_focus_in_pending = 0;
+
+CAMLprim value caml_spawn_console_take_focus_in(value unit) {
+  (void)unit;
+  return Val_bool(
+      InterlockedExchange(&spawn_focus_in_pending, 0) != 0);
 }
 
+/* Drain non-byte records from the head of the console queue.
+   Returns 1 when a byte-producing record is queued (any
+   non-byte records before it have been discarded, so the
+   caller's ReadFile starts at real input), 2 when only
+   non-byte records were queued and all of them were
+   discarded, 0 when nothing was queued.
 
+   The drain loops past the first 64-record peek: the old
+   shape discarded at most 64 records per call and reported
+   exceptional, so a queue that accumulated while the window
+   was unfocused (focus/resize/key-up/menu records, or a
+   resize drag) was emptied 64 at a time through repeated
+   select calls, each re-classifying the fd, and a real key
+   queued behind more than 64 non-byte records was not
+   reported readable until the head cleared.  The cap keeps a
+   pathological continuous generator from trapping the caller
+   here; the caller re-checks and its anti-spin guard sleeps
+   between exceptional-only batches.  Resize itself is
+   observed by polling the console size, focus-in through the
+   flag above. */
+static int console_drain_non_byte(HANDLE h) {
+  INPUT_RECORD records[64];
+  int discarded = 0;
+  int budget = 8192;
+  for (;;) {
+    DWORD count = 0;
+    DWORD i;
+    if (!PeekConsoleInputW(h, records, 64, &count)) {
+      /* Not a console input handle (or it went away): report
+         readable so the caller's read surfaces EOF/error
+         instead of polling a dead handle forever. */
+      return 1;
+    }
+    if (count == 0) return discarded ? 2 : 0;
+    for (i = 0; i < count; i++)
+      if (record_produces_bytes(&records[i])) break;
+    if (i > 0) {
+      DWORD j;
+      DWORD read_count = 0;
+      for (j = 0; j < i; j++)
+        if (records[j].EventType == FOCUS_EVENT &&
+            records[j].Event.FocusEvent.bSetFocus)
+          InterlockedExchange(&spawn_focus_in_pending, 1);
+      ReadConsoleInputW(h, records, i, &read_count);
+      discarded = 1;
+      budget -= (int)i;
+    }
+    if (i < count) return 1;
+    if (budget <= 0) return 2;
+  }
+}
+
+CAMLprim value caml_spawn_console_available(value fd) {
+  HANDLE h = Spawn_handle_val(fd);
+  return Val_bool(console_drain_non_byte(h) == 1);
+}
 
 /* Tri-state console readiness for resize wake: 1 = byte
    records queued, 2 = only non-byte records (resize/focus/
@@ -217,18 +262,7 @@ CAMLprim value caml_spawn_console_available(value fd) {
    console size immediately instead of at the 100ms slice. */
 CAMLprim value caml_spawn_console_event_kind(value fd) {
   HANDLE h = Spawn_handle_val(fd);
-  INPUT_RECORD records[64];
-  DWORD count = 0;
-  DWORD i;
-  if (!PeekConsoleInputW(h, records, 64, &count)) return Val_int(1);
-  if (count == 0) return Val_int(0);
-  for (i = 0; i < count; i++)
-    if (record_produces_bytes(&records[i])) return Val_int(1);
-  {
-    DWORD read_count = 0;
-    ReadConsoleInputW(h, records, count, &read_count);
-  }
-  return Val_int(2);
+  return Val_int(console_drain_non_byte(h));
 }
 
 /* Blocking wait for Spawn.select (lag fix 2026-12-22).
@@ -394,6 +428,13 @@ CAMLprim value caml_spawn_wait(value fds, value timeout_ms) {
 
 CAMLprim value caml_spawn_console_event_kind(value fd) {
   return Val_int(Val_bool(caml_spawn_pipe_available(fd)) ? 1 : 0);
+}
+
+/* POSIX terminals report focus as CSI I/O bytes (mode 1004),
+   never as a discarded console record. */
+CAMLprim value caml_spawn_console_take_focus_in(value unit) {
+  (void)unit;
+  return Val_false;
 }
 
 #endif

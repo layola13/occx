@@ -23,8 +23,18 @@ let () =
     (not (has raw Platform.Terminal.enable_processed_input));
   check "raw sets VT input"
     (has raw Platform.Terminal.enable_virtual_terminal_input);
-  check "raw keeps window/mouse/quick-edit bits"
-    (raw land 0x01f8 = default_in_mode land 0x01f8);
+  (* Mouse capture (focus lag fix): quick-edit off so the
+     click that refocuses a legacy conhost window cannot start
+     a selection that pauses output; mouse/window/extended on.
+     Insert/auto-position bits stay as configured. *)
+  check "raw clears quick-edit"
+    (not (has raw Platform.Terminal.enable_quick_edit_mode));
+  check "raw sets mouse/window/extended"
+    (has raw Platform.Terminal.enable_mouse_input
+    && has raw Platform.Terminal.enable_window_input
+    && has raw Platform.Terminal.enable_extended_flags);
+  check "raw keeps insert/auto-position bits"
+    (raw land 0x0120 = default_in_mode land 0x0120);
   let raw_isig =
     Platform.Terminal.windows_input_mode Platform.Terminal.Raw_isig default_in_mode
   in
@@ -42,12 +52,18 @@ let () =
     && has echo_off Platform.Terminal.enable_processed_input
     && not (has echo_off Platform.Terminal.enable_echo_input)
     && not (has echo_off Platform.Terminal.enable_virtual_terminal_input));
+  check "echo_off leaves mouse/quick-edit as configured"
+    (echo_off land 0x01f8 = default_in_mode land 0x01f8);
   let no_cr =
     Platform.Terminal.windows_input_mode Platform.Terminal.No_cr_translation
       default_in_mode
   in
-  check "no_cr only adds VT input"
-    (no_cr = default_in_mode lor Platform.Terminal.enable_virtual_terminal_input);
+  check "no_cr adds VT input + mouse capture, keeps line/echo"
+    (has no_cr Platform.Terminal.enable_virtual_terminal_input
+    && has no_cr Platform.Terminal.enable_line_input
+    && has no_cr Platform.Terminal.enable_echo_input
+    && has no_cr Platform.Terminal.enable_mouse_input
+    && not (has no_cr Platform.Terminal.enable_quick_edit_mode));
   let out_mode = Platform.Terminal.windows_output_mode 0x0003 in
   check "output sets VT processing, keeps auto-return bit as-is"
     (has out_mode Platform.Terminal.enable_virtual_terminal_processing
@@ -125,4 +141,41 @@ let () =
        check "term_mode non-tty raises on POSIX" (not Platform.is_windows));
   Unix.close pipe_r;
   Unix.close pipe_w;
+
+  (* Focus reports (mode 1004, now actually enabled at term
+     creation): focus-out/in drive the focused signal and
+     focus-in flags a full repaint for the next draw. *)
+  let decoder = Tui_notty.create_input_decoder () in
+  ignore (Tui_notty.take_focus_repaint ());
+  Tui_notty.decoder_feed decoder "\027[O";
+  check "focus-out clears focused"
+    (Tui_notty.terminal_focused_value () = Some false);
+  check "focus-out no repaint" (not (Tui_notty.take_focus_repaint ()));
+  Tui_notty.decoder_feed decoder "\027[I";
+  check "focus-in sets focused"
+    (Tui_notty.terminal_focused_value () = Some true);
+  check "focus-in flags repaint" (Tui_notty.take_focus_repaint ());
+
+  (* Motion flood coalescing: 2000 any-event hover reports in
+     one feed collapse to a single queued Hover (latest
+     position), and a key after the flood is next, not buried
+     behind 2000 motion events. *)
+  let decoder = Tui_notty.create_input_decoder () in
+  let flood = Buffer.create 32768 in
+  for i = 1 to 2000 do
+    Buffer.add_string flood
+      (Printf.sprintf "\027[<35;%d;%dM" (i mod 160 + 1) (i mod 45 + 1))
+  done;
+  Buffer.add_string flood "x";
+  Tui_notty.decoder_feed decoder (Buffer.contents flood);
+  (match Tui_notty.decoder_next decoder with
+   | Some (`Hover (x, y)) ->
+       check "hover flood coalesced to latest"
+         (x = 2000 mod 160 && y = 2000 mod 45)
+   | _ -> check "hover flood coalesced to latest" false);
+  (match Tui_notty.decoder_next decoder with
+   | Some (`Key (`ASCII 'x', _)) -> ()
+   | _ -> check "key after hover flood is next" false);
+  check "nothing left after flood+key"
+    (Tui_notty.decoder_next decoder = None);
   print_endline "test_win_tui ok"

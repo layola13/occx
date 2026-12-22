@@ -167,6 +167,34 @@ def tui_posix(exe, cwd, env):
     echo_ms = samples[len(samples) // 2]
     print(f'TIMING input-echo-ms median={echo_ms} warmup={warmup_ms} '
           f'ordered={ordered} max={samples[-1]}', flush=True)
+    # Focus-switch flood (user bug 2026-12-22: fine at start,
+    # very laggy after switching away and back): focus out/in
+    # reports, a 3000-report any-event mouse-motion flood and
+    # a resize toggle storm, then input echo must be back to
+    # steady-state and idle CPU must not spin.
+    flood = b'\x1b[O\x1b[I' + b''.join(
+        b'\x1b[<35;%d;%dM' % (i % 160 + 1, i % 45 + 1)
+        for i in range(3000)) + b'\x1b[O\x1b[I'
+    os.write(master, flood)
+    for cols in [161, 160] * 5:
+        fcntl.ioctl(master, termios.TIOCSWINSZ,
+                    struct.pack('HHHH', 45, cols, 0, 0))
+        pump(0.02)
+    pump(0.3)
+    flood_samples = sorted(probe(p) for p in
+                           [b'zqxj', b'wkvp', b'bmnd', b'fghj', b'rtyu'])
+    flood_echo_ms = flood_samples[len(flood_samples) // 2]
+    def cpu_s():
+        with open(f'/proc/{p.pid}/stat') as f:
+            fields = f.read().rsplit(')', 1)[1].split()
+        ticks = int(fields[11]) + int(fields[12])  # utime+stime
+        return ticks / os.sysconf('SC_CLK_TCK')
+    cpu0 = cpu_s()
+    pump(2.0)
+    idle_cpu_s = cpu_s() - cpu0
+    print(f'TIMING focus-flood-echo-ms median={flood_echo_ms} '
+          f'ordered={flood_samples} idle-cpu-s={idle_cpu_s:.2f}',
+          flush=True)
     os.write(master, b'hi\r')
     replied = pump(60, b'hello from mock')
     try:
@@ -181,7 +209,8 @@ def tui_posix(exe, cwd, env):
         os.killpg(p.pid, signal.SIGKILL)
         p.wait()
     os.close(master)
-    return ok_render, replied, screen.decode(errors='replace'), echo_ms
+    return (ok_render, replied, screen.decode(errors='replace'),
+            echo_ms, flood_echo_ms, idle_cpu_s)
 
 
 def tui_windows(exe, cwd, env):
@@ -339,6 +368,68 @@ def tui_windows(exe, cwd, env):
     echo_ms = echo_samples[len(echo_samples) // 2]
     print(f'TIMING input-echo-ms median={echo_ms} warmup={warmup_ms} '
           f'ordered={ordered} max={echo_samples[-1]}', flush=True)
+    # Focus-switch flood (user bug 2026-12-22): WriteConsoleInput
+    # cannot be driven from outside the pseudoconsole, so inject
+    # the terminal-side equivalents into the ConPTY input pipe --
+    # focus out/in reports (mode 1004), a 3000-report any-event
+    # mouse-motion flood (SGR 35), and a ResizePseudoConsole
+    # toggle storm (WINDOW_BUFFER_SIZE records inside).  Input
+    # echo afterwards must be steady-state and idle CPU must not
+    # spin (exceptional-only busy loop would burn a core).
+    def write_all(data):
+        view = memoryview(data)
+        while view:
+            chunk = bytes(view[:8192])
+            if not k32.WriteFile(in_write, chunk, len(chunk),
+                                 ctypes.byref(written), None):
+                raise OSError('WriteFile flood failed')
+            view = view[written.value:]
+    def probe(data):
+        with lock:
+            offset = len(screen)
+        start = time.time()
+        write_all(data)
+        end = start + 5
+        while time.time() < end:
+            with lock:
+                tail = bytes(screen[offset:])
+            if data in tail:
+                break
+            time.sleep(0.002)
+        ms = int((time.time() - start) * 1000)
+        for _ in data:
+            write_all(b'\x7f')
+        time.sleep(0.05)
+        return ms
+    flood = b'\x1b[O\x1b[I' + b''.join(
+        b'\x1b[<35;%d;%dM' % (i % 160 + 1, i % 45 + 1)
+        for i in range(3000)) + b'\x1b[O\x1b[I'
+    write_all(flood)
+    for cols in [161, 160] * 5:
+        k32.ResizePseudoConsole(hpcon, COORD(cols, 45))
+        time.sleep(0.02)
+    time.sleep(0.3)
+    flood_samples = sorted(probe(p) for p in
+                           [b'zqxj', b'wkvp', b'bmnd', b'fghj', b'rtyu'])
+    flood_echo_ms = flood_samples[len(flood_samples) // 2]
+    class FILETIME(ctypes.Structure):
+        _fields_ = [('lo', wintypes.DWORD), ('hi', wintypes.DWORD)]
+    def cpu_s():
+        creation, exit_, kernel, user = (FILETIME() for _ in range(4))
+        if not k32.GetProcessTimes(pi.hProcess, ctypes.byref(creation),
+                                   ctypes.byref(exit_),
+                                   ctypes.byref(kernel),
+                                   ctypes.byref(user)):
+            return 0.0
+        total = ((kernel.hi << 32 | kernel.lo)
+                 + (user.hi << 32 | user.lo))
+        return total / 1e7  # 100ns units
+    cpu0 = cpu_s()
+    time.sleep(2.0)
+    idle_cpu_s = cpu_s() - cpu0
+    print(f'TIMING focus-flood-echo-ms median={flood_echo_ms} '
+          f'ordered={flood_samples} idle-cpu-s={idle_cpu_s:.2f}',
+          flush=True)
     data = b'hi\r'
     written = wintypes.DWORD(0)
     k32.WriteFile(in_write, data, len(data), ctypes.byref(written), None)
@@ -357,7 +448,7 @@ def tui_windows(exe, cwd, env):
     k32.CloseHandle(pi.hThread)
     with lock:
         text = bytes(screen).decode(errors='replace')
-    return rendered, replied, text, echo_ms
+    return rendered, replied, text, echo_ms, flood_echo_ms, idle_cpu_s
 
 
 def main():
@@ -471,13 +562,18 @@ def main():
         print(out[-12000:])
 
     try:
-        rendered, replied, screen, echo_ms = (
+        (rendered, replied, screen, echo_ms,
+         flood_echo_ms, idle_cpu_s) = (
             tui_windows if os.name == 'nt' else tui_posix)(exe, proj, env)
         check('tui-render', rendered and not CRASH.search(screen),
               f'screen={len(screen)}B')
         check('tui-hi-reply', replied)
         if echo_ms is not None:
             check('input-echo', echo_ms < 500, f'median={echo_ms}ms')
+        check('focus-flood-echo', flood_echo_ms < 500,
+              f'median={flood_echo_ms}ms')
+        check('focus-flood-idle-cpu', idle_cpu_s < 0.6,
+              f'cpu={idle_cpu_s:.2f}s/2s')
         if not (rendered and replied):
             print(repr(screen[-3000:]).encode('ascii', 'backslashreplace').decode())
     except Exception as e:

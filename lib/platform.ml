@@ -665,9 +665,20 @@ external console_available : Unix.file_descr -> bool
   = "caml_spawn_console_available"
 
 (* 0 none, 1 byte records, 2 non-byte records discarded
-   (resize wake, surfaced as select exceptional). *)
+   (resize wake, surfaced as select exceptional).  Discarding
+   drains the whole non-byte head of the queue (capped in the
+   stub), so a key queued behind focus/resize/key-up records
+   accumulated while the window was unfocused is readable in
+   the same call instead of after repeated 64-record batches. *)
 external console_event_kind : Unix.file_descr -> int
   = "caml_spawn_console_event_kind"
+
+(* True once after a discarded console FOCUS_EVENT_RECORD
+   reported focus-in (legacy conhost shape; VT terminals send
+   CSI I for mode 1004 instead).  The TUI re-asserts its
+   console/VT modes on it.  Always false on POSIX. *)
+external console_take_focus_in : unit -> bool
+  = "caml_spawn_console_take_focus_in"
 
 (* Windows existence probe (OpenProcess + zero-timeout wait in
    spawn_stubs.c); see the kill section below for why the POSIX
@@ -1056,19 +1067,29 @@ let select readers writers except timeout =
             writers
         in
         let exceptional =
-          List.filter_map
-            (function
-              | `Socket fd ->
-                  let _, _, e = socket_ready fd in
-                  if e then Some fd else None
-              | `Console fd ->
-                  if List.assoc_opt fd console_kinds = Some 2 then Some fd
-                  else None
-              | `Pipe _ | `Ready _ -> None)
-            except
-          @ List.filter_map
-              (fun (fd, kind) -> if kind = 2 then Some fd else None)
-              console_kinds
+          (* A console reader in both [readers] and [except]
+             surfaces once, not twice. *)
+          (let all =
+             List.filter_map
+               (function
+                 | `Socket fd ->
+                     let _, _, e = socket_ready fd in
+                     if e then Some fd else None
+                 | `Console fd ->
+                     if List.assoc_opt fd console_kinds = Some 2 then
+                       Some fd
+                     else None
+                 | `Pipe _ | `Ready _ -> None)
+               except
+             @ List.filter_map
+                 (fun (fd, kind) -> if kind = 2 then Some fd else None)
+                 console_kinds
+           in
+           List.fold_left
+             (fun acc fd ->
+               if List.exists (fun seen -> seen == fd) acc then acc
+               else acc @ [ fd ])
+             [] all)
         in
         if readable <> [] || writable <> [] || exceptional <> [] then
           (readable, writable, exceptional)
@@ -1147,13 +1168,21 @@ module Terminal = struct
      0x03 byte once processed input is off), line/echo/processed
      bits follow the requested [windows] mode, stdout/stderr get
      ENABLE_VIRTUAL_TERMINAL_PROCESSING (ANSI output), and the
-     console code pages switch to UTF-8.  Mouse/quick-edit/
-     window-input bits are left exactly as the user configured
-     them: resize is polled by size, and Windows Terminal /
-     conpty deliver VT mouse reports as input bytes.  A
-     non-console stdin (pipe/file) captures nothing and
-     apply/restore are no-ops, so line prompts keep working
-     there instead of crashing on a missing tcgetattr. *)
+     console code pages switch to UTF-8.  Raw surfaces also
+     take mouse capture (ENABLE_MOUSE_INPUT +
+     ENABLE_WINDOW_INPUT + ENABLE_EXTENDED_FLAGS, quick-edit
+     cleared): with quick-edit left on, the click that
+     refocuses a legacy conhost window starts a text selection
+     instead of delivering mouse input and conhost pauses
+     console output until the selection ends, so the TUI reads
+     as frozen/laggy after switching back to it (user report
+     2026-12-22).  The captured mode is restored on exit, so
+     the user's selection setting returns with the shell.
+     Secret prompts (Echo_off, line input) leave the mouse
+     bits exactly as configured.  A non-console stdin
+     (pipe/file) captures nothing and apply/restore are
+     no-ops, so line prompts keep working there instead of
+     crashing on a missing tcgetattr. *)
 
 type windows_mode =
   | Raw_no_isig (* icanon/echo/isig/ixon/icrnl off: mini, wizard *)
@@ -1168,25 +1197,41 @@ type windows_mode =
 let enable_processed_input = 0x0001
 let enable_line_input = 0x0002
 let enable_echo_input = 0x0004
+let enable_window_input = 0x0008
+let enable_mouse_input = 0x0010
+let enable_quick_edit_mode = 0x0040
+let enable_extended_flags = 0x0080
 let enable_virtual_terminal_input = 0x0200
 let enable_virtual_terminal_processing = 0x0004
 let disable_newline_auto_return = 0x0008
+
+(* Mouse capture for raw surfaces: mouse/window records on,
+   quick-edit selection off (extended flags make the
+   quick-edit bit take effect).  Mirrors the vendored notty
+   console setup in vendor/notty/winsize.c. *)
+let mouse_capture original =
+  (original land lnot enable_quick_edit_mode)
+  lor enable_mouse_input lor enable_window_input
+  lor enable_extended_flags
 
 (* Pure mode transforms, exported for tests: the win32 shape is
    verifiable on Linux. *)
 let windows_input_mode mode original =
   match mode with
   | Raw_no_isig ->
-      (original
-       land lnot
-              (enable_line_input lor enable_echo_input
-             lor enable_processed_input))
-      lor enable_virtual_terminal_input
+      mouse_capture
+        ((original
+          land lnot
+                 (enable_line_input lor enable_echo_input
+                lor enable_processed_input))
+         lor enable_virtual_terminal_input)
   | Raw_isig ->
-      (original land lnot (enable_line_input lor enable_echo_input))
-      lor enable_virtual_terminal_input
+      mouse_capture
+        ((original land lnot (enable_line_input lor enable_echo_input))
+         lor enable_virtual_terminal_input)
   | Echo_off -> original land lnot enable_echo_input
-  | No_cr_translation -> original lor enable_virtual_terminal_input
+  | No_cr_translation ->
+      mouse_capture (original lor enable_virtual_terminal_input)
 
 (* VT output processing on, newline auto-return left as the user
    had it: mini/wizard frames mix explicit CR/LF with plain LF
