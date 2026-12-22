@@ -1052,7 +1052,7 @@ let spawn_contender ~command ~env =
             (kept @ List.map (fun (k, v) -> k ^ "=" ^ v) env)
         in
         let pid =
-          Unix.create_process_env executable
+          Platform.Process.create_process_env executable
             (Array.of_list (executable :: args))
             environment devnull stderr_fd stderr_fd
         in
@@ -2104,7 +2104,7 @@ let start_standalone ?(command = [ "opencode"; "serve" ]) () =
           Array.of_list (kept @ [ "OPENCODE_PASSWORD=" ^ password ])
         in
         let pid =
-          Unix.create_process_env executable
+          Platform.Process.create_process_env executable
             (Array.of_list
                (executable :: args @ [ "--stdio"; "--port"; "0" ]))
             environment stdin_read stdout_write stderr_fd

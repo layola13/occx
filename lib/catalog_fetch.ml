@@ -108,7 +108,7 @@ and run_capture_with prog args write_input =
       let err_fd = Unix.openfile err_path [ Unix.O_CLOEXEC; Unix.O_WRONLY; Unix.O_TRUNC ] 0o600 in
       let pid =
         try
-          Unix.create_process prog (Array.of_list (prog :: args)) in_fd out_fd
+          Platform.Process.create_process prog (Array.of_list (prog :: args)) in_fd out_fd
             err_fd
         with Unix.Unix_error (err, _, _) ->
           Unix.close in_fd;
@@ -285,7 +285,7 @@ let gunzip_stream gz (f : in_channel -> 'a option) : 'a option =
               Fun.protect
                 ~finally:(fun () -> Unix.close wr; Unix.close null)
                 (fun () ->
-                  Unix.create_process gzip (Array.of_list (gzip :: args @ [ tmp ])) null wr null)
+                  Platform.Process.create_process gzip (Array.of_list (gzip :: args @ [ tmp ])) null wr null)
             in
             let ic = Unix.in_channel_of_descr rd in
             let result =

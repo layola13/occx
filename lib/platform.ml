@@ -962,6 +962,13 @@ let termux_exec_plan ~prefix ~prog ~argv ~env =
 let spawn ?env ?cwd ?(cwd_optional = false) ?(setsid = false)
     ?(search_path = true) ?exec_fail_message ~prog ~argv ~stdin ~stdout
     ~stderr () =
+  (match Sys.getenv_opt "OCC_SPAWN_DEBUG" with
+   | Some _ ->
+       Printf.eprintf
+         "[spawn-debug] prog=%s termux=%b real_android=%b prefix=%s\n%!"
+         prog is_termux is_real_android
+         (Option.value termux_prefix ~default:"-")
+   | None -> ());
   let prog, argv, env, search_path =
     match termux_prefix with
     | Some prefix
@@ -1030,6 +1037,30 @@ let fork_detached f =
         Unix._exit 0)
     | pid -> (try ignore (Unix.waitpid [] pid) with _ -> ())
     | exception Unix.Unix_error _ -> ()
+
+(* Unix.create_process[_env] drop-in that routes through
+   [spawn] on real Android/Termux, where direct execve of
+   app-data files is SELinux-denied and spawns must be
+   rewritten to linker64 (see termux_exec_plan).  Everywhere
+   else it is Unix.create_process[_env] verbatim, including
+   the Unix_error on exec failure.  On Android a failed exec
+   surfaces as the child exiting 127 (spawn semantics), so
+   callers must already handle EOF/exit -- the service and
+   sqrequest-pool callers do.  Real-device evidence
+   2026-12-22: service self-spawn and sqrequest spawn both
+   died "Permission denied" through create_process while
+   Platform.spawn callers worked. *)
+let create_process_env prog argv env stdin stdout stderr =
+  match termux_prefix with
+  | Some _ when (not is_windows) && is_real_android ->
+      spawn ~env ~prog ~argv ~stdin ~stdout ~stderr ()
+  | _ -> Unix.create_process_env prog argv env stdin stdout stderr
+
+let create_process prog argv stdin stdout stderr =
+  match termux_prefix with
+  | Some _ when (not is_windows) && is_real_android ->
+      spawn ~prog ~argv ~stdin ~stdout ~stderr ()
+  | _ -> Unix.create_process prog argv stdin stdout stderr
 
 (* Fork a child running [f] (daemon-in-process): Unix only.
    Windows raises [Failure]; callers must have a re-exec path
