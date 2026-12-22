@@ -253,7 +253,7 @@ let spawn ~getenv ~executable ~directory ~connection ~max_output_tokens ~args =
         ~stdin:stdin_r ~stdout:stdout_w ~stderr:stderr_w ()
     with
     | pid -> (pid, false, None)
-    | exception Unix.Unix_error (error, _, _) when Platform.Process.is_windows ->
+    | exception Unix.Unix_error (error, _, _) when Platform.is_windows ->
         stderr_tail := Unix.error_message error;
         (* No child exists.  [exit_status] is preset, so
            [poll_exit]/[close] never signal this placeholder pid

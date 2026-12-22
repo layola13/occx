@@ -1769,7 +1769,7 @@ let send_stream_pooled ?on_info ~path (request : request) headers ~on_chunk =
                 | _ ->
                     let buf = Bytes.create 256 in
                     (try
-                       if Platform.Process.is_windows then
+                       if Platform.is_windows then
                          ignore
                            (Unix.read entry.wake_r buf 0 (Bytes.length buf))
                        else

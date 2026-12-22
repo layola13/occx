@@ -387,7 +387,7 @@ let shell_environment ?session_id ?(extra_env = []) () =
                (if current = "" then dir
                 else
                   current
-                  ^ (if Platform.Process.is_windows then ";" else ":")
+                  ^ (if Platform.is_windows then ";" else ":")
                   ^ dir)
                env)
     |> fun env ->
@@ -928,7 +928,7 @@ let execute ~authorize ~cwd ?session_id ?(extra_env = []) ?shell
            synchronous and cannot wedge that way. *)
         let argv = shell_args shell input.command in
         let pid =
-          (if not Platform.Process.is_windows then
+          (if not Platform.is_windows then
              match Unix.access shell [ Unix.X_OK ] with
              | () ->
                  if (try Sys.is_directory shell with Sys_error _ -> false)

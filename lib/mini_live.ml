@@ -1200,7 +1200,7 @@ let run_shell_command ~directory ?(register_kill = fun _ -> ()) command =
      -Command), then gitbash, COMSPEC/cmd.exe last.  Unix keeps
      the historical /bin/sh -c exactly. *)
   let shell, argv =
-    if Platform.Process.is_windows then
+    if Platform.is_windows then
       let shell = Platform.Shell.environment ~compatible_only:true () in
       (shell, Array.of_list (shell :: Platform.Shell.args shell command))
     else ("/bin/sh", [| "/bin/sh"; "-c"; command |])

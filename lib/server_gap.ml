@@ -5876,7 +5876,7 @@ let run_shell_capture ~directory ~command ~timeout_ms =
      same (Some 127, message) shape. Stdin is inherited, as
      before. *)
   let shell, argv =
-    if Platform.Process.is_windows then
+    if Platform.is_windows then
       let shell = Platform.Shell.environment ~compatible_only:true () in
       (shell, Array.of_list (shell :: Platform.Shell.args shell command))
     else
@@ -5925,7 +5925,7 @@ let run_shell_capture ~directory ~command ~timeout_ms =
                  (a group kill would hit our own group); Windows
                  has no groups, so the timeout ends the tree. *)
               (try
-                 if Platform.Process.is_windows then Platform.Process.kill_tree pid Platform.Process.Kill
+                 if Platform.is_windows then Platform.Process.kill_tree pid Platform.Process.Kill
                  else Platform.Process.kill pid Platform.Process.Kill
                with _ -> ());
               let _, final = Unix.waitpid [] pid in

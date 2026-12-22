@@ -29,7 +29,7 @@ library; it mirrors the identity/CSPRNG/CA/timeout contract in
 ## macOS / Linux arm64
 
 CI (`.github/workflows/macos.yml`, native runners, no
-cross-compilation): `macos-14` (arm64) and `ubuntu-24.04-arm`
+cross-compilation): `macos-15` (arm64) and `ubuntu-24.04-arm`
 build with OCaml 4.14.1, run the platform tests, then the same
 real-test gate as Windows (`bench/windows_gate.py`: serve-stdio,
 mock hi, shell tool round, PTY TUI render + input-echo + hi

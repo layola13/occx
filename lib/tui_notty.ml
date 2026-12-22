@@ -2128,7 +2128,7 @@ let reader_event ?timeout reader term : term_event option =
                within 100ms even with no deadline.  POSIX keeps
                the single blocking select. *)
             let wait =
-              if Platform.Process.is_windows && (wait < 0. || wait > 0.1) then 0.1
+              if Platform.is_windows && (wait < 0. || wait > 0.1) then 0.1
               else wait
             in
             if wait = 0. && deadline <> None then None
@@ -2142,7 +2142,7 @@ let reader_event ?timeout reader term : term_event option =
                   | Some _ as resize -> resize
                   | None ->
                       if
-                        Platform.Process.is_windows
+                        Platform.is_windows
                         && (deadline = None
                            || Unix.gettimeofday ()
                               < Option.value deadline ~default:0.)

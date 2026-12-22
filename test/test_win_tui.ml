@@ -58,10 +58,10 @@ let () =
        <> 0);
   check "controlling terminal path"
     (Platform.Terminal.controlling_terminal_path
-     = if Platform.Process.is_windows then "CONIN$" else "/dev/tty");
+     = if Platform.is_windows then "CONIN$" else "/dev/tty");
   check "strip_line_cr identity on POSIX / strips on Windows"
     (Platform.Terminal.strip_line_cr "secret\r"
-     = if Platform.Process.is_windows then "secret" else "secret\r");
+     = if Platform.is_windows then "secret" else "secret\r");
   check "strip_line_cr keeps plain line"
     (Platform.Terminal.strip_line_cr "secret" = "secret");
 
@@ -118,11 +118,11 @@ let () =
          { tc with Unix.c_echo = false })
    with
    | mode ->
-       check "term_mode non-tty only on windows" Platform.Process.is_windows;
+       check "term_mode non-tty only on windows" Platform.is_windows;
        Platform.Terminal.apply mode;
        Platform.Terminal.restore mode
    | exception Unix.Unix_error _ ->
-       check "term_mode non-tty raises on POSIX" (not Platform.Process.is_windows));
+       check "term_mode non-tty raises on POSIX" (not Platform.is_windows));
   Unix.close pipe_r;
   Unix.close pipe_w;
   print_endline "test_win_tui ok"

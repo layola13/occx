@@ -227,7 +227,7 @@ let run_script_locked store script =
       (* Windows pipes cannot select/nonblock: write the payload
          from a thread (blocking) and only poll the read side
          through Platform.Process.select. *)
-      if Platform.Process.is_windows then begin
+      if Platform.is_windows then begin
         written := String.length payload;
         ignore
           (Thread.create

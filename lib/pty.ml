@@ -29,7 +29,7 @@ external resize_native : Unix.file_descr -> int -> int -> unit
 (* Windows ConPTY (stage 4): two pipes plus HPCON/process/job
    handles instead of one master fd.  The externs exist on Unix
    too (ENOSYS/no-op stubs) so this file links everywhere; they
-   are only called when [Platform.Process.is_windows]. *)
+   are only called when [Platform.is_windows]. *)
 (* The ConPTY pipe ends cross as nativeint HANDLEs, not
    Unix.file_descr: a Win32 file_descr is not a bare HANDLE
    value, and OCaml Unix operations on a fabricated one crash.
@@ -167,7 +167,7 @@ type proc = {
 }
 
 let spawn ~command ~args ~cwd ~env ~cols ~rows =
-  if Platform.Process.is_windows then begin
+  if Platform.is_windows then begin
     (* CreateProcess does not search lpCurrentDirectory, so a
        relative command containing a separator is made absolute
        against the spawn cwd; a bare name is left for its PATH
@@ -267,7 +267,7 @@ let spawn ~command ~args ~cwd ~env ~cols ~rows =
 
 let kill_proc proc =
   if proc.exit_code = None then
-    if Platform.Process.is_windows then
+    if Platform.is_windows then
       (* ConPTY: terminate the job object, so the whole tree dies
          (stage 4) instead of taskkill-ing the root's tree. *)
       try kill_conpty_native proc.process_handle proc.job_handle with _ -> ()
@@ -286,7 +286,7 @@ let close_conpty proc =
 let close_proc proc =
   if not proc.closed then begin
     proc.closed <- true;
-    if Platform.Process.is_windows then begin
+    if Platform.is_windows then begin
       (* Closing the master alone does not hang up a ConPTY
          session the way it does a Unix pty, so terminate first
          when the child is still running (callers normally kill
@@ -314,7 +314,7 @@ let write_proc proc data =
       let rec go offset =
         if offset < Bytes.length bytes then
           match
-            (if Platform.Process.is_windows then
+            (if Platform.is_windows then
                write_pipe_native proc.input_handle bytes offset
                  (Bytes.length bytes - offset)
              else
@@ -331,7 +331,7 @@ let write_proc proc data =
                  write larger than its buffer to a child that is
                  not reading can block here; keystroke-sized
                  writes (the terminal input path) do not. *)
-              if not Platform.Process.is_windows then begin
+              if not Platform.is_windows then begin
                 let _, writable, _ =
                   Platform.Process.select [] [ proc.input ] [] 1.0
                 in
@@ -345,7 +345,7 @@ let write_proc proc data =
 let resize_proc proc ~cols ~rows =
   if not proc.closed then
     try
-      if Platform.Process.is_windows then resize_conpty_native proc.conpty cols rows
+      if Platform.is_windows then resize_conpty_native proc.conpty cols rows
       else resize_native proc.master cols rows
     with _ -> ()
 
@@ -367,14 +367,14 @@ let poll_proc proc ~on_data ~on_exit =
          On Unix the master is non-blocking and this is skipped,
          keeping the historical drain exactly. *)
       let ready =
-        if Platform.Process.is_windows then
+        if Platform.is_windows then
           try pipe_available_native proc.master_handle with _ -> true
         else true
       in
       if verbose then debug_log "poll drain ready=%b" ready;
       if ready then
         match
-          (if Platform.Process.is_windows then
+          (if Platform.is_windows then
              read_pipe_native proc.master_handle chunk 0
                (Bytes.length chunk)
            else Unix.read proc.master chunk 0 (Bytes.length chunk))
@@ -404,7 +404,7 @@ let poll_proc proc ~on_data ~on_exit =
       debug_log "poll note_exit code=%d pid=%d" code proc.pid;
       proc.exit_code <- Some code;
       proc.exit_since <- Unix.gettimeofday ();
-      if Platform.Process.is_windows then begin
+      if Platform.is_windows then begin
         (* conhost holds the output pipe open past the child's
            exit; closing the HPCON flushes the final frame and
            lets the pipe reach EOF.  [on_exit] then fires from
@@ -421,7 +421,7 @@ let poll_proc proc ~on_data ~on_exit =
     in
     if not proc.eof then drain ();
     if proc.exit_code = None then begin
-      if Platform.Process.is_windows then
+      if Platform.is_windows then
         match wait_conpty_native proc.process_handle with
         | Some code -> note_exit code
         | None -> if verbose then debug_log "poll wait running"
@@ -746,7 +746,7 @@ let create registry input =
   let resolvable =
     if
       String.contains spawn_command '/'
-      || (Platform.Process.is_windows && String.contains spawn_command '\\')
+      || (Platform.is_windows && String.contains spawn_command '\\')
     then
       if Filename.is_relative spawn_command then
         accessible Unix.F_OK (Filename.concat spawn_cwd spawn_command)
@@ -759,12 +759,12 @@ let create registry input =
       in
       (* Windows PATH is ';'-separated and CreateProcess appends
          .exe to a bare name, so "powershell" resolves there. *)
-      String.split_on_char (if Platform.Process.is_windows then ';' else ':') path
+      String.split_on_char (if Platform.is_windows then ';' else ':') path
       |> List.exists (fun dir ->
              let dir = if dir = "" then spawn_cwd else dir in
              let candidate = Filename.concat dir spawn_command in
              accessible Unix.F_OK candidate
-             || (Platform.Process.is_windows && accessible Unix.F_OK (candidate ^ ".exe")))
+             || (Platform.is_windows && accessible Unix.F_OK (candidate ^ ".exe")))
   in
   if not resolvable then Error ("spawn " ^ command ^ " ENOENT")
   else
@@ -1328,7 +1328,7 @@ module Persistent = struct
           if Filename.is_relative cwd then
             Filename.concat (Sys.getcwd ()) cwd
           else cwd
-      | _ -> if Platform.Process.is_windows then Sys.getcwd () else "/"
+      | _ -> if Platform.is_windows then Sys.getcwd () else "/"
     in
     let is_directory =
       try Sys.is_directory cwd with _ -> false
@@ -2032,7 +2032,7 @@ module Persistent = struct
                     (Array.append (Unix.environment ())
                        [| "OPENCODE_PTY_DAEMON_CHILD=1" |])
                   Sys.executable_name
-              else if Platform.Process.is_windows then
+              else if Platform.is_windows then
                 (* Windows has no fork, and this host is not the
                    opencode binary (handled above by re-exec), so
                    there is no way to become the daemon here.  Fail
@@ -2854,7 +2854,7 @@ module Persistent = struct
               if Filename.is_relative cwd then
                 Filename.concat (Sys.getcwd ()) cwd
               else cwd
-          | _ -> if Platform.Process.is_windows then Sys.getcwd () else "/"
+          | _ -> if Platform.is_windows then Sys.getcwd () else "/"
         in
         (* opencode-pty's PTY library silently falls back to $HOME when
            the cwd is not a directory. *)

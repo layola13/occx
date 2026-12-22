@@ -66,7 +66,7 @@ let main () =
   let devnull = Platform.Process.open_devnull [ Unix.O_RDWR ] in
   Unix.close devnull;
   check "devnull path"
-    (Platform.Process.devnull_path = if Platform.Process.is_windows then "NUL" else "/dev/null");
+    (Platform.Process.devnull_path = if Platform.is_windows then "NUL" else "/dev/null");
   step "random_bytes";
   (* CSPRNG works on Windows too (BCryptGenRandom; /dev/urandom
      does not exist there and crashed bare startup). *)
@@ -78,7 +78,7 @@ let main () =
   (* Echo through a pipe + pipe-safe select readiness. *)
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let prog, argv =
-    if Platform.Process.is_windows then ("cmd.exe", [| "cmd.exe"; "/c"; "echo"; "spawn-ok" |])
+    if Platform.is_windows then ("cmd.exe", [| "cmd.exe"; "/c"; "echo"; "spawn-ok" |])
     else ("echo", [| "echo"; "spawn-ok" |])
   in
   let pid =
@@ -120,7 +120,7 @@ let main () =
        let _, status = Unix.waitpid [] pid in
        check "exec fail 127" (status = Unix.WEXITED 127)
    | exception Unix.Unix_error _ ->
-       check "exec fail raises on windows" Platform.Process.is_windows;
+       check "exec fail raises on windows" Platform.is_windows;
        Unix.close out_w);
   Unix.close out_r;
   (* PTY session through the registry: forkpty on Unix, ConPTY
@@ -148,7 +148,7 @@ let main () =
   in
   step "pty create";
   let registry = Pty.make_registry ~directory:(Sys.getcwd ()) () in
-  let shell = if Platform.Process.is_windows then "cmd.exe" else "/bin/sh" in
+  let shell = if Platform.is_windows then "cmd.exe" else "/bin/sh" in
   let info =
     match
       Pty.create registry
@@ -188,7 +188,7 @@ let main () =
      <> None);
   step "pty echo write";
   attachment.Pty.write
-    (if Platform.Process.is_windows then "echo conpty-ok\r\n" else "echo conpty-ok\n");
+    (if Platform.is_windows then "echo conpty-ok\r\n" else "echo conpty-ok\n");
   step "pty echo written, waiting";
   wait_until "pty echo" (fun () ->
       Pty.poll registry;
@@ -208,7 +208,7 @@ let main () =
         {
           Pty.command = Some shell;
           args =
-            (if Platform.Process.is_windows then [ "/c"; "echo"; "conpty-exit" ]
+            (if Platform.is_windows then [ "/c"; "echo"; "conpty-exit" ]
              else [ "-c"; "echo conpty-exit" ]);
           cwd = None;
           title = None;
@@ -297,7 +297,7 @@ let main () =
   step "shell exec";
   (* --- real shell execution through Shell_select --- *)
   let shell =
-    if Platform.Process.is_windows then
+    if Platform.is_windows then
       Platform.Shell.environment ~compatible_only:true ()
     else "/bin/sh"
   in
@@ -346,7 +346,7 @@ let main () =
   let spawn_long () =
     let devnull = Platform.Process.open_devnull [ Unix.O_RDWR ] in
     let prog, argv =
-      if Platform.Process.is_windows then
+      if Platform.is_windows then
         (* Separate argv words: cmd /c with one quoted compound
            string tries to execute the whole string as a program
            name and exits immediately, so the child was already
@@ -396,7 +396,7 @@ let main () =
         else false
     | exception Unix.Unix_error _ -> true
   in
-  if Platform.Process.is_windows then begin
+  if Platform.is_windows then begin
     check "probe dead child raises" (probe_until_dead ());
     check "kill_tree ends child" (wait_deadline pid <> None)
   end
@@ -410,7 +410,7 @@ let main () =
      run setsid, so wait for the group probe before signalling
      it.  Windows: the CreateProcess pid is valid immediately
      and the negative form means its tree. *)
-  if not Platform.Process.is_windows then begin
+  if not Platform.is_windows then begin
     let deadline = Unix.gettimeofday () +. 5.0 in
     let rec wait_group () =
       match Platform.Process.kill (-pid) Platform.Process.Probe with

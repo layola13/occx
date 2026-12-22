@@ -563,7 +563,7 @@ let run_capture argv stdin_text =
         Platform.Process.spawn ~prog:program ~argv:(Array.of_list argv)
           ~stdin:stdin_read ~stdout:stdout_write ~stderr:devnull ()
       with
-      | exception Unix.Unix_error _ when Platform.Process.is_windows ->
+      | exception Unix.Unix_error _ when Platform.is_windows ->
           List.iter
             (fun fd -> try Unix.close fd with _ -> ())
             [ stdin_read; stdin_write; stdout_read; stdout_write; devnull ];
@@ -3734,7 +3734,7 @@ let spawn_command argv =
          Platform.Process.spawn ~prog:program ~argv:(Array.of_list argv) ~stdin:devnull
            ~stdout:stdout_write ~stderr:stderr_write ()
        with
-       | exception Unix.Unix_error (error, _, _) when Platform.Process.is_windows ->
+       | exception Unix.Unix_error (error, _, _) when Platform.is_windows ->
            List.iter
              (fun fd -> try Unix.close fd with _ -> ())
              [ stdout_read; stdout_write; stderr_read; stderr_write; devnull ];

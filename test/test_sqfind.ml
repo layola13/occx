@@ -97,10 +97,17 @@ let () =
   check "bare name first" (List.hd names = "sqrequest");
   let names = Sqrequest.candidate_names_for ~os_type:"Darwin" in
   check "darwin before linux"
-    (List.nth names 1 = "sqrequest-darwin-x64");
+    (List.nth names 1
+     = "sqrequest-darwin-"
+       ^ (if Platform.arch = "arm64" then "arm64"
+          else "x64"));
   let names = Sqrequest.candidate_names_for ~os_type:"Win32" in
   check "windows exe first"
-    (List.nth names 1 = "sqrequest-windows-x64.exe");
+    (List.nth names 1
+     = "sqrequest-windows-"
+       ^ (if Platform.arch = "arm64" then "arm64"
+          else "x64")
+       ^ ".exe");
   (* generic suffix scan: platform names in, sidecars out *)
   check "generic linux"
     (Sqrequest.generic_candidate_name "sqrequest-linux-x64");

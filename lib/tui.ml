@@ -735,7 +735,7 @@ let read_key fd =
      and surface a timeout as Other so the loop repaints at the
      new console size.  POSIX keeps the single blocking read. *)
   let wait_readable () =
-    if Platform.Process.is_windows then
+    if Platform.is_windows then
       match Platform.Process.select [ fd ] [] [] 0.25 with
       | [], _, _ -> `Timeout
       | _ -> `Ready

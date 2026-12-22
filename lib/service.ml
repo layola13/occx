@@ -975,7 +975,7 @@ let process_running pid =
    the LSP/MCP servers it started do not outlive it). *)
 let signal pid signum =
   try
-    if Platform.Process.is_windows then Platform.Process.kill_tree pid (Platform.Process.Number signum)
+    if Platform.is_windows then Platform.Process.kill_tree pid (Platform.Process.Number signum)
     else Platform.Process.kill pid (Platform.Process.Number signum)
   with Unix.Unix_error _ -> ()
 
