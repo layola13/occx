@@ -475,6 +475,10 @@ let default_commands =
       "Show tool calls individually" (I18n.tr "Session");
     cmd "session.verbosity.cycle" "Verbosity: Low" (I18n.tr "Session");
     cmd "session.compaction.toggle" "Toggle compaction summary" (I18n.tr "Session");
+    (* scroll.rs session.group.collapse (sticky group header):
+       palette only, listed while the first line shows an open
+       group's header *)
+    cmd "session.group.collapse" "Collapse group" (I18n.tr "Session");
   ]
 
 let session_only_commands =
@@ -492,7 +496,7 @@ let session_only_commands =
     "session.first"; "session.last"; "session.toggle.scrollbar";
     "session.toggle.thinking";
     "session.toggle.exploration_grouping"; "session.verbosity.cycle";
-    "session.compaction.toggle";
+    "session.compaction.toggle"; "session.group.collapse";
   ]
 
 (* command-palette.tsx settingOptions: every DialogConfig setting
@@ -598,6 +602,7 @@ let truncate_chars limit text =
 let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(home = false) ?(has_sessions = false) ?(connected = false)
     ?(has_variants = false) ?(has_compaction_fold = false)
+    ?(has_stuck_group = false)
     ?(has_session_find = false) ?(sidebar_open = false)
     ?(terminal_open = false) ?(terminal_available = true)
     ?(has_image_attachments = false) ?(rich_media = false)
@@ -621,6 +626,9 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
               compaction shown (fold experiment on) *)
            && (item.id <> "session.compaction.toggle"
                || has_compaction_fold)
+           (* scroll.rs: session.group.collapse enabled only
+              while a sticky group header shows *)
+           && (item.id <> "session.group.collapse" || has_stuck_group)
            (* routes/session: session.find enabled only with the
               session-find experiment *)
            && (item.id <> "session.find" || has_session_find)

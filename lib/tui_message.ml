@@ -6798,13 +6798,38 @@ let group_anchor_id ~level kind entries =
     (first entries)
 
 
+(* A disclosure header's span in the rendered projection: its
+   key, header row offset, total height (header + body), whether
+   the body shows, and its nesting level. The sticky group
+   header (grouping.rs Stuck) reads the top-level open spans. *)
+type summary_span = {
+  span_key : string;
+  span_offset : int;
+  span_height : int;
+  span_expanded : bool;
+  span_level : int;
+}
+
+let shift_spans offset spans =
+  List.map
+    (fun span -> { span with span_offset = span.span_offset + offset })
+    spans
+
 let rec render_node ?(level = 0) ctx node =
   match node with
   | TEntry entry ->
       let lines = render_entry ctx entry in
       ( lines,
         (if compaction_foldable ctx entry.te_message then
-           [ (compaction_key (Message.id entry.te_message), 0) ]
+           [
+             {
+               span_key = compaction_key (Message.id entry.te_message);
+               span_offset = 0;
+               span_height = List.length lines;
+               span_expanded = compaction_expanded ctx entry.te_message;
+               span_level = 0;
+             };
+           ]
          else []),
         (match entry_anchor_target entry with
          | Some target when lines <> [] ->
@@ -6824,6 +6849,15 @@ let rec render_node ?(level = 0) ctx node =
   | TGroup { kind; children; completed; key } -> (
       let entries = concat_map_tail node_entries children in
       let expanded = group_expanded ctx kind key in
+      let own_span height shown =
+        {
+          span_key = key;
+          span_offset = 0;
+          span_height = height;
+          span_expanded = shown;
+          span_level = level;
+        }
+      in
       (* GroupAnchor: the whole group box registers under its
          groupID while the header actually shows *)
       let group_anchor height =
@@ -6857,8 +6891,7 @@ let rec render_node ?(level = 0) ctx node =
             in
             let offset = List.length lines in
             ( append_tail lines child_lines,
-              append_tail summaries
-                (List.map (fun (k, o) -> (k, o + offset)) child_summaries),
+              append_tail summaries (shift_spans offset child_summaries),
               append_tail anchors (shift_anchors offset child_anchors) ))
           ([], [], []) children
       in
@@ -6888,7 +6921,9 @@ let rec render_node ?(level = 0) ctx node =
                   ~frame:ctx.rc_frame ?message_completed
                   ~width:ctx.rc_width parts
               in
-              (lines, [ (key, 0) ], group_anchor (List.length lines))
+              ( lines,
+                [ own_span (List.length lines) false ],
+                group_anchor (List.length lines) )
             else
               (* expanded: "- Thought..." row, bodies in a
                  paddingLeft-3 box (group-view.tsx); each mounted
@@ -6965,7 +7000,7 @@ let rec render_node ?(level = 0) ctx node =
               in
               let lines = append_tail header bodies in
               ( lines,
-                [ (key, 0) ],
+                [ own_span (List.length lines) true ],
                 group_anchor (List.length lines) @ body_anchors )
       | GExploration ->
           let tools =
@@ -7003,13 +7038,14 @@ let rec render_node ?(level = 0) ctx node =
               in
               let lines = append_tail row child_lines in
               ( lines,
-                (key, 0)
-                :: List.map
-                     (fun (k, o) -> (k, o + List.length row))
-                     child_summaries,
+                own_span (List.length lines) true
+                :: shift_spans (List.length row) child_summaries,
                 group_anchor (List.length lines)
                 @ shift_anchors (List.length row) child_anchors )
-            else (row, [ (key, 0) ], group_anchor (List.length row))
+            else
+              ( row,
+                [ own_span (List.length row) false ],
+                group_anchor (List.length row) )
       | GInstructions ->
           let files =
             List.fold_left
@@ -7038,13 +7074,14 @@ let rec render_node ?(level = 0) ctx node =
               in
               let lines = append_tail row child_lines in
               ( lines,
-                (key, 0)
-                :: List.map
-                     (fun (k, o) -> (k, o + List.length row))
-                     child_summaries,
+                own_span (List.length lines) true
+                :: shift_spans (List.length row) child_summaries,
                 group_anchor (List.length lines)
                 @ shift_anchors (List.length row) child_anchors )
-            else (row, [ (key, 0) ], group_anchor (List.length row))
+            else
+              ( row,
+                [ own_span (List.length row) false ],
+                group_anchor (List.length row) )
       | GActivity ->
           let label, active = activity_summary entries completed in
           if label = "" then ([], [], [])
@@ -7070,17 +7107,24 @@ let rec render_node ?(level = 0) ctx node =
                     let offset = List.length lines + 1 in
                     ( append_tail lines ("" :: child_lines),
                       append_tail summaries
-                        (List.map
-                           (fun (k, o) -> (k, o + offset))
-                           child_summaries),
+                        (shift_spans offset child_summaries),
                       append_tail anchors
                         (shift_anchors offset child_anchors) ))
-                  (row, [ (key, 0) ], []) child_blocks
+                  (row, [ own_span 0 true ], []) child_blocks
+              in
+              let summaries =
+                match summaries with
+                | own :: rest ->
+                    { own with span_height = List.length lines } :: rest
+                | [] -> summaries
               in
               ( lines,
                 summaries,
                 group_anchor (List.length lines) @ anchors )
-            else (row, [ (key, 0) ], group_anchor (List.length row)))
+            else
+              ( row,
+                [ own_span (List.length row) false ],
+                group_anchor (List.length row) ))
 
 (* Render the projection into per-message chunks (summary lines
    land in the chunk of the group's first entry; a footer keeps
@@ -7119,9 +7163,11 @@ let render_projection ctx messages =
         let offset = List.length chunks.(chunk_index) in
         chunks.(chunk_index) <- append_tail chunks.(chunk_index) lines;
         List.iter
-          (fun (key, line_offset) ->
+          (fun span ->
             summaries :=
-              (key, chunk_index, offset + line_offset) :: !summaries)
+              ( { span with span_offset = offset + span.span_offset },
+                chunk_index )
+              :: !summaries)
           node_summaries;
         List.iter
           (fun anchor ->
@@ -7234,8 +7280,77 @@ let group_summary_rows ?color ?theme ?thinking ?tps ?expanded_reasoning
     Array.of_list (List.rev starts)
   in
   List.map
-    (fun (key, chunk_index, offset) -> (key, starts.(chunk_index) + offset))
+    (fun (span, chunk_index) ->
+      (span.span_key, starts.(chunk_index) + span.span_offset))
     summaries
+
+(* Summary spans in history-body coordinates: span_offset is the
+   header row. Single-entry cache like timeline_anchors: the
+   sticky header asks every frame while scrolled up, and heights
+   depend only on the key below (color/theme/frame never change
+   a row count). *)
+let group_summary_spans_cache :
+    (Message.t list * string * summary_span list) option ref =
+  ref None
+
+let group_summary_spans ?color ?theme ?thinking ?tps ?expanded_reasoning
+    ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
+    ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages =
+  let cache_key =
+    Printf.sprintf "%d|%s|%s|%s|%s|%s|%b|%b|%s|%s|%s" width
+      (match verbosity with
+       | Some Low -> "low"
+       | Some Medium -> "medium"
+       | Some High -> "high"
+       | None -> "low")
+      (match grouping with
+       | Some Grouping_none -> "none"
+       | _ -> "auto")
+      (match thinking with Some Show -> "show" | _ -> "hide")
+      (match markdown with Some Source -> "source" | _ -> "rendered")
+      (String.concat "," (Option.value expanded_groups ~default:[]))
+      (Option.value expanded_reasoning ~default:false)
+      (Option.value compaction_fold ~default:false)
+      (match diff_view with
+       | Some Unified -> "unified"
+       | Some Split -> "split"
+       | _ -> "auto")
+      (match diff_wrap with Some Wrap_none -> "nowrap" | _ -> "wrap")
+      (match find with
+       | Some find -> Option.value find.fv_found ~default:""
+       | None -> "")
+  in
+  match !group_summary_spans_cache with
+  | Some (cached_messages, cached_key, spans)
+    when cached_messages == messages && cached_key = cache_key ->
+      spans
+  | _ ->
+      let ctx =
+        make_render_ctx ?color ?theme ?thinking ?tps ?expanded_reasoning
+          ?expanded_groups ?markdown ?animations ?frame ?agent_index ?model_name
+          ?duration ?diff_view ?diff_wrap ?verbosity ?grouping ?compaction_fold ?find ?subagent_costs ?model_names ?subagent_running ~width messages
+      in
+      let chunks, summaries, _anchors = render_projection ctx messages in
+      let starts =
+        let _, starts =
+          List.fold_left
+            (fun (offset, acc) lines ->
+              (offset + chunk_height lines, offset :: acc))
+            (0, []) chunks
+        in
+        Array.of_list (List.rev starts)
+      in
+      let spans =
+        List.map
+          (fun (span, chunk_index) ->
+            {
+              span with
+              span_offset = starts.(chunk_index) + span.span_offset;
+            })
+          summaries
+      in
+      group_summary_spans_cache := Some (messages, cache_key, spans);
+      spans
 
 (* anchors.ts createTimelineAnchors().list(): mounted part/group
    anchors in history-body coordinates, sorted by row, height > 0

@@ -65,10 +65,13 @@ let parts_of_messages messages =
               };
             ]
       | Message.Compaction { base; status; _ } ->
+          (* find.rs find_parts: a running compaction's partial
+             summary is not searchable yet; only the completed
+             summary and a non-aborted failure's error are *)
           let text =
             trim
               (match status with
-               | Message.Compaction_running { summary } -> summary
+               | Message.Compaction_running _ -> ""
                | Message.Compaction_completed { summary; _ } -> summary
                | Message.Compaction_failed { error; _ } ->
                    if error.type_ = "aborted" then "" else error.message)
@@ -89,14 +92,20 @@ let parts_of_messages messages =
               (fun (ordinal, acc) part ->
                 match part with
                 | Message.Text { text; _ } ->
+                    (* find.rs: a text part that trims to nothing
+                       is not a searchable part (its ordinal still
+                       counts for the parts after it) *)
+                    let text = trim text in
                     ( ordinal + 1,
-                      {
-                        message_id = base.id;
-                        part_id = "text:" ^ string_of_int ordinal;
-                        text = trim text;
-                        markdown = true;
-                      }
-                      :: acc )
+                      if text = "" then acc
+                      else
+                        {
+                          message_id = base.id;
+                          part_id = "text:" ^ string_of_int ordinal;
+                          text;
+                          markdown = true;
+                        }
+                        :: acc )
                 | _ -> (ordinal, acc))
               (0, []) content
           in
