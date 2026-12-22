@@ -3494,7 +3494,7 @@ let enrich_permission state =
       let current = Session.id (tui state).Tui.session in
       let child =
         match session_entry_of state requester with
-        | Some entry -> entry.parent_id <> None
+        | Some entry -> not (Tui_dialog.session_is_root entry)
         | None -> pending.Tui_live.child
       in
       let show_view =

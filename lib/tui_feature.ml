@@ -368,11 +368,22 @@ let build_file_tree (files : diff_file list) : file_tree =
                ~parent ~depth ~kind:`File ~file_index:(Some file_index)))
     files;
   let nodes = Array.of_list !nodes in
+  (* compareFileTreeNodes name < is JS string order: UTF-16 code
+     units, so an astral name (lead surrogate D800-DBFF) sorts
+     before a BMP name at E000+, unlike UTF-8 byte order *)
+  let utf16_units name =
+    Tui_util.codepoints name
+    |> List.concat_map (fun (cp, _) ->
+           if cp >= 0x10000 then
+             let v = cp - 0x10000 in
+             [ 0xD800 + (v lsr 10); 0xDC00 + (v land 0x3FF) ]
+           else [ cp ])
+  in
   let compare_nodes left right =
     let a = nodes.(left) and b = nodes.(right) in
     if a.kind <> b.kind then if a.kind = `Directory then -1 else 1
     else
-      match String.compare a.name b.name with
+      match compare (utf16_units a.name) (utf16_units b.name) with
       | 0 -> compare left right
       | order -> order
   in
