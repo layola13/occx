@@ -68,25 +68,26 @@ let () =
   in
   assert dialog.search_in_title;
   let lay = Tui_dialog.layout ~width:80 ~height:40 dialog in
-  assert (lay.box_width = 60 && lay.box_x = 10 && lay.box_y = 10);
+  (* par276: model picker opens Large (88, capped at width-2) *)
+  assert (lay.box_width = 78 && lay.box_x = 1 && lay.box_y = 10);
   assert (lay.header_y = 11 && lay.list_y = 13);
   let img = Tui_pixel.select_image ~theme ~width:80 ~height:40 dialog in
   let lines = lines_of ~width:80 ~height:40 img in
-  assert (col_of (List.nth lines 11) "Search models" = 14);
-  assert (col_of (List.nth lines 11) "esc" = 63);
-  (* favorite model heads the Favorites section and leaves the listed
-     Free group (dialog-model.tsx toOptions/listed) *)
+  assert (col_of (List.nth lines 11) "Search models" = 5);
+  assert (col_of (List.nth lines 11) "esc" = 72);
+  (* favorite model heads the Favorites section and stays in the
+     listed Free group too (dialogs/model.rs, par276) *)
   assert (row_of lines "Favorites" = 13);
-  assert (col_of (List.nth lines 13) "Favorites" = 14);
+  assert (col_of (List.nth lines 13) "Favorites" = 5);
   (* first row active: bar at box edge, title at list inset *)
   assert (row_of lines "Ember Free" = 14);
-  assert (col_of (List.nth lines 14) "┃" = 10);
-  assert (col_of (List.nth lines 14) "Ember Free" = 14);
-  assert (col_of (List.nth lines 14) "*" = 65);
+  assert (col_of (List.nth lines 14) "┃" = 1);
+  assert (col_of (List.nth lines 14) "Ember Free" = 5);
+  assert (col_of (List.nth lines 14) "*" = 74);
   (* category gap row then Anthropic, current marker ▪ *)
   assert (row_of lines "Anthropic" = 16);
   assert (row_of lines "Claude X" = 17);
-  assert (col_of (List.nth lines 17) "▪" = 12);
+  assert (col_of (List.nth lines 17) "▪" = 3);
   (* footer band actions right-aligned, labels at list column side *)
   let footer_row = row_of lines "connect integration" in
   assert (footer_row = lay.list_y + lay.list_height + 2);
@@ -165,14 +166,14 @@ let () =
   assert (action = Tui_dialog.Mouse_close);
   let _, action =
     Tui_dialog.mouse_step ~width:80 ~height:40 dialog Tui_dialog.Mouse_up
-      ~x:64 ~y:lay.header_y
+      ~x:73 ~y:lay.header_y
   in
   assert (action = Tui_dialog.Mouse_close);
   (match lay.footer_y with
    | Some fy ->
        let _, action =
          Tui_dialog.mouse_step ~width:80 ~height:40 dialog
-           Tui_dialog.Mouse_up ~x:64 ~y:fy
+           Tui_dialog.Mouse_up ~x:73 ~y:fy
        in
        assert (action = Tui_dialog.Mouse_footer 1)
    | None -> assert false);
@@ -307,6 +308,12 @@ let () =
   (match state.dialog with
    | Some (_, dialog) -> assert (dialog.selected = 1)
    | None -> assert false);
+  (* a release with no press behind it is hover, not a click:
+     press first, like a real terminal *)
+  let state, _ =
+    Tui_app.step_term_event state
+      (`Mouse (`Press `Left, (20, claude_y), []))
+  in
   let state, action =
     Tui_app.step_term_event state (`Mouse (`Release, (20, claude_y), []))
   in
@@ -314,6 +321,10 @@ let () =
   assert (not (Tui_app.dialog_open state));
   (* backdrop click closes *)
   let state, _ = Tui_app.dispatch_command state "model.list" in
+  let state, _ =
+    Tui_app.step_term_event state
+      (`Mouse (`Press `Left, (0, 0), []))
+  in
   let state, _ =
     Tui_app.step_term_event state (`Mouse (`Release, (0, 0), []))
   in
@@ -330,6 +341,10 @@ let () =
   in
   let go_y = lay.list_y + 1 in
   let state, _ =
+    Tui_app.step_term_event state
+      (`Mouse (`Press `Left, (20, go_y), []))
+  in
+  let state, _ =
     Tui_app.step_term_event state (`Mouse (`Release, (20, go_y), []))
   in
   (match state.dialog with
@@ -337,11 +352,19 @@ let () =
    | _ -> assert false);
   let model_y = lay.list_y + 5 in
   let state, _ =
+    Tui_app.step_term_event state
+      (`Mouse (`Press `Left, (20, model_y), []))
+  in
+  let state, _ =
     Tui_app.step_term_event state (`Mouse (`Release, (20, model_y), []))
   in
   (match state.panel with
    | Some (Tui_app.Usage_model, _) -> ()
    | _ -> assert false);
+  let state, _ =
+    Tui_app.step_term_event state
+      (`Mouse (`Press `Left, (0, 0), []))
+  in
   let state, _ =
     Tui_app.step_term_event state (`Mouse (`Release, (0, 0), []))
   in
@@ -363,6 +386,11 @@ let () =
   assert (state.rename_text = "AXB");
   assert (Tui_app.cursor_of_state state <> None);
   let lay = Tui_pixel.prompt_layout ~width:80 ~height:40 () in
+  let state, _ =
+    Tui_app.step_term_event state
+      (`Mouse
+         (`Press `Left, (lay.prompt_button_x + 2, lay.prompt_button_y), []))
+  in
   let state, action =
     Tui_app.step_term_event state
       (`Mouse (`Release, (lay.prompt_button_x + 2, lay.prompt_button_y), []))
@@ -387,6 +415,10 @@ let () =
     Tui_app.step_term_event state (`Mouse (`Drag, (tx + 2, ty + 1), []))
   in
   assert state.toast_hovered;
+  let state, _ =
+    Tui_app.step_term_event state
+      (`Mouse (`Press `Left, (tx + 2, ty + 1), []))
+  in
   let _state, action =
     Tui_app.step_term_event state
       (`Mouse (`Release, (tx + 2, ty + 1), []))

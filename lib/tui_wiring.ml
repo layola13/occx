@@ -105,9 +105,16 @@ let empty_data =
    window, Reasoning when variants exist (price omitted in the
    free dialog, shown as Free/price in the connected one) *)
 let model_detail (model : Models_catalog.model_info) =
+  (* dialogs/model.rs tokens: (value / 100k).round() / 10, so a
+     whole million reads "1M", not "1.0M" *)
   let tokens value =
     if value >= 1_000_000 then
-      Printf.sprintf "%.1fM" (float_of_int value /. 1_000_000.)
+      let scaled =
+        Float.round (float_of_int value /. 100_000.) /. 10.
+      in
+      (if Float.is_integer scaled then string_of_int (int_of_float scaled)
+       else Printf.sprintf "%.1f" scaled)
+      ^ "M"
     else if value >= 1_000 then
       Printf.sprintf "%dK" (int_of_float (Float.round (float_of_int value /. 1000.)))
     else string_of_int value

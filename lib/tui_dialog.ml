@@ -39,8 +39,12 @@ type item = {
   search_category : string option; (* dialog-model search key: provider/Free *)
   free : bool; (* model-options isFreeModel, search re-sort *)
   favorite_priority : bool;
-      (* dialog-model.tsx favoritesAtOpen snapshot: search priority
+      (* dialog-model favoritesAtOpen snapshot: search priority
          does not change when ctrl+f toggles a favorite in place *)
+  recent_rank : int option;
+      (* dialogs/model.rs Row.recent: search tier tie-break *)
+  order_rank : int option;
+      (* dialogs/model.rs catalog position: final search tie-break *)
 }
 
 let make_item ?description ?search_description ?footer ?search_footer ?category
@@ -50,7 +54,7 @@ let make_item ?description ?search_description ?footer ?search_footer ?category
     ?(footer_warning = false) ?(footer_success = false)
     ?(footer_bold = false) ?(footer_overhang = 0) ?row_bg ?row_fg
     ?search_category
-    ?(free = false) ?(favorite_priority = false) ~value ~title () =
+    ?(free = false) ?(favorite_priority = false) ?recent_rank ?order_rank ~value ~title () =
   {
     value;
     title;
@@ -77,6 +81,8 @@ let make_item ?description ?search_description ?footer ?search_footer ?category
     search_category;
     free;
     favorite_priority;
+    recent_rank;
+    order_rank;
   }
 
 type size = Medium | Large | Xlarge
@@ -107,6 +113,7 @@ type state = {
   description : string option; (* muted line under the title *)
   search_in_title : bool;
   render_filter : bool;
+  locked : bool; (* ui/select.rs locked: no move/submit/filter/action *)
   empty_view : string option; (* replaces "No items available" *)
   no_match_view : string option; (* replaces "No results found" *)
   empty_error : bool; (* empty view in feedback-error color *)
@@ -151,7 +158,7 @@ let group_order items =
 let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     ?(footer_actions = []) ?(footer_secondary = 0) ?description ?(search_in_title = false) ?(render_filter = true)
     ?empty_view ?no_match_view ?(empty_error = false) ?(skip_filter = false)
-    ?(focus_current = true) ?(section_navigation = false)
+    ?(focus_current = true) ?(section_navigation = false) ?(locked = false)
     ?(buttons = []) ?footer_text ?(hide_list = false) ?(centered = false)
     ?(fit = false) ?(clipped_description_detail = false)
     ?(new_designs = true)
@@ -191,6 +198,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     description;
     search_in_title;
     render_filter;
+    locked;
     empty_view;
     no_match_view;
     empty_error;
@@ -273,38 +281,227 @@ let visible_options (state : state) =
             enabled
     | Model | Agent | Sessions -> enabled)
   else if state.kind = Model then
-    (* dialog-model.tsx search: needle trimmed; empty needle is
-       the unfiltered sections. fuzzysort keys title/category
-       over the single model list (category = provider name, or
-       "Free" for the opencode free group; carried in
-       search_category so Favorites/Recent rows search by their
-       provider/Free, not their section), then
-       sortModelOptions(grouped=false) puts free models first
-       (stable over fuzzy order) and prioritizeFavorites puts
-       favorites first (stable). dialog-model-free.tsx: title
-       only. *)
+    (* dialogs/model.rs Catalog::search/options: needle trimmed;
+       empty needle is the unfiltered sections. Search runs over
+       the provider rows once (Favorites/Recent copies do not
+       repeat), keys title/category/model id/provider id; a
+       query with "/" also matches provider before the first
+       slash against title/model id after it (empty side matches
+       every row). Results rank by tier (provider named, title
+       word starts, squashed title contains, other), then
+       favorites at open, recent position, list order.
+       dialogs/free_models.rs: title only, favorites first over
+       fuzzy order. *)
     let needle = String.trim state.filter in
     if needle = "" then ordered enabled
     else
       let free_dialog = state.title = "Free models" in
-      let arr = Array.of_list enabled in
-      Fuzzy.go ~threshold:state.filter_threshold
-        ~keys:(fun (item : item) ->
-          if free_dialog then [ Some item.title ]
-          else
-            [
-              Some item.title;
-              (match item.search_category with
-               | Some _ as category -> category
-               | None -> item.search_description);
-            ])
-        ~score_fn:(fun scores _combined _index ->
-          List.fold_left ( +. ) 0.0 scores)
-        (String.lowercase_ascii needle) enabled
-      |> List.map (fun i -> arr.(i))
-      |> List.stable_sort (fun a b -> compare (not a.free) (not b.free))
-      |> List.stable_sort (fun a b ->
-             compare (not a.favorite_priority) (not b.favorite_priority))
+      let rows =
+        if free_dialog then enabled
+        else
+          (* provider copy wins over the Favorites/Recent copy *)
+          let pinned item =
+            item.category = Some (I18n.tr "Favorites")
+            || item.category = Some (I18n.tr "Recent")
+          in
+          let provider_values = Hashtbl.create 1024 in
+          List.iter
+            (fun item ->
+              if not (pinned item) then
+                Hashtbl.replace provider_values item.value ())
+            enabled;
+          List.filter
+            (fun item ->
+              (not (pinned item))
+              || not (Hashtbl.mem provider_values item.value))
+            enabled
+      in
+      let arr = Array.of_list rows in
+      let split_value value =
+        match String.index_opt value '/' with
+        | Some i ->
+            ( String.sub value 0 i,
+              String.sub value (i + 1) (String.length value - i - 1) )
+        | None -> ("", value)
+      in
+      let provider_name item =
+        Option.value item.search_description ~default:""
+      in
+      let keys item =
+        let provider_id, model_id = split_value item.value in
+        [
+          Some item.title;
+          (match item.search_category with
+           | Some _ as category -> category
+           | None -> item.search_description);
+          Some model_id;
+          Some provider_id;
+        ]
+      in
+      let go search score_fn =
+        Fuzzy.go ~threshold:0.0 ~keys ~score_fn
+          (String.lowercase_ascii search) rows
+      in
+      let matches =
+        if free_dialog then
+          Fuzzy.go ~threshold:0.0
+            ~keys:(fun (item : item) -> [ Some item.title ])
+            ~score_fn:(fun scores _combined _index ->
+              match scores with [ score ] -> score | _ -> 0.0)
+            (String.lowercase_ascii needle) rows
+          |> List.stable_sort (fun a b ->
+                 compare
+                   (not arr.(a).favorite_priority)
+                   (not arr.(b).favorite_priority))
+        else
+          let found =
+            match String.index_opt needle '/' with
+            | None ->
+                go needle (fun _scores combined _index -> combined)
+            | Some slash ->
+                let provider =
+                  String.trim (String.sub needle 0 slash)
+                in
+                let model =
+                  String.trim
+                    (String.sub needle (slash + 1)
+                       (String.length needle - slash - 1))
+                in
+                let whole =
+                  go needle (fun scores _combined _index ->
+                      match scores with
+                      | [ _; _; model_id; _ ] -> model_id
+                      | _ -> 0.0)
+                in
+                let of_provider =
+                  if provider = "" then
+                    List.mapi (fun index _ -> index) rows
+                  else
+                    Fuzzy.go ~threshold:0.0
+                      ~keys:(fun (item : item) ->
+                        [
+                          Some (provider_name item);
+                          Some (fst (split_value item.value));
+                        ])
+                      ~score_fn:(fun _scores combined _index -> combined)
+                      (String.lowercase_ascii provider) rows
+                in
+                let by_parts =
+                  if model = "" then of_provider
+                  else
+                    let of_provider_set =
+                      Array.make (List.length rows) false
+                    in
+                    List.iter
+                      (fun index -> of_provider_set.(index) <- true)
+                      of_provider;
+                    go model (fun scores _combined index ->
+                        if of_provider_set.(index) then
+                          match scores with
+                          | [ title; _; model_id; _ ] ->
+                              max title model_id
+                          | _ -> 0.0
+                        else 0.0)
+                in
+                List.sort_uniq compare (whole @ by_parts)
+          in
+          let search =
+            (match String.index_opt needle '/' with
+             | Some slash ->
+                 String.trim
+                   (String.sub needle (slash + 1)
+                      (String.length needle - slash - 1))
+             | None -> needle)
+            |> String.lowercase_ascii
+          in
+          let tier (item : item) =
+            let provider_id, _ = split_value item.value in
+            let starts text =
+              String.length text >= String.length search
+              && String.sub (String.lowercase_ascii text) 0
+                   (String.length search)
+                 = search
+            in
+            if starts (provider_name item) || starts provider_id then 0
+            else
+              let title = String.lowercase_ascii item.title in
+              let words =
+                let rec split index start acc =
+                  if index = String.length title then
+                    if start < index then
+                      String.sub title start (index - start) :: acc
+                    else acc
+                  else
+                    let c = title.[index] in
+                    let word_char =
+                      (c >= 'a' && c <= 'z')
+                      || (c >= '0' && c <= '9')
+                      || c = '.' || Char.code c >= 0x80
+                    in
+                    if word_char then split (index + 1) start acc
+                    else if start < index then
+                      split (index + 1) (index + 1)
+                        (String.sub title start (index - start) :: acc)
+                    else split (index + 1) (index + 1) acc
+                in
+                split 0 0 []
+              in
+              let parts =
+                String.split_on_char ' ' search
+                |> List.concat_map (String.split_on_char '\t')
+                |> List.filter (fun part -> part <> "")
+              in
+              if
+                starts item.title
+                || (parts <> []
+                    && List.for_all
+                         (fun part ->
+                           List.exists
+                             (fun word ->
+                               String.length word >= String.length part
+                               && String.sub word 0 (String.length part)
+                                  = part)
+                             words)
+                         parts)
+              then 1
+              else
+                let squash text =
+                  let buffer = Buffer.create (String.length text) in
+                  String.iter
+                    (fun c ->
+                      if
+                        (c >= 'a' && c <= 'z')
+                        || (c >= 'A' && c <= 'Z')
+                        || (c >= '0' && c <= '9')
+                        || Char.code c >= 0x80
+                      then Buffer.add_char buffer (Char.lowercase_ascii c))
+                    text;
+                  Buffer.contents buffer
+                in
+                let haystack = squash item.title in
+                let needle_squashed = squash search in
+                let rec contains index =
+                  index + String.length needle_squashed
+                    <= String.length haystack
+                  && (String.sub haystack index
+                        (String.length needle_squashed)
+                      = needle_squashed
+                      || contains (index + 1))
+                in
+                if needle_squashed <> "" && contains 0 then 2 else 3
+          in
+          found
+          |> List.map (fun index ->
+                 let item = arr.(index) in
+                 ( tier item,
+                   not item.favorite_priority,
+                   Option.value item.recent_rank ~default:max_int,
+                   Option.value item.order_rank ~default:index,
+                   index ))
+          |> List.sort compare
+          |> List.map (fun (_, _, _, _, index) -> index)
+      in
+      List.map (fun i -> arr.(i)) matches
   else
     visible_scored state.filter state.filter_threshold enabled
 
@@ -706,9 +903,10 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
              ~search_text:
                (item.id
                ^ Option.fold ~none:"" ~some:(fun d -> " " ^ d) item.description)
-             ~search_footer:
-               (if item.shortcut = "" then item.group
-                else item.group ^ " · " ^ item.shortcut)
+            ~search_footer:
+              (String.concat " \u{00b7} "
+                 (List.filter (fun part -> part <> "")
+                    [ item.group; item.shortcut ]))
              ?footer:
                (if item.shortcut = "" then None else Some item.shortcut)
              ~suggested:
@@ -845,23 +1043,12 @@ type model_entry = {
 let model_dialog ?theme ?color_enabled ?current ?(connected = true)
     ?integration_id ?integration_name ?(discovering = false) models =
   if (not connected) && integration_id = None then
-    (* dialog-model-free.tsx: no connected provider -> Free models,
-       flat list, description, connect provider action *)
-    (* dialog-model-free.tsx: favorites first, then most
-       recently used, then server order (preferred free first) *)
-    let preferred_rank model =
-      let preferred =
-        [ "big-pickle"; "deepseek-v4.1-flash-free";
-          "muse-spark-1.3-contributor-free" ]
-      in
-      let rec go i = function
-        | [] -> 100
-        | id :: rest -> if id = model.model_id then i else go (i + 1) rest
-      in
-      go 0 preferred
-    in
+    (* dialogs/free_models.rs: no connected provider -> Free
+       models, free models only, favorites first, then most
+       recently used, then server order *)
     let models =
       models
+      |> List.filter (fun model -> model.free)
       |> List.mapi (fun index model -> (index, model))
       |> List.sort (fun (ia, a) (ib, b) ->
              let favorite =
@@ -874,27 +1061,24 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                    (Option.value a.recent_rank ~default:max_int)
                    (Option.value b.recent_rank ~default:max_int)
                in
-               if recent <> 0 then recent
-               else
-                 let preferred =
-                   compare (preferred_rank a) (preferred_rank b)
-                 in
-                 if preferred <> 0 then preferred else compare ia ib)
+               if recent <> 0 then recent else compare ia ib)
       |> List.map snd
     in
     let options =
       models
-      |> List.map (fun model ->
+      |> List.mapi (fun index model ->
              make_item
                ~value:(model.provider_id ^ "/" ^ model.model_id)
                ~title:model.name
                ~search_description:model.provider_name
+               ~order_rank:index
                ?detail:model.detail_text
                ?footer:(if model.favorite then Some "*" else None)
                ~search_footer:(if model.favorite then "*" else "")
                ~search_text:(model.provider_name ^ " " ^ model.model_id)
                ~search_category:model.provider_name ~free:model.free
-               ~favorite_priority:model.favorite ())
+               ~favorite_priority:model.favorite
+               ?recent_rank:model.recent_rank ())
     in
     create ?theme ?color_enabled ?current ~kind:Model
       ~title:(I18n.tr "Free models") ~title_placeholder:(I18n.tr "Search") ~flat:true
@@ -916,12 +1100,12 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       ~footer_secondary:1
       options
   else
-    (* dialog-model.tsx DialogConnectedModels: Favorites and Recent
-       sections first (excluded from the main list), then
-       sortModelOptions grouping (opencode-go, opencode, provider
-       name, free first within a provider, server order otherwise)
-       with the opencode Free group last. The input list is the
-       server's Model.available order (newest release first). *)
+    (* dialogs/model.rs Catalog: Favorites and Recent sections
+       first, and a model there stays in its provider group too.
+       Providers follow POPULAR_PROVIDERS, then provider name
+       (localeCompare); inside a provider the server order
+       stands, free models are not moved first. The opencode
+       Free group goes last. Input is newest release first. *)
     let show_sections = connected && integration_id = None in
     let free_group model =
       integration_id = None && model.free && model.provider_id = "opencode"
@@ -931,7 +1115,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       else if free_group model then "Free"
       else model.provider_name
     in
-    let item_of ~category ?description model =
+    let item_of ~category ?description ?order_rank model =
       make_item
         ~value:(model.provider_id ^ "/" ^ model.model_id)
         ~title:model.name ~category ?description
@@ -942,7 +1126,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
         ~search_footer:(if model.favorite then "*" else "")
         ~search_text:(model.provider_name ^ " " ^ model.model_id)
         ~search_category:(category_of model) ~free:model.free
-        ~favorite_priority:model.favorite ()
+        ~favorite_priority:model.favorite ?recent_rank:model.recent_rank
+        ?order_rank ()
     in
     (* dialog-model.tsx toOptions(favorites): the Favorites
        section follows local.model.favorite() order (most
@@ -968,47 +1153,72 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                (Option.value a.recent_rank ~default:max_int)
                (Option.value b.recent_rank ~default:max_int))
     in
-    let listed =
+    let catalog =
       models
-      |> List.filter (fun model ->
-             (not show_sections)
-             || ((not model.favorite) && model.recent_rank = None))
       |> List.mapi (fun index model -> (index, model))
       |> List.sort (fun (ia, a) (ib, b) ->
-             let provider_rank model =
-               if model.provider_id = "opencode-go" then 0
-               else if model.provider_id = "opencode" then 1
-               else 2
-             in
-             let rank = compare (provider_rank a) (provider_rank b) in
-             if rank <> 0 then rank
-             else
-               let name = String.compare a.provider_name b.provider_name in
-               if name <> 0 then name
+             if connected then
+               let popular =
+                 [
+                   "opencode-go"; "opencode"; "google-ai-plan"; "openai";
+                   "anthropic"; "claude-agent"; "github-copilot"; "google";
+                   "openrouter"; "vercel";
+                 ]
+               in
+               let provider_rank model =
+                 let rec go index = function
+                   | [] -> List.length popular
+                   | id :: rest ->
+                       if id = model.provider_id then index
+                       else go (index + 1) rest
+                 in
+                 go 0 popular
+               in
+               let rank = compare (provider_rank a) (provider_rank b) in
+               if rank <> 0 then rank
                else
-                 let free = compare (not a.free) (not b.free) in
-                 if free <> 0 then free else compare ia ib)
+                 let name =
+                   Fuzzy.locale_compare a.provider_name b.provider_name
+                 in
+                 if name <> 0 then name else compare ia ib
+             else
+               let free = compare (not a.free) (not b.free) in
+               if free <> 0 then free else compare ia ib)
       |> List.map snd
     in
+    let order_rank =
+      let table = Hashtbl.create 1024 in
+      List.iteri
+        (fun index model ->
+          Hashtbl.replace table
+            (model.provider_id ^ "/" ^ model.model_id)
+            index)
+        catalog;
+      fun model ->
+        Hashtbl.find_opt table (model.provider_id ^ "/" ^ model.model_id)
+    in
     let listed =
-      List.filter (fun model -> not (free_group model)) listed
-      @ List.filter free_group listed
+      List.filter (fun model -> not (free_group model)) catalog
+      @ List.filter free_group catalog
     in
     let options =
       List.map
         (fun model ->
           item_of ~category:(I18n.tr "Favorites") ~description:model.provider_name
-            model)
+            ?order_rank:(order_rank model) model)
         favorites
       @ List.map
           (fun model ->
             item_of ~category:(I18n.tr "Recent") ~description:model.provider_name
-              model)
+              ?order_rank:(order_rank model) model)
           recents
-      @ List.map (fun model -> item_of ~category:(category_of model) model)
+      @ List.map
+          (fun model ->
+            item_of ~category:(category_of model)
+              ?order_rank:(order_rank model) model)
           listed
     in
-    create ?theme ?color_enabled ?current ~kind:Model
+    create ?theme ?color_enabled ?current ~kind:Model ~size:Large
       ~title:
         (match integration_name with
          | Some name when name <> "" -> name
@@ -1430,7 +1640,7 @@ let strip_suggested value =
 
 let move (state : state) delta =
   let count = List.length (visible_options state) in
-  if count = 0 then state
+  if state.locked || count = 0 then state
   else
     (* select-controller.ts moveSelection wrap: past either end
        jumps to the opposite end, not modulo (page keys) *)
@@ -1445,6 +1655,8 @@ let move (state : state) delta =
    a missing selection counts as section -1, exactly as the
    original's findIndex arithmetic. *)
 let move_section (state : state) direction =
+  if state.locked then state
+  else
   let options = visible_options state in
   let sections =
     if state.flat && state.filter <> "" then
@@ -1551,11 +1763,17 @@ let step_bound bindings key_string (state : state) key =
   else if bound "dialog.select.page_up" then (move state (-10), Continue)
   else if bound "dialog.select.page_down" then (move state 10, Continue)
   else if bound "dialog.select.home" then
-    ({ state with selected = 0; navigated = true; scroll_reveal = true }, Continue)
+    if state.locked then (state, Continue)
+    else
+      ({ state with selected = 0; navigated = true; scroll_reveal = true }, Continue)
   else if bound "dialog.select.end" then
+    if state.locked then (state, Continue)
+    else
     let count = List.length (visible_options state) in
     ({ state with selected = max 0 (count - 1); navigated = true; scroll_reveal = true }, Continue)
   else if bound "dialog.select.submit" then
+    if state.locked then (state, Continue)
+    else
     match selected_option state with
     | None -> (state, Continue)
     | Some item -> (state, Select (strip_suggested item.value))
@@ -1567,9 +1785,9 @@ let step_bound bindings key_string (state : state) key =
            before it closes the dialog *)
         (with_filter state "", Continue)
     | Ctrl_c -> (state, Close)
-    | Backspace when state.render_filter ->
+    | Backspace when state.render_filter && not state.locked ->
         (with_filter state (drop_last_char state.filter), Continue)
-    | Char text when state.render_filter ->
+    | Char text when state.render_filter && not state.locked ->
         (with_filter state (state.filter ^ text), Continue)
     | _ -> (state, Continue)
 
@@ -1582,17 +1800,20 @@ let step (state : state) key =
   | Down | Ctrl_n -> (move state 1, Continue)
   | Page_up -> (move state (-10), Continue)
   | Page_down -> (move state 10, Continue)
+  | Home when state.locked -> (state, Continue)
   | Home -> ({ state with selected = 0; navigated = true; scroll_reveal = true }, Continue)
+  | End when state.locked -> (state, Continue)
   | End ->
       let count = List.length (visible_options state) in
       ({ state with selected = max 0 (count - 1); navigated = true; scroll_reveal = true }, Continue)
+  | Enter when state.locked -> (state, Continue)
   | Enter -> (
       match selected_option state with
       | None -> (state, Continue)
       | Some item -> (state, Select (strip_suggested item.value)))
-  | Backspace when state.render_filter ->
+  | Backspace when state.render_filter && not state.locked ->
       (with_filter state (drop_last_char state.filter), Continue)
-  | Char text when state.render_filter ->
+  | Char text when state.render_filter && not state.locked ->
       (with_filter state (state.filter ^ text), Continue)
   | Backspace | Char _ | Left | Right | Ctrl_r | Ctrl_d | Tab | Other ->
       (state, Continue)
@@ -2306,6 +2527,8 @@ type mouse_action =
 
 let mouse_step ~width ~height (state : state) kind ~x ~y =
   match kind with
+  | Mouse_move | Mouse_down when state.locked && button_at ~width ~height state ~x ~y = None ->
+      (state, Mouse_continue)
   | Mouse_move | Mouse_down -> (
       match button_at ~width ~height state ~x ~y with
       | Some index ->
@@ -2328,7 +2551,7 @@ let mouse_step ~width ~height (state : state) kind ~x ~y =
       | Some index -> ({ state with selected = index }, Mouse_button index)
       | None -> (
           match option_at ~width ~height state ~x ~y with
-          | Some (index, item) ->
+          | Some (index, item) when not state.locked ->
               let lay = layout ~width ~height state in
               ( {
                   state with
@@ -2337,6 +2560,7 @@ let mouse_step ~width ~height (state : state) kind ~x ~y =
                   scroll_reveal = false;
                 },
                 Mouse_select (strip_suggested item.value) )
+          | Some _ -> (state, Mouse_continue)
           | None ->
               if close_at ~width ~height state ~x ~y then
                 (state, Mouse_close)
@@ -2410,11 +2634,25 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
         (3, styled ?color state ~fg:theme.text_muted ~bg "esc");
       ]
   in
+  let first_current_index =
+    match state.current with
+    | None -> None
+    | Some value ->
+        let rec find index = function
+          | [] -> None
+          | (item : item) :: rest ->
+              if item.value = value then Some index
+              else find (index + 1) rest
+        in
+        find 0 (visible_options state)
+  in
   let row index (item : item) =
-    let active = index = state.selected in
+    let active = (not state.locked) && index = state.selected in
     let current =
       item.current
-      || (match state.current with Some value -> value = item.value | None -> false)
+      || (match state.current with
+          | Some value -> value = item.value && first_current_index = Some index
+          | None -> false)
     in
     let description = option_description state item in
     let footer =

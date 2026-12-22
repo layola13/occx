@@ -3419,12 +3419,25 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
                     (text ~fg ~bg:input_bg ~width:inner shown_text));
                 ])))
   in
+  let first_current_index =
+    match state.current with
+    | None -> None
+    | Some value ->
+        let rec find index = function
+          | [] -> None
+          | (item : Tui_dialog.item) :: rest ->
+              if item.value = value then Some index
+              else find (index + 1) rest
+        in
+        find 0 (Tui_dialog.visible_options state)
+  in
   let row_image index (item : Tui_dialog.item) =
-    let active = index = state.selected in
+    let active = (not state.locked) && index = state.selected in
     let current =
       item.current
       || (match state.current with
-          | Some value -> value = item.value
+          | Some value ->
+              value = item.value && first_current_index = Some index
           | None -> false)
     in
     let row_bg =

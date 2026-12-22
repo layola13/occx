@@ -57,5 +57,5 @@ let () =
     List.filter_map (fun (item : Tui_dialog.item) -> item.category)
       dialog.options
   in
-  assert (categories = [ "Favorites"; "Anthropic" ]);
+  assert (categories = [ "Favorites"; "Anthropic"; "Free" ]);
   print_endline "test_themefix ok"

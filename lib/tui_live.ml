@@ -497,6 +497,8 @@ let permission_presentation ?(base = "") ?home
               in
               (prefix <> "" && all_slashes 0)
               || (String.length prefix = 3
+                  && ((prefix.[0] >= 'a' && prefix.[0] <= 'z')
+                      || (prefix.[0] >= 'A' && prefix.[0] <= 'Z'))
                   && prefix.[1] = ':'
                   && (prefix.[2] = '/' || prefix.[2] = '\\'))
             in
@@ -647,7 +649,7 @@ let permission_stacked ?(fullscreen_key = Some "ctrl+f") ~width state =
    bg with fullscreen / ⇆ select / enter confirm hints. *)
 let permission_lines ?color ?(diff_view = "auto")
     ?(diff_wrap = Tui_message.Wrap_word)
-    ?(fullscreen_key = Some "ctrl+f") ?height ~width state =
+    ?(fullscreen_key = Some "ctrl+f") ?(waiting = 1) ?height ~width state =
   match state.permission with
   | None -> []
   | Some ({ request; footer; expanded; origin; show_view; _ } as pending) ->
@@ -719,11 +721,28 @@ let permission_lines ?color ?(diff_view = "auto")
           [
             blank ();
             row
-              [
-                ("  ", base);
-                ("\u{25b3} ", theme.Tui_theme.text_feedback_warning.base);
-                ((if always_stage then "Always allow" else "Permission required"), base);
-              ];
+              ([
+                 ("  ", base);
+                 ("\u{25b3} ", theme.Tui_theme.text_feedback_warning.base);
+                 ( (if always_stage then "Always allow"
+                    else "Permission required"),
+                   base );
+               ]
+              @
+              (* permission.rs: "1 of N" at the title row's right
+                 when more requests wait in the subtree *)
+              if waiting > 1 then
+                let label = Printf.sprintf "1 of %d" waiting in
+                let title =
+                  if always_stage then "Always allow"
+                  else "Permission required"
+                in
+                let used = 1 + 2 + 2 + Tui.text_width title in
+                let gap =
+                  max 1 (width - 3 - Tui.text_width label - used)
+                in
+                [ (String.make gap ' ', base); (label, muted) ]
+              else []);
           ]
           @ (match origin with
              | Some origin ->
