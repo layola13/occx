@@ -241,8 +241,10 @@ let () =
   let state = open_diff (make_state ~width:100 files) in
   let state = step state (key 'b') in
   check "tree toggle at 100" (not state.Tui_app.diff_tree);
-  (* width 120 with tree: pane 86, view toggle is a no-op *)
+  (* width 120 docked is compact; f to fullscreen, then with
+     tree: pane 86, view toggle is a no-op (par265 docked) *)
   let state = open_diff (make_state ~width:120 files) in
+  let state = step state (key 'f') in
   let before = state.Tui_app.diff_view in
   let state = step state (key 'v') in
   check "view toggle gated by pane" (state.Tui_app.diff_view = before);
