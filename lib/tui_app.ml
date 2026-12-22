@@ -5932,7 +5932,14 @@ let open_terminal_pane state ~title ~cols ~rows =
   }
 
 let close_terminal_pane state =
-  { state with terminal_active = false; terminal_screen = None }
+  {
+    state with
+    terminal_active = false;
+    terminal_screen = None;
+    terminal_failure = None;
+    panel = None;
+    dialog = None;
+  }
 
 let feed_terminal state output =
   match state.terminal_screen with
@@ -7141,16 +7148,18 @@ let rec dispatch_command state command =
         (state, Continue)
       else (open_panel state Stats, Continue)
   | "session.terminal" ->
-      ( open_panel
-          {
-            state with
-            screen_scroll = List.length state.terminal_entries;
-          }
-          Terminal,
-        Continue )
+      (* terminal/mod.rs new_terminal: create in the session
+         directory and select it, no list first *)
+      ( { state with panel = None; dialog = None },
+        Command "session.terminal" )
   | "terminal.toggle" ->
+      (* terminal/mod.rs toggle: hide when shown, else refresh
+         and select the last terminal, creating one when the
+         session has none (wiring owns the registry) *)
       if state.terminal_active then (close_terminal_pane state, Continue)
-      else (open_panel state Terminal, Continue)
+      else
+        ( { state with panel = None; dialog = None },
+          Command "terminal.toggle" )
   | "terminal.close" -> (close_terminal_pane state, Continue)
   | "terminal.select" ->
       (* session-frame terminal.select: show the terminal list *)
@@ -15191,6 +15200,52 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       match media_mouse_click state kind x y with
       | Some result -> result
       | None -> (state, Continue))
+  | `Mouse (kind, (x, y), mods)
+    when state.terminal_active && state.panel = None
+         && state.dialog = None && state.connect_view = None -> (
+      (* terminal pane mouse: a child that enabled reporting
+         gets the events; otherwise the wheel scrolls the
+         terminal history (terminal.rs wheel test), never the
+         transcript behind the pane *)
+      match state.terminal_screen with
+      | None -> (state, Continue)
+      | Some screen -> (
+          let col = max 1 (min x (max 1 (width state - 2))) in
+          let row = max 1 (min y (max 1 (height state - 1))) in
+          match kind with
+          | `Press (`Scroll direction) ->
+              let state, delta = scroll_step state direction in
+              if Tui_feature.vt_mouse_mode screen > 0 then
+                let bytes =
+                  Tui_feature.vt_mouse_bytes screen kind ~col ~row ~mods
+                in
+                if bytes = "" then (state, Continue)
+                else (state, Terminal_input bytes)
+              else if
+                Tui_feature.vt_alt_screen screen
+                && Tui_feature.vt_alt_scroll screen
+              then
+                let key =
+                  match direction with
+                  | `Up -> `Key (`Arrow `Up, [])
+                  | `Down -> `Key (`Arrow `Down, [])
+                in
+                let bytes =
+                  String.concat ""
+                    (List.init (max 1 (abs delta)) (fun _ ->
+                         Tui_feature.vt_key_to_bytes screen key))
+                in
+                (state, Terminal_input bytes)
+              else begin
+                Tui_feature.vt_scroll_view screen (-delta);
+                (state, Continue)
+              end
+          | `Press _ | `Release | `Drag ->
+              let bytes =
+                Tui_feature.vt_mouse_bytes screen kind ~col ~row ~mods
+              in
+              if bytes = "" then (state, Continue)
+              else (state, Terminal_input bytes)))
   | `Mouse (kind, (x, y), _) ->
       (* Mouse layer (dialog-select onMouseMove/Down/Up, dialog.tsx
          backdrop/esc/footer hover+click, toast hover/activate).
@@ -16855,6 +16910,18 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                      (String.length state.find_query - cursor))
                  (cursor + String.length text),
                Continue )
+         | None, None, None
+           when state.terminal_active && state.connect_view = None ->
+             (match state.terminal_screen with
+              | Some screen ->
+                  Tui_feature.vt_scroll_to_bottom screen;
+                  let payload =
+                    if Tui_feature.vt_bracketed_paste screen then
+                      "\027[200~" ^ text ^ "\027[201~"
+                    else text
+                  in
+                  (state, Terminal_input payload)
+              | None -> (state, Continue))
          | None, None, None -> step_input state (Tui_input.Paste text))
   | `Key _ as event ->
       if
@@ -16987,7 +17054,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
               | _ ->
                   ( state,
                     Terminal_input
-                      ("\024" ^ Tui_feature.key_to_bytes event) ))
+                      ("\024"
+                      ^
+                      match state.terminal_screen with
+                      | Some screen ->
+                          Tui_feature.vt_key_to_bytes screen event
+                      | None -> Tui_feature.key_to_bytes event) ))
         else if Tui_notty.is_ctrl 'x' event then
           let app = state.live.app in
           ( {
@@ -17011,10 +17083,19 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         else
           let bytes =
             if Tui_notty.is_return event then "\r"
-            else Tui_feature.key_to_bytes event
+            else
+              match state.terminal_screen with
+              | Some screen -> Tui_feature.vt_key_to_bytes screen event
+              | None -> Tui_feature.key_to_bytes event
           in
           if bytes = "" then (state, Continue)
-          else (state, Terminal_input bytes)
+          else begin
+            (* pane.rs key: typing returns to the live bottom *)
+            (match state.terminal_screen with
+             | Some screen -> Tui_feature.vt_scroll_to_bottom screen
+             | None -> ());
+            (state, Terminal_input bytes)
+          end
       else if
         awaiting_visible_permission state
         && state.dialog = None && state.panel = None
@@ -19857,7 +19938,18 @@ let cursor_style_param state =
   | _, false -> Some 2
 
 let cursor_of_state state =
-  if match state.panel with Some ((Rename | Secret | Btw_prompt | Worktree_name | Open_new_worktree), _) -> true | _ -> false then
+  if
+    state.terminal_active && state.panel = None && state.dialog = None
+    && state.connect_view = None && state.terminal_failure = None
+  then
+    match state.terminal_screen with
+    | Some screen when Tui_feature.vt_cursor_visible screen ->
+        let cx, cy = Tui_feature.vt_cursor screen in
+        Some
+          ( min (width state - 1) (1 + cx),
+            min (height state - 1) (1 + cy) )
+    | _ -> None
+  else if match state.panel with Some ((Rename | Secret | Btw_prompt | Worktree_name | Open_new_worktree), _) -> true | _ -> false then
     Some
       (Tui_pixel.prompt_cursor ~width:(width state)
          ~height:(height state) ~value:state.rename_text

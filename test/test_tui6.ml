@@ -167,7 +167,11 @@ let () =
   assert (panel_kind state = Some Tui_app.Stats);
   assert (contains (lines_text state) "opencode / stats");
   let state, _ = step state esc in
-  let state, _ = Tui_app.dispatch_command state "session.terminal" in
+  (* session.terminal creates+selects at once (terminal/mod.rs);
+     terminal.select is the list picker *)
+  let _, action = Tui_app.dispatch_command state "session.terminal" in
+  assert (action = Tui_app.Command "session.terminal");
+  let state, _ = Tui_app.dispatch_command state "terminal.select" in
   assert (panel_kind state = Some Tui_app.Terminal);
   assert (contains (lines_text state) "New terminal");
   let _, action = step state enter in

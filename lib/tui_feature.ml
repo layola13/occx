@@ -1075,10 +1075,32 @@ type vt = {
   mutable grid : (string * string) array array;
   mutable cx : int;
   mutable cy : int;
-  mutable scrollback : string list;
+  (* styled rows above the grid, oldest first *)
+  mutable scrollback : (string * string) array list;
+  (* wheel view: rows scrolled back from the live bottom *)
+  mutable view_offset : int;
   mutable pending : string;
   mutable sgr : string;
   mutable title : string option;
+  (* DEC private / ANSI modes the child can set (pane.rs
+     TerminalView): alternate screen, scroll region, wrap
+     pending, application cursor keys, bracketed paste and
+     mouse reporting all change what the pane shows or sends *)
+  mutable alt_grid : (string * string) array array option;
+  mutable saved_cursor : (int * int * string) option;
+  mutable scroll_top : int;
+  mutable scroll_bottom : int;
+  mutable wrap_pending : bool;
+  mutable autowrap : bool;
+  mutable insert_mode : bool;
+  mutable origin_mode : bool;
+  mutable app_cursor : bool;
+  mutable bracketed_paste : bool;
+  mutable mouse_mode : int;
+  mutable mouse_sgr : bool;
+  mutable alt_scroll : bool;
+  mutable cursor_visible : bool;
+  mutable scrolled : int;
   (* OSC 4/10/11 palette state: the theme palette written into
      the embedded terminal, child overrides, and query replies
      owed to the pty *)
@@ -1099,7 +1121,23 @@ let vt_create ~cols ~rows =
     cx = 0;
     cy = 0;
     scrollback = [];
+    view_offset = 0;
     pending = "";
+    alt_grid = None;
+    saved_cursor = None;
+    scroll_top = 0;
+    scroll_bottom = rows - 1;
+    wrap_pending = false;
+    autowrap = true;
+    insert_mode = false;
+    origin_mode = false;
+    app_cursor = false;
+    bracketed_paste = false;
+    mouse_mode = 0;
+    mouse_sgr = false;
+    alt_scroll = true;
+    cursor_visible = true;
+    scrolled = 0;
     palette = None;
     palette_fg = None;
     palette_bg = None;
@@ -1117,146 +1155,337 @@ let vt_resize vt ~cols ~rows =
   vt.rows <- rows;
   vt.grid <- grid;
   vt.cx <- min vt.cx (cols - 1);
-  vt.cy <- min vt.cy (rows - 1)
+  vt.cy <- min vt.cy (rows - 1);
+  vt.scroll_top <- min vt.scroll_top (rows - 1);
+  vt.scroll_bottom <- min vt.scroll_bottom (rows - 1);
+  if vt.scroll_bottom < vt.scroll_top then begin
+    vt.scroll_top <- 0;
+    vt.scroll_bottom <- rows - 1
+  end;
+  vt.view_offset <- min vt.view_offset (List.length vt.scrollback);
+  vt.wrap_pending <- false
 
+let vt_blank_row vt = Array.make vt.cols (" ", "")
+
+(* Scroll the region up; rows leaving a full-screen main-screen
+   region enter scrollback, alternate-screen rows do not. *)
 let vt_scroll_up vt =
-  let top =
-    String.concat "" (Array.to_list (Array.map fst vt.grid.(0)))
-  in
-  vt.scrollback <- vt.scrollback @ [ top ];
-  if List.length vt.scrollback > 1000 then
-    vt.scrollback <-
-      List.filteri (fun i _ -> i >= List.length vt.scrollback - 1000)
-        vt.scrollback;
-  for y = 0 to vt.rows - 2 do
+  if vt.scroll_top = 0 && vt.alt_grid = None then begin
+    vt.scrollback <- vt.scrollback @ [ vt.grid.(0) ];
+    vt.scrolled <- vt.scrolled + 1;
+    if List.length vt.scrollback > 1000 then
+      vt.scrollback <-
+        List.filteri
+          (fun i _ -> i >= List.length vt.scrollback - 1000)
+          vt.scrollback
+  end;
+  for y = vt.scroll_top to vt.scroll_bottom - 1 do
     vt.grid.(y) <- vt.grid.(y + 1)
   done;
-  vt.grid.(vt.rows - 1) <- Array.make vt.cols (" ", "")
+  vt.grid.(vt.scroll_bottom) <- vt_blank_row vt
+
+let vt_scroll_down vt =
+  for y = vt.scroll_bottom downto vt.scroll_top + 1 do
+    vt.grid.(y) <- vt.grid.(y - 1)
+  done;
+  vt.grid.(vt.scroll_top) <- vt_blank_row vt
 
 let vt_newline vt =
-  if vt.cy >= vt.rows - 1 then vt_scroll_up vt else vt.cy <- vt.cy + 1
+  vt.wrap_pending <- false;
+  if vt.cy = vt.scroll_bottom then vt_scroll_up vt
+  else if vt.cy < vt.rows - 1 then vt.cy <- vt.cy + 1
+
+let vt_reverse_index vt =
+  vt.wrap_pending <- false;
+  if vt.cy = vt.scroll_top then vt_scroll_down vt
+  else if vt.cy > 0 then vt.cy <- vt.cy - 1
+
+let vt_save_cursor vt = vt.saved_cursor <- Some (vt.cx, vt.cy, vt.sgr)
+
+let vt_restore_cursor vt =
+  match vt.saved_cursor with
+  | Some (cx, cy, sgr) ->
+      vt.cx <- min cx (vt.cols - 1);
+      vt.cy <- min cy (vt.rows - 1);
+      vt.sgr <- sgr;
+      vt.wrap_pending <- false
+  | None -> ()
+
+let vt_enter_alt vt ~clear =
+  if vt.alt_grid = None then begin
+    vt.alt_grid <- Some vt.grid;
+    vt.grid <-
+      (if clear then Array.init vt.rows (fun _ -> vt_blank_row vt)
+       else
+         Array.init vt.rows (fun y ->
+             Array.init vt.cols (fun x -> vt.grid.(y).(x))));
+    vt.view_offset <- 0;
+    vt.wrap_pending <- false
+  end
+
+let vt_exit_alt vt =
+  match vt.alt_grid with
+  | None -> ()
+  | Some main ->
+      let rows = Array.length main in
+      vt.grid <-
+        Array.init vt.rows (fun y ->
+            Array.init vt.cols (fun x ->
+                if y < rows && x < Array.length main.(y) then main.(y).(x)
+                else (" ", "")));
+      vt.alt_grid <- None;
+      vt.view_offset <- 0;
+      vt.wrap_pending <- false
 
 let vt_put vt text =
   let width = max 1 (Tui.text_width text) in
-  if vt.cx + width > vt.cols then begin
+  if vt.wrap_pending then begin
+    vt.wrap_pending <- false;
     vt.cx <- 0;
     vt_newline vt
   end;
+  if vt.cx + width > vt.cols then begin
+    if vt.autowrap then begin
+      vt.cx <- 0;
+      vt_newline vt
+    end
+    else vt.cx <- max 0 (vt.cols - width)
+  end;
+  if vt.insert_mode then
+    for x = vt.cols - 1 downto vt.cx + width do
+      vt.grid.(vt.cy).(x) <- vt.grid.(vt.cy).(x - width)
+    done;
   vt.grid.(vt.cy).(vt.cx) <- (text, vt.sgr);
   for i = 1 to width - 1 do
     if vt.cx + i < vt.cols then vt.grid.(vt.cy).(vt.cx + i) <- ("", vt.sgr)
   done;
-  vt.cx <- vt.cx + width;
-  if vt.cx >= vt.cols then begin
-    vt.cx <- 0;
-    vt_newline vt
+  if vt.cx + width >= vt.cols then begin
+    (* DECAWM: the cursor stays on the last cell until the next
+       printable character, so a full-width line followed by
+       CRLF does not gain a blank line *)
+    vt.cx <- vt.cols - 1;
+    if vt.autowrap then vt.wrap_pending <- true
   end
+  else vt.cx <- vt.cx + width
 
 let vt_erase_line vt from to_ =
   for x = max 0 from to min (vt.cols - 1) to_ do
     vt.grid.(vt.cy).(x) <- (" ", "")
   done
 
+let vt_set_mode vt mode enabled =
+  match mode with
+  | 1 -> vt.app_cursor <- enabled
+  | 6 ->
+      vt.origin_mode <- enabled;
+      vt.cx <- 0;
+      vt.cy <- (if enabled then vt.scroll_top else 0)
+  | 7 -> vt.autowrap <- enabled
+  | 25 -> vt.cursor_visible <- enabled
+  | 47 | 1047 ->
+      if enabled then vt_enter_alt vt ~clear:(mode = 1047)
+      else vt_exit_alt vt
+  | 1048 -> if enabled then vt_save_cursor vt else vt_restore_cursor vt
+  | 1049 ->
+      if enabled then begin
+        vt_save_cursor vt;
+        vt_enter_alt vt ~clear:true
+      end
+      else begin
+        vt_exit_alt vt;
+        vt_restore_cursor vt
+      end
+  | 1000 | 1002 | 1003 ->
+      vt.mouse_mode <- (if enabled then mode else 0)
+  | 1006 -> vt.mouse_sgr <- enabled
+  | 1007 -> vt.alt_scroll <- enabled
+  | 2004 -> vt.bracketed_paste <- enabled
+  | _ -> ()
+
 let vt_csi vt params final =
+  let private_ = String.length params > 0 && params.[0] = '?' in
+  let secondary = String.length params > 0 && params.[0] = '>' in
+  let intermediate =
+    String.exists
+      (fun c -> c >= ' ' && c <= '/')
+      params
+  in
   let nums =
-    if params = "" then []
+    let body =
+      if private_ || secondary then
+        String.sub params 1 (String.length params - 1)
+      else params
+    in
+    if body = "" then []
     else
-      String.split_on_char ';' params
-      |> List.map (fun p ->
-             let p =
+      String.split_on_char ';' body
+      |> List.map (fun part ->
+             let digits =
                String.concat ""
                  (List.filter_map
                     (fun c ->
                       if c >= '0' && c <= '9' then Some (String.make 1 c)
                       else None)
-                    (List.init (String.length p) (String.get p)))
+                    (List.init (String.length part) (String.get part)))
              in
-             if p = "" then 0 else int_of_string p)
+             if digits = "" then 0 else int_of_string digits)
   in
   let arg index default =
     match List.nth_opt nums index with
     | Some n when n > 0 -> n
     | _ -> default
   in
-  match final with
-  | 'A' -> vt.cy <- max 0 (vt.cy - arg 0 1)
-  | 'B' -> vt.cy <- min (vt.rows - 1) (vt.cy + arg 0 1)
-  | 'C' -> vt.cx <- min (vt.cols - 1) (vt.cx + arg 0 1)
-  | 'D' -> vt.cx <- max 0 (vt.cx - arg 0 1)
-  | 'E' ->
-      vt.cy <- min (vt.rows - 1) (vt.cy + arg 0 1);
-      vt.cx <- 0
-  | 'F' ->
-      vt.cy <- max 0 (vt.cy - arg 0 1);
-      vt.cx <- 0
-  | 'G' | '`' -> vt.cx <- min (vt.cols - 1) (arg 0 1 - 1)
-  | 'H' | 'f' ->
-      vt.cy <- min (vt.rows - 1) (arg 0 1 - 1);
-      vt.cx <- min (vt.cols - 1) (arg 1 1 - 1)
-  | 'd' -> vt.cy <- min (vt.rows - 1) (arg 0 1 - 1)
-  | 'J' -> (
-      match arg 0 0 with
-      | 0 ->
-          vt_erase_line vt vt.cx (vt.cols - 1);
-          for y = vt.cy + 1 to vt.rows - 1 do
-            vt.grid.(y) <- Array.make vt.cols (" ", "")
+  let arg0 index = Option.value (List.nth_opt nums index) ~default:0 in
+  (* queries and mode sets first: a private/intermediate prefix
+     must never fall through to SGR or cursor handling *)
+  if private_ && (final = 'h' || final = 'l') then
+    List.iter (fun mode -> vt_set_mode vt mode (final = 'h')) nums
+  else if (not private_) && (not secondary) && final = 'h' then
+    List.iter (fun mode -> if mode = 4 then vt.insert_mode <- true) nums
+  else if (not private_) && (not secondary) && final = 'l' then
+    List.iter (fun mode -> if mode = 4 then vt.insert_mode <- false) nums
+  else if final = 'c' && not intermediate then
+    (* DA / secondary DA: full-screen programs wait for this *)
+    vt.responses <-
+      vt.responses
+      @ [ (if secondary then "\027[>0;276;0c" else "\027[?62;22c") ]
+  else if final = 'n' && not private_ && not secondary then
+    vt.responses <-
+      vt.responses
+      @ [
+          (match arg0 0 with
+           | 6 -> Printf.sprintf "\027[%d;%dR" (vt.cy + 1) (vt.cx + 1)
+           | _ -> "\027[0n");
+        ]
+  else if final = 't' && not private_ && List.length nums <= 1 then
+    (* XTWINOPS text-area size report *)
+    (match arg0 0 with
+     | 18 ->
+         vt.responses <-
+           vt.responses
+           @ [ Printf.sprintf "\027[8;%d;%dt" vt.rows vt.cols ]
+     | 19 ->
+         vt.responses <-
+           vt.responses
+           @ [ Printf.sprintf "\027[9;%d;%dt" vt.rows vt.cols ]
+     | _ -> ())
+  else if private_ || secondary || intermediate then
+    (* DECRQM, kitty keyboard, DECSCUSR and friends: consumed *)
+    ()
+  else begin
+    (match final with
+     | 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | '`' | 'H' | 'f' | 'd'
+     | 'a' | 'e' ->
+         vt.wrap_pending <- false
+     | _ -> ());
+    match final with
+    | 'A' -> vt.cy <- max (if vt.origin_mode then vt.scroll_top else 0) (vt.cy - arg 0 1)
+    | 'B' | 'e' ->
+        vt.cy <- min (if vt.origin_mode then vt.scroll_bottom else vt.rows - 1) (vt.cy + arg 0 1)
+    | 'C' | 'a' -> vt.cx <- min (vt.cols - 1) (vt.cx + arg 0 1)
+    | 'D' -> vt.cx <- max 0 (vt.cx - arg 0 1)
+    | 'E' ->
+        vt.cy <- min (vt.rows - 1) (vt.cy + arg 0 1);
+        vt.cx <- 0
+    | 'F' ->
+        vt.cy <- max 0 (vt.cy - arg 0 1);
+        vt.cx <- 0
+    | 'G' | '`' -> vt.cx <- min (vt.cols - 1) (arg 0 1 - 1)
+    | 'H' | 'f' ->
+        let top = if vt.origin_mode then vt.scroll_top else 0 in
+        let bottom = if vt.origin_mode then vt.scroll_bottom else vt.rows - 1 in
+        vt.cy <- min bottom (top + arg 0 1 - 1);
+        vt.cx <- min (vt.cols - 1) (arg 1 1 - 1)
+    | 'd' -> vt.cy <- min (vt.rows - 1) (arg 0 1 - 1)
+    | 'J' -> (
+        match arg0 0 with
+        | 0 ->
+            vt_erase_line vt vt.cx (vt.cols - 1);
+            for y = vt.cy + 1 to vt.rows - 1 do
+              vt.grid.(y) <- vt_blank_row vt
+            done
+        | 1 ->
+            vt_erase_line vt 0 vt.cx;
+            for y = 0 to vt.cy - 1 do
+              vt.grid.(y) <- vt_blank_row vt
+            done
+        | 2 ->
+            for y = 0 to vt.rows - 1 do
+              vt.grid.(y) <- vt_blank_row vt
+            done
+        | _ ->
+            (* ED 3 also drops scrollback; ED 2 must not *)
+            for y = 0 to vt.rows - 1 do
+              vt.grid.(y) <- vt_blank_row vt
+            done;
+            vt.scrollback <- [];
+            vt.view_offset <- 0)
+    | 'K' -> (
+        match arg0 0 with
+        | 0 -> vt_erase_line vt vt.cx (vt.cols - 1)
+        | 1 -> vt_erase_line vt 0 vt.cx
+        | _ -> vt_erase_line vt 0 (vt.cols - 1))
+    | 'L' ->
+        if vt.cy >= vt.scroll_top && vt.cy <= vt.scroll_bottom then
+          for _ = 1 to min (arg 0 1) (vt.scroll_bottom - vt.cy + 1) do
+            for y = vt.scroll_bottom downto vt.cy + 1 do
+              vt.grid.(y) <- vt.grid.(y - 1)
+            done;
+            vt.grid.(vt.cy) <- vt_blank_row vt
           done
-      | 1 ->
-          vt_erase_line vt 0 vt.cx;
-          for y = 0 to vt.cy - 1 do
-            vt.grid.(y) <- Array.make vt.cols (" ", "")
+    | 'M' ->
+        if vt.cy >= vt.scroll_top && vt.cy <= vt.scroll_bottom then
+          for _ = 1 to min (arg 0 1) (vt.scroll_bottom - vt.cy + 1) do
+            for y = vt.cy to vt.scroll_bottom - 1 do
+              vt.grid.(y) <- vt.grid.(y + 1)
+            done;
+            vt.grid.(vt.scroll_bottom) <- vt_blank_row vt
           done
-      | _ ->
-          for y = 0 to vt.rows - 1 do
-            vt.grid.(y) <- Array.make vt.cols (" ", "")
-          done;
-          vt.scrollback <- [])
-  | 'K' -> (
-      match arg 0 0 with
-      | 0 -> vt_erase_line vt vt.cx (vt.cols - 1)
-      | 1 -> vt_erase_line vt 0 vt.cx
-      | _ -> vt_erase_line vt 0 (vt.cols - 1))
-  | 'L' ->
-      let n = arg 0 1 in
-      for _ = 1 to n do
-        for y = vt.rows - 1 downto vt.cy + 1 do
-          vt.grid.(y) <- vt.grid.(y - 1)
-        done;
-        vt.grid.(vt.cy) <- Array.make vt.cols (" ", "")
-      done
-  | 'M' ->
-      let n = arg 0 1 in
-      for _ = 1 to n do
-        for y = vt.cy to vt.rows - 2 do
-          vt.grid.(y) <- vt.grid.(y + 1)
-        done;
-        vt.grid.(vt.rows - 1) <- Array.make vt.cols (" ", "")
-      done
-  | 'P' ->
-      let n = arg 0 1 in
-      for x = vt.cx to vt.cols - 1 do
-        vt.grid.(vt.cy).(x) <-
-          (if x + n < vt.cols then vt.grid.(vt.cy).(x + n) else (" ", ""))
-      done
-  | '@' ->
-      let n = arg 0 1 in
-      for x = vt.cols - 1 downto vt.cx do
-        vt.grid.(vt.cy).(x) <-
-          (if x - n >= vt.cx then vt.grid.(vt.cy).(x - n) else (" ", ""))
-      done
-  | 'X' -> vt_erase_line vt vt.cx (vt.cx + arg 0 1 - 1)
-  | 'S' ->
-      for _ = 1 to arg 0 1 do
-        vt_scroll_up vt
-      done
-  | 'm' ->
-      (* SGR: 0/empty resets, otherwise accumulate parameters *)
-      if params = "" || params = "0" then vt.sgr <- ""
-      else if vt.sgr = "" then vt.sgr <- params
-      else vt.sgr <- vt.sgr ^ ";" ^ params
-  | 's' -> ()
-  | 'u' -> ()
-  | _ -> ()
+    | 'P' ->
+        let n = arg 0 1 in
+        for x = vt.cx to vt.cols - 1 do
+          vt.grid.(vt.cy).(x) <-
+            (if x + n < vt.cols then vt.grid.(vt.cy).(x + n) else (" ", ""))
+        done
+    | '@' ->
+        let n = arg 0 1 in
+        for x = vt.cols - 1 downto vt.cx do
+          vt.grid.(vt.cy).(x) <-
+            (if x - n >= vt.cx then vt.grid.(vt.cy).(x - n) else (" ", ""))
+        done
+    | 'X' -> vt_erase_line vt vt.cx (vt.cx + arg 0 1 - 1)
+    | 'S' ->
+        for _ = 1 to arg 0 1 do
+          vt_scroll_up vt
+        done
+    | 'T' ->
+        if List.length nums <= 1 then
+          for _ = 1 to arg 0 1 do
+            vt_scroll_down vt
+          done
+    | 'r' ->
+        let top = arg 0 1 - 1 in
+        let bottom = arg 1 vt.rows - 1 in
+        if top < bottom && bottom < vt.rows then begin
+          vt.scroll_top <- top;
+          vt.scroll_bottom <- bottom
+        end
+        else begin
+          vt.scroll_top <- 0;
+          vt.scroll_bottom <- vt.rows - 1
+        end;
+        vt.cx <- 0;
+        vt.cy <- (if vt.origin_mode then vt.scroll_top else 0);
+        vt.wrap_pending <- false
+    | 'm' ->
+        (* SGR: 0/empty resets, otherwise accumulate parameters *)
+        if params = "" || params = "0" then vt.sgr <- ""
+        else if vt.sgr = "" then vt.sgr <- params
+        else vt.sgr <- vt.sgr ^ ";" ^ params
+    | 's' -> vt_save_cursor vt
+    | 'u' -> vt_restore_cursor vt
+    | _ -> ()
+  end
 
 let utf8_length first =
   let code = Char.code first in
@@ -1324,7 +1553,7 @@ let vt_osc vt body =
   match String.split_on_char ';' body with
   | ("0" | "2") :: rest ->
       let title = String.concat ";" rest in
-      if title <> "" then vt.title <- Some title
+      vt.title <- (if title = "" then None else Some title)
   | "4" :: rest ->
       let palette =
         match vt.palette with
@@ -1401,6 +1630,7 @@ let vt_drain_responses vt =
   String.concat "" responses
 
 let vt_feed vt input =
+  vt.scrolled <- 0;
   let text = vt.pending ^ input in
   vt.pending <- "";
   let n = String.length text in
@@ -1468,10 +1698,31 @@ let vt_feed vt input =
             vt.cx <- 0;
             vt.cy <- 0;
             vt.scrollback <- [];
+            vt.view_offset <- 0;
+            vt.alt_grid <- None;
+            vt.saved_cursor <- None;
+            vt.scroll_top <- 0;
+            vt.scroll_bottom <- vt.rows - 1;
+            vt.wrap_pending <- false;
+            vt.autowrap <- true;
+            vt.insert_mode <- false;
+            vt.origin_mode <- false;
+            vt.app_cursor <- false;
+            vt.bracketed_paste <- false;
+            vt.mouse_mode <- 0;
+            vt.mouse_sgr <- false;
+            vt.cursor_visible <- true;
+            vt.title <- None;
             vt.sgr <- "";
             vt.palette <- None;
             vt.palette_fg <- None;
             vt.palette_bg <- None;
+            i := !i + 2
+        | '7' ->
+            vt_save_cursor vt;
+            i := !i + 2
+        | '8' ->
+            vt_restore_cursor vt;
             i := !i + 2
         | 'D' ->
             vt_newline vt;
@@ -1481,12 +1732,13 @@ let vt_feed vt input =
             vt_newline vt;
             i := !i + 2
         | 'M' ->
-            vt.cy <- max 0 (vt.cy - 1);
+            vt_reverse_index vt;
             i := !i + 2
         | _ -> i := !i + 2
     end
     else if c = '\r' then begin
       vt.cx <- 0;
+      vt.wrap_pending <- false;
       incr i
     end
     else if c = '\n' || c = '\011' || c = '\012' then begin
@@ -1495,10 +1747,12 @@ let vt_feed vt input =
     end
     else if c = '\008' then begin
       vt.cx <- max 0 (vt.cx - 1);
+      vt.wrap_pending <- false;
       incr i
     end
     else if c = '\t' then begin
       vt.cx <- min (vt.cols - 1) (((vt.cx / 8) + 1) * 8);
+      vt.wrap_pending <- false;
       incr i
     end
     else if Char.code c < 0x20 || c = '\127' then incr i
@@ -1513,10 +1767,31 @@ let vt_feed vt input =
         i := !i + length
       end
     end
-  done
+  done;
+  if vt.view_offset > 0 then
+    vt.view_offset <-
+      min (List.length vt.scrollback) (vt.view_offset + vt.scrolled)
+
+(* Rows the pane shows: the live grid, or a window ending
+   [view_offset] rows above its bottom (wheel scrollback;
+   output landing keeps a scrolled-back view on its rows). *)
+let vt_view_rows vt =
+  let all = vt.scrollback @ Array.to_list vt.grid in
+  let total = List.length all in
+  let offset = min vt.view_offset (max 0 (total - vt.rows)) in
+  List.filteri
+    (fun i _ -> i >= total - offset - vt.rows && i < total - offset)
+    all
+
+let vt_scroll_view vt delta =
+  vt.view_offset <-
+    max 0
+      (min (List.length vt.scrollback) (vt.view_offset + delta))
+
+let vt_scroll_to_bottom vt = vt.view_offset <- 0
 
 let vt_lines vt =
-  Array.to_list vt.grid
+  vt_view_rows vt
   |> List.map (fun row ->
          let line =
            String.concat "" (Array.to_list (Array.map fst row))
@@ -1531,7 +1806,7 @@ let vt_title vt = vt.title
 (* Styled lines: SGR runs re-emitted as ANSI, reset at line end
    when a run is open. Plain text equals vt_lines. *)
 let vt_styled_lines vt =
-  Array.to_list vt.grid
+  vt_view_rows vt
   |> List.map (fun row ->
          let buf = Buffer.create 128 in
          let current = ref "" in
@@ -1567,44 +1842,74 @@ let sgr_through_palette palette fg bg sgr =
     if sgr = "" then []
     else
       String.split_on_char ';' sgr
-      |> List.map (fun p -> if p = "" then 0 else int_of_string_opt p |> Option.value ~default:0)
+      |> List.map (fun group ->
+             String.split_on_char ':' group
+             |> List.map (fun part ->
+                    if part = "" then None else int_of_string_opt part))
   in
+  let flat group = List.filter_map (fun x -> x) group in
   let rec go acc = function
     | [] -> List.rev acc
-    | n :: rest when n >= 30 && n <= 37 ->
-        go (truecolor "38" colors.(n - 30) :: acc) rest
-    | n :: rest when n >= 90 && n <= 97 ->
-        go (truecolor "38" colors.(n - 90 + 8) :: acc) rest
-    | n :: rest when n >= 40 && n <= 47 ->
-        go (truecolor "48" colors.(n - 40) :: acc) rest
-    | n :: rest when n >= 100 && n <= 107 ->
-        go (truecolor "48" colors.(n - 100 + 8) :: acc) rest
-    | 38 :: 5 :: n :: rest when n < 16 ->
-        go (truecolor "38" colors.(n) :: acc) rest
-    | 48 :: 5 :: n :: rest when n < 16 ->
-        go (truecolor "48" colors.(n) :: acc) rest
-    | 38 :: 5 :: n :: rest -> go (Printf.sprintf "38;5;%d" n :: acc) rest
-    | 48 :: 5 :: n :: rest -> go (Printf.sprintf "48;5;%d" n :: acc) rest
-    | 38 :: 2 :: r :: g :: b :: rest ->
+    (* semicolon colour form spans groups: 38;5;n / 38;2;r;g;b *)
+    | [ Some ((38 | 48) as prefix) ] :: [ Some 5 ] :: [ Some n ] :: rest when n < 16 ->
+        go (truecolor (string_of_int prefix) colors.(n) :: acc) rest
+    | [ Some ((38 | 48) as prefix) ] :: [ Some 5 ] :: [ Some n ] :: rest ->
+        go (Printf.sprintf "%d;5;%d" prefix n :: acc) rest
+    | [ Some ((38 | 48) as prefix) ] :: [ Some 2 ] :: [ Some r ] :: [ Some g ] :: [ Some b ] :: rest ->
         go
-          (Printf.sprintf "38;2;%d;%d;%d" (Tui_theme.clamp_channel r)
-             (Tui_theme.clamp_channel g) (Tui_theme.clamp_channel b)
+          (Printf.sprintf "%d;2;%d;%d;%d" prefix
+             (Tui_theme.clamp_channel r) (Tui_theme.clamp_channel g)
+             (Tui_theme.clamp_channel b)
           :: acc)
           rest
-    | 48 :: 2 :: r :: g :: b :: rest ->
-        go
-          (Printf.sprintf "48;2;%d;%d;%d" (Tui_theme.clamp_channel r)
-             (Tui_theme.clamp_channel g) (Tui_theme.clamp_channel b)
-          :: acc)
-          rest
-    | 39 :: rest -> go (truecolor "38" fg :: acc) rest
-    | 49 :: rest -> go (truecolor "48" bg :: acc) rest
-    | n :: rest -> go (string_of_int n :: acc) rest
+    | group :: rest -> (
+        match flat group with
+        | [ n ] when n >= 30 && n <= 37 ->
+            go (truecolor "38" colors.(n - 30) :: acc) rest
+        | [ n ] when n >= 90 && n <= 97 ->
+            go (truecolor "38" colors.(n - 90 + 8) :: acc) rest
+        | [ n ] when n >= 40 && n <= 47 ->
+            go (truecolor "48" colors.(n - 40) :: acc) rest
+        | [ n ] when n >= 100 && n <= 107 ->
+            go (truecolor "48" colors.(n - 100 + 8) :: acc) rest
+        | ((38 | 48) as prefix) :: 5 :: n :: _ when n < 16 ->
+            go (truecolor (string_of_int prefix) colors.(n) :: acc) rest
+        | ((38 | 48) as prefix) :: 5 :: n :: _ ->
+            go (Printf.sprintf "%d;5;%d" prefix n :: acc) rest
+        | ((38 | 48) as prefix) :: 2 :: tail ->
+            (* colon form may carry a colour-space id before rgb *)
+            let rgb =
+              match tail with
+              | [ r; g; b ] -> Some (r, g, b)
+              | _ :: [ r; g; b ] -> Some (r, g, b)
+              | _ -> None
+            in
+            (match rgb with
+             | Some (r, g, b) ->
+                 go
+                   (Printf.sprintf "%d;2;%d;%d;%d" prefix
+                      (Tui_theme.clamp_channel r)
+                      (Tui_theme.clamp_channel g)
+                      (Tui_theme.clamp_channel b)
+                   :: acc)
+                   rest
+             | None -> go acc rest)
+        | [ 39 ] -> go (truecolor "38" fg :: acc) rest
+        | [ 49 ] -> go (truecolor "48" bg :: acc) rest
+        | _ ->
+            (* other attributes keep their colon subparameters *)
+            let text =
+              String.concat ":"
+                (List.map
+                   (function None -> "" | Some n -> string_of_int n)
+                   group)
+            in
+            go (text :: acc) rest)
   in
   String.concat ";" (go [] params)
 
 let vt_styled_lines_palette palette fg bg vt =
-  Array.to_list vt.grid
+  vt_view_rows vt
   |> List.map (fun row ->
          let buf = Buffer.create 128 in
          let current = ref "" in
@@ -1630,16 +1935,46 @@ let vt_styled_lines_palette palette fg bg vt =
 
 let vt_cursor vt = (vt.cx, vt.cy)
 
+let vt_cursor_visible vt = vt.cursor_visible && vt.view_offset = 0
+
+let vt_app_cursor vt = vt.app_cursor
+
+let vt_bracketed_paste vt = vt.bracketed_paste
+
+let vt_mouse_mode vt = vt.mouse_mode
+
+let vt_alt_screen vt = vt.alt_grid <> None
+
+let vt_alt_scroll vt = vt.alt_scroll
+
 (* Key press -> bytes for the pty (EmbeddedTerminalRenderable
    handleKeyPress): text as-is, enter CR, ctrl letters control
    codes, alt/meta ESC prefix, arrows CSI, shift+tab CSI Z. *)
-let key_to_bytes (event : Notty.Unescape.event) =
+let key_to_bytes ?(app_cursor = false) (event : Notty.Unescape.event) =
   let has mods m = List.mem m mods in
+  let modifier mods =
+    1
+    + (if has mods `Shift then 1 else 0)
+    + (if has mods `Meta then 2 else 0)
+    + (if has mods `Ctrl then 4 else 0)
+  in
+  let cursor_key final mods =
+    if modifier mods = 1 then
+      if app_cursor then "\027O" ^ final else "\027[" ^ final
+    else Printf.sprintf "\027[1;%d%s" (modifier mods) final
+  in
+  let tilde code mods =
+    if modifier mods = 1 then Printf.sprintf "\027[%d~" code
+    else Printf.sprintf "\027[%d;%d~" code (modifier mods)
+  in
   match event with
   | `Key (`ASCII c, mods) ->
       if has mods `Ctrl then
         let code = Char.code (Char.uppercase_ascii c) - 64 in
-        if code >= 0 && code < 32 then String.make 1 (Char.chr code) else ""
+        if code >= 0 && code < 32 then
+          (if has mods `Meta then "\027" else "")
+          ^ String.make 1 (Char.chr code)
+        else ""
       else if has mods `Meta then "\027" ^ String.make 1 c
       else String.make 1 c
   | `Key (`Uchar u, mods) ->
@@ -1647,35 +1982,73 @@ let key_to_bytes (event : Notty.Unescape.event) =
       Buffer.add_utf_8_uchar buf u;
       let text = Buffer.contents buf in
       if has mods `Meta then "\027" ^ text else text
-  | `Key (`Enter, _) -> "\r"
+  | `Key (`Enter, mods) -> if has mods `Meta then "\027\r" else "\r"
   | `Key (`Escape, _) -> "\027"
-  | `Key (`Tab, mods) -> if has mods `Shift then "\027[Z" else "\t"
-  | `Key (`Backspace, _) -> "\127"
-  | `Key (`Arrow `Up, mods) ->
-      if has mods `Meta then "\027[1;3A" else "\027[A"
-  | `Key (`Arrow `Down, mods) ->
-      if has mods `Meta then "\027[1;3B" else "\027[B"
-  | `Key (`Arrow `Right, mods) ->
-      if has mods `Meta then "\027[1;3C" else "\027[C"
-  | `Key (`Arrow `Left, mods) ->
-      if has mods `Meta then "\027[1;3D" else "\027[D"
-  | `Key (`Home, _) -> "\027[H"
-  | `Key (`End, _) -> "\027[F"
-  | `Key (`Page `Up, _) -> "\027[5~"
-  | `Key (`Page `Down, _) -> "\027[6~"
-  | `Key (`Insert, _) -> "\027[2~"
-  | `Key (`Delete, _) -> "\027[3~"
-  | `Key (`Function n, _) ->
+  | `Key (`Tab, mods) ->
+      if has mods `Shift then "\027[Z"
+      else if has mods `Meta then "\027\t"
+      else "\t"
+  | `Key (`Backspace, mods) ->
+      if has mods `Meta then "\027\127" else "\127"
+  | `Key (`Arrow `Up, mods) -> cursor_key "A" mods
+  | `Key (`Arrow `Down, mods) -> cursor_key "B" mods
+  | `Key (`Arrow `Right, mods) -> cursor_key "C" mods
+  | `Key (`Arrow `Left, mods) -> cursor_key "D" mods
+  | `Key (`Home, mods) -> cursor_key "H" mods
+  | `Key (`End, mods) -> cursor_key "F" mods
+  | `Key (`Page `Up, mods) -> tilde 5 mods
+  | `Key (`Page `Down, mods) -> tilde 6 mods
+  | `Key (`Insert, mods) -> tilde 2 mods
+  | `Key (`Delete, mods) -> tilde 3 mods
+  | `Key (`Function n, mods) ->
       if n >= 1 && n <= 4 then
-        "\027O" ^ String.make 1 (Char.chr (Char.code 'P' + n - 1))
+        if modifier mods = 1 then
+          "\027O" ^ String.make 1 (Char.chr (Char.code 'P' + n - 1))
+        else
+          Printf.sprintf "\027[1;%d%s" (modifier mods)
+            (String.make 1 (Char.chr (Char.code 'P' + n - 1)))
       else
         let code =
           match n with
           | 5 -> 15 | 6 -> 17 | 7 -> 18 | 8 -> 19 | 9 -> 20 | 10 -> 21
           | 11 -> 23 | 12 -> 24 | _ -> 0
         in
-        if code = 0 then "" else Printf.sprintf "\027[%d~" code
+        if code = 0 then "" else tilde code mods
   | _ -> ""
+
+let vt_key_to_bytes vt event = key_to_bytes ~app_cursor:vt.app_cursor event
+
+(* Mouse reporting for a child that enabled it (?1000/1002/1003,
+   SGR ?1006): [col]/[row] are 1-based pane-local cells. *)
+let vt_mouse_bytes vt kind ~col ~row ~mods =
+  if vt.mouse_mode = 0 then ""
+  else
+    let has m = List.mem m mods in
+    let mod_bits =
+      (if has `Shift then 4 else 0)
+      + (if has `Meta then 8 else 0)
+      + (if has `Ctrl then 16 else 0)
+    in
+    let col = max 1 col and row = max 1 row in
+    let encode button release =
+      if vt.mouse_sgr then
+        Printf.sprintf "\027[<%d;%d;%d%s" (button + mod_bits) col row
+          (if release then "m" else "M")
+      else
+        let byte n = String.make 1 (Char.chr (min 255 (n + 32))) in
+        "\027[M"
+        ^ byte ((if release then 3 else button) + mod_bits)
+        ^ byte col ^ byte row
+    in
+    match kind with
+    | `Press `Left -> encode 0 false
+    | `Press `Middle -> encode 1 false
+    | `Press `Right -> encode 2 false
+    | `Press (`Scroll `Up) -> encode 64 false
+    | `Press (`Scroll `Down) -> encode 65 false
+    | `Release -> encode 0 true
+    | `Drag -> if vt.mouse_mode >= 1002 then encode 32 false else ""
+    | _ -> ""
 
 (* ---------- JS TUI plugin lifecycle (plugin/context.tsx) ----------
    activate: deactivate first, clear contributions, setup, on

@@ -415,7 +415,7 @@ let () =
     Tui_app.set_terminal_entries (make_state ())
       [ ("pty_1", "Terminal ab12") ]
   in
-  let state, _ = Tui_app.dispatch_command state "session.terminal" in
+  let state, _ = Tui_app.dispatch_command state "terminal.select" in
   assert (panel_kind state = Some Tui_app.Terminal);
   assert (contains (lines_text state) "+ New terminal");
   let state, _ = step state (`Key (`Arrow `Up, [])) in
