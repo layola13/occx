@@ -116,6 +116,12 @@ let paragraph ?fg ?bg ?bold ~width s =
   |> List.map (fun line -> row ?bg ~width (text ?fg ?bg ?bold ~width line))
   |> I.vcat
 
+(* The first character of [s] whole: a glyph wider than the row
+   still lands (or drops) intact, never split at one byte *)
+let first_codepoint s =
+  let decode = String.get_utf_8_uchar s 0 in
+  String.sub s 0 (max 1 (Uchar.utf_decode_length decode))
+
 (* Hard-wrapped text (link URLs: wrapMode default breaks anywhere). *)
 let hard_wrap ~width s =
   if width <= 0 then [ s ]
@@ -125,11 +131,12 @@ let hard_wrap ~width s =
       else
         let head = Tui.truncate width s in
         (* truncate may stop short on a wide glyph; still progress *)
-        let head = if head = "" then String.sub s 0 1 else head in
-        go
-          (String.sub s (String.length head)
-             (String.length s - String.length head))
-          (head :: acc)
+        let head = if head = "" then first_codepoint s else head in
+        let rest =
+          String.sub s (String.length head)
+            (String.length s - String.length head)
+        in
+        if rest = "" then List.rev (head :: acc) else go rest (head :: acc)
     in
     go s []
 
@@ -3965,7 +3972,7 @@ let prompt_image ?base ?(new_designs = true) ?description ?(hints = [])
           if cells <= 0 || s = "" then s
           else
             let head = Tui.truncate 1 s in
-            let head = if head = "" then String.sub s 0 1 else head in
+            let head = if head = "" then first_codepoint s else head in
             drop
               (String.sub s (String.length head)
                  (String.length s - String.length head))

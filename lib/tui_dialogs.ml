@@ -60,13 +60,23 @@ let wrap_panel_segments ~width segments =
       if Tui.text_width word.seg_text <= limit then List.rev (word :: acc)
       else
         let head = Tui.truncate limit word.seg_text in
-        let head = if head = "" then String.sub word.seg_text 0 1 else head in
+        (* a first glyph wider than the row lands whole; a byte
+           split would corrupt its UTF-8 *)
+        let head =
+          if head <> "" then head
+          else
+            let decode = String.get_utf_8_uchar word.seg_text 0 in
+            String.sub word.seg_text 0
+              (max 1 (Uchar.utf_decode_length decode))
+        in
         let rest =
           String.sub word.seg_text (String.length head)
             (String.length word.seg_text - String.length head)
         in
-        hard_break { word with seg_text = rest } (max 1 (width - hang))
-          ({ word with seg_text = head } :: acc)
+        if rest = "" then List.rev ({ word with seg_text = head } :: acc)
+        else
+          hard_break { word with seg_text = rest } (max 1 (width - hang))
+            ({ word with seg_text = head } :: acc)
     in
     let lines, current, _ =
       List.fold_left

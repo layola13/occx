@@ -1857,14 +1857,62 @@ let agent_dialog ?theme ?color_enabled ?current agents =
    archived session; pins are global (tabs disabled only) and
    lead under Pinned; remaining group Today or Date.toDateString;
    search matches the fallback title or id, case-insensitive. *)
+(* util/time.rs Year (%Y): four digits inside 0..9999, a signed
+   five outside (+10000, -0005) *)
+let year_string year =
+  if 0 <= year && year <= 9999 then Printf.sprintf "%04d" year
+  else Printf.sprintf "%+05d" year
+
+(* util/time.rs Zone::at: None outside the years chrono
+   represents, -262143..262142, read off the UTC day *)
+let ms_in_chrono_range ms =
+  let floor_div a b =
+    let q = Int64.div a b in
+    if Int64.rem a b <> 0L && (a < 0L) <> (b < 0L) then Int64.pred q
+    else q
+  in
+  let days = floor_div ms 86_400_000L in
+  let z = Int64.add days 719_468L in
+  let era = floor_div z 146_097L in
+  let doe = Int64.sub z (Int64.mul era 146_097L) in
+  let yoe =
+    Int64.div
+      (Int64.sub
+         (Int64.add (Int64.sub doe (Int64.div doe 1460L))
+            (Int64.div doe 36_524L))
+         (Int64.div doe 146_096L))
+      365L
+  in
+  let doy =
+    Int64.sub doe
+      (Int64.sub
+         (Int64.add (Int64.mul 365L yoe) (Int64.div yoe 4L))
+         (Int64.div yoe 100L))
+  in
+  let mp = Int64.div (Int64.add (Int64.mul 5L doy) 2L) 153L in
+  let month = Int64.add mp (if mp < 10L then 3L else -9L) in
+  let year =
+    Int64.add (Int64.add yoe (Int64.mul era 400L))
+      (if month <= 2L then 1L else 0L)
+  in
+  -262_143L <= year && year <= 262_142L
+
 let session_date_category ~now_ms updated_ms =
+  (* session_list.rs date_string: Zone::Local.at(ms) falling
+     back to the epoch for an out-of-range instant *)
+  let localtime ms =
+    if not (ms_in_chrono_range ms) then Unix.localtime 0.
+    else
+      try Unix.localtime (Int64.to_float ms /. 1000.)
+      with Unix.Unix_error _ -> Unix.localtime 0.
+  in
   let day ms =
-    let tm = Unix.localtime (Int64.to_float ms /. 1000.) in
+    let tm = localtime ms in
     (tm.Unix.tm_year, tm.tm_yday)
   in
   if day updated_ms = day now_ms then "Today"
   else
-    let tm = Unix.localtime (Int64.to_float updated_ms /. 1000.) in
+    let tm = localtime updated_ms in
     let weekday =
       [| "Sun"; "Mon"; "Tue"; "Wed"; "Thu"; "Fri"; "Sat" |].(tm.tm_wday)
     in
@@ -1874,26 +1922,38 @@ let session_date_category ~now_ms updated_ms =
         "Oct"; "Nov"; "Dec";
       |].(tm.tm_mon)
     in
-    Printf.sprintf "%s %s %02d %04d" weekday month tm.tm_mday
-      (tm.tm_year + 1900)
+    Printf.sprintf "%s %s %02d %s" weekday month tm.tm_mday
+      (year_string (tm.tm_year + 1900))
 
-(* util/locale.ts datetime: timeStyle short + toLocaleDateString *)
+(* dialogs/stash.rs datetime: timeline short_time and
+   numeric_date (m/d/%Y) of the timestamp truncated to i64
+   milliseconds -- NaN reads as the epoch, an out-of-range
+   instant leaves both halves empty *)
 let locale_datetime ms =
-  let tm = Unix.localtime (ms /. 1000.) in
-  let hour12 = match tm.Unix.tm_hour mod 12 with 0 -> 12 | h -> h in
-  Printf.sprintf "%d:%02d %s \xc2\xb7 %d/%d/%d" hour12 tm.tm_min
-    (if tm.tm_hour < 12 then "AM" else "PM")
-    (tm.tm_mon + 1) tm.tm_mday (tm.tm_year + 1900)
+  let ms = if Float.is_nan ms then 0. else Float.trunc ms in
+  match
+    if
+      (not (Float.is_finite ms))
+      || not (ms_in_chrono_range (Int64.of_float ms))
+    then None
+    else
+      try Some (Unix.localtime (ms /. 1000.))
+      with Unix.Unix_error _ -> None
+  with
+  | None -> " \xc2\xb7 "
+  | Some tm ->
+      let hour12 = match tm.Unix.tm_hour mod 12 with 0 -> 12 | h -> h in
+      Printf.sprintf "%d:%02d %s \xc2\xb7 %d/%d/%s" hour12 tm.tm_min
+        (if tm.tm_hour < 12 then "AM" else "PM")
+        (tm.tm_mon + 1) tm.tm_mday
+        (year_string (tm.tm_year + 1900))
 
 (* dialog-session-list.tsx matches() / session_list.rs
    local_sessions: toLowerCase / to_lowercase are Unicode, so a
-   CAFÉ title matches a café query (ASCII lowering left É) *)
-let lowercase_js text =
-  let buf = Buffer.create (String.length text) in
-  List.iter
-    (fun cp -> List.iter (Fuzzy.encode_cp buf) (Fuzzy.lowercase_cp cp))
-    (Fuzzy.codepoints text);
-  Buffer.contents buf
+   CAFÉ title matches a café query (ASCII lowering left É), and
+   whole-string: a word-final Σ lowers to ς, not medial σ, so
+   the lowering cannot run code point by code point *)
+let lowercase_js = Fuzzy.lowercase_string
 
 let session_contains haystack needle =
   let haystack = lowercase_js haystack in
