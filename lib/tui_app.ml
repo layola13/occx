@@ -3306,7 +3306,28 @@ let model_favorite_toggled state value enabled =
             else item)
           dialog.Tui_dialog.options
       in
-      { state with dialog = Some (Models, { dialog with options }) }
+      (* the footer action title reads the focused row's favorite
+         state live: it flips with the marker, not on next move *)
+      let title =
+        match
+          Tui_dialog.selected_option { dialog with options }
+        with
+        | Some item when item.Tui_dialog.footer = Some "*" ->
+            "unfavorite"
+        | _ -> "favorite"
+      in
+      let footer_actions =
+        List.map
+          (fun (name, key) ->
+            if name = "favorite" || name = "unfavorite" then
+              (title, key)
+            else (name, key))
+          dialog.Tui_dialog.footer_actions
+      in
+      {
+        state with
+        dialog = Some (Models, { dialog with options; footer_actions });
+      }
   | _ -> state
 
 (* dialog-mcp.tsx toggle action label: shortcuts.all of
@@ -6371,7 +6392,14 @@ let open_dialog state kind =
         in
         Tui_dialog.model_dialog ~theme ~color_enabled ?current ~connected
           ?integration_id:state.model_integration ?integration_name
-          ~discovering models
+          ~discovering
+          ~provider_key:
+            (Tui_dialog.shortcut_labels_all state.screens.keybinds
+               "model.dialog.provider")
+          ~favorite_key:
+            (Tui_dialog.shortcut_labels_all state.screens.keybinds
+               "model.dialog.favorite")
+          models
     | Agents ->
         Tui_dialog.agent_dialog ~theme ~color_enabled
           ~current:tui.Tui.agent state.agents
@@ -6411,6 +6439,7 @@ let open_dialog state kind =
     | Workspaces ->
         Tui_screens.workspaces_dialog ~theme ~color_enabled
           ~keybinds:state.screens.keybinds
+          ~terminal_width:(width state)
           ~load:state.screens.workspace_load
           ~roots:state.screens.workspace_roots
           ~current_directory:state.screens.workspace_current_directory
@@ -8009,7 +8038,8 @@ let dialog_on_move state kind dialog =
                     Tui_dialog.footer_actions =
                       List.map
                         (fun (name, key) ->
-                          if key = "ctrl+f" then (title, key)
+                          if name = "favorite" || name = "unfavorite"
+                          then (title, key)
                           else (name, key))
                         dialog.Tui_dialog.footer_actions;
                   } );
@@ -14357,9 +14387,8 @@ let step_connect_form state form key =
                 | Tui_dialog.Enter ->
                     (* StringChoiceField submit: formValidateValue
                        gates, error stays under the rows. *)
-                    let text = String.trim form.cf_text in
                     let value =
-                      if text = "" then None else Some (Json.String text)
+                      Connect.form_text_value field form.cf_text
                     in
                     (match Connect.form_validate_value field value with
                      | Some error ->
@@ -14372,10 +14401,8 @@ let step_connect_form state form key =
                 | _ -> (
                     match connect_prompt_edit prompt key with
                     | Some prompt ->
-                        let text = String.trim prompt.cp_text in
                         let value =
-                          if text = "" then None
-                          else Some (Json.String text)
+                          Connect.form_text_value field prompt.cp_text
                         in
                         let cf_error =
                           match form.cf_error with
@@ -14878,17 +14905,8 @@ let step_connect_form state form key =
                    (* textAnswer: trim, empty optional skips,
                       number fields parse, formValidateValue gates
                       with the error under the description. *)
-                   let text = String.trim form.cf_text in
                    let value =
-                     if text = "" && not field.required then None
-                     else
-                       Some
-                         (match field.field_type with
-                          | "number" | "integer" -> (
-                              match float_of_string_opt text with
-                              | Some _ -> Json.Number text
-                              | None -> Json.String text)
-                          | _ -> Json.String text)
+                     Connect.form_text_value field form.cf_text
                    in
                    (match Connect.form_validate_value field value with
                     | Some error ->
@@ -14901,17 +14919,8 @@ let step_connect_form state form key =
                | _ -> (
                    match connect_prompt_edit prompt key with
                    | Some prompt ->
-                       let text = String.trim prompt.cp_text in
                        let value =
-                         if text = "" && not field.required then None
-                         else
-                           Some
-                             (match field.field_type with
-                              | "number" | "integer" -> (
-                                  match float_of_string_opt text with
-                                  | Some _ -> Json.Number text
-                                  | None -> Json.String text)
-                              | _ -> Json.String text)
+                         Connect.form_text_value field prompt.cp_text
                        in
                        let cf_error =
                          match form.cf_error with
@@ -15343,7 +15352,10 @@ let step_connect_view state view key =
       | Tui_dialog.Enter -> (
           match Connect.rename_label rename.text with
           | Some label ->
-              ( close_connect state,
+              (* dialogs/integration/mod.rs rename: the prompt
+                 stays open until the update settles; an error
+                 toasts over it with the entered text untouched *)
+              ( state,
                 Connect_account_rename (rename.credential_id, label) )
           | None -> (state, Continue))
       | _ -> (

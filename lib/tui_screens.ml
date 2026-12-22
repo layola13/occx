@@ -417,8 +417,16 @@ let workspaces_empty_lines = function
   | Workspaces_loaded -> [ Worktree.dialog_empty_none ]
 
 let workspaces_dialog ?theme ?color_enabled ?(load = Workspaces_loaded)
-    ?(session_route = true) ?(keybinds = []) ~roots ~current_directory
-    ~sessions ~project_id ~home ~to_delete ~removing () =
+    ?(session_route = true) ?(keybinds = []) ?(terminal_width = 80)
+    ~roots ~current_directory ~sessions ~project_id ~home ~to_delete
+    ~removing () =
+  (* dialogs/worktrees.rs: path titles cut from the left to the
+     xlarge dialog's content width at this terminal width *)
+  let title_width =
+    max 1
+      (min (max 0 (terminal_width - 2)) (Tui_dialog.dialog_width Xlarge)
+       - (2 * Tui_dialog.dialog_list_inset) - 4)
+  in
   (* dialog-workspaces.tsx actions resolve through the
      dialog.move_session.* keybind registry, not fixed keys *)
   let shortcut name default =
@@ -446,7 +454,7 @@ let workspaces_dialog ?theme ?color_enabled ?(load = Workspaces_loaded)
              ~title:(Option.value option.title_view ~default:option.title)
              ~category:option.category
              ~current:(Some directory = current_directory)
-             ())
+             ~title_width ~truncate_left:true ())
   in
   (* dialog-workspaces.tsx: default placeholder; actions
      move(session route)/new/delete/refresh grouped

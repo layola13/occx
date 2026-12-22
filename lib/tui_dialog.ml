@@ -65,6 +65,10 @@ type item = {
          this group category; Enter expands the group *)
   title_muted : bool;
       (* ui/select.rs title spans in text.muted (the `+N more` row) *)
+  title_width : int option;
+      (* ui/select.rs SelectOption.title_width: shown_title cut *)
+  truncate_left : bool;
+      (* ui/select.rs Truncate::Left (worktree paths keep the tail) *)
 }
 
 let make_item ?description ?description_spans ?(no_truncate = false)
@@ -77,7 +81,8 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     ?search_category
     ?(free = false) ?(favorite_priority = false) ?recent_rank ?order_rank
     ?(model_variants = []) ?picked_variant ?model_hidden ?model_more
-    ?(title_muted = false) ~value ~title () =
+    ?(title_muted = false) ?title_width ?(truncate_left = false)
+    ~value ~title () =
   {
     value;
     title;
@@ -113,6 +118,8 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     model_hidden;
     model_more;
     title_muted;
+    title_width;
+    truncate_left;
   }
 
 type size = Medium | Large | Xlarge
@@ -978,6 +985,21 @@ let truncate_chars limit text =
   | None -> text
   | Some cut -> String.sub text 0 cut ^ "\u{2026}"
 
+(* ui/select.rs truncate_left, counting characters: the tail
+   stays, an ellipsis marks the cut head. *)
+let truncate_left_chars limit text =
+  let cps = Array.of_list (Fuzzy.codepoints text) in
+  let count = Array.length cps in
+  if count <= limit then text
+  else
+    let keep = max 0 (limit - 1) in
+    let buf = Buffer.create (String.length text) in
+    Buffer.add_string buf "\u{2026}";
+    for i = count - keep to count - 1 do
+      Fuzzy.encode_cp buf cps.(i)
+    done;
+    Buffer.contents buf
+
 (* ui/select.rs truncate_middle, counting characters: details
    under a row are cut in the middle to the content width. *)
 let truncate_middle_chars max text =
@@ -1361,7 +1383,21 @@ let model_favorite_title options current =
   | _ -> "favorite"
 
 let model_dialog ?theme ?color_enabled ?current ?(connected = true)
-    ?integration_id ?integration_name ?(discovering = false) models =
+    ?integration_id ?integration_name ?(discovering = false)
+    ?(provider_key = Some "ctrl+a") ?(favorite_key = Some "ctrl+f")
+    models =
+  (* dialog-model.tsx footer actions carry the keymap label of
+     model.dialog.provider / model.dialog.favorite; an unbound
+     action is not drawn (dialog-select visibleActions) *)
+  let footer_actions connect_title options =
+    List.filter_map
+      (fun (title, key) -> Option.map (fun key -> (title, key)) key)
+      [
+        (connect_title, provider_key);
+        (model_favorite_title options current, favorite_key);
+      ]
+  in
+  let footer_secondary = if provider_key = None then 0 else 1 in
   if (not connected) && integration_id = None then
     (* dialogs/free_models.rs: no connected provider -> Free
        models, free models only, favorites first, then most
@@ -1409,12 +1445,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
     create ?theme ?color_enabled ?current ~kind:Model
       ~title:(I18n.tr "Free models") ~title_placeholder:(I18n.tr "Search") ~flat:true
       ~description:"Connect a provider for access to more models"
-      ~footer_actions:
-        [
-          ("connect provider", "ctrl+a");
-          (model_favorite_title options current, "ctrl+f");
-        ]
-      ~footer_secondary:1
+      ~footer_actions:(footer_actions "connect provider" options)
+      ~footer_secondary
       options
   else
     (* dialogs/model.rs Catalog: Favorites and Recent sections
@@ -1610,13 +1642,11 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       ?empty_view:
         (if discovering then Some "Loading models\u{2026}" else None)
       ~footer_actions:
-        [
-          ( (if connected then "connect integration"
-             else "view all integrations"),
-            "ctrl+a" );
-          (model_favorite_title options current, "ctrl+f");
-        ]
-      ~footer_secondary:1
+        (footer_actions
+           (if connected then "connect integration"
+            else "view all integrations")
+           options)
+      ~footer_secondary
       options
 
 (* dialog-agent.tsx: title Select agent, placeholder Search agents,
@@ -2379,9 +2409,14 @@ let option_footer (state : state) (item : item) =
   in
   match footer with Some text when text <> "" -> Some text | _ -> None
 
-(* ui/select.rs shown_title: the title cut to 61 characters. *)
+(* ui/select.rs shown_title: the title cut to its title_width
+   (61 by default), from the left when the option asks. *)
 let shown_title (item : item) =
-  if item.no_truncate then item.title else truncate_chars 61 item.title
+  if item.no_truncate then item.title
+  else
+    let limit = Option.value item.title_width ~default:61 in
+    if item.truncate_left then truncate_left_chars limit item.title
+    else truncate_chars limit item.title
 
 let breaks text =
   let count = ref 0 in
