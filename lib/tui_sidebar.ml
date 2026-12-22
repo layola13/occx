@@ -1232,12 +1232,15 @@ let close_tab ?last_index tabs session_id =
         ( tabs,
           match last_index with
           | None -> None
+          | Some last when last < 0 || tabs = [] -> None
           | Some last -> (
+              (* closeSessionTab: tabs[min(last, length - 1)] is
+                 undefined for a negative index or an empty list *)
               match
                 List.nth_opt tabs (min last (List.length tabs - 1))
               with
-              | Some tab when last >= 0 -> Some tab.session_id
-              | _ -> None) )
+              | Some tab -> Some tab.session_id
+              | None -> None) )
     | t :: rest ->
         if t.session_id = session_id then
           let next =
@@ -1513,6 +1516,24 @@ let close_tab_by_id state session_id =
             active;
           },
           Closed session_id )
+
+(* context/session-tabs.tsx session.deleted: the tab leaves the
+   strip and the closed stack (recently-closed must not offer a
+   deleted session), without recording a reopen entry. The
+   caller owns navigation (app.tsx goes home for the viewed
+   session); a removed active tab simply clears. *)
+let remove_tab state session_id =
+  {
+    state with
+    tabs =
+      List.filter (fun tab -> tab.session_id <> session_id) state.tabs;
+    closed =
+      List.filter
+        (fun entry -> entry.tab.session_id <> session_id)
+        state.closed;
+    active =
+      (if state.active = session_id then "" else state.active);
+  }
 
 (* context/session-tabs.tsx select/cycle/selectIndex navigate
    only: the stored tab order never changes on selection

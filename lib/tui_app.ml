@@ -1135,7 +1135,10 @@ let tab_status_of state (tab : Tui_sidebar.tab) =
             | Some entry -> entry.parent_id
             | None -> None
         in
-        match parent with Some parent -> go (id :: seen) parent | None -> id
+        (* an empty parentID is falsy: the session is its own root *)
+        match parent with
+        | Some parent when parent <> "" -> go (id :: seen) parent
+        | _ -> id
     in
     go [] id
   in
@@ -1236,7 +1239,7 @@ let running_shell_jobs state =
 
 let running_script_jobs state =
   let session = (tui state).Tui.session in
-  if session.Session.parentID <> None then []
+  if (match session.Session.parentID with Some p -> p <> "" | None -> false) then []
   else Codemode_exec.running_listed_jobs session.Session.id
 
 let live_label count noun =
@@ -1310,7 +1313,7 @@ let script_elapsed (job : Codemode_exec.job_info) =
    Subagents/Terminals entries are state-owned. *)
 let running_media_jobs state =
   let session = (tui state).Tui.session in
-  if session.Session.parentID <> None then []
+  if (match session.Session.parentID with Some p -> p <> "" | None -> false) then []
   else
     Background_jobs.list session.Session.id
     |> List.filter (fun (job : Background_jobs.job) ->
@@ -1801,7 +1804,7 @@ let animations_enabled state =
 
 let sidebar_shown_at ~width ~tabs_width state =
   Tui_sidebar.sidebar_shown
-    ~is_child:((tui state).Tui.session.Session.parentID <> None)
+    ~is_child:(match (tui state).Tui.session.Session.parentID with Some p -> p <> "" | None -> false)
     ~config_hide:(sidebar_config_hide state)
     ~wide:(width - tabs_width > 120)
     state.sidebar
@@ -3387,8 +3390,8 @@ let in_viewed_subtree state id =
         match session_entry_of state id with
         | Some entry -> (
             match entry.parent_id with
-            | Some parent -> go (id :: seen) parent
-            | None -> false)
+            | Some parent when parent <> "" -> go (id :: seen) parent
+            | _ -> false)
         | None -> false)
   in
   go [] id
@@ -5082,20 +5085,33 @@ let switch_session state (session : Session.t) =
     (* session-tabs.tsx: tabs normalize to the root session;
        entering a child keeps the parent tab current *)
     let tab_id =
-      match session.parentID with
-      | Some parent
-        when List.exists
-               (fun (tab : Tui_sidebar.tab) -> tab.session_id = parent)
-               state.tabs.Tui_sidebar.tabs ->
-          parent
-      | _ -> Session.id session
+      (* root() walks the whole parent chain (a grandchild keeps
+         the root tab current, not its parent's), and an empty
+         parentID is falsy *)
+      let rec root seen id parent =
+        match parent with
+        | Some parent when parent <> "" && not (List.mem parent seen) ->
+            let grandparent =
+              match
+                List.find_opt
+                  (fun (entry : Tui_dialog.session_entry) ->
+                    entry.id = parent)
+                  state.sessions
+              with
+              | Some entry -> entry.parent_id
+              | None -> None
+            in
+            root (id :: seen) parent grandparent
+        | _ -> id
+      in
+      root [] (Session.id session) session.parentID
     in
     if
       List.exists
         (fun (tab : Tui_sidebar.tab) -> tab.session_id = tab_id)
         state.tabs.Tui_sidebar.tabs
     then fst (Tui_sidebar.activate state.tabs tab_id)
-    else if Session.history session = [] then
+    else if tab_id = Session.id session && Session.history session = [] then
       (* session.new lands on the home draft tab *)
       {
         state.tabs with
@@ -5109,12 +5125,26 @@ let switch_session state (session : Session.t) =
         active = Session.id session;
       }
     else
+      (* the route effect opens the root tab (title from the root
+         row when entering below it), never a child tab *)
+      let title =
+        if tab_id = Session.id session then session.title
+        else
+          match
+            List.find_opt
+              (fun (entry : Tui_dialog.session_entry) -> entry.id = tab_id)
+              state.sessions
+          with
+          | Some entry -> Some entry.title
+          | None -> None
+      in
       {
         state.tabs with
         Tui_sidebar.tabs =
           state.tabs.Tui_sidebar.tabs
-          @ [ Tui_sidebar.make_tab ?title:session.title (Session.id session) ];
-        active = Session.id session;
+          @ [ Tui_sidebar.make_tab ?title tab_id ];
+        active = tab_id;
+        history = Tui_sidebar.record_history state.tabs.history tab_id;
       }
   in
   let tabs =
@@ -5899,7 +5929,8 @@ let permission_waiting state =
             (fun (entry : Tui_dialog.session_entry) -> entry.id = id)
             state.sessions
         with
-        | Some { parent_id = Some parent; _ } -> go (id :: seen) parent
+        | Some { parent_id = Some parent; _ } when parent <> "" ->
+            go (id :: seen) parent
         | _ -> id
     in
     go [] id
@@ -5927,7 +5958,8 @@ let sessions_with_gutters state =
             (fun (entry : Tui_dialog.session_entry) -> entry.id = id)
             state.sessions
         with
-        | Some { parent_id = Some parent; _ } -> go (id :: seen) parent
+        | Some { parent_id = Some parent; _ } when parent <> "" ->
+            go (id :: seen) parent
         | _ -> id
     in
     go [] id
@@ -8472,7 +8504,7 @@ let open_subagents_composer state =
        Subagents). busyCounts subagents: family members other
        than the current session, running or owning running jobs. *)
     let active_tab =
-      if session.Session.parentID <> None then Tui_sidebar.Subagents
+      if (match session.Session.parentID with Some p -> p <> "" | None -> false) then Tui_sidebar.Subagents
       else
         Tui_sidebar.busy_tab
           ~scripts:(List.length (running_script_jobs state))
@@ -9081,7 +9113,7 @@ let quick_switch_slots state =
   |> List.filter (fun id ->
          List.exists
            (fun (entry : Tui_dialog.session_entry) ->
-             entry.id = id && entry.parent_id = None
+             entry.id = id && Tui_dialog.session_is_root entry
              && not entry.archived)
            state.sessions)
   |> List.filteri (fun i _ -> i < 9)
@@ -9972,8 +10004,8 @@ and dispatch_command state command =
   | "session.background" -> (state, Background)
   | "session.parent" -> (
       match (tui state).Tui.session.Session.parentID with
-      | Some parent -> (state, Activate_session parent)
-      | None -> (state, Continue))
+      | Some parent when parent <> "" -> (state, Activate_session parent)
+      | _ -> (state, Continue))
   | "composer.toggle" ->
       ( { state with
           composer =
@@ -25386,6 +25418,14 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       sessions;
                       session_pinned = pinned;
                       session_to_delete = None;
+                      (* session.deleted: the tab and its closed-stack
+                         entry leave with the session, and its prompt
+                         draft is dropped (local.tsx draftBySession) *)
+                      tabs = Tui_sidebar.remove_tab state.tabs item.value;
+                      tab_drafts =
+                        List.filter
+                          (fun (id, _) -> id <> item.value)
+                          state.tab_drafts;
                     }
                   in
                   (* app.tsx session.deleted: deleting the current
@@ -25412,9 +25452,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                         (Tui_screens.toast_make
                            ~variant:Tui_screens.Toast_info
                            (match title with
-                            | Some title ->
+                            | Some title when title <> "" ->
                                 "Session \"" ^ title ^ "\" was deleted"
-                            | None -> "The current session was deleted"))
+                            | _ -> "The current session was deleted"))
                     else rebuild_sessions_dialog state
                   in
                   (state, Session_delete item.value))
@@ -26014,7 +26054,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   else if
                     bound state "session.parent" event
                     && Tui_input.expanded_text state.input = ""
-                    && (tui state).Tui.session.Session.parentID <> None
+                    && (match (tui state).Tui.session.Session.parentID with Some p -> p <> "" | None -> false)
                   then dispatch_command state "session.parent"
                   else if bound state "agent.cycle" event then
                     cycle_agent state
