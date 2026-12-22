@@ -601,8 +601,27 @@ let palette_session_id ~sessions filter =
       then Some trimmed
       else None
 
+(* util/locale.ts truncate: UTF-16 length, not display width --
+   a 20-char CJK label fits the palette's 30 limit untruncated.
+   Slicing keeps whole code points (a split surrogate pair would
+   render as a replacement char). *)
 let truncate_chars limit text =
-  if Tui.text_width text <= limit then text else Tui.truncate limit text
+  let units cp = if cp >= 0x10000 then 2 else 1 in
+  let cps = Fuzzy.codepoints text in
+  let total = List.fold_left (fun acc cp -> acc + units cp) 0 cps in
+  if total <= limit then text
+  else
+    let buf = Buffer.create (String.length text) in
+    let rec go used = function
+      | [] -> ()
+      | cp :: rest ->
+          if used + units cp <= limit - 1 then begin
+            Fuzzy.encode_cp buf cp;
+            go (used + units cp) rest
+          end
+    in
+    go 0 cps;
+    Buffer.contents buf ^ "\u{2026}"
 
 let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(home = false) ?(has_sessions = false) ?(connected = false)
@@ -749,7 +768,7 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
     match matched with
     | None -> []
     | Some session ->
-        let project_name, canonical =
+        let raw_name, canonical =
           match
             List.find_opt
               (fun (id, _, _) -> id = session.project_id)
@@ -757,6 +776,21 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
           with
           | Some (_, name, canonical) -> (name, canonical)
           | None -> (None, None)
+        in
+        (* util/project.ts projectName(project): canonical "/"
+           has no name; a missing/empty name falls back to the
+           canonical basename; no project at all is basename("")
+           = ".". *)
+        let project_name =
+          match canonical with
+          | Some "/" -> None
+          | _ -> (
+              match raw_name with
+              | Some name when name <> "" -> Some name
+              | _ ->
+                  Some
+                    (Filename.basename
+                       (Option.value canonical ~default:"")))
         in
         let basename = Filename.basename session.directory in
         let label =
@@ -1067,21 +1101,44 @@ let session_exact_id = parse_session_id
    leader expanded to its key ("ctrl+x 1"); an unbound ("none")
    command has no label and its footer action is hidden
    (dialog-select.tsx visibleActions) *)
+(* formatKeySequence: the return token displays as enter
+   (prompt.queue footer "ctrl+x enter") *)
+let format_key_label key =
+  if key = "return" then "enter"
+  else if
+    String.length key > 7
+    && String.sub key (String.length key - 7) 7 = "+return"
+  then String.sub key 0 (String.length key - 7) ^ "+enter"
+  else key
+
+let shortcut_label_of_key bindings key =
+  if key = "none" || key = "" then None
+  else if
+    String.length key > 8 && String.sub key 0 8 = "<leader>"
+  then
+    let leader = Tui_keybind.leader_key bindings in
+    if leader = "" || leader = "none" then None
+    else
+      Some
+        (leader ^ " "
+        ^ format_key_label
+            (String.sub key 8 (String.length key - 8)))
+  else Some (format_key_label key)
+
 let shortcut_label bindings name =
   match Tui_keybind.keys_for bindings name with
   | [] -> None
-  | key :: _ ->
-      if key = "none" || key = "" then None
-      else if
-        String.length key > 8 && String.sub key 0 8 = "<leader>"
-      then
-        let leader = Tui_keybind.leader_key bindings in
-        if leader = "" || leader = "none" then None
-        else
-          Some
-            (leader ^ " "
-            ^ String.sub key 8 (String.length key - 8))
-      else Some key
+  | key :: _ -> shortcut_label_of_key bindings key
+
+(* useShortcuts().all: every bound key, comma-joined; the
+   command palette footer (command-palette.tsx shortcuts.all) *)
+let shortcut_labels_all bindings name =
+  match
+    Tui_keybind.keys_for bindings name
+    |> List.filter_map (shortcut_label_of_key bindings)
+  with
+  | [] -> None
+  | labels -> Some (String.concat "," labels)
 
 (* dialog-session-list.tsx quickSwitchRange *)
 let quick_switch_range first last =
