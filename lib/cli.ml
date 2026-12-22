@@ -5054,6 +5054,25 @@ let load_context ?(defer_plugins = false) ?(defer_catalog = false)
      inserting. *)
   if landed <> [] || !console_entry <> None then apply_overlay landed;
   ctx_ref := Some ctx;
+  (* plugin/provider/opencode.ts ProviderRefresh.register: usage
+     limits ask for a reload when Console starts reporting Go for
+     the workspace, since the config fetched before the
+     subscription still lacks its provider. A catalog that already
+     lists Go needs nothing; otherwise one discovery pass re-reads
+     the Console config now instead of at the next poll, and the
+     overlay callbacks apply it when it changed. The newest
+     context's registration wins, like the discovery callbacks. *)
+  (let _unregister =
+     Provider_refresh.register "opencode" (fun () ->
+         if
+           not
+             (List.exists
+                (fun (snap : Models_catalog.snapshot) ->
+                  snap.provider.id = Free_models.go_provider_id)
+                ctx.catalog)
+         then discovery_poll discovery_state)
+   in
+   ());
   shell_notice_ctx := Some ctx;
   install_console_watch_host ctx;
   Session_deep.prompt_hook :=
@@ -19336,12 +19355,41 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
   let usage_service =
     Usage_limits.make_service
       ~credential:(fun () ->
-        Ok
-          (Option.map
-             (fun (entry : Credential.entry) -> entry.value)
-             (Credential.active_entry ctx.credentials "opencode")))
+        (* usage-limits.ts get(): integrations.connection.active +
+           resolve, so an expiring Console OAuth token refreshes
+           (and persists) instead of reading budgets/Go with a
+           stale access token. A resolution failure is
+           Unavailable, not signed-out. *)
+        match Credential.active_entry ctx.credentials "opencode" with
+        | None -> Ok None
+        | Some entry -> (
+            match (!oauth_env_hook, entry.value) with
+            | Some build, Credential.OAuth _ -> (
+                let state_dir = (Platform.Paths.current ()).state in
+                (try Unix.mkdir state_dir 0o700 with _ -> ());
+                match
+                  Oauth_exec.resolve_credential (build ctx) ctx.credentials
+                    ~lock_dir:state_dir ~id:entry.id ()
+                with
+                | Ok (Some value) ->
+                    if value = entry.value then Ok (Some value)
+                    else (
+                      match ctx.wired with
+                      | Some wired -> (
+                          match
+                            Store_wiring.credential_update wired entry.id
+                              ~value ()
+                          with
+                          | Ok _ -> Ok (Some value)
+                          | Error error ->
+                              Error (Store_wiring.error_to_string error))
+                      | None -> Ok (Some value))
+                | Ok None -> Ok None
+                | Error error ->
+                    Error (Oauth_refresh.error_message error))
+            | _ -> Ok (Some entry.value)))
       ~http:Usage_limits.engine_http
-      ~refresh:(fun _ -> ())
+      ~refresh:Provider_refresh.request
       ~now_ms:(fun () -> int_of_float (Unix.gettimeofday () *. 1000.))
   in
   let fetch_limits () =

@@ -1050,8 +1050,11 @@ let usage_rows_of_info ?(catalog = []) ?now_ms (info : Usage_limits.info) =
                    ^ Tui_screens.format_reset ?now_ms
                        (float_of_int meter.resets_at))
                  ~footer:
+                   (* Math.round: halves go toward +infinity, so a
+                      (schema-finite) negative percent rounds like
+                      JS, not Float.round's away-from-zero *)
                    (Printf.sprintf "%d%% used"
-                      (int_of_float (Float.round meter.percent)))
+                      (int_of_float (Float.floor (meter.percent +. 0.5))))
                  ~footer_danger:meter.limited ())
   in
   let models =
