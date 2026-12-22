@@ -435,6 +435,11 @@ let default_commands =
     cmd "session.copy" "Copy session transcript" (I18n.tr "Session");
     cmd "session.export" (I18n.tr "Export session transcript") (I18n.tr "Session");
     cmd "session.child.first" "Toggle subagent picker" (I18n.tr "Session");
+    (* routes/session baseCommands palette: undefined *)
+    cmd ~palette:false "session.background" "Background blocking tools"
+      (I18n.tr "Session");
+    cmd ~palette:false "session.parent" "Go to parent session"
+      (I18n.tr "Session");
     cmd "session.media.view" "View media" (I18n.tr "Session");
     cmd "session.queued_prompts" "View queued prompts" "Prompt";
     cmd "session.find" (I18n.tr "Find in session") (I18n.tr "Session");
@@ -477,7 +482,8 @@ let session_only_commands =
     "session.rename"; "session.timeline"; "session.fork";
     "session.compact"; "session.undo"; "session.redo";
     "messages.copy"; "session.copy"; "session.copy.id";
-    "session.export"; "session.child.first"; "session.media.view";
+    "session.export"; "session.child.first"; "session.background";
+    "session.parent"; "session.media.view";
     "session.queued_prompts"; "session.find";
     "session.sidebar.toggle"; "terminal.toggle"; "terminal.select";
     "terminal.close"; "session.terminal";
@@ -517,11 +523,14 @@ type session_entry = {
   idle_ms : int64 option;
   viewed_ms : int64 option;
   outcome : string option;
+  (* SessionInfo.agent: subagents-tab row label *)
+  agent : string option;
 }
 
 let make_session_entry ?(directory = "") ?(project_id = "") ?subpath
     ?parent_id ?(archived = false) ?(created_ms = 0L) ?(updated_ms = 0L)
-    ?footer ?gutter ?(cost = 0.) ?idle_ms ?viewed_ms ?outcome ~id ~title () =
+    ?footer ?gutter ?(cost = 0.) ?idle_ms ?viewed_ms ?outcome ?agent ~id
+    ~title () =
   {
     id;
     title;
@@ -538,6 +547,7 @@ let make_session_entry ?(directory = "") ?(project_id = "") ?subpath
     idle_ms;
     viewed_ms;
     outcome;
+    agent;
   }
 
 (* util/session-mention.ts parseSessionID: a complete

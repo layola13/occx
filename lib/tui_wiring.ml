@@ -317,7 +317,7 @@ let session_entry_of ?directory (session : Session.t) =
     ~created_ms:session.time_created ~updated_ms:session.time_updated
     ?footer ?gutter ~cost:(cost_of_session session)
     ?idle_ms:session.time_idle ?viewed_ms:session.time_viewed
-    ?outcome:session.outcome ()
+    ?outcome:session.outcome ?agent:session.agent ()
 
 (* context/local.tsx syncs every pinned id on its own (tabs
    disabled only) and dialog-session-list.tsx adds pins back from
@@ -4397,7 +4397,27 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
               | Some id -> (
                   match tab with
                   | Tui_sidebar.Subagents ->
-                      ignore (Session_execution.interrupt id)
+                      (* subagents-tab.tsx interrupt: interrupt the
+                         session and cancel every owned job in its
+                         tree (descendant subagent drives, shell /
+                         media jobs, codemode scripts) *)
+                      List.iter
+                        (fun member ->
+                          ignore (Session_execution.interrupt member);
+                          List.iter
+                            (fun (job : Background_jobs.job) ->
+                              if job.status = Background_jobs.Running then
+                                ignore
+                                  (Background_jobs.cancel_any ~quiet:false
+                                     job.id))
+                            (Background_jobs.list member);
+                          List.iter
+                            (fun (job : Codemode_exec.job_info) ->
+                              ignore
+                                (Codemode_exec.cancel_job ~quiet:false
+                                   job.id))
+                            (Codemode_exec.running_jobs member))
+                        (Tui_app.subagent_subtree_ids !state id)
                   | Tui_sidebar.Shell ->
                       ignore (Background_jobs.cancel_any ~quiet:false id)
                   | Tui_sidebar.Jobs ->

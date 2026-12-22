@@ -81,12 +81,18 @@ let () =
   in
   let state, _ = Tui_app.dispatch_command state "session.child.first" in
   assert state.composer.open_;
+  (* subagents-tab.tsx: the filter starts on active, an idle child
+     shows only after ctrl+a, labelled "{Agent}: {title}" *)
+  assert (List.assoc Tui_sidebar.Subagents state.composer.entry_ids = []);
+  let state, _ =
+    Tui_app.step_term_event state (`Key (`ASCII 'a', [ `Ctrl ]))
+  in
   assert (
     List.assoc Tui_sidebar.Subagents state.composer.entry_ids
     = [ "ses_child" ]);
   assert (
     List.assoc Tui_sidebar.Subagents state.composer.entries
-    = [ "Explore task" ]);
+    = [ "Subagent: Explore task" ]);
   (* pressing again closes outside a child *)
   let state, _ = Tui_app.dispatch_command state "session.child.first" in
   assert (not state.composer.open_);
