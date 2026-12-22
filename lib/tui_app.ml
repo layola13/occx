@@ -376,6 +376,9 @@ type state = {
      the terminal pane holds focus (pane.focus.left/right) *)
   terminal_focused : bool;
   terminal_title : string;
+  (* visible terminal id (session-terminals selectedTerminalID):
+     the terminals tab preselects it *)
+  terminal_id : string option;
   terminal_screen : Tui_feature.vt option;
   terminal_failure : string option;
   terminal_entries : (string * string) list;
@@ -433,6 +436,11 @@ type state = {
   tab_rail_width : int;
   pane_width : int option;
   pane_resizing : [ `Tabs | `Pane ] option;
+  (* ui/pane-resize.ts: a no-move boundary click arms a 300ms
+     window; a second press inside it resets to the default
+     width. [pane_resize_moved] is the drag's moved flag. *)
+  pane_resize_click : ([ `Tabs | `Pane ] * float) option;
+  pane_resize_moved : bool;
   (* per-tab prompt draft, restored on tab switch *)
   tab_drafts : (string * Tui_input.state) list;
   (* per-tab transcript scroll (context/session-tabs.tsx
@@ -2800,6 +2808,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       terminal_active = false;
       terminal_focused = false;
       terminal_title = "";
+      terminal_id = None;
       terminal_screen = None;
       terminal_failure = None;
       terminal_entries = [];
@@ -2834,6 +2843,8 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       tab_rail_width = Tui_sidebar.sidebar_width;
       pane_width = None;
       pane_resizing = None;
+      pane_resize_click = None;
+      pane_resize_moved = false;
       tab_drafts = [];
       tab_scroll = [];
       navigation_message = None;
@@ -5877,7 +5888,28 @@ let open_dialog state kind =
           (Tui_dialog.make_item ~value:"" ~title:"Full session" ()
            :: user_message_options state)
     | Diff_source ->
-        (* diff-viewer openSwitchDiffDialog: sources + Base *)
+        (* diff-viewer openSwitchDiffDialog: sources + Base.
+           Last turn only exists in a session (sources());
+           the Base row describes the chosen/reported base by
+           name (sourceBase?.name), else Choose… *)
+        let sources =
+          if is_home state then
+            List.filter
+              (fun (id, _, _) -> id <> "turn")
+              Tui_feature.diff_sources
+          else Tui_feature.diff_sources
+        in
+        let base_name =
+          match state.screens.diff_base with
+          | Some base -> base
+          | None -> (
+              match state.screens.diff_source_detail with
+              | Some detail
+                when String.length detail > 3
+                     && String.sub detail 0 3 = "vs " ->
+                  String.sub detail 3 (String.length detail - 3)
+              | _ -> "Choose…")
+        in
         Tui_dialog.create ~theme ~color_enabled ~kind:Tui_dialog.Commands
           ~title:"Diff source" ~title_placeholder:"Diff source"
           ~search_in_title:true ~flat:true
@@ -5888,14 +5920,10 @@ let open_dialog state kind =
                  ~description
                  ~current:(id = state.screens.diff_source)
                  ())
-             Tui_feature.diff_sources
+             sources
            @ [
                Tui_dialog.make_item ~value:"base"
-                 ~title:"Base       "
-                 ~description:
-                   (Option.value state.screens.diff_source_detail
-                      ~default:"Choose…")
-                 ();
+                 ~title:"Base       " ~description:base_name ();
              ])
     | Queued_prompts ->
         let queued = queued_for_current state in
@@ -6366,6 +6394,7 @@ let open_panel state kind =
             diff_previews = [];
             terminal_active = false;
             terminal_focused = false;
+            terminal_id = None;
             terminal_screen = None;
             terminal_failure = None;
             screens = { state.screens with plugin_panel = None };
@@ -6596,11 +6625,37 @@ let open_panel state kind =
   in
   { state with panel = Some (kind, panel); dialog = None }
 
+(* Return to the diff viewer from a dialog over it (source /
+   base picker, image preview): the viewer stays alive under
+   its dialogs upstream, so reviewed/scroll/selection and the
+   docked presentation survive; open_panel's fresh-open reset
+   must not run. *)
+let reopen_diff_panel state =
+  let opened = open_panel state Diff in
+  {
+    opened with
+    diff_selected = state.diff_selected;
+    diff_scroll = state.diff_scroll;
+    diff_reviewed = state.diff_reviewed;
+    diff_tree = state.diff_tree;
+    diff_single = state.diff_single;
+    diff_expanded = state.diff_expanded;
+    diff_hunk = state.diff_hunk;
+    diff_view = state.diff_view;
+    diff_help = state.diff_help;
+    diff_exhausted = state.diff_exhausted;
+    diff_docked = state.diff_docked;
+    diff_focused = state.diff_focused;
+    diff_fullscreen_pref = state.diff_fullscreen_pref;
+    diff_menu = None;
+    diff_previews = state.diff_previews;
+  }
+
 (* DialogImagePreview over a diff card: closing returns to
    the viewer with its scroll/reviewed state intact *)
 let close_image_preview state =
   if state.diff_image_return then
-    open_panel { state with diff_image_return = false } Diff
+    reopen_diff_panel { state with diff_image_return = false }
   else close_dialog state
 
 (* DialogShellOutput (shell-tab.tsx select / mouse-up on a running
@@ -7237,7 +7292,7 @@ let terminal_pane_size state =
   ( max 1 (right_pane_width_at ~width:(width state) state - 2),
     max 1 (height state - if layout.tabs_horizontal then 1 else 0) )
 
-let open_terminal_pane state ~title ~cols ~rows =
+let open_terminal_pane ?id state ~title ~cols ~rows =
   let screen = Tui_feature.vt_create ~cols:(max 1 (cols - 2)) ~rows in
   (* applyTerminalTheme on mount *)
   Tui_feature.vt_apply_theme_palette screen (tui state).Tui.theme;
@@ -7246,6 +7301,7 @@ let open_terminal_pane state ~title ~cols ~rows =
     terminal_active = true;
     terminal_focused = true;
     terminal_title = title;
+    terminal_id = id;
     terminal_screen = Some screen;
     terminal_failure = None;
     panel = None;
@@ -7262,6 +7318,7 @@ let close_terminal_pane state =
     state with
     terminal_active = false;
     terminal_focused = false;
+    terminal_id = None;
     terminal_screen = None;
     terminal_failure = None;
     panel = None;
@@ -8462,14 +8519,21 @@ and dispatch_command state command =
           Command "terminal.toggle" )
   | "terminal.close" -> (close_terminal_pane state, Continue)
   | "terminal.select" ->
-      (* session-frame terminal.select: show the terminal list *)
-      ( open_panel
-          {
-            state with
-            screen_scroll = List.length state.terminal_entries;
-          }
-          Terminal,
-        Continue )
+      (* session-frame terminal.select: show the terminal list;
+         terminals-tab.tsx preselects the visible terminal,
+         or nothing (-1) when none is shown *)
+      let selected =
+        match state.terminal_id with
+        | Some id ->
+            let rec find i = function
+              | [] -> -1
+              | (entry_id, _) :: _ when entry_id = id -> i
+              | _ :: rest -> find (i + 1) rest
+            in
+            find 0 state.terminal_entries
+        | None -> -1
+      in
+      (open_panel { state with screen_scroll = selected } Terminal, Continue)
   | "terminal.suspend" -> (state, Command "terminal.suspend")
   | "session.media.view" -> open_session_media state
   | "prompt.images.view" -> open_prompt_images state
@@ -9768,7 +9832,16 @@ let open_connect_auto state integration_id =
 
 let select_dialog state kind value =
   let prior_dialog = state.dialog in
+  (* the diff source/base dialogs sit over the viewer: its
+     docked presentation survives the dialog closing *)
+  let diff_docked = state.diff_docked in
+  let diff_focused = state.diff_focused in
   let state = close_dialog state in
+  let state =
+    if kind = Diff_source || kind = Diff_base then
+      { state with diff_docked; diff_focused }
+    else state
+  in
   match kind with
   | Plugins_list -> (
       (* plugins.tsx onSelect: registered TUI plugin toggles in
@@ -9977,18 +10050,31 @@ let select_dialog state kind value =
           (if value = "" then "session.fork"
            else "session.fork:" ^ value) )
   | Diff_base ->
-      ( {
-          state with
-          screens = { state.screens with diff_base = Some value };
-          diff_selected = None;
-          diff_scroll = 0;
-          diff_reviewed = [];
-          diff_hunk = None;
-        }
-        |> fun state -> open_panel state Diff,
-        Command ("diff.base:" ^ value) )
+      (* PICK_BASE: the pick is remembered, but it loads only
+         when it changes the base of a source that needs one;
+         a no-change pick keeps reviewed/scroll/selection *)
+      let changed = state.screens.diff_base <> Some value in
+      let state =
+        { state with screens = { state.screens with diff_base = Some value } }
+      in
+      if changed && Tui_feature.diff_needs_base state.screens.diff_source
+      then
+        ( {
+            state with
+            diff_selected = None;
+            diff_scroll = 0;
+            diff_reviewed = [];
+            diff_hunk = None;
+          }
+          |> fun state -> open_panel state Diff,
+          Command ("diff.base:" ^ value) )
+      else (reopen_diff_panel state, Continue)
   | Diff_source ->
       if value = "base" then (open_dialog state Diff_base, Continue)
+      else if value = state.screens.diff_source then
+        (* switch_source: re-picking the shown source loads
+           nothing and resets nothing *)
+        (reopen_diff_panel state, Continue)
       else
         ( {
             state with
@@ -15721,6 +15807,95 @@ let diff_body ~width state =
          else None);
       body
 
+(* diff-viewer.tsx toggleFileReviewed (viewer.rs
+   toggle_reviewed): toggling another file from its menu must
+   not navigate away from the current file -- the reading
+   position is kept by anchoring on the current card.
+   Toggling the current file selects it (single-patch marking
+   advances to the next file, or exhausts on the last) and
+   scrolls its card to the top. *)
+let toggle_diff_reviewed state index =
+  let files = state.screens.diff_files in
+  match List.nth_opt files index with
+  | None -> state
+  | Some file ->
+      let width = diff_view_width state in
+      let _, anchors_before, _ = diff_body ~width state in
+      let ordered = Tui_feature.patch_file_indexes files in
+      let current =
+        match state.diff_selected with
+        | Some selected -> Some selected
+        | None ->
+            anchors_before
+            |> List.filter (fun (_, line) -> line <= state.diff_scroll + 1)
+            |> List.rev
+            |> List.find_map (fun (i, _) -> Some i)
+            |> fun found ->
+            (match found with
+             | Some _ -> found
+             | None -> List.nth_opt ordered 0)
+      in
+      let reviewed = List.mem file.file state.diff_reviewed in
+      let state =
+        {
+          state with
+          diff_menu = None;
+          diff_reviewed =
+            (if reviewed then
+               List.filter (fun name -> name <> file.file)
+                 state.diff_reviewed
+             else file.file :: state.diff_reviewed);
+        }
+      in
+      let body, anchors, _ = diff_body ~width state in
+      let view = max 1 (height state - 1) in
+      let max_scroll = max 0 (List.length body - view) in
+      let clamp_scroll n = max 0 (min n max_scroll) in
+      if current <> Some index then
+        (* another file: keep selection and reading position *)
+        let delta =
+          match
+            ( Option.bind current (fun i ->
+                  List.assoc_opt i anchors_before),
+              Option.bind current (fun i -> List.assoc_opt i anchors) )
+          with
+          | Some before, Some after -> after - before
+          | _ -> 0
+        in
+        {
+          state with
+          diff_scroll =
+            (if state.diff_single then state.diff_scroll
+             else clamp_scroll (state.diff_scroll + delta));
+        }
+      else
+        let next, exhausted =
+          if state.diff_single && not reviewed then
+            match
+              Tui_feature.move_patch_file_index ordered (Some index) 1
+            with
+            | Some next when next <> index -> (next, None)
+            | _ -> (index, Some index)
+          else (index, None)
+        in
+        let tree = Tui_feature.build_file_tree files in
+        {
+          state with
+          diff_selected = Some next;
+          diff_exhausted = exhausted;
+          diff_hunk = None;
+          diff_expanded =
+            List.sort_uniq compare
+              (state.diff_expanded
+              @ Tui_feature.file_parent_directories tree next);
+          diff_scroll =
+            (if state.diff_single then 0
+             else
+               match List.assoc_opt next anchors with
+               | Some line -> clamp_scroll (if line > 0 then line - 1 else 0)
+               | None -> state.diff_scroll);
+        }
+
 (* DiffViewerHelpDialog: grouped Review/Scroll/View rows,
    shortcut column width 17 + gap 2, unbound when no binding. *)
 let diff_help_lines ~width ~height state =
@@ -16061,7 +16236,7 @@ let terminal_panel_lines ~width ~height state =
            (if i = state.screen_scroll then "┃ " else "  ") ^ title)
   in
   let new_marker =
-    if state.screen_scroll >= List.length state.terminal_entries then "┃ "
+    if state.screen_scroll = List.length state.terminal_entries then "┃ "
     else "  "
   in
   let lines =
@@ -17536,29 +17711,14 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           | `Press `Right -> ({ state with diff_menu = None }, Continue)
           | `Release -> (
               match state.diff_menu with
-              | Some (index, _, _) -> (
-                  match List.nth_opt state.screens.diff_files index with
-                  | Some file ->
-                      let reviewed =
-                        List.mem file.file state.diff_reviewed
-                      in
-                      ( open_panel
-                          {
-                            state with
-                            diff_menu = None;
-                            diff_focused = true;
-                            diff_selected = Some index;
-                            diff_exhausted = None;
-                            diff_reviewed =
-                              (if reviewed then
-                                 List.filter
-                                   (fun name -> name <> file.file)
-                                   state.diff_reviewed
-                               else file.file :: state.diff_reviewed);
-                          }
-                          Diff,
-                        Continue )
-                  | None -> ({ state with diff_menu = None }, Continue))
+              | Some (index, _, _) ->
+                  ( open_panel
+                      {
+                        (toggle_diff_reviewed state index) with
+                        diff_focused = true;
+                      }
+                      Diff,
+                    Continue )
               | None -> (state, Continue))
           | _ -> (state, Continue))
       | Some Diff_menu_outside ->
@@ -17636,8 +17796,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           | None -> (state, Continue))
       | Some Diff_header_source -> (open_dialog state Diff_source, Continue)
       | Some Diff_header_help ->
-          ( open_panel { state with diff_help = not state.diff_help } Diff,
-            Continue )
+          (open_panel { state with diff_help = true } Diff, Continue)
       | Some Diff_wheel -> (
           match kind with
           | `Press (`Scroll direction) ->
@@ -18339,33 +18498,51 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       then
         (* ui/pane-resize.ts drag: rail width from the pointer
            column, right pane width from the right edge, both
-           clamped by ui/layout.ts *)
+           clamped by ui/layout.ts. finish(): a release with
+           no move commits the current size (the click alone
+           never resizes) and arms the double-click window;
+           a moved drag clears it. *)
         let layout = layout_of ~width:w state in
+        let resizing = state.pane_resizing in
+        let moved = state.pane_resize_moved || kind = `Drag in
         let state =
-          match state.pane_resizing with
-          | Some `Tabs ->
-              {
-                state with
-                tab_rail_width =
-                  Tui_sidebar.clamp_tabs_width (x + 1) w;
-              }
-          | Some `Pane ->
-              let available = w - layout.tabs_width in
-              {
-                state with
-                pane_width =
-                  Some
-                    (Tui_sidebar.clamp_pane_width
-                       (w - x - 1) available);
-              }
-          | None -> state
+          if not moved then state
+          else
+            match resizing with
+            | Some `Tabs ->
+                {
+                  state with
+                  tab_rail_width =
+                    Tui_sidebar.clamp_tabs_width (x + 1) w;
+                }
+            | Some `Pane ->
+                let available = w - layout.tabs_width in
+                {
+                  state with
+                  pane_width =
+                    Some
+                      (Tui_sidebar.clamp_pane_width
+                         (w - x - 1) available);
+                }
+            | None -> state
         in
+        let state = { state with pane_resize_moved = moved } in
         let state =
-          if kind = `Release then { state with pane_resizing = None }
+          if kind = `Release then
+            {
+              state with
+              pane_resizing = None;
+              pane_resize_moved = false;
+              pane_resize_click =
+                (if moved then None
+                 else
+                   Option.map
+                     (fun which -> (which, now))
+                     resizing);
+            }
           else state
         in
-        if state.terminal_active && state.pane_resizing = None
-           || state.terminal_active && kind = `Drag
+        if state.terminal_active && moved
         then
           let cols, rows = terminal_pane_size state in
           ( resize_terminal state ~cols:(cols + 2) ~rows,
@@ -18389,18 +18566,58 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
           && x <= w - layout.sidebar_width))
       then
         let layout = layout_of ~width:w state in
-        ( {
-            state with
-            pane_resizing =
-              Some
-                (if
-                   layout.tabs_width > 0
-                   && x >= layout.tabs_width - 1
-                   && x <= layout.tabs_width
-                 then `Tabs
-                 else `Pane);
-          },
-          Continue )
+        let which =
+          if
+            layout.tabs_width > 0
+            && x >= layout.tabs_width - 1
+            && x <= layout.tabs_width
+          then `Tabs
+          else `Pane
+        in
+        (* pane-resize.ts onMouseDown: a second press within
+           300ms of a no-move boundary click resets to the
+           default (rail SESSION_SIDEBAR_WIDTH, pane half the
+           available width) instead of starting a drag *)
+        match state.pane_resize_click with
+        | Some (clicked, at) when clicked = which && now -. at < 0.3 ->
+            let state =
+              match which with
+              | `Tabs ->
+                  {
+                    state with
+                    tab_rail_width =
+                      Tui_sidebar.clamp_tabs_width
+                        Tui_sidebar.sidebar_width w;
+                    pane_resizing = None;
+                    pane_resize_click = None;
+                    pane_resize_moved = false;
+                  }
+              | `Pane ->
+                  let available = w - layout.tabs_width in
+                  {
+                    state with
+                    pane_width =
+                      Some
+                        (Tui_sidebar.clamp_pane_width
+                           (max 1 (available / 2))
+                           available);
+                    pane_resizing = None;
+                    pane_resize_click = None;
+                    pane_resize_moved = false;
+                  }
+            in
+            if state.terminal_active then
+              let cols, rows = terminal_pane_size state in
+              ( resize_terminal state ~cols:(cols + 2) ~rows,
+                Terminal_resize (cols, rows) )
+            else (state, Continue)
+        | _ ->
+            ( {
+                state with
+                pane_resizing = Some which;
+                pane_resize_moved = false;
+              },
+              Continue )
       else if
         kind = `Press `Right && state.dialog = None
         && state.panel = None && state.connect_view = None
@@ -21329,42 +21546,47 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     (close_dialog state, Command "session.compact")
                 | _ -> (state, Continue))
             | Terminal -> (
-                (* composer terminals tab: up/k previous, down/j
-                   next, return select (entries then + New) *)
-                let count = List.length state.terminal_entries + 1 in
+                (* terminals-tab.tsx: composer.terminal.up/down
+                   wrap through the entries plus the + New
+                   terminal row; select with nothing selected
+                   (-1) is a no-op *)
+                let len = List.length state.terminal_entries in
                 match key with
                 | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
                     (close_dialog state, Continue)
-                | Tui_dialog.Up | Tui_dialog.Char "k" ->
+                | _ when bound state "composer.terminal.up" event ->
+                    let index =
+                      if state.screen_scroll < 0 then 0
+                      else state.screen_scroll
+                    in
+                    ( open_panel
+                        {
+                          state with
+                          screen_scroll = (index + len) mod (len + 1);
+                        }
+                        Terminal,
+                      Continue )
+                | _ when bound state "composer.terminal.down" event ->
                     ( open_panel
                         {
                           state with
                           screen_scroll =
-                            max 0 (state.screen_scroll - 1);
+                            (state.screen_scroll + 1) mod (len + 1);
                         }
                         Terminal,
                       Continue )
-                | Tui_dialog.Down | Tui_dialog.Char "j" ->
-                    ( open_panel
-                        {
-                          state with
-                          screen_scroll =
-                            min (count - 1) (state.screen_scroll + 1);
-                        }
-                        Terminal,
-                      Continue )
-                | Tui_dialog.Enter -> (
-                    match
-                      if state.screen_scroll < 0 then None
-                      else
-                        List.nth_opt state.terminal_entries
-                          state.screen_scroll
-                    with
-                    | Some (id, _) ->
-                        ( close_dialog state,
-                          Command ("session.terminal:" ^ id) )
-                    | None ->
-                        (close_dialog state, Command "session.terminal"))
+                | _ when bound state "composer.terminal.select" event ->
+                    if state.screen_scroll < 0 then (state, Continue)
+                    else
+                      (match
+                         List.nth_opt state.terminal_entries
+                           state.screen_scroll
+                       with
+                       | Some (id, _) ->
+                           ( close_dialog state,
+                             Command ("session.terminal:" ^ id) )
+                       | None ->
+                           (close_dialog state, Command "session.terminal"))
                 | _ -> (state, Continue))
             | Diff -> (
                 (* diff-viewer.tsx commands + config/keybind.ts
@@ -21422,38 +21644,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 let reopen state = open_panel state Diff in
                 match key with
                 | _ when state.diff_menu <> None -> (
-                    (* file_menu layer: return runs, esc closes *)
+                    (* diff-viewer-file-menu.tsx menu layer: return
+                       runs toggleFileReviewed, escape/ctrl+c close
+                       the menu only (one level) *)
                     match key with
                     | Tui_dialog.Enter -> (
                         match state.diff_menu with
-                        | Some (index, _, _) -> (
-                            match List.nth_opt files index with
-                            | Some file ->
-                                let reviewed =
-                                  List.mem file.file
-                                    state.diff_reviewed
-                                in
-                                ( reopen
-                                    {
-                                      state with
-                                      diff_menu = None;
-                                      diff_selected = Some index;
-                                      diff_exhausted = None;
-                                      diff_reviewed =
-                                        (if reviewed then
-                                           List.filter
-                                             (fun name ->
-                                               name <> file.file)
-                                             state.diff_reviewed
-                                         else
-                                           file.file
-                                           :: state.diff_reviewed);
-                                    },
-                                  Continue )
-                            | None ->
-                                ({ state with diff_menu = None }, Continue))
+                        | Some (index, _, _) ->
+                            ( reopen (toggle_diff_reviewed state index),
+                              Continue )
                         | None -> (state, Continue))
-                    | Tui_dialog.Escape ->
+                    | Tui_dialog.Escape | Tui_dialog.Ctrl_c ->
                         ({ state with diff_menu = None }, Continue)
                     | _ -> (state, Continue))
                 | _
@@ -21494,12 +21695,24 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                              dispatch_command state command
                          | None -> (state, Continue))
                      | None -> (state, Continue))
-                | _ when bound state "diff.close" event && not state.diff_g_pending ->
+                | Tui_dialog.Escape when state.diff_help ->
+                    (* DiffViewerHelpDialog is a dialog over the
+                       viewer: esc/ctrl+c close it only, and the
+                       dialog layer takes the other keys *)
+                    (reopen { state with diff_help = false }, Continue)
+                | _
+                  when bound state "diff.close" event
+                       && not state.diff_g_pending
+                       && not state.diff_help ->
                     (close_dialog state, Continue)
-                | Tui_dialog.Ctrl_c -> (close_dialog state, Continue)
+                | Tui_dialog.Ctrl_c ->
+                    if state.diff_help then
+                      (reopen { state with diff_help = false }, Continue)
+                    else (close_dialog state, Continue)
                 | _ when bound state "diff.help" event ->
-                    (reopen { state with diff_help = not state.diff_help },
-                     Continue)
+                    if state.diff_help then (state, Continue)
+                    else
+                      (reopen { state with diff_help = true }, Continue)
                 | _ when state.diff_help -> (state, Continue)
                 | _
                   when (bound state "diff.next_file" event
@@ -21653,64 +21866,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 | _ when bound state "diff.mark_reviewed" event -> (
                     match current_file with
                     | Some index when state.diff_exhausted = Some index ->
+                        (* single-patch last file: a second
+                           mark_reviewed does not reopen it *)
                         (state, Continue)
                     | None -> (state, Continue)
-                    | Some index -> (
-                        match
-                          (if index < 0 then None
-                           else List.nth_opt files index)
-                        with
-                        | None -> (state, Continue)
-                        | Some file ->
-                            let reviewed =
-                              List.mem file.file state.diff_reviewed
-                            in
-                            let next_reviewed =
-                              if reviewed then
-                                List.filter
-                                  (fun name -> name <> file.file)
-                                  state.diff_reviewed
-                              else file.file :: state.diff_reviewed
-                            in
-                            let state =
-                              {
-                                state with
-                                diff_reviewed = next_reviewed;
-                                diff_hunk = None;
-                              }
-                            in
-                            if state.diff_single && not reviewed then
-                              match
-                                Tui_feature.move_patch_file_index ordered
-                                  (Some index) 1
-                              with
-                              | Some next when next <> index ->
-                                  ( reopen
-                                      {
-                                        state with
-                                        diff_selected = Some next;
-                                        diff_exhausted = None;
-                                        diff_scroll = 0;
-                                      },
-                                    Continue )
-                              | _ ->
-                                  (* last file: exhausted, a second
-                                     mark_reviewed does not reopen it *)
-                                  ( reopen
-                                      {
-                                        state with
-                                        diff_selected = Some index;
-                                        diff_exhausted = Some index;
-                                      },
-                                    Continue )
-                            else
-                              ( reopen
-                                  {
-                                    state with
-                                    diff_selected = Some index;
-                                    diff_exhausted = None;
-                                  },
-                                Continue )))
+                    | Some index ->
+                        (reopen (toggle_diff_reviewed state index), Continue))
                 | _ when bound state "diff.toggle_file_tree" event ->
                     (* enabled: () => !compact() *)
                     if
@@ -22590,6 +22751,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                   ( open_dialog
                       { state with themes_return_settings = false } Settings,
                     Continue )
+                else if kind = Diff_source || kind = Diff_base then
+                  (* the source/base dialogs sit over the viewer:
+                     esc returns to it, state intact *)
+                  (reopen_diff_panel state, Continue)
                 else (close_dialog state, Continue)
             | Tui_dialog.Select value -> select_dialog state kind value)
         | None ->
