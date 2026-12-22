@@ -938,7 +938,7 @@ let wrap width text =
                  else build word word_w (current :: acc) rest
            in
            build "" 0 [] words
-           |> List.filter (fun l -> l <> "" || line = ""))
+           |> List.filter (fun l -> l <> "" || trim line = ""))
 
 (* OpenTUI wrapMode "char": break at the column width regardless
    of word boundaries, explicit newlines kept. *)
@@ -5008,6 +5008,22 @@ let block_tool_lines ?(color = true) ?(theme = Tui_theme.default)
   :: append_tail header_lines
        (append_tail gap (append_tail body_lines [ blank ]))
 
+(* A plain <text> in a block column word-wraps at the column
+   width, preserving leading indentation (wrap_rows ranges);
+   explicit newlines stay row boundaries. *)
+let wrap_plain width text =
+  String.split_on_char '\n' text
+  |> concat_map_tail (fun line ->
+         Tui_util.wrap_rows (max 1 width) line
+         |> map_tail (fun (start, stop) ->
+                let seg = String.sub line start (stop - start) in
+                let len = ref (String.length seg) in
+                while !len > 0 && seg.[!len - 1] = ' ' do
+                  decr len
+                done;
+                if !len = String.length seg then seg
+                else String.sub seg 0 !len))
+
 let plain_body ~color ~theme ?fg lines =
   let fg = Option.value fg ~default:theme.Tui_theme.text_base in
   map_tail (fun l -> (l, styled ~color fg l)) lines
@@ -5280,12 +5296,17 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
         | Message.Error { error; _ } -> Some error.message
         | _ -> None
       in
+      (* InlineTool: error = stripAnsi(message) before the
+         denied/failed checks, so ANSI codes splitting a denied
+         phrase still read as denied and an ANSI-only error is
+         not a failure. Block tools strip their own copy. *)
+      let inline_error = Option.map Tui_util.strip_ansi error_message in
       let denied =
-        match error_message with Some m -> denied_error m | None -> false
+        match inline_error with Some m -> denied_error m | None -> false
       in
       (* Inline::failed: a non-empty error that was not denied *)
       let failed =
-        (match error_message with Some m -> m <> "" | None -> false)
+        (match inline_error with Some m -> m <> "" | None -> false)
         && not denied
       in
       let error_expanded =
@@ -5319,7 +5340,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                    ~fg:
                      (Option.value fg
                         ~default:theme.Tui_theme.text_feedback_error.base)
-                   (String.split_on_char '\n' message)
+                   (wrap_plain (width - 5) message)
         | None -> []
       in
       let output = Option.value (tool_output state) ~default:"" in
@@ -5330,7 +5351,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
         inline_tool_row ~color ~theme ~animations ~frame ~spinner ~width
           ~failed:(failed && not suppress_error)
           ~denied:(denied && not suppress_error)
-          ?error:(if suppress_error then None else error_message)
+          ?error:(if suppress_error then None else inline_error)
           ~error_expanded ~icon ~pending ~complete label
       in
       let str key = json_string input key in
@@ -5441,7 +5462,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                    else
                      (* ShellDisplay box gap=1 *)
                      ("", "")
-                     :: (String.split_on_char '\n' collapsed_output
+                     :: (wrap_plain (width - 5) collapsed_output
                          |> plain_body ~color ~theme
                               ~fg:theme.Tui_theme.text_muted)
                  in
@@ -5474,8 +5495,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                    (("", "")
                     :: plain_body ~color ~theme
                          ~fg:theme.Tui_theme.text_feedback_error.base
-                         (String.split_on_char '\n'
-                            (Tui_util.strip_ansi message)))
+                         (wrap_plain (width - 5) (Tui_util.strip_ansi message)))
              | _ -> body
            in
            block_tool_lines ~color ~theme ~width body
@@ -5534,12 +5554,15 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                | _ -> []
            in
            append_tail rows
-             (map_tail
+             (concat_map_tail
                 (fun filepath ->
-                  (* Read loaded rows: box paddingLeft 3 *)
-                  "   "
-                  ^ styled ~color theme.Tui_theme.text_muted
-                      ("↳ Loaded " ^ format_path (Some filepath)))
+                  (* Read loaded rows: box paddingLeft 3, the
+                     <text> word-wraps in that column *)
+                  wrap_plain (width - 3)
+                    ("↳ Loaded " ^ format_path (Some filepath))
+                  |> map_tail (fun line ->
+                         "   "
+                         ^ styled ~color theme.Tui_theme.text_muted line))
                 loaded)
        | "glob" ->
            let pattern = str "pattern" in
@@ -5854,7 +5877,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
              match child_id with
              | Some id -> (
                  match List.assoc_opt id subagent_costs with
-                 | Some cost when Float.is_finite cost && cost > 0. ->
+                 | Some cost when cost > 0. ->
                      Some (Tui_util.money cost)
                  | _ -> None)
              | None -> None
@@ -6059,11 +6082,15 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                    (4 * max 20 (width - 6))
                in
                String.split_on_char '\n' preview
-               |> mapi_tail (fun i line ->
-                      "   "
-                      ^ styled ~color
-                          theme.Tui_theme.text_feedback_error.base
-                          ((if i = 0 then "↳ " else "  ") ^ line))
+               |> mapi_tail (fun i line -> (i, line))
+               |> concat_map_tail (fun (i, line) ->
+                      wrap_plain (width - 5) line
+                      |> mapi_tail (fun j segment ->
+                             "   "
+                             ^ styled ~color
+                                 theme.Tui_theme.text_feedback_error.base
+                                 ((if i = 0 && j = 0 then "↳ " else "  ")
+                                  ^ segment)))
            in
            row ~icon ~pending:"execute" ~complete:true
              ~spinner:(status = "streaming" || status = "running")
@@ -6358,7 +6385,9 @@ let user_lines ?(color = true) ?(theme = Tui_theme.default)
               ^ "  ")
         in
         let text_lines =
-          if js_trim text = "" then []
+          (* FindText renders the text as typed: a whitespace-only
+             prompt beside chips still takes its rows *)
+          if text = "" then []
           else
             wrap inner text
             |> map_tail (fun l ->
@@ -6899,7 +6928,7 @@ let message_lines_flat ?(color = true) ?(theme = Tui_theme.default)
         if writing || collapsed_output = "" then []
         else
           ("", "")
-          :: (String.split_on_char '\n' collapsed_output
+          :: (wrap_plain (width - 5) collapsed_output
               |> plain_body ~color ~theme ~fg:theme.Tui_theme.text_muted)
       in
       let error_lines =

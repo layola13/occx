@@ -301,11 +301,11 @@ let () =
         [ tool_part "todowrite" [] ];
       ]
   in
-  check "todowrite without todos key keeps list"
-    (List.map
-       (fun (todo : Tui_sidebar.todo) -> todo.content)
-       (Tui_wiring.todos_of_session kept)
-     = [ "first" ]);
+  (* par305: TS sessionTodos/parseTodos clears on a missing
+     "todos" key; the cli-rs skip this line first took does not
+     match the shipped TS surface *)
+  check "todowrite without todos key clears list"
+    (Tui_wiring.todos_of_session kept = []);
   let cleared =
     session_with
       [
