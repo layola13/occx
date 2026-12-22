@@ -286,7 +286,10 @@ let adding_account members choices =
   choices <> []
   && not
        (List.exists
-          (fun account -> account.identity <> None)
+          (fun account ->
+            match account.identity with
+            | Some identity -> identity <> ""
+            | None -> false)
           (accounts members))
 
 let sorted_accounts members =
@@ -299,10 +302,10 @@ let sorted_accounts members =
 
 let confirm_delete_title ~delete_shortcut account =
   match account.identity with
-  | Some identity ->
+  | Some identity when identity <> "" ->
       Printf.sprintf "Press %s again to sign out of %s" delete_shortcut
         identity
-  | None -> Printf.sprintf "Press %s again to confirm" delete_shortcut
+  | _ -> Printf.sprintf "Press %s again to confirm" delete_shortcut
 
 type account_action =
   | Open_status_url of string
@@ -312,28 +315,29 @@ type account_action =
 
 let account_select account =
   match account.status with
-  | Some { url = Some url; _ } -> Open_status_url url
+  | Some { url = Some url; _ } when url <> "" -> Open_status_url url
   | Some _ -> Reconnect account.member_id
   | None ->
       if account.active then Already_active
       else Activate account.credential_id
 
 let rename_hidden ~selected ~identity =
-  selected = "add" || identity <> None
+  selected = "add"
+  || (match identity with Some identity -> identity <> "" | None -> false)
 
 let delete_hidden ~selected = selected = "add"
 
 (* Rename trims and ignores an empty label. *)
 let rename_label value =
-  let label = String.trim value in
+  let label = Fuzzy.trim_js value in
   if label = "" then None else Some label
 
 (* Deleting the last account closes the dialog with a toast;
    otherwise the list stays. *)
 let disconnected_toast ~integration_name ~identity =
   match identity with
-  | Some identity -> Printf.sprintf "Signed out of %s everywhere" identity
-  | None -> Printf.sprintf "Disconnected %s" integration_name
+  | Some identity when identity <> "" -> Printf.sprintf "Signed out of %s everywhere" identity
+  | _ -> Printf.sprintf "Disconnected %s" integration_name
 
 (* --- select / open method --- *)
 
@@ -617,35 +621,57 @@ let paste_waiting_text =
 
 (* Paste prompt: empty confirm opens the link instead. *)
 let paste_submit value =
-  if String.trim value = "" then `Open else `Complete value
+  if Fuzzy.trim_js value = "" then `Open else `Complete value
 
 let code_submit code = if code = "" then None else Some code
 
 (* LinkRows: at most two rows, broken where a URL would wrap, the
-   second truncated. Width is dialog medium minus insets. *)
+   second truncated. Width is dialog medium minus insets.
+   Locale.takeWidth decides the one-row case by display width;
+   the head is url.slice(0, width) in UTF-16 units, and the
+   second row is Locale.truncateWidth (ellipsis included). *)
 let link_rows ~terminal_width url =
   let width =
     min (Tui_dialog.dialog_width Tui_dialog.Medium) (terminal_width - 2)
     - (Tui_dialog.dialog_inset * 2)
   in
   let width = max 1 width in
-  if String.length url <= width then [ url ]
+  if Tui.text_width url <= width then [ url ]
   else
-    let head = String.sub url 0 width in
+    (* byte offset just past the first [width] UTF-16 units,
+       stopping at a code point boundary *)
+    let head_end =
+      let rec go index units =
+        if index >= String.length url || units >= width then index
+        else
+          let decode = String.get_utf_8_uchar url index in
+          let step = max 1 (Uchar.utf_decode_length decode) in
+          let cp = Uchar.to_int (Uchar.utf_decode_uchar decode) in
+          go (index + step) (units + if cp >= 0x10000 then 2 else 1)
+      in
+      go 0 0
+    in
+    let head = String.sub url 0 head_end in
     let last_index char =
       let rec find i =
         if i < 0 then -1 else if head.[i] = char then i else find (i - 1)
       in
-      find (width - 1)
+      find (String.length head - 1)
     in
     let cut =
       max (last_index '/') (max (last_index '?') (last_index '&'))
     in
-    let at = if cut > 0 && cut < width then cut + 1 else width in
-    [
-      String.sub url 0 at;
-      Tui.truncate width (String.sub url at (String.length url - at));
-    ]
+    (* cut/at are UTF-16 indices upstream; the break characters
+       are ASCII, so the byte index of the break is the same
+       position in the string *)
+    let at = if cut > 0 then cut + 1 else head_end in
+    let rest = String.sub url at (String.length url - at) in
+    let second =
+      if Tui.text_width rest <= width then rest
+      else if width = 1 then "\u{2026}"
+      else Tui.truncate (width - 1) rest ^ "\u{2026}"
+    in
+    [ String.sub url 0 at; second ]
 
 (* --- form answers (dialog-integration formAnswer) --- *)
 
@@ -943,47 +969,223 @@ let console_sso_message organization =
     (Option.value organization
        ~default:"your OpenCode Console organization")
 
-(* normalizeServer: http(s) only, origin + path without trailing
-   slashes; error wording verbatim. *)
+(* normalizeServer: `new URL(input)`, http(s) only, origin +
+   pathname without trailing slashes. WHATWG parsing: scheme and
+   host lowercase, userinfo/query/fragment dropped, default port
+   dropped, backslashes are slashes, dot segments resolve, and
+   the path is percent-encoded. Error wording verbatim. *)
 let normalize_server input =
   let fail message =
     Error (Printf.sprintf "Invalid OpenCode server URL: %s" message)
   in
-  let scheme_end =
-    let rec find i =
-      if i + 2 >= String.length input then None
-      else if String.sub input i 3 = "://" then Some i
-      else find (i + 1)
+  (* WHATWG: strip leading/trailing C0-or-space, remove tabs and
+     newlines anywhere *)
+  let input =
+    let stripped =
+      String.to_seq input
+      |> Seq.filter (fun c -> c <> '\t' && c <> '\n' && c <> '\r')
+      |> String.of_seq
     in
-    find 0
+    let len = String.length stripped in
+    let first = ref 0 and last = ref len in
+    while !first < len && Char.code stripped.[!first] <= 0x20 do
+      incr first
+    done;
+    while !last > !first && Char.code stripped.[!last - 1] <= 0x20 do
+      decr last
+    done;
+    String.sub stripped !first (!last - !first)
+  in
+  let is_scheme_char c =
+    (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+    || c = '+' || c = '-' || c = '.'
+  in
+  let scheme_end =
+    let len = String.length input in
+    if len = 0 || not ((input.[0] >= 'a' && input.[0] <= 'z') || (input.[0] >= 'A' && input.[0] <= 'Z'))
+    then None
+    else
+      let rec scan i =
+        if i >= len then None
+        else if input.[i] = ':' then Some i
+        else if is_scheme_char input.[i] then scan (i + 1)
+        else None
+      in
+      scan 1
   in
   match scheme_end with
   | None -> fail "Invalid URL"
   | Some index ->
-      let scheme = String.sub input 0 index in
+      let scheme =
+        String.lowercase_ascii (String.sub input 0 index)
+      in
       if scheme <> "http" && scheme <> "https" then
         fail "expected HTTP(S)"
       else
         let rest =
-          String.sub input (index + 3) (String.length input - index - 3)
+          String.sub input (index + 1) (String.length input - index - 1)
         in
-        let authority, path =
-          match String.index_opt rest '/' with
-          | Some slash ->
-              ( String.sub rest 0 slash,
-                String.sub rest slash (String.length rest - slash) )
-          | None -> (rest, "")
+        (* special-scheme authority: slashes/backslashes before
+           the authority are skipped *)
+        let rest =
+          let i = ref 0 in
+          while
+            !i < String.length rest
+            && (rest.[!i] = '/' || rest.[!i] = '\\')
+          do
+            incr i
+          done;
+          String.sub rest !i (String.length rest - !i)
         in
-        if authority = "" then fail "Invalid URL"
-        else
-          let path =
-            let len = ref (String.length path) in
-            while !len > 0 && path.[!len - 1] = '/' do
-              decr len
-            done;
-            String.sub path 0 !len
+        let authority_end =
+          let rec scan i =
+            if i >= String.length rest then i
+            else if List.mem rest.[i] [ '/'; '\\'; '?'; '#' ] then i
+            else scan (i + 1)
           in
-          Ok (scheme ^ "://" ^ authority ^ path)
+          scan 0
+        in
+        let authority = String.sub rest 0 authority_end in
+        let tail =
+          String.sub rest authority_end (String.length rest - authority_end)
+        in
+        (* userinfo is not part of the origin *)
+        let hostport =
+          match String.rindex_opt authority '@' with
+          | Some at ->
+              String.sub authority (at + 1) (String.length authority - at - 1)
+          | None -> authority
+        in
+        let host, port_text =
+          if String.length hostport > 0 && hostport.[0] = '[' then
+            match String.index_opt hostport ']' with
+            | Some close ->
+                let host = String.sub hostport 0 (close + 1) in
+                let after =
+                  String.sub hostport (close + 1)
+                    (String.length hostport - close - 1)
+                in
+                if after = "" then (host, None)
+                else if after.[0] = ':' then
+                  ( host,
+                    Some (String.sub after 1 (String.length after - 1)) )
+                else (hostport, Some "invalid")
+            | None -> (hostport, Some "invalid")
+          else
+            match String.rindex_opt hostport ':' with
+            | Some colon ->
+                ( String.sub hostport 0 colon,
+                  Some
+                    (String.sub hostport (colon + 1)
+                       (String.length hostport - colon - 1)) )
+            | None -> (hostport, None)
+        in
+        let port =
+          match port_text with
+          | None | Some "" -> Ok None
+          | Some text ->
+              if
+                String.for_all (fun c -> c >= '0' && c <= '9') text
+                && String.length text <= 5
+              then
+                let value = int_of_string text in
+                if value > 65535 then Error ()
+                else if
+                  (scheme = "http" && value = 80)
+                  || (scheme = "https" && value = 443)
+                then Ok None
+                else Ok (Some value)
+              else Error ()
+        in
+        let host_ok =
+          host <> ""
+          && String.for_all
+               (fun c ->
+                 Char.code c > 0x20 && Char.code c <> 0x7f
+                 && not (List.mem c [ '#'; '/'; ':'; '<'; '>'; '?'; '@'; '['; '\\'; ']'; '^'; '|' ]))
+               (if
+                  String.length host > 1
+                  && host.[0] = '['
+                  && host.[String.length host - 1] = ']'
+                then String.sub host 1 (String.length host - 2)
+                else host)
+        in
+        (match (host_ok, port) with
+         | false, _ | _, Error () -> fail "Invalid URL"
+         | true, Ok port ->
+             let raw_path =
+               let stop =
+                 let rec scan i =
+                   if i >= String.length tail then i
+                   else if tail.[i] = '?' || tail.[i] = '#' then i
+                   else scan (i + 1)
+                 in
+                 scan 0
+               in
+               String.sub tail 0 stop
+               |> String.map (fun c -> if c = '\\' then '/' else c)
+             in
+             (* dot-segment resolution, %2e spellings included *)
+             let is_dot segment =
+               let lower = String.lowercase_ascii segment in
+               lower = "." || lower = "%2e"
+             in
+             let is_dotdot segment =
+               let lower = String.lowercase_ascii segment in
+               lower = ".." || lower = ".%2e" || lower = "%2e."
+               || lower = "%2e%2e"
+             in
+             let segments =
+               String.split_on_char '/' raw_path
+               |> List.fold_left
+                    (fun acc segment ->
+                      if is_dot segment then acc
+                      else if is_dotdot segment then
+                        match acc with _ :: rest -> rest | [] -> []
+                      else segment :: acc)
+                    []
+               |> List.rev
+             in
+             let encode segment =
+               let buffer = Buffer.create (String.length segment) in
+               String.iter
+                 (fun c ->
+                   let code = Char.code c in
+                   if
+                     code <= 0x20 || code >= 0x7f
+                     || List.mem c [ '"'; '#'; '<'; '>'; '?'; '^'; '`'; '{'; '}' ]
+                   then
+                     Buffer.add_string buffer
+                       (Printf.sprintf "%%%02X" code)
+                   else Buffer.add_char buffer c)
+                 segment;
+               Buffer.contents buffer
+             in
+             let path =
+               match segments with
+               | [] | [ "" ] -> ""
+               | _ ->
+                   let joined =
+                     String.concat "/" (List.map encode segments)
+                   in
+                   let joined =
+                     if joined = "" || joined.[0] = '/' then joined
+                     else "/" ^ joined
+                   in
+                   let len = ref (String.length joined) in
+                   while !len > 0 && joined.[!len - 1] = '/' do
+                     decr len
+                   done;
+                   String.sub joined 0 !len
+             in
+             Ok
+               (scheme ^ "://" ^ String.lowercase_ascii host
+               ^ (match port with
+                  | Some value -> ":" ^ string_of_int value
+                  | None -> "")
+               ^ path))
 
 (* ConsoleAccess.server: metadata.server or default; the retired
    console.opencode.ai host maps onto the default server. *)
@@ -1024,11 +1226,31 @@ let console_device_code_request ~server =
 
 let console_instructions user_code = "Enter code: " ^ user_code
 
-(* Verification URL resolves against the server (WHATWG URL: an
-   absolute-path reference like /console/device?... replaces the
-   server path, a relative reference replaces its last segment)
-   and must be http(s). *)
+(* Verification URL: new URL(verification_uri_complete,
+   server + "/") and must be http(s), returned as href. The base
+   has a trailing slash, so a relative reference resolves under
+   the server path, an absolute-path reference replaces it, and
+   a query/fragment-only reference keeps it. *)
 let console_verification_url ~server verification_uri_complete =
+  let fail message =
+    Error (Printf.sprintf "Invalid device verification URL: %s" message)
+  in
+  let reference =
+    String.to_seq verification_uri_complete
+    |> Seq.filter (fun c -> c <> '\t' && c <> '\n' && c <> '\r')
+    |> String.of_seq
+  in
+  let reference =
+    let len = String.length reference in
+    let first = ref 0 and last = ref len in
+    while !first < len && Char.code reference.[!first] <= 0x20 do
+      incr first
+    done;
+    while !last > !first && Char.code reference.[!last - 1] <= 0x20 do
+      decr last
+    done;
+    String.sub reference !first (!last - !first)
+  in
   let origin =
     match String.index_opt server '/' with
     | None -> server
@@ -1039,40 +1261,132 @@ let console_verification_url ~server verification_uri_complete =
         if String.length rest > 0 && rest.[0] = '/' then
           let authority = String.sub rest 1 (String.length rest - 1) in
           match String.index_opt authority '/' with
-          | Some slash ->
-              String.sub server 0 (first + 2 + slash)
+          | Some slash -> String.sub server 0 (first + 2 + slash)
           | None -> server
         else server)
   in
-  let absolute =
+  let scheme_of text =
+    let len = String.length text in
     if
-      String.length verification_uri_complete >= 7
-      && (String.sub verification_uri_complete 0 7 = "http://"
-         || (String.length verification_uri_complete >= 8
-            && String.sub verification_uri_complete 0 8 = "https://"))
-    then verification_uri_complete
-    else if
-      String.length verification_uri_complete >= 2
-      && String.sub verification_uri_complete 0 2 = "//"
-    then
-      let scheme_end = String.index server ':' in
-      String.sub server 0 scheme_end ^ ":" ^ verification_uri_complete
-    else if
-      String.length verification_uri_complete > 0
-      && verification_uri_complete.[0] = '/'
-    then origin ^ verification_uri_complete
+      len = 0
+      || not
+           ((text.[0] >= 'a' && text.[0] <= 'z')
+           || (text.[0] >= 'A' && text.[0] <= 'Z'))
+    then None
     else
-      match String.rindex_opt server '/' with
-      | Some slash when slash > String.length origin ->
-          String.sub server 0 (slash + 1) ^ verification_uri_complete
-      | _ -> origin ^ "/" ^ verification_uri_complete
+      let rec scan i =
+        if i >= len then None
+        else if text.[i] = ':' then
+          Some (String.lowercase_ascii (String.sub text 0 i))
+        else if
+          (text.[i] >= 'a' && text.[i] <= 'z')
+          || (text.[i] >= 'A' && text.[i] <= 'Z')
+          || (text.[i] >= '0' && text.[i] <= '9')
+          || List.mem text.[i] [ '+'; '-'; '.' ]
+        then scan (i + 1)
+        else None
+      in
+      scan 1
   in
-  match normalize_server absolute with
-  | Ok _ -> Ok absolute
-  | Error _ ->
-      Error
-        (Printf.sprintf "Invalid device verification URL: %s"
-           "expected HTTP(S)")
+  let is_slash c = c = '/' || c = '\\' in
+  let candidate =
+    match scheme_of reference with
+    | Some ("http" | "https") -> Ok reference
+    | Some _ -> Error "expected HTTP(S)"
+    | None ->
+        if
+          String.length reference >= 2
+          && is_slash reference.[0] && is_slash reference.[1]
+        then
+          let scheme =
+            match scheme_of server with Some scheme -> scheme | None -> "https"
+          in
+          Ok (scheme ^ ":" ^ reference)
+        else if String.length reference > 0 && is_slash reference.[0] then
+          Ok (origin ^ reference)
+        else Ok (server ^ "/" ^ reference)
+  in
+  match candidate with
+  | Error message -> fail message
+  | Ok candidate ->
+      (* split fragment, then query; normalize origin + path *)
+      let base, fragment =
+        match String.index_opt candidate '#' with
+        | Some index ->
+            ( String.sub candidate 0 index,
+              Some
+                (String.sub candidate (index + 1)
+                   (String.length candidate - index - 1)) )
+        | None -> (candidate, None)
+      in
+      let base, query =
+        match String.index_opt base '?' with
+        | Some index ->
+            ( String.sub base 0 index,
+              Some (String.sub base (index + 1) (String.length base - index - 1)) )
+        | None -> (base, None)
+      in
+      (match normalize_server base with
+       | Error message ->
+           let prefix = "Invalid OpenCode server URL: " in
+           let detail =
+             if
+               String.length message > String.length prefix
+               && String.sub message 0 (String.length prefix) = prefix
+             then
+               String.sub message (String.length prefix)
+                 (String.length message - String.length prefix)
+             else message
+           in
+           fail detail
+       | Ok normalized ->
+           let encode text =
+             let buffer = Buffer.create (String.length text) in
+             String.iter
+               (fun c ->
+                 let code = Char.code c in
+                 if
+                   code <= 0x20 || code >= 0x7f
+                   || List.mem c [ '"'; '<'; '>'; '`' ]
+                 then
+                   Buffer.add_string buffer (Printf.sprintf "%%%02X" code)
+                 else Buffer.add_char buffer c)
+               text;
+             Buffer.contents buffer
+           in
+           (* href keeps a trailing slash the pathname had, and
+              an empty pathname is "/" *)
+           let has_path =
+             match String.index_opt normalized '/' with
+             | Some first -> (
+                 let rest =
+                   String.sub normalized (first + 2)
+                     (String.length normalized - first - 2)
+                 in
+                 String.contains rest '/')
+             | None -> false
+           in
+           let lower_base = String.lowercase_ascii base in
+           let trailing =
+             (not has_path)
+             || String.ends_with ~suffix:"/" base
+             || String.ends_with ~suffix:"\\/" base
+             || String.ends_with ~suffix:"/." lower_base
+             || String.ends_with ~suffix:"/.." lower_base
+             || String.ends_with ~suffix:"/%2e" lower_base
+             || String.ends_with ~suffix:"/.%2e" lower_base
+             || String.ends_with ~suffix:"/%2e." lower_base
+             || String.ends_with ~suffix:"/%2e%2e" lower_base
+           in
+           Ok
+             (normalized
+             ^ (if trailing then "/" else "")
+             ^ (match query with
+                | Some query -> "?" ^ encode query
+                | None -> "")
+             ^ match fragment with
+               | Some fragment -> "#" ^ encode fragment
+               | None -> ""))
 
 type device_poll =
   | Device_pending (* authorization_pending: same interval *)

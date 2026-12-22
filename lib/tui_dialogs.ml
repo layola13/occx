@@ -410,10 +410,13 @@ let mcp_toggle_title (server : mcp_server option) =
    (unbound), keeping only the footer hints. *)
 let mcp_footer_actions ?(toggle_key = Some "space")
     (servers : mcp_server list) focused =
+  (* dialogs/mcp.rs focused(): the selected row only; with no
+     selection the toggle reads "connect" and no view-error hint
+     shows (toggle_title(None) / dynamic_hints) *)
   let server =
     match focused with
     | Some name -> List.find_opt (fun s -> s.name = name) servers
-    | None -> List.nth_opt servers 0
+    | None -> None
   in
   (match toggle_key with
    | Some key -> [ (mcp_toggle_title server, key) ]
@@ -448,13 +451,23 @@ let mcp_dialog ?theme ?color_enabled ?initial ?(loading = [])
              ~footer_warning:(not pending && server.status = "needs_auth")
              ())
   in
-  (* focusTarget=initialServer, no current marker *)
+  (* focusTarget=initialServer, no current marker; the footer
+     follows the row focused on open (initial, else the first
+     server in sorted order) *)
+  let focused =
+    match initial with
+    | Some _ as name -> name
+    | None -> (
+        match servers with
+        | server :: _ -> Some server.name
+        | [] -> None)
+  in
   let dialog =
     Tui_dialog.create ?theme ?color_enabled ~new_designs
       ~preserve_selection:true
       ~kind:Tui_dialog.Commands ~title:(I18n.tr "MCP servers")
       ~title_placeholder:"Search MCP servers" ~search_in_title:true
-      ~footer_actions:(mcp_footer_actions ?toggle_key servers initial)
+      ~footer_actions:(mcp_footer_actions ?toggle_key servers focused)
       options
   in
   match initial with
@@ -819,11 +832,19 @@ let setting_change ?theme_names ?(rich_media = false) stored setting
         in
         if next = current then None else Some next
   | None -> (
-      match (current, setting.step, setting.min_value, setting.max_value) with
-      | SNumber value, Some step, Some min_value, Some max_value ->
+      match (setting.step, setting.min_value, setting.max_value) with
+      | Some step, Some min_value, Some max_value ->
+          (* dialogs/settings.rs change: a non-number stored value
+             reads as NaN (as_f64), and Rust f64::max/min drop the
+             NaN, so the step lands on the range minimum instead
+             of doing nothing or writing NaN *)
+          let value =
+            match current with SNumber value -> value | _ -> Float.nan
+          in
+          let stepped = value +. (float_of_int direction *. step) in
           let next =
-            Float.min max_value
-              (Float.max min_value (value +. (float_of_int direction *. step)))
+            if Float.is_nan stepped then min_value
+            else Float.min max_value (Float.max min_value stepped)
           in
           if next = value then None else Some (SNumber next)
       | _ -> None)
@@ -920,7 +941,8 @@ let rename_title = "Rename session"
 let rename_placeholder = "Session title"
 
 let rename_confirm value =
-  let title = String.trim value in
+  (* dialog-session-rename.tsx: value.trim() is JS whitespace *)
+  let title = Fuzzy.trim_js value in
   if title = "" then None else Some title
 
 let rename_error message = "Failed to rename session: " ^ message
