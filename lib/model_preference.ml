@@ -1,7 +1,19 @@
 (* model-preference.ts + context/local.tsx: state/model.json
    {recent, favorite, variant} per-model preferences. Variant
    "default" is stored explicitly so it can override an agent's
-   configured variant; normalize maps it back to None. *)
+   configured variant; normalize maps it back to None.
+
+   decodeModelPreference spreads the parsed document
+   ({...root, recent, favorite, variant}) and update writes
+   {...current, ...patch} with writeJsonAtomic
+   (JSON.stringify, compact, no trailing newline), so unknown
+   root fields survive a save, known fields keep their file
+   position (missing ones append in recent/favorite/variant
+   order), and object keys read in JS own-property order:
+   canonical array-index keys first ascending, then insertion
+   order, a duplicate key keeping its first position and its
+   last value (JSON.parse). Numbers re-spell the JS way and a
+   non-finite number (1e999) writes back as null. *)
 
 type model = { provider_id : string; model_id : string }
 
@@ -9,23 +21,100 @@ type t = {
   recent : model list;
   favorite : model list;
   variant : (string * string) list;
+  extra : (string * Json.t) list; (* unknown root fields, kept *)
+  order : string list; (* root key order as written back *)
 }
 
-let empty = { recent = []; favorite = []; variant = [] }
+let empty =
+  {
+    recent = [];
+    favorite = [];
+    variant = [];
+    extra = [];
+    order = [ "recent"; "favorite"; "variant" ];
+  }
 
 let key model = model.provider_id ^ "/" ^ model.model_id
 
 let normalize_variant = function Some "default" -> None | value -> value
 
+(* JS canonical array index: "0", or a decimal without a leading
+   zero below 2^32 - 1. *)
+let array_index name =
+  let len = String.length name in
+  if len = 0 || len > 10 then None
+  else if len > 1 && name.[0] = '0' then None
+  else if
+    not
+      (String.for_all (fun c -> c >= '0' && c <= '9') name)
+  then None
+  else
+    match Int64.of_string_opt name with
+    | Some value when value < 4294967295L -> Some value
+    | _ -> None
+
+let js_order fields =
+  let indexed, rest =
+    List.partition (fun (name, _) -> array_index name <> None) fields
+  in
+  List.stable_sort
+    (fun (a, _) (b, _) ->
+      Int64.compare
+        (Option.value (array_index a) ~default:0L)
+        (Option.value (array_index b) ~default:0L))
+    indexed
+  @ rest
+
+(* JSON.parse object: duplicate keys keep the first position and
+   the last value. *)
+let dedup fields =
+  let rec go seen = function
+    | [] -> []
+    | (name, _) :: rest when List.mem name seen -> go seen rest
+    | (name, _) :: rest ->
+        let value =
+          List.fold_left
+            (fun acc (other, value) -> if other = name then value else acc)
+            (List.assoc name fields)
+            fields
+        in
+        (name, value) :: go (name :: seen) rest
+  in
+  js_order (go [] fields)
+
+let rec normalize_json = function
+  | Json.Object fields ->
+      Json.Object
+        (List.map (fun (name, value) -> (name, normalize_json value))
+           (dedup fields))
+  | Json.Array items -> Json.Array (List.map normalize_json items)
+  | Json.Number raw -> (
+      match float_of_string_opt raw with
+      | Some value when Float.is_finite value ->
+          Json.Number (Json.js_number_text value)
+      | _ -> Json.Null)
+  | value -> value
+
 let decode (json : Json.t) =
+  let root =
+    match json with Json.Object fields -> dedup fields | _ -> []
+  in
+  let lookup name = List.assoc_opt name root in
   let models name =
-    match Json.find name json with
+    match lookup name with
     | Some (Json.Array items) ->
         List.filter_map
           (fun item ->
+            let fields =
+              match item with
+              | Json.Object fields -> dedup fields
+              | _ -> []
+            in
             match
-              ( Option.bind (Json.find "providerID" item) Json.as_string,
-                Option.bind (Json.find "modelID" item) Json.as_string )
+              ( Option.bind (List.assoc_opt "providerID" fields)
+                  Json.as_string,
+                Option.bind (List.assoc_opt "modelID" fields)
+                  Json.as_string )
             with
             | Some provider_id, Some model_id
               when provider_id <> "" && model_id <> "" ->
@@ -35,17 +124,29 @@ let decode (json : Json.t) =
     | _ -> []
   in
   let variant =
-    match Json.find "variant" json with
+    match lookup "variant" with
     | Some (Json.Object fields) ->
-        List.filter_map
-          (fun (name, value) ->
-            match Json.as_string value with
-            | Some value when name <> "" && value <> "" -> Some (name, value)
-            | _ -> None)
-          fields
+        dedup fields
+        |> List.filter_map (fun (name, value) ->
+               match Json.as_string value with
+               | Some value when name <> "" && value <> "" ->
+                   Some (name, value)
+               | _ -> None)
     | _ -> []
   in
-  { recent = models "recent"; favorite = models "favorite"; variant }
+  let known = [ "recent"; "favorite"; "variant" ] in
+  {
+    recent = models "recent";
+    favorite = models "favorite";
+    variant;
+    extra =
+      root
+      |> List.filter (fun (name, _) -> not (List.mem name known))
+      |> List.map (fun (name, value) -> (name, normalize_json value));
+    order =
+      List.map fst root
+      @ List.filter (fun name -> not (List.mem_assoc name root)) known;
+  }
 
 let encode pref =
   let models list =
@@ -59,15 +160,30 @@ let encode pref =
              ])
          list)
   in
-  Json.Object
-    [
-      ("recent", models pref.recent);
-      ("favorite", models pref.favorite);
-      ( "variant",
-        Json.Object
-          (List.map (fun (name, value) -> (name, Json.String value))
-             pref.variant) );
-    ]
+  let field name =
+    match name with
+    | "recent" -> Some (name, models pref.recent)
+    | "favorite" -> Some (name, models pref.favorite)
+    | "variant" ->
+        Some
+          ( name,
+            Json.Object
+              (js_order
+                 (List.map
+                    (fun (name, value) -> (name, Json.String value))
+                    pref.variant)) )
+    | _ ->
+        Option.map
+          (fun value -> (name, value))
+          (List.assoc_opt name pref.extra)
+  in
+  let names =
+    pref.order
+    @ List.filter
+        (fun name -> not (List.mem name pref.order))
+        ([ "recent"; "favorite"; "variant" ] @ List.map fst pref.extra)
+  in
+  Json.Object (js_order (List.filter_map field names))
 
 let file_path () =
   Filename.concat (Platform.Paths.of_env Sys.getenv_opt).Platform.Paths.state
@@ -89,12 +205,19 @@ let save ?path pref =
   let path = Option.value path ~default:(file_path ()) in
   try
     let dir = Filename.dirname path in
-    (try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ());
+    (* writeText mkdirs recursively *)
+    let rec mkdir_p dir =
+      if dir <> "" && dir <> "." && not (Sys.file_exists dir) then begin
+        mkdir_p (Filename.dirname dir);
+        try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ()
+      end
+    in
+    mkdir_p dir;
     let tmp = path ^ ".tmp" in
     let channel = open_out_bin tmp in
     Fun.protect
       ~finally:(fun () -> close_out_noerr channel)
-      (fun () -> output_string channel (Json.to_string_pretty (encode pref)));
+      (fun () -> output_string channel (Json.to_string (encode pref)));
     Unix.rename tmp path
   with _ -> ()
 
@@ -104,9 +227,15 @@ let resolve_variant pref model =
 let save_variant ?path model value =
   let pref = load ?path () in
   let stored = Option.value (normalize_variant value) ~default:"default" in
+  (* saveVariant spreads {...current.variant, [key]: next}: an
+     existing key keeps its position, a new one appends. *)
   let variant =
-    (key model, stored)
-    :: List.filter (fun (name, _) -> name <> key model) pref.variant
+    if List.mem_assoc (key model) pref.variant then
+      List.map
+        (fun (name, value) ->
+          if name = key model then (name, stored) else (name, value))
+        pref.variant
+    else pref.variant @ [ (key model, stored) ]
   in
   save ?path { pref with variant }
 
