@@ -258,6 +258,47 @@ static void *sq_dlsym(void *lib, const char *name) {
   return (void *)(uintptr_t)GetProcAddress((HMODULE)lib, name);
 }
 static void sq_dlclose(void *lib) { FreeLibrary((HMODULE)lib); }
+#elif defined(SQ_STATIC_DECODE)
+/* musl-static Android: decoders linked directly (-lbrotlidec
+   -lbrotlicommon -lzstd, see link_flags.ml); a static PIE
+   cannot dlopen bionic/musl shared libraries on Android. */
+#define SQ_BROTLI_LIB "libbrotlidec (static)"
+#define SQ_ZSTD_LIB "libzstd (static)"
+extern void *BrotliDecoderCreateInstance(void *, void *, void *);
+extern void BrotliDecoderDestroyInstance(void *);
+extern int BrotliDecoderDecompressStream(void *, size_t *,
+                                         const unsigned char **, size_t *,
+                                         unsigned char **, size_t *);
+extern void *ZSTD_createDCtx(void);
+extern size_t ZSTD_freeDCtx(void *);
+extern size_t ZSTD_decompressStream(void *, void *, void *);
+extern unsigned ZSTD_isError(size_t);
+extern const char *ZSTD_getErrorName(size_t);
+static void *sq_dlopen(const char *name) {
+  (void)name;
+  return (void *)1;
+}
+static void *sq_dlsym(void *lib, const char *name) {
+  (void)lib;
+  if (strcmp(name, "BrotliDecoderCreateInstance") == 0)
+    return (void *)BrotliDecoderCreateInstance;
+  if (strcmp(name, "BrotliDecoderDestroyInstance") == 0)
+    return (void *)BrotliDecoderDestroyInstance;
+  if (strcmp(name, "BrotliDecoderDecompressStream") == 0)
+    return (void *)BrotliDecoderDecompressStream;
+  if (strcmp(name, "ZSTD_createDCtx") == 0)
+    return (void *)ZSTD_createDCtx;
+  if (strcmp(name, "ZSTD_freeDCtx") == 0)
+    return (void *)ZSTD_freeDCtx;
+  if (strcmp(name, "ZSTD_decompressStream") == 0)
+    return (void *)ZSTD_decompressStream;
+  if (strcmp(name, "ZSTD_isError") == 0)
+    return (void *)ZSTD_isError;
+  if (strcmp(name, "ZSTD_getErrorName") == 0)
+    return (void *)ZSTD_getErrorName;
+  return NULL;
+}
+static void sq_dlclose(void *lib) { (void)lib; }
 #else
 #define SQ_BROTLI_LIB "libbrotlidec.so.1"
 #define SQ_ZSTD_LIB "libzstd.so.1"

@@ -606,7 +606,8 @@ let which ?env ?bin cmd =
        them missing on a clean machine.  Linux keeps PATH+bin
        only (system deps, never bundled). *)
     @
-    if is_windows || is_darwin then [ Filename.dirname Sys.executable_name ]
+    if is_windows || is_darwin || is_termux then
+      [ Filename.dirname Sys.executable_name ]
     else []
   in
   let extensions =

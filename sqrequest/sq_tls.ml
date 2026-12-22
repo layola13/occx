@@ -917,8 +917,32 @@ let ca_anchors_pem () =
           fail "sqrequest: SQREQUEST_CA_FILE %s unreadable" path)
   | None -> (
       match Sys.getenv_opt "SSL_CERT_FILE" with
-      | Some path -> read_file path
-      | None -> None)
+      | Some path -> (
+          match read_file path with
+          | Some _ as pem -> pem
+          | None -> None)
+      | None ->
+          (* Bundled/Termux anchors: Android has no /etc/ssl,
+             and the Play Termux build may lack ca-certificates,
+             so the Android package ships ca-certificates.crt
+             beside the binaries. *)
+          let exe_dir = Filename.dirname Sys.executable_name in
+          let prefix_candidates =
+            match Sys.getenv_opt "PREFIX" with
+            | Some prefix when prefix <> "" ->
+                [ prefix ^ "/etc/tls/cert.pem" ]
+            | _ -> []
+          in
+          prefix_candidates
+          @ [
+              Filename.concat exe_dir "ca-certificates.crt";
+              Filename.concat
+                (Filename.dirname exe_dir)
+                "etc/ca-certificates.crt";
+              "/etc/ssl/certs/ca-certificates.crt";
+              "/etc/ssl/cert.pem";
+            ]
+          |> List.find_map read_file)
 
 (* ---------- TLS 1.2 fallback (ECDHE + AEAD only) ----------
    The Bun ClientHello already offers the TLS 1.2 suites and
@@ -1901,8 +1925,7 @@ let connect ~host ~port =
   try
     let addrs =
       try
-        Unix.getaddrinfo host (string_of_int port)
-          [ Unix.AI_SOCKTYPE Unix.SOCK_STREAM ]
+        Sq_dns.getaddrinfo host port
       with Unix.Unix_error _ ->
         fail "ENOTFOUND: sqrequest: cannot resolve %s" host
     in

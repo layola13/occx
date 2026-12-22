@@ -3,15 +3,36 @@
 Phone-first: designed for a small portrait screen plus soft
 keyboard; tablets just get a bigger terminal. No APK for now.
 
-## Install (Termux from F-Droid/GitHub, not the Play build)
+## Install: one command, zero pkg (Google Play Termux OK)
+
+Normal users should not need F-Droid Termux or any risk
+warning. The formal package is musl static-PIE with
+everything bundled (opencode-fast, sqrequest, sqlite3,
+zstd, CA bundle; brotli/zstd decoders linked into
+sqrequest). No glibc-repo, no glibc-runner, no patchelf,
+no `pkg install` at all:
 
 ```sh
-tar xzf opencode-fast-android-termux-arm64.tar.gz
+tar xzf opencode-fast-android-termux-musl-arm64.tar.gz
 cd opencode
-./install.sh   # pkg glibc/sqlite/zstd/git/ca-certificates,
-               # installs into $PREFIX/bin, seeds glibc resolv.conf
-opencode
+./opencode            # extract-and-run from Termux home
+# or, to put it on PATH (still zero pkg):
+./install.sh && opencode
 ```
+
+Keep the files in Termux home / `$PREFIX`, not `/sdcard`
+(Android W^X blocks exec there). git/rg/ffmpeg are optional
+system tools: install them with pkg only if you want those
+features; the deps gate only warns. sqlite3 is the only
+required dependency and it ships in the package.
+
+DNS: musl reads `/etc/resolv.conf`, which Android lacks.
+sqrequest falls back to plain UDP DNS (A+AAAA) against
+`$OCC_DNS_SERVERS`, `$PREFIX/etc/resolv.conf` nameservers,
+then 1.1.1.1/8.8.8.8 (`OCC_DNS_FALLBACK=1` forces it for
+testing). CA anchors: bundled `ca-certificates.crt` beside
+the binaries, or `$PREFIX/etc/tls/cert.pem`, or
+`SSL_CERT_FILE`.
 
 Recommended Termux extra-keys row (Esc/Ctrl/Tab are not on a
 soft keyboard): long-press the keyboard toggle, or set in
@@ -21,33 +42,41 @@ soft keyboard): long-press the keyboard toggle, or set in
 extra-keys = [['ESC','/','-','HOME','UP','END','PGUP'],['TAB','CTRL','ALT','LEFT','DOWN','RIGHT','PGDN']]
 ```
 
-## How it works (simplest route, no recompilation)
+## Alternatives (not the main path)
 
-The published `linux-arm64` binaries only need
-`libc.so.6`/`libm.so.6`/`ld-linux-aarch64.so.1`. CI
-(`.github/workflows/android.yml`) reuses that release asset,
-`patchelf`s the ELF interpreter to Termux's glibc loader
-(`$PREFIX/glibc/lib/ld-linux-aarch64.so.1`, from the
-`glibc-repo` + `glibc` packages) and ships a wrapper that
-unsets Termux's bionic `LD_PRELOAD`/`LD_LIBRARY_PATH` before
-exec. Children (sqlite3, git, bash) stay native Termux
-bionic programs found via PATH.
+- **proot-distro**: in Play Termux, `pkg install
+  proot-distro`, install Debian/Ubuntu, run the plain
+  linux-arm64 release inside. Works, but first install is
+  hundreds of MB and several steps — a fallback, not the
+  product path.
+- **serve Web UI**: zero install on the phone — run
+  `opencode serve` on a computer/VPS and open it in the
+  phone browser. Best for non-technical users who do not
+  need a local terminal; needs a reachable host.
+- **glibc POC** (`opencode-fast-android-termux-arm64`,
+  patchelf + glibc-runner reusing the linux-arm64 asset):
+  fastest to test, but needs F-Droid Termux + glibc-repo,
+  which ordinary users will not do. Kept only as a POC.
 
-Gate: native arm64 runner + `termux/termux-docker:aarch64`,
-same real-test gate as Windows (serve-stdio, mock hi, shell
-tool round, PTY TUI render + input-echo + focus flood + hi
-reply, free-model hi) at a phone-shaped 44x24 PTY. No
-artifact is publishable if the gate is red.
+## How it works
 
-Formal route: musl-static arm64 (Alpine CI, OCC_STATIC=1
-static PIE, same Termux gate) replaces this POC once green;
-then the release is five platforms.  NDK/DkML bionic
-cross-compile and Termux-native builds are not used
-(estimated weeks, no benefit over musl-static here).
-DNS note: the glibc build reads $PREFIX/glibc/etc/resolv.conf
-(install.sh seeds it); SSL_CERT_FILE defaults to
-$PREFIX/etc/tls/cert.pem in the wrapper. APK is a
-separate, much larger project: terminal emulator + JNI PTY,
-jniLibs packaging under Android 10+ W^X exec restrictions,
-signing, Play targetSdk/16 KB page-size policy and
-foreground-service background limits.
+CI (`.github/workflows/android.yml`, job `musl-static`)
+builds in Alpine arm64: OCaml 4.14.1 + `OCC_STATIC=1`
+static PIE, static sqlite3 CLI from the amalgamation,
+static zstd CLI, CA bundle copied in. The job fails if any
+bundled binary has an ELF INTERP or NEEDED entry. Gate:
+native arm64 runner + `termux/termux-docker:aarch64`, same
+real-test gate as Windows (serve-stdio, mock hi, shell tool
+round, PTY TUI render + input-echo + focus flood + hi
+reply, free-model hi) at a phone-shaped 44x24 PTY, with no
+pkg-installed deps and `OCC_DNS_FALLBACK=1`. No artifact is
+publishable if the gate is red. Real-device proof (SELinux
+exec, Play Termux) still needs a phone test; the container
+cannot prove it.
+
+NDK/DkML bionic cross-compile and Termux-native builds are
+not used (estimated weeks, no benefit over musl-static
+here). APK is a separate, much larger project: terminal
+emulator + JNI PTY, jniLibs packaging under Android 10+
+W^X exec restrictions, signing, Play targetSdk/16 KB
+page-size policy and foreground-service background limits.
