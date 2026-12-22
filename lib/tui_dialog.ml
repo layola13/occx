@@ -875,13 +875,14 @@ let make_session_entry ?(directory = "") ?(project_id = "") ?subpath
     agent;
   }
 
-(* util/session-mention.ts parseSessionID: a complete
+(* features/session_links.rs parse_id: a complete
    @session:ses_<26 alnum> mention, or a raw ses_ id longer
    than 20 chars without whitespace. *)
 let parse_session_id text =
-  (* text.trim() / /\s/ are JS whitespace (U+3000, U+FEFF, ...),
-     and trimmed.length counts UTF-16 units, not bytes *)
-  let trimmed = Fuzzy.trim_js text in
+  (* text.trim() / char::is_whitespace are Rust whitespace
+     (U+0085 yes, U+FEFF no), and the length counts UTF-16
+     units, not bytes *)
+  let trimmed = Fuzzy.trim_rust text in
   let utf16_length =
     List.fold_left
       (fun acc cp -> acc + if cp >= 0x10000 then 2 else 1)
@@ -907,17 +908,17 @@ let parse_session_id text =
     && String.length trimmed >= 4
     && String.sub trimmed 0 4 = "ses_"
     && not
-         (List.exists Fuzzy.is_js_whitespace (Fuzzy.codepoints trimmed))
+         (List.exists Fuzzy.is_rust_whitespace (Fuzzy.codepoints trimmed))
   then Some trimmed
   else None
 
-(* command-palette.tsx sessionID memo, for the caller's remote
-   lookup decision: parseSessionID, else an exact local id. *)
+(* dialogs/palette.rs session_id, for the caller's remote
+   lookup decision: parse_id, else an exact local id. *)
 let palette_session_id ~sessions filter =
   match parse_session_id filter with
   | Some _ as id -> id
   | None ->
-      let trimmed = Fuzzy.trim_js filter in
+      let trimmed = Fuzzy.trim_rust filter in
       if
         trimmed <> ""
         && List.exists
@@ -1108,8 +1109,8 @@ let command_palette ?theme ?color_enabled ?(commands = default_commands)
      ?? (data.session.get(trimmed) ? trimmed); a local miss runs
      the remote session.get resource, and Searching session…
      shows only while that lookup is loading. *)
-  (* command-palette.tsx filter().trim() is JS whitespace *)
-  let trimmed = Fuzzy.trim_js filter in
+  (* dialogs/palette.rs filter.trim() is Rust whitespace *)
+  let trimmed = Fuzzy.trim_rust filter in
   let session_id =
     match parse_session_id filter with
     | Some _ as id -> id
@@ -1290,6 +1291,30 @@ let model_unversioned title =
    category provider name (Free group last for opencode free models),
    favorite marker * in the trailing slot, footer actions
    connect integration ctrl+a / favorite ctrl+f. *)
+(* dialogs/model.rs + dialogs/free_models.rs favorite action
+   title: it reads the selected row (favorite_now), not the
+   current model. On open the select focuses the current row
+   when it is listed, else its first row. *)
+let model_favorite_title options current =
+  let visible =
+    group_order
+      (model_collapsed_visible []
+         (List.filter (fun (item : item) -> not item.disabled) options))
+  in
+  let selected =
+    match current with
+    | Some value -> (
+        match
+          List.find_opt (fun (item : item) -> item.value = value) visible
+        with
+        | Some _ as found -> found
+        | None -> List.nth_opt visible 0)
+    | None -> List.nth_opt visible 0
+  in
+  match selected with
+  | Some item when item.footer = Some "*" -> "unfavorite"
+  | _ -> "favorite"
+
 let model_dialog ?theme ?color_enabled ?current ?(connected = true)
     ?integration_id ?integration_name ?(discovering = false) models =
   if (not connected) && integration_id = None then
@@ -1336,16 +1361,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       ~footer_actions:
         [
           ("connect provider", "ctrl+a");
-          ( (if
-               List.exists
-                 (fun model ->
-                   model.favorite
-                   && Some (model.provider_id ^ "/" ^ model.model_id)
-                      = current)
-                 models
-             then "unfavorite"
-             else "favorite"),
-            "ctrl+f" );
+          (model_favorite_title options current, "ctrl+f");
         ]
       ~footer_secondary:1
       options
@@ -1534,16 +1550,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
           ( (if connected then "connect integration"
              else "view all integrations"),
             "ctrl+a" );
-          ( (if
-               List.exists
-                 (fun model ->
-                   model.favorite
-                   && Some (model.provider_id ^ "/" ^ model.model_id)
-                      = current)
-                 models
-             then "unfavorite"
-             else "favorite"),
-            "ctrl+f" );
+          (model_favorite_title options current, "ctrl+f");
         ]
       ~footer_secondary:1
       options
@@ -1614,7 +1621,7 @@ let session_contains haystack needle =
   needle = "" || go 0
 
 let session_matches query (session : session_entry) =
-  let query = Fuzzy.trim_js query in
+  let query = Fuzzy.trim_rust query in
   query = "" || session_contains session.title query
   || session_contains session.id query
 
@@ -1705,7 +1712,7 @@ let session_options ?theme ?(now_ms = Message.now_ms ()) ?(all_projects = false)
     ?(delete_label = "ctrl+d")
     ?(tabs_enabled = true) ?(pinned = []) ?to_delete ~directory ~project_id
     ~filter sessions =
-  let query = Fuzzy.trim_js filter in
+  let query = Fuzzy.trim_rust filter in
   let exact =
     match session_exact_id query with
     | Some id -> List.find_opt (fun (s : session_entry) -> s.id = id) sessions
@@ -1902,7 +1909,7 @@ let session_dialog ?theme ?color_enabled ?current ?(all_projects = false)
       (left @ [ scope ], List.length left)
   in
   (* dialog-session-list.tsx searchState wording *)
-  let query = Fuzzy.trim_js filter in
+  let query = Fuzzy.trim_rust filter in
   let message, message_error =
     match search_state with
     | `Loading -> ("Loading sessions\u{2026}", false)

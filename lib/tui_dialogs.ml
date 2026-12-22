@@ -412,10 +412,22 @@ let mcp_footer_actions ?(toggle_key = Some "space")
     (servers : mcp_server list) focused =
   (* dialogs/mcp.rs focused(): the selected row only; with no
      selection the toggle reads "connect" and no view-error hint
-     shows (toggle_title(None) / dynamic_hints) *)
+     shows (toggle_title(None) / dynamic_hints). A focused name
+     that is no longer listed (the initial server after a
+     sign-in return, a removed server on refresh) leaves the
+     select on its first row, so the footer follows that row:
+     servers() sorts by name. *)
   let server =
     match focused with
-    | Some name -> List.find_opt (fun s -> s.name = name) servers
+    | Some name -> (
+        match List.find_opt (fun s -> s.name = name) servers with
+        | Some _ as found -> found
+        | None ->
+            List.stable_sort
+              (fun (a : mcp_server) (b : mcp_server) ->
+                String.compare a.name b.name)
+              servers
+            |> (function server :: _ -> Some server | [] -> None))
     | None -> None
   in
   (match toggle_key with
@@ -925,8 +937,8 @@ let rename_title = "Rename session"
 let rename_placeholder = "Session title"
 
 let rename_confirm value =
-  (* dialog-session-rename.tsx: value.trim() is JS whitespace *)
-  let title = Fuzzy.trim_js value in
+  (* dialogs/rename.rs: value.trim() is Rust whitespace *)
+  let title = Fuzzy.trim_rust value in
   if title = "" then None else Some title
 
 let rename_error message = "Failed to rename session: " ^ message

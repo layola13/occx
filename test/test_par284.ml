@@ -169,14 +169,14 @@ let () =
       ~directory:"/tmp/proj" ~project_id:"proj1" ~filter sessions
   in
   let sessions = [ entry "ses_cafe" "CAFÉ Fix"; entry "ses_other" "Other" ] in
-  let found = options "\u{3000}café\u{feff}" sessions in
-  check "unicode lowercase + JS trim search"
+  let found = options "\u{3000}café\u{85}" sessions in
+  check "unicode lowercase + Rust trim search"
     (List.map (fun (item : Tui_dialog.item) -> item.value) found
      = [ "ses_cafe" ]);
 
-  (* --- parseSessionID: JS trim/whitespace, UTF-16 length --- *)
+  (* --- parse_id: Rust trim/whitespace, UTF-16 length --- *)
   let raw = "ses_" ^ String.make 26 'a' in
-  check "parse id JS-trimmed"
+  check "parse id Rust-trimmed"
     (Tui_dialog.parse_session_id ("\u{3000}" ^ raw ^ "\u{00a0}")
      = Some raw);
   check "parse id rejects ideographic space inside"

@@ -90,38 +90,53 @@ let () =
   check "mcp empty dialog footer"
     (dialog.Tui_dialog.footer_actions = [ ("connect", "space") ]);
 
-  (* --- JS trim: palette / rename / paste / open --- *)
+  (* --- Rust trim: palette / rename / paste / open (par315:
+     dialogs/*.rs str::trim, not JS whitespace) --- *)
   let id = "ses_12345678901234567890" in
   let session =
     Tui_dialog.make_session_entry ~directory:"/tmp/proj" ~id ~title:"Fix it" ()
   in
   let dialog =
     Tui_dialog.command_palette ~sessions:[ session ]
-      ~filter:("\u{3000}" ^ id ^ "\u{feff}") ()
+      ~filter:("\u{3000}" ^ id ^ "\u{a0}") ()
   in
   (match Tui_dialog.visible_options dialog with
    | item :: _ ->
-       check "palette session row with JS-space padding"
+       check "palette session row with Rust-space padding"
          (item.Tui_dialog.value = "session:" ^ id
          && item.Tui_dialog.search_text = id)
-   | [] -> check "palette session row with JS-space padding" false);
-  check "rename confirm JS trim"
+   | [] -> check "palette session row with Rust-space padding" false);
+  (* U+FEFF is JS whitespace but not Rust whitespace: it stays
+     part of the filter, so no session row matches *)
+  let dialog =
+    Tui_dialog.command_palette ~sessions:[ session ]
+      ~filter:(id ^ "\u{feff}") ()
+  in
+  check "palette FEFF suffix is not trimmed"
+    (not
+       (List.exists
+          (fun (item : Tui_dialog.item) ->
+            item.Tui_dialog.value = "session:" ^ id)
+          (Tui_dialog.visible_options dialog)));
+  check "rename confirm Rust trim"
     (Tui_dialogs.rename_confirm "\u{3000}New name\u{a0}" = Some "New name");
-  check "rename confirm all JS space"
-    (Tui_dialogs.rename_confirm "\u{3000}\u{feff}" = None);
-  check "account rename JS trim"
+  check "rename confirm FEFF is not Rust space"
+    (Tui_dialogs.rename_confirm "\u{3000}\u{feff}" = Some "\u{feff}");
+  check "account rename Rust trim"
     (Connect.rename_label "\u{202f}Work\u{3000}" = Some "Work");
-  check "paste JS-space only opens link"
+  check "paste Rust-space only opens link"
     (Connect.paste_submit "\u{3000}" = `Open);
-  check "open parse JS-space padded id"
+  check "open parse Rust-space padded id"
     (Tui_screens.open_parse_session_id ("\u{3000}" ^ id ^ "\u{a0}")
      = Some id);
-  check "open parse JS space inside id rejected"
+  check "open parse Rust space inside id rejected"
     (Tui_screens.open_parse_session_id
        "ses_1234567890\u{3000}abcdefghi"
      = None);
 
-  (* --- connect accounts: empty identity / url are falsy --- *)
+  (* --- connect accounts: empty identity / url still count
+     (par315: dialogs/integration reads Option presence, not
+     JS truthiness) --- *)
   let account : Connect.account =
     {
       member_id = "anthropic";
@@ -132,21 +147,17 @@ let () =
       active = false;
     }
   in
-  check "empty status url reconnects"
-    (Connect.account_select account = Connect.Reconnect "anthropic");
-  (* par311 correction: rename hidden reads identity !==
-     undefined (dialog-integration.tsx) / is_some
-     (dialogs/integration), so an empty identity still hides
-     rename, unlike the truthiness reads below *)
+  check "empty status url still opens"
+    (Connect.account_select account = Connect.Open_status_url "");
   check "empty identity rename hidden"
     (Connect.rename_hidden ~selected:"cred_1" ~identity:(Some ""));
   check "empty identity confirm wording"
     (Connect.confirm_delete_title ~delete_shortcut:"ctrl+d" account
-     = "Press ctrl+d again to confirm");
+     = "Press ctrl+d again to sign out of ");
   check "empty identity disconnect wording"
     (Connect.disconnected_toast ~integration_name:"Anthropic"
        ~identity:(Some "")
-     = "Disconnected Anthropic");
+     = "Signed out of  everywhere");
   let integration =
     Connect.integration ~id:"anthropic" ~name:"Anthropic" ~methods:[]
       ~connections:
@@ -171,8 +182,8 @@ let () =
           ~connections:[] ();
       ]
   in
-  check "empty identity still offers add account"
-    (Connect.adding_account [ integration ] choices);
+  check "empty identity hides add account"
+    (not (Connect.adding_account [ integration ] choices));
 
   (* --- error details: empty fields omitted --- *)
   let details : Tui_screens.error_details =
