@@ -4520,6 +4520,18 @@ let run ?agent ?model ?provider ?variant ?directory ?color_enabled
          | Export_result_copy text | Execute_copy (_, text) ->
              ignore (Tui_effects.copy_to_clipboard text);
              true
+         | Copy_with_toast (text, success, failure) ->
+             (* routes/session copy commands toast success only
+                after the clipboard write resolves *)
+             let ok = Tui_effects.copy_to_clipboard text in
+             state :=
+               Tui_app.show_toast !state
+                 (Tui_screens.toast_make
+                    ~variant:
+                      (if ok then Tui_screens.Toast_success
+                       else Tui_screens.Toast_error)
+                    (if ok then success else failure));
+             true
          | Paste_clipboard ->
              (* ctrl+v prompt.paste: bounded clipboard read, image
                 chip or text paste; never blocks past the timeout *)

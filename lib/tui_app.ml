@@ -519,6 +519,10 @@ type action =
   | Go_connect_cancel
   | Btw_copy of string
   | Copy_selection of string
+  (* routes/session copy commands: success toast only after the
+     clipboard write, failure toast otherwise (text, success,
+     failure) *)
+  | Copy_with_toast of string * string * string
   | Paste_clipboard
   | Goal_command of string
   | Execute_copy of Tui_screens.execute_copy * string
@@ -6839,6 +6843,31 @@ let cycle_model state ~favorite direction =
           },
         Model_selected value )
 
+(* app.tsx toggle commands (app.toggle.*, terminal.title.toggle,
+   theme.mode.lock): flip the stored config value, persist via
+   Setting_changed, clear the dialog. Current values follow the
+   original accessors (config.animations ?? true,
+   config.prompt?.editor ?? true, prompt.paste !== "full",
+   config.terminal?.title ?? true), not the settings-dialog
+   defaults. *)
+let stored_setting state path =
+  match
+    List.find_opt
+      (fun (setting : Tui_dialogs.setting) -> setting.path = path)
+      Tui_dialogs.settings
+  with
+  | Some setting -> state.settings_stored setting
+  | None -> None
+
+let toggle_setting state id next =
+  let previous = state.settings_stored in
+  let settings_stored candidate =
+    if Tui_dialogs.setting_id candidate = id then Some next
+    else previous candidate
+  in
+  ( close_dialog { state with settings_stored },
+    Setting_changed (id, next) )
+
 let rec dispatch_command state command =
   if
     String.length command > 8 && String.sub command 0 8 = "setting:"
@@ -7333,10 +7362,11 @@ let rec dispatch_command state command =
                   "No text content found in last assistant message"),
              Continue )
        | Some text ->
-           ( show_toast state
-               (Tui_screens.toast_make ~variant:Tui_screens.Toast_success
-                  "Message copied to clipboard!"),
-             Copy_selection text ))
+           ( state,
+             Copy_with_toast
+               ( text,
+                 "Message copied to clipboard!",
+                 "Failed to copy to clipboard" ) ))
   | "messages.reply" ->
       (* cxu replyRow on the last assistant message *)
       let history = Session.history (tui state).Tui.session in
@@ -7358,10 +7388,11 @@ let rec dispatch_command state command =
        | Some message -> (reply_to_message state message, Continue))
   | "messages.reply.clear" -> ({ state with reply_target = None }, Continue)
   | "session.copy.id" ->
-      ( show_toast state
-          (Tui_screens.toast_make ~variant:Tui_screens.Toast_success
-             "Session ID copied to clipboard!"),
-        Copy_selection (Session.id (tui state).Tui.session) )
+      ( state,
+        Copy_with_toast
+          ( Session.id (tui state).Tui.session,
+            "Session ID copied to clipboard!",
+            "Failed to copy session ID" ) )
   | "session.copy" ->
       (* routes/session session.copy: export transcript formatted
          with thinking=true, tools=true (formatSessionTranscript) *)
@@ -7370,10 +7401,11 @@ let rec dispatch_command state command =
         Session_cmd.format_session_transcript ~thinking:true ~tools:true
           session (Session.history session)
       in
-      ( show_toast state
-          (Tui_screens.toast_make ~variant:Tui_screens.Toast_success
-             "Session transcript copied to clipboard!"),
-        Copy_selection text )
+      ( state,
+        Copy_with_toast
+          ( text,
+            "Session transcript copied to clipboard!",
+            "Failed to copy session transcript" ) )
   | "session.export" -> (open_export state, Continue)
   | "session.rename" ->
       let state =
@@ -7388,7 +7420,69 @@ let rec dispatch_command state command =
         }
       in
       (open_panel state Rename, Continue)
-  | "theme.mode" -> toggle_theme_mode state
+  | "theme.mode" | "theme.switch_mode" ->
+      (* app.tsx theme.switch_mode: setMode(other), clear dialog;
+         enabled only when the theme supports the other mode *)
+      let next =
+        match state.theme_mode with
+        | Tui_theme.Dark -> Tui_theme.Light
+        | Tui_theme.Light -> Tui_theme.Dark
+      in
+      (match Tui_themes.resolve state.themes state.theme_name next with
+       | Ok _ ->
+           let state, action = toggle_theme_mode state in
+           (close_dialog state, action)
+       | Error _ -> (close_dialog state, Continue))
+  | "theme.mode.lock" ->
+      (* app.tsx theme.mode.lock: locked when config theme.mode is
+         dark/light; lock pins the current mode, unlock returns
+         to system (context/theme.tsx lock/unlock) *)
+      let locked =
+        match stored_setting state [ "theme"; "mode" ] with
+        | Some (Tui_dialogs.SString ("dark" | "light")) -> true
+        | _ -> false
+      in
+      let next =
+        if locked then "system"
+        else
+          match state.theme_mode with
+          | Tui_theme.Dark -> "dark"
+          | Tui_theme.Light -> "light"
+      in
+      toggle_setting state "theme.mode"
+        (Tui_dialogs.SString next)
+  | "app.toggle.animations" ->
+      let current =
+        match stored_setting state [ "animations" ] with
+        | Some (Tui_dialogs.SBool value) -> value
+        | _ -> true
+      in
+      toggle_setting state "animations"
+        (Tui_dialogs.SBool (not current))
+  | "app.toggle.file_context" ->
+      let current =
+        match stored_setting state [ "prompt"; "editor" ] with
+        | Some (Tui_dialogs.SBool value) -> value
+        | _ -> true
+      in
+      toggle_setting state "prompt.editor"
+        (Tui_dialogs.SBool (not current))
+  | "app.toggle.paste_summary" ->
+      let enabled =
+        match stored_setting state [ "prompt"; "paste" ] with
+        | Some (Tui_dialogs.SString "full") -> false
+        | _ -> true
+      in
+      toggle_setting state "prompt.paste"
+        (Tui_dialogs.SString (if enabled then "full" else "compact"))
+  | "terminal.title.toggle" ->
+      let current =
+        match stored_setting state [ "terminal"; "title" ] with
+        | Some (Tui_dialogs.SBool value) -> value
+        | _ -> true
+      in
+      toggle_setting state "terminal.title"
+        (Tui_dialogs.SBool (not current))
   | "session.sidebar.toggle" ->
       (* component/session-frame.tsx toggleSidebar: persist
          config session.sidebar hide (was shown) / auto (was
@@ -9544,7 +9638,8 @@ let rec drive_impl ~shared_state ?(on_render = fun _ -> ()) ?ask
                      | Palette_session_lookup _ | Model_selected _
                      | Agent_selected _ | Theme_selected _
                      | Variant_selected _ | Setting_changed _
-                     | Copy_selection _ | Shell_copy _ | Error_copy _
+                     | Copy_selection _ | Copy_with_toast _
+                     | Shell_copy _ | Error_copy _
                      | Execute_copy _ | Btw_copy _ | Go_connect_copy _
                      | Export_result_copy _ | Debug_copy _
                      | Open_url _ | Go_connect_open _
@@ -9946,6 +10041,48 @@ let event_key_string (event : Notty.Unescape.event) =
   | `Key (`Function n, mods) ->
       Some (mods_prefix mods ^ "f" ^ string_of_int n)
   | _ -> None
+
+(* Global-layer commands dispatchable on a user-bound plain key
+   (see the fallback in step_term_event) *)
+let global_bound_commands =
+  [
+    "app.debug"; "app.console";
+    "app.toggle.animations";
+    "app.toggle.file_context";
+    "app.toggle.diffwrap";
+    "app.toggle.paste_summary";
+    "help.show"; "docs.open";
+    "opencode.settings"; "server.pair";
+    "service.restart"; "location.reload";
+    "diff.open"; "theme.switch";
+    "theme.switch_mode"; "theme.mode.lock";
+    "session.sidebar.toggle";
+    "pane.focus.left"; "pane.focus.right";
+    "terminal.toggle"; "terminal.close";
+    "terminal.select"; "terminal.title.toggle";
+    "session.toggle.scrollbar";
+    "opencode.status"; "opencode.debug";
+    "session.export"; "session.copy";
+    "session.copy.id"; "session.move";
+    "session.new"; "session.list"; "open.menu";
+    "session.timeline"; "session.media.view";
+    "session.fork"; "session.rename";
+    "session.compact"; "session.aside";
+    "session.cd"; "session.queued_prompts";
+    "session.toggle.exploration_grouping";
+    "session.verbosity.cycle";
+    "session.compaction.toggle";
+    "model.list"; "mcp.list"; "usage.show";
+    "provider.connect"; "agent.list";
+    "variant.list"; "messages.copy";
+    "session.undo"; "session.redo";
+    "session.toggle.thinking"; "prompt.queue";
+    "prompt.images.view"; "prompt.skills";
+    "prompt.stash"; "prompt.stash.pop";
+    "prompt.stash.list"; "prompt.editor";
+    "plugins.list"; "media.pip.toggle";
+    "media.pip.expand"; "media.pip.close";
+  ]
 
 let bound state name event =
   match event_key_string event with
@@ -18896,6 +19033,29 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     (state, Paste_clipboard)
                   else if bound state "session.find" event then
                     dispatch_command state "session.find"
+                  else if
+                    (* Global-layer commands (app.tsx appCommands,
+                       routes/session baseCommands, prompt layer
+                       bindings) fire on any key the user binds in
+                       tui config keybinds, not only their leader
+                       defaults: the explicit guards above cover
+                       the default keys with context conditions,
+                       this fallback covers user-bound plain keys
+                       for the remaining dispatchable commands.
+                       Context-bound names (input.*, dialog.*,
+                       composer.*, diff.*, session.delete/pin in
+                       the session list, prompt.clear/paste,
+                       session.background/interrupt/child.first/
+                       parent with their guards) stay out. *)
+                    state.input.autocomplete = None
+                    && List.exists
+                         (fun name -> bound state name event)
+global_bound_commands
+                  then
+                    dispatch_command state
+                      (List.find
+                         (fun name -> bound state name event)
+global_bound_commands)
                   else
                     step_input state
                       (input_key_of_event_with state.screens.keybinds
