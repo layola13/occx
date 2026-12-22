@@ -1906,8 +1906,13 @@ type hooks = {
      session plus restored prompt; revert returns the restored
      prompt once staged; copy writes the message text *)
   on_fork :
-    Tui_app.state -> string option -> (Session.t * string option, string) result;
-  on_revert : Tui_app.state -> string -> (string option, string) result;
+    Tui_app.state ->
+    string option ->
+    (Session.t * string option * Tui_input.history_entry option, string) result;
+  on_revert :
+    Tui_app.state ->
+    string ->
+    (string option * Tui_input.history_entry option, string) result;
   on_copy_message : Tui_app.state -> string -> bool;
   (* plugins.tsx toggle/update/check *)
   on_plugin_action :
@@ -2380,13 +2385,15 @@ let hooks_of_env (env : Tui_data.env) =
         let session = (Tui_app.tui state).Tui.session in
         (* the live session may not be in the store yet *)
         ignore (Session_store.put env.store session);
-        let restored =
+        let restored, entry =
           match before with
           | Some message_id -> (
               match Tui_app.message_by_id state message_id with
-              | Some message -> Tui_feature.restored_prompt_text message
-              | None -> None)
-          | None -> None
+              | Some message ->
+                  ( Tui_feature.restored_prompt_text message,
+                    Prompt_attach.restored_prompt_entry message )
+              | None -> (None, None))
+          | None -> (None, None)
         in
         let deep =
           Option.value env.deep ~default:(Session_deep.make_state ())
@@ -2402,7 +2409,7 @@ let hooks_of_env (env : Tui_data.env) =
                 subpath = None;
               }
         with
-        | Ok forked -> Ok (forked, restored)
+        | Ok forked -> Ok (forked, restored, entry)
         | Error `Session_not_found -> Error "Session not found"
         | Error (`Fork (Session_deep.Fork_message_not_found id)) ->
             Error ("Message not found: " ^ id)
@@ -2412,10 +2419,12 @@ let hooks_of_env (env : Tui_data.env) =
       (fun state message_id ->
         let session = (Tui_app.tui state).Tui.session in
         ignore (Session_store.put env.store session);
-        let restored =
+        let restored, entry =
           match Tui_app.message_by_id state message_id with
-          | Some message -> Tui_feature.restored_prompt_text message
-          | None -> None
+          | Some message ->
+              ( Tui_feature.restored_prompt_text message,
+                Prompt_attach.restored_prompt_entry message )
+          | None -> (None, None)
         in
         let deep =
           Option.value env.deep ~default:(Session_deep.make_state ())
@@ -2432,7 +2441,7 @@ let hooks_of_env (env : Tui_data.env) =
           Session_deep.stage_revert deep env.store
             ~session_id:(Session.id session) ~message_id ()
         with
-        | Ok _ -> Ok restored
+        | Ok _ -> Ok (restored, entry)
         | Error Session_deep.Revert_busy -> Error "Session is busy"
         | Error (Session_deep.Revert_message_not_found id) ->
             Error ("Message not found: " ^ id));
@@ -5066,10 +5075,10 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                  else Some (arg "session.fork:")
                in
                (match hooks.on_fork !state before with
-                | Ok (forked, restored) ->
+                | Ok (forked, restored, entry) ->
                     state :=
                       Tui_app.fork_settled !state forked
-                        ~restored_prompt:restored
+                        ?restored_entry:entry ~restored_prompt:restored
                 | Error message ->
                     state := Tui_app.fork_failed !state message);
                draw ~force:true ();
@@ -5077,9 +5086,9 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
              end
              else if starts "session.revert:" then begin
                (match hooks.on_revert !state (arg "session.revert:") with
-                | Ok restored ->
+                | Ok (restored, entry) ->
                     state :=
-                      Tui_app.revert_settled !state
+                      Tui_app.revert_settled !state ?restored_entry:entry
                         ~restored_prompt:restored
                 | Error message ->
                     state :=
