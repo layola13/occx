@@ -68,6 +68,17 @@ type permission_footer = {
   request : Permission.request;
   footer : Mini_service.permission_state;
   expanded : bool;
+  (* routes/session/permission.rs: [child] is whether the
+     *requesting* session has a parent (its rejection asks for a
+     reason); [show_view]/[origin] apply when the asker sits below
+     the viewed session (the View choice and the origin line).
+     Tui_app enriches these from its session table; the default
+     here is the viewed session's own parentage (the ask usually
+     belongs to it or below it) with no View, and enrichment
+     corrects both to the requesting session. *)
+  child : bool;
+  show_view : bool;
+  origin : string option;
 }
 
 type state = {
@@ -95,6 +106,7 @@ type action =
   | Command of string
   | Interrupt
   | Permission_reply of Mini_service.permission_reply
+  | Permission_view of string
 
 let create ?width ?height tui =
   {
@@ -303,11 +315,20 @@ let interrupt_turn state =
 
 (* --- permission footer --- *)
 
-let request_permission state request =
+let request_permission state (request : Permission.request) =
+  let viewed = state.app.tui.Tui.session in
   {
     state with
     permission =
-      Some { request; footer = Mini_service.permission_create request; expanded = false };
+      Some
+        {
+          request;
+          footer = Mini_service.permission_create request;
+          expanded = false;
+          child = viewed.Session.parentID <> None;
+          show_view = false;
+          origin = None;
+        };
   }
 
 (* routes/session/permission.tsx + util/permission.ts:
@@ -391,7 +412,7 @@ let permission_presentation ?(base = "") ?home
       in
       let description = field "description" in
       let title =
-        String.capitalize_ascii agent ^ " Subagent"
+        Tui.titlecase agent ^ " Subagent"
       in
       ( "#",
         title,
@@ -505,25 +526,33 @@ let permission_presentation ?(base = "") ?home
       ("\u{2699}", "Call tool " ^ request.action, [ "Tool: " ^ request.action ])
 
 (* SessionQuestion options: always only when save patterns exist. *)
-let permission_options_of (request : Permission.request) =
-  match request.save with
-  | Some (_ :: _) ->
-      [
-        Mini_service.Once;
-        Mini_service.Always_option;
-        Mini_service.Reject_option;
-      ]
-  | _ -> [ Mini_service.Once; Mini_service.Reject_option ]
+let permission_options_of ?(show_view = false)
+    (request : Permission.request) =
+  let base =
+    match request.save with
+    | Some (_ :: _) ->
+        [
+          Mini_service.Once;
+          Mini_service.Always_option;
+          Mini_service.Reject_option;
+        ]
+    | _ -> [ Mini_service.Once; Mini_service.Reject_option ]
+  in
+  (* permission.rs choices(): a request from below the viewed
+     session ends with View, which jumps to the asker and leaves
+     the request pending *)
+  if show_view then base @ [ Mini_service.View_option ] else base
 
 (* permission.shared.ts permissionOptions: the always stage is a
    final confirmation (Confirm/Cancel) before granting permanent
    access; selecting Always + enter lands here, it does not reply. *)
-let permission_options_for (footer : Mini_service.permission_state)
+let permission_options_for ?(show_view = false)
+    (footer : Mini_service.permission_state)
     (request : Permission.request) =
   match footer.stage with
   | Mini_service.Always -> [ Mini_service.Confirm; Mini_service.Cancel ]
   | Mini_service.Reject_stage -> []
-  | Mini_service.Permission -> permission_options_of request
+  | Mini_service.Permission -> permission_options_of ~show_view request
 
 let permission_edit_diff (request : Permission.request) =
   (* metadata.files[0].patch/diff (request.files), else patchText *)
@@ -568,13 +597,61 @@ let permission_edit_diff (request : Permission.request) =
           | _ -> None)
       | _ -> None))
 
-(* SessionQuestion box (permission.tsx): left ┃ border, raised bg,
-   header △ + icon/title, body, actions bar on decreased bg with
-   ctrl+f fullscreen / ⇆ select / enter confirm hints. *)
-let permission_lines ?color ?(diff_view = "auto") ?(diff_wrap = Tui_message.Wrap_word) ~width state =
+(* permission.rs question_view hints: the fullscreen shortcut
+   (only when bound), ⇆ select (only with more than one choice),
+   enter confirm. The Always confirm stage is mini-only; its esc
+   cancel hint stays for that dead-in-main stage. *)
+let permission_hint_pairs ?(fullscreen_key = Some "ctrl+f") ~expanded
+    ~choices ~always_stage () =
+  (match fullscreen_key with
+   | Some key -> [ (key, if expanded then "minimize" else "fullscreen") ]
+   | None -> [])
+  @ (if choices > 1 then [ ("\u{21c6}", "select") ] else [])
+  @ [ ("enter", "confirm") ]
+  @ (if always_stage then [ ("esc", "cancel") ] else [])
+
+(* permission.rs footer band stacking: narrow (< 80) or the choices
+   and hints no longer fit side by side in the box (its border and
+   padding taken off), so the hints drop to their own row instead
+   of clipping enter confirm. The reject band stacks when narrow. *)
+let permission_stacked ?(fullscreen_key = Some "ctrl+f") ~width state =
+  match state.permission with
+  | None -> false
+  | Some { request; footer; expanded; show_view; _ } ->
+      if footer.stage = Mini_service.Reject_stage then width < 80
+      else
+        let options = permission_options_for ~show_view footer request in
+        let choices_w =
+          List.fold_left
+            (fun acc option ->
+              acc + Tui.text_width (Mini_service.permission_label option) + 2)
+            0 options
+          + max 0 (List.length options - 1)
+        in
+        let hints =
+          permission_hint_pairs ~fullscreen_key ~expanded
+            ~choices:(List.length options)
+            ~always_stage:(footer.stage = Mini_service.Always) ()
+        in
+        let hints_w =
+          List.fold_left
+            (fun acc (key, label) ->
+              acc + Tui.text_width key + 1 + Tui.text_width label)
+            0 hints
+          + 2 * max 0 (List.length hints - 1)
+        in
+        width < 80 || choices_w + hints_w + 1 > width - 6
+
+(* SessionQuestion box (permission.rs): left ┃ border, raised bg,
+   header △ + origin + icon/title, body, actions bar on decreased
+   bg with fullscreen / ⇆ select / enter confirm hints. *)
+let permission_lines ?color ?(diff_view = "auto")
+    ?(diff_wrap = Tui_message.Wrap_word)
+    ?(fullscreen_key = Some "ctrl+f") ?height ~width state =
   match state.permission with
   | None -> []
-  | Some { request; footer; expanded } ->
+  | Some ({ request; footer; expanded; origin; show_view; _ } as pending) ->
+      ignore pending;
       let tui = state.app.tui in
       let color = Option.value color ~default:tui.color_enabled in
       let theme = tui.theme in
@@ -625,7 +702,10 @@ let permission_lines ?color ?(diff_view = "auto") ?(diff_wrap = Tui_message.Wrap
           ]
         else
           let title_row =
-            if request.action = "shell" || request.action = "bash" then []
+            (* permission.rs: only the exact "shell" action hides
+               the icon/title row; a legacy "bash" ask shows
+               "# Shell command" *)
+            if request.action = "shell" || title = "" then []
             else
               [
                 row
@@ -645,6 +725,17 @@ let permission_lines ?color ?(diff_view = "auto") ?(diff_wrap = Tui_message.Wrap
                 ((if always_stage then "Always allow" else "Permission required"), base);
               ];
           ]
+          @ (match origin with
+             | Some origin ->
+                 [
+                   row
+                     [
+                       ( "   "
+                         ^ Tui.truncate (max 1 (width - 5)) origin,
+                         muted );
+                     ];
+                 ]
+             | None -> [])
           @ title_row @ [ blank () ]
       in
       let body =
@@ -654,12 +745,12 @@ let permission_lines ?color ?(diff_view = "auto") ?(diff_wrap = Tui_message.Wrap
             Mini_service.permission_always_lines ~action:request.action
               ~save:(Option.value request.save ~default:[])
           in
-          (* permission.tsx always body: gap=1 between the
-             sentence and the pattern list *)
+          (* permission.rs lines_view: column gap=1 between
+             every line, sentence and each pattern alike *)
           List.concat
             (List.mapi
                (fun i line ->
-                 (if i = 1 then [ blank () ] else [])
+                 (if i > 0 then [ blank () ] else [])
                  @ [
                      row
                        [
@@ -960,8 +1051,7 @@ let permission_lines ?color ?(diff_view = "auto") ?(diff_wrap = Tui_message.Wrap
         else
           let fg =
             if
-              List.mem request.action
-                [ "shell"; "bash"; "subagent"; "task" ]
+              List.mem request.action [ "shell"; "subagent"; "task" ]
             then base
             else muted
           in
@@ -971,52 +1061,99 @@ let permission_lines ?color ?(diff_view = "auto") ?(diff_wrap = Tui_message.Wrap
               |> List.map (fun part -> row [ ("  " ^ part, fg) ]))
             lines
       in
-      let narrow = width < 80 in
+      let stacked = permission_stacked ~fullscreen_key ~width state in
+      (* one footer-band row from (text, fg, bg) segments *)
+      let band_row ?(border_fg = theme.Tui_theme.background_action_primary.focused)
+          segments =
+        let visible =
+          List.fold_left (fun acc (t, _, _) -> acc + Tui.text_width t) 1 segments
+        in
+        styled ~fg:border_fg ~bg:actions_bg "\u{2503}"
+        ^ String.concat ""
+            (List.map (fun (text, fg, bg) -> styled ~fg ~bg text) segments)
+        ^ styled ~bg:actions_bg (String.make (max 0 (width - visible)) ' ')
+      in
+      let hint_segments pairs =
+        List.concat
+          (List.mapi
+             (fun i (key, label) ->
+               (if i = 0 then [] else [ ("  ", muted, actions_bg) ])
+               @ [ (key ^ " ", base, actions_bg); (label, muted, actions_bg) ])
+             pairs)
+      in
       let actions =
         if reject then
-          let hints = "enter confirm  esc cancel" in
-          let input = footer.message in
-          let left = "  " ^ input in
-          let gap =
-            max 1 (width - 1 - Tui.text_width left - Tui.text_width hints - 3)
+          let error_fg = theme.Tui_theme.text_feedback_error.base in
+          let hints =
+            hint_segments [ ("enter", "confirm"); ("esc", "cancel") ]
           in
-          [
-            blank ~bg:actions_bg
-              ~border_fg:theme.Tui_theme.text_feedback_error.base ();
-            row ~bg:actions_bg
-              ~border_fg:theme.Tui_theme.text_feedback_error.base
-              [
-                (left, base);
-                (String.make gap ' ', base);
-                ("enter ", base);
-                ("confirm  ", muted);
-                ("esc ", base);
-                ("cancel", muted);
-              ];
-            blank ~bg:actions_bg
-              ~border_fg:theme.Tui_theme.text_feedback_error.base ();
-          ]
+          let hints_w = Tui.text_width "enter confirm  esc cancel" in
+          (* the reason field is a textarea: a pasted newline
+             stays in the message and renders as its own row *)
+          let input_rows =
+            String.split_on_char '\n' footer.message
+            |> List.map (fun line ->
+                   let line =
+                     if String.ends_with ~suffix:"\r" line then
+                       String.sub line 0 (String.length line - 1)
+                     else line
+                   in
+                   "  " ^ line)
+          in
+          let input_rows = if input_rows = [] then [ "  " ] else input_rows in
+          if stacked then
+            [ blank ~bg:actions_bg ~border_fg:error_fg () ]
+            @ List.map
+                (fun left ->
+                  band_row ~border_fg:error_fg [ (left, base, actions_bg) ])
+                input_rows
+            @ [
+                band_row ~border_fg:error_fg
+                  (("  ", base, actions_bg) :: hints);
+                blank ~bg:actions_bg ~border_fg:error_fg ();
+              ]
+          else
+            let rec rows = function
+              | [] -> []
+              | [ left ] ->
+                  let gap =
+                    max 1
+                      (width - 1 - Tui.text_width left - hints_w - 3)
+                  in
+                  [
+                    band_row ~border_fg:error_fg
+                      ((left, base, actions_bg)
+                       :: (String.make gap ' ', base, actions_bg)
+                       :: hints);
+                  ]
+              | left :: rest ->
+                  band_row ~border_fg:error_fg [ (left, base, actions_bg) ]
+                  :: rows rest
+            in
+            [ blank ~bg:actions_bg ~border_fg:error_fg () ]
+            @ rows input_rows
+            @ [ blank ~bg:actions_bg ~border_fg:error_fg () ]
         else
-          let options = permission_options_for footer request in
-          let buttons =
-            List.map
-              (fun option ->
-                let label = Mini_service.permission_label option in
-                " " ^ label ^ " ")
-              options
-          in
+          let options = permission_options_for ~show_view footer request in
           let buttons_w =
-            List.fold_left (fun a b -> a + Tui.text_width b) 0 buttons
-            + max 0 (List.length buttons - 1)
+            List.fold_left
+              (fun acc option ->
+                acc
+                + Tui.text_width (Mini_service.permission_label option)
+                + 2)
+              0 options
+            + max 0 (List.length options - 1)
           in
-          let hint_text =
-            (if expanded then "ctrl+f minimize" else "ctrl+f fullscreen")
-            ^ "  \u{21c6} select  enter confirm"
-            ^ (if always_stage then "  esc cancel" else "")
+          let hints =
+            permission_hint_pairs ~fullscreen_key ~expanded
+              ~choices:(List.length options) ~always_stage ()
           in
-          let gap =
-            if narrow then 1
-            else max 1 (width - 1 - 2 - buttons_w - Tui.text_width hint_text - 3)
+          let hints_w =
+            List.fold_left
+              (fun acc (key, label) ->
+                acc + Tui.text_width key + 1 + Tui.text_width label)
+              0 hints
+            + 2 * max 0 (List.length hints - 1)
           in
           let button_segments =
             List.concat
@@ -1038,54 +1175,49 @@ let permission_lines ?color ?(diff_view = "auto") ?(diff_wrap = Tui_message.Wrap
                    @ [ (" " ^ label ^ " ", fg, bg) ])
                  options)
           in
-          let actions_row =
-            let visible = 1 + 2 + buttons_w + gap + Tui.text_width hint_text in
-            styled
-              ~fg:theme.Tui_theme.background_action_primary.focused
-              ~bg:actions_bg "\u{2503}"
-            ^ styled ~bg:actions_bg "  "
-            ^ String.concat ""
-                (List.map
-                   (fun (text, fg, bg) -> styled ~fg ~bg text)
-                   button_segments)
-            ^ styled ~bg:actions_bg (String.make gap ' ')
-            ^ styled ~fg:base ~bg:actions_bg
-                (if expanded then "ctrl+f " else "ctrl+f ")
-            ^ styled ~fg:muted ~bg:actions_bg
-                ((if expanded then "minimize" else "fullscreen") ^ "  ")
-            ^ styled ~fg:base ~bg:actions_bg "\u{21c6} "
-            ^ styled ~fg:muted ~bg:actions_bg "select  "
-            ^ styled ~fg:base ~bg:actions_bg "enter "
-            ^ styled ~fg:muted ~bg:actions_bg "confirm"
-            ^ (if always_stage then
-                 styled ~fg:base ~bg:actions_bg "  esc "
-                 ^ styled ~fg:muted ~bg:actions_bg "cancel"
-               else "")
-            ^ styled ~bg:actions_bg
-                (String.make (max 0 (width - visible)) ' ')
-          in
-          [ blank ~bg:actions_bg (); actions_row; blank ~bg:actions_bg () ]
+          if stacked then
+            [
+              blank ~bg:actions_bg ();
+              band_row (("  ", base, actions_bg) :: button_segments);
+              band_row (("  ", base, actions_bg) :: hint_segments hints);
+              blank ~bg:actions_bg ();
+            ]
+          else
+            let gap = max 1 (width - 1 - 2 - buttons_w - hints_w - 3) in
+            [
+              blank ~bg:actions_bg ();
+              band_row
+                ((("  ", base, actions_bg) :: button_segments)
+                 @ [ (String.make gap ' ', base, actions_bg) ]
+                 @ hint_segments hints);
+              blank ~bg:actions_bg ();
+            ]
       in
       let all = header @ body @ [ blank () ] @ actions in
-      if expanded || List.length all <= 15 then all
+      (* non-expanded region maxHeight 15; the expanded overlay
+         leaves the first and last screen rows visible
+         (permission.rs render: top 1, bottom 1), so its body
+         windows to height - 2 with header/actions pinned *)
+      let cap =
+        if expanded then
+          match height with Some height -> max 5 (height - 2) | None -> max_int
+        else 15
+      in
+      if List.length all <= cap then all
       else
-        (* maxHeight 15: body scrolls, header/actions stay *)
-        let head = header in
         let tail = [ blank () ] @ actions in
-        let room = max 0 (15 - List.length head - List.length tail) in
-        head
-        @ List.filteri (fun i _ -> i < room) body
-        @ tail
+        let room = max 0 (cap - List.length header - List.length tail) in
+        header @ List.filteri (fun i _ -> i < room) body @ tail
 
 (* Option under a click: [x] relative to the box left edge,
    actions row geometry matches permission_lines. *)
 let permission_option_at ~width state x =
   match state.permission with
   | None -> None
-  | Some { request; footer; _ } ->
+  | Some { request; footer; show_view; _ } ->
       if footer.stage = Mini_service.Reject_stage then None
       else
-        let options = permission_options_for footer request in
+        let options = permission_options_for ~show_view footer request in
         let rec go pos = function
           | [] -> None
           | option :: rest ->
@@ -1098,8 +1230,25 @@ let permission_option_at ~width state x =
         ignore width;
         go 3 options
 
+(* Reject-band hint under a click (permission.rs reject_view:
+   enter confirm / esc cancel are clickable), [x] relative to the
+   box left edge, geometry matching permission_lines. *)
+let permission_reject_hint_at ?(fullscreen_key = Some "ctrl+f") ~width state x =
+  match state.permission with
+  | Some { footer; _ }
+    when footer.stage = Mini_service.Reject_stage ->
+      let start =
+        if permission_stacked ~fullscreen_key ~width state then 3
+        else width - 3 - Tui.text_width "enter confirm  esc cancel"
+      in
+      if x >= start && x < start + 13 then Some `Confirm
+      else if x >= start + 15 && x < start + 25 then Some `Cancel
+      else None
+  | _ -> None
+
 (* bracketed paste into the reject-stage message; the options
-   stage has no text field, so paste goes nowhere there *)
+   stage has no text field, so paste goes nowhere there. The
+   field is a textarea, so pasted newlines stay in the reason. *)
 let permission_paste state text =
   match state.permission with
   | Some ({ footer; _ } as pending)
@@ -1113,11 +1262,7 @@ let permission_paste state text =
               footer =
                 {
                   footer with
-                  message =
-                    footer.message
-                    ^ String.map
-                        (fun c -> if c = '\n' || c = '\r' then ' ' else c)
-                        text;
+                  message = footer.message ^ text;
                 };
             };
       }
@@ -1126,6 +1271,7 @@ let permission_paste state text =
 let permission_select state option =
   match state.permission with
   | None -> state
+  | Some pending when pending.footer.selected = option -> state
   | Some pending ->
       {
         state with
@@ -1163,9 +1309,11 @@ let rec step_permission state event =
               message;
             } )
       in
-      let child =
-        state.app.tui.Tui.session.Session.parentID <> None
-      in
+      (* permission.rs select(): the *requesting* session's
+         parent decides the reason prompt, not the viewed one --
+         a subagent ask shown in its parent still asks why, and a
+         root ask shown from a child tab rejects at once *)
+      let child = pending.child in
       let select option =
         match (footer.stage, option) with
         | Mini_service.Always, Mini_service.Confirm ->
@@ -1186,6 +1334,9 @@ let rec step_permission state event =
                (mini/permission.shared.ts). The always lines are
                previewed while the option is highlighted. *)
             reply Permission.Always None
+        | _, Mini_service.View_option ->
+            (* jump to the asker, leaving the request pending *)
+            (state, Permission_view pending.request.session_id)
         | _, Mini_service.Reject_option ->
             if child then
               ( with_footer
@@ -1214,22 +1365,45 @@ let rec step_permission state event =
           if Tui_notty.is_ctrl 'c' event && footer.message <> "" then
             (with_footer { footer with message = "" }, Continue)
           else
-            ( with_footer
-                {
-                  footer with
-                  stage = Mini_service.Permission;
-                  selected = Mini_service.Reject_option;
-                },
+            ( {
+                state with
+                permission =
+                  Some
+                    {
+                      pending with
+                      expanded = false;
+                      footer =
+                        {
+                          footer with
+                          stage = Mini_service.Permission;
+                          selected = Mini_service.Once;
+                          message = "";
+                        };
+                    };
+              },
               Continue )
         else
           match event with
           | `Key (`Escape, _) ->
-              ( with_footer
-                  {
-                    footer with
-                    stage = Mini_service.Permission;
-                    selected = Mini_service.Reject_option;
-                  },
+              (* cancel_reject re-asks: selection resets to the
+                 first choice, expanded clears, reason kept in
+                 the dropped field only *)
+              ( {
+                  state with
+                  permission =
+                    Some
+                      {
+                        pending with
+                        expanded = false;
+                        footer =
+                          {
+                            footer with
+                            stage = Mini_service.Permission;
+                            selected = Mini_service.Once;
+                            message = "";
+                          };
+                      };
+                },
                 Continue )
           | `Key (`Backspace, _) ->
               ( with_footer
@@ -1266,7 +1440,10 @@ let rec step_permission state event =
             else select Mini_service.Reject_option
         | `Key (`Arrow `Left, _) ->
             ( with_footer
-                (let options = permission_options_for footer pending.request in
+                (let options =
+                   permission_options_for ~show_view:pending.show_view footer
+                     pending.request
+                 in
                  let rec idx i = function
                    | [] -> 0
                    | o :: _ when o = footer.selected -> i
@@ -1281,7 +1458,10 @@ let rec step_permission state event =
               Continue )
         | `Key (`Arrow `Right, _) ->
             ( with_footer
-                (let options = permission_options_for footer pending.request in
+                (let options =
+                   permission_options_for ~show_view:pending.show_view footer
+                     pending.request
+                 in
                  let rec idx i = function
                    | [] -> 0
                    | o :: _ when o = footer.selected -> i
@@ -1857,7 +2037,8 @@ let run ?agent ?model ?provider ?variant ?directory ?theme ?color_enabled
          state := next;
          match action with
          | Exit -> ()
-         | Continue | Interrupt | Permission_reply _ -> loop ()
+         | Continue | Interrupt | Permission_reply _ | Permission_view _ ->
+             loop ()
          | Command command -> if on_command command then loop ()
          | Submit prompt ->
              let poll_interrupt _ =

@@ -2944,16 +2944,201 @@ let form_prompt_of state = state.form_prompt
 let form_owner_of state = state.form_owner
 let set_form_owner state form_owner = { state with form_owner }
 
-(* The pending form renders only in its owning session
-   (routes/session/index.tsx forms() is scoped to the route
-   session plus descendants/global). *)
+let session_entry_of state id =
+  List.find_opt
+    (fun (entry : Tui_dialog.session_entry) -> entry.id = id)
+    state.sessions
+
+(* Is [id] the viewed session or below it (subagents::subtree:
+   the viewed session and everything under it, any depth)? *)
+let in_viewed_subtree state id =
+  let current = Session.id (tui state).Tui.session in
+  let rec go seen id =
+    id = current
+    || (not (List.mem id seen)
+        &&
+        match session_entry_of state id with
+        | Some entry -> (
+            match entry.parent_id with
+            | Some parent -> go (id :: seen) parent
+            | None -> false)
+        | None -> false)
+  in
+  go [] id
+
+(* subagents::origin: where an ask from below the viewed session
+   came from, "Explore \u{00b7} Parent\u{2026} \u{203a} Title" -- the asker's
+   agent, its parent's title cut to 20 cells when the parent is
+   not the viewed session, then the asker's title, both titles
+   without the legacy (@agent subagent) marker. *)
+let ask_origin state asker =
+  let current = Session.id (tui state).Tui.session in
+  if asker = current then None
+  else
+    match session_entry_of state asker with
+    | None -> None
+    | Some entry ->
+        let agent_match title =
+          let len = String.length title in
+          let word_char c =
+            (c >= 'a' && c <= 'z')
+            || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9')
+            || c = '_'
+          in
+          let rec scan i =
+            if i >= len then None
+            else if title.[i] <> '@' then scan (i + 1)
+            else
+              let j = ref (i + 1) in
+              while !j < len && word_char title.[!j] do
+                incr j
+              done;
+              if
+                !j > i + 1 && !j + 9 <= len
+                && String.sub title !j 9 = " subagent"
+              then
+                Some
+                  ( String.sub title (i + 1) (!j - i - 1),
+                    String.sub title 0 i
+                    ^ String.sub title (!j + 9) (len - !j - 9) )
+              else scan (i + 1)
+          in
+          scan 0
+        in
+        let strip_marker title =
+          match agent_match title with
+          | None -> title
+          | Some (_, stripped) ->
+              (* replacen marker, then "()" removed, then trim *)
+              let buf = Buffer.create (String.length stripped) in
+              let rec go i =
+                if i >= String.length stripped then ()
+                else if
+                  i + 1 < String.length stripped
+                  && stripped.[i] = '(' && stripped.[i + 1] = ')'
+                then go (i + 2)
+                else (
+                  Buffer.add_char buf stripped.[i];
+                  go (i + 1))
+              in
+              go 0;
+              let stripped = String.trim (Buffer.contents buf) in
+              if stripped = "" then title else stripped
+        in
+        let agent =
+          match entry.agent with
+          | Some agent when agent <> "" -> Tui.titlecase agent
+          | _ -> (
+              match agent_match entry.title with
+              | Some (agent, _) -> Tui.titlecase agent
+              | None -> "Subagent")
+        in
+        let cut20 text =
+          if Tui.text_width text <= 20 then text
+          else
+            let rec take used acc = function
+              | [] -> String.concat "" (List.rev acc)
+              | g :: rest ->
+                  let w = Tui.text_width g in
+                  if used + w + 1 > 20 then
+                    String.concat "" (List.rev acc)
+                  else take (used + w) (g :: acc) rest
+            in
+            take 0 [] (Tui_util.graphemes text) ^ "\u{2026}"
+        in
+        let crumbs =
+          match entry.parent_id with
+          | Some parent when parent <> current -> (
+              match session_entry_of state parent with
+              | Some parent_entry ->
+                  [ cut20 (strip_marker parent_entry.title) ]
+              | None -> [])
+          | _ -> []
+        in
+        Some
+          (agent ^ " \u{00b7} "
+          ^ String.concat " \u{203a} "
+              (crumbs @ [ strip_marker entry.title ]))
+
+(* Fill the pending permission's child/View/origin context from
+   the session table (permission.rs reads the store the same
+   way): child is the requesting session having a parent, View
+   and the origin line apply when it sits below the viewed one. *)
+let enrich_permission state =
+  match state.live.Tui_live.permission with
+  | None -> state.live
+  | Some pending ->
+      let requester = pending.Tui_live.request.session_id in
+      let current = Session.id (tui state).Tui.session in
+      let child =
+        match session_entry_of state requester with
+        | Some entry -> entry.parent_id <> None
+        | None -> pending.Tui_live.child
+      in
+      let show_view =
+        requester <> current && in_viewed_subtree state requester
+      in
+      let origin =
+        if show_view then ask_origin state requester else None
+      in
+      (* switching into the asker drops the View choice; a
+         selection left on it re-asks from the first choice *)
+      let footer =
+        if
+          (not show_view)
+          && pending.Tui_live.footer.selected = Mini_service.View_option
+        then
+          {
+            pending.Tui_live.footer with
+            Mini_service.selected = Mini_service.Once;
+          }
+        else pending.Tui_live.footer
+      in
+      if
+        pending.Tui_live.child = child
+        && pending.Tui_live.show_view = show_view
+        && pending.Tui_live.origin = origin
+        && footer == pending.Tui_live.footer
+      then state.live
+      else
+        {
+          state.live with
+          Tui_live.permission =
+            Some
+              {
+                pending with
+                Tui_live.footer;
+                child;
+                show_view;
+                origin;
+              };
+        }
+
+let permission_fullscreen_key state =
+  Tui_dialog.shortcut_label state.screens.keybinds
+    "permission.prompt.fullscreen"
+
+let clear_leader state =
+  let app = state.live.app in
+  {
+    state with
+    live =
+      { state.live with app = { app with leader = Tui_dialog.Idle } };
+  }
+
+(* The pending form renders in its owning session and in every
+   ancestor of it (form.rs SessionForms: the viewed session's
+   subtree asks, with origin/View context), not only in the
+   asker itself. *)
 let visible_form state =
   match (state.form_prompt, state.form_owner) with
-  | Some view, Some owner
-    when owner = Session.id (tui state).Tui.session ->
-      Some view
+  | Some view, Some owner when in_viewed_subtree state owner -> Some view
   | Some view, None -> Some view
   | _ -> None
+
+let form_visible_for state owner = in_viewed_subtree state owner
+
 (* The pending permission renders only in its owning session
    (or an ancestor of the requesting child session, matching
    permissions() = route + descendants). *)
@@ -2963,24 +3148,10 @@ let visible_permission state =
   | Some pending ->
       let current = Session.id (tui state).Tui.session in
       let request = pending.Tui_live.request in
-      let rec descendant id =
-        id = current
-        ||
-        match
-          List.find_opt
-            (fun (entry : Tui_dialog.session_entry) -> entry.id = id)
-            state.sessions
-        with
-        | Some entry -> (
-            match entry.parent_id with
-            | Some parent -> descendant parent
-            | None -> false)
-        | None -> false
-      in
       if
         current = request.session_id
         || state.permission_owner = Some current
-        || descendant request.session_id
+        || in_viewed_subtree state request.session_id
       then Some pending
       else None
 
@@ -13739,7 +13910,7 @@ let overlay_autocomplete ~prompt_start autocomplete lines =
 (* routes/session/form.tsx FormPrompt: replaces the prompt,
    raised background, left primary border, tabs or Field x of N,
    numbered rows, review tab, footer hints row. *)
-let form_lines ?color ~width state (view : Form_present.view) =
+let form_lines ?color ?height ~width state (view : Form_present.view) =
   let theme = (tui state).Tui.theme in
   let color =
     Option.value color ~default:(tui state).Tui.color_enabled
@@ -13769,29 +13940,67 @@ let form_lines ?color ~width state (view : Form_present.view) =
   let blank = row [] in
   let fields = view.view_fields in
   let count = List.length fields in
-  let title_row =
-    if view.view_title = "" then []
+  (* form.rs truncate(label, max): overlong labels keep max-1
+     chars, trimmed, plus an ellipsis *)
+  let truncate_label max label =
+    let chars = Tui_util.graphemes label in
+    if List.length chars <= max then label
     else
-      [
-        row
-          [
-            seg "  " muted;
-            seg (Tui.truncate (max 1 (width - 4)) view.view_title) muted;
-          ];
-      ]
+      let head =
+        List.filteri (fun i _ -> i < max - 1) chars |> String.concat ""
+      in
+      let rec trim text =
+        let n = String.length text in
+        if n > 0 && (text.[n - 1] = ' ' || text.[n - 1] = '\t') then
+          trim (String.sub text 0 (n - 1))
+        else text
+      in
+      trim head ^ "\u{2026}"
+  in
+  let origin =
+    match state.form_owner with
+    | Some owner -> ask_origin state owner
+    | None -> None
+  in
+  (* form.rs title_row always renders, origin under it when the
+     asker sits below the viewed session *)
+  let title_row =
+    [
+      row
+        [
+          seg "  " muted;
+          seg (Tui.truncate (max 1 (width - 4)) view.view_title) muted;
+        ];
+    ]
+    @ (match origin with
+       | Some origin ->
+           [
+             row
+               [
+                 seg "    " muted;
+                 seg (Tui.truncate (max 1 (width - 6)) origin) muted;
+               ];
+           ]
+       | None -> [])
   in
   let tabs_row =
     if Form_present.single view then []
     else
       let labels =
         List.map
-          (fun field ->
-            Tui.truncate 24 (Form_present.field_label field))
+          (fun field -> truncate_label 24 (Form_present.field_label field))
           fields
-        @ [ (I18n.tr "Submit") ]
+        @ [ "Submit" ]
       in
+      (* form.rs tabbed(): each truncated label + 3, Submit + 3,
+         against the app width - 8; the box width here is the
+         session column, close enough at the same threshold *)
       let total =
-        List.fold_left (fun acc l -> acc + Tui.text_width l + 2) 0 labels
+        List.fold_left
+          (fun acc l -> acc + Tui.text_width l + 3)
+          0
+          (List.filteri (fun i _ -> i < count) labels)
+        + String.length "Submit" + 3
       in
       if total <= width - 8 then
         [
@@ -13815,31 +14024,49 @@ let form_lines ?color ~width state (view : Form_present.view) =
               seg
                 ((if Form_present.confirm view then "Review"
                   else
-                    Printf.sprintf "Field %d of %d" (view.tab + 1) count)
-                 ^ Printf.sprintf " \u{00b7} %d/%d completed"
-                     (Form_present.answered_count view) count)
+                    Printf.sprintf "Field %d of %d"
+                      (min view.tab (max 0 (count - 1)) + 1)
+                      count)
+                 ^ (if count = 0 then ""
+                    else
+                      Printf.sprintf "   \u{00b7} %d/%d completed"
+                        (Form_present.answered_count view) count))
                 muted;
             ];
         ]
   in
   let body =
     if Form_present.confirm view then
-      (* form.tsx review: label muted + ": " + value *)
-      List.map
-        (fun (field : Form_present.field) ->
-          row
-            [
-              seg "  " muted;
-              seg (Tui.truncate 40 (Form_present.field_label field) ^ ": ")
-                muted;
-              seg (Form_present.display_value view field)
-                (if Form_present.answer_of view field.key = None then
-                   if field.required then
+      (* form.rs review: label muted + ": " + value, in a
+         scrollbox capped at height - 14 (min 3); a validation
+         error replaces the value in the error color *)
+      let rows =
+        List.map
+          (fun (field : Form_present.field) ->
+            row
+              [
+                seg "  " muted;
+                seg (truncate_label 40 (Form_present.field_label field) ^ ": ")
+                  muted;
+                seg (Form_present.display_value view field)
+                  (if Form_present.validate_field view field <> None then
                      theme.Tui_theme.text_feedback_error.base
-                   else muted
-                 else base);
-            ])
-        fields
+                   else if Form_present.answer_of view field.key = None then
+                     muted
+                   else base);
+              ])
+          fields
+      in
+      let cap =
+        match height with
+        | Some height -> max 3 (height - 14)
+        | None -> max_int
+      in
+      let scroll =
+        max 0 (min view.review_scroll (max 0 (List.length rows - cap)))
+      in
+      rows
+      |> List.filteri (fun i _ -> i >= scroll && i < scroll + cap)
     else
       match Form_present.current_field view with
       | None -> []
@@ -13852,25 +14079,24 @@ let form_lines ?color ~width state (view : Form_present.view) =
                   seg
                     (Tui.truncate (max 1 (width - 4))
                        (match field.description with
-                        | Some description when description <> "" ->
-                            description
-                        | _ -> Form_present.field_label field))
+                        | Some description -> description
+                        | None -> Form_present.field_label field))
                     base;
                 ];
             ]
           in
           if Form_present.textual field then
             heading @ [ blank ]
-            @ [
-                row
-                  [
-                    seg "   " base;
-                    seg
-                      (if view.text = "" then "Type your answer"
-                       else view.text)
-                      (if view.text = "" then muted else base);
-                  ];
-              ]
+            @ (if view.text = "" then
+                 [
+                   row
+                     [ seg "   " base; seg "Type your answer" muted ];
+                 ]
+               else
+                 (* the textarea keeps pasted newlines as rows *)
+                 String.split_on_char '\n' view.text
+                 |> List.map (fun line ->
+                        row [ seg "   " base; seg line base ]))
           else
             let rows = Form_present.rows_of view field in
             let answer = Form_present.answer_of view field.key in
@@ -13881,7 +14107,7 @@ let form_lines ?color ~width state (view : Form_present.view) =
               | None -> false
             in
             let multi = field.type_ = "multiselect" in
-            let option_row i label description is_picked =
+            let option_row ?(custom = false) i label description is_picked =
               let active = i = view.selected in
               let checkbox =
                 if multi then
@@ -13907,7 +14133,9 @@ let form_lines ?color ~width state (view : Form_present.view) =
                    ]
                  @
                  if (not multi) && is_picked then
-                   [ seg " \u{2713}" ff.selected ]
+                   (* form.rs: a picked row shows " \u{2713}", the
+                      custom row "\u{2713}" tight against its text *)
+                   [ seg (if custom then "\u{2713}" else " \u{2713}") ff.selected ]
                  else [])
               :: (match description with
                  | Some description when description <> "" ->
@@ -13934,20 +14162,25 @@ let form_lines ?color ~width state (view : Form_present.view) =
             let custom_rows =
               if Form_present.has_custom field then
                 let input = Form_present.custom_input view field in
-                option_row (List.length rows)
+                option_row ~custom:true (List.length rows)
                   (if input = "" then (I18n.tr "Type your own answer")
                    else input)
                   None
-                  (match answer with
-                   | Some (Json.String value) ->
-                       value = input && input <> ""
-                   | Some (Json.Array values) ->
-                       List.mem (Json.String input) values
-                       || (view.editing
-                           && view.selected = List.length rows)
-                   | _ ->
-                       field.type_ = "multiselect" && view.editing
-                       && view.selected = List.length rows)
+                  (* while editing, the textarea replaces the row
+                     text and no check shows (single); a multi
+                     custom edit checks its box *)
+                  (if view.editing && not multi then false
+                   else
+                     match answer with
+                     | Some (Json.String value) ->
+                         value = input && input <> ""
+                     | Some (Json.Array values) ->
+                         List.mem (Json.String input) values
+                         || (view.editing
+                             && view.selected = List.length rows)
+                     | _ ->
+                         multi && view.editing
+                         && view.selected = List.length rows)
               else []
             in
             heading @ [ blank ] @ option_rows @ custom_rows
@@ -13955,18 +14188,32 @@ let form_lines ?color ~width state (view : Form_present.view) =
   let footer =
     (* form.tsx footer hints: key in text.base, label muted *)
     let hint key label = [ seg key base; seg (" " ^ label ^ "  ") muted ] in
+    let textual =
+      match Form_present.current_field view with
+      | Some field -> Form_present.textual field
+      | None -> false
+    in
+    let review_overflows =
+      Form_present.confirm view
+      &&
+      match height with
+      | Some height -> count > max 3 (height - 14)
+      | None -> false
+    in
     let hints =
       (if Form_present.single view then [] else hint "\u{21c6}" "tab")
       @ (if
-           (not (Form_present.confirm view))
-           && (match Form_present.current_field view with
-              | Some field -> not (Form_present.textual field)
-              | None -> false)
+           (not (Form_present.confirm view)) && not textual
            && not view.editing
          then hint "\u{2191}\u{2193}" "select"
          else [])
+      @ (if review_overflows then hint "\u{2191}\u{2193}" "scroll" else [])
       @ hint "enter" (Form_present.action_label view)
-      @ hint "esc" (if view.editing then "close" else "dismiss")
+      @ hint "esc"
+          (if view.editing && not textual then "close" else "dismiss")
+      @ (match origin with
+         | Some _ -> [ seg "view" base; seg "  " muted ]
+         | None -> [])
     in
     let left_width =
       List.fold_left (fun acc (t, _, _) -> acc + Tui.text_width t) 2 hints
@@ -13993,9 +14240,9 @@ let form_lines ?color ~width state (view : Form_present.view) =
    replaces the prompt at the bottom of the session column
    (content_lines_inner bottom + trailing pad row), inside the
    session padding and right of any vertical tab strip. *)
-let form_mouse_step state kind ~x ~y =
+let form_mouse_step_action state kind ~x ~y =
   match visible_form state with
-  | None -> (state, None)
+  | None -> (state, None, None)
   | Some view ->
       let w = width state and h = height state in
       let layout = layout_of ~width:w state in
@@ -14003,20 +14250,42 @@ let form_mouse_step state kind ~x ~y =
       let pad = if layout.content_width < 44 then 1 else 2 in
       let inner = max 1 (layout.content_width - (2 * pad)) in
       let form_len =
-        List.length (form_lines ~color:false ~width:inner state view)
+        List.length
+          (form_lines ~color:false ~height:h ~width:inner state view)
       in
       let form_top = strip + (h - strip) - 1 - form_len in
       let row = y - form_top in
       let col = x - layout.tabs_width - pad in
       if row < 0 || row >= form_len || col < 0 || col >= inner then
-        (state, None)
+        (state, None, None)
       else
-        (* form_lines: blank, (title, blank)?, (tabs, blank)?,
-           body, blank, footer, blank *)
-        let title_rows = if view.view_title = "" then 0 else 2 in
+        (* form_lines: blank, title, origin?, blank, (tabs,
+           blank)?, body, blank, footer, blank *)
+        let origin =
+          match state.form_owner with
+          | Some owner -> ask_origin state owner
+          | None -> None
+        in
+        let title_rows = 2 + if origin <> None then 1 else 0 in
         let tabs_row = 1 + title_rows in
         let has_tabs = not (Form_present.single view) in
         let body_top = tabs_row + if has_tabs then 2 else 0 in
+        let truncate_label max label =
+          let chars = Tui_util.graphemes label in
+          if List.length chars <= max then label
+          else
+            let head =
+              List.filteri (fun i _ -> i < max - 1) chars
+              |> String.concat ""
+            in
+            let rec trim text =
+              let n = String.length text in
+              if n > 0 && (text.[n - 1] = ' ' || text.[n - 1] = '\t')
+              then trim (String.sub text 0 (n - 1))
+              else text
+            in
+            trim head ^ "\u{2026}"
+        in
         (* tab labels: row prefix is border + two spaces, each
            label truncated to 24 plus two trailing spaces; the
            compact Field x of N row is not clickable in the
@@ -14027,14 +14296,17 @@ let form_mouse_step state kind ~x ~y =
             let labels =
               List.map
                 (fun field ->
-                  Tui.truncate 24 (Form_present.field_label field))
+                  truncate_label 24 (Form_present.field_label field))
                 view.view_fields
-              @ [ (I18n.tr "Submit") ]
+              @ [ "Submit" ]
             in
+            let count = List.length view.view_fields in
             let total =
               List.fold_left
-                (fun acc l -> acc + Tui.text_width l + 2)
-                0 labels
+                (fun acc l -> acc + Tui.text_width l + 3)
+                0
+                (List.filteri (fun i _ -> i < count) labels)
+              + String.length "Submit" + 3
             in
             if total > inner - 8 then None
             else
@@ -14047,9 +14319,9 @@ let form_mouse_step state kind ~x ~y =
               in
               go 0 3 labels
         in
-        (* option rows: heading (description, or label when not
-           single) then one row per option plus its description
-           row, then the custom row *)
+        (* option rows: heading (description ?? label) then one
+           row per option plus its description row, then the
+           custom row *)
         let option_at () =
           if Form_present.confirm view then None
           else
@@ -14058,8 +14330,6 @@ let form_mouse_step state kind ~x ~y =
             | Some field ->
                 if Form_present.textual field then None
                 else
-                  (* heading row always renders
-                     (description ?? label) *)
                   let heading = 2 (* heading + blank *) in
                   let rows = Form_present.rows_of view field in
                   let rec go index at = function
@@ -14084,28 +14354,106 @@ let form_mouse_step state kind ~x ~y =
                   in
                   go 0 0 rows
         in
+        (* footer hints (form.rs footer): enter submits only on
+           the review tab, esc dismisses (cancels even while the
+           label reads close), view jumps to the asker *)
+        let footer_at () =
+          if row <> form_len - 2 then None
+          else
+            let textual =
+              match Form_present.current_field view with
+              | Some field -> Form_present.textual field
+              | None -> false
+            in
+            let count = List.length view.view_fields in
+            let hints =
+              (if Form_present.single view then []
+               else [ ("tab", "\u{21c6} tab  ") ])
+              @ (if
+                   (not (Form_present.confirm view)) && not textual
+                   && not view.editing
+                 then [ ("select", "\u{2191}\u{2193} select  ") ]
+                 else [])
+              @ (if
+                   Form_present.confirm view
+                   && count > max 3 (h - 14)
+                 then [ ("scroll", "\u{2191}\u{2193} scroll  ") ]
+                 else [])
+              @ [
+                  ( "enter",
+                    "enter " ^ Form_present.action_label view ^ "  " );
+                  ( "esc",
+                    "esc "
+                    ^ (if view.editing && not textual then "close"
+                       else "dismiss")
+                    ^ "  " );
+                ]
+              @ (match origin with
+                 | Some _ -> [ ("view", "view  ") ]
+                 | None -> [])
+            in
+            let rec go start = function
+              | [] -> None
+              | (name, text) :: rest ->
+                  let stop = start + Tui.text_width text in
+                  if col >= start && col < stop then Some name
+                  else go stop rest
+            in
+            go 3 hints
+        in
         let apply view outcome =
-          ({ state with form_prompt = Some view }, outcome)
+          ({ state with form_prompt = Some view }, outcome, None)
         in
         (match kind with
          | `Drag | `Press `Left -> (
              match option_at () with
              | Some index ->
                  apply (Form_present.select_option view index) None
-             | None -> (state, None))
+             | None -> (state, None, None))
+         | `Press (`Scroll direction) ->
+             if Form_present.confirm view then
+               let delta = match direction with `Down -> 1 | `Up -> -1 in
+               apply
+                 {
+                   view with
+                   review_scroll = max 0 (view.review_scroll + delta);
+                 }
+                 None
+             else (state, None, None)
          | `Release -> (
-             match tab_at () with
-             | Some tab -> apply (Form_present.select_tab view tab) None
-             | None -> (
-                 match option_at () with
-                 | Some index ->
-                     let view = Form_present.select_option view index in
-                     let view, outcome =
-                       Form_present.confirm_option view
-                     in
-                     apply view outcome
-                 | None -> (state, None)))
-         | _ -> (state, None))
+             match footer_at () with
+             | Some "enter" ->
+                 if Form_present.confirm view then
+                   let view, outcome =
+                     Form_present.step_view view Form_present.Enter_key
+                   in
+                   apply view outcome
+                 else (state, None, None)
+             | Some "esc" -> (state, Some Form_present.Cancelled, None)
+             | Some "view" -> (
+                 match state.form_owner with
+                 | Some owner -> (state, None, Some (Activate_session owner))
+                 | None -> (state, None, None))
+             | _ -> (
+                 match tab_at () with
+                 | Some tab ->
+                     apply (Form_present.select_tab view tab) None
+                 | None -> (
+                     match option_at () with
+                     | Some index ->
+                         let view =
+                           Form_present.select_option view index
+                         in
+                         let view, outcome =
+                           Form_present.confirm_option view
+                         in
+                         apply view outcome
+                     | None -> (state, None, None))))
+         | _ -> (state, None, None))
+
+let form_mouse_step state kind ~x ~y =
+  let state, outcome, _action = form_mouse_step_action state kind ~x ~y in
+  (state, outcome)
 
 (* QueuedPromptDock (routes/session/index.tsx): above the
    composer, left border, raised background, "N queued \u{00b7}
@@ -14760,12 +15108,14 @@ let content_lines_inner ?color ~width ~height state =
           List.map (Tui.pad width) composer_top
           @ composer
           @ Tui_live.permission_lines ?color ~diff_view:(diff_view_setting state)
-            ~diff_wrap:(diff_wrap_of_setting state) ~width state.live
+            ~diff_wrap:(diff_wrap_of_setting state)
+            ~fullscreen_key:(permission_fullscreen_key state) ~height
+            ~width (enrich_permission state)
           @ [ Tui.pad width "" ]
         else if visible_form state <> None then
           List.map (Tui.pad width) composer_top
           @ composer
-          @ form_lines ?color ~width state
+          @ form_lines ?color ~height ~width state
               (Option.get (visible_form state))
           @ [ Tui.pad width "" ]
         else if location_unavailable state <> None then
@@ -17827,64 +18177,110 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         && state.dialog = None && state.panel = None
         && state.connect_view = None
         &&
-        (* only the actions row belongs to the footer; wheel,
-           tab clicks, selection and copy keep working over
-           the transcript while the ask is pending *)
+        (* only the actions/hints rows belong to the footer;
+           wheel, tab clicks, selection and copy keep working
+           over the transcript while the ask is pending *)
         (match kind with
          | `Drag | `Release ->
              let layout = layout_of ~width:w state in
              let pad = if layout.content_width < 44 then 1 else 2 in
              let inner = max 1 (layout.content_width - (2 * pad)) in
+             let live = enrich_permission state in
+             let fullscreen_key = permission_fullscreen_key state in
              let box =
                Tui_live.permission_lines ~color:false
                  ~diff_view:(diff_view_setting state)
-                 ~diff_wrap:(diff_wrap_of_setting state) ~width:inner
-                 state.live
+                 ~diff_wrap:(diff_wrap_of_setting state)
+                 ~fullscreen_key ~height:h ~width:inner live
              in
              let box_top = h - 1 - List.length box in
-             let actions_y = box_top + List.length box - 2 in
-             y = actions_y
-             && Tui_live.permission_option_at ~width:inner state.live
-                  (x - (layout.tabs_width + pad))
-                <> None
+             let stacked =
+               Tui_live.permission_stacked ~fullscreen_key ~width:inner
+                 live
+             in
+             let actions_y =
+               box_top + List.length box - if stacked then 3 else 2
+             in
+             let hints_y = box_top + List.length box - 2 in
+             let col = x - (layout.tabs_width + pad) in
+             (y = actions_y
+              && Tui_live.permission_option_at ~width:inner live col
+                 <> None)
+             || (y = hints_y
+                 && Tui_live.permission_reject_hint_at ~fullscreen_key
+                      ~width:inner live col
+                    <> None)
          | _ -> false)
       then
-        (* permission.tsx actions: hover selects, mouseUp confirms;
-           box sits above the bottom pad row, actions row is
-           box_height-2 from its top *)
+        (* permission.rs actions: hover selects, click confirms;
+           the reject band's enter/esc hints click too. The box
+           sits above the bottom pad row; a stacked footer puts
+           the actions row one above the hints row. *)
         let layout = layout_of ~width:w state in
         let pad = if layout.content_width < 44 then 1 else 2 in
         let inner = max 1 (layout.content_width - (2 * pad)) in
+        let live = enrich_permission state in
+        let fullscreen_key = permission_fullscreen_key state in
         let box =
-          Tui_live.permission_lines ~color:false ~diff_view:(diff_view_setting state)
-            ~diff_wrap:(diff_wrap_of_setting state) ~width:inner state.live
+          Tui_live.permission_lines ~color:false
+            ~diff_view:(diff_view_setting state)
+            ~diff_wrap:(diff_wrap_of_setting state) ~fullscreen_key
+            ~height:h ~width:inner live
         in
         let box_top = h - 1 - List.length box in
-        let actions_y = box_top + List.length box - 2 in
-        let box_x = layout.tabs_width + pad in
+        let stacked =
+          Tui_live.permission_stacked ~fullscreen_key ~width:inner live
+        in
+        let actions_y =
+          box_top + List.length box - if stacked then 3 else 2
+        in
+        let hints_y = box_top + List.length box - 2 in
+        let col = x - (layout.tabs_width + pad) in
         let option =
           if y = actions_y then
-            Tui_live.permission_option_at ~width:inner state.live (x - box_x)
+            Tui_live.permission_option_at ~width:inner live col
           else None
         in
-        match (kind, option) with
-        | `Drag, Some option ->
-            ( { state with
-                live = Tui_live.permission_select state.live option
-              },
-              Continue )
-        | `Release, Some option when plain_click ->
-            let live = Tui_live.permission_select state.live option in
-            let live, action =
-              Tui_live.step_term_event ~now live (`Key (`ASCII 'M', [ `Ctrl ]))
-            in
-            let state = { state with live } in
-            (match action with
-             | Tui_live.Permission_reply reply ->
-                 ( { state with permission_owner = None },
-                   Permission_reply reply )
-             | _ -> (state, Continue))
-        | _ -> (state, Continue)
+        let reject_hint =
+          if y = hints_y then
+            Tui_live.permission_reject_hint_at ~fullscreen_key
+              ~width:inner live col
+          else None
+        in
+        let finish live action =
+          let state = { state with live } in
+          match action with
+          | Tui_live.Permission_reply reply ->
+              ( { state with permission_owner = None },
+                Permission_reply reply )
+          | Tui_live.Permission_view session_id ->
+              (state, Activate_session session_id)
+          | _ -> (state, Continue)
+        in
+        (match (kind, option, reject_hint) with
+         | `Drag, Some option, _ ->
+             ( { state with
+                 live = Tui_live.permission_select live option
+               },
+               Continue )
+         | `Release, Some option, _ when plain_click ->
+             let live = Tui_live.permission_select live option in
+             let live, action =
+               Tui_live.step_term_event ~now live
+                 (`Key (`ASCII 'M', [ `Ctrl ]))
+             in
+             finish live action
+         | `Release, _, Some hint when plain_click ->
+             let event =
+               match hint with
+               | `Confirm -> `Key (`ASCII 'M', [ `Ctrl ])
+               | `Cancel -> `Key (`Escape, [])
+             in
+             let live, action =
+               Tui_live.step_term_event ~now live event
+             in
+             finish live action
+         | _ -> (state, Continue))
       else
       let strip_layout = layout_of ~width:w state in
       if
@@ -19434,16 +19830,86 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         awaiting_visible_permission state
         && state.dialog = None && state.panel = None
         && state.connect_view = None
-        && not (form_navigation_key state event)
+        && (not (form_navigation_key state event)
+            || (leader_pending state
+                &&
+                let key =
+                  match Tui_notty.text_of_event event with
+                  | Some _ as text -> text
+                  | None -> event_key_string event
+                in
+                match key with
+                | Some key ->
+                    let commands =
+                      Tui_keybind.leader_commands
+                        state.screens.keybinds key
+                    in
+                    List.mem "app.exit" commands
+                    || List.mem "permission.prompt.fullscreen" commands
+                | None -> false))
       then
-        let live, action = Tui_live.step_term_event ~now state.live event in
-        let state = { state with live } in
-        (match action with
-         | Tui_live.Permission_reply reply ->
-             ( { state with permission_owner = None },
-               Permission_reply reply )
-         | Tui_live.Exit -> (state, Exit)
-         | _ -> (state, Continue))
+        (* permission.rs key layers: app.exit dismisses (reject,
+           or minimize when expanded; in the reason field ctrl+c
+           clears first, any other app.exit key cancels back) and
+           permission.prompt.fullscreen toggles, both through the
+           keybind config -- <leader>q must not exit the app, and
+           a rebound/none binding stops ctrl+c/ctrl+d/ctrl+f
+           working. The fullscreen command exists only in the
+           asking layer, not while typing a reason. *)
+        let rejecting =
+          match state.live.Tui_live.permission with
+          | Some pending ->
+              pending.Tui_live.footer.Mini_service.stage
+              = Mini_service.Reject_stage
+          | None -> false
+        in
+        let leader_commands =
+          if leader_pending state then
+            match
+              match Tui_notty.text_of_event event with
+              | Some _ as text -> text
+              | None -> event_key_string event
+            with
+            | Some key ->
+                Tui_keybind.leader_commands state.screens.keybinds key
+            | None -> []
+          else []
+        in
+        let state, event, translated =
+          if List.mem "app.exit" leader_commands then
+            (clear_leader state, `Key (`ASCII 'D', [ `Ctrl ]), true)
+          else if
+            (not rejecting)
+            && List.mem "permission.prompt.fullscreen" leader_commands
+          then (clear_leader state, `Key (`ASCII 'F', [ `Ctrl ]), true)
+          else if
+            (not rejecting)
+            && bound state "permission.prompt.fullscreen" event
+          then (state, `Key (`ASCII 'F', [ `Ctrl ]), true)
+          else if bound state "app.exit" event then
+            if Tui_notty.is_ctrl 'c' event then (state, event, true)
+            else (state, `Key (`ASCII 'D', [ `Ctrl ]), true)
+          else (state, event, false)
+        in
+        if
+          (not translated)
+          && (Tui_notty.is_ctrl 'c' event
+              || Tui_notty.is_ctrl 'd' event
+              || Tui_notty.is_ctrl 'f' event)
+        then (state, Continue)
+        else
+          let live, action =
+            Tui_live.step_term_event ~now (enrich_permission state) event
+          in
+          let state = { state with live } in
+          (match action with
+           | Tui_live.Permission_reply reply ->
+               ( { state with permission_owner = None },
+                 Permission_reply reply )
+           | Tui_live.Permission_view session_id ->
+               (state, Activate_session session_id)
+           | Tui_live.Exit -> (state, Exit)
+           | _ -> (state, Continue))
       else if state.connect_view <> None then
         match state.connect_view with
         | Some view ->
@@ -22544,14 +23010,19 @@ let form_cursor state =
             let inner = max 1 (layout.content_width - (2 * pad)) in
             let form_len =
               List.length
-                (form_lines ~color:false ~width:inner state view)
+                (form_lines ~color:false ~height:(height state)
+                   ~width:inner state view)
             in
             let form_top =
               strip + (height state - strip) - 1 - form_len
             in
+            let origin_rows =
+              match state.form_owner with
+              | Some owner when ask_origin state owner <> None -> 1
+              | _ -> 0
+            in
             let body_top =
-              1
-              + (if view.view_title = "" then 0 else 2)
+              1 + 2 + origin_rows
               + (if Form_present.single view then 0 else 2)
               + 2 (* heading + blank *)
             in
@@ -22559,11 +23030,17 @@ let form_cursor state =
               max 0 (min x (width state - 1))
             in
             if Form_present.textual field then
+              let text_lines = String.split_on_char '\n' view.text in
+              let last =
+                match List.rev text_lines with
+                | last :: _ -> last
+                | [] -> ""
+              in
               Some
                 ( clamp_x
                     (layout.tabs_width + pad + 1 + 3
-                    + Tui.text_width view.text),
-                  form_top + body_top )
+                    + Tui.text_width last),
+                  form_top + body_top + List.length text_lines - 1 )
             else if view.editing && Form_present.has_custom field
             then
               let rows = Form_present.rows_of view field in

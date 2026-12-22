@@ -4225,9 +4225,9 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
           ~default:(Session.id (Tui_app.tui !state).Tui.session)
       in
       state := Tui_app.set_form_owner !state (Some owner);
-      let in_owner () =
-        Session.id (Tui_app.tui !state).Tui.session = owner
-      in
+      (* form.rs SessionForms: the form shows (and takes keys)
+         in the asker's session and every ancestor of it *)
+      let in_owner () = Tui_app.form_visible_for !state owner in
       let overlay_open () =
         !state.dialog <> None || !state.panel <> None
         || !state.connect_view <> None
@@ -4252,7 +4252,8 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
         let inner = max 1 (layout.content_width - (2 * pad)) in
         let form_len =
           List.length
-            (Tui_app.form_lines ~color:false ~width:inner !state !view)
+            (Tui_app.form_lines ~color:false
+               ~height:(Tui_app.height !state) ~width:inner !state !view)
         in
         let form_top =
           strip + (Tui_app.height !state - strip) - 1 - form_len
@@ -4287,8 +4288,8 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               navigate event;
               wait ()
           | Some (`Hover (x, y)) ->
-              let next, outcome =
-                Tui_app.form_mouse_step !state `Drag ~x ~y
+              let next, outcome, _action =
+                Tui_app.form_mouse_step_action !state `Drag ~x ~y
               in
               state := next;
               (match Tui_app.form_prompt_of !state with
@@ -4306,10 +4307,14 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               (* form.tsx mouse: option hover/down selects, up
                  confirms; tab up switches (see
                  Tui_app.form_mouse_step) *)
-              let next, outcome =
-                Tui_app.form_mouse_step !state kind ~x ~y
+              let next, outcome, action =
+                Tui_app.form_mouse_step_action !state kind ~x ~y
               in
               state := next;
+              (match action with
+               | Some action ->
+                   ignore (!execute_action_ref ~idle:false action)
+               | None -> ());
               (match Tui_app.form_prompt_of !state with
                | Some current -> view := current
                | None -> ());
@@ -4326,10 +4331,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               paste_buffer := "";
               if text = "" then wait ()
               else
-                let next, outcome =
-                  Form_present.step_view !view
-                    (Form_present.Char_key text)
-                in
+                let next, outcome = Form_present.paste_view !view text in
                 view := next;
                 (match outcome with
                  | Some outcome -> finish outcome
@@ -4344,7 +4346,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                      if
                        Tui_notty.is_return event
                        || Tui_notty.is_newline event
-                     then Some " "
+                     then Some "\n"
                      else Tui_notty.text_of_event event
                    in
                    match text with
@@ -4352,13 +4354,96 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                    | None -> ());
               wait ())
           | Some (#Notty.Unescape.event as event)
+            when in_owner () && not (overlay_open ())
+                 && Tui_app.leader_pending !state
+                 &&
+                 let key =
+                   match Tui_notty.text_of_event event with
+                   | Some _ as text -> text
+                   | None -> Tui_app.event_key_string event
+                 in
+                 (match key with
+                  | Some key ->
+                      List.mem "app.exit"
+                        (Tui_keybind.leader_commands
+                           !state.screens.keybinds key)
+                  | None -> false)
+                 && not !view.editing
+                 && not
+                      (match Form_present.current_field !view with
+                       | Some field -> Form_present.textual field
+                       | None -> false) ->
+              (* form.rs plain layer app.exit dismisses the form;
+                 <leader>q must not exit the app under it *)
+              state := Tui_app.clear_leader !state;
+              finish Form_present.Cancelled
+          | Some (#Notty.Unescape.event as event)
+            when in_owner () && not (overlay_open ())
+                 && Tui_app.bound !state "prompt.paste" event
+                 && not (Form_present.confirm !view) ->
+              (* form.rs prompt.paste: clipboard text into the
+                 textarea/custom row, never a pick *)
+              (match Prompt_attach.read_clipboard_result () with
+               | Prompt_attach.Clipboard_content
+                   (Prompt_attach.Text text) ->
+                   let text =
+                     (* strip_ansi + \r\n/\r -> \n (form.rs) *)
+                     let text = Tui_util.strip_ansi text in
+                     let buf = Buffer.create (String.length text) in
+                     let rec go i =
+                       if i < String.length text then
+                         if text.[i] = '\r' then (
+                           Buffer.add_char buf '\n';
+                           go
+                             (if
+                                i + 1 < String.length text
+                                && text.[i + 1] = '\n'
+                              then i + 2
+                              else i + 1))
+                         else (
+                           Buffer.add_char buf text.[i];
+                           go (i + 1))
+                     in
+                     go 0;
+                     Buffer.contents buf
+                   in
+                   let next, outcome =
+                     Form_present.paste_view !view text
+                   in
+                   view := next;
+                   (match outcome with
+                    | Some outcome -> finish outcome
+                    | None -> wait ())
+               | _ -> wait ())
+          | Some (#Notty.Unescape.event as event)
             when (not (in_owner ())) || overlay_open ()
                  || Tui_app.form_navigation_key !state event ->
               navigate event;
               wait ()
           | Some (#Notty.Unescape.event as event) ->
+              (* form.rs layers through the keybind config:
+                 prompt.clear (ctrl+c) owns the editing/textual
+                 layer, app.exit (ctrl+c/ctrl+d) the plain layer;
+                 rebound/none stops the defaults working *)
+              let textual =
+                match Form_present.current_field !view with
+                | Some field -> Form_present.textual field
+                | None -> false
+              in
               let key =
-                if Tui_app.event_key_string event = Some "shift+tab"
+                if
+                  (!view.editing || textual)
+                  && Tui_app.bound !state "prompt.clear" event
+                then Form_present.Ctrl_c_key
+                else if
+                  (not !view.editing) && not textual
+                  && Tui_app.bound !state "app.exit" event
+                then Form_present.Ctrl_d_key
+                else if
+                  Tui_notty.is_ctrl 'c' event
+                  || Tui_notty.is_ctrl 'd' event
+                then Form_present.Char_key ""
+                else if Tui_app.event_key_string event = Some "shift+tab"
                 then Form_present.Shift_tab_key
                 else
                   match Tui_notty.dialog_key_of_event event with
