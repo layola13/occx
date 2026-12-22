@@ -361,6 +361,67 @@ let logo_right =
 
 let logo_lines = List.map2 (fun l r -> l ^ " " ^ r) logo_left logo_right
 
+(* util/presentation.ts epilogue: printed to stdout after the TUI
+   closes when a session route was active and/or a local update
+   installed. Fixed ANSI palette (dim 90, shadows 235/238), not
+   the theme. [session] is (title already truncated to 50,
+   session id). *)
+let epilogue_text ?session ?updated_version () =
+  match (session, updated_version) with
+  | None, None -> None
+  | _ ->
+      let reset = "\027[0m" and bold = "\027[1m" and dim = "\027[90m" in
+      let draw line fg shadow bg =
+        let buf = Buffer.create (String.length line * 4) in
+        List.iter
+          (fun (_, char) ->
+            if char = "_" then
+              Buffer.add_string buf (bg ^ " " ^ reset)
+            else if char = "^" then
+              Buffer.add_string buf (fg ^ bg ^ "\u{2580}" ^ reset)
+            else if char = "~" then
+              Buffer.add_string buf (shadow ^ "\u{2580}" ^ reset)
+            else if char = " " then Buffer.add_char buf ' '
+            else Buffer.add_string buf (fg ^ char ^ reset))
+          (Tui_util.codepoints line);
+        Buffer.contents buf
+      in
+      let wordmark =
+        List.map2
+          (fun left right ->
+            "  "
+            ^ draw left dim "\027[38;5;235m" "\027[48;5;235m"
+            ^ " "
+            ^ draw right reset "\027[38;5;238m" "\027[48;5;238m")
+          logo_left logo_right
+      in
+      let row label value =
+        "  " ^ dim
+        ^ (label ^ String.make (max 0 (10 - String.length label)) ' ')
+        ^ reset ^ bold ^ value ^ reset
+      in
+      let lines =
+        wordmark @ [ "" ]
+        @ (match updated_version with
+           | Some version ->
+               [
+                 "  " ^ dim ^ "Run " ^ reset ^ bold ^ "opencode" ^ reset
+                 ^ dim ^ " to use " ^ reset ^ bold ^ version ^ reset;
+                 "";
+               ]
+           | None -> [])
+        @
+        match session with
+        | Some (title, session_id) ->
+            [
+              row "Session" title;
+              row "Continue" ("opencode -s " ^ session_id);
+              "";
+            ]
+        | None -> []
+      in
+      Some (String.concat "\n" lines)
+
 let logo_segment ?color state fg bold segment =
   let shadow = Tui_theme.tint state.theme.background_base fg 0.25 in
   let buf = Buffer.create (String.length segment * 2) in

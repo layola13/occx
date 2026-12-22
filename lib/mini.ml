@@ -47,6 +47,7 @@ type options = {
   (* runtime.boot.ts resolveMiniSettings: thinking show, tools hide *)
   thinking_show : bool;
   tools_show : bool;
+  work_spinner : string;
   (* plugin frontend: per-turn token usage in the summary line *)
   show_tokens : bool;
 }
@@ -72,8 +73,18 @@ let default_options =
     turn_summary_show = true;
     thinking_show = true;
     tools_show = false;
+    work_spinner = "block-soft-slide";
     show_tokens = false;
   }
+
+(* config/index.tsx MiniWorkSpinner literals *)
+let work_spinners =
+  [
+    "block-soft-slide"; "block-soft-sweep"; "block-low-comet";
+    "block-low-duet"; "block-shuttle"; "block-bridge"; "block-squeeze";
+    "small-toggle"; "square-toggle"; "grow-shrink"; "quadrant-orbit";
+    "crosshatch"; "density-wave"; "seed";
+  ]
 
 let default_replay_limit = 200
 
@@ -95,6 +106,7 @@ type mini_config = {
   cfg_turn_summary_show : bool option;
   cfg_thinking_show : bool option;
   cfg_tools_show : bool option;
+  cfg_work_spinner : string option;
 }
 
 let empty_mini_config =
@@ -108,6 +120,7 @@ let empty_mini_config =
     cfg_turn_summary_show = None;
     cfg_thinking_show = None;
     cfg_tools_show = None;
+    cfg_work_spinner = None;
   }
 
 (* Some config when the document is a record whose mini section
@@ -153,19 +166,23 @@ let mini_config_of_json = function
           in
           (* work_spinner is schema-checked even though the pure
              renderer does not animate it yet *)
-          (match List.assoc_opt "work_spinner" mini with
-           | None -> ()
-           | Some (Json.String value)
-             when List.mem value
-                    [
-                      "block-soft-slide"; "block-soft-sweep";
-                      "block-low-comet"; "block-low-duet"; "block-shuttle";
-                      "block-bridge"; "block-squeeze"; "small-toggle";
-                      "square-toggle"; "grow-shrink"; "quadrant-orbit";
-                      "crosshatch"; "density-wave"; "seed";
-                    ] ->
-               ()
-           | Some _ -> valid := false);
+          let work_spinner =
+            match List.assoc_opt "work_spinner" mini with
+            | None -> None
+            | Some (Json.String value)
+              when List.mem value
+                     [
+                       "block-soft-slide"; "block-soft-sweep";
+                       "block-low-comet"; "block-low-duet"; "block-shuttle";
+                       "block-bridge"; "block-squeeze"; "small-toggle";
+                       "square-toggle"; "grow-shrink"; "quadrant-orbit";
+                       "crosshatch"; "density-wave"; "seed";
+                     ] ->
+                Some value
+            | Some _ ->
+                valid := false;
+                None
+          in
           let config =
             {
               cfg_replay = bool_field "replay";
@@ -177,6 +194,7 @@ let mini_config_of_json = function
               cfg_turn_summary_show = show_hide "turn_summary";
               cfg_thinking_show = show_hide "thinking";
               cfg_tools_show = show_hide "tools";
+              cfg_work_spinner = work_spinner;
             }
           in
           if !valid then Some config else None
@@ -207,6 +225,7 @@ let merge_mini_config file content =
       pick file.cfg_turn_summary_show content.cfg_turn_summary_show;
     cfg_thinking_show = pick file.cfg_thinking_show content.cfg_thinking_show;
     cfg_tools_show = pick file.cfg_tools_show content.cfg_tools_show;
+    cfg_work_spinner = pick file.cfg_work_spinner content.cfg_work_spinner;
   }
 
 (* handlers/mini.ts: replay = flag ?? config.mini.replay ?? true,
@@ -234,6 +253,7 @@ let apply_mini_config options config ~flag_replay ~flag_replay_limit =
       or_default config.cfg_turn_summary_show options.turn_summary_show;
     thinking_show = or_default config.cfg_thinking_show options.thinking_show;
     tools_show = or_default config.cfg_tools_show options.tools_show;
+    work_spinner = or_default config.cfg_work_spinner options.work_spinner;
   }
 let history_limit = 200
 let textarea_max_rows = 6
@@ -1485,7 +1505,7 @@ let paste_clipboard state =
   | Some (Prompt_attach.Text text) -> paste_text state text
   | None -> state
 
-let submit ?message_id ?admitted_at state =
+let submit ?message_id ?admitted_at ?(mentions = []) state =
   let text = state.input in
   if trim text = "" then
     let message =
@@ -1577,10 +1597,36 @@ let submit ?message_id ?admitted_at state =
     (state, Shell_submit text)
   else begin
     let files = sync_attachments text state.attachments in
+    (* @mention parts (footer.prompt.tsx select): file/reference
+       mentions ride as file parts beside pasted chips, agent
+       mentions as agent parts; a mention whose text was edited
+       away drops out, like syncParts. *)
+    let mentions =
+      List.filter
+        (fun (mention : Tui_input.mention) ->
+          let n = String.length text and m = String.length mention.text in
+          let rec go i =
+            i + m <= n && (String.sub text i m = mention.text || go (i + 1))
+          in
+          m > 0 && go 0)
+        mentions
+    in
+    let mention_files = Prompt_attach.mention_files_json mentions in
+    let files_json =
+      match (Prompt_attach.files_json files, mention_files) with
+      | None, [] -> None
+      | Some files, [] -> Some files
+      | None, mention_files -> Some mention_files
+      | Some files, mention_files -> Some (files @ mention_files)
+    in
+    let agents_json = Prompt_attach.agents_json mentions in
     ignore
       (Session.add_message state.session
          (Message.user ?id:message_id ?time_created:admitted_at
-            ?files:(Prompt_attach.files_json files) text));
+            ?files:files_json
+            ?agents:
+              (if agents_json = [] then None else Some agents_json)
+            text));
     let state =
       push_history
         {

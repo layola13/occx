@@ -60,8 +60,77 @@ type permission_decision = {
   message : string option;
 }
 
+(* footer.prompt.tsx catalog + footer.command.tsx panel data,
+   installed by the host (commands None = not loaded yet, a typed
+   slash submit waits with "loading commands"; providers None =
+   models still loading). *)
+type catalog = {
+  commands : Mini_service.slash_command list option;
+  agents : Agent.info list;
+  references : Mini_service.reference list;
+  providers : Mini_service.catalog_provider list option;
+  variants : string list;
+  find_files : string -> string list;
+}
+
+let empty_catalog =
+  {
+    commands = Some [];
+    agents = [];
+    references = [];
+    providers = None;
+    variants = [];
+    find_files = (fun _ -> []);
+  }
+
+(* the hook receives the current mini state (model/provider for
+   variants); it runs under the engine lock, so it must not call
+   back into the engine *)
+let catalog_hook : (Mini.state -> catalog) ref =
+  ref (fun _ -> empty_catalog)
+
+let set_catalog_hook hook = catalog_hook := hook
+
+(* plugin frontends own their composer/menu surface; the core
+   completion/palette stays out of their way *)
+let completion_enabled = ref true
+
+let set_completion_enabled enabled = completion_enabled := enabled
+
+(* prompt autocomplete menu (footer.prompt.tsx mode/at/query +
+   footer.menu.tsx selection) *)
+type completion = {
+  completion_mode : [ `Slash | `Mention ];
+  at : int; (* byte offset of the / or @ trigger *)
+  query : string;
+  options : Mini_service.completion_option list;
+  menu : Mini_service.menu_state;
+}
+
+type panel_kind =
+  | Panel_command
+  | Panel_agent
+  | Panel_model
+  | Panel_variant
+  | Panel_settings
+  | Panel_queued
+
+(* footer.command.tsx searchable panel *)
+type panel = {
+  panel_kind : panel_kind;
+  panel_query : string;
+  panel_menu : Mini_service.menu_state;
+  panel_entries : Mini_service.panel_entry list; (* query-filtered *)
+  panel_total : int;
+}
+
 type state = {
   mini : Mini.state;
+  completion : completion option;
+  panel : panel option;
+  (* @mention parts selected from the completion menu, carried
+     into the next submit (footer.prompt.tsx draft parts) *)
+  mentions : Tui_input.mention list;
   permission_decisions : permission_decision list;
   queue : Mini_service.queue_state;
   (* Durable admitted prompts (runtime.queue Admit): shown in the
@@ -97,6 +166,10 @@ type action =
   | Status of string
   | Queued of Mini_service.delivery
   | Enqueued
+  | Agent_select of string
+  | Model_select of string * string (* provider, model *)
+  | Variant_select of string option
+  | Setting_changed of string (* settings key; host persists *)
   | Permission_reply of Mini_service.permission_reply
   | Form_reply of Mini_service.form_reply
   | Form_outcome of Form_present.outcome
@@ -105,6 +178,9 @@ type action =
 let create ?options session =
   {
     mini = Mini.create ?options session;
+    completion = None;
+    panel = None;
+    mentions = [];
     queue = Mini_service.empty_queue;
     permission_decisions = [];
     pending = [];
@@ -122,6 +198,9 @@ let create ?options session =
 let of_mini mini =
   {
     mini;
+    completion = None;
+    panel = None;
+    mentions = [];
     queue = Mini_service.empty_queue;
     permission_decisions = [];
     pending = [];
@@ -314,7 +393,8 @@ let begin_prompt ?(now = Unix.gettimeofday ()) state
   in
   let mini, _ =
     Mini.submit ?message_id:prompt.Mini_service.message_id
-      ?admitted_at:prompt.Mini_service.admitted_at mini
+      ?admitted_at:prompt.Mini_service.admitted_at
+      ~mentions:prompt.Mini_service.mentions mini
   in
   let mini =
     {
@@ -477,6 +557,7 @@ let rec promote_next_locals state =
       let prompt =
         Mini_service.prompt ~delivery:next.Mini_service.delivery
           ~files:next.Mini_service.files
+          ~mentions:next.Mini_service.mentions
           ~message_id:next.Mini_service.message_id
           ~admitted_at:next.Mini_service.admitted_at next.text
       in
@@ -550,6 +631,10 @@ let interrupt_turn state =
 
 (* --- submit / queue --- *)
 
+(* settings panel opener, installed below once the panel state
+   machine is defined (submit_text precedes it) *)
+let open_settings_panel : (state -> state) ref = ref (fun state -> state)
+
 let submit_text state ?delivery ?(shell = false) ?files text =
   let files =
     match files with
@@ -558,8 +643,14 @@ let submit_text state ?delivery ?(shell = false) ?files text =
         if shell then []
         else Mini.sync_attachments text state.mini.Mini.attachments
   in
+  let mentions = if shell then [] else state.mentions in
   let state =
-    { state with mini = { state.mini with Mini.attachments = [] } }
+    {
+      state with
+      mentions = [];
+      completion = None;
+      mini = { state.mini with Mini.attachments = [] };
+    }
   in
   (* /settings and /editor are local footer actions, never model
      prompts (footer.prompt.tsx slash actions). *)
@@ -571,8 +662,10 @@ let submit_text state ?delivery ?(shell = false) ?files text =
       { state.mini with Mini.input = text; cursor = 0; mode = Mini.Normal }
     in
     let mini, _ = Mini.submit mini in
-    ( { state with mini },
-      if Mini.is_settings_command text then Settings else Editor )
+    let state = { state with mini } in
+    if Mini.is_settings_command text then
+      (!open_settings_panel state, Settings)
+    else (state, Editor)
   else
   (* Catalog slash execution happens at admission, before the
      queue decision, so a mid-turn command admits its expanded
@@ -580,6 +673,30 @@ let submit_text state ?delivery ?(shell = false) ?files text =
      the literal "/name args". *)
   let expansion =
     if
+      (not shell)
+      && (!catalog_hook state.mini).commands = None
+      && (match parse_slash_head text with
+          | Some (name, _) ->
+              not
+                (List.mem name
+                   [ "editor"; "settings"; "new"; "compact"; "exit";
+                     "quit"; "q" ])
+          | None -> false)
+    then
+      (* parseSlashCommand pending: catalog not loaded yet *)
+      `Handled
+        ( {
+            state with
+            mini =
+              {
+                state.mini with
+                Mini.input = text;
+                cursor = List.length (Mini.codepoints text);
+                notice = "loading commands";
+              };
+          },
+          Status "loading commands" )
+    else if
       shell || Mini.is_new_command text || Mini.is_compact_command text
       || Mini.is_exit_command text
     then `Text (state, text)
@@ -643,7 +760,7 @@ let submit_text state ?delivery ?(shell = false) ?files text =
   match expansion with
   | `Handled result -> result
   | `Text (state, text) ->
-  let prompt = Mini_service.prompt ~shell ~files ?delivery text in
+  let prompt = Mini_service.prompt ~shell ~files ~mentions ?delivery text in
   match Mini_service.submit_decision state.queue prompt with
   | Mini_service.Ignore ->
       let message =
@@ -664,6 +781,7 @@ let submit_text state ?delivery ?(shell = false) ?files text =
           delivery;
           admitted_at = Message.now_ms ();
           files;
+          mentions;
         }
       in
       !pending_admit_hook
@@ -941,6 +1059,147 @@ let blocker_status = function
   | Form_blocker -> "awaiting form"
   | Prompt_blocker -> ""
 
+(* footer.menu.tsx tones over the mini theme *)
+let style_menu_line state (tone, line) =
+  let mini = state.mini in
+  let theme =
+    if mini.Mini.options.mono then
+      Mini_service.mono_theme Tui_theme.Dark
+    else Mini_service.default_theme
+  in
+  let enabled = Mini.color_enabled mini in
+  match tone with
+  | Mini_service.Menu_active ->
+      Tui_theme.style ~enabled ~fg:theme.action_focused_text
+        ~bg:theme.action_focused_bg ~bold:true line
+  | Mini_service.Menu_header ->
+      Tui_theme.style ~enabled ~fg:theme.muted ~bold:true line
+  | Mini_service.Menu_title ->
+      Tui_theme.style ~enabled ~fg:theme.text ~bold:true line
+  | Mini_service.Menu_search ->
+      Tui_theme.style ~enabled ~fg:theme.formfield_focused_text line
+  | Mini_service.Menu_empty ->
+      Tui_theme.style ~enabled ~fg:theme.muted line
+  | Mini_service.Menu_border ->
+      Tui_theme.style ~enabled ~fg:theme.shade line
+  | Mini_service.Menu_normal ->
+      Tui_theme.style ~enabled ~fg:theme.formfield_text line
+
+let panel_title = function
+  | Panel_command -> "Commands"
+  | Panel_agent -> "Select agent"
+  | Panel_model -> "Select model"
+  | Panel_variant -> "Select variant"
+  | Panel_settings -> "Settings"
+  | Panel_queued -> "Pending prompts"
+
+let panel_limit = function
+  | Panel_queued -> Mini_service.subagent_list_rows
+  | _ -> Mini_service.panel_list_rows
+
+let panel_empty state = function
+  | Panel_command -> "No results found"
+  | Panel_agent -> "No agents found"
+  | Panel_model ->
+      Mini_service.model_menu_empty
+        ~loaded:((!catalog_hook state.mini).providers <> None)
+  | Panel_variant -> "No results found"
+  | Panel_settings -> "No settings found"
+  | Panel_queued ->
+      ignore state;
+      "No pending prompts"
+
+let panel_footer_lines ~width ~height state panel =
+  let mono = state.mini.Mini.options.mono in
+  let grouped =
+    match panel.panel_kind with
+    | Panel_command | Panel_model | Panel_settings ->
+        String.trim panel.panel_query = ""
+    | Panel_agent | Panel_variant | Panel_queued -> false
+  in
+  let count_visible =
+    match panel.panel_kind with
+    | Panel_command | Panel_settings -> false
+    | _ -> true
+  in
+  let hint =
+    match panel.panel_kind with
+    | Panel_settings -> Some "left/right change"
+    | Panel_queued ->
+        let selected =
+          List.nth_opt panel.panel_entries panel.panel_menu.selected
+        in
+        let enter =
+          match selected with
+          | Some entry when entry.item.footer = Some "steering" ->
+              "enter queue"
+          | _ -> "enter steer"
+        in
+        Some (enter ^ " · ctrl+d delete · ctrl+u undo")
+    | _ -> None
+  in
+  let entries =
+    if panel.panel_kind = Panel_model
+       && String.trim panel.panel_query <> ""
+    then
+      List.map
+        (fun (entry : Mini_service.panel_entry) ->
+          {
+            entry with
+            Mini_service.item =
+              { entry.item with footer = Some entry.item.category };
+          })
+        panel.panel_entries
+    else panel.panel_entries
+  in
+  let rows =
+    match panel.panel_kind with
+    | Panel_queued ->
+        Mini_service.menu_rows panel.panel_menu
+          (List.length panel.panel_entries)
+    | _ -> panel_limit panel.panel_kind
+  in
+  let lines, _limit, _search_row =
+    Mini_service.panel_lines ~width ~height ~mono
+      ~title:(panel_title panel.panel_kind) ~count_visible
+      ~query:panel.panel_query
+      ~count:(List.length panel.panel_entries) ~total:panel.panel_total
+      ~placeholder:"Search" ~hint ~grouped
+      ~empty:(panel_empty state panel.panel_kind)
+      ~selected:panel.panel_menu.selected
+      ~offset:panel.panel_menu.offset
+      ~limit:(panel_limit panel.panel_kind) ~rows entries
+  in
+  List.map (style_menu_line state) lines
+
+let completion_footer_lines ~width ~height state completion =
+  let mono = state.mini.Mini.options.mono in
+  let menu_width =
+    max 0 (width - if width < Mini_service.footer_compact_width then 2 else 4)
+  in
+  let items =
+    List.map
+      (fun option ->
+        let display =
+          match option with
+          | Mini_service.Mention_option candidate
+            when candidate.kind = Mini_service.Mention_file ->
+              Mini_service.file_display ~width:menu_width candidate
+          | _ -> Mini_service.completion_display option
+        in
+        Mini_service.menu_item ~display ~value:""
+          ?description:(Mini_service.completion_description option) ())
+      completion.options
+  in
+  let _padding, _textarea, menu_rows =
+    Mini_service.footer_prompt_layout ~height ~lines:1
+      ~options:(max 1 (List.length items)) ~status_rows:1
+  in
+  Mini_service.menu_lines ~width ~mono ~grouped:false
+    ~empty:"No matching items" ~selected:completion.menu.selected
+    ~offset:completion.menu.offset ~rows:menu_rows items
+  |> List.map (style_menu_line state)
+
 let footer_lines ~width ~height state =
   let statusline_with status =
     Mini.statusline ~width
@@ -958,17 +1217,43 @@ let footer_lines ~width ~height state =
       in
       lines @ [ statusline_with (blocker_status Form_blocker) ]
   | Prompt_blocker -> (
-      match Mini_service.pending_label state.pending with
-      | Some label ->
-          Mini.prompt_lines ~width ~height state.mini
-          @ [ statusline_with label ]
-      | None -> Mini.footer_lines ~width ~height state.mini)
+      match state.panel with
+      | Some panel -> panel_footer_lines ~width ~height state panel
+      | None -> (
+          match state.completion with
+          | Some completion ->
+              (* menu replaces the statusline (footer.view.tsx) *)
+              Mini.prompt_lines ~width ~height state.mini
+              @ completion_footer_lines ~width ~height state completion
+          | None -> (
+              match Mini_service.pending_label state.pending with
+              | Some label ->
+                  Mini.prompt_lines ~width ~height state.mini
+                  @ [ statusline_with label ]
+              | None -> Mini.footer_lines ~width ~height state.mini)))
 
 (* (row, col) of the insertion point within footer_lines, when
-   the footer has a text input (prompt, textual/custom form). *)
+   the footer has a text input (prompt, panel search, textual/
+   custom form). *)
 let footer_cursor ~width ~height state =
   match footer_view state with
-  | Prompt_blocker -> Some (Mini.prompt_cursor ~width ~height state.mini)
+  | Prompt_blocker -> (
+      match state.panel with
+      | Some panel ->
+          let compact, _frame, _limit =
+            Mini_service.panel_layout ~height
+              ~limit:(panel_limit panel.panel_kind) ()
+          in
+          let pad =
+            if width < Mini_service.footer_compact_width
+               || state.mini.Mini.options.mono
+            then 1
+            else 2
+          in
+          Some
+            ( (if compact then 1 else 3),
+              pad + Mini.text_width panel.panel_query )
+      | None -> Some (Mini.prompt_cursor ~width ~height state.mini))
   | Permission_blocker -> None
   | Form_blocker -> (
       match state.form_view with
@@ -1173,6 +1458,696 @@ let step_form_view state key =
 (* [async]: the turn runs on another thread, so Interrupt only
    signals (the engine interrupts the session and the turn thread
    settles); the synchronous loop settles in place. *)
+(* --- prompt completion + command palette panels --- *)
+
+let byte_cursor (mini : Mini.state) =
+  Mini.codepoints mini.input
+  |> List.filteri (fun i _ -> i < mini.cursor)
+  |> List.fold_left (fun acc char -> acc + String.length char) 0
+
+let codepoint_cursor text byte =
+  List.length (Mini.codepoints (String.sub text 0 byte))
+
+(* footer.prompt.tsx refresh(): slash trigger wins; a live slash
+   menu follows its trigger or hides; a live mention menu hides
+   when the cursor leaves the span or whitespace enters it;
+   otherwise a mention trigger opens the menu. Selection resets
+   when mode/at/query changes (query effect), else reconciles. *)
+let refresh_completion state =
+  if not !completion_enabled then { state with completion = None }
+  else
+  let mini = state.mini in
+  let cursor = byte_cursor mini in
+  let catalog = !catalog_hook mini in
+  let open_menu mode at query options =
+    let menu =
+      match state.completion with
+      | Some current
+        when current.completion_mode = mode && current.at = at
+             && current.query = query ->
+          Mini_service.menu_reconcile current.menu (List.length options)
+      | _ -> Mini_service.menu_create ()
+    in
+    {
+      state with
+      completion =
+        Some { completion_mode = mode; at; query; options; menu };
+    }
+  in
+  let slash = Mini_service.slash_query mini.input cursor in
+  match (state.completion, slash) with
+  | Some { completion_mode = `Slash; _ }, None ->
+      { state with completion = None }
+  | _, Some (at, query) ->
+      open_menu `Slash at query
+        (Mini_service.slash_candidates ~query catalog.commands)
+  | Some { completion_mode = `Mention; at; _ }, None ->
+      let span =
+        if cursor > at then
+          String.sub mini.input at (cursor - at)
+        else ""
+      in
+      if cursor <= at || String.exists (fun c -> c = ' ' || c = '\t' || c = '\n' || c = '\r') span
+      then { state with completion = None }
+      else
+        let query = String.sub span 1 (String.length span - 1) in
+        open_menu `Mention at query
+          (Mini_service.mention_options ~width:1000 ~query ~agents:catalog.agents
+             ~files:
+               (catalog.find_files
+                  (Tui_util.strip_file_line_range query))
+             ~references:catalog.references)
+  | None, None -> (
+      match Mini_service.mention_query mini.input cursor with
+      | None -> state
+      | Some (at, query) ->
+          open_menu `Mention at query
+            (Mini_service.mention_options ~width:1000 ~query ~agents:catalog.agents
+               ~files:
+                 (catalog.find_files
+                    (Tui_util.strip_file_line_range query))
+               ~references:catalog.references))
+
+(* cancelAutocomplete: deletes the trigger span, hides the menu *)
+let cancel_completion state =
+  match state.completion with
+  | None -> state
+  | Some completion ->
+      let mini = state.mini in
+      let cursor = byte_cursor mini in
+      let input =
+        String.sub mini.input 0 completion.at
+        ^ String.sub mini.input cursor (String.length mini.input - cursor)
+      in
+      {
+        state with
+        completion = None;
+        mini =
+          {
+            mini with
+            Mini.input;
+            cursor = codepoint_cursor input completion.at;
+          };
+      }
+
+let completion_move state dir =
+  match state.completion with
+  | None -> state
+  | Some completion ->
+      {
+        state with
+        completion =
+          Some
+            {
+              completion with
+              menu =
+                Mini_service.menu_move completion.menu
+                  (List.length completion.options) dir;
+            };
+      }
+
+(* select() for a mention: replace @query with @value plus a
+   trailing space unless one follows; the part rides in
+   [mentions] (file/reference/agent), replacing a prior file
+   part with the same url. *)
+let select_mention state completion (candidate : Mini_service.mention_candidate) =
+  let mini = state.mini in
+  let cursor = byte_cursor mini in
+  let after =
+    String.sub mini.input cursor (String.length mini.input - cursor)
+  in
+  let append =
+    "@" ^ candidate.value
+    ^ if String.length after > 0 && after.[0] = ' ' then "" else " "
+  in
+  let input =
+    String.sub mini.input 0 completion.at ^ append ^ after
+  in
+  let start = codepoint_cursor input completion.at in
+  let text = "@" ^ candidate.value in
+  let mention : Tui_input.mention =
+    {
+      kind =
+        (match candidate.kind with
+         | Mini_service.Mention_agent -> Tui_input.Agent
+         | Mini_service.Mention_file -> Tui_input.File
+         | Mini_service.Mention_reference -> Tui_input.Reference);
+      name = candidate.value;
+      start;
+      stop = start + List.length (Mini.codepoints text);
+      text;
+      path = candidate.path;
+    }
+  in
+  let mentions =
+    List.filter
+      (fun (existing : Tui_input.mention) ->
+        not
+          (existing.kind = mention.kind && existing.name = mention.name
+          && existing.path = mention.path))
+      state.mentions
+    @ [ mention ]
+  in
+  {
+    state with
+    completion = None;
+    mentions;
+    mini =
+      {
+        mini with
+        Mini.input;
+        cursor = start + List.length (Mini.codepoints append);
+      };
+  }
+
+(* expand(): tab on a directory mention completes the path and
+   reopens the menu on it *)
+let expand_mention state completion (candidate : Mini_service.mention_candidate) =
+  let mini = state.mini in
+  let cursor = byte_cursor mini in
+  let input =
+    String.sub mini.input 0 completion.at
+    ^ "@" ^ candidate.value
+    ^ String.sub mini.input cursor (String.length mini.input - cursor)
+  in
+  let state =
+    {
+      state with
+      mini =
+        {
+          mini with
+          Mini.input;
+          cursor =
+            codepoint_cursor input
+              (completion.at + 1 + String.length candidate.value);
+        };
+    }
+  in
+  refresh_completion state
+
+let panel_all_entries state kind =
+  let catalog = !catalog_hook state.mini in
+  let entry_of_item action (item : Mini_service.menu_item) =
+    { Mini_service.item; action }
+  in
+  match kind with
+  | Panel_command ->
+      Mini_service.command_panel_entries ~subagents:None
+        ~queued_count:(List.length state.pending)
+        ~queued_keywords:
+          (String.concat " "
+             (List.map
+                (fun (queued : Mini_service.queued_prompt) -> queued.text)
+                state.pending))
+        ~variants:catalog.variants ~variant_cycle:"ctrl+t"
+        ~clear_shortcut:(Some "ctrl+l")
+  | Panel_agent ->
+      Mini_service.agent_menu ~current:(Some state.mini.Mini.agent)
+        catalog.agents
+      |> List.map (entry_of_item "agent.select")
+  | Panel_model ->
+      let current =
+        if state.mini.Mini.model = "" then None
+        else
+          Some
+            {
+              Model_ref.provider_id = state.mini.Mini.provider;
+              model_id = state.mini.Mini.model;
+              variant = state.mini.Mini.variant;
+            }
+      in
+      Mini_service.model_menu ~current
+        (Option.value catalog.providers ~default:[])
+      |> List.map (entry_of_item "model.select")
+  | Panel_variant ->
+      Mini_service.variant_menu ~current:state.mini.Mini.variant
+        catalog.variants
+      |> List.map (entry_of_item "variant.select")
+  | Panel_settings ->
+      Mini_service.settings_panel_entries state.mini.Mini.options
+  | Panel_queued -> Mini_service.queued_panel_entries state.pending
+
+let open_panel state kind =
+  let entries = panel_all_entries state kind in
+  let menu = Mini_service.menu_create ~limit:(panel_limit kind) () in
+  (* isCurrent reveal for agent/model/variant *)
+  let menu =
+    match kind with
+    | Panel_agent | Panel_model | Panel_variant -> (
+        match
+          let rec find index = function
+            | [] -> None
+            | (entry : Mini_service.panel_entry) :: _
+              when entry.item.current ->
+                Some index
+            | _ :: rest -> find (index + 1) rest
+          in
+          find 0 entries
+        with
+        | Some index ->
+            Mini_service.menu_reveal menu (List.length entries) index
+        | None -> menu)
+    | _ -> menu
+  in
+  {
+    state with
+    completion = None;
+    panel =
+      Some
+        {
+          panel_kind = kind;
+          panel_query = "";
+          panel_menu = menu;
+          panel_entries = entries;
+          panel_total = List.length entries;
+        };
+  }
+
+let () =
+  open_settings_panel := fun state -> open_panel state Panel_settings
+
+let refresh_panel state =
+  match state.panel with
+  | None -> state
+  | Some panel ->
+      let all = panel_all_entries state panel.panel_kind in
+      let entries = Mini_service.match_panel panel.panel_query all in
+      {
+        state with
+        panel =
+          Some
+            {
+              panel with
+              panel_entries = entries;
+              panel_total = List.length all;
+              panel_menu =
+                Mini_service.menu_reconcile panel.panel_menu
+                  (List.length entries);
+            };
+      }
+
+let close_panel state = { state with panel = None }
+
+(* footerStatus (footer.view.tsx): running/idle, agent, model
+   [variant], pending count *)
+let footer_status state =
+  let mini = state.mini in
+  let separator = if mini.Mini.options.mono then " - " else " · " in
+  let details =
+    [
+      (if is_running state then "running" else "idle");
+      "agent " ^ mini.Mini.agent;
+    ]
+    @ (if mini.Mini.model <> "" then
+         [
+           mini.Mini.model
+           ^ match mini.Mini.variant with
+             | Some variant -> " " ^ variant
+             | None -> "";
+         ]
+       else [])
+    @
+    if state.pending <> [] then
+      [ string_of_int (List.length state.pending) ^ " pending" ]
+    else []
+  in
+  String.concat separator details
+
+(* select() slash branch + submitPrompt: editor/settings are
+   local actions; new/exit replace the whole draft; other slash
+   commands replace the head and submit at once (shell mode only
+   inserts). *)
+let select_completion state ~delivery =
+  match state.completion with
+  | None -> (state, Continue)
+  | Some completion -> (
+      match List.nth_opt completion.options completion.menu.selected with
+      | None -> (state, Continue)
+      | Some (Mini_service.Mention_option candidate) ->
+          (select_mention state completion candidate, Continue)
+      | Some (Slash_option { name; action; _ }) -> (
+          let mini = state.mini in
+          match action with
+          | Some `Editor ->
+              (* resolveEditorSlashValue: draft becomes the
+                 /editor arguments *)
+              let arguments =
+                match parse_slash_head mini.Mini.input with
+                | Some (head, arguments)
+                  when String.lowercase_ascii head = "editor" ->
+                    arguments
+                | _ -> mini.Mini.input
+              in
+              ( {
+                  state with
+                  completion = None;
+                  mini =
+                    {
+                      mini with
+                      Mini.input = arguments;
+                      cursor = List.length (Mini.codepoints arguments);
+                    };
+                },
+                Editor )
+          | Some `Settings when mini.Mini.mode <> Mini.Shell ->
+              (open_panel (cancel_completion state) Panel_settings, Settings)
+          | _ ->
+              let shell = mini.Mini.mode = Mini.Shell in
+              let head = parse_slash_head mini.Mini.input in
+              let local =
+                (not shell)
+                && (name = "new" || Mini.is_exit_command ("/" ^ name))
+              in
+              let separator =
+                if
+                  (not shell) && not local && head <> None
+                  &&
+                  let text = mini.Mini.input in
+                  match head with
+                  | Some (head_name, _) ->
+                      let at = 1 + String.length head_name in
+                      at < String.length text
+                      && (text.[at] = ' ' || text.[at] = '\t'
+                         || text.[at] = '\n' || text.[at] = '\r')
+                  | None -> false
+                then ""
+                else " "
+              in
+              let inserted = "/" ^ name ^ separator in
+              let cursor = byte_cursor mini in
+              let delete_to =
+                if shell || head = None then cursor
+                else if local then String.length mini.Mini.input
+                else
+                  match head with
+                  | Some (head_name, _) -> 1 + String.length head_name
+                  | None -> cursor
+              in
+              let input =
+                inserted
+                ^ String.sub mini.Mini.input delete_to
+                    (String.length mini.Mini.input - delete_to)
+              in
+              let state =
+                {
+                  state with
+                  completion = None;
+                  leader = false;
+                  mini =
+                    {
+                      mini with
+                      Mini.input;
+                      cursor = List.length (Mini.codepoints inserted);
+                    };
+                }
+              in
+              if shell then (state, Continue)
+              else
+                let state =
+                  {
+                    state with
+                    mini =
+                      {
+                        state.mini with
+                        Mini.input = "";
+                        cursor = 0;
+                        mode = Mini.Normal;
+                        notice = "";
+                      };
+                  }
+                in
+                submit_text state ~delivery input))
+
+(* tab complete: directory mention expands, anything else selects;
+   an empty slash menu just hides (autocomplete.complete) *)
+let complete_completion state ~delivery =
+  match state.completion with
+  | None -> (state, Continue)
+  | Some completion -> (
+      match List.nth_opt completion.options completion.menu.selected with
+      | Some (Mini_service.Mention_option candidate)
+        when candidate.directory ->
+          (expand_mention state completion candidate, Continue)
+      | None when completion.completion_mode = `Slash ->
+          ({ state with completion = None }, Continue)
+      | _ -> select_completion state ~delivery)
+
+let panel_select state entry =
+  let mini = state.mini in
+  match entry.Mini_service.action with
+  | "agent" -> (open_panel state Panel_agent, Continue)
+  | "model" -> (open_panel state Panel_model, Continue)
+  | "variant.list" -> (open_panel state Panel_variant, Continue)
+  | "settings" -> (!open_settings_panel state, Settings)
+  | "queued" -> (open_panel state Panel_queued, Continue)
+  | "editor" -> (close_panel state, Editor)
+  | "status" ->
+      ( {
+          (close_panel state) with
+          mini = { mini with Mini.notice = footer_status state };
+        },
+        Status (footer_status state) )
+  | "variant.cycle" ->
+      let catalog = !catalog_hook mini in
+      let variant =
+        Mini_service.cycle_variant mini.Mini.variant catalog.variants
+      in
+      ( {
+          (close_panel state) with
+          mini = { mini with Mini.variant };
+        },
+        Variant_select variant )
+  | "clear" -> (close_panel state, Clear_screen)
+  | "exit" ->
+      let state, _ = close (close_panel state) in
+      (state, Exit)
+  | "slash" ->
+      (* onCommand/onNew submitText("/name") *)
+      let text = "/" ^ entry.item.value in
+      let state =
+        {
+          (close_panel state) with
+          mini =
+            { mini with Mini.input = ""; cursor = 0; notice = "" };
+        }
+      in
+      submit_text state text
+  | "agent.select" ->
+      ( {
+          (close_panel state) with
+          mini = { mini with Mini.agent = entry.item.value };
+        },
+        Agent_select entry.item.value )
+  | "model.select" -> (
+      match String.index_opt entry.item.value '/' with
+      | None -> (close_panel state, Continue)
+      | Some split ->
+          let provider = String.sub entry.item.value 0 split in
+          let model =
+            String.sub entry.item.value (split + 1)
+              (String.length entry.item.value - split - 1)
+          in
+          ( {
+              (close_panel state) with
+              mini =
+                { mini with Mini.provider; model; variant = None };
+            },
+            Model_select (provider, model) ))
+  | "variant.select" ->
+      let variant =
+        if entry.item.value = "" then None else Some entry.item.value
+      in
+      ( {
+          (close_panel state) with
+          mini = { mini with Mini.variant };
+        },
+        Variant_select variant )
+  | "queued.select" ->
+      (* enter toggles steer <-> queue *)
+      let queued =
+        List.find_opt
+          (fun (item : Mini_service.queued_prompt) ->
+            item.message_id = entry.item.value)
+          state.pending
+      in
+      (match queued with
+       | None -> (refresh_panel state, Continue)
+       | Some queued ->
+           let state =
+             match queued.delivery with
+             | Mini_service.Queue -> steer_pending state queued.message_id
+             | Mini_service.Steer -> queue_pending state queued.message_id
+           in
+           (close_panel state, Queued queued.delivery))
+  | action when String.length action > 8 && String.sub action 0 8 = "setting:" ->
+      let key = String.sub action 8 (String.length action - 8) in
+      let options =
+        Mini_service.apply_setting mini.Mini.options key 1
+      in
+      ( refresh_panel
+          {
+            state with
+            mini =
+              { mini with Mini.options; notice = "settings updated" };
+          },
+        Setting_changed key )
+  | _ -> (close_panel state, Continue)
+
+(* createSearchablePanelController keyboard + per-panel onKey *)
+let step_panel state panel key =
+  let count = List.length panel.panel_entries in
+  let with_menu menu =
+    { state with panel = Some { panel with panel_menu = menu } }
+  in
+  let move dir =
+    ( with_menu (Mini_service.menu_move panel.panel_menu count dir),
+      Continue )
+  in
+  let reveal index =
+    ( with_menu (Mini_service.menu_reveal panel.panel_menu count index),
+      Continue )
+  in
+  let set_query query =
+    let state =
+      {
+        state with
+        panel =
+          Some
+            {
+              panel with
+              panel_query = query;
+              panel_menu =
+                Mini_service.menu_create
+                  ~limit:(panel_limit panel.panel_kind) ();
+            };
+      }
+    in
+    (refresh_panel state, Continue)
+  in
+  match key with
+  | Mini.Escape | Mini.Ctrl_c -> (close_panel state, Continue)
+  | Mini.Up | Mini.Ctrl_p -> move (-1)
+  | Mini.Down | Mini.Ctrl_n -> move 1
+  | Mini.Page_up ->
+      reveal
+        (panel.panel_menu.selected
+        - max 1 (panel.panel_menu.limit - 1))
+  | Mini.Page_down ->
+      reveal
+        (panel.panel_menu.selected
+        + max 1 (panel.panel_menu.limit - 1))
+  | Mini.Home -> reveal 0
+  | Mini.End -> reveal max_int
+  | Mini.Enter -> (
+      match
+        List.nth_opt panel.panel_entries panel.panel_menu.selected
+      with
+      | Some entry -> panel_select state entry
+      | None -> (state, Continue))
+  | Mini.Left when panel.panel_kind = Panel_settings -> (
+      match
+        List.nth_opt panel.panel_entries panel.panel_menu.selected
+      with
+      | Some entry
+        when String.length entry.action > 8
+             && String.sub entry.action 0 8 = "setting:" ->
+          let key =
+            String.sub entry.action 8 (String.length entry.action - 8)
+          in
+          let options =
+            Mini_service.apply_setting state.mini.Mini.options key (-1)
+          in
+          ( refresh_panel
+              {
+                state with
+                mini =
+                  {
+                    state.mini with
+                    Mini.options;
+                    notice = "settings updated";
+                  };
+              },
+            Setting_changed key )
+      | _ -> (state, Continue))
+  | Mini.Right when panel.panel_kind = Panel_settings -> (
+      match
+        List.nth_opt panel.panel_entries panel.panel_menu.selected
+      with
+      | Some entry -> panel_select state entry
+      | None -> (state, Continue))
+  | Mini.Ctrl_u when panel.panel_kind = Panel_queued -> (
+      (* queued_prompt.undo: cancel + restore into the composer *)
+      match
+        List.nth_opt panel.panel_entries panel.panel_menu.selected
+      with
+      | None -> (state, Continue)
+      | Some entry -> (
+          match
+            List.find_opt
+              (fun (item : Mini_service.queued_prompt) ->
+                item.message_id = entry.item.value)
+              state.pending
+          with
+          | None -> (state, Continue)
+          | Some queued ->
+              if
+                state.mini.Mini.mode = Mini.Shell
+                && state.mini.Mini.input <> ""
+              then
+                ( {
+                    state with
+                    mini =
+                      {
+                        state.mini with
+                        Mini.notice =
+                          Mini_service.undo_queued_shell_status;
+                      };
+                  },
+                  Status Mini_service.undo_queued_shell_status )
+              else
+                let state = cancel_pending state queued.message_id in
+                let input =
+                  if state.mini.Mini.input = "" then queued.text
+                  else state.mini.Mini.input ^ "\n\n" ^ queued.text
+                in
+                ( refresh_completion
+                    {
+                      (close_panel state) with
+                      mentions = state.mentions @ queued.mentions;
+                      mini =
+                        {
+                          state.mini with
+                          Mini.input;
+                          cursor =
+                            List.length (Mini.codepoints input);
+                        };
+                    },
+                  Queued queued.delivery )))
+  | Mini.Ctrl_d when panel.panel_kind = Panel_queued -> (
+      match
+        List.nth_opt panel.panel_entries panel.panel_menu.selected
+      with
+      | None -> (state, Continue)
+      | Some entry ->
+          ( refresh_panel (cancel_pending state entry.item.value),
+            Continue ))
+  | Mini.Ctrl_u -> set_query ""
+  | Mini.Backspace ->
+      let query = panel.panel_query in
+      if query = "" then (state, Continue)
+      else
+        let chars = Mini.codepoints query in
+        set_query
+          (String.concat ""
+             (List.filteri (fun i _ -> i < List.length chars - 1) chars))
+  | Mini.Char text -> set_query (panel.panel_query ^ text)
+  | Mini.Paste text ->
+      let text =
+        String.map (fun c -> if c = '\n' || c = '\r' then ' ' else c) text
+      in
+      set_query (panel.panel_query ^ text)
+  | _ -> (state, Continue)
+
 let step_key ?(async = false) state key =
   match footer_view state with
   | Permission_blocker -> step_permission state key
@@ -1180,74 +2155,122 @@ let step_key ?(async = false) state key =
       if state.form_view <> None then step_form_view state key
       else step_form state key
   | Prompt_blocker -> (
-      match key with
-      | Mini.Ctrl_x ->
-          ( {
-              state with
-              leader = true;
-              mini =
-                { state.mini with Mini.notice = "leader: enter to queue" };
-            },
-            Continue )
-      | Mini.Enter when String.trim state.mini.Mini.input <> "" ->
-          (* Enter steers by default; leader+return queues *)
+      match state.panel with
+      | Some panel -> step_panel state panel key
+      | None -> (
           let delivery =
-            if state.leader then Mini_service.Queue else Mini_service.Steer
+            if state.leader then Mini_service.Queue
+            else Mini_service.Steer
           in
-          let text = state.mini.Mini.input in
-          let shell = state.mini.Mini.mode = Mini.Shell in
-          let state =
-            {
-              state with
-              leader = false;
-              mini =
-                {
-                  state.mini with
-                  Mini.input = "";
-                  cursor = 0;
-                  mode = Mini.Normal;
-                  notice = "";
-                };
-            }
-          in
-          submit_text state ~delivery ~shell text
-      | Mini.Enter
-        when state.mini.Mini.input = "" && is_running state
-             && state.pending <> [] ->
-          (* empty Enter while running steers the first queued *)
-          let first = List.hd state.pending in
-          let state = steer_pending { state with leader = false } first.message_id in
-          ( {
-              state with
-              mini =
-                { state.mini with Mini.notice = "steering queued prompt" };
-            },
-            Queued Mini_service.Steer )
-      | _ ->
-          let state = { state with leader = false } in
-          let mini, action = Mini.step state.mini key in
-          let state = { state with mini } in
-          (match action with
-           | Mini.Continue -> (state, Continue)
-           | Mini.Exit ->
-               let state, _ = close state in
-               (state, Exit)
-           | Mini.Submit text -> (state, Submit text)
-           | Mini.Shell_submit text -> (state, Shell_submit text)
-           | Mini.New_session -> (state, New_session)
-           | Mini.Compact -> (state, Compact)
-           | Mini.Settings -> (state, Settings)
-           | Mini.Editor -> (state, Editor)
-           | Mini.Interrupt ->
-               if async then (state, Interrupt)
-               else
-                 let state, _next = interrupt_turn state in
-                 (state, Interrupt)
-           | Mini.Clear_screen -> (state, Clear_screen)
-           | Mini.Command_palette -> (state, Command_palette)
-           | Mini.Agent_cycle -> (state, Agent_cycle)
-           | Mini.Variant_cycle -> (state, Variant_cycle)
-           | Mini.Status message -> (state, Status message)))
+          match (state.completion, key) with
+          | Some _, (Mini.Up | Mini.Ctrl_p) ->
+              (completion_move state (-1), Continue)
+          | Some _, (Mini.Down | Mini.Ctrl_n) ->
+              (completion_move state 1, Continue)
+          | Some _, Mini.Escape -> (cancel_completion state, Continue)
+          | Some _, Mini.Enter ->
+              if state.leader then
+                select_completion { state with leader = false }
+                  ~delivery:Mini_service.Queue
+              else select_completion state ~delivery
+          | Some _, Mini.Tab ->
+              complete_completion { state with leader = false }
+                ~delivery
+          | _ -> (
+              match key with
+              | Mini.Ctrl_x ->
+                  ( {
+                      state with
+                      leader = true;
+                      mini =
+                        {
+                          state.mini with
+                          Mini.notice = "leader: enter to queue";
+                        };
+                    },
+                    Continue )
+              | Mini.Ctrl_p when !completion_enabled ->
+                  (* command.palette.show *)
+                  (open_panel { state with leader = false } Panel_command,
+                   Command_palette)
+              | Mini.Enter
+                when String.trim state.mini.Mini.input <> "" ->
+                  (* Enter steers by default; leader+return queues *)
+                  let text = state.mini.Mini.input in
+                  let shell = state.mini.Mini.mode = Mini.Shell in
+                  let state =
+                    {
+                      state with
+                      leader = false;
+                      completion = None;
+                      mini =
+                        {
+                          state.mini with
+                          Mini.input = "";
+                          cursor = 0;
+                          mode = Mini.Normal;
+                          notice = "";
+                        };
+                    }
+                  in
+                  submit_text state ~delivery ~shell text
+              | Mini.Enter
+                when state.mini.Mini.input = "" && is_running state
+                     && state.pending <> [] ->
+                  (* empty Enter while running steers the first queued *)
+                  let first = List.hd state.pending in
+                  let state =
+                    steer_pending { state with leader = false }
+                      first.message_id
+                  in
+                  ( {
+                      state with
+                      mini =
+                        {
+                          state.mini with
+                          Mini.notice = "steering queued prompt";
+                        };
+                    },
+                    Queued Mini_service.Steer )
+              | _ ->
+                  let state = { state with leader = false } in
+                  let mini, action = Mini.step state.mini key in
+                  let state = { state with mini } in
+                  (match action with
+                   | Mini.Continue ->
+                       (refresh_completion state, Continue)
+                   | Mini.Exit ->
+                       let state, _ = close state in
+                       (state, Exit)
+                   | Mini.Submit text -> (state, Submit text)
+                   | Mini.Shell_submit text -> (state, Shell_submit text)
+                   | Mini.New_session -> (state, New_session)
+                   | Mini.Compact -> (state, Compact)
+                   | Mini.Settings ->
+                       (!open_settings_panel state, Settings)
+                   | Mini.Editor -> (state, Editor)
+                   | Mini.Interrupt ->
+                       if async then (state, Interrupt)
+                       else
+                         let state, _next = interrupt_turn state in
+                         (state, Interrupt)
+                   | Mini.Clear_screen -> (state, Clear_screen)
+                   | Mini.Command_palette ->
+                       (open_panel state Panel_command, Command_palette)
+                   | Mini.Agent_cycle -> (state, Agent_cycle)
+                   | Mini.Variant_cycle ->
+                       (* variant.cycle ctrl+t *)
+                       let catalog = !catalog_hook state.mini in
+                       let variant =
+                         Mini_service.cycle_variant
+                           state.mini.Mini.variant catalog.variants
+                       in
+                       ( {
+                           state with
+                           mini = { state.mini with Mini.variant };
+                         },
+                         Variant_select variant )
+                   | Mini.Status message -> (state, Status message)))))
 
 (* --- synchronous run loop (mock transport in tests) --- *)
 

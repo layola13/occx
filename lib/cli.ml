@@ -16296,39 +16296,6 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                         { state.Mini_live.mini with Mini.agent = next ids };
                     })
           in
-          let show_settings () =
-            Mini_live.engine_update engine (fun state ->
-                let mini = state.Mini_live.mini in
-                {
-                  state with
-                  Mini_live.mini =
-                    {
-                      mini with
-                      Mini.entries =
-                        mini.Mini.entries
-                        @ [
-                            {
-                              Mini.kind = Mini.System;
-                              text =
-                                Printf.sprintf
-                                  "Settings\nverbosity quiet\nthinking \
-                                   %s\ntools %s\nshell_output %s\n\
-                                   turn_summary %s"
-                                  (if options.Mini.thinking_show then "show"
-                                   else "hide")
-                                  (if options.Mini.tools_show then "show"
-                                   else "hide")
-                                  (if options.Mini.shell_output_show then
-                                     "show"
-                                   else "hide")
-                                  (if options.Mini.turn_summary_show then
-                                     "show"
-                                   else "hide"); detail = "";
-                            };
-                          ];
-                    };
-                })
-          in
           (* Windows: console VT raw mode (Enter is CR, ctrl+c
              is a byte); POSIX: the exact termios transform. *)
           let term_mode =
@@ -16565,6 +16532,231 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
             Agent.list ctx.agents
             |> List.filter (fun (agent : Agent.info) ->
                    agent.mode <> Agent.Subagent && not agent.hidden)
+          in
+          (* mini catalog (footer.prompt.tsx catalog event +
+             footer.command.tsx panels): slash commands, mention
+             agents/references/files, model providers and the
+             current model's variants. Built lazily and cached;
+             the file walk is the main TUI's candidate walk,
+             ranked per query like reference completion. *)
+          Mini_live.set_completion_enabled (not plugin_frontend);
+          let mini_catalog_cache = ref None in
+          let mini_file_cache = ref None in
+          Mini_live.set_catalog_hook (fun mini ->
+              match !mini_catalog_cache with
+              | Some catalog ->
+                  let variants =
+                    live_models ()
+                    |> List.find_opt
+                         (fun (model : Models_catalog.model_info) ->
+                           model.provider_id = mini.Mini.provider
+                           && model.id = mini.Mini.model)
+                    |> Option.map (fun (model : Models_catalog.model_info) ->
+                           List.map
+                             (fun (variant : Models_catalog.variant) ->
+                               variant.id)
+                             model.variants)
+                    |> Option.value ~default:[]
+                  in
+                  { catalog with Mini_live.variants }
+              | None ->
+                  let directory = options.Mini.directory in
+                  let commands =
+                    Server_seed.commands_with
+                      ~plugin_commands:ctx.plugin_commands
+                      ~entries:ctx.config_entries
+                      ~mcp_prompts:
+                        (match !mini_mcp_registry with
+                         | Some registry -> Mcp_wiring.prompts registry
+                         | None -> [])
+                      ctx.config
+                    |> List.filter_map (fun command ->
+                           match Json.find "name" command with
+                           | Some (Json.String name) ->
+                               Some
+                                 {
+                                   Mini_service.name;
+                                   description =
+                                     (match
+                                        Json.find "description" command
+                                      with
+                                      | Some (Json.String description) ->
+                                          Some description
+                                      | _ -> None);
+                                   source = None;
+                                 }
+                           | _ -> None)
+                  in
+                  let paths = Platform.Paths.current () in
+                  let references =
+                    Server_seed.references ~directory
+                      ~home:paths.home ~repos:paths.repos
+                      ctx.config_entries
+                    |> List.filter_map (fun item ->
+                           match
+                             ( Option.bind (Json.find "name" item)
+                                 Json.as_string,
+                               Option.bind (Json.find "path" item)
+                                 Json.as_string )
+                           with
+                           | Some name, Some path ->
+                               let source = Json.find "source" item in
+                               let field key =
+                                 Option.bind source (fun source ->
+                                     Option.bind (Json.find key source)
+                                       Json.as_string)
+                               in
+                               Some
+                                 {
+                                   Mini_service.name;
+                                   description = None;
+                                   source =
+                                     Option.value
+                                       (match field "type" with
+                                        | Some "git" ->
+                                            field "repository"
+                                        | _ -> field "path")
+                                       ~default:path;
+                                   path;
+                                 }
+                           | _ -> None)
+                  in
+                  let providers =
+                    let snapshots =
+                      Models_catalog.available_catalog
+                        ~getenv:Sys.getenv_opt
+                        ~connected_ids:ctx.connected_ids ctx.catalog
+                    in
+                    List.map
+                      (fun (snapshot : Models_catalog.snapshot) ->
+                        {
+                          Mini_service.id = snapshot.provider.id;
+                          name = snapshot.provider.name;
+                          models =
+                            List.map
+                              (fun (model : Models_catalog.model_info) ->
+                                {
+                                  Mini_service.id = model.id;
+                                  name = model.name;
+                                  cost_input =
+                                    (match model.cost with
+                                     | cost :: _ -> Some cost.input
+                                     | [] -> None);
+                                  status = model.status;
+                                  variants =
+                                    List.map
+                                      (fun
+                                        (variant : Models_catalog.variant)
+                                      -> variant.id)
+                                      model.variants;
+                                })
+                              snapshot.models;
+                        })
+                      snapshots
+                  in
+                  let find_files query =
+                    let candidates =
+                      match !mini_file_cache with
+                      | Some candidates -> candidates
+                      | None ->
+                          let candidates =
+                            Tui_wiring.file_candidates directory
+                          in
+                          mini_file_cache := Some candidates;
+                          candidates
+                    in
+                    Tui_input.rank_files query candidates
+                    |> List.map
+                         (fun (option : Tui_input.completion_option) ->
+                           option.value)
+                  in
+                  let catalog =
+                    {
+                      Mini_live.commands = Some commands;
+                      agents = Agent.list ctx.agents;
+                      references;
+                      providers = Some providers;
+                      variants = [];
+                      find_files;
+                    }
+                  in
+                  mini_catalog_cache := Some catalog;
+                  catalog);
+          (* settings panel persistence: cli.json mini section,
+             merged over the existing document *)
+          let persist_mini_settings () =
+            let mini =
+              (Mini_live.engine_state engine).Mini_live.mini
+            in
+            let options = mini.Mini.options in
+            let show value =
+              Json.String (if value then "show" else "hide")
+            in
+            let mini_fields =
+              [
+                ("thinking", show options.Mini.thinking_show);
+                ("tools", show options.Mini.tools_show);
+                ("shell_output", show options.Mini.shell_output_show);
+                ("turn_summary", show options.Mini.turn_summary_show);
+                ("footer", show options.Mini.footer_show);
+                ("splash", show options.Mini.splash_show);
+                ("work_spinner", Json.String options.Mini.work_spinner);
+                ("mono", Json.Bool options.Mini.mono);
+              ]
+            in
+            let path =
+              Filename.concat (Platform.Paths.current ()).config
+                "cli.json"
+            in
+            let document =
+              match
+                (try
+                   let ic = open_in_bin path in
+                   let text =
+                     really_input_string ic (in_channel_length ic)
+                   in
+                   close_in ic;
+                   Some text
+                 with _ -> None)
+              with
+              | Some text -> (
+                  match Json.parse text with
+                  | Ok (Json.Object fields) -> fields
+                  | _ -> [])
+              | None -> []
+            in
+            let existing_mini =
+              match List.assoc_opt "mini" document with
+              | Some (Json.Object fields) -> fields
+              | _ -> []
+            in
+            let merged_mini =
+              List.fold_left
+                (fun acc (key, value) ->
+                  (key, value) :: List.remove_assoc key acc)
+                existing_mini mini_fields
+              |> List.rev
+            in
+            let document =
+              ("mini", Json.Object merged_mini)
+              :: List.remove_assoc "mini" document
+              |> List.rev
+            in
+            (try
+               let oc = open_out_bin path in
+               output_string oc
+                 (Json.to_string_pretty (Json.Object document) ^ "\n");
+               close_out oc
+             with Sys_error _ ->
+               Mini_live.engine_update engine (fun state ->
+                   {
+                     state with
+                     Mini_live.mini =
+                       {
+                         state.Mini_live.mini with
+                         Mini.notice = "failed to save settings";
+                       };
+                   }))
           in
           (* Live state snapshot for plugin command/tool/header
              decisions: core data only, no frontend logic. *)
@@ -17218,7 +17410,7 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                   ("worktree：\n" ^ if out = "" then "(无)" else out);
                 true
             | "settings" ->
-                show_settings ();
+                ignore (Mini_live.engine_submit engine "/settings");
                 true
             | "editor" ->
                 open_editor ();
@@ -17491,7 +17683,22 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
             | Mini_live.Exit -> exit_now := true
             | Mini_live.Clear_screen -> clear_and_repaint ()
             | Mini_live.Agent_cycle -> cycle_agent ()
-            | Mini_live.Settings -> show_settings ()
+            | Mini_live.Settings -> paint_current ()
+            | Mini_live.Agent_select name ->
+                apply_switch_agent ~entry:false name;
+                paint_current ()
+            | Mini_live.Model_select (provider, model) ->
+                apply_switch_model ~entry:false
+                  [ ("provider", Json.String provider);
+                    ("model", Json.String model);
+                    ("name", Json.String model) ];
+                paint_current ()
+            | Mini_live.Variant_select variant ->
+                apply_switch_variant ~entry:false variant;
+                paint_current ()
+            | Mini_live.Setting_changed _key ->
+                persist_mini_settings ();
+                paint_current ()
             | Mini_live.Editor -> open_editor ()
             | Mini_live.New_session ->
                 (* scrollback is append-only (runtime.ts): /new
@@ -19948,11 +20155,23 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
   in
   persist_session ctx !current_session;
   if !current_session != session then persist_session ctx session;
-  (match Tui_wiring.take_pending_mode () with
+  let pending = Tui_wiring.take_pending_mode () in
+  (match pending with
    | Some (mode, descriptor) ->
        pending_frontend :=
          Some (mode, !current_session.Session.id, descriptor)
    | None -> ());
+  (* app.tsx epilogue banner, printed after the TUI closes (not
+     when switching frontends on the same session) *)
+  let epilogue = Tui_wiring.take_epilogue () in
+  (match (epilogue, pending) with
+   | Some (session_info, updated_version), None -> (
+       match
+         Tui.epilogue_text ?session:session_info ?updated_version ()
+       with
+       | Some text -> print_endline text
+       | None -> ())
+   | _ -> ());
   close_context ctx;
   code
 
@@ -28832,6 +29051,82 @@ let release_info method_ info =
               command = None;
               retry = "Try again in a few minutes.";
             })
+
+(* services/updater.ts apply(version): detect the installation
+   method, upgrade to the target version with it, and fail with
+   the dialog wording when no method can be detected. Installed
+   into Tui_wiring for the update dialog's Install action. *)
+let update_apply version =
+  let paths = Platform.Paths.current () in
+  let info = install_info paths in
+  let target_version = Stats_debug.normalize_version version in
+  match detect_method paths info with
+  | None -> (
+      match info.owner with
+      | Some (owner_name, owner_command) -> (
+          match release_info Stats_debug.Npm info with
+          | Error error ->
+              Error (Stats_debug.format_upgrade_error ~width:80 error)
+          | Ok (package, _) ->
+              Error
+                (Stats_debug.managed_message
+                   (Stats_debug.managed_error ~owner_name ~owner_command
+                      ~target:(package ^ "@" ^ target_version))))
+      | None ->
+          Error Stats_debug.could_not_detect_method_check_message)
+  | Some method_ -> (
+      let package =
+        match method_ with
+        | Stats_debug.Winget -> Ok Stats_debug.winget_package
+        | Stats_debug.Brew when info.installed_formula = Some "opencode" ->
+            Ok "opencode"
+        | _ -> (
+            match release_info method_ info with
+            | Ok (package, _) -> Ok package
+            | Error error -> Error error)
+      in
+      match package with
+      | Error error ->
+          Error (Stats_debug.format_upgrade_error ~width:80 error)
+      | Ok package -> (
+          match
+            Stats_debug.upgrade_migration_error ~method_ ~package
+              ~version:target_version
+              ~installed_package:info.installed_package
+          with
+          | Some message -> Error message
+          | None ->
+              let cache_dir =
+                Filename.concat paths.Platform.Paths.cache
+                  ("update-" ^ string_of_int (Unix.getpid ()))
+              in
+              (try Unix.mkdir cache_dir 0o755 with _ -> ());
+              let installer = Filename.concat cache_dir "install" in
+              let commands =
+                Stats_debug.upgrade_commands ~method_
+                  ~version:target_version ~package
+                  ~installed_package:info.installed_package
+                  ~artifact:"cli" ~npm:info.npm
+                  ~npm_prefix_args:info.npm_prefix_args ~bash:"bash"
+                  ~installer ~cache_dir
+              in
+              let rec run = function
+                | [] -> Ok ()
+                | (command : Stats_debug.upgrade_command) :: rest -> (
+                    match run_capture ~timeout_s:300 command.command with
+                    | Some (0, _, _) -> run rest
+                    | Some (code, stdout, stderr) ->
+                        Error
+                          (Stats_debug.result_detail ~code ~stdout
+                             ~stderr)
+                    | None ->
+                        Error
+                          ("Failed to update with "
+                          ^ Stats_debug.method_name method_))
+              in
+              run commands))
+
+let () = Tui_wiring.update_apply_hook := Some update_apply
 
 let upgrade_command args =
   match

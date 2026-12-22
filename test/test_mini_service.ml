@@ -115,8 +115,8 @@ let () =
   assert abort_shell;
   let pending =
     [
-      { S.message_id = "msg_1"; text = "a"; delivery = S.Queue; admitted_at = 1L; files = [] };
-      { S.message_id = "msg_2"; text = "b"; delivery = S.Queue; admitted_at = 2L; files = [] };
+      { S.message_id = "msg_1"; text = "a"; delivery = S.Queue; admitted_at = 1L; files = []; mentions = [] };
+      { S.message_id = "msg_2"; text = "b"; delivery = S.Queue; admitted_at = 2L; files = []; mentions = [] };
     ]
   in
   assert (S.pending_label pending = Some "2 pending");
@@ -299,7 +299,9 @@ let () =
     List.fold_left (fun state _ -> S.menu_move state 20 1) menu
       (List.init 15 (fun i -> i))
   in
-  assert (menu.selected = 16 && menu.offset = 9);
+  (* select-controller.ts margin: offset keeps 2 rows below the
+     selection until the end clamp *)
+  assert (menu.selected = 16 && menu.offset = 11);
   assert (List.length (S.menu_visible menu (List.init 20 (fun i -> i))) = 8);
   (* @ completion *)
   assert (S.mention_query "hi @src/ma" 10 = Some (3, "src/ma"));
@@ -309,7 +311,7 @@ let () =
     S.mention_candidates ~query:"" ~agents
       ~files:[ "src/main.ml"; "src/" ]
       ~references:
-        [ { S.name = "docs"; description = None; source = "/docs" } ]
+        [ { S.name = "docs"; description = None; source = "/docs"; path = "/docs" } ]
   in
   assert (
     List.exists
@@ -349,7 +351,7 @@ let () =
   let mono = S.mono_theme Tui_theme.Dark in
   assert (mono.text = Tui_theme.rgb 255 255 255);
   assert (mono.background = Tui_theme.rgb 0 0 0);
-  let entry = { Mini.kind = Mini.User; text = "hi" } in
+  let entry = { Mini.kind = Mini.User; text = "hi"; detail = "" } in
   assert (S.paint_entry ~enabled:false theme entry "hi" = "hi");
   assert (contains (S.paint_entry theme entry "hi") "hi");
   assert (contains (S.paint_entry theme entry "hi") "\027[");

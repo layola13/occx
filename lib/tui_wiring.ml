@@ -31,6 +31,27 @@ let take_pending_mode () =
   pending_mode := None;
   mode
 
+(* context/epilogue.tsx + app.tsx: what the banner printed after
+   the TUI closes mentions. Set by [run] on exit (session route
+   active and/or a local update installed); the host prints
+   Tui.epilogue_text after [run] returns. *)
+let epilogue_result :
+    ((string * string) option * string option) option ref =
+  ref None
+
+let take_epilogue () =
+  let result = !epilogue_result in
+  epilogue_result := None;
+  result
+
+(* update-notification.tsx updater.apply: the cli upgrade section
+   installs the real installer (method detection + upgrade
+   commands) at module load; [Error message] is the dialog's
+   failed state wording. *)
+let update_apply_hook :
+    (string -> (unit, string) result) option ref =
+  ref None
+
 (* --- snapshot data fed to Tui_app --- *)
 
 type data = {
@@ -1504,6 +1525,16 @@ let refresh_data state data =
       diff_loading =
         fresh.Tui_screens.diff_loading
         && old.Tui_screens.diff_files = [];
+      (* an install in flight / finished / failed in the dialog
+         is not clobbered by the async check landing again *)
+      update_state =
+        (match old.Tui_screens.update_state with
+         | Tui_screens.Update_installing _
+         | Tui_screens.Update_installed
+         | Tui_screens.Update_installed_version _
+         | Tui_screens.Update_failed _ ->
+             old.Tui_screens.update_state
+         | _ -> fresh.Tui_screens.update_state);
     }
   in
   let state =
@@ -3169,6 +3200,8 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
     let migration_next_poll = ref 0. in
     let migration_done = ref false in
     let update_versions : string list option ref = ref None in
+    (* epilogue.updatedVersion: set by a local install *)
+    let epilogue_updated_version : string option ref = ref None in
     let update_notifications_path () =
       Filename.concat
         (Platform.Paths.current ()).state
@@ -5506,7 +5539,70 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                      history persists, the home slot hides *)
                   persist_update_dismiss ();
                   state := { !state with Tui_app.update_dismissed = true }
-              | _ -> ());
+              | Tui_screens.Update_install -> (
+                  (* install(): installing state, updater.apply off
+                     the UI thread, then installed (epilogue armed)
+                     or failed with the error message *)
+                  match
+                    Tui_screens.update_install_start
+                      !state.Tui_app.screens.Tui_screens.update_state
+                  with
+                  | None -> ()
+                  | Some installing ->
+                      let version =
+                        match installing with
+                        | Tui_screens.Update_installing version -> version
+                        | _ -> ""
+                      in
+                      let set_update update_state =
+                        Tui_app.with_state_lock (fun () ->
+                            state :=
+                              {
+                                !state with
+                                Tui_app.screens =
+                                  {
+                                    !state.Tui_app.screens with
+                                    Tui_screens.update_state;
+                                  };
+                              })
+                      in
+                      set_update installing;
+                      ignore
+                        (Thread.create
+                           (fun () ->
+                             let result =
+                               match !update_apply_hook with
+                               | Some apply -> (
+                                   try apply version
+                                   with exn ->
+                                     Error (Printexc.to_string exn))
+                               | None ->
+                                   Error
+                                     "Could not detect the installation \
+                                      method. Update with your package \
+                                      manager or download the latest \
+                                      release."
+                             in
+                             match result with
+                             | Ok () ->
+                                 epilogue_updated_version :=
+                                   Some version;
+                                 set_update
+                                   (Tui_screens.update_install_done
+                                      version)
+                             | Error message ->
+                                 set_update
+                                   (Tui_screens.update_install_failed
+                                      message))
+                           ()))
+              | Tui_screens.Update_restart ->
+                  (* restart(): exit only; the epilogue tells the
+                     user to run opencode for the new version *)
+                  if
+                    Tui_screens.update_restart
+                      !state.Tui_app.screens.Tui_screens.update_state
+                  then raise Exit_loop
+              | Tui_screens.Update_none -> ());
              hooks.on_update_action action;
              true
          | Workspace_delete directory ->
@@ -6342,6 +6438,44 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               crash_restart := Some (Tui_app.tui !state).Tui.session
           | `Quit -> ()));
     cleanup ();
+    (match !crash_restart with
+     | Some _ -> ()
+     | None ->
+         (* app.tsx epilogue: session route title (truncated to
+            50) + continue id, unless home; updated version from
+            a local install or an installed notice *)
+         let session =
+           if Tui_app.is_home !state then None
+           else
+             let current = (Tui_app.tui !state).Tui.session in
+             let title =
+               Option.value current.Session.title ~default:""
+             in
+             let title =
+               let chars = Tui_util.codepoints title in
+               if List.length chars <= 50 then title
+               else
+                 String.concat ""
+                   (List.map snd
+                      (List.filteri (fun i _ -> i < 49) chars))
+                 ^ "\u{2026}"
+             in
+             Some (title, Session.id current)
+         in
+         let updated_version =
+           match !epilogue_updated_version with
+           | Some _ as version -> version
+           | None -> (
+               match
+                 !state.Tui_app.screens.Tui_screens.update_state
+               with
+               | Tui_screens.Update_installed_version version
+                 when not
+                        !state.Tui_app.screens.Tui_screens.update_remote ->
+                   Some version
+               | _ -> None)
+         in
+         epilogue_result := Some (session, updated_version));
     match !crash_restart with
     | Some session ->
         (* ErrorComponent reset: re-enter the TUI on the same
