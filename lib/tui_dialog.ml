@@ -68,6 +68,10 @@ type item = {
   model_more : string option;
       (* dialogs/model.rs collapsed: the muted `+N more` row of
          this group category; Enter expands the group *)
+  model_pinned : bool;
+      (* dialogs/model.rs section(): a Favorites/Recent copy, as
+         opposed to the catalog row -- a provider literally named
+         "Favorites" or "Recent" still searches *)
   title_muted : bool;
       (* ui/select.rs title spans in text.muted (the `+N more` row) *)
   title_width : int option;
@@ -86,6 +90,7 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     ?search_category
     ?(free = false) ?(favorite_priority = false) ?recent_rank ?order_rank
     ?(model_variants = []) ?picked_variant ?model_hidden ?model_more
+    ?(model_pinned = false)
     ?(title_muted = false) ?title_width ?(truncate_left = false)
     ~value ~title () =
   {
@@ -124,6 +129,7 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     picked_variant;
     model_hidden;
     model_more;
+    model_pinned;
     title_muted;
     title_width;
     truncate_left;
@@ -428,10 +434,7 @@ let visible_options (state : state) =
              search), the `+N more` rows are not models, and a
              search lists every version, collapsed or not *)
           List.filter
-            (fun item ->
-              item.model_more = None
-              && item.category <> Some (I18n.tr "Favorites")
-              && item.category <> Some (I18n.tr "Recent"))
+            (fun item -> item.model_more = None && not item.model_pinned)
             enabled
       in
       let arr = Array.of_list rows in
@@ -1545,7 +1548,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
         ~search_text:(model.provider_name ^ " " ^ model.model_id)
         ~search_category:(category_of model) ~free:model.free
         ~favorite_priority:model.favorite ?recent_rank:model.recent_rank
-        ?order_rank ~model_variants:model.variants ?model_hidden ()
+        ?order_rank ~model_variants:model.variants ?model_hidden
+        ~model_pinned:pinned ()
     in
     (* dialog-model.tsx toOptions(favorites): the Favorites
        section follows local.model.favorite() order (most
@@ -1671,8 +1675,11 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       in
       go 0 [] models
     in
+    (* dialogs/model.rs options partitions on the category, so a
+       provider literally named "Free" joins the Free group at
+       the end instead of holding its provider-order place *)
     let paid, free =
-      List.partition (fun model -> not (free_group model)) catalog
+      List.partition (fun model -> category_of model <> "Free") catalog
     in
     let options =
       if not connected then

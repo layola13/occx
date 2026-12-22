@@ -24,7 +24,9 @@
      sorted row, but the rename/delete footer reads the
      selected signal (first credential in member order) until
      a move reports the highlight -- par315 took the highlight
-     for both and broke par260's identity-row footer. *)
+     for both and broke par260's identity-row footer
+     (superseded by par379: build_manage's hidden_when reads
+     the highlighted row). *)
 
 open Ocaml_opencode_lib
 
@@ -204,11 +206,10 @@ let () =
     (match Tui_dialog.selected_option dialog with
      | Some item -> item.Tui_dialog.value = "cred-a"
      | None -> false);
-  check "accounts rename hidden by member-first identity"
-    (not
-       (List.exists
-          (fun (title, _) -> title = "rename")
-          dialog.Tui_dialog.footer_actions));
+  check "accounts rename follows highlighted row"
+    (List.exists
+       (fun (title, _) -> title = "rename")
+       dialog.Tui_dialog.footer_actions);
   check "accounts remove shown"
     (List.exists
        (fun (title, _) -> title = "remove account")
