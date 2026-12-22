@@ -19,6 +19,18 @@ for a in "$@"; do
   if [ "$a" = "-c" ]; then exec clang "$@"; fi
 done
 echo "android-cc-wrapper: $*" >&2
+# Alpine's libbrotlidec.a does not resolve BrotliDecoder*
+# under lld even whole-archive at link end (CI evidence);
+# the build script compiles brotli dec+common from source
+# into $SQ_DECODER_ARCHIVE.  Fall back to system archives.
+if [ -n "${SQ_DECODER_ARCHIVE:-}" ]; then
+  exec clang -fuse-ld=lld -static-pie "$@" \
+    -Wl,--start-group \
+    -Wl,--whole-archive \
+    "$SQ_DECODER_ARCHIVE" /usr/lib/libzstd.a \
+    -Wl,--no-whole-archive \
+    -Wl,--end-group
+fi
 exec clang -fuse-ld=lld -static-pie "$@" \
   -Wl,--start-group \
   -Wl,--whole-archive \

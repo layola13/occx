@@ -9,6 +9,18 @@ opam init --bare --disable-sandboxing -y
 opam switch create musl ocaml-base-compiler.4.14.1 -y
 opam install -y dune uutf
 ls /usr/lib/libbrotli* /usr/lib/libzstd* || true
+nm /usr/lib/libbrotlidec.a 2>/dev/null | grep BrotliDecoderCreateInstance || echo "system libbrotlidec.a: no BrotliDecoderCreateInstance"
+# Build brotli decoder+common from source into one archive:
+# Alpine's libbrotlidec.a does not resolve under lld.
+curl -fsSL https://github.com/google/brotli/archive/refs/tags/v1.1.0.tar.gz | tar xz -C /tmp
+mkdir -p /tmp/brotli-obj
+for f in /tmp/brotli-1.1.0/c/common/*.c /tmp/brotli-1.1.0/c/dec/*.c; do
+  gcc -O2 -I/tmp/brotli-1.1.0/c/include -c "$f" -o "/tmp/brotli-obj/$(basename "$f" .c)-$(basename $(dirname "$f")).o"
+done
+ar rcs /tmp/libbrotlidec-full.a /tmp/brotli-obj/*.o
+nm /tmp/libbrotlidec-full.a | grep BrotliDecoderCreateInstance
+SQ_DECODER_ARCHIVE=/tmp/libbrotlidec-full.a
+export SQ_DECODER_ARCHIVE
 # sqrequest links through the -cc wrapper (decoder archives
 # appended at link-line end in start-group/end-group).
 chmod +x /work/.github/scripts/android-cc-wrapper.sh
