@@ -76,8 +76,8 @@ let () =
     (shown ~is_child:false ~config_hide:false ~wide:false opened);
   check "open beats hide"
     (shown ~is_child:false ~config_hide:true ~wide:true opened);
-  check "child keeps sidebar"
-    (shown ~is_child:true ~config_hide:false ~wide:true opened)
+  check "child never shows sidebar"
+    (not (shown ~is_child:true ~config_hide:false ~wide:true opened))
 
 (* --- sidebar title: pending dim only when animations off --- *)
 let () =
@@ -190,12 +190,12 @@ let () =
   let state, _ = leader_b state in
   check "config hide toggle on"
     ((Tui_app.layout state).sidebar_width = 42);
-  (* child session: keeps the sidebar where the root would
-     show it (sidebar.rs wanted) *)
+  (* child session: session-frame sidebarVisible never shows
+     it, wide or toggled on *)
   let state = make_state ~child:true () in
-  check "child wide shown" ((Tui_app.layout state).sidebar_width = 42);
+  check "child wide hidden" ((Tui_app.layout state).sidebar_width = 0);
   let state, _ = leader_b state in
-  check "child toggle hides"
+  check "child toggle still hidden"
     ((Tui_app.layout state).sidebar_width = 0
     && not (Tui_app.layout state).sidebar_overlay)
 

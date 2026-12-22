@@ -239,15 +239,27 @@ let create_sidebar ?(visible = true) ?(open_ = false) ?(animations = true)
     color_enabled;
   }
 
-(* routes/session/sidebar.rs wanted(): a child view keeps the
-   sidebar where the root would show it, with its own numbers;
-   an explicit open always shows it, otherwise the auto setting
-   shows it only when wide (the session keeps as much room
-   beside it as beside the default width at 120 columns). The
-   overlay form is shown && not wide. [is_child] no longer gates
-   it and is kept for callers. *)
-let sidebar_shown ~is_child:_ ~config_hide ~wide s =
-  s.open_ || ((not config_hide) && wide)
+(* component/session-frame.tsx sidebarVisible(): a child
+   session (parentID set) never shows the sidebar, even after
+   an explicit toggle-on; otherwise an explicit open always
+   shows it (the narrow overlay form), and the auto setting
+   shows it only when wide (width - tabs > 120). *)
+let sidebar_shown ~is_child ~config_hide ~wide s =
+  (not is_child) && (s.open_ || ((not config_hide) && wide))
+
+(* util/connected-provider.ts hasConnectedProvider (sidebar
+   footer onboarding gate): any integration connection, or a
+   non-deprecated model from a listed provider beyond the
+   keyless opencode catalog. [models] is (provider_id,
+   deprecated); the caller's catalog is already restricted to
+   listed providers, so provider membership is given. A
+   deprecated favorite/recent row alone does not count. *)
+let has_connected_provider ~connections models =
+  List.exists (fun count -> count > 0) connections
+  || List.exists
+       (fun (provider_id, deprecated) ->
+         provider_id <> "opencode" && not deprecated)
+       models
 
 let styled ?color (s : sidebar) =
   Tui_theme.style
@@ -594,7 +606,7 @@ let scrollbar_geometry ~width ~height s =
          | Some _ -> if onboarding = [] then 1 else 2)
     in
     let tail = if footer_rows = 0 then 1 else footer_rows + 2 in
-    let head = 2 + List.length (wrap_chars (max 1 (width - 8)) s.title) in
+    let head = 2 + List.length (wrap_chars (max 1 (width - 7)) s.title) in
     let body_height = max 0 (height - head - tail) in
     let total = List.length (content_rows ~width s) in
     if total <= body_height || body_height <= 0 then None
@@ -648,7 +660,7 @@ let sidebar_hit ?terminal_height ~width ~height s ~x ~y =
            | Some _ -> if onboarding = [] then 1 else 2)
     in
     let tail = if footer_rows = 0 then 1 else footer_rows + 2 in
-    let head = 2 + List.length (wrap_chars (max 1 (width - 8)) s.title) in
+    let head = 2 + List.length (wrap_chars (max 1 (width - 7)) s.title) in
     let body_height = max 0 (height - head - tail) in
     let row = y - head in
     (* footer location row: pinned above the bottom padding;
@@ -773,7 +785,7 @@ let render_sidebar ?color ?terminal_height ?(width = sidebar_width) ~height s =
        the shimmer keeps the bold base) *)
     let title_dim = s.title_pending && not s.animations in
     let title =
-      wrap_chars (max 1 (width - 8)) s.title
+      wrap_chars (max 1 (width - 7)) s.title
       |> List.map
            (sidebar_line ?color ~dim:title_dim ~width s s.theme.text_base
               (not title_dim))

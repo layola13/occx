@@ -18552,7 +18552,7 @@ let overlay_diff_menu ?color ~width ~height state lines =
       match List.nth_opt state.screens.diff_files file_index with
       | None -> lines
       | Some file ->
-          let menu_width = 19 in
+          let menu_width = Tui_feature.diff_menu_width ~terminal_width:width in
           let left = max 0 (min x (max 0 (width - menu_width))) in
           let top = max 0 (min y (max 0 (height - 1))) in
           let theme = (tui state).Tui.theme in

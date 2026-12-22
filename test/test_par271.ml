@@ -178,10 +178,10 @@ let () =
   let shown = Tui_sidebar.sidebar_shown in
   let closed = Tui_sidebar.create_sidebar () in
   let opened = Tui_sidebar.create_sidebar ~open_:true () in
-  check "child sidebar auto wide"
-    (shown ~is_child:true ~config_hide:false ~wide:true closed);
-  check "child sidebar open narrow"
-    (shown ~is_child:true ~config_hide:true ~wide:false opened);
+  check "child sidebar auto wide hidden"
+    (not (shown ~is_child:true ~config_hide:false ~wide:true closed));
+  check "child sidebar open narrow hidden"
+    (not (shown ~is_child:true ~config_hide:true ~wide:false opened));
   (* todo wrap keeps every word *)
   let content =
     "alpha bravo charlie delta echo foxtrot golf hotel india juliet"
@@ -239,18 +239,22 @@ let () =
   let text = join (Tui_sidebar.onboarding_lines ~width:42 ~height:30 sidebar) in
   check "onboarding connect muted"
     (contains text (fg_param theme.text_muted) && contains text "/connect");
-  (* non-finite spend/limit hidden *)
+  (* non-finite spend/limit still show (cost > 0 gate,
+     Intl USD renders $∞; par309) *)
   let sidebar =
     Tui_sidebar.create_sidebar ~color_enabled:false ~cost:Float.infinity
       ~subagent_cost:Float.nan ()
   in
-  check "context infinite cost hidden"
-    (Tui_sidebar.context_section ~width:42 sidebar = []);
+  check "context infinite cost shown"
+    (contains
+       (join (Tui_sidebar.context_section ~width:42 sidebar))
+       "spent");
   let sidebar =
     Tui_sidebar.create_sidebar ~color_enabled:false
       ~limit_left:Float.infinity ()
   in
-  check "limit infinite hidden" (Tui_sidebar.limit_section ~width:42 sidebar = [])
+  check "limit infinite shown"
+    (contains (join (Tui_sidebar.limit_section ~width:42 sidebar)) "remaining")
 
 (* --- todo source + context boundary + cache percent --- *)
 let tool_part name input =

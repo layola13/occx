@@ -289,6 +289,9 @@ let diff_image_body_lines ~terminal_height preview =
   in
   "Working tree preview" :: "" :: slot @ [ "" ]
 
+(* diff-viewer-file-menu.tsx: width min(19, terminal width) *)
+let diff_menu_width ~terminal_width = min 19 terminal_width
+
 (* file_menu.rs: the one row's label *)
 let diff_menu_label ~reviewed =
   if reviewed then "Mark incomplete" else "Mark complete"

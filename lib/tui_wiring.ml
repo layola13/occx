@@ -1369,13 +1369,16 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
 let onboarding_of data =
   (not (Tui_sidebar.onboarding_dismissed ()))
   && not
-       (List.exists
-          (fun (item : Connect.integration) -> item.connections <> [])
-          data.integrations
-       || List.exists
-            (fun (model : Tui_dialog.model_entry) ->
-              model.provider_id <> "opencode")
-            data.models)
+       (Tui_sidebar.has_connected_provider
+          ~connections:
+            (List.map
+               (fun (item : Connect.integration) ->
+                 List.length item.connections)
+               data.integrations)
+          (List.map
+             (fun (model : Tui_dialog.model_entry) ->
+               (model.provider_id, model.deprecated))
+             data.models))
 
 (* --- state construction --- *)
 
