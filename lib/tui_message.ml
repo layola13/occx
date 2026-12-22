@@ -5252,16 +5252,22 @@ let subagent_model_label value model_names =
           | Some variant -> " (" ^ variant ^ ")"
           | None -> "")
 
+(* JSON.stringify(value, null, 2) for tool detail values: JS
+   own-property order, JS number text, non-finite as null *)
 let rec message_json_to_json = function
   | Message.Null -> Json.Null
   | Message.Bool b -> Json.Bool b
   | Message.Int i -> Json.Number (string_of_int i)
-  | Message.Float f -> Json.Number (Json.js_number_text f)
+  | Message.Float f ->
+      if Float.is_finite f then Json.Number (Json.js_number_text f)
+      else Json.Null
   | Message.String s -> Json.String s
   | Message.Array items -> Json.Array (map_tail message_json_to_json items)
   | Message.Object fields ->
       Json.Object
-        (map_tail (fun (k, v) -> (k, message_json_to_json v)) fields)
+        (map_tail
+           (fun (k, v) -> (k, message_json_to_json v))
+           (Json.js_entries fields))
 
 (* A tool call's disclosure keys (dispatch.rs Switch keys): the
    reader's toggles ride in expanded_groups under these names. *)
@@ -5931,7 +5937,8 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                                | _ -> []
                              in
                              let args =
-                               call_input
+                               (* Object.entries order *)
+                               Json.js_entries call_input
                                |> filter_map_tail
                                     (fun (key, value) ->
                                       match value with
@@ -6013,7 +6020,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                                          String.make
                                            (Tui.text_width head) ' ')
                                     ^ line))
-                           call_input)
+                           (Json.js_entries call_input))
              |> concat_tail
            in
            let changes =
@@ -6238,7 +6245,8 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            (* GenericTool: summary tool [k=v, ...], pending is the
               tool name, spinner while streaming/running. *)
            let args =
-             input
+             (* primitiveInputSummary: Object.entries order *)
+             Json.js_entries input
              |> filter_map_tail (fun (key, value) ->
                     match value with
                     | Message.String s -> Some (key ^ "=" ^ s)
@@ -6282,7 +6290,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
                       | other ->
                           Json.to_string_pretty
                             (message_json_to_json other) ))
-                  input
+                  (Json.js_entries input)
                @
                if shown_output = "" then []
                else [ ("output", shown_output) ])
@@ -7273,20 +7281,40 @@ let cache_reuse_drop previous current =
         else if drop > 0. then Some drop
         else None
 
-(* Number.toLocaleString for token counts: thousands separators *)
+(* Number.toLocaleString (en-US) for token counts: thousands
+   separators, up to 3 fraction digits (half-expand, trailing
+   zeros dropped), NaN/Infinity glyphs, -0 keeps its sign *)
 let locale_int value =
-  let rounded = int_of_float (Float.round value) in
-  let sign = if rounded < 0 then "-" else "" in
-  let digits = string_of_int (abs rounded) in
-  let length = String.length digits in
-  let buf = Buffer.create (length + (length / 3) + 1) in
-  Buffer.add_string buf sign;
-  String.iteri
-    (fun index char ->
-      if index > 0 && (length - index) mod 3 = 0 then Buffer.add_char buf ',';
-      Buffer.add_char buf char)
-    digits;
-  Buffer.contents buf
+  if Float.is_nan value then "NaN"
+  else if value = Float.infinity then "\u{221e}"
+  else if value = Float.neg_infinity then "-\u{221e}"
+  else
+    let sign =
+      if value < 0. || (value = 0. && Float.sign_bit value) then "-"
+      else ""
+    in
+    let scaled = Float.round (abs_float value *. 1000.) in
+    let whole = floor (scaled /. 1000.) in
+    let fraction = int_of_float (scaled -. (whole *. 1000.)) in
+    let digits = Printf.sprintf "%.0f" whole in
+    let length = String.length digits in
+    let buf = Buffer.create (length + (length / 3) + 5) in
+    Buffer.add_string buf sign;
+    String.iteri
+      (fun index char ->
+        if index > 0 && (length - index) mod 3 = 0 then
+          Buffer.add_char buf ',';
+        Buffer.add_char buf char)
+      digits;
+    if fraction > 0 then begin
+      let text = Printf.sprintf "%03d" fraction in
+      let rec trim_end i =
+        if i > 0 && text.[i - 1] = '0' then trim_end (i - 1) else i
+      in
+      Buffer.add_char buf '.';
+      Buffer.add_substring buf text 0 (trim_end 3)
+    end;
+    Buffer.contents buf
 
 let turn_usage_key first_message_id = "turn-usage:" ^ first_message_id
 
@@ -7306,10 +7334,11 @@ let turn_token_tool_summary (part : Message.assistant_content) =
             | _ -> None
           in
           let entries =
+            (* Object.entries(data) order *)
             List.filter_map
               (fun (key, value) ->
                 Option.map (fun text -> (key, text)) (primitive value))
-              input
+              (Json.js_entries input)
           in
           let primary_key =
             List.find_opt

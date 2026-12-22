@@ -742,7 +742,10 @@ let parse input = parse_gen false input
    9007199254740992, 1e21 -> 1e+21. Same algorithm as
    Config_load.js_number_text (par186). *)
 let js_number_text value =
-  if value = 0. then "0"
+  if Float.is_nan value then "NaN"
+  else if value = Float.infinity then "Infinity"
+  else if value = Float.neg_infinity then "-Infinity"
+  else if value = 0. then "0"
   else
     let rec shortest prec =
       let text = Printf.sprintf "%.*e" prec value in
@@ -786,6 +789,44 @@ let js_number_text value =
       ^ "."
       ^ String.sub digits (exponent + 1) (ndigits - exponent - 1)
     else sign ^ "0." ^ String.make (-exponent - 1) '0' ^ digits
+
+(* JS own-property order (Object.entries / JSON.stringify):
+   canonical array-index keys ("0".."4294967294", no leading
+   zeros) first in ascending numeric order, then the remaining
+   string keys in insertion order. A duplicate key keeps its
+   first position and takes the last value, as object
+   construction does. *)
+let js_entries fields =
+  let index_of key =
+    let len = String.length key in
+    if
+      len = 0 || len > 10
+      || (len > 1 && key.[0] = '0')
+      || not
+           (String.for_all (fun c -> c >= '0' && c <= '9') key)
+    then None
+    else
+      let value = Int64.of_string key in
+      if value < 4294967295L then Some value else None
+  in
+  let deduped =
+    List.fold_left
+      (fun acc (key, value) ->
+        if List.exists (fun (k, _) -> String.equal k key) acc then
+          List.map
+            (fun (k, v) -> if String.equal k key then (k, value) else (k, v))
+            acc
+        else acc @ [ (key, value) ])
+      [] fields
+  in
+  let indices, rest =
+    List.partition (fun (key, _) -> index_of key <> None) deduped
+  in
+  List.sort
+    (fun (a, _) (b, _) ->
+      Int64.compare (Option.get (index_of a)) (Option.get (index_of b)))
+    indices
+  @ rest
 
 (* Finite numbers normalize to the JS double text; non-finite
    source text (1e400) is kept so schema finite checks still
