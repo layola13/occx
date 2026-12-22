@@ -2350,8 +2350,12 @@ let render_lines ?color ~width ~height (state : state) =
     (* legacy rows have no selection bar (1-cell scroll pad) and
        mark current with ●; new designs ┃ + ▪ *)
     let bar = if active && state.new_designs then "┃" else " " in
+    (* DialogSelectRow: a gutter takes the current marker's cell *)
     let marker =
-      if current then if state.new_designs then "▪" else "●" else " "
+      match item.gutter with
+      | Some glyph -> glyph
+      | None ->
+          if current then if state.new_designs then "▪" else "●" else " "
     in
     (* bar(1) + padding to list inset, marker in the gutter cell *)
     let title_col = dialog_list_inset in

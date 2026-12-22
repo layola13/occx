@@ -3489,8 +3489,23 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
     let marker, marker_fg =
       match item.gutter with
       | Some glyph ->
+          (* sessionStatusGutter / dialog-open gutters: attention
+             !/? warning (focused color on the active row), pin
+             slot digit accent[200], current/open-tab ●/▪
+             formfield.selected, running spinner takes the row
+             color; the connect ✓ stays success *)
           ( glyph,
-            if current && not active then theme.text_formfield.selected
+            if glyph = "!" || glyph = "?" then
+              if active then theme.text_action_primary.focused
+              else theme.text_feedback_warning.base
+            else if
+              String.length glyph = 1
+              && glyph.[0] >= '1' && glyph.[0] <= '9'
+            then Tui_theme.hue_get theme.hue.accent 200
+            else if glyph = "●" || glyph = "▪" then
+              theme.text_formfield.selected
+            else if current && not active then
+              theme.text_formfield.selected
             else if active then title_fg
             else theme.text_feedback_success.base )
       | None ->

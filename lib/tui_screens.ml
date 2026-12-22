@@ -251,9 +251,9 @@ let open_session_label session =
   | Some name -> name
   | None -> base
 
-let open_dialog ?theme ?color_enabled ?(gutters = []) ~now_ms ~home
-    ~current_directory ~current_session_id ~filter ~matched_id sessions
-    projects =
+let open_dialog ?theme ?color_enabled ?(gutters = []) ?session_list_shortcut
+    ?current_project_canonical ~now_ms ~home ~current_directory
+    ~current_session_id ~filter ~matched_id sessions projects =
   let session_items =
     open_visible_sessions ?current_id:current_session_id ~filter ~matched_id
       sessions
@@ -315,12 +315,30 @@ let open_dialog ?theme ?color_enabled ?(gutters = []) ~now_ms ~home
              ~title ~category:"Projects"
              ~footer:(footer ^ if project.vcs_git then " →" else "")
              ~search_text:(footer ^ " " ^ title)
-             ~current:(project.canonical = current_directory)
+             (* dialog-open.tsx: the current project row carries a
+                ● gutter (directory or project canonical match),
+                not the DialogSelect current ▪ marker *)
+             ?gutter:
+               (if
+                  project.canonical = current_directory
+                  || Some project.canonical = current_project_canonical
+                then Some "●"
+                else None)
              ())
   in
-  (* dialog-open.tsx: sectionNavigation (alt+up/down) *)
+  (* dialog-open.tsx: sectionNavigation (alt+up/down),
+     focusCurrent=false until a worktree restore, current is the
+     open session target; empty/no-match views are its own, not
+     the DialogSelect defaults *)
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
     ~size:Tui_dialog.Large ~title:open_title ~section_navigation:true
+    ~focus_current:false
+    ?current:
+      (Option.map
+         (fun id -> open_encode_target (Open_session id))
+         current_session_id)
+    ~empty_view:open_empty
+    ~no_match_view:(open_no_matches ~session_list_shortcut)
     ~title_placeholder:open_placeholder (session_items @ project_items)
 
 (* worktreeOptions(): canonical first, then current, deduped *)
@@ -353,7 +371,10 @@ let open_worktrees_dialog ?theme ?color_enabled ~home ~project_name ~canonical
                   (Open_project { directory; project_id = None }))
              ~title
              ~footer:(Worktree.abbreviate_home ~home directory)
-             ~current:(directory = current_directory) ())
+             (* worktreeOptions gutter: ● on the current directory *)
+             ?gutter:
+               (if directory = current_directory then Some "●" else None)
+             ())
   in
   Tui_dialog.create ?theme ?color_enabled ~kind:Tui_dialog.Commands
     ~size:Tui_dialog.Large

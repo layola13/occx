@@ -5211,15 +5211,25 @@ let open_picker_dialog state ~filter =
         | _ -> state.screens.open_matched_id
       in
       Tui_screens.open_dialog ~theme ~color_enabled ~gutters:gutter_of
+        ?session_list_shortcut:
+          (Tui_dialog.shortcut_label state.screens.keybinds "session.list")
+        ?current_project_canonical:
+          (state.screens.open_projects
+           |> List.find_opt (fun (p : Tui_screens.open_project) ->
+                  p.project_id = Some state.screens.workspace_project_id)
+           |> Option.map (fun (p : Tui_screens.open_project) -> p.canonical))
         ~now_ms:(Unix.gettimeofday () *. 1000.0)
         ~home:state.screens.home ~current_directory:tui.Tui.directory
         ~current_session_id:(Some (Session.id tui.Tui.session))
         ~filter ~matched_id sessions state.screens.open_projects
 
 (* Typing in DialogOpen rebuilds its options (recents widen to
-   every session); selection/scroll follow the stepped dialog,
-   like rebuild_palette_dialog. *)
-let rebuild_open_dialog state =
+   every session). dialog-select.tsx: a nonempty filter selects
+   the first row of the widened pool; clearing it keeps the
+   selected row by value (preserveSelection once moved, onMove
+   fires on the filter jump), clamped to the index when that row
+   leaves the recents pool. *)
+let rebuild_open_dialog ?previous_value state =
   match state.dialog with
   | Some (Open, dialog) ->
       let rebuilt =
@@ -5228,7 +5238,23 @@ let rebuild_open_dialog state =
           Tui_dialog.filter = dialog.filter;
         }
       in
-      let count = List.length (Tui_dialog.visible_options rebuilt) in
+      let options = Tui_dialog.visible_options rebuilt in
+      let count = List.length options in
+      let selected =
+        if dialog.filter <> "" then 0
+        else
+          match previous_value with
+          | Some value -> (
+              let rec find index = function
+                | [] ->
+                    max 0 (min dialog.selected (max 0 (count - 1)))
+                | (item : Tui_dialog.item) :: rest ->
+                    if item.value = value then index
+                    else find (index + 1) rest
+              in
+              find 0 options)
+          | None -> max 0 (min dialog.selected (max 0 (count - 1)))
+      in
       {
         state with
         dialog =
@@ -5237,7 +5263,7 @@ let rebuild_open_dialog state =
               {
                 rebuilt with
                 Tui_dialog.filter = dialog.filter;
-                selected = max 0 (min dialog.selected (max 0 (count - 1)));
+                selected;
                 navigated = dialog.navigated;
                 scroll_offset = dialog.scroll_offset;
                 scroll_reveal = dialog.scroll_reveal;
@@ -5246,6 +5272,12 @@ let rebuild_open_dialog state =
   | _ -> state
 
 let open_dialog state kind =
+  (* DialogSessionList mounts fresh: toDelete starts unset, an
+     arm from a previous open never survives esc + reopen *)
+  let state =
+    if kind = Sessions then { state with session_to_delete = None }
+    else state
+  in
   let tui = tui state in
   let theme = tui.Tui.theme and color_enabled = tui.Tui.color_enabled in
   let dialog =
@@ -18456,16 +18488,49 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  Continue )
            | _, None -> (state, Continue)
            | _, Some mouse_kind -> (
+               let before_selected = dialog.Tui_dialog.selected in
+               let row_hit =
+                 Tui_dialog.option_at ~width:w ~height:h dialog ~x ~y
+                 <> None
+               in
                let dialog, action =
                  Tui_dialog.mouse_step ~width:w ~height:h dialog
                    mouse_kind ~x ~y
                in
                match action with
                | Tui_dialog.Mouse_continue ->
-                   ( dialog_on_move
+                   (* dialog-select.tsx onMouseMove moves only to a
+                      different row, onMouseDown moveTo always:
+                      both fire onMove, which disarms the delete
+                      confirm in Sessions/Workspaces/Stash *)
+                   let on_move =
+                     dialog.Tui_dialog.selected <> before_selected
+                     || (mouse_kind = Tui_dialog.Mouse_down && row_hit)
+                   in
+                   let state =
+                     dialog_on_move
                        { state with dialog = Some (dialog_kind, dialog) }
-                       dialog_kind dialog,
-                     Continue )
+                       dialog_kind dialog
+                   in
+                   let state =
+                     if not on_move then state
+                     else
+                       match dialog_kind with
+                       | Sessions when state.session_to_delete <> None ->
+                           rebuild_sessions_dialog
+                             { state with session_to_delete = None }
+                       | Workspaces
+                         when state.workspace_to_delete <> None ->
+                           reopen_dialog
+                             { state with workspace_to_delete = None }
+                             Workspaces
+                       | Stash when state.stash_to_delete <> None ->
+                           reopen_dialog
+                             { state with stash_to_delete = None }
+                             Stash
+                       | _ -> state
+                   in
+                   (state, Continue)
                | Tui_dialog.Mouse_close -> (close_dialog state, Continue)
                | Tui_dialog.Mouse_select value ->
                    select_dialog
@@ -18484,18 +18549,60 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     (if index < 0 then None
                      else List.nth_opt dialog.footer_actions index)
                   with
-                   | Some (_, key) ->
+                   | Some (title, key) ->
+                       (* DialogFooterItem onMouseUp runs the
+                          action's onTrigger; footerHints (session
+                          scope/switch, open new-worktree) carry no
+                          trigger and clicking them does nothing.
+                          Actions fire whatever key they are bound
+                          to, so synthesize the labelled key. *)
+                       let hint =
+                         match (dialog_kind, title) with
+                         | Sessions, ("all projects" | "current directory"
+                                     | "switch") -> true
+                         | Open, "new worktree" -> true
+                         | _ -> false
+                       in
                        let event =
-                         if
-                           String.length key > 5
-                           && String.sub key 0 5 = "ctrl+"
-                         then
-                           Some
-                             (`Key (`ASCII key.[5], [ `Ctrl ])
-                              : Tui_notty.term_event)
-                         else if key = "enter" then
-                           Some (`Key (`Enter, []) : Tui_notty.term_event)
-                         else None
+                         if hint then None
+                         else
+                           let parts = String.split_on_char '+' key in
+                           let mods =
+                             List.filter_map
+                               (function
+                                 | "ctrl" -> Some `Ctrl
+                                 | "alt" -> Some `Meta
+                                 | "shift" -> Some `Shift
+                                 | _ -> None)
+                               parts
+                           in
+                           let base =
+                             match List.rev parts with
+                             | last :: _ -> last
+                             | [] -> ""
+                           in
+                           let key_event k =
+                             Some (`Key (k, mods) : Tui_notty.term_event)
+                           in
+                           if String.length base = 1 then
+                             key_event (`ASCII base.[0])
+                           else
+                             match base with
+                             | "enter" | "return" -> key_event `Enter
+                             | "escape" | "esc" -> key_event `Escape
+                             | "tab" -> key_event `Tab
+                             | "space" -> key_event (`ASCII ' ')
+                             | "backspace" -> key_event `Backspace
+                             | "delete" -> key_event `Delete
+                             | "home" -> key_event `Home
+                             | "end" -> key_event `End
+                             | "pageup" -> key_event (`Page `Up)
+                             | "pagedown" -> key_event (`Page `Down)
+                             | "up" -> key_event (`Arrow `Up)
+                             | "down" -> key_event (`Arrow `Down)
+                             | "left" -> key_event (`Arrow `Left)
+                             | "right" -> key_event (`Arrow `Right)
+                             | _ -> None
                        in
                        (match event with
                         | Some event -> step_term_event ~now state event
@@ -18723,8 +18830,73 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                             | _ -> None))
                    | None -> None
                in
+               (* feature-plugins/home/footer.tsx: the MCP and
+                  failed-plugins segments dispatch mcp.list /
+                  plugins.list onMouseUp; hidden under height 14
+                  or width 44, /mcps from 64, /plugins from 80,
+                  gap 2, paddingLeft 2 *)
+               let home_footer_click =
+                 let layout = layout_of ~width:w state in
+                 let strip = if layout.tabs_horizontal then 1 else 0 in
+                 let body_h =
+                   max 1 (h - strip - List.length (app_slot_lines state))
+                 in
+                 let content_w = layout.content_width in
+                 if
+                   (not (is_home state)) || body_h < 14 || content_w < 44
+                   || y
+                      <> strip + body_h
+                         - (if body_h >= 16 then 2 else 1)
+                 then None
+                 else
+                   let mcp_label =
+                     if state.mcp_servers = [] then ""
+                     else
+                       let failed =
+                         List.length
+                           (List.filter
+                              (fun (server : Tui_dialogs.mcp_server) ->
+                                server.status = "failed")
+                              state.mcp_servers)
+                       in
+                       let connected =
+                         List.length
+                           (List.filter
+                              (fun (server : Tui_dialogs.mcp_server) ->
+                                server.status = "connected")
+                              state.mcp_servers)
+                       in
+                       "⊙ "
+                       ^ (if failed > 0 then
+                            Printf.sprintf "%d MCP failed" failed
+                          else Printf.sprintf "%d MCP" connected)
+                       ^ if content_w >= 64 then " /mcps" else ""
+                   in
+                   let plugins_label =
+                     if state.plugin_failed = 0 then ""
+                     else
+                       Printf.sprintf "⊙ %d plugin%s failed"
+                         state.plugin_failed
+                         (if state.plugin_failed = 1 then "" else "s")
+                       ^ if content_w >= 80 then " /plugins" else ""
+                   in
+                   let x0 = layout.tabs_width + 2 in
+                   let mcp_w = Tui.text_width mcp_label in
+                   if mcp_label <> "" && x >= x0 && x < x0 + mcp_w then
+                     Some "mcp.list"
+                   else
+                     let px =
+                       x0 + if mcp_label = "" then 0 else mcp_w + 2
+                     in
+                     if
+                       plugins_label <> "" && x >= px
+                       && x < px + Tui.text_width plugins_label
+                     then Some "plugins.list"
+                     else None
+               in
                let copy_click =
-                 if update_click <> None then None
+                 if update_click <> None || home_footer_click <> None
+                 then None
                  else copy_icon_hit state ~x ~y
                in
                let reply_close_click =
@@ -18755,8 +18927,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          (group_summary_rows_of state)
                        |> Option.map (fun (key, _) -> (key, false))
                in
-               match copy_click with
-               | Some (message, `Reply) ->
+               match (home_footer_click, copy_click) with
+               | Some command, _ -> dispatch_command state command
+               | None, Some (message, `Reply) ->
                    let text = message_reply_text message in
                    if text = "" then
                      ( show_toast state
@@ -18770,7 +18943,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          text_selection = None;
                        },
                        Continue )
-               | Some (message, `Copy) -> (
+               | None, Some (message, `Copy) -> (
                    let text = message_reply_text message in
                    if text = "" then
                      ( show_toast state
@@ -18786,9 +18959,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          text_selection = None;
                        },
                        Copy_selection text ))
-               | None when reply_close_click ->
+               | None, None when reply_close_click ->
                    ({ state with reply_target = None }, Continue)
-               | None -> (
+               | None, None -> (
                match thought_click with
                | Some (key, stuck) ->
                    (* header click: setGroupExpanded with the
@@ -21129,13 +21302,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 (open_plugin_detail state entry index, Continue)
             | _ -> (state, Continue))
         | Some (Sessions, _dialog) when Tui_notty.is_ctrl 'a' event ->
+            (* dialog-session-list.tsx ctrl+a only toggles the
+               scope preference; only onMove disarms delete *)
             let all_projects = not state.session_all_projects in
             ( rebuild_sessions_dialog
-                {
-                  state with
-                  session_all_projects = all_projects;
-                  session_to_delete = None;
-                },
+                { state with session_all_projects = all_projects },
               Session_all_projects all_projects )
         | Some (Sessions, dialog)
           when bound state "session.delete" event -> (
@@ -21217,12 +21388,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       state.session_pinned
                   else state.session_pinned @ [ item.value ]
                 in
+                (* togglePin does not disarm delete; only onMove does *)
                 ( rebuild_sessions_dialog
-                    {
-                      state with
-                      session_pinned = pinned;
-                      session_to_delete = None;
-                    },
+                    { state with session_pinned = pinned },
                   Session_pin_toggle item.value ))
         | Some (Sessions, dialog)
           when bound state "session.rename" event -> (
@@ -21259,7 +21427,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             | None -> (state, Continue)
             | Some item ->
                 (state, Command ("model.favorite:" ^ item.Tui_dialog.value)))
-        | Some (Workspaces, dialog) when Tui_notty.is_ctrl 'd' event -> (
+        | Some (Workspaces, dialog)
+          when bound state "dialog.move_session.delete" event -> (
             match Tui_dialog.selected_option dialog with
             | None -> (state, Continue)
             | Some item -> (
@@ -21290,15 +21459,21 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                             Workspaces,
                           Workspace_delete directory )
                     | Worktree.Ignore -> (state, Continue))))
-        | Some (Workspaces, _) when Tui_notty.is_ctrl 'a' event ->
+        | Some (Workspaces, _)
+          when bound state "dialog.move_session.new" event ->
             ( open_panel
                 { state with rename_text = ""; rename_cursor = 0 }
                 Worktree_name,
               Continue )
-        | Some (Workspaces, _) when Tui_notty.is_ctrl 'r' event ->
+        | Some (Workspaces, _)
+          when bound state "dialog.move_session.refresh" event ->
             (state, Workspace_refresh)
         | Some (Workspaces, dialog)
-          when event = `Key (`ASCII 'm', [ `Ctrl ]) -> (
+          when bound state "dialog.move_session.move" event
+               || (event = `Key (`ASCII 'm', [ `Ctrl ])
+                   && List.mem "ctrl+m"
+                        (Tui_keybind.keys_for state.screens.keybinds
+                           "dialog.move_session.move")) -> (
             match Tui_dialog.selected_option dialog with
             | Some item -> (
                 match Tui_screens.workspace_decode item.Tui_dialog.value with
@@ -21324,6 +21499,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
             | None -> (state, Continue))
         | Some (kind, dialog) -> (
             let _dialog_filter_before = dialog.Tui_dialog.filter in
+            let _dialog_selected_before = dialog.Tui_dialog.selected in
+            let _dialog_value_before =
+              Option.map
+                (fun (item : Tui_dialog.item) -> item.value)
+                (Tui_dialog.selected_option dialog)
+            in
             let dialog, action =
               Tui_dialog.step_bound state.screens.keybinds
                 (event_key_string event) dialog
@@ -21358,7 +21539,9 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 let state =
                   if kind = Open
                      && dialog.filter <> _dialog_filter_before
-                  then rebuild_open_dialog state
+                  then
+                    rebuild_open_dialog
+                      ?previous_value:_dialog_value_before state
                   else if kind = Palette
                      && dialog.filter <> _dialog_filter_before
                   then rebuild_palette_dialog state
@@ -21366,24 +21549,36 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                     rebuild_plugins_dialog state dialog
                   else if kind = Stash then
                     (* DialogStash onMove: moving disarms delete *)
-                    let selected =
-                      match Tui_dialog.selected_option dialog with
-                      | Some item -> Some item.value
-                      | None -> None
+                    let moved =
+                      dialog.selected <> _dialog_selected_before
+                      || dialog.filter <> _dialog_filter_before
                     in
-                    if state.stash_to_delete = selected then state
+                    if (not moved) || state.stash_to_delete = None then
+                      state
                     else
                       reopen_dialog
                         { state with stash_to_delete = None }
                         Stash
+                  else if kind = Workspaces then
+                    (* dialog-workspaces.tsx onMove: moving disarms
+                       the delete confirm and the row title follows *)
+                    let moved =
+                      dialog.selected <> _dialog_selected_before
+                      || dialog.filter <> _dialog_filter_before
+                    in
+                    if (not moved) || state.workspace_to_delete = None
+                    then state
+                    else
+                      reopen_dialog
+                        { state with workspace_to_delete = None }
+                        Workspaces
                   else if kind = Sessions then
                     (* search/scope rebuild; moving selection
                        disarms delete (dialog-session-list.tsx
                        onMove) *)
-                    let selected =
-                      match Tui_dialog.selected_option dialog with
-                      | Some item -> Some item.value
-                      | None -> None
+                    let moved =
+                      dialog.selected <> _dialog_selected_before
+                      || dialog.filter <> _dialog_filter_before
                     in
                     rebuild_sessions_dialog
                       {
@@ -21394,9 +21589,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                              Some (Unix.gettimeofday () +. 0.15)
                            else state.session_search_due);
                         session_to_delete =
-                          (if state.session_to_delete = selected then
-                             state.session_to_delete
-                           else None);
+                          (if moved then None
+                           else state.session_to_delete);
                       }
                   else state
                 in
