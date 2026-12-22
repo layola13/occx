@@ -1667,6 +1667,84 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
     | Some j -> Some (String.sub text (i + 1) (j - i - 1), j + 1)
     | None -> None
   in
+  (* CommonMark link destination: backslash escapes of
+     punctuation and entity references decode in the destination
+     itself ([/url\\)x] and [/url?x=1&amp;y=2] show the decoded
+     url); an unknown entity or a backslash before a
+     non-punctuation stays literal.  Source mode keeps the raw
+     inside text, so this only affects the rendered url. *)
+  let decode_dest dest =
+    let len = String.length dest in
+    let buf = Buffer.create len in
+    let entity i =
+      let alnum c =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+      in
+      if i + 2 < len && dest.[i + 1] = '#' then
+        let hex =
+          i + 3 < len && (dest.[i + 2] = 'x' || dest.[i + 2] = 'X')
+        in
+        let start = if hex then i + 3 else i + 2 in
+        let digit c =
+          if c >= '0' && c <= '9' then Some (Char.code c - 48)
+          else if hex && c >= 'a' && c <= 'f' then
+            Some (Char.code c - 87)
+          else if hex && c >= 'A' && c <= 'F' then
+            Some (Char.code c - 55)
+          else None
+        in
+        let rec go j acc count =
+          if j < len then
+            match digit dest.[j] with
+            | Some d when count < (if hex then 6 else 7) ->
+                go (j + 1) ((acc * if hex then 16 else 10) + d)
+                  (count + 1)
+            | _ -> (j, acc, count)
+          else (j, acc, count)
+        in
+        let j, cp, count = go start 0 0 in
+        if count > 0 && j < len && dest.[j] = ';' then
+          let cp =
+            if cp = 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)
+            then 0xFFFD
+            else cp
+          in
+          let b = Buffer.create 4 in
+          Buffer.add_utf_8_uchar b (Uchar.of_int cp);
+          Some (Buffer.contents b, j + 1)
+        else None
+      else
+        let rec scan j =
+          if j < len && alnum dest.[j] then scan (j + 1) else j
+        in
+        let j = scan (i + 1) in
+        if j > i + 1 && j < len && dest.[j] = ';' then
+          Option.map
+            (fun rep -> (rep, j + 1))
+            (Html_entities.lookup (String.sub dest (i + 1) (j - i - 1)))
+        else None
+    in
+    let rec go i =
+      if i < len then
+        if dest.[i] = '\\' && i + 1 < len && is_punct dest.[i + 1] then (
+          Buffer.add_char buf dest.[i + 1];
+          go (i + 2))
+        else if dest.[i] = '&' then
+          match entity i with
+          | Some (rep, after) ->
+              Buffer.add_string buf rep;
+              go after
+          | None ->
+              Buffer.add_char buf dest.[i];
+              go (i + 1)
+        else (
+          Buffer.add_char buf dest.[i];
+          go (i + 1))
+    in
+    go 0;
+    Buffer.contents buf
+  in
   (* [label](url "title") starting at the '[' index [i]; returns
      (label, url, index past ')', raw destination+title text).
      CommonMark: after the destination only an optional title
@@ -1709,7 +1787,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
         let finish dest q =
           let q = skip_ws q in
           if q < n && text.[q] = ')' then
-            Some (label, dest, q + 1, String.sub text start (q - start))
+            Some
+              (label, decode_dest dest, q + 1, String.sub text start (q - start))
           else None
         in
         let finish_with_title dest q =
@@ -4512,6 +4591,106 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
           ^ l)
       wrapped
   in
+  (* Container dedent: a line explicitly marked for this
+     container (a '>' line inside a quote, an indented line
+     inside a list item) that follows a nested container block
+     (a nested quote, or in a list item a nested list/quote) is
+     a new block at this level, not a lazy continuation of the
+     nested paragraph -- "> > nested" then "> outer" puts
+     "outer" in the outer quote, and "- > quoted" then an
+     indented "para" puts it in the item after the quote.
+     Stripping the container marker loses that distinction, so
+     collected inner lines carry an explicit flag and rendering
+     splits into chunks at such a dedent (a truly lazy line,
+     with no marker at this level, still joins).  Lines inside
+     a fence or HTML block never split.  A plain list inside a
+     quote keeps its lazy item continuation ("> - a" then
+     "> para" joins the item); only a list whose item itself
+     opens a container dedents. *)
+  let dedent_chunks ~in_list lines =
+    let nested_threshold prev =
+      match quote_strip prev with
+      | Some inner ->
+          if trim inner = "" then None
+          else Some (if in_list then 2 else max_int)
+      | None -> (
+          match list_item prev with
+          | Some (indent, kind, item)
+            when in_list || quote_strip item <> None
+                 || list_item item <> None ->
+              let marker_w =
+                match kind with
+                | `Bullet _ -> 2
+                | `Number label -> String.length label + 1
+              in
+              Some (indent + marker_w)
+          | _ -> None)
+    in
+    (* [active] is the dedent threshold of the nested container
+       block the previous lines are inside: it stays active over
+       its indented continuation lines ("- inner" then an
+       indented "cont"), so a following base-level line still
+       dedents; a blank line suspends it (the blank already
+       separates, and splitting there would drop it) until an
+       indented continuation resumes the nested block. *)
+    let rec go chunks cur active saw_blank fence html = function
+      | [] -> List.rev (List.rev cur :: chunks)
+      | (line, explicit) :: tl ->
+          let split =
+            fence = None && html = None && explicit && not saw_blank
+            && trim line <> "" && is_para_continuation line
+            &&
+            match active with
+            | Some threshold -> leading_spaces line < threshold
+            | None -> false
+          in
+          let active, saw_blank =
+            if trim line = "" then (active, true)
+            else
+              match nested_threshold line with
+              | Some _ as threshold -> (threshold, false)
+              | None -> (
+                  match active with
+                  | Some threshold
+                    when leading_spaces line >= threshold ->
+                      (active, false)
+                  | _ -> (None, false))
+          in
+          let fence, html =
+            match fence with
+            | Some f ->
+                ((if fence_close f line then None else fence), html)
+            | None -> (
+                match html with
+                | Some terminator ->
+                    if
+                      (terminator = "" && trim line = "")
+                      || html_block_ends terminator line
+                    then (None, None)
+                    else (None, html)
+                | None -> (
+                    match fence_open line with
+                    | Some _ as f -> (f, None)
+                    | None -> (
+                        match html_block_start line with
+                        | Some terminator ->
+                            if html_block_ends terminator line then
+                              (None, None)
+                            else (None, Some terminator)
+                        | None ->
+                            if html_block_type7 line then
+                              (None, Some "")
+                            else (None, None))))
+          in
+          if split then
+            go (List.rev cur :: chunks) [ line ] active saw_blank fence
+              html tl
+          else
+            go chunks (line :: cur) active saw_blank fence html tl
+    in
+    go [] [] None false None None lines
+    |> List.filter (fun chunk -> chunk <> [])
+  in
   (* A list item holding block content: a loose item's second
      paragraph, an indented quote/fence/table/heading/code block
      under the item, or an item whose own text opens a block
@@ -4562,7 +4741,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                     let fence =
                       if fence_close f stripped then None else Some f
                     in
-                    collect fence (stripped :: acc) true tl
+                    collect fence ((stripped, true) :: acc) true tl
                 | None ->
                     if trim next = "" then
                       let rec peek = function
@@ -4572,22 +4751,22 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
                         | _ :: rest -> peek rest
                       in
                       if peek tl then
-                        collect None ("" :: acc) saw_indented tl
+                        collect None (("", true) :: acc) saw_indented tl
                       else (List.rev acc, saw_indented, next :: tl)
                     else if leading_spaces next >= content_indent then
                       let stripped = strip_indent next in
-                      collect (fence_open stripped) (stripped :: acc)
-                        true tl
+                      collect (fence_open stripped)
+                        ((stripped, true) :: acc) true tl
                     else if list_item next <> None then
                       (List.rev acc, saw_indented, next :: tl)
                     else
                       let last =
-                        match acc with [] -> item | l :: _ -> l
+                        match acc with [] -> item | (l, _) :: _ -> l
                       in
                       if
                         is_para_continuation next
                         && (is_para_line last || quote_strip last <> None)
-                      then collect None (next :: acc) saw_indented tl
+                      then collect None ((next, false) :: acc) saw_indented tl
                       else (List.rev acc, saw_indented, next :: tl))
           in
           let collected, saw_indented, remaining =
@@ -4598,7 +4777,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               ( indent,
                 kind,
                 content_indent,
-                item :: collected,
+                (item, true) :: collected,
                 remaining )
           else None
   in
@@ -4727,22 +4906,23 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             let rec collect inner = function
               | next :: tl -> (
                   match quote_strip next with
-                  | Some stripped -> collect (stripped :: inner) tl
+                  | Some stripped ->
+                      collect ((stripped, true) :: inner) tl
                   | None
                     when is_para_continuation next
                          && (match inner with
-                             | last :: _ -> trim last <> ""
+                             | (last, _) :: _ -> trim last <> ""
                              | [] -> false) ->
-                      collect (next :: inner) tl
+                      collect ((next, false) :: inner) tl
                   | None -> (List.rev inner, next :: tl))
               | [] -> (List.rev inner, [])
             in
             let first =
               match quote_strip line with Some v -> v | None -> line
             in
-            let inner, remaining = collect [ first ] rest in
+            let inner, remaining = collect [ (first, true) ] rest in
             let rec drop_blank = function
-              | l :: tl when trim l = "" -> drop_blank tl
+              | (l, _) :: tl when trim l = "" -> drop_blank tl
               | l -> l
             in
             let inner =
@@ -4751,9 +4931,12 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             let rendered =
               if inner = [] then [ styled ~color md.block_quote "│ " ]
               else
-                markdown_lines ~color ~theme ~mode ~fg:md.block_quote
-                  ~italic:true ~width:(max 1 (width - 2))
-                  (String.concat "\n" inner)
+                dedent_chunks ~in_list:false inner
+                |> concat_map_tail (fun chunk ->
+                       markdown_lines ~color ~theme ~mode
+                         ~fg:md.block_quote ~italic:true
+                         ~width:(max 1 (width - 2))
+                         (String.concat "\n" chunk))
                 |> map_tail (fun l ->
                        styled ~color md.block_quote "│ " ^ l)
             in
@@ -4763,7 +4946,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
             let indent, kind, content_indent, inner, remaining =
               match list_block_content line rest with
               | Some v -> v
-              | None -> (0, `Bullet '-', 2, [ line ], rest)
+              | None -> (0, `Bullet '-', 2, [ (line, true) ], rest)
             in
             let marker =
               match kind with
@@ -4771,9 +4954,12 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               | `Number label -> label ^ " "
             in
             let rendered =
-              markdown_lines ~color ~theme ~mode ~fg:base_fg ~italic
-                ~width:(max 1 (width - content_indent))
-                (String.concat "\n" inner)
+              dedent_chunks ~in_list:true inner
+              |> concat_map_tail (fun chunk ->
+                     markdown_lines ~color ~theme ~mode ~fg:base_fg
+                       ~italic
+                       ~width:(max 1 (width - content_indent))
+                       (String.concat "\n" chunk))
               |> mapi_tail (fun i l ->
                      if i = 0 then
                        String.make indent ' '

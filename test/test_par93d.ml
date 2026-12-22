@@ -176,7 +176,8 @@ let () =
     (Tui_dialog.layout ~width:80 ~height:40 dialog).list_height
   in
   check "list height positive" (height > 0 && height < 40);
-  (* move down past the view: reveal at bottom edge *)
+  (* move down: scrollToSelection(center=true) keeps the row
+     mid-list (par343; was reveal-at-bottom) *)
   let step state key =
     Tui_dialog.sync_scroll ~width:80 ~height:40 (fst (Tui_dialog.step state key))
   in
@@ -184,17 +185,17 @@ let () =
     if n = 0 then state else down (n - 1) (step state Tui_dialog.Down)
   in
   let dialog = down height dialog in
-  check "reveal bottom" (offset dialog = 1);
-  (* move up inside view: offset preserved *)
+  check "move centers" (offset dialog = height - (height / 2));
+  (* move up recenters *)
   let dialog = step dialog Tui_dialog.Up in
-  check "reveal preserves offset" (offset dialog = 1);
-  (* move up past top: reveal at top edge, first scrolls to 0 *)
+  check "move up centers" (offset dialog = height - 1 - (height / 2));
+  (* move up to the first row: center clamps to 0 *)
   let rec up n state =
     if n = 0 then state else up (n - 1) (step state Tui_dialog.Up)
   in
   let dialog = up (height - 1) dialog in
-  check "reveal top selected" (dialog.selected = 0);
-  check "reveal top" (offset dialog = 0);
+  check "center top selected" (dialog.selected = 0);
+  check "center top" (offset dialog = 0);
   (* End reveals last at bottom; Home scrolls to 0 *)
   let dialog = step dialog Tui_dialog.End in
   check "end offset" (offset dialog = 40 - height);
@@ -213,10 +214,10 @@ let () =
   check "wheel clamps" (offset dialog = 40 - height);
   let dialog = Tui_dialog.wheel_step ~width:80 ~height:40 dialog (-100) in
   check "wheel clamps top" (offset dialog = 0);
-  (* keyboard after wheel reveals selection minimally *)
+  (* keyboard after wheel centers the selection (clamped) *)
   let dialog = Tui_dialog.wheel_step ~width:80 ~height:40 dialog 10 in
   let dialog = step dialog Tui_dialog.Down in
-  check "keyboard after wheel reveals" (offset dialog = 1);
+  check "keyboard after wheel centers" (offset dialog = 0);
   (* render window follows offset *)
   let dialog = Tui_dialog.wheel_step ~width:80 ~height:40 dialog 5 in
   let rendered = Tui_dialog.render ~color:false ~width:80 ~height:40 dialog in

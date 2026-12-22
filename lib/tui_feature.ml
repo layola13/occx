@@ -525,6 +525,15 @@ let move_patch_file_index indexes current offset =
 
 let show_file_tree enabled file_count = enabled && file_count > 0
 
+(* diff-viewer-file-tree.tsx / tree.rs pane: a top-edge row, the
+   source header one row down, a blank margin row, then the
+   scroll rows; the help footer (when diff.help is bound) is a
+   blank row, the "? help" row and a blank row above the pane's
+   bottom padding row. Rows the scroll window can show in a
+   pane [height] tall. *)
+let diff_tree_visible_rows ~height ~help =
+  max 0 (height - if help then 7 else 4)
+
 (* ui/file-path.tsx truncateFilePath: keep the basename (with its
    extension) and as many trailing parent segments as fit behind
    an ellipsis prefix; a segment that only partly fits is cut
