@@ -64,16 +64,23 @@ int main(int argc, char **argv) {
   base -= lo;
   for (int i = 0; i < eh.e_phnum; i++) if (ph[i].p_type == PT_LOAD) {
     size_t a = ph[i].p_vaddr & ~(size_t)(pagesz - 1);
-    size_t off = ph[i].p_offset & ~(size_t)(pagesz - 1);
     size_t len = ((ph[i].p_vaddr + ph[i].p_memsz + pagesz - 1) &
                   ~(size_t)(pagesz - 1)) - a;
     int prot = PROT_READ | PROT_WRITE; /* writable while relocating */
     if (ph[i].p_flags & PF_X) prot |= PROT_EXEC;
-    if (mmap(base + a, len, prot, MAP_PRIVATE | MAP_FIXED, fd, off) ==
+    /* Anonymous backing + pread: file-backed mapping would
+       SIGBUS on BSS pages past EOF (opencode-fast .bss), and
+       the exact backing type is not what this gate tests. */
+    if (mmap(base + a, len, prot,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) ==
         MAP_FAILED) { perror("mmap load"); return 2; }
-    size_t file_end = ph[i].p_vaddr + ph[i].p_filesz;
-    size_t mem_end = ph[i].p_vaddr + ph[i].p_memsz;
-    if (mem_end > file_end) memset(base + file_end, 0, mem_end - file_end);
+    size_t done = 0;
+    while (done < ph[i].p_filesz) {
+      ssize_t n = pread(fd, base + ph[i].p_vaddr + done,
+                        ph[i].p_filesz - done, ph[i].p_offset + done);
+      if (n <= 0) { perror("pread load"); return 2; }
+      done += n;
+    }
   }
   Elf64_Dyn *dyn = NULL;
   for (int i = 0; i < eh.e_phnum; i++)
