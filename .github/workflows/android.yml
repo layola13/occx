@@ -230,13 +230,13 @@ jobs:
               for b in stage-musl/opencode/bin/opencode-fast stage-musl/opencode/bin/sqrequest stage-musl/opencode/bin/sqlite3 stage-musl/opencode/bin/zstd; do
                 file "$b"
                 readelf -h "$b" | grep Type
-                readelf -l "$b" | grep -E 'PHDR|LOAD' || true
+                readelf -l "$b" | grep -e PHDR -e LOAD || true
                 # Static ET_EXEC only: static-pie (ET_DYN) needs
                 # AT_PHDR for musl self-relocation and aborts on
                 # real Android ("Could not find a PHDR") even
                 # though the docker gate runs it.  No INTERP,
                 # no NEEDED either.
-                if ! readelf -h "$b" | grep -q 'Type:[[:space:]]*EXEC'; then echo "FAIL: $b is not ET_EXEC"; exit 1; fi
+                if ! readelf -h "$b" | grep -q "Type:.*EXEC"; then echo "FAIL: $b is not ET_EXEC"; exit 1; fi
                 if readelf -l "$b" | grep -q INTERP; then echo "FAIL: $b has INTERP"; exit 1; fi
                 if readelf -d "$b" 2>/dev/null | grep -q NEEDED; then echo "FAIL: $b has NEEDED"; exit 1; fi
               done
