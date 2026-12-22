@@ -768,25 +768,22 @@ let entry_splash_lines ~width state =
     in
     [ pad width ""; pad width colored ]
 
-(* splash.ts title(): collapse whitespace, fallback, truncate 50. *)
+(* splash.rs title(): split_whitespace (Rust Unicode White_Space,
+   so NBSP/NEL/ideographic runs collapse too, FEFF does not) joined
+   with one space, fallback, then truncate to 50 *characters*
+   (select::truncate / mono_truncate count chars, not display
+   width: a 30-char wide title stays whole). *)
 let splash_title text mono =
-  let buf = Buffer.create 64 in
-  let gap = ref false in
-  let trimmed = trim text in
-  String.iter
-    (fun c ->
-      if c = ' ' || c = '\n' || c = '\r' || c = '\t' then gap := true
-      else begin
-        if !gap && Buffer.length buf > 0 then Buffer.add_char buf ' ';
-        Buffer.add_char buf c;
-        gap := false
-      end)
-    trimmed;
-  let value = Buffer.contents buf in
+  let value = String.concat " " (Fuzzy.split_rust_whitespace text) in
   if value = "" then "Untitled session"
-  else if mono then truncate 50 value
-  else if text_width value <= 50 then value
-  else truncate 49 value ^ "\xe2\x80\xa6"
+  else
+    let chars = List.map snd (Tui_util.codepoints value) in
+    if List.length chars <= 50 then value
+    else if mono then
+      String.concat "" (List.filteri (fun i _ -> i < 47) chars) ^ "..."
+    else
+      String.concat "" (List.filteri (fun i _ -> i < 49) chars)
+      ^ "\xe2\x80\xa6"
 
 (* splash.ts exitSplash: go.right logo rows (slice 1) at left,
    Session/Continue beside them; narrow drops to the wrapped
@@ -2174,9 +2171,12 @@ let step state key =
       ({ state with cursor = List.length (codepoints state.input) }, Continue)
   | Up ->
       (* prompt.history.previous: only from cursor offset 0;
-         otherwise move up a line, then to the start *)
+         otherwise move up a line, then to the start. At the
+         oldest entry the step does not apply (history.rs step:
+         up at index 0 is None), so an edited recall stays. *)
       if state.cursor <> 0 || state.history = [] then
         (move_line state true, Continue)
+      else if state.history_index = Some 0 then (state, Continue)
       else
         let index =
           match state.history_index with
