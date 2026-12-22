@@ -410,6 +410,82 @@ let save_pinned pinned =
            Json.Array (List.map (fun id -> Json.String id) pinned) );
        ])
 
+(* prompt/directory-recents.ts over context/storage.tsx:
+   state/latest/tui/directory-recents.json
+   {"projects":{projectID:[{"directory","usedAt"}]}}; list is
+   most-recent-first, touch dedups and caps at 10. *)
+let directory_recents_path () =
+  Filename.concat
+    (Platform.Paths.current ()).state
+    "latest/tui/directory-recents.json"
+
+let directory_recents_projects () =
+  match read_json_file (directory_recents_path ()) with
+  | Some json -> (
+      match Json.find "projects" json with
+      | Some (Json.Object projects) -> projects
+      | _ -> [])
+  | None -> []
+
+let directory_recents_entries project_id =
+  match List.assoc_opt project_id (directory_recents_projects ()) with
+  | Some (Json.Array items) ->
+      List.filter_map
+        (function
+          | Json.Object fields -> (
+              match
+                ( List.assoc_opt "directory" fields,
+                  List.assoc_opt "usedAt" fields )
+              with
+              | Some (Json.String directory), Some (Json.Number used_at) ->
+                  Some
+                    ( directory,
+                      float_of_string_opt used_at
+                      |> Option.value ~default:0. )
+              | _ -> None)
+          | _ -> None)
+        items
+  | _ -> []
+
+let directory_recents_list project_id =
+  directory_recents_entries project_id
+  |> List.sort (fun (_, a) (_, b) -> compare b a)
+  |> List.map fst
+
+let directory_recents_write project_id entries =
+  let projects =
+    ( project_id,
+      Json.Array
+        (List.map
+           (fun (directory, used_at) ->
+             Json.Object
+               [
+                 ("directory", Json.String directory);
+                 ("usedAt", Json.Number (Printf.sprintf "%.0f" used_at));
+               ])
+           entries) )
+    :: List.remove_assoc project_id (directory_recents_projects ())
+  in
+  write_json_file (directory_recents_path ())
+    (Json.Object [ ("projects", Json.Object projects) ])
+
+let directory_recents_touch project_id directory =
+  let now = Unix.gettimeofday () *. 1000. in
+  let entries =
+    (directory, now)
+    :: List.filter
+         (fun (existing, _) -> existing <> directory)
+         (directory_recents_entries project_id)
+  in
+  directory_recents_write project_id
+    (List.filteri (fun i _ -> i < 10) entries)
+
+let directory_recents_remove project_id directory =
+  directory_recents_write project_id
+    (List.filter
+       (fun (existing, _) -> existing <> directory)
+       (directory_recents_entries project_id))
+
 let tabs_enabled_of settings_stored =
   match
     List.find_opt
@@ -532,11 +608,15 @@ type reference_candidate = {
 
 let candidates_of ?(files = true) ?(skills = []) ?(references = [])
     ?(server_commands = []) ?(goal_enabled = true)
-    ?(automation_enabled = true) ~plugin_commands ~directory ~agents
-    ~commands () =
+    ?(automation_enabled = true) ?project_id ~plugin_commands ~directory
+    ~agents ~commands () =
   ignore commands;
   {
     Tui_input.directory_root = directory;
+    directory_recents =
+      (match project_id with
+       | Some project_id -> directory_recents_list project_id
+       | None -> []);
     (* The @file walk stats the whole tree (seconds on a large
        home directory or a slow WSL mount); the original searches
        files on demand, so the light first-frame build skips it
@@ -968,8 +1048,8 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
     ?(settings_stored = fun _ -> None) ?(integrations = [])
     ?(mcp_servers = []) ?plugin_failed ?(skills = Tui_dialogs.Loaded [])
     ?(references = [])
-    ?(debug_entries = []) ?(light = false) ~directory ~catalog ~agents
-    ~store () =
+    ?(debug_entries = []) ?(light = false) ?project_id ~directory ~catalog
+    ~agents ~store () =
   (* context/theme.tsx: active theme is config.theme.name or
      "opencode"; mode is config.theme.mode when dark/light. The
      settings store carries the same cli.json values, so a theme
@@ -1046,7 +1126,8 @@ let data_of ?commands ?(plugin_commands = []) ?(server_commands = [])
       (let t = Unix.gettimeofday () in
        let result =
          candidates_of ~files:(not light) ~plugin_commands
-           ~server_commands ~goal_enabled ~automation_enabled ~directory
+           ~server_commands ~goal_enabled ~automation_enabled ?project_id
+           ~directory
            ~skills:
              (match skills with
               | Tui_dialogs.Loaded loaded -> loaded
@@ -1639,6 +1720,12 @@ type hooks = {
     [ `Select | `Move ] ->
     Worktree.selection ->
     (Session.t, string) result;
+  (* prompt/index.tsx session.cd: move the session (or the home
+     location) to the typed directory; Ok session is switched
+     to, Error toasts "Failed to change directory" *)
+  on_cd_directory : Tui_app.state -> string -> (Session.t, string) result;
+  (* autocomplete destructive remove of a recent directory *)
+  on_directory_recent_remove : string -> unit;
   (* dialog-fork/dialog-message effects: fork returns the new
      session plus restored prompt; revert returns the restored
      prompt once staged; copy writes the message text *)
@@ -1749,6 +1836,8 @@ let default_hooks =
     on_workspace_delete = (fun _ -> ());
     on_workspace_refresh = (fun () -> ());
     on_workspace_move = (fun _ _ _ -> Error "Workspaces unavailable");
+    on_cd_directory = (fun _ _ -> Error "Directory change unavailable");
+    on_directory_recent_remove = (fun _ -> ());
     on_fork = (fun _ _ -> Error "Fork unavailable");
     on_revert = (fun _ _ -> Error "Revert unavailable");
     on_copy_message =
@@ -2288,6 +2377,15 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                 lines ())
             | Tui_app.Command command ->
                 if hooks.on_command command then lines () else 0
+            | Tui_app.Cd_directory directory -> (
+                match hooks.on_cd_directory !state directory with
+                | Ok session ->
+                    state := Tui_app.switch_session !state session;
+                    lines ()
+                | Error _ -> lines ())
+            | Tui_app.Directory_recent_remove directory ->
+                hooks.on_directory_recent_remove directory;
+                lines ()
             | _ -> lines ()
     in
     lines ()
@@ -5381,6 +5479,24 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                       (Tui_screens.toast_make
                          ~title:"Failed to move session"
                          ~variant:Tui_screens.Toast_error message));
+             true
+         | Cd_directory directory -> (
+             match hooks.on_cd_directory !state directory with
+             | Ok session ->
+                 state := Tui_app.switch_session !state session;
+                 (match hooks.on_refresh_data () with
+                  | Some data -> state := refresh_data !state data
+                  | None -> ());
+                 true
+             | Error message ->
+                 state :=
+                   Tui_app.show_toast !state
+                     (Tui_screens.toast_make
+                        ~title:"Failed to change directory"
+                        ~variant:Tui_screens.Toast_error message);
+                 true)
+         | Directory_recent_remove directory ->
+             hooks.on_directory_recent_remove directory;
              true
          | Onboarding_dismiss ->
              Tui_sidebar.dismiss_onboarding ();

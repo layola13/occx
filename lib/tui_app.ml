@@ -554,6 +554,11 @@ type action =
   | Workspace_delete of string
   | Workspace_refresh
   | Workspace_move of string
+  | Cd_directory of string
+      (* prompt/index.tsx session.cd run(input): change the
+         working directory (home location / session.move) *)
+  | Directory_recent_remove of string
+      (* autocomplete destructive run on a recent directory *)
   | Experiment_changed of string * bool
   | Stash_selected of string
   | Stash_delete of string
@@ -10261,28 +10266,26 @@ let submit_prompt_inner ?(files = []) ?(mentions = []) ?(admit = true) state tex
    (server hook), and anything else is an ordinary prompt. *)
 let parse_slash_head trimmed =
   (* prompt/parse.ts parseSlashHead with /\s/: name up to the
-     first whitespace, arguments verbatim after that one
-     separator character *)
+     first JS whitespace (NBSP/U+3000/U+FEFF included, U+0085
+     not), arguments verbatim after that one separator *)
   if String.length trimmed > 1 && trimmed.[0] = '/' then
     let body = String.sub trimmed 1 (String.length trimmed - 1) in
     let rec find i =
       if i >= String.length body then None
-      else if
-        body.[i] = ' ' || body.[i] = '\t' || body.[i] = '\n'
-        || body.[i] = '\r'
-      then Some i
-      else find (i + 1)
+      else if Tui_input.is_whitespace_cp (Tui_input.cp_at body i) then
+        Some (i, Tui_input.next_cp body i)
+      else find (Tui_input.next_cp body i)
     in
     match find 0 with
-    | Some i ->
+    | Some (i, j) ->
         Some
           ( String.sub body 0 i,
-            String.sub body (i + 1) (String.length body - i - 1) )
+            String.sub body j (String.length body - j) )
     | None -> Some (body, "")
   else None
 
 let submit_prompt ?(files = []) ?(mentions = []) state text =
-  let trimmed = String.trim text in
+  let trimmed = Tui_input.trim_unicode text in
   (* Reply-with-quote fold: ordinary prompts carry the quote;
      resolvable slash/plugin commands run bare and keep the
      card for the next prompt. No model -> warning path in
@@ -10305,7 +10308,7 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
       (state, text)
     else fold_reply_target state text
   in
-  let trimmed = String.trim text in
+  let trimmed = Tui_input.trim_unicode text in
   match parse_slash_head trimmed with
   | Some (name, _) when name = "secret" ->
       submit_prompt_inner ~files state text
@@ -10313,7 +10316,7 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
   | Some ("reply-clear", _) ->
       dispatch_command state "messages.reply.clear"
   | Some (name, raw_args) -> (
-      let args = String.trim raw_args in
+      let args = Tui_input.trim_unicode raw_args in
       match Tui_slash.resolve name with
       | Some command -> (
           match command.Tui_slash.id with
@@ -10332,7 +10335,7 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
                        ~variant:Tui_screens.Toast_error
                        "Directory is required"),
                   Continue )
-              else (state, Command ("session.cd:" ^ args))
+              else (state, Cd_directory args)
           | "session.aside" ->
               if List.mem "opencode.btw" state.plugin_disabled then
                 (state, Continue)
@@ -11825,6 +11828,11 @@ let input_key_of_event_with bindings (input : Tui_input.state) event =
                ]))
         table
   in
+  if
+    Tui_input.autocomplete_destructive_selected input
+    && event_key_string event = Some "ctrl+d"
+  then Tui_input.Ctrl_d
+  else
   match List.find_opt (fun (name, _) -> matches name) table with
   | Some (_, key) -> key
   | None -> (
@@ -12178,6 +12186,24 @@ and step_input state key =
          | [] -> ());
       (state, Continue)
   | Tui_input.Exit -> (state, Exit)
+  | Tui_input.Remove_directory_recent directory ->
+      (* the row already left the popup; drop it from the
+         candidates too so a refresh cannot resurrect it before
+         the wiring persists the removal *)
+      let state =
+        {
+          state with
+          candidates =
+            {
+              state.candidates with
+              Tui_input.directory_recents =
+                List.filter
+                  (fun recent -> recent <> directory)
+                  state.candidates.Tui_input.directory_recents;
+            };
+        }
+      in
+      (state, Directory_recent_remove directory)
   | Tui_input.Open_editor text -> (state, Open_editor text)
   | Tui_input.Run_command name -> dispatch_slash state name
   | Tui_input.Submit { text; mode; files } -> (
@@ -13705,22 +13731,40 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
         |> List.mapi (fun offset (option : Tui_input.completion_option) ->
                let i = start + offset in
                let selected = i = ac.selected in
+               (* autocomplete.tsx confirming row: the destructive
+                  confirm text replaces display+description+label,
+                  on the destructive focused background *)
+               let confirming =
+                 selected
+                 && ac.confirming <> None
+                 && ac.confirming = option.server_path
+               in
                (* split_whitespace().join(" ") *)
                let collapse = Tui_input.collapse_whitespace in
                let description =
-                 match option.description with
-                 | Some description -> " " ^ collapse description
-                 | None -> ""
+                 if confirming then ""
+                 else
+                   match option.description with
+                   | Some description -> " " ^ collapse description
+                   | None -> ""
+               in
+               let display =
+                 if confirming then "Press ctrl+d to confirm"
+                 else option.display
                in
                let kind =
-                 match option.kind with
-                 | Tui_input.OSkill -> "skill"
-                 | Tui_input.OAgent -> "agent"
-                 | Tui_input.OReference -> "reference"
-                 | Tui_input.OFile | Tui_input.OCommand -> ""
+                 if confirming then ""
+                 else
+                   match option.kind with
+                   | Tui_input.OSkill -> "skill"
+                   | Tui_input.OAgent -> "agent"
+                   | Tui_input.OReference -> "reference"
+                   | Tui_input.OFile | Tui_input.OCommand -> ""
                in
                let bg =
-                 if selected then
+                 if confirming then
+                   theme.background_action_destructive.focused
+                 else if selected then
                    theme.background_action_primary.focused
                  else bg
                in
@@ -13731,14 +13775,14 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
                let visible =
                  if kind = "" then
                    Tui.truncate inner
-                     ("\u{2503} " ^ option.display ^ description)
+                     ("\u{2503} " ^ display ^ description)
                  else
                    let room =
                      max 0 (inner - Tui.text_width kind - 2)
                    in
                    let left =
                      Tui.truncate room
-                       ("\u{2503} " ^ option.display ^ description)
+                       ("\u{2503} " ^ display ^ description)
                    in
                    left
                    ^ String.make
@@ -13748,13 +13792,21 @@ let autocomplete_lines ?color ?(max_rows = 10) ~width state =
                        ' '
                    ^ kind
                in
-               styled ?color state ~fg:theme.text_base ~bg
-                 ~bold:selected visible
+               styled ?color state
+                 ~fg:
+                   (if confirming then
+                      theme.text_action_destructive.focused
+                    else theme.text_base)
+                 ~bg ~bold:selected visible
                ^ styled ?color state ~bg
                    (String.make
                       (max 0 (inner - Tui.text_width visible))
                       ' ')
-               ^ styled ?color state ~fg:theme.border_base ~bg "┃")
+               ^ styled ?color state
+                   ~fg:
+                     (if confirming then theme.text_feedback_error.base
+                      else theme.border_base)
+                   ~bg "┃")
 
 (* Prompt area from the input state: multiline textarea lines
    (maxHeight max(6, height/3), component/prompt), metadata row,

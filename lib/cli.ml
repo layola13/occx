@@ -19131,7 +19131,12 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
         current_session_id = Some !current_session.Session.id;
       }
     in
+    let directory =
+      let current = !current_session.Session.location.directory in
+      if current <> "" then current else directory
+    in
     Tui_wiring.data_of ~light ~directory
+      ~project_id:!current_session.Session.projectID
       ~goal_enabled:
         (Plugin.builtin_enabled_of_config ctx.config Goal.plugin_id)
       ~automation_enabled:(ctx.config.Config.automations <> Some false)
@@ -19881,6 +19886,24 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                          persist_session ctx fresh;
                          current_session := fresh;
                          Ok fresh));
+          on_cd_directory =
+            (fun _state input ->
+              (* prompt/index.tsx session.cd: session.move with
+                 the raw input; on success the recent is touched
+                 under the SOURCE project *)
+              let session = !current_session in
+              let source_project_id = session.Session.projectID in
+              match move_session_to ctx session input with
+              | Ok moved ->
+                  current_session := moved;
+                  Tui_wiring.directory_recents_touch source_project_id
+                    moved.Session.location.directory;
+                  Ok moved
+              | Error _ as e -> e);
+          on_directory_recent_remove =
+            (fun directory ->
+              Tui_wiring.directory_recents_remove
+                !current_session.Session.projectID directory);
           on_command =
             (fun name ->
               if name = "session.compact" then begin

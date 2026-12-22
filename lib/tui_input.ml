@@ -104,6 +104,9 @@ type autocomplete = {
   options : completion_option list;
   selected : int;
   failed : bool; (* directory search failed (file.list error) *)
+  (* autocomplete.tsx confirming: destructive id (a recent
+     directory's absolute path) armed by the first ctrl+d *)
+  confirming : string option;
 }
 
 type candidates = {
@@ -115,6 +118,10 @@ type candidates = {
   (* location directory for /cd argument completion
      (directory-completion.ts); "" = process cwd *)
   directory_root : string;
+  (* prompt/directory-recents.ts list(projectID): absolute
+     directories, most recently used first; shown as the
+     supplemental /cd options while the query is empty *)
+  directory_recents : string list;
 }
 
 let no_candidates =
@@ -125,6 +132,7 @@ let no_candidates =
     references = [];
     commands = [];
     directory_root = "";
+    directory_recents = [];
   }
 
 (* Undo/redo snapshot: OpenTUI restores the deleted chip's extmark
@@ -244,15 +252,15 @@ let utf16_length s =
   in
   go 0 0
 
-(* Rust char::is_whitespace (Unicode White_Space): the original's
-   trim / trigger / popup-hide checks are Unicode, not ASCII, so
-   NBSP, U+3000 and friends count. *)
+(* JS /\s/ and String.trim (prompt/display.ts triggers,
+   submitInner trim, description collapse): NBSP, U+3000 and
+   U+FEFF count; U+0085 (NEL, Rust White_Space) does not. *)
 let is_whitespace_cp cp =
   (cp >= 0x09 && cp <= 0x0D)
-  || cp = 0x20 || cp = 0x85 || cp = 0xA0 || cp = 0x1680
+  || cp = 0x20 || cp = 0xA0 || cp = 0x1680
   || (cp >= 0x2000 && cp <= 0x200A)
   || cp = 0x2028 || cp = 0x2029 || cp = 0x202F || cp = 0x205F
-  || cp = 0x3000
+  || cp = 0x3000 || cp = 0xFEFF
 
 let trim_unicode s =
   let n = String.length s in
@@ -1095,7 +1103,10 @@ let directory_options candidates query =
   let directory, prefix, leaf = directory_search ~root ~home query in
   let exact =
     if query <> "" && prefix <> "" && leaf = "" then
-      [ completion_option ~is_directory:true ~kind:OFile ~display:query query ]
+      [
+        completion_option ~is_directory:true ~kind:OFile ~display:query
+          ~server_path:directory query;
+      ]
     else []
   in
   let entries, failed =
@@ -1112,9 +1123,43 @@ let directory_options candidates query =
     |> List.map (fun name ->
            let value = prefix ^ name ^ "/" in
            completion_option ~is_directory:true ~kind:OFile ~display:value
-             value)
+             ~server_path:(Filename.concat directory name) value)
   in
   if failed then ([], true) else (exact @ subdirectories, false)
+
+(* directory-completion.ts directoryRecentValue: home itself is
+   "~", under home "~/rel", anything else the absolute path. *)
+let directory_recent_value ~home directory =
+  if directory = home then "~"
+  else if
+    String.length directory > String.length home
+    && String.sub directory 0 (String.length home) = home
+    && directory.[String.length home] = '/'
+  then
+    "~/"
+    ^ String.sub directory (String.length home + 1)
+        (String.length directory - String.length home - 1)
+  else directory
+
+(* component/prompt/index.tsx directoryOptions: recent
+   directories for the project, only while the query is empty,
+   described "recent" and carrying the ctrl+d destructive
+   remove (id = absolute directory, in server_path). *)
+let directory_recent_options candidates =
+  let home =
+    match Sys.getenv_opt "HOME" with
+    | Some home when home <> "" -> home
+    | _ -> candidates.directory_root
+  in
+  List.map
+    (fun directory ->
+      let value = directory_recent_value ~home directory in
+      completion_option ~is_directory:true ~kind:OFile ~display:value
+        ~description:"recent" ~server_path:directory value)
+    candidates.directory_recents
+
+let is_directory_recent (opt : completion_option) =
+  opt.description = Some "recent" && opt.server_path <> None
 
 let take n list = List.filteri (fun i _ -> i < n) list
 
@@ -1135,7 +1180,27 @@ let refresh_autocomplete state candidates =
        not capped at 10 (only the fuzzysort branch slices). *)
     let options_for mode query =
       match mode with
-      | Directory -> fst (directory_options candidates query)
+      | Directory ->
+          let options, failed = directory_options candidates query in
+          (* autocomplete.tsx supplementalDirectoryOptions: only
+             a resolved search with an empty query prepends the
+             recents, and a searched directory already listed
+             as a recent is not repeated (dedup by absolute) *)
+          if query <> "" || failed then options
+          else
+            let recents = directory_recent_options candidates in
+            let recent_absolutes =
+              List.filter_map
+                (fun (o : completion_option) -> o.server_path)
+                recents
+            in
+            recents
+            @ List.filter
+                (fun (o : completion_option) ->
+                  match o.server_path with
+                  | Some absolute -> not (List.mem absolute recent_absolutes)
+                  | None -> true)
+                options
       | Command ->
           let commands =
             (* command_items sorts by localeCompare, not bytes:
@@ -1245,6 +1310,15 @@ let refresh_autocomplete state candidates =
           min old.selected (max 0 (List.length options - 1))
       | _ -> 0
     in
+    (* the filter effect clears confirming whenever the search
+       text changes; a same-search refresh keeps the armed row *)
+    let confirming_for mode index query =
+      match state.autocomplete with
+      | Some old
+        when old.mode = mode && old.index = index && old.query = query ->
+          old.confirming
+      | _ -> None
+    in
     match directory_argument_index state.text state.cursor with
     | Some index ->
         (* onInput checks the slash argument first, ahead of the
@@ -1255,10 +1329,12 @@ let refresh_autocomplete state candidates =
         let options = options_for Directory query in
         let failed = failed_for Directory query in
         let selected = selected_for Directory index query options in
+        let confirming = confirming_for Directory index query in
         {
           state with
           autocomplete =
-            Some { mode = Directory; index; query; options; selected; failed };
+            Some
+              { mode = Directory; index; query; options; selected; failed; confirming };
         }
     | None -> (
         match state.autocomplete with
@@ -1272,9 +1348,11 @@ let refresh_autocomplete state candidates =
         let options = options_for ac.mode query in
         let failed = failed_for ac.mode query in
         let selected = selected_for ac.mode ac.index query options in
+        let confirming = confirming_for ac.mode ac.index query in
         {
           state with
-          autocomplete = Some { ac with query; options; selected; failed };
+          autocomplete =
+            Some { ac with query; options; selected; failed; confirming };
         }
     | None ->
         if state.cursor = 0 then { state with autocomplete = None }
@@ -1295,6 +1373,7 @@ let refresh_autocomplete state candidates =
                       options;
                       selected = 0;
                       failed;
+                      confirming = None;
                     };
               }
           | _ -> (
@@ -1318,6 +1397,7 @@ let refresh_autocomplete state candidates =
                           options;
                           selected = 0;
                           failed;
+                          confirming = None;
                         };
                   }))
 
@@ -1343,10 +1423,16 @@ let autocomplete_move state direction =
         let selected =
           ((ac.selected + direction) mod count + count) mod count
         in
-        { state with autocomplete = Some { ac with selected } }
+        (* moveTo: a different row disarms the destructive confirm *)
+        let confirming =
+          if selected <> ac.selected then None else ac.confirming
+        in
+        { state with autocomplete = Some { ac with selected; confirming } }
 
 type action =
   | Continue
+  | Remove_directory_recent of string
+      (* autocomplete destructive run: drop this recent directory *)
   | Submit of { text : string; mode : mode; files : file_chip list }
   | Run_command of string (* slash command without arguments *)
   | Open_editor of string (* expanded prompt text for the editor *)
@@ -1474,7 +1560,7 @@ let autocomplete_complete state =
             else opt.value ^ "/"
           in
           let state = replace state ac.index state.cursor path in
-          ({ state with autocomplete = Some { ac with selected = 0 } }, Continue)
+          ({ state with autocomplete = Some { ac with selected = 0; confirming = None } }, Continue)
       | Some opt when opt.is_directory && ac.mode = Reference ->
           let path =
             if String.ends_with ~suffix:"/" opt.value then opt.value
@@ -1483,9 +1569,48 @@ let autocomplete_complete state =
             else opt.value ^ "/"
           in
           let state = replace state ac.index state.cursor ("@" ^ path) in
-          ({ state with autocomplete = Some { ac with selected = 0 } }, Continue)
+          ({ state with autocomplete = Some { ac with selected = 0; confirming = None } }, Continue)
       | _ -> autocomplete_select state)
   | None -> (state, Continue)
+
+(* prompt.autocomplete.destructive (ctrl+d, hardcoded in the
+   autocomplete layer): first press arms the confirm row, second
+   runs the remove and clamps the selection to the shrunk list.
+   Only directory recents carry a destructive action. *)
+let autocomplete_destructive state =
+  match state.autocomplete with
+  | Some ac -> (
+      match List.nth_opt ac.options ac.selected with
+      | Some opt when is_directory_recent opt -> (
+          let id = Option.get opt.server_path in
+          if ac.confirming <> Some id then
+            ( { state with autocomplete = Some { ac with confirming = Some id } },
+              Continue )
+          else
+            let options =
+              List.filter
+                (fun (o : completion_option) -> o.server_path <> Some id)
+                ac.options
+            in
+            let selected =
+              max 0 (min ac.selected (List.length ac.options - 2))
+            in
+            ( {
+                state with
+                autocomplete =
+                  Some { ac with options; selected; confirming = None };
+              },
+              Remove_directory_recent id ))
+      | _ -> (state, Continue))
+  | None -> (state, Continue)
+
+let autocomplete_destructive_selected state =
+  match state.autocomplete with
+  | Some ac -> (
+      match List.nth_opt ac.options ac.selected with
+      | Some opt -> is_directory_recent opt
+      | None -> false)
+  | None -> false
 
 let autocomplete_hide state remove_token =
   match state.autocomplete with
@@ -1841,11 +1966,11 @@ let submit state =
 
 (* prompt.clear (ctrl+c): long drafts are kept in history first. *)
 let clear_prompt state =
-  (* clearPrompt: trimmed length (JS .length), pasted, files or
-     agents retain the draft; a skill-only mention does not *)
-  (* editor.rs clear: trimmed chars().count(), not UTF-16 units *)
+  (* clearPrompt: trimmed length (JS .length, UTF-16 units),
+     pasted, files or agents retain the draft; a skill-only
+     mention does not *)
   let keep =
-    cp_count (trim_unicode state.text) >= draft_retention_min_chars
+    utf16_length (trim_unicode state.text) >= draft_retention_min_chars
     || state.pasted <> [] || state.files <> []
     || List.exists
          (fun (m : mention) -> m.kind = File || m.kind = Agent || m.kind = Reference)
@@ -1912,6 +2037,9 @@ type key =
   | Ctrl_n (* prompt.autocomplete.next *)
   | Escape (* prompt.autocomplete.hide / exit shell mode *)
   | Ctrl_c (* prompt.clear; empty shell exits shell mode *)
+  | Ctrl_d
+      (* prompt.autocomplete.destructive; only routed while a
+         destructive (recent directory) row is selected *)
   | Paste of string
   | Editor (* prompt.editor <leader>e, slash /editor *)
   | Other
@@ -1933,6 +2061,7 @@ let step state key =
   | Some _, Enter -> autocomplete_select state
   | Some _, Tab -> autocomplete_complete state
   | Some _, Ctrl_c -> (autocomplete_hide state true, Continue)
+  | Some _, Ctrl_d -> autocomplete_destructive state
   | _ -> (
       match key with
       | Char "!" when state.text = "" && state.cursor = 0 && state.mode = Normal ->
@@ -2127,6 +2256,18 @@ let step state key =
                   goal_col = None;
                 },
                 Continue ))
+      | Ctrl_d ->
+          (* input.delete ctrl+d when no destructive row claimed it *)
+          let state =
+            match selection_range state with
+            | Some (a, b) -> delete_range state a b
+            | None ->
+                if state.cursor < String.length state.text then
+                  delete_range state state.cursor
+                    (next_grapheme state.text state.cursor)
+                else state
+          in
+          (state, Continue)
       | Tab | Ctrl_p | Ctrl_n | Other -> (state, Continue))
 
 (* After a text-changing key the caller refreshes autocomplete with fresh
@@ -2165,6 +2306,7 @@ let step_with_candidates state candidates key =
     | Delete_line | Delete_to_line_end | Delete_to_line_start | Newline
     | Paste _ ->
         refresh_autocomplete state candidates
+    | Ctrl_d when before_ac <> None -> state
     | (Enter | Tab) when before_ac <> None && action = Continue ->
         recheck state
     | (Undo | Redo) when state.text <> before_text -> recheck state

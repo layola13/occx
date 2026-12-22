@@ -2,10 +2,11 @@
    (prompt/{editor,history,paste,shell,attach,submit,external_editor}.rs,
    prompt/autocomplete/{mod,parts,cd,reference}.rs,
    ui prompt_input/{parse,editor,paste}.rs):
-   - Unicode whitespace (Rust char::is_whitespace) for triggers,
-     popup hide, /cd separator, submit/exit trim, paste trim,
-     description collapse; clear retention counts chars, not
-     UTF-16 units.
+   - Unicode whitespace for triggers, popup hide, /cd
+     separator, submit/exit trim, paste trim, description
+     collapse. (par274: the set is JS /\s/ per the TSX
+     original, not Rust White_Space; clear retention is
+     trimmed JS .length in UTF-16 units.)
    - C1 paste sequences strip like their ESC forms.
    - select()/complete() recheck completion on the new text
      (/cd opens directory completion, mention before a space
@@ -78,12 +79,13 @@ let () =
   let s = Tui_input.of_text ideo in
   let _, action = Tui_input.step s Tui_input.Enter in
   check "unicode-space-only submit is empty" (action = Tui_input.Continue);
-  (* 10 astral chars = 20 UTF-16 units but 10 chars: not retained *)
+  (* 10 astral chars = 20 UTF-16 units (JS .length): retained *)
   let s =
     Tui_input.of_text (String.concat "" (List.init 10 (fun _ -> emoji)))
   in
   let s = Tui_input.clear_prompt s in
-  check "clear retention counts chars" (s.history = []);
+  check "clear retention counts UTF-16 units"
+    (List.length s.history = 1);
   let s = Tui_input.of_text (String.make 20 'x') in
   let s = Tui_input.clear_prompt s in
   check "clear retention 20 chars" (List.length s.history = 1);
@@ -260,6 +262,7 @@ let () =
               ];
             selected = 0;
             failed = false;
+            confirming = None;
           };
     }
   in

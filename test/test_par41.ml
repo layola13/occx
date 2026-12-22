@@ -165,6 +165,7 @@ let () =
               ];
             selected = 0;
             failed = false;
+            confirming = None;
           };
     }
   in
