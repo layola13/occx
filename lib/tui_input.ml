@@ -1613,7 +1613,12 @@ let select_reference state ac opt =
     && List.exists
          (fun (m : mention) -> m.kind = Skill && m.name = opt.value)
          state.mentions
-  then ({ state with autocomplete = None }, Continue)
+  then
+    (* select() hides the popup before onSelect, and insertPart
+       returns without a text change, so no onInput reopens it;
+       dismissed keeps the stateless refresh from resurrecting it
+       until the text changes *)
+    ({ state with autocomplete = None; dismissed = Some state.text }, Continue)
   else
     let needs_space =
       state.cursor >= String.length state.text
@@ -1634,8 +1639,42 @@ let select_reference state ac opt =
         path = opt.server_path;
       }
     in
+    (* insertPart dedups file parts by URI across the whole
+       files list: a mentionless attachment for the same file
+       (a restored prompt's file part) stays the only part and
+       stays mentionless, and a mentioned chip's range moves.
+       Here the chip list is separate from mentions, so match it
+       by name (and the reference root, when there is one)
+       before adding a second part for the same file. *)
+    let same_file_chip (f : file_chip) =
+      (opt.kind = OFile || opt.kind = OReference)
+      && (f.label = "" || f.label = shown)
+      && (f.name = Some opt.value || (f.name = None && f.label = shown))
+      &&
+      match opt.server_path with
+      | None -> true
+      | Some root ->
+          f.path = Some root || f.uri = "file://" ^ root
+          || f.uri = "file://" ^ root ^ "/"
+          || starts_with ("file://" ^ root ^ "/") f.uri
+    in
+    let chip_matched = List.exists same_file_chip state.files in
+    let files =
+      if not chip_matched then state.files
+      else
+        let moved = ref false in
+        List.map
+          (fun (f : file_chip) ->
+            if (not !moved) && same_file_chip f && f.label <> "" then begin
+              moved := true;
+              { f with start = mention.start; stop = mention.stop }
+            end
+            else f)
+          state.files
+    in
     let mentions =
-      if opt.kind = OFile || opt.kind = OReference then
+      if chip_matched then state.mentions
+      else if opt.kind = OFile || opt.kind = OReference then
         let moved = ref false in
         let mentions =
           List.map
@@ -1654,7 +1693,7 @@ let select_reference state ac opt =
         if !moved then mentions else mentions @ [ mention ]
       else state.mentions @ [ mention ]
     in
-    ({ state with mentions; autocomplete = None }, Continue)
+    ({ state with mentions; files; autocomplete = None }, Continue)
 
 (* insertSlash: delete from line start to cursor, insert "/name ". *)
 let insert_slash state name =
@@ -2437,9 +2476,11 @@ let step_with_candidates state candidates key =
   (* select()/complete() recheck completion on the new text
      (on_input after the edit): "/cd " opens directory
      completion, a mention picked before a following space
-     reopens its list, an already-attached skill stays listed.
-     Undo/redo edits fire on_change the same way. A reopened
-     list with the same search keeps its selection. *)
+     reopens its list. select() hides first, so a reopened list
+     is a fresh show and expandDirectory resets the selection
+     explicitly: Enter/Tab never restore the pre-select
+     selection. Undo/redo edits fire on_change while the popup
+     stays visible, so a same-search undo keeps its selection. *)
   let recheck state =
     let state = refresh_autocomplete state candidates in
     match (before_ac, state.autocomplete) with
@@ -2466,7 +2507,7 @@ let step_with_candidates state candidates key =
         refresh_autocomplete state candidates
     | Ctrl_d when before_ac <> None -> state
     | (Enter | Tab) when before_ac <> None && action = Continue ->
-        recheck state
+        refresh_autocomplete state candidates
     | (Undo | Redo) when state.text <> before_text ->
         (* hide() sets no dismissedValue in the original (only a
            directory select does, and any different value on the

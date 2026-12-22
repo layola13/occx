@@ -6634,6 +6634,21 @@ let composer_history_entry state : Tui_input.history_entry =
     files = state.input.files;
   }
 
+(* prompt/index.tsx submitInner reads kept attachments back
+   before the delivery branch, so the unreadable warning fires
+   for steer, queue and shell submissions alike (not for an
+   argument slash or an exit word, which return earlier). *)
+let warn_unreadable state files =
+  match Prompt_attach.unreadable_names files with
+  | [] -> state
+  | names ->
+      show_toast state
+        (Tui_screens.toast_make ~variant:Tui_screens.Toast_warning
+           (Printf.sprintf
+              "Could not read %s again, so the prompt was sent without %s"
+              (String.concat ", " names)
+              (if List.length names = 1 then "it" else "them")))
+
 (* prompt/index.tsx argumentSlash: a keymap slash command with
    slash.arguments (cd/rename/btw and plugin equivalents), head
    at offset 0 of the untrimmed expanded text, /\s/ separator.
@@ -9582,6 +9597,7 @@ and dispatch_command state command =
           Tui_input.reset_composer
             (Tui_input.append_history state.input entry)
         in
+        let state = warn_unreadable state files in
         let state =
           admit_pending ~mentions:state.input.Tui_input.mentions state
             ~delivery:Queue ~text ~files
@@ -13599,26 +13615,12 @@ and step_input state key =
       end
       else begin
         record_history ();
+        (* kept attachments are read back before the shell/normal
+           branch, so an unreadable one warns either way *)
+        let state = warn_unreadable state files in
         match mode with
         | Tui_input.Shell -> (state, Shell_command text)
         | Tui_input.Normal ->
-            (* sendable: kept attachments that cannot be read
-               again are dropped from the submit and named in a
-               warning *)
-            let state =
-              match Prompt_attach.unreadable_names files with
-              | [] -> state
-              | names ->
-                  show_toast state
-                    (Tui_screens.toast_make
-                       ~variant:Tui_screens.Toast_warning
-                       (Printf.sprintf
-                          "Could not read %s again, so the prompt was \
-                           sent without %s"
-                          (String.concat ", " names)
-                          (if List.length names = 1 then "it"
-                           else "them")))
-            in
             submit_prompt ~files ~mentions:submitted_mentions state text
       end)
 
