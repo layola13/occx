@@ -241,21 +241,61 @@ let is_diff_image_file file =
          = suffix)
     [ ".png"; ".jpg"; ".jpeg"; ".webp"; ".gif" ]
 
-(* diff-viewer.tsx card body fallback: committed images and
-   patch-less files get an explanatory line instead of a
-   PatchDiff. (A deleted image with a patch still renders the
-   patch; only the patch-less case reads as deleted.) *)
+(* viewer.rs Preview: a working-tree image card's bytes state.
+   Ready carries the decoded pixel size (the bytes stay on disk;
+   the enlarge dialog re-reads the path). *)
+type diff_preview =
+  | Diff_preview_loading
+  | Diff_preview_failed
+  | Diff_preview_undecodable
+  | Diff_preview_ready of int * int
+
+(* viewer.rs previewed: the card shows the working-tree image
+   unless the source is committed or the file is deleted. *)
+let diff_previewed ~mode (file : diff_file) =
+  mode <> "committed" && is_diff_image_file file.file
+  && file.status <> "deleted"
+
+(* view.rs image_height: a quarter of the terminal, 3..8 rows *)
+let diff_image_height ~terminal_height =
+  max 3 (min 8 (terminal_height / 4))
+
+(* view.rs image_body rows (text form): the label, the picture
+   slot of image_height rows, then the size / enlarge row for a
+   ready preview; a loading/failed slot is its one line. The
+   slot column is height+2 with gap 1 under the label. *)
+let diff_image_body_lines ~terminal_height preview =
+  let height = diff_image_height ~terminal_height in
+  let slot =
+    match preview with
+    | None | Some Diff_preview_loading -> [ "Loading image…" ]
+    | Some Diff_preview_failed -> [ "Could not load image" ]
+    | Some Diff_preview_undecodable -> [ "Could not decode image" ]
+    | Some (Diff_preview_ready (width, tall)) ->
+        List.init height (fun _ -> "")
+        @ [ ""; Printf.sprintf "%d x %d  Click to enlarge" width tall ]
+  in
+  "Working tree preview" :: "" :: slot @ [ "" ]
+
+(* file_menu.rs: the one row's label *)
+let diff_menu_label ~reviewed =
+  if reviewed then "Mark incomplete" else "Mark complete"
+
+(* view.rs body fallback: a previewed image gets the image
+   body; a committed/deleted image its explanatory line (even
+   when a patch exists); a patch-less file the no-patch line. *)
 let diff_file_fallback ~mode (file : diff_file) =
-  if mode = "committed" && is_diff_image_file file.file then
+  if diff_previewed ~mode file then None
+  else if mode = "committed" && is_diff_image_file file.file then
     Some
       "Committed image preview unavailable. The working-tree image \
        is not shown."
-  else if String.trim file.patch = "" then
+  else if file.status = "deleted" && is_diff_image_file file.file then
     Some
-      (if file.status = "deleted" && is_diff_image_file file.file then
-         "Deleted image. The previous revision is not available for \
-          preview."
-       else "No patch available for this file.")
+      "Deleted image. The previous revision is not available for \
+       preview."
+  else if String.trim file.patch = "" then
+    Some "No patch available for this file."
   else None
 
 (* --- file tree (diff-viewer-file-tree-utils.ts) --- *)
@@ -615,7 +655,7 @@ let diff_help_height ~terminal_height groups =
    Returns lines plus (file_index, header_line) and
    (file_index, hunk_index, line) anchors for jump navigation,
    mirroring patchNode/hunk node positions. *)
-let diff_body_lines_mode ~mode ~files ~visible ~reviewed =
+let diff_body_lines_mode ~mode ~files ~visible ~reviewed ?(terminal_height = 24) ?(previews = []) () =
   let lines = ref [] in
   let line_count = ref 0 in
   let file_anchors = ref [] in
@@ -649,6 +689,9 @@ let diff_body_lines_mode ~mode ~files ~visible ~reviewed =
              line; neither contributes hunk anchors *)
           let patch_lines =
             if is_reviewed then []
+            else if diff_previewed ~mode file then
+              diff_image_body_lines ~terminal_height
+                (List.assoc_opt file.file previews)
             else
               match diff_file_fallback ~mode file with
               | Some text -> [ text ]
@@ -677,7 +720,7 @@ let diff_body_lines_mode ~mode ~files ~visible ~reviewed =
            (file_index, n, line)) )
 
 let diff_body_lines ~files ~visible ~reviewed =
-  diff_body_lines_mode ~mode:"branch" ~files ~visible ~reviewed
+  diff_body_lines_mode ~mode:"branch" ~files ~visible ~reviewed ()
 
 (* jumpRelativeHunk: from the selected hunk when the scroll
    position still matches, else first hunk below / last above

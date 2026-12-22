@@ -193,13 +193,13 @@ let () =
   in
   let state = Tui_app.feed_terminal state "\027[?1000h\027[?1006h" in
   let _, action =
-    Tui_app.step_term_event state (`Mouse (`Press `Left, (10, 5), []))
+    Tui_app.step_term_event state (`Mouse (`Press `Left, (60, 5), []))
   in
   check "SGR mouse press"
     (action = Tui_app.Terminal_input "\027[<0;10;5M");
   let _, action =
     Tui_app.step_term_event state
-      (`Mouse (`Press (`Scroll `Down), (10, 5), []))
+      (`Mouse (`Press (`Scroll `Down), (60, 5), []))
   in
   check "SGR mouse wheel"
     (action = Tui_app.Terminal_input "\027[<65;10;5M");
@@ -210,7 +210,7 @@ let () =
       ~cols:100 ~rows:29
   in
   let state = Tui_app.feed_terminal state "ab\r\ncd" in
-  check "pane cursor cell" (Tui_app.cursor_of_state state = Some (3, 2));
+  check "pane cursor cell" (Tui_app.cursor_of_state state = Some (53, 2));
   let state = Tui_app.feed_terminal state "\027[?25l" in
   check "pane cursor hidden" (Tui_app.cursor_of_state state = None);
 

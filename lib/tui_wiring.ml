@@ -4507,6 +4507,14 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
               | Some id -> ignore (Pty.write pty_registry id bytes)
               | None -> ());
              true
+         | Terminal_resize (cols, rows) ->
+             (match !pty_current with
+              | Some id ->
+                  ignore
+                    (Pty.update pty_registry id ~title:None
+                       ~size:(Some (cols, rows)))
+              | None -> ());
+             true
          | Command command ->
              let starts prefix =
                String.length command > String.length prefix
@@ -4702,11 +4710,12 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                            Buffer.add_string pty_output attachment.replay;
                            attachment.activate ()
                        | Error _ -> attach_failed := true);
-                    let width, height = Notty_unix.Term.size !term in
+                    let cols, rows =
+                      Tui_app.terminal_pane_size !state
+                    in
                     state :=
                       Tui_app.open_terminal_pane !state
-                        ~title:info.Pty.title ~cols:width
-                        ~rows:(max 1 (height - 1));
+                        ~title:info.Pty.title ~cols:(cols + 2) ~rows;
                     if !attach_failed then
                       state :=
                         Tui_app.set_terminal_failure !state
@@ -4716,10 +4725,7 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                        outer window happens to resize *)
                     ignore
                       (Pty.update pty_registry info.Pty.id ~title:None
-                         ~size:
-                           (Some
-                              ( max 1 (width - 2),
-                                max 1 (height - 1) )));
+                         ~size:(Some (cols, rows)));
                     state :=
                       Tui_app.set_terminal_entries !state
                         (running_entries ());
@@ -5911,12 +5917,12 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
          then needs_draw := true;
          notify_session_changed ();
          (match event with
-          | `Resize (width, height) when !state.Tui_app.terminal_active -> (
+          | `Resize (_width, _height) when !state.Tui_app.terminal_active -> (
               match !pty_current with
               | Some id ->
                   ignore
                     (Pty.update pty_registry id ~title:None
-                       ~size:(Some (max 1 (width - 2), max 1 (height - 1))))
+                       ~size:(Some (Tui_app.terminal_pane_size !state)))
               | None -> ())
           | _ -> ());
          match action with
