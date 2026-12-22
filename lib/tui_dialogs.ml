@@ -440,11 +440,14 @@ let mcp_footer_actions ?(toggle_key = Some "space")
    | Some key -> [ (mcp_toggle_title server, key) ]
    | None -> [])
   @ (match server with
-     (* focusedError: enter starts sign-in for auth-gated
-        integrations instead of showing the auth reason *)
-     | Some { status = "failed"; error = Some _; _ }
-     | Some
-         { status = "needs_auth"; error = Some _; integration_id = None; _ } ->
+     (* dialogs/mcp.rs focused_error/status_error: a failed or
+        needs_auth server always carries an error to view (the
+        detail falls back to "Unknown MCP connection error"), so
+        the hint does not wait on the error text being present;
+        enter starts sign-in for auth-gated integrations instead
+        of showing the auth reason *)
+     | Some { status = "failed"; _ }
+     | Some { status = "needs_auth"; integration_id = None; _ } ->
          [ ("view error", "enter") ]
      | _ -> [])
 
@@ -499,9 +502,11 @@ let mcp_select (servers : mcp_server list) name =
   match List.find_opt (fun server -> server.name = name) servers with
   | None -> Mcp_nothing
   | Some server -> (
-      match (server.status, server.integration_id, server.error) with
-      | "needs_auth", Some integration, _ -> Mcp_sign_in integration
-      | ("failed" | "needs_auth"), _, Some _ -> Mcp_detail server
+      match (server.status, server.integration_id) with
+      | "needs_auth", Some integration -> Mcp_sign_in integration
+      (* dialogs/mcp.rs select: status_error is Some for every
+         failed/needs_auth server, error text or not *)
+      | ("failed" | "needs_auth"), _ -> Mcp_detail server
       | _ -> Mcp_nothing)
 
 (* --- DialogConfig (Settings) --- *)

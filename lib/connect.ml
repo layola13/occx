@@ -758,6 +758,19 @@ let form_field_active (field : Auth_login.form_field) answer =
                 List.exists
                   (function Json.String text -> text = want | _ -> false)
                   items
+            | Json.Number actual -> (
+                (* form.rs equal_when: numbers compare as f64, so
+                   an answer spelled 1.0 or 1e2 meets a `when`
+                   value of 1; other type pairs never match *)
+                match expected with
+                | Json.Number want -> (
+                    match
+                      ( float_of_string_opt actual,
+                        float_of_string_opt want )
+                    with
+                    | Some a, Some b -> a = b
+                    | _ -> actual = want)
+                | _ -> false)
             | _ -> Json.equal value expected
           in
           if op = "eq" then matches else not matches)
