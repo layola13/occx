@@ -695,13 +695,16 @@ let update_buttons = function
 
 type update_action = Update_skip | Update_install | Update_restart | Update_none
 
+(* dialogs/update.rs buttons(): Skip first, then Update or
+   Restart; the run is by button, not by label -- the Update
+   label is localized, so matching its English text would make
+   Enter a no-op in every other locale. *)
 let update_confirm state active =
-  match (state, List.nth_opt (update_buttons state) active) with
-  | _, Some "Skip" -> Update_skip
-  | (Update_available | Update_available_version _), Some "Update" ->
-      Update_install
-  | (Update_installed | Update_installed_version _), Some "Restart" ->
-      Update_restart
+  match (state, active) with
+  | Update_installing _, _ -> Update_none
+  | _, 0 -> Update_skip
+  | (Update_available | Update_available_version _), 1 -> Update_install
+  | (Update_installed | Update_installed_version _), 1 -> Update_restart
   | _ -> Update_none
 
 let update_move state active step =

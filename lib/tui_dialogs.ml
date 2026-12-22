@@ -187,6 +187,10 @@ let status_segments theme servers =
 let debug_title = "Debug"
 let debug_description = "Share this when reporting an issue"
 let debug_copied_toast = "Debug info copied to clipboard"
+(* dialogs/{debug,message,error_details,execute}.rs copy():
+   a failed clipboard write toasts this error and the copied
+   mark never sticks *)
+let copy_failed_toast = "Failed to copy to clipboard"
 
 type debug_entry = { label : string; value : string }
 
@@ -214,11 +218,13 @@ let debug_lines entries =
       label ^ " " ^ entry.value)
     entries
 
-(* new-designs: c copies; legacy: return copies *)
-let debug_step ~new_designs copied = function
+(* new-designs: c copies; legacy: return copies. The copied
+   mark only ever sets (dialogs/debug.rs copied.set(true));
+   copying again does not toggle it back off. *)
+let debug_step ~new_designs _copied = function
   | Tui_dialog.Escape | Tui_dialog.Ctrl_c -> `Close
-  | Tui_dialog.Char "c" when new_designs -> `Copy (not copied)
-  | Tui_dialog.Enter when not new_designs -> `Copy (not copied)
+  | Tui_dialog.Char "c" when new_designs -> `Copy true
+  | Tui_dialog.Enter when not new_designs -> `Copy true
   | _ -> `Continue
 
 let debug_footer_action ~new_designs ~copied =

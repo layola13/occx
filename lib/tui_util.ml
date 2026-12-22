@@ -2179,17 +2179,44 @@ let money amount =
       (group_digits (string_of_int (cents / 100)))
       (cents mod 100)
 
-(* util/usage-limits.ts formatDollars: <$0.01 for a positive
-   sub-cent amount; integer amounts drop the fraction ($5, not
-   $5.00), otherwise two fraction digits. Sidebar Limit uses
-   this, unlike the Context/prompt-footer money above. *)
+(* dialogs/usage.rs format_dollars: <$0.01 for a positive
+   sub-cent amount; whole amounts drop the fraction ($5, not
+   $5.00), otherwise two fraction digits, grouped. Not the
+   Intl money above: the sign is value < 0 (so -0 reads $0),
+   NaN/infinity keep the Rust {:.2} glyphs ($NaN/$inf), and
+   the fraction rounds half-even on the exact double
+   (0.125 -> $0.12), as Rust formatting does. *)
 let format_dollars amount =
   if amount > 0. && amount < 0.01 then "<$0.01"
-  else if amount = 0. && Float.sign_bit amount then "-$0"
-  else if Float.is_integer amount then
-    let grouped = money amount in
-    String.sub grouped 0 (String.length grouped - 3)
-  else money amount
+  else if Float.is_nan amount then "$NaN"
+  else if amount = Float.infinity then "$inf"
+  else if amount = Float.neg_infinity then "-$inf"
+  else
+    let sign = if amount < 0. then "-" else "" in
+    let text =
+      if Float.is_integer amount then
+        Printf.sprintf "%.0f" (abs_float amount)
+      else Printf.sprintf "%.2f" (abs_float amount)
+    in
+    let whole, cents =
+      match String.index_opt text '.' with
+      | Some index ->
+          ( String.sub text 0 index,
+            Some
+              (String.sub text (index + 1)
+                 (String.length text - index - 1)) )
+      | None -> (text, None)
+    in
+    let len = String.length whole in
+    let buf = Buffer.create (len + len / 3) in
+    String.iteri
+      (fun i c ->
+        if i > 0 && (len - i) mod 3 = 0 then Buffer.add_char buf ',';
+        Buffer.add_char buf c)
+      whole;
+    match cents with
+    | Some cents -> sign ^ "$" ^ Buffer.contents buf ^ "." ^ cents
+    | None -> sign ^ "$" ^ Buffer.contents buf
 
 let format_context_usage tokens percent =
   let value = locale_number (float_of_int tokens) in
