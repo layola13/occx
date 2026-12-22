@@ -157,6 +157,14 @@ type state = {
   filter : string;
   selected : int;
   current : string option;
+  current_identity : (string * string) option;
+      (* dialogs/model.rs Row.value is a Model struct, not the
+         joined "provider/model" string: when the current model
+         is known as a pair, focus, the current marker and the
+         filter-clear reselection compare the pair, so "a/b"+"c"
+         and "a"+"b/c" (one joined value) stay distinct rows.
+         [current] still carries the joined spelling for the
+         generic string paths *)
   flat : bool;
   filter_threshold : float;
   size : size;
@@ -175,9 +183,12 @@ type state = {
                            filter effect scrollToSelection(center=true):
                            the selected row stays mid-list (clamped);
                            sync_scroll consumes it into scroll_offset *)
-  selection_memory : (string * string option) option;
+  selection_memory :
+    (string * string option * (string * string) option) option;
       (* ui/select.rs State.selection: the last row move_index
-         landed on, by value and category. A filter with no match
+         landed on, by value and category (and, for model rows,
+         by the provider/model pair, since the joined value can
+         name two models). A filter with no match
          leaves it standing (the selected index stands too), so
          clearing the filter keeps that row by value under
          preserveSelection / a focus target instead of clamping
@@ -271,7 +282,8 @@ let model_collapsed_visible expanded items =
           | None -> true))
     items
 
-let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
+let create ?(flat = false) ?(filter_threshold = 0.0) ?current
+    ?current_identity ?(size = Medium)
     ?(footer_actions = []) ?(footer_secondary = 0) ?description ?(search_in_title = false) ?(render_filter = true)
     ?empty_view ?no_match_view ?(empty_error = false) ?(skip_filter = false)
     ?(focus_current = true) ?focus_target ?(preserve_selection = false)
@@ -286,18 +298,28 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
   let selected =
     if not focus_current then 0
     else
-    match (match focus_target with Some _ as v -> v | None -> current) with
-    | None -> 0
-    | Some value -> (
-        let rec find index = function
-          | [] -> 0
-          | item :: rest ->
-              if item.value = value then index else find (index + 1) rest
-        in
-        find 0
-          (group_order
-             (model_collapsed_visible model_expanded
-                (List.filter (fun item -> not item.disabled) options))))
+      let visible =
+        group_order
+          (model_collapsed_visible model_expanded
+             (List.filter (fun item -> not item.disabled) options))
+      in
+      let rec find matches index = function
+        | [] -> 0
+        | item :: rest ->
+            if matches item then index else find matches (index + 1) rest
+      in
+      match focus_target with
+      | Some value -> find (fun item -> item.value = value) 0 visible
+      | None -> (
+          match current_identity with
+          | Some identity ->
+              find (fun item -> item.model_identity = Some identity) 0
+                visible
+          | None -> (
+              match current with
+              | None -> 0
+              | Some value ->
+                  find (fun item -> item.value = value) 0 visible))
   in
   {
     kind;
@@ -307,6 +329,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     filter = "";
     selected;
     current;
+    current_identity;
     flat;
     filter_threshold;
     size;
@@ -1509,27 +1532,36 @@ let model_unversioned title =
    title: it reads the selected row (favorite_now), not the
    current model. On open the select focuses the current row
    when it is listed, else its first row. *)
-let model_favorite_title options current =
+let model_favorite_title options current current_identity =
   let visible =
     group_order
       (model_collapsed_visible []
          (List.filter (fun (item : item) -> not item.disabled) options))
   in
   let selected =
-    match current with
-    | Some value -> (
-        match
-          List.find_opt (fun (item : item) -> item.value = value) visible
-        with
-        | Some _ as found -> found
-        | None -> List.nth_opt visible 0)
+    let found =
+      match current_identity with
+      | Some identity ->
+          List.find_opt
+            (fun (item : item) -> item.model_identity = Some identity)
+            visible
+      | None -> (
+          match current with
+          | Some value ->
+              List.find_opt (fun (item : item) -> item.value = value)
+                visible
+          | None -> None)
+    in
+    match found with
+    | Some _ as found -> found
     | None -> List.nth_opt visible 0
   in
   match selected with
   | Some item when item.footer = Some "*" -> "unfavorite"
   | _ -> "favorite"
 
-let model_dialog ?theme ?color_enabled ?current ?(connected = true)
+let model_dialog ?theme ?color_enabled ?current ?current_identity
+    ?(connected = true)
     ?integration_id ?integration_name ?(discovering = false)
     ?(provider_key = Some "ctrl+a") ?(favorite_key = Some "ctrl+f")
     ?favorites_at_open ?recent_at_open models =
@@ -1543,6 +1575,16 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
      identity is the pair, so "a/b"+"c" and "a"+"b/c" do not
      share a snapshot entry the way their joined values would *)
   let identity_of model = (model.provider_id, model.model_id) in
+  (* dialogs/model.rs current is Option<Model>: the pair decides
+     focus/marker/kept/favorite-title; the joined string is only
+     the generic select spelling *)
+  let current =
+    match (current, current_identity) with
+    | Some _ as current, _ -> current
+    | None, Some (provider_id, model_id) ->
+        Some (provider_id ^ "/" ^ model_id)
+    | None, None -> None
+  in
   let favorites_at_open =
     match favorites_at_open with
     | Some snapshot -> snapshot
@@ -1586,7 +1628,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       (fun (title, key) -> Option.map (fun key -> (title, key)) key)
       [
         (connect_title, provider_key);
-        (model_favorite_title options current, favorite_key);
+        (model_favorite_title options current current_identity,
+         favorite_key);
       ]
   in
   let footer_secondary = if provider_key = None then 0 else 1 in
@@ -1643,7 +1686,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                ?recent_rank:model.recent_rank
                ~model_identity:(identity_of model) ())
     in
-    create ?theme ?color_enabled ?current ~kind:Model ~free_models:true
+    create ?theme ?color_enabled ?current ?current_identity ~kind:Model
+      ~free_models:true
       ~model_favorites_at_open:favorites_at_open
       ~model_recent_at_open:recent_at_open
       ~title:(I18n.tr "Free models") ~title_placeholder:(I18n.tr "Search") ~flat:true
@@ -1781,8 +1825,12 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
             let category = category_of model in
             let kept =
               model.favorite || model.recent_rank <> None
-              || current
-                 = Some (model.provider_id ^ "/" ^ model.model_id)
+              ||
+              match current_identity with
+              | Some identity -> identity_of model = identity
+              | None ->
+                  current
+                  = Some (model.provider_id ^ "/" ^ model.model_id)
             in
             let first =
               match model.family with
@@ -1854,7 +1902,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
             recents
         @ collapsed paid @ collapsed free
     in
-    create ?theme ?color_enabled ?current ~kind:Model ~size:Large
+    create ?theme ?color_enabled ?current ?current_identity ~kind:Model
+      ~size:Large
       ~title:
         (match integration_name with
          | Some name when name <> "" -> name
@@ -2463,7 +2512,11 @@ let strip_suggested value =
 let remember (state : state) =
   match selected_option state with
   | Some item ->
-      { state with selection_memory = Some (item.value, item.category) }
+      {
+        state with
+        selection_memory =
+          Some (item.value, item.category, item.model_identity);
+      }
   | None -> state
 
 let move (state : state) delta =
@@ -2558,7 +2611,11 @@ let with_filter (state : state) filter =
       else
         match selected_option state with
         | Some item ->
-            { state with selection_memory = Some (item.value, item.category) }
+            {
+              state with
+              selection_memory =
+                Some (item.value, item.category, item.model_identity);
+            }
         | None -> state
     in
     remember
@@ -2575,15 +2632,25 @@ let with_filter (state : state) filter =
         | None -> state.current
       else None
     in
-    let find_value value =
+    (* the current model row is reselected by its pair when the
+       pair is known (dialogs/model.rs current: Option<Model>);
+       a focus target still wins over it *)
+    let target_identity =
+      if state.focus_current && state.focus_target = None then
+        state.current_identity
+      else None
+    in
+    let find_matching matches =
       let options = visible_options { state with filter = "" } in
       let rec find index = function
         | [] -> None
         | (item : item) :: rest ->
-            if item.value = value then Some index
-            else find (index + 1) rest
+            if matches item then Some index else find (index + 1) rest
       in
       find 0 options
+    in
+    let find_value value =
+      find_matching (fun item -> item.value = value)
     in
     (* ui/select.rs options_changed: the remembered row is kept
        by value unless preserveSelection is off AND there is no
@@ -2599,12 +2666,16 @@ let with_filter (state : state) filter =
       let count = List.length (visible_options { state with filter = "" }) in
       max 0 (min state.selected (max 0 (count - 1)))
     in
-    let find_in_category (value, category) =
+    let find_in_category (value, category, identity) =
       let options = visible_options { state with filter = "" } in
       let copies =
         List.filter_map
           (fun (index, (item : item)) ->
-            if item.value = value then Some (index, item) else None)
+            if
+              item.value = value
+              && (identity = None || item.model_identity = identity)
+            then Some (index, item)
+            else None)
           (List.mapi (fun index item -> (index, item)) options)
       in
       match
@@ -2618,11 +2689,15 @@ let with_filter (state : state) filter =
        no-match filter showed nothing, the one it last showed *)
     let previous =
       match selected_option state with
-      | Some item -> Some (item.value, item.category)
+      | Some item ->
+          Some (item.value, item.category, item.model_identity)
       | None -> state.selection_memory
     in
     let preserved =
-      if state.preserve_selection || target <> None then
+      if
+        state.preserve_selection || target <> None
+        || target_identity <> None
+      then
         match previous with
         | Some previous -> (
             match find_in_category previous with
@@ -2632,19 +2707,31 @@ let with_filter (state : state) filter =
       else clamped
     in
     let keep state =
-      if state.preserve_selection || target <> None then remember state
+      if
+        state.preserve_selection || target <> None
+        || target_identity <> None
+      then remember state
       else state
     in
-    match target with
-    | Some value -> (
-        match find_value value with
+    let target_index =
+      match target_identity with
+      | Some identity ->
+          find_matching (fun item -> item.model_identity = Some identity)
+      | None -> (
+          match target with
+          | Some value -> find_value value
+          | None -> None)
+    in
+    match (target, target_identity) with
+    | Some _, _ | _, Some _ -> (
+        match target_index with
         | Some index ->
             remember
               { state with filter; selected = index; navigated = false; move_fired = true; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
         | None ->
             keep
               { state with filter; selected = preserved; move_fired = false; scroll_center = false; scroll_reveal = true })
-    | None ->
+    | None, None ->
         keep
           { state with filter; selected = preserved; move_fired = false; scroll_center = false; scroll_reveal = true }
 
@@ -3659,23 +3746,26 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
      current on every copy in the first copy's category
      (index_of == index_in(category) does not name the row), and
      on no copy in another category (Favorites vs provider) *)
+  let is_current_value (item : item) =
+    match state.current_identity with
+    | Some identity -> item.model_identity = Some identity
+    | None -> (
+        match state.current with
+        | Some value -> value = item.value
+        | None -> false)
+  in
   let first_current_category =
-    match state.current with
-    | None -> None
-    | Some value ->
-        List.find_map
-          (fun (item : item) ->
-            if item.value = value then Some item.category else None)
-          (visible_options state)
+    List.find_map
+      (fun (item : item) ->
+        if is_current_value item then Some item.category else None)
+      (visible_options state)
   in
   let row index (item : item) =
     let active = (not state.locked) && index = state.selected in
     let current =
       item.current
-      || (match state.current with
-          | Some value -> value = item.value
-              && first_current_category = Some item.category
-          | None -> false)
+      || (is_current_value item
+         && first_current_category = Some item.category)
     in
     let description = option_description state item in
     (* ui/select.rs option_row: an option's own bg/fg apply only

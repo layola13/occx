@@ -2280,40 +2280,48 @@ let prompt_footer_layout ~width ~core ~extras ~shortcuts =
           then ([], true)
           else ([], false))
 
-(* Intl.NumberFormat en-US USD (sidebar/context.tsx + prompt/
-   footer.tsx money): $1,234.56, negative -$1.23. *)
+(* sidebar_context.rs grouped/money (v2.6.6): grouped rounds
+   then casts to i64 (saturating, NaN to 0); money takes
+   cents = round(abs * 100) as u64 (saturating, NaN to 0) with
+   the sign from value < 0 alone, so -0 reads $0.00, NaN $0.00
+   and an infinite or huge amount the u64::MAX cents figure,
+   not the Intl glyphs the TS money used. *)
+let grouped_float value =
+  let rounded = Float.round value in
+  let digits =
+    if Float.is_nan rounded then "0"
+    else if rounded >= 9223372036854775808. then "9223372036854775807"
+    else if rounded <= -9223372036854775809. then "-9223372036854775808"
+    else Printf.sprintf "%.0f" rounded
+  in
+  let sign, digits =
+    if String.length digits > 0 && digits.[0] = '-' then
+      ("-", String.sub digits 1 (String.length digits - 1))
+    else ("", digits)
+  in
+  let len = String.length digits in
+  let buf = Buffer.create (len + len / 3) in
+  String.iteri
+    (fun i c ->
+      if i > 0 && (len - i) mod 3 = 0 then Buffer.add_char buf ',';
+      Buffer.add_char buf c)
+    digits;
+  sign ^ Buffer.contents buf
+
 let money amount =
-  (* Intl.NumberFormat USD: NaN and infinities keep their glyphs,
-     and -0 keeps its sign ("-$0.00") *)
-  if Float.is_nan amount then "$NaN"
-  else if amount = Float.infinity then "$\u{221e}"
-  else if amount = Float.neg_infinity then "-$\u{221e}"
-  else
-  let group_digits s =
-    let len = String.length s in
-    let buf = Buffer.create (len + len / 3) in
-    String.iteri
-      (fun i c ->
-        if i > 0 && (len - i) mod 3 = 0 then Buffer.add_char buf ',';
-        Buffer.add_char buf c)
-      s;
-    Buffer.contents buf
+  let sign = if amount < 0. then "-" else "" in
+  let cents = Float.round (abs_float amount *. 100.) in
+  let dollars, rest =
+    if Float.is_nan cents then (0., 0)
+    else if cents >= 18446744073709551616. then
+      (* u64::MAX cents: 184467440737095516 dollars, 15 rest;
+         grouped() reads the dollars back through f64 *)
+      (184467440737095516., 15)
+    else
+      let rest = Float.rem cents 100. in
+      ((cents -. rest) /. 100., int_of_float rest)
   in
-  let sign =
-    if amount < 0. || (amount = 0. && Float.sign_bit amount) then "-"
-    else ""
-  in
-  (* Intl formats the exact double: past the int range the cents
-     count overflows, but the amount is a whole number there
-     (ulp >= 16), so %.0f prints its exact digits *)
-  if abs_float amount >= 9e16 then
-    Printf.sprintf "%s$%s.00" sign
-      (group_digits (Printf.sprintf "%.0f" (abs_float amount)))
-  else
-    let cents = int_of_float (Float.round (abs_float amount *. 100.)) in
-    Printf.sprintf "%s$%s.%02d" sign
-      (group_digits (string_of_int (cents / 100)))
-      (cents mod 100)
+  Printf.sprintf "%s$%s.%02d" sign (grouped_float dollars) rest
 
 (* dialogs/usage.rs format_dollars: <$0.01 for a positive
    sub-cent amount; whole amounts drop the fraction ($5, not
@@ -2634,6 +2642,88 @@ let parse_hunk_header line =
             Some (old_start, old_count, new_start, new_count)
         | _ -> None)
     | _ -> None
+
+(* ui/diff.rs last_line: the gutter's widest line number reads
+   every line shaped "@@ -<old> +<new> @@" (first " +" and
+   first " @@" splits), each range start[,count] parsed as a
+   Rust i64 -- a leading sign is accepted, overflow or junk
+   drops the whole line -- folded from 1. This is wider than
+   is_hunk_header: "@@ -+1000 +1 @@" starts no hunk yet still
+   widens the gutter to four digits. *)
+let diff_last_line patch =
+  let parse_i64 text =
+    let digits =
+      if starts_with "+" text || starts_with "-" text then
+        String.sub text 1 (String.length text - 1)
+      else text
+    in
+    if
+      digits = ""
+      || not
+           (String.for_all (fun c -> c >= '0' && c <= '9') digits)
+    then None
+    else
+      match Int64.of_string_opt text with
+      | Some value -> Some value
+      | None -> None
+  in
+  let range_end range =
+    let start, count =
+      match String.index_opt range ',' with
+      | Some index ->
+          ( String.sub range 0 index,
+            String.sub range (index + 1)
+              (String.length range - index - 1) )
+      | None -> (range, "1")
+    in
+    match (parse_i64 start, parse_i64 count) with
+    | Some start, Some count ->
+        (* i64 addition wraps in release Rust *)
+        Some (Int64.sub (Int64.add start count) 1L)
+    | _ -> None
+  in
+  let split_once needle text =
+    let nlen = String.length needle in
+    let rec seek i =
+      if i + nlen > String.length text then None
+      else if String.sub text i nlen = needle then
+        Some
+          ( String.sub text 0 i,
+            String.sub text (i + nlen)
+              (String.length text - i - nlen) )
+      else seek (i + 1)
+    in
+    seek 0
+  in
+  (* Rust str::lines: a trailing \r before \n is stripped,
+     which only matters inside the last range's count *)
+  let lines =
+    let parts = String.split_on_char '\n' patch in
+    let last = List.length parts - 1 in
+    List.mapi
+      (fun index line ->
+        let len = String.length line in
+        if index < last && len > 0 && line.[len - 1] = '\r' then
+          String.sub line 0 (len - 1)
+        else line)
+      parts
+  in
+  List.fold_left
+    (fun acc line ->
+      if not (starts_with "@@ -" line) then acc
+      else
+        let rest = String.sub line 4 (String.length line - 4) in
+        match split_once " +" rest with
+        | None -> acc
+        | Some (old_range, rest) -> (
+            match split_once " @@" rest with
+            | None -> acc
+            | Some (new_range, _) -> (
+                match (range_end old_range, range_end new_range) with
+                | Some old_end, Some new_end ->
+                    Int64.max acc (Int64.max old_end new_end)
+                | _ -> acc)))
+    1L lines
 
 (* splitRows: visual rows of one hunk in split view; context and
    blank lines take one row, "\ No newline" none, and a run of

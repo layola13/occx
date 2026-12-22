@@ -1111,8 +1111,8 @@ let form_view_lines ~width ~height ~mono (view : Form_present.view) =
   in
   let message_block =
     (* mini footers/form.rs paint(): a metadata message that is
-       a string adds its line even when empty (unlike the session
-       form, where an empty message is falsy and shows nothing) *)
+       a string adds its line even when empty, as the session
+       form's does *)
     match view.view_message with
     | Some message -> [ pad_line message ]
     | None -> []
@@ -1232,7 +1232,7 @@ let form_view_lines ~width ~height ~mono (view : Form_present.view) =
                            ^ if (not multiple) && picked then " *" else ""
                          in
                          match description with
-                         | Some description when description <> "" ->
+                         | Some description ->
                              (* inline only when ordinal + label +
                                 box/picked + description fit the
                                 content column (form.rs) *)

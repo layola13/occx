@@ -225,6 +225,13 @@ type state = {
   commands : Tui_dialog.command list;
   models : Tui_dialog.model_entry list;
   agents : (string * string option) list;
+  primary_agents : string list;
+      (* local.rs primary(): mode is not Subagent, hidden
+         included. agent() keeps a selected hidden primary in
+         use (out of the picker/cycle list), and only an
+         unknown/subagent selection falls back to the first
+         listed agent -- the cycle landing and the agent
+         dialog's current row both read that distinction *)
   agent_colors : (string * string option) list;
   sessions : Tui_dialog.session_entry list;
   session_all_projects : bool;
@@ -1642,7 +1649,7 @@ let subagent_label _state (entry : Tui_dialog.session_entry) prefix =
     List.filter_map
       (fun item -> item)
       [
-        (if cost > 0. then
+        (if Float.is_finite cost && cost > 0. then
            Some (Tui_util.money cost)
          else None);
         (if drive_running entry.id then Some (I18n.tr "Running") else None);
@@ -3030,7 +3037,7 @@ let sync_input state =
 let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
     ?(candidates = Tui_input.no_candidates)
     ?(commands = Tui_dialog.default_commands) ?(models = []) ?(agents = [])
-    ?(agent_colors = [])
+    ?primary_agents ?(agent_colors = [])
     ?(sessions = []) ?(session_all_projects = false)
     ?(session_pinned = []) ?(session_tabs_enabled = true) ?(integrations = []) ?(variants = []) ?variant_current
     ?(model_variants = [])
@@ -3117,6 +3124,8 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       commands;
       models;
       agents;
+      primary_agents =
+        Option.value primary_agents ~default:(List.map fst agents);
       agent_colors;
       sessions;
       session_all_projects;
@@ -3494,6 +3503,15 @@ let set_model_labels state ~provider ~model ~model_label ~provider_label
   { state with live = { state.live with app = { app with tui } } }
 let set_agents state agents = { state with agents }
 
+let set_primary_agents state primary_agents = { state with primary_agents }
+
+(* local.rs agent(): the selected agent while it is primary
+   (hidden included), else the first listed agent *)
+let current_agent_id state =
+  let selected = (tui state).Tui.agent in
+  if List.mem selected state.primary_agents then Some selected
+  else match state.agents with (id, _) :: _ -> Some id | [] -> None
+
 (* Catalog projections for contextUsage: per-model limit.context
    and cost-tier cache support, synced on data refresh so the
    footer/sidebar tier check lands with the catalog. *)
@@ -3535,13 +3553,23 @@ let set_variants state variants variant_current =
 
 (* model-preference.ts recentModels in memory: the selected model
    becomes the most recent (rank 0), other ranks shift down and
-   fall off past 10, matching the persisted list. *)
-let with_recent_model state value =
+   fall off past 10, matching the persisted list. The model is
+   the provider/model pair (dialogs/model.rs Model), so a twin
+   sharing the joined value does not take rank 0 too. *)
+let split_model_value value =
+  match String.index_opt value '/' with
+  | Some index ->
+      ( String.sub value 0 index,
+        String.sub value (index + 1)
+          (String.length value - index - 1) )
+  | None -> ("", value)
+
+let with_recent_model_identity state (provider_id, model_id) =
   let models =
     List.map
       (fun (model : Tui_dialog.model_entry) ->
-        if model.provider_id ^ "/" ^ model.model_id = value then
-          { model with recent_rank = Some 0 }
+        if model.provider_id = provider_id && model.model_id = model_id
+        then { model with recent_rank = Some 0 }
         else
           {
             model with
@@ -3554,15 +3582,20 @@ let with_recent_model state value =
   in
   { state with models }
 
+let with_recent_model state value =
+  with_recent_model_identity state (split_model_value value)
+
 (* dialog-model.tsx ctrl+f under new designs: the favorite marker
    and footer title update in place; favoriting does not reorder
    the list (sections/search priority are the favorites-at-open
    snapshot) until the dialog is reopened. *)
-let model_favorite_toggled state value enabled =
+let model_favorite_toggled_identity state (provider_id, model_id)
+    enabled =
   let models =
     List.map
       (fun (model : Tui_dialog.model_entry) ->
-        if model.provider_id ^ "/" ^ model.model_id = value then
+        if model.provider_id = provider_id && model.model_id = model_id
+        then
           {
             model with
             favorite = enabled;
@@ -3584,7 +3617,8 @@ let model_favorite_toggled state value enabled =
       let options =
         List.map
           (fun (item : Tui_dialog.item) ->
-            if item.value = value then
+            if item.Tui_dialog.model_identity = Some (provider_id, model_id)
+            then
               {
                 item with
                 footer = (if enabled then Some "*" else None);
@@ -3625,6 +3659,45 @@ let model_favorite_toggled state value enabled =
         dialog = Some (Models, { dialog with options; footer_actions });
       }
   | _ -> state
+
+let model_favorite_toggled state value enabled =
+  model_favorite_toggled_identity state (split_model_value value) enabled
+
+(* The ctrl+f command carries the model pair, length-prefixed:
+   the joined "provider/model" spelling cannot tell "a/b"+"c"
+   from "a"+"b/c" (dialogs/model.rs toggle_favorite reads the
+   row's Model). The legacy joined spelling still parses. *)
+let model_favorite_command (provider_id, model_id) =
+  Printf.sprintf "model.favorite:%d:%s%s" (String.length provider_id)
+    provider_id model_id
+
+let parse_model_favorite_command command =
+  let prefix = "model.favorite:" in
+  if
+    String.length command <= String.length prefix
+    || String.sub command 0 (String.length prefix) <> prefix
+  then None
+  else
+    let arg =
+      String.sub command (String.length prefix)
+        (String.length command - String.length prefix)
+    in
+    match String.index_opt arg ':' with
+    | Some colon -> (
+        let digits = String.sub arg 0 colon in
+        match int_of_string_opt digits with
+        | Some length
+          when digits <> ""
+               && String.for_all
+                    (fun c -> c >= '0' && c <= '9')
+                    digits
+               && colon + 1 + length <= String.length arg ->
+            Some
+              ( String.sub arg (colon + 1) length,
+                String.sub arg (colon + 1 + length)
+                  (String.length arg - colon - 1 - length) )
+        | _ -> Some (split_model_value arg))
+    | None -> Some (split_model_value arg)
 
 (* dialog-mcp.tsx toggle action label: shortcuts.all of
    dialog.mcp.toggle (config/keybind.ts, default space);
@@ -5371,6 +5444,8 @@ let set_usage state ?tokens ?percent ?cost () =
       {
         sidebar with
         tokens = (match tokens with Some _ -> tokens | None -> sidebar.tokens);
+        raw_tokens =
+          (match tokens with Some _ -> None | None -> sidebar.raw_tokens);
         percent =
           (match percent with Some _ -> percent | None -> sidebar.percent);
         cost = Option.value cost ~default:sidebar.cost;
@@ -6744,6 +6819,10 @@ let open_dialog ?model_favorites_at_open ?model_recent_at_open state kind =
           if tui.Tui.model = "" then None
           else Some (tui.Tui.provider ^ "/" ^ tui.Tui.model)
         in
+        let current_identity =
+          if tui.Tui.model = "" then None
+          else Some (tui.Tui.provider, tui.Tui.model)
+        in
         let connected = models_connected state
         in
         (* dialogs/model.rs build: the integration stands only
@@ -6790,7 +6869,8 @@ let open_dialog ?model_favorites_at_open ?model_recent_at_open state kind =
                    (fun (item : Connect.integration) -> item.id = id)
                    state.integrations)
         in
-        Tui_dialog.model_dialog ~theme ~color_enabled ?current ~connected
+        Tui_dialog.model_dialog ~theme ~color_enabled ?current
+          ?current_identity ~connected
           ?integration_id:integration ?integration_name
           ?favorites_at_open:model_favorites_at_open
           ?recent_at_open:model_recent_at_open ~discovering
@@ -6802,8 +6882,11 @@ let open_dialog ?model_favorites_at_open ?model_recent_at_open state kind =
                "model.dialog.favorite")
           models
     | Agents ->
+        (* dialogs/agent.rs current is local.agent(): a hidden
+           primary marks no listed row; an unknown/subagent
+           selection marks the first listed agent *)
         Tui_dialog.agent_dialog ~theme ~color_enabled
-          ~current:tui.Tui.agent state.agents
+          ?current:(current_agent_id state) state.agents
     | Sessions ->
         Tui_dialog.session_dialog ~theme ~color_enabled
           ~keybinds:state.screens.keybinds
@@ -7557,15 +7640,24 @@ let refresh_model_connect_dialog state =
             else if preserve then
               let previous =
                 match Tui_dialog.selected_option old with
-                | Some item -> Some (item.value, item.category)
+                | Some item ->
+                    Some
+                      ( item.value,
+                        item.category,
+                        item.Tui_dialog.model_identity )
                 | None -> old.Tui_dialog.selection_memory
               in
               match previous with
-              | Some (value, category) -> (
+              | Some (value, category, identity) -> (
                   let copies =
                     List.filter_map
                       (fun (index, (item : Tui_dialog.item)) ->
-                        if item.value = value then Some (index, item)
+                        if
+                          item.value = value
+                          && (identity = None
+                             || item.Tui_dialog.model_identity
+                                = identity)
+                        then Some (index, item)
                         else None)
                       (List.mapi (fun index item -> (index, item)) visible)
                   in
@@ -7598,7 +7690,11 @@ let refresh_model_connect_dialog state =
               selection_memory =
                 (if (preserve || reopened) && count > 0 then
                    match List.nth_opt visible selected with
-                   | Some item -> Some (item.value, item.category)
+                   | Some item ->
+                       Some
+                         ( item.value,
+                           item.category,
+                           item.Tui_dialog.model_identity )
                    | None -> old.Tui_dialog.selection_memory
                  else old.Tui_dialog.selection_memory);
             }
@@ -8480,41 +8576,30 @@ let open_usage state =
   | Tui_dialogs.Usage_limits_view _ -> open_dialog state Usage_select
   | _ -> open_panel state Usage
 
-(* agent.cycle (shift+tab) / agent.cycle.reverse: next/previous
-   selectable agent in list order, wrapping; a current agent
-   outside the list (hidden) cycles to the first (reverse: last).
-   Empty list is a silent no-op (local.tsx move). *)
+(* agent.cycle (shift+tab) / agent.cycle.reverse: local.rs
+   move_agent steps from agent() in the listed agents, wrapping
+   at the ends. A hidden primary stays current but is absent
+   from the list, so its index is -1: forward lands on the
+   first listed, reverse on the last. An unknown/subagent
+   selection falls back to the first listed agent first, so
+   forward lands on the second. No listed agent (or no current
+   agent at all) is a silent no-op. *)
 let cycle_agent_dir state direction =
-  match state.agents with
-  | [] -> (state, Continue)
-  | agents ->
+  match (state.agents, current_agent_id state) with
+  | [], _ | _, None -> (state, Continue)
+  | agents, Some current ->
       let ids = List.map fst agents in
-      let current = (tui state).Tui.agent in
-      let rec next = function
-        | [] -> List.hd ids
-        | [ _ ] -> List.hd ids
-        | id :: (following :: _ as rest) ->
-            if id = current then following else next rest
+      let count = List.length ids in
+      let rec position index = function
+        | [] -> -1
+        | id :: rest ->
+            if id = current then index else position (index + 1) rest
       in
-      let agent =
-        if direction >= 0 then
-          (* local.tsx: current() falls back to the first agent when
-             the selected id is outside the list, so move(1) lands
-             on the second. *)
-          if List.mem current ids then next ids
-          else match ids with _ :: second :: _ -> second | _ -> List.hd ids
-        else
-          let reversed = List.rev ids in
-          if List.mem current ids then
-            let rec prev = function
-              | [] -> List.hd reversed
-              | [ _ ] -> List.hd reversed
-              | id :: (following :: _ as rest) ->
-                  if id = current then following else prev rest
-            in
-            prev reversed
-          else List.hd reversed
+      let next = position 0 ids + direction in
+      let next =
+        if next < 0 then count - 1 else if next >= count then 0 else next
       in
+      let agent = List.nth ids next in
       let app = state.live.app in
       let tui = { app.tui with Tui.agent } in
       ( sync_agent_color
@@ -12183,13 +12268,14 @@ let select_dialog state kind value =
                ({ state with dialog = Some (Models, rebuilt) }, Continue)
            | _ -> (state, Continue))
       | _ ->
+      (* dialogs/model.rs choose reads the row's Model pair: a
+         provider id holding "/" must not split into the twin
+         model sharing the joined value *)
       let provider, model =
-        match String.index_opt value '/' with
-        | Some index ->
-            ( String.sub value 0 index,
-              String.sub value (index + 1)
-                (String.length value - index - 1) )
-        | None -> ("", value)
+        match prior_item with
+        | Some { Tui_dialog.model_identity = Some identity; _ } ->
+            identity
+        | _ -> split_model_value value
       in
       let entry =
         List.find_opt
@@ -17456,10 +17542,11 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
            ]
        | None -> [])
     @
-    (* form.tsx: metadata.message under the title, in text.base;
-       an empty message is falsy and shows nothing *)
+    (* form.rs view(): metadata.message under the title, in
+       text.base; a present-but-empty message still takes its
+       row (the Rust Option, not the TS falsy check) *)
     (match view.view_message with
-     | Some message when message <> "" ->
+     | Some message ->
          [
            row
              [
@@ -17581,15 +17668,15 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
             (* form.tsx external body: a gap=1 column of title,
                description, the URL in the action color, then the
                state line, so a blank row sits between each *)
-            (* form.tsx Show when={external().title}: an empty
-               title/description is falsy and renders no row *)
+            (* form.rs view(): a present-but-empty external
+               title/description still takes its row *)
             let external_rows =
               (match field.title with
-             | Some title when title <> "" ->
+             | Some title ->
                  [ row [ seg "  " base; seg (Tui.truncate (max 1 (width - 4)) title) base ] ]
              | _ -> [])
             @ (match field.description with
-               | Some description when description <> "" ->
+               | Some description ->
                    [
                      row
                        [
@@ -17687,7 +17774,7 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
                    [ seg (if custom then "\u{2713}" else " \u{2713}") ff.selected ]
                  else [])
               :: (match description with
-                 | Some description when description <> "" ->
+                 | Some description ->
                      [
                        row
                          [
@@ -17827,8 +17914,8 @@ let form_mouse_step_action state kind ~x ~y =
           + (if origin <> None then 1 else 0)
           +
           match view.view_message with
-          | Some message when message <> "" -> 1
-          | _ -> 0
+          | Some _ -> 1
+          | None -> 0
         in
         let tabs_row = 1 + title_rows in
         let has_tabs = not (Form_present.single view) in
@@ -17892,8 +17979,8 @@ let form_mouse_step_action state kind ~x ~y =
                         let span =
                           1
                           + match description with
-                            | Some d when d <> "" -> 1
-                            | _ -> 0
+                            | Some _ -> 1
+                            | None -> 0
                         in
                         if
                           row >= body_top + heading + at
@@ -28155,7 +28242,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    row is no model *)
                 (state, Continue)
             | Some item ->
-                (state, Command ("model.favorite:" ^ item.Tui_dialog.value)))
+                let identity =
+                  match item.Tui_dialog.model_identity with
+                  | Some identity -> identity
+                  | None -> split_model_value item.Tui_dialog.value
+                in
+                (state, Command (model_favorite_command identity)))
         | Some (Workspaces, dialog)
           when bound state "dialog.move_session.delete" event -> (
             match Tui_dialog.selected_option dialog with

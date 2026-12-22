@@ -122,22 +122,22 @@ let of_messages ?boundary ?(cache_support = []) messages =
           any_cache
           || List.assoc_opt (model_key model) cache_support = Some true
         in
-        let prompt_tokens =
-          max 0. tokens.Message.input +. max 0. tokens.cache_read
-          +. max 0. tokens.cache_write
-        in
-        let cold_start =
-          has_cache_support && prompt_tokens > 0. && tokens.cache_read <= 0.
-        in
-        (* sidebar renders the cold-start row off [cold_start] with
-           the percent present ("0"); the footer hides its cache
-           extra on cold start instead *)
         let cached_percent =
           if not has_cache_support then None
           else
             Tui_util.cache_hit_percent ~input:tokens.input
               ~cache_read:tokens.cache_read
               ~cache_write:tokens.cache_write
+        in
+        (* sidebar_context.rs usage(): cold_start needs the cache
+           percent itself present -- a prompt sum overflowing to
+           infinity (input and cache.write near f64::MAX, the raw
+           total kept finite by a negative output) has no percent
+           and is not a cold start, however positive the clamped
+           prompt sum reads *)
+        let cold_start =
+          has_cache_support && cached_percent <> None
+          && tokens.cache_read <= 0.
         in
         Some
           {

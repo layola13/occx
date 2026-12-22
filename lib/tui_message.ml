@@ -5148,9 +5148,17 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
      it: paragraph text, plus a list item that does not start an
      ordered list at 1, or an empty list item of either kind
      (CommonMark list interruption rules; a lone "-" is a setext
-     underline first, not an empty bullet) *)
+     underline first, not an empty bullet).  A line indented 4+
+     is paragraph text too, whatever block it looks like: block
+     openers allow at most 3 spaces of indent and an indented
+     code block cannot interrupt a paragraph, so "para" then
+     "    - a" / "    > q" is one paragraph, not a list/quote
+     (the same lines after a blank line are indented code, as
+     par420 established, and a <=3-indent opener still
+     interrupts) *)
   let is_para_continuation line =
-    is_para_line line
+    (leading_spaces line >= 4 && trim line <> "")
+    || is_para_line line
     ||
     match list_item line with
     | Some (_, `Number label, item) ->
@@ -5180,16 +5188,20 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     (is_para_continuation line && ref_def_span (line :: rest) = None)
     || dest_next_incomplete line rest
   in
+  (* a GFM table header/delimiter row allows at most 3 spaces of
+     indent like the other block openers: a 4+-indented header
+     after a paragraph is paragraph text, and a 4+-indented
+     delimiter row does not make the line above it a table *)
   let is_table_start line rest =
-    contains line "|"
+    leading_spaces line <= 3 && contains line "|"
     &&
     match rest with
-    | delim :: _ -> (
+    | delim :: _ when leading_spaces delim <= 3 -> (
         match table_delimiter delim with
         | Some aligns ->
             List.length (split_table_row line) = List.length aligns
         | None -> false)
-    | [] -> false
+    | _ -> false
   in
   (* a trailing backslash run is a hard break only when odd:
      the last backslash is unescaped, the pairs before it stay
@@ -6218,18 +6230,19 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
               (Some (para_text, List.length rendered, 0))
               (List.rev_append rendered acc) remaining
         | None -> (
-            (* GFM table: header row + delimiter row *)
+            (* GFM table: header row + delimiter row, each at
+               most 3 spaces indented (see is_table_start) *)
             let table =
-              if contains line "|" then
+              if leading_spaces line <= 3 && contains line "|" then
                 match rest with
-                | delim :: _ -> (
+                | delim :: _ when leading_spaces delim <= 3 -> (
                     match table_delimiter delim with
                     | Some aligns
                       when List.length (split_table_row line)
                            = List.length aligns ->
                         Some aligns
                     | _ -> None)
-                | [] -> None
+                | _ -> None
               else None
             in
             match table with
@@ -6506,19 +6519,10 @@ let diff_lines ?(color = true) ?(theme = Tui_theme.default) ?(view = Auto)
      when the last rows of the widest hunk are on the other
      side. Body rows past a header's declared counts do not
      widen it: the gutter reads the headers only. *)
-  let max_no =
-    String.split_on_char '\n' patch
-    |> List.fold_left
-         (fun acc line ->
-           match Tui_util.parse_hunk_header line with
-           | Some (old_start, old_count, new_start, new_count) ->
-               max acc
-                 (max (old_start + old_count - 1)
-                    (new_start + new_count - 1))
-           | None -> acc)
-         1
-  in
-  let digits = String.length (string_of_int max_no) in
+  (* ui/diff.rs last_line, not the hunk-header parse: a signed
+     or otherwise malformed range still widens the gutter *)
+  let max_no = Tui_util.diff_last_line patch in
+  let digits = String.length (Int64.to_string max_no) in
   let gutter no bg =
     let label =
       if no <= 0 then String.make digits ' '
@@ -8482,7 +8486,7 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
              match child_id with
              | Some id -> (
                  match List.assoc_opt id subagent_costs with
-                 | Some cost when cost > 0. ->
+                 | Some cost when Float.is_finite cost && cost > 0. ->
                      Some (Tui_util.money cost)
                  | _ -> None)
              | None -> None
