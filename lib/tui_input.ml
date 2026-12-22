@@ -95,7 +95,7 @@ let completion_option ?description ?(is_directory = false) ?(aliases = [])
     server_path;
   }
 
-type autocomplete_mode = Reference | Command
+type autocomplete_mode = Reference | Command | Directory
 
 type autocomplete = {
   mode : autocomplete_mode;
@@ -111,10 +111,20 @@ type candidates = {
   skills : completion_option list;
   references : completion_option list;
   commands : completion_option list;
+  (* location directory for /cd argument completion
+     (directory-completion.ts); "" = process cwd *)
+  directory_root : string;
 }
 
 let no_candidates =
-  { files = []; agents = []; skills = []; references = []; commands = [] }
+  {
+    files = [];
+    agents = [];
+    skills = [];
+    references = [];
+    commands = [];
+    directory_root = "";
+  }
 
 (* Undo/redo snapshot: OpenTUI restores the deleted chip's extmark
    with its data (prompt/index.tsx syncExtmarksWithPromptParts), so
@@ -785,8 +795,8 @@ let filter_options mode query options =
   if query = "" then options
   else begin
     let arr = Array.of_list options in
-    let threshold = match mode with Reference -> 0.5 | Command -> 0.0 in
-    let prefix = match mode with Reference -> "@" | Command -> "/" in
+    let threshold = match mode with Reference -> 0.5 | Command | Directory -> 0.0 in
+    let prefix = match mode with Reference -> "@" | Command | Directory -> "/" in
     (* autocomplete.tsx: search and target both strip a #line-range
        suffix; the target is value ?? display (non-file options carry
        no value, so "@agent" / "/command" with the prefix). *)
@@ -800,7 +810,7 @@ let filter_options mode query options =
       ~keys:(fun (opt : completion_option) ->
         [
           Some (target opt);
-          (match mode with Command -> opt.description | Reference -> None);
+          (match mode with Command -> opt.description | Reference | Directory -> None);
           Some (String.concat " " opt.aliases);
         ])
       ~score_fn:(fun _scores combined index ->
@@ -877,6 +887,116 @@ let with_line_range query options =
             })
         options
 
+(* --- /cd argument completion (prompt/directory-completion.ts +
+   autocomplete.tsx directory mode; component/prompt/index.tsx
+   argumentAutocomplete maps only session.cd to "directory") --- *)
+
+(* slashArgumentAutocomplete: a slash head with arguments whose
+   command takes a directory argument; the argument starts one
+   cell after the head separator. Only /cd qualifies. *)
+let directory_argument_index text cursor =
+  let before = String.sub text 0 cursor in
+  if String.length before < 2 || before.[0] <> '/' then None
+  else
+    let rec find i =
+      if i >= String.length before then None
+      else if is_ws_byte before.[i] then Some i
+      else find (i + 1)
+    in
+    match find 1 with
+    | None -> None
+    | Some sep ->
+        if sep = String.length before then None
+        else if String.sub before 1 (sep - 1) = "cd" then Some (sep + 1)
+        else None
+
+(* directoryAutocompleteSearch: resolve the query's parent
+   directory, the value prefix to keep, and the leaf query. *)
+let directory_search ~root ~home query =
+  let rec search query root prefix =
+    match String.rindex_opt query '/' with
+    | None -> (root, prefix, query)
+    | Some separator ->
+        let parent = String.sub query 0 (separator + 1) in
+        search
+          (String.sub query (separator + 1)
+             (String.length query - separator - 1))
+          (Filename.concat root parent) (prefix ^ parent)
+  in
+  if query = "~" then (home, "~/", "")
+  else if starts_with "~/" query then
+    search (String.sub query 2 (String.length query - 2)) home "~/"
+  else if
+    (* /^(?:\.\.\/)*\.\.$/ : "..", "../..", ... *)
+    let rec dots i =
+      i = String.length query
+      || (String.length query - i >= 2
+          && String.sub query i 2 = ".."
+          && (i + 2 = String.length query
+              || (query.[i + 2] = '/' && dots (i + 3))))
+    in
+    query <> "" && dots 0
+  then (Filename.concat root query, query ^ "/", "")
+  else if starts_with "/" query then
+    search (String.sub query 1 (String.length query - 1)) "/" "/"
+  else search query root ""
+
+(* directoryAutocompleteMatches: dot-directories stay hidden
+   until the leaf query is non-empty; prefix match is
+   case-insensitive. *)
+let directory_matches name query =
+  let rec strip i =
+    if i < String.length name && (name.[i] = '/' || name.[i] = '\\')
+    then strip (i + 1)
+    else i
+  in
+  let start = strip 0 in
+  let value = String.sub name start (String.length name - start) in
+  if query = "" && starts_with "." value then false
+  else
+    starts_with
+      (String.lowercase_ascii query)
+      (String.lowercase_ascii value)
+
+(* directoryAutocomplete: the exact typed directory first (when
+   the query already names one), then matching subdirectories of
+   the search directory as prefix ^ basename ^ "/". A directory
+   that cannot be listed yields no options (the original shows
+   "Could not search directories..." on a failed list; the pure
+   state carries no failure flag, so it reads as no matches). *)
+let directory_options candidates query =
+  let root =
+    if candidates.directory_root <> "" then candidates.directory_root
+    else Sys.getcwd ()
+  in
+  let home =
+    match Sys.getenv_opt "HOME" with
+    | Some home when home <> "" -> home
+    | _ -> root
+  in
+  let directory, prefix, leaf = directory_search ~root ~home query in
+  let exact =
+    if query <> "" && prefix <> "" && leaf = "" then
+      [ completion_option ~is_directory:true ~kind:OFile ~display:query query ]
+    else []
+  in
+  let entries =
+    try Sys.readdir directory |> Array.to_list with Sys_error _ -> []
+  in
+  let subdirectories =
+    entries
+    |> List.sort String.compare
+    |> List.filter (fun name ->
+           (try Sys.is_directory (Filename.concat directory name)
+            with Sys_error _ -> false)
+           && directory_matches name leaf)
+    |> List.map (fun name ->
+           let value = prefix ^ name ^ "/" in
+           completion_option ~is_directory:true ~kind:OFile ~display:value
+             value)
+  in
+  exact @ subdirectories
+
 let take n list = List.filteri (fun i _ -> i < n) list
 
 (* Autocomplete.onInput: slash at offset 0 opens command completion, an @
@@ -896,6 +1016,7 @@ let refresh_autocomplete state candidates =
        not capped at 10 (only the fuzzysort branch slices). *)
     let options_for mode query =
       match mode with
+      | Directory -> directory_options candidates query
       | Command ->
           let commands =
             List.sort
@@ -991,8 +1112,28 @@ let refresh_autocomplete state candidates =
       in
       go 0
     in
-    match state.autocomplete with
-    | Some ac when state.cursor <= ac.index || span_has_ws ac.index ->
+    match directory_argument_index state.text state.cursor with
+    | Some index ->
+        (* onInput checks the slash argument first, ahead of the
+           visible-popup whitespace rule: "/cd foo bar" keeps
+           completing directories with the whole argument as
+           query. Selection resets on every input. *)
+        let query = String.sub state.text index (state.cursor - index) in
+        {
+          state with
+          autocomplete =
+            Some
+              {
+                mode = Directory;
+                index;
+                query;
+                options = options_for Directory query;
+                selected = 0;
+              };
+        }
+    | None -> (
+        match state.autocomplete with
+        | Some ac when state.cursor <= ac.index || span_has_ws ac.index ->
         { state with autocomplete = None }
     | Some ac ->
         let query =
@@ -1046,11 +1187,12 @@ let refresh_autocomplete state candidates =
                           options = options_for Reference query;
                           selected = 0;
                         };
-                  })
+                  }))
 
 let autocomplete_empty_message = function
   | Command -> "No matching commands"
   | Reference -> "No matching files, agents, or references"
+  | Directory -> "No matching directories"
 
 let autocomplete_move state direction =
   match state.autocomplete with
@@ -1151,6 +1293,17 @@ let autocomplete_select state =
       | None -> (state, Continue)
       | Some opt -> (
           match ac.mode with
+          | Directory ->
+              (* select() directory branch: insertDirectory, then
+                 dismissedValue = the new text, so the popup stays
+                 closed until the text changes again *)
+              let state = replace state ac.index state.cursor opt.value in
+              ( {
+                  state with
+                  autocomplete = None;
+                  dismissed = Some state.text;
+                },
+                Continue )
           | Reference -> select_reference state ac opt
           | Command ->
               if opt.queueable || opt.takes_arguments then
@@ -1171,6 +1324,16 @@ let autocomplete_complete state =
         (if ac.selected < 0 then None
          else List.nth_opt ac.options ac.selected)
       with
+      | Some opt when opt.is_directory && ac.mode = Directory ->
+          (* expandDirectory directory branch: value plus a
+             trailing separator, selection reset; the caller's
+             refresh recomputes the listing for the new query *)
+          let path =
+            if String.ends_with ~suffix:"/" opt.value then opt.value
+            else opt.value ^ "/"
+          in
+          let state = replace state ac.index state.cursor path in
+          ({ state with autocomplete = Some { ac with selected = 0 } }, Continue)
       | Some opt when opt.is_directory && ac.mode = Reference ->
           let path =
             if String.ends_with ~suffix:"/" opt.value then opt.value
@@ -1620,12 +1783,18 @@ let step state key =
 (* After a text-changing key the caller refreshes autocomplete with fresh
    candidates (Autocomplete.onInput); this is the combined convenience. *)
 let step_with_candidates state candidates key =
+  let before = state.text in
   let state, action = step state key in
   let state =
     match key with
     | Char _ | Backspace | Delete | Delete_word_backward | Delete_word_forward
     | Delete_line | Delete_to_line_end | Delete_to_line_start | Newline
     | Paste _ ->
+        refresh_autocomplete state candidates
+    | Tab when state.text <> before ->
+        (* insertText fires onInput: a tab-expanded directory
+           lists its children; a tab that changed nothing (an
+           already-attached skill) stays dismissed *)
         refresh_autocomplete state candidates
     | _ -> state
   in
