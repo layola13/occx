@@ -6208,6 +6208,49 @@ let palette_projects state =
         project.project_id)
     state.screens.open_projects
 
+(* prompt/index.tsx draftMedia: the mime is
+   /^data:([^;,]+)/ on the uri -- a bare "data:image/png" with
+   no ;base64, tail still yields image/png, while "data:,x" and
+   "data:;base64,x" do not match at all and fall back to
+   mediaMime(file.path ?? file.uri). Eligibility is kind <>
+   other and (data: uri, a local path, or a file: uri); the
+   file: test is case-sensitive (startsWith), so FILE:///... is
+   not local. The original also requires
+   terminalEnvironment.localServer for the file: arm; ococ has
+   no remote-server state to gate on. *)
+let draft_media_mime (f : Tui_input.file_chip) =
+  let from_name () =
+    Option.value
+      (Tui_screens.media_mime_of_name
+         (Option.value f.path ~default:f.uri))
+      ~default:""
+  in
+  if
+    String.length f.uri > 5
+    && String.sub f.uri 0 5 = "data:"
+    && f.uri.[5] <> ';'
+    && f.uri.[5] <> ','
+  then
+    let stop =
+      let rec go i =
+        if i >= String.length f.uri then i
+        else if f.uri.[i] = ';' || f.uri.[i] = ',' then i
+        else go (i + 1)
+      in
+      go 5
+    in
+    String.sub f.uri 5 (stop - 5)
+  else from_name ()
+
+let draft_media_eligible (f : Tui_input.file_chip) =
+  let starts prefix =
+    String.length f.uri >= String.length prefix
+    && String.sub f.uri 0 (String.length prefix) = prefix
+  in
+  Tui_screens.media_kind_of ~mime:(draft_media_mime f) ?name:f.name ()
+  <> Tui_screens.Media_other
+  && (starts "data:" || f.path <> None || starts "file:")
+
 (* prompt/index.tsx prompt.images.view enabled: legacy counts
    data:image draft attachments; rich_media counts draftMedia
    (image/video draft files with a data: uri, a local path, or a
@@ -6222,28 +6265,7 @@ let palette_has_media_attachments state =
     List.exists
       (fun (f : Tui_input.file_chip) -> starts "data:image/" f.uri)
       state.input.files
-  else
-    List.exists
-      (fun (f : Tui_input.file_chip) ->
-        let mime =
-          if starts "data:" f.uri then
-            match String.index_opt f.uri ';' with
-            | Some i -> String.sub f.uri 5 (i - 5)
-            | None -> (
-                match String.index_opt f.uri ',' with
-                | Some i -> String.sub f.uri 5 (i - 5)
-                | None -> "")
-          else
-            Option.value
-              (Tui_screens.media_mime_of_name
-                 (Option.value f.path ~default:f.uri))
-              ~default:""
-        in
-        Tui_screens.media_kind_of ~mime ?name:f.name ()
-        <> Tui_screens.Media_other
-        && (starts "data:" f.uri || f.path <> None
-           || starts "file:" (String.lowercase_ascii f.uri)))
-      state.input.files
+  else List.exists draft_media_eligible state.input.files
 
 (* util/connected-provider.ts hasConnectedProvider: any stored or
    detected integration connection, or a listed model from a
@@ -9654,36 +9676,23 @@ let draft_images state =
          { Tui_screens.uri = f.uri; mention = Some f.label })
 
 (* prompt/index.tsx draftMedia (rich): image/video draft files
-   with a data: uri, a local path, or a file: uri *)
+   with a data: uri, a local path, or a file: uri; the tile id
+   is `draft:${file.mention?.text ?? index}` -- the mention text
+   alone when present, the index alone when not *)
 let draft_media state =
   dedup_draft_files state.input.files
   |> List.mapi (fun index (f : Tui_input.file_chip) -> (index, f))
   |> List.filter_map (fun (index, (f : Tui_input.file_chip)) ->
-         let mime =
-           if starts_with "data:" f.uri then
-             match String.index_opt f.uri ';' with
-             | Some i -> String.sub f.uri 5 (i - 5)
-             | None -> (
-                 match String.index_opt f.uri ',' with
-                 | Some i -> String.sub f.uri 5 (i - 5)
-                 | None -> "")
-           else
-             Option.value
-               (Tui_screens.media_mime_of_name
-                  (Option.value f.path ~default:f.uri))
-               ~default:""
-         in
-         let kind = Tui_screens.media_kind_of ~mime ?name:f.name () in
-         if
-           kind = Tui_screens.Media_other
-           || not
-                (starts_with "data:" f.uri || f.path <> None
-                || starts_with "file:" (String.lowercase_ascii f.uri))
-         then None
+         if not (draft_media_eligible f) then None
          else
+           let mime = draft_media_mime f in
+           let kind = Tui_screens.media_kind_of ~mime ?name:f.name () in
            Some
              (Tui_screens.media_make
-                ~id:("draft:" ^ f.label ^ ":" ^ string_of_int index)
+                ~id:
+                  ("draft:"
+                  ^ if f.label <> "" then f.label
+                    else string_of_int index)
                 ~kind ~mime ?name:f.name ?path:f.path
                 ~mention:f.label f.uri))
 

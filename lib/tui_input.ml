@@ -336,96 +336,15 @@ let collapse_whitespace s =
   go 0;
   Buffer.contents buf
 
-(* Rust/JS to_lowercase for the ranges directory names meet:
-   ASCII, Latin-1/Latin Extended-A pairs, Greek, Cyrillic,
-   fullwidth Latin. U+0130 lowers to i + combining dot above;
-   a word-final capital sigma lowers to ς, not σ
-   (directory-completion.ts toLowerCase, reference.rs
-   to_lowercase -- both apply the Final_Sigma condition). *)
-let lowercase_unicode s =
-  let buf = Buffer.create (String.length s) in
-  let add_cp cp =
-    if cp < 0x80 then Buffer.add_char buf (Char.chr cp)
-    else if cp < 0x800 then begin
-      Buffer.add_char buf (Char.chr (0xC0 lor (cp lsr 6)));
-      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
-    end
-    else if cp < 0x10000 then begin
-      Buffer.add_char buf (Char.chr (0xE0 lor (cp lsr 12)));
-      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
-      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
-    end
-    else begin
-      Buffer.add_char buf (Char.chr (0xF0 lor (cp lsr 18)));
-      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 12) land 0x3F)));
-      Buffer.add_char buf (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
-      Buffer.add_char buf (Char.chr (0x80 lor (cp land 0x3F)))
-    end
-  in
-  let lower cp =
-    if cp >= 0x41 && cp <= 0x5A then cp + 0x20
-    else if cp >= 0xC0 && cp <= 0xDE && cp <> 0xD7 then cp + 0x20
-    else if cp >= 0x100 && cp <= 0x12F && cp mod 2 = 0 then cp + 1
-    else if cp >= 0x132 && cp <= 0x137 && cp mod 2 = 0 then cp + 1
-    else if cp >= 0x139 && cp <= 0x148 && cp mod 2 = 1 then cp + 1
-    else if cp >= 0x14A && cp <= 0x177 && cp mod 2 = 0 then cp + 1
-    else if cp = 0x178 then 0xFF
-    else if cp >= 0x179 && cp <= 0x17E && cp mod 2 = 1 then cp + 1
-    else if cp = 0x386 then 0x3AC
-    else if cp >= 0x388 && cp <= 0x38A then cp + 0x25
-    else if cp = 0x38C then 0x3CC
-    else if cp >= 0x38E && cp <= 0x38F then cp + 0x3F
-    else if cp >= 0x391 && cp <= 0x3A1 then cp + 0x20
-    else if cp >= 0x3A3 && cp <= 0x3AB then cp + 0x20
-    else if cp >= 0x400 && cp <= 0x40F then cp + 0x50
-    else if cp >= 0x410 && cp <= 0x42F then cp + 0x20
-    else if cp = 0x2126 then 0x3C9
-    else if cp = 0x212A then 0x6B
-    else if cp = 0x212B then 0xE5
-    else if cp >= 0xFF21 && cp <= 0xFF3A then cp + 0x20
-    else cp
-  in
-  let cps =
-    let rec collect i acc =
-      if i < String.length s then collect (next_cp s i) (cp_at s i :: acc)
-      else Array.of_list (List.rev acc)
-    in
-    collect 0 []
-  in
-  (* Final_Sigma: cased before (case-ignorable skipped), no cased
-     after. Cased here covers the letter ranges [lower] knows,
-     plus their lowercase forms. *)
-  let cased cp =
-    (cp >= 0x41 && cp <= 0x5A)
-    || (cp >= 0x61 && cp <= 0x7A)
-    || (cp >= 0xC0 && cp <= 0x24F && cp <> 0xD7 && cp <> 0xF7)
-    || (cp >= 0x386 && cp <= 0x3CE && cp <> 0x3A2)
-    || (cp >= 0x400 && cp <= 0x4FF)
-    || (cp >= 0xFF21 && cp <= 0xFF3A)
-    || (cp >= 0xFF41 && cp <= 0xFF5A)
-  in
-  let ignorable cp =
-    (cp >= 0x300 && cp <= 0x36F)
-    || cp = 0x27 || cp = 0xB7 || cp = 0x387 || cp = 0x2019
-  in
-  let rec cased_before i =
-    i >= 0 && (if ignorable cps.(i) then cased_before (i - 1) else cased cps.(i))
-  in
-  let rec cased_after i =
-    i < Array.length cps
-    && (if ignorable cps.(i) then cased_after (i + 1) else cased cps.(i))
-  in
-  Array.iteri
-    (fun i cp ->
-      if cp = 0x130 then begin
-        Buffer.add_char buf 'i';
-        add_cp 0x307
-      end
-      else if cp = 0x3A3 && cased_before (i - 1) && not (cased_after (i + 1))
-      then add_cp 0x3C2
-      else add_cp (lower cp))
-    cps;
-  Buffer.contents buf
+(* JS String.prototype.toLowerCase is full Unicode
+   (directory-completion.ts directoryAutocompleteMatches,
+   reference-completion.ts listReferenceEntries): Armenian,
+   Cherokee, Georgian, Greek Extended, Deseret and every other
+   cased script lower too, not just the Latin/Greek/Cyrillic
+   ranges directory names usually meet. Fuzzy.lowercase_string
+   already carries the full table (U+0130 multi-codepoint and
+   the Final_Sigma condition included), so delegate. *)
+let lowercase_unicode s = Fuzzy.lowercase_string s
 
 (* Display width of a byte range, measured as the renderer does
    (Tui_util grapheme widths): combining marks and ZWJ sequences
