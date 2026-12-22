@@ -825,7 +825,7 @@ let footer_line ?color ?(prefix = []) ?cost ?(hints = true)
                     Some
                       (int_of_float
                          (Float.round
-                            (float_of_int usage.tokens
+                            (usage.raw_tokens
                             /. float_of_int limit *. 100.)))
                 | _ -> None
               in

@@ -850,7 +850,7 @@ let candidates_of ?(files = true) ?(skills = []) ?(references = [])
    and summed cost (routes/session/sidebar context section).
    contextUsage (util/session.ts): last assistant with usage,
    tokens <= 0 hides, percent from that assistant's model limit. *)
-let usage_of_session ?(cache_support = []) session =
+let usage_of_session_raw ?(cache_support = []) session =
   let cost = ref 0. in
   List.iter
     (function
@@ -881,11 +881,19 @@ let usage_of_session ?(cache_support = []) session =
   match usage with
   | None -> (None, !cost, None, None, false)
   | Some usage ->
-      ( Some usage.Context_usage.tokens,
+      ( Some (usage.Context_usage.tokens, usage.raw_tokens),
         !cost,
         Some usage.model,
         usage.cached_percent,
         usage.cold_start )
+
+(* Display-count form of [usage_of_session_raw] for callers that
+   only show the rounded token count. *)
+let usage_of_session ?cache_support session =
+  let tokens, cost, model, cached, cold =
+    usage_of_session_raw ?cache_support session
+  in
+  (Option.map fst tokens, cost, model, cached, cold)
 
 (* client data.ts session.cost(sessionID) (2.6.6): a child
    session reports its own cost; a root reports the family sum
@@ -1080,8 +1088,10 @@ let sidebar_of ?context_limit ?(context_limits = [])
     ?(onboarding = false) ?(sessions = []) ~directory ~theme
     ~color_enabled session =
   let tokens, own_cost, last_model, cached_percent, cold_start =
-    usage_of_session ~cache_support session
+    usage_of_session_raw ~cache_support session
   in
+  let raw_tokens = Option.map snd tokens in
+  let tokens = Option.map fst tokens in
   let cost, subagent_cost =
     family_costs ~sessions session ~own_cost
   in
@@ -1097,11 +1107,11 @@ let sidebar_of ?context_limit ?(context_limits = [])
      model up and yields no percent when it is not listed *)
   ignore context_limit;
   let percent =
-    match (tokens, limit) with
-    | Some tokens, Some limit when limit > 0 ->
+    match (raw_tokens, limit) with
+    | Some raw_tokens, Some limit when limit > 0 ->
         Some
           (int_of_float
-             (Float.round (float_of_int tokens /. float_of_int limit *. 100.)))
+             (Float.round (raw_tokens /. float_of_int limit *. 100.)))
     | _ -> None
   in
   let mcp =
@@ -1577,8 +1587,10 @@ let create_state ?width ?height ?agent ?model ?provider ?variant
 let refresh_sidebar_usage state data =
   let tui = Tui_app.tui state in
   let tokens, own_cost, last_model, cached_percent, cold_start =
-    usage_of_session ~cache_support:data.cache_support tui.Tui.session
+    usage_of_session_raw ~cache_support:data.cache_support tui.Tui.session
   in
+  let raw_tokens = Option.map snd tokens in
+  let tokens = Option.map fst tokens in
   let cost, subagent_cost =
     family_costs ~sessions:data.sessions tui.Tui.session ~own_cost
   in
@@ -1591,11 +1603,11 @@ let refresh_sidebar_usage state data =
   in
   (* no selected-model fallback, as in sidebar_of *)
   let percent =
-    match (tokens, limit) with
-    | Some tokens, Some limit when limit > 0 ->
+    match (raw_tokens, limit) with
+    | Some raw_tokens, Some limit when limit > 0 ->
         Some
           (int_of_float
-             (Float.round (float_of_int tokens /. float_of_int limit *. 100.)))
+             (Float.round (raw_tokens /. float_of_int limit *. 100.)))
     | _ -> None
   in
   let sidebar = state.Tui_app.sidebar in

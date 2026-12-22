@@ -547,7 +547,7 @@ let form_pattern_match pattern value =
     in
     Some (search 0)
 
-let form_valid_url value =
+let form_valid_url_shape value =
   (* util/form.ts validURL: new URL(value) succeeds. The WHATWG
      parser trims leading/trailing C0-or-space and drops tab/LF/CR
      anywhere; a scheme is required; the special schemes
@@ -667,6 +667,109 @@ let form_valid_url value =
               | Some number -> number <= 65535
               | None -> false))
   | _ -> false
+
+(* api-types js.rs parse_url (deviation A10-ascii-hosts): a
+   special-scheme host (http/https/ws/wss/ftp, plus file://) that
+   is not ASCII after percent-decoding is rejected before the
+   WHATWG parse, with its own message naming the raw input; the
+   userinfo is not part of the host, the port is. Non-special
+   schemes keep their opaque rest, non-ASCII included. *)
+let form_url_non_ascii_host value =
+  let normalized =
+    let len = String.length value in
+    let rec first i =
+      if i < len && value.[i] <= ' ' then first (i + 1) else i
+    in
+    let rec last i =
+      if i > 0 && value.[i - 1] <= ' ' then last (i - 1) else i
+    in
+    let lo = first 0 and hi = last len in
+    if lo >= hi then ""
+    else
+      String.sub value lo (hi - lo)
+      |> String.to_seq
+      |> Seq.filter (fun c -> c <> '\t' && c <> '\n' && c <> '\r')
+      |> String.of_seq
+  in
+  match String.index_opt normalized ':' with
+  | None -> false
+  | Some colon -> (
+      let scheme =
+        String.lowercase_ascii (String.sub normalized 0 colon)
+      in
+      let rest =
+        String.sub normalized (colon + 1)
+          (String.length normalized - colon - 1)
+      in
+      let slash c = c = '/' || c = '\\' in
+      let authority_source =
+        if List.mem scheme [ "http"; "https"; "ws"; "wss"; "ftp" ]
+        then
+          let rec skip i =
+            if i < String.length rest && slash rest.[i] then skip (i + 1)
+            else i
+          in
+          let start = skip 0 in
+          Some (String.sub rest start (String.length rest - start))
+        else if
+          scheme = "file" && String.length rest >= 2 && slash rest.[0]
+          && slash rest.[1]
+        then Some (String.sub rest 2 (String.length rest - 2))
+        else None
+      in
+      match authority_source with
+      | None -> false
+      | Some source ->
+          let authority =
+            let rec stop i =
+              if
+                i < String.length source
+                && not (slash source.[i] || source.[i] = '?' || source.[i] = '#')
+              then stop (i + 1)
+              else i
+            in
+            String.sub source 0 (stop 0)
+          in
+          let host_port =
+            match String.rindex_opt authority '@' with
+            | Some at ->
+                String.sub authority (at + 1)
+                  (String.length authority - at - 1)
+            | None -> authority
+          in
+          let hex_digit c =
+            if c >= '0' && c <= '9' then Some (Char.code c - Char.code '0')
+            else if c >= 'a' && c <= 'f' then
+              Some (Char.code c - Char.code 'a' + 10)
+            else if c >= 'A' && c <= 'F' then
+              Some (Char.code c - Char.code 'A' + 10)
+            else None
+          in
+          let rec decodes_ascii i =
+            if i >= String.length host_port then true
+            else if Char.code host_port.[i] >= 0x80 then false
+            else if
+              host_port.[i] = '%' && i + 2 < String.length host_port
+            then
+              match (hex_digit host_port.[i + 1], hex_digit host_port.[i + 2]) with
+              | Some hi, Some lo -> hi * 16 + lo < 0x80 && decodes_ascii (i + 1)
+              | _ -> decodes_ascii (i + 1)
+            else decodes_ascii (i + 1)
+          in
+          not (decodes_ascii 0))
+
+(* ui/form.rs validate, uri arm: the non-ASCII-host error text
+   verbatim, else "Expected a URL"; [None] when valid. *)
+let form_url_error value =
+  if form_url_non_ascii_host value then
+    Some
+      (value
+       ^ ": a host name must be ASCII; write an international name \
+          in its punycode (xn--) form")
+  else if form_valid_url_shape value then None
+  else Some "Expected a URL"
+
+let form_valid_url value = form_url_error value = None
 
 let form_valid_date_time value =
   (* util/form.ts date-time: new Date(value) parses; ui/form.rs
@@ -790,8 +893,8 @@ let validate_value field value =
                    field.format = Some "email" && not (valid_email text)
                  then Some "Expected an email address"
                  else if
-                   field.format = Some "uri" && not (form_valid_url text)
-                 then Some "Expected a URL"
+                   field.format = Some "uri" && form_url_error text <> None
+                 then form_url_error text
                  else if
                    field.format = Some "date" && not (valid_date text)
                  then Some "Expected a date (YYYY-MM-DD)"

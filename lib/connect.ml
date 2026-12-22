@@ -860,8 +860,9 @@ let form_validate_value (field : Auth_login.form_field) value =
                    && not (Auth_login.valid_email text)
                  then Some "Expected an email address"
                  else if
-                   field.format = Some "uri" && not (form_valid_url text)
-                 then Some "Expected a URL"
+                   field.format = Some "uri"
+                   && Auth_login.form_url_error text <> None
+                 then Auth_login.form_url_error text
                  else if
                    field.format = Some "date"
                    && not (Auth_login.valid_date text)

@@ -18,7 +18,8 @@
      shown only with support and not on a cold start. *)
 
 type t = {
-  tokens : int;
+  tokens : int; (* grouped display: the raw total rounded *)
+  raw_tokens : float; (* sidebar_context.rs Usage.tokens *)
   model : Message.model_ref;
   cached_percent : string option;
   cold_start : bool;
@@ -85,11 +86,14 @@ let of_messages ?boundary ?(cache_support = []) messages =
   | None -> None
   | Some (tokens, model) ->
       let total =
-        int_of_float
-          (tokens.Message.input +. tokens.output +. tokens.reasoning
-         +. tokens.cache_read +. tokens.cache_write)
+        tokens.Message.input +. tokens.output +. tokens.reasoning
+        +. tokens.cache_read +. tokens.cache_write
       in
-      if total <= 0 then None
+      (* sidebar_context.rs usage(): a non-finite or non-positive
+         raw total hides the usage; the shown count is
+         grouped(total) = round(total), not a truncation, and the
+         percent ratio uses the raw total *)
+      if (not (Float.is_finite total)) || total <= 0. then None
       else
         let any_cache =
           List.exists
@@ -122,7 +126,10 @@ let of_messages ?boundary ?(cache_support = []) messages =
         in
         Some
           {
-            tokens = total;
+            tokens =
+              (if total >= float_of_int max_int then max_int
+               else int_of_float (Float.round total));
+            raw_tokens = total;
             model;
             cached_percent;
             cold_start;
