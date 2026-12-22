@@ -200,7 +200,34 @@ let fallback_addrs ~host ~port =
     ips
 
 (* Same shape as the getaddrinfo calls it replaces. *)
+let literal_addrs ~host ~port =
+  let ip =
+    if host = "localhost" then Some "127.0.0.1"
+    else
+      try
+        ignore (Unix.inet_addr_of_string host);
+        Some host
+      with _ -> None
+  in
+  match ip with
+  | None -> []
+  | Some ip ->
+      [
+        {
+          Unix.ai_family =
+            (if String.contains ip ':' then Unix.PF_INET6
+             else Unix.PF_INET);
+          ai_socktype = Unix.SOCK_STREAM;
+          ai_protocol = 0;
+          ai_addr = Unix.ADDR_INET (Unix.inet_addr_of_string ip, port);
+          ai_canonname = "";
+        };
+      ]
+
 let getaddrinfo host port =
+  match literal_addrs ~host ~port with
+  | _ :: _ as addrs -> addrs
+  | [] ->
   if Sys.getenv_opt "OCC_DNS_FALLBACK" = Some "1" then
     fallback_addrs ~host ~port
   else
