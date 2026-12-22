@@ -3317,7 +3317,16 @@ let model_favorite_toggled state value enabled =
               {
                 item with
                 footer = (if enabled then Some "*" else None);
-                search_footer = Some (if enabled then "*" else "");
+                footer_fg =
+                  (if enabled then
+                     Some dialog.Tui_dialog.theme.text_formfield.selected
+                   else None);
+                search_footer =
+                  (* a Favorites/Recent copy keeps no search
+                     footer (dialogs/model.rs section) *)
+                  (match item.search_footer with
+                   | None -> None
+                   | Some _ -> Some (if enabled then "*" else ""));
               }
             else item)
           dialog.Tui_dialog.options
@@ -19417,8 +19426,18 @@ let overlay_status_chips ?color ~width ~height state lines =
         lines
         (List.mapi (fun i text -> (i, text)) rows)
 
-(* file_menu.rs overlay: one 19-wide row at the click point,
-   one row below it *)
+(* diff-viewer-file-menu.tsx overlay: one 19-wide row at the
+   click point, one row below it; hovered fills
+   background.action.primary.hovered, else raised.high *)
+let diff_menu_hovered ~width ~height state =
+  match (state.diff_menu, state.live.app.mouse) with
+  | Some (_, x, y), Some (mx, my) ->
+      let menu_width = Tui_feature.diff_menu_width ~terminal_width:width in
+      let left = max 0 (min x (max 0 (width - menu_width))) in
+      let top = max 0 (min y (max 0 (height - 1))) in
+      my = top && mx >= left && mx < left + menu_width
+  | _ -> false
+
 let overlay_diff_menu ?color ~width ~height state lines =
   match state.diff_menu with
   | None -> lines
@@ -19438,9 +19457,13 @@ let overlay_diff_menu ?color ~width ~height state lines =
           |> List.mapi (fun i line ->
                  if i <> top then line
                  else
+                   let hovered = diff_menu_hovered ~width ~height state in
                    let menu_line =
                      styled ?color state ~fg:theme.Tui_theme.text_base
-                       ~bg:theme.Tui_theme.background_raised_high
+                       ~bg:
+                         (if hovered then
+                            theme.Tui_theme.background_action_primary.hovered
+                          else theme.Tui_theme.background_raised_high)
                        (pad_line menu_width (" " ^ label))
                    in
                    let plain = Tui.truncate left line in
@@ -20616,6 +20639,10 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         && next.live.Tui_live.phase = state.live.Tui_live.phase
         && next.text_selection = state.text_selection
         && next.tab_menu = state.tab_menu
+        && diff_menu_hovered ~width:(width state) ~height:(height state)
+             next
+           = diff_menu_hovered ~width:(width state)
+               ~height:(height state) state
         && next.autocomplete_offset = state.autocomplete_offset
         && (match
               ( next.input.Tui_input.autocomplete,
@@ -20900,6 +20927,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
       let state =
         {
           state with
+          live =
+            {
+              state.live with
+              app = { state.live.app with mouse = Some (x, y) };
+            };
           mouse_press =
             (match kind with
              | `Press _ -> Some (x, y)

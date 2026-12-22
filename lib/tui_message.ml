@@ -165,13 +165,13 @@ let decode_cp s i =
       4 )
   else (b0, 1)
 
-let js_trim_bounds s =
+let trim_bounds is_space s =
   let n = String.length s in
   let lo = ref 0 in
   let continue = ref true in
   while !continue && !lo < n do
     let cp, len = decode_cp s !lo in
-    if is_js_space_cp cp then lo := !lo + len else continue := false
+    if is_space cp then lo := !lo + len else continue := false
   done;
   let hi = ref n in
   continue := true;
@@ -184,13 +184,31 @@ let js_trim_bounds s =
       decr start
     done;
     let cp, len = decode_cp s !start in
-    if !start + len = !hi && is_js_space_cp cp then hi := !start
+    if !start + len = !hi && is_space cp then hi := !start
     else continue := false
   done;
   (!lo, !hi)
 
+let js_trim_bounds s = trim_bounds is_js_space_cp s
+
 let js_trim s =
   let lo, hi = js_trim_bounds s in
+  if lo = 0 && hi = String.length s then s
+  else String.sub s lo (hi - lo)
+
+(* Rust str::trim (char::is_whitespace, the Unicode White_Space
+   property): like the JS set but U+0085 trims and U+FEFF does
+   not. The cli-rs tool rows trim their output in Rust
+   (tools/generic.rs shown_output), not through JS. *)
+let is_rust_space_cp cp =
+  (cp >= 0x09 && cp <= 0x0d)
+  || cp = 0x20 || cp = 0x85 || cp = 0xa0 || cp = 0x1680
+  || (cp >= 0x2000 && cp <= 0x200a)
+  || cp = 0x2028 || cp = 0x2029 || cp = 0x202f || cp = 0x205f
+  || cp = 0x3000
+
+let rust_trim s =
+  let lo, hi = trim_bounds is_rust_space_cp s in
   if lo = 0 && hi = String.length s then s
   else String.sub s lo (hi - lo)
 
@@ -2138,6 +2156,18 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
       ~underline_base:underline ~strike_base:strike ~in_link:true
       ~color ~theme ~mode ~base_fg:fg label
   in
+  (* a footnote reference [^label] is its own inline element,
+     not a link: it conceals inside a link label or image alt
+     ("[x[^1]](/u)" shows "x^1 (/u)") even though a bare
+     [bracket] there stays literal. Only the shortcut form:
+     followed by ( [ or : it is a link/definition instead *)
+  let footnote_shortcut i =
+    match bracket i with
+    | Some (label, after) ->
+        String.length label > 1 && label.[0] = '^'
+        && (after >= n || not (String.contains "([:" text.[after]))
+    | None -> false
+  in
   (* an image's alt text is inline content of its own: a link
      inside it conceals like a link anywhere else
      ("![a [b](/u) c](/img)" shows "a b (/u) c", not the
@@ -2229,7 +2259,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
            forms stay live under [in_link]; a label holding a
            link of its own is not a link at all (the inner link
            wins), so it falls through to literal text. *)
-        ((not in_link) || alt_link || c = '!')
+        ((not in_link) || alt_link || c = '!'
+         || (c = '[' && footnote_shortcut i))
         && (c = '[' || (c = '!' && i + 1 < n && text.[i + 1] = '['))
         && parse_link (if c = '!' then i + 1 else i) = None
         && bracket (if c = '!' then i + 1 else i) <> None
@@ -2346,7 +2377,8 @@ let rec inline_markdown ?(bold_base = false) ?(underline_base = false)
              (match full with
               | Some (lab2, after2)
                 when alt_link && not img && lab2 = ""
-                     && after2 = after ->
+                     && after2 = after
+                     && not (footnote_shortcut i) ->
                   plain_run i acc
               | Some (lab2, after2) ->
                   let raw = String.sub text i (after2 - i) in
@@ -4157,7 +4189,7 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
     else String.make col ' ' ^ String.sub line stop (len - stop)
   in
   let text =
-    if not (contains text "\r") then text
+    if not (contains text "\r") && not (contains text "\000") then text
     else
       let buf = Buffer.create (String.length text) in
       let len = String.length text in
@@ -4166,6 +4198,11 @@ let rec markdown_lines ?(color = true) ?(theme = Tui_theme.default)
           if text.[i] = '\r' then (
             Buffer.add_char buf '\n';
             go (if i + 1 < len && text.[i + 1] = '\n' then i + 2 else i + 1))
+          else if text.[i] = '\000' then (
+            (* CommonMark insecure characters: a literal NUL is
+               U+FFFD, as the &#0; entity already decodes *)
+            Buffer.add_string buf "\239\191\189";
+            go (i + 1))
           else (
             Buffer.add_char buf text.[i];
             go (i + 1))
@@ -7890,9 +7927,10 @@ let tool_part_lines ?(color = true) ?(theme = Tui_theme.default)
            else
              (* generic.rs details: inputs then output, padding
                 3 + icon width, key muted / value base; the output
-                is ANSI-stripped and trimmed *)
+                is Rust-trimmed, then ANSI-stripped
+                (shown_output: U+0085 trims, U+FEFF does not) *)
              let shown_output =
-               Tui_util.strip_ansi (js_trim output)
+               Tui_util.strip_ansi (rust_trim output)
              in
              let detail_rows =
                (map_tail

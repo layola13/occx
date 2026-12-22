@@ -1274,11 +1274,12 @@ let list_dialog ~theme ~color_enabled ~terminal_width ~now ~zone ~directory
                       (fun (cell, tone) -> (cell, tone_color theme tone))
                       middle)
            in
-           let footer, footer_danger, footer_warning =
+           (* dialogs/automations options(): the right cell's tone
+              is footer_fg, kept on the highlighted row *)
+           let footer, footer_fg =
              match cells.right with
-             | None -> (None, false, false)
-             | Some (cell, tone) ->
-                 (Some cell, tone = Error, tone = Warning)
+             | None -> (None, None)
+             | Some (cell, tone) -> (Some cell, tone_color theme tone)
            in
            let item =
              Tui_dialog.make_item ~value:row.id ~title:cells.name
@@ -1287,7 +1288,7 @@ let list_dialog ~theme ~color_enabled ~terminal_width ~now ~zone ~directory
                     (fun spans ->
                       String.concat " " (List.map fst spans))
                     description_spans)
-               ?description_spans ?footer ~footer_danger ~footer_warning
+               ?description_spans ?footer ?footer_fg
                ~search_text:(row.name ^ " " ^ schedule row zone)
                ~no_truncate:true
                ?gutter:

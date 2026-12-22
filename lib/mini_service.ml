@@ -932,7 +932,10 @@ let form_commit_input state form text =
     when field.field_type = F_external || field.field_type = F_boolean ->
       state
   | Some field ->
-      let input = trim text in
+      (* cli-rs mini footers/form.rs commit: Rust str::trim, and a
+         number parse failure is NaN (validated to "Expected a
+         number"), never a cleared answer *)
+      let input = Form_present.rust_trim text in
       if field.field_type = F_multiselect then
         (* form.shared.ts formCommitInput: custom text replaces
            the previous custom entry (formSetMultiselectCustom),
@@ -959,7 +962,10 @@ let form_commit_input state form text =
           else
             match field.field_type with
             | F_number | F_integer ->
-                Option.map (fun n -> Num n) (float_of_string_opt input)
+                Some
+                  (Num
+                     (Option.value (Form_present.parse_rust_float input)
+                        ~default:Float.nan))
             | _ -> Some (Str input)
         in
         (match form_validate_value field value with
@@ -1013,19 +1019,32 @@ let blocker_status = function
 
 (* ---------- model / agent / variant menus ---------- *)
 
+(* footer.menu.tsx footerTone *)
+type footer_tone = Tone_selection | Tone_running | Tone_error | Tone_success
+
 type menu_item = {
   display : string;
   description : string option;
   category : string;
   footer : string option;
+  footer_tone : footer_tone option;
   current : bool;
   keywords : string;
   value : string;
 }
 
-let menu_item ?description ?(category = "") ?footer ?(current = false)
-    ?(keywords = "") ~display ~value () =
-  { display; description; category; footer; current; keywords; value }
+let menu_item ?description ?(category = "") ?footer ?footer_tone
+    ?(current = false) ?(keywords = "") ~display ~value () =
+  {
+    display;
+    description;
+    category;
+    footer;
+    footer_tone;
+    current;
+    keywords;
+    value;
+  }
 
 (* footer.command.tsx RunAgentSelectBody: primary/all, not hidden,
    display is the agent id, current footer. *)
@@ -1038,7 +1057,7 @@ let agent_menu ~current agents =
           (menu_item ~display:agent.id ~value:agent.id
              ?description:agent.description
              ?footer:(if current = Some agent.id then Some "current" else None)
-             ~current:(current = Some agent.id)
+             ~footer_tone:Tone_selection ~current:(current = Some agent.id)
              ~keywords:
                (agent.id ^ " " ^ agent.name ^ " "
                ^ Option.value agent.description ~default:"")
@@ -1088,7 +1107,10 @@ let model_menu ~current providers =
                 ( provider,
                   menu_item ~display:model.name
                     ~value:(provider.id ^ "/" ^ model.id)
-                    ~category:provider.name ?footer ~current:is_current
+                    ~category:provider.name ?footer
+                    ?footer_tone:
+                      (if is_current then Some Tone_selection else None)
+                    ~current:is_current
                     ~keywords:
                       (provider.id ^ " " ^ provider.name ^ " " ^ model.id
                      ^ " " ^ model.name ^ " "
@@ -1117,12 +1139,14 @@ let model_menu_empty ~loaded =
 let variant_menu ~current variants =
   menu_item ~display:"Default" ~value:""
     ?footer:(if current = None then Some "current" else None)
-    ~current:(current = None) ~keywords:"default" ()
+    ~footer_tone:Tone_selection ~current:(current = None)
+    ~keywords:"default" ()
   :: List.map
        (fun variant ->
          menu_item ~display:variant ~value:variant
            ?footer:(if current = Some variant then Some "current" else None)
-           ~current:(current = Some variant) ~keywords:variant ())
+           ~footer_tone:Tone_selection ~current:(current = Some variant)
+           ~keywords:variant ())
        variants
 
 (* model-preference.ts normalize/cycle + variant.shared.ts resolve:
@@ -1566,12 +1590,12 @@ let panel_layout ~height ?(limit = panel_list_rows) () =
 
 type panel_entry = { item : menu_item; action : string }
 
-let panel_entry ?description ?category ?footer ?current ?keywords ~display
-    ~value ~action () =
+let panel_entry ?description ?category ?footer ?footer_tone ?current
+    ?keywords ~display ~value ~action () =
   {
     item =
-      menu_item ?description ?category ?footer ?current ?keywords ~display
-        ~value ();
+      menu_item ?description ?category ?footer ?footer_tone ?current
+        ?keywords ~display ~value ();
     action;
   }
 
@@ -1742,8 +1766,8 @@ let verbosity_change options direction =
 let settings_panel_entries (options : Mini.options) =
   let show value = if value then "show" else "hide" in
   let entry category display footer keywords key =
-    panel_entry ~category ~display ~value:key ~footer ~keywords
-      ~action:("setting:" ^ key) ()
+    panel_entry ~category ~display ~value:key ~footer
+      ~footer_tone:Tone_selection ~keywords ~action:("setting:" ^ key) ()
   in
   [
     entry "Transcript" "Verbosity"
@@ -1977,8 +2001,15 @@ let menu_lines ?group_start ~width ~mono ~grouped ~empty ~selected ~offset
         | None -> None
         | Some footer ->
             let title = Tui_util.string_width item.display in
+            (* footer.menu.tsx: primary only with a footerTone,
+               and not for the current row's selection tone; a
+               toneless footer ("/editor", "Free", provider name)
+               needs the full title width to show *)
             let primary =
-              not (item.current && footer = "current")
+              match item.footer_tone with
+              | None -> false
+              | Some Tone_selection when item.current -> false
+              | Some _ -> true
             in
             let head = if primary then min 8 title else title in
             if head + 1 + Tui_util.string_width footer <= available then

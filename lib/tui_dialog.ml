@@ -30,6 +30,10 @@ type item = {
   current : bool;
   disabled : bool;
   suggested : bool;
+  footer_fg : Tui_theme.color option;
+      (* ui/select.rs footer_fg: the footer's own color, kept on
+         the highlighted row too (favorite marker, automation
+         tone); footer_color below drops on the active row *)
   footer_danger : bool; (* footerColor = feedback error (usage limits) *)
   footer_selected_only : bool; (* usage model rows: footer on selected only *)
   details : string list; (* muted lines under the row *)
@@ -74,7 +78,7 @@ type item = {
 let make_item ?description ?description_spans ?(no_truncate = false)
     ?search_description ?footer ?search_footer ?category
     ?(search_text = "") ?(current = false) ?(disabled = false)
-    ?(suggested = false) ?(footer_danger = false)
+    ?(suggested = false) ?footer_fg ?(footer_danger = false)
     ?(footer_selected_only = false) ?(details = []) ?detail ?gutter
     ?(footer_warning = false) ?(footer_success = false)
     ?(footer_bold = false) ?(footer_overhang = 0) ?row_bg ?row_fg
@@ -97,6 +101,7 @@ let make_item ?description ?description_spans ?(no_truncate = false)
     current;
     disabled;
     suggested;
+    footer_fg;
     footer_danger;
     footer_selected_only;
     details;
@@ -1398,6 +1403,13 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       ]
   in
   let footer_secondary = if provider_key = None then 0 else 1 in
+  (* dialogs/model.rs marked / free_models.rs: the favorite
+     marker's footer_fg is text.formfield.selected, kept on the
+     highlighted row (ui/select.rs option_row) *)
+  let marker =
+    (Option.value theme ~default:Tui_theme.default).text_formfield.selected
+  in
+  let favorite_fg model = if model.favorite then Some marker else None in
   if (not connected) && integration_id = None then
     (* dialogs/free_models.rs: no connected provider -> Free
        models, free models only, favorites first, then most
@@ -1436,6 +1448,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                ~order_rank:index
                ?detail:model.detail_text
                ?footer:(if model.favorite then Some "*" else None)
+               ?footer_fg:(favorite_fg model)
                ~search_footer:(if model.favorite then "*" else "")
                ~search_text:(model.provider_name ^ " " ^ model.model_id)
                ~search_category:model.provider_name ~free:model.free
@@ -1464,17 +1477,31 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       else if free_group model then "Free"
       else model.provider_name
     in
-    let item_of ~category ?description ?order_rank ?model_hidden model =
+    let item_of ~category ?description ?order_rank ?model_hidden
+        ?(pinned = false) model =
       make_item
         ~value:(model.provider_id ^ "/" ^ model.model_id)
         ~title:model.name ~category ?description
-        ~search_description:model.provider_name
+        (* dialogs/model.rs section(): a Favorites/Recent row has
+           no search description/footer, so a whitespace query
+           (flattened) falls back to its provider description
+           and its "Favorites"/"Recent" category footer; a
+           catalog row names the provider and keeps the marker *)
+        ?search_description:
+          (if pinned then None else Some model.provider_name)
         (* dialogs/model.rs with_facts: the highlighted model's
            facts line under the list, on provider, Favorites,
-           Recent and search rows alike; empty keeps the line *)
-        ~detail:model.facts_text
+           Recent and search rows alike; empty keeps the line.
+           A deprecated favorite/recent has no catalog row, so
+           pinned() adds no facts to it *)
+        ?detail:
+          (if pinned && model.deprecated then None
+           else Some model.facts_text)
         ?footer:(if model.favorite then Some "*" else None)
-        ~search_footer:(if model.favorite then "*" else "")
+        ?footer_fg:(favorite_fg model)
+        ?search_footer:
+          (if pinned then None
+           else Some (if model.favorite then "*" else ""))
         ~search_text:(model.provider_name ^ " " ^ model.model_id)
         ~search_category:(category_of model) ~free:model.free
         ~favorite_priority:model.favorite ?recent_rank:model.recent_rank
@@ -1624,12 +1651,12 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
         List.map
           (fun model ->
             item_of ~category:(I18n.tr "Favorites") ~description:model.provider_name
-              ?order_rank:(order_rank model) model)
+              ~pinned:true ?order_rank:(order_rank model) model)
           favorites
         @ List.map
             (fun model ->
               item_of ~category:(I18n.tr "Recent") ~description:model.provider_name
-                ?order_rank:(order_rank model) model)
+                ~pinned:true ?order_rank:(order_rank model) model)
             recents
         @ collapsed paid @ collapsed free
     in
@@ -3234,13 +3261,17 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
     let secondary_fg =
       if active then theme.text_action_secondary.focused else theme.text_muted
     in
-    (* DialogSelectRow: footerColor only off the active row *)
+    (* ui/select.rs option_row: footer_fg wins and stays on the
+       active row; footerColor only off the active row *)
     let footer_fg =
-      if active then secondary_fg
-      else if item.footer_danger then theme.text_feedback_error.base
-      else if item.footer_warning then theme.text_feedback_warning.base
-      else if item.footer_success then theme.text_feedback_success.base
-      else secondary_fg
+      match item.footer_fg with
+      | Some color -> color
+      | None ->
+          if active then secondary_fg
+          else if item.footer_danger then theme.text_feedback_error.base
+          else if item.footer_warning then theme.text_feedback_warning.base
+          else if item.footer_success then theme.text_feedback_success.base
+          else secondary_fg
     in
     (* legacy rows have no selection bar (1-cell scroll pad) and
        mark current with ●; new designs ┃ + ▪ *)
@@ -3272,6 +3303,11 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
                       (fun c -> c >= '0' && c <= '9')
                       glyph) ->
           (glyph, Tui_theme.hue_get theme.hue.accent 200, false)
+      | Some "\u{2713}" ->
+          (* dialogs/integration list_options: the connected
+             check's gutter ignores the row color, always
+             feedback success *)
+          ("\u{2713}", theme.text_feedback_success.base, false)
       | Some glyph -> (glyph, theme.text_formfield.selected, false)
       | None ->
           if current then
@@ -3346,9 +3382,12 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
                     in
                     ( styled ?color state
                         ~fg:
+                          (* ui/select.rs description spans: a
+                             color of its own stays on the
+                             highlighted row *)
                           (match span_color with
-                           | Some span_color when not active -> span_color
-                           | _ -> secondary_fg)
+                           | Some span_color -> span_color
+                           | None -> secondary_fg)
                         ~bg:row_bg shown
                       ^ rest,
                       text_width shown + rest_width )
