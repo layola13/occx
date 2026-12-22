@@ -5548,7 +5548,12 @@ let rec run ?agent ?model ?provider ?variant ?directory ?color_enabled
                       input =
                         Tui_input.apply_editor_result !state.input content;
                     }
-              | Error _ -> ());
+              | Error message ->
+                  state :=
+                    Tui_app.show_toast !state
+                      (Tui_screens.toast_make
+                         ~title:"Failed to open editor"
+                         ~variant:Tui_screens.Toast_error message));
              true
       in
       execute_action_ref := execute_action;
