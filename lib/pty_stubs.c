@@ -837,6 +837,9 @@ OCAML_OPENCODE_SHIM(void *, dlsym, (void *handle, const char *name),
 OCAML_OPENCODE_SHIM(int, stat64, (const char *path, struct stat64 *buf),
                     (path, buf))
 OCAML_OPENCODE_SHIM(int, fstat64, (int fd, struct stat64 *buf), (fd, buf))
+/* spawn_stubs.c fd-kind probe: plain fstat is GLIBC_2.33 on new
+   glibc (stat family moved), shim it like fstat64. */
+OCAML_OPENCODE_SHIM(int, fstat, (int fd, struct stat *buf), (fd, buf))
 OCAML_OPENCODE_SHIM(int, lstat64, (const char *path, struct stat64 *buf),
                     (path, buf))
 
