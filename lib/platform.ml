@@ -95,6 +95,23 @@ let termux_prefix = termux_prefix_of Sys.getenv_opt
 let is_termux = termux_prefix <> None
 let is_android = is_termux || Sys.file_exists "/system/bin/linker64"
 
+(* Real Android vs termux-docker: the container fakes the
+   Termux prefix and /system/bin/linker64 (a glibc ld.so stub
+   that prints its helper banner and exits), but direct
+   execve works there and linker64 rewriting breaks it.
+   Real devices have /system/build.prop and an Android
+   kernel release string. *)
+let is_real_android =
+  is_termux
+  && (Sys.file_exists "/system/build.prop"
+      ||
+      let release = String.lowercase_ascii (uname_field 2) in
+      let rec contains i =
+        i + 7 <= String.length release
+        && (String.sub release i 7 = "android" || contains (i + 1))
+      in
+      contains 0)
+
 (* process.platform spelling. *)
 let node_platform =
   match os with
@@ -948,7 +965,8 @@ let spawn ?env ?cwd ?(cwd_optional = false) ?(setsid = false)
   let prog, argv, env, search_path =
     match termux_prefix with
     | Some prefix
-      when (not is_windows) && Sys.file_exists termux_linker64 ->
+      when (not is_windows) && is_real_android
+           && Sys.file_exists termux_linker64 ->
         let prog, argv, env =
           termux_exec_plan ~prefix ~prog ~argv ~env
         in
