@@ -7950,6 +7950,28 @@ let open_panel state kind =
     | Stats
       when not (match state.panel with Some (Stats, _) -> true | _ -> false) ->
         { state with screen_scroll = 0 }
+    | Debug
+      when not (match state.panel with Some (Debug, _) -> true | _ -> false) ->
+        (* dialog-debug.tsx entries() reads at open: date now,
+           session id only on the session route, current model.
+           Reopening for the copy mark keeps the shown rows. *)
+        let tui = tui state in
+        {
+          state with
+          (* a fresh mount starts uncopied (createSignal(false)) *)
+          debug_copied = false;
+          debug_entries =
+            Tui_dialogs.debug_entries_live state.debug_entries
+              ~date:
+                (Tui_dialogs.debug_iso_of_ms
+                   (Unix.gettimeofday () *. 1000.))
+              ~session_id:
+                (if is_home state then None
+                 else Some tui.Tui.session.Session.id)
+              ~model:
+                (if tui.Tui.model = "" then None
+                 else Some (tui.Tui.provider ^ "/" ^ tui.Tui.model));
+        }
     | _ -> state
   in
   let tui = tui state in
