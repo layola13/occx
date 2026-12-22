@@ -1880,6 +1880,13 @@ let screens_of_env ?(plugin_lines = []) ?(plugin_infos = [])
       (match Tui_effects.get_path config [ "session"; "tps" ] with
        | Some (Json.Bool value) -> value
        | _ -> true);
+    (* rows.ts turnTokens: Boolean(config.debug?.turn_tokens);
+       TurnTokenUsage verbose only for the "verbose" literal *)
+    debug_turn_tokens =
+      (match Tui_effects.get_path config [ "debug"; "turn_tokens" ] with
+       | Some (Json.String "verbose") -> "verbose"
+       | Some (Json.Bool true) -> "on"
+       | _ -> "off");
     session_new_location =
       (match
          Tui_effects.get_path config [ "session"; "new_location" ]

@@ -4098,6 +4098,7 @@ type data = {
   session_verbosity : string; (* config session.verbosity, default low *)
   session_markdown_source : bool; (* config session.markdown, default rendered *)
   session_tps : bool; (* config session.tps, default true *)
+  debug_turn_tokens : string; (* config debug.turn_tokens: off|on|verbose *)
   (* config session.new_location: "launch" (default) | "inherit"
      (config/new-session-location.ts) + the launch directory *)
   session_new_location : string;
@@ -4173,6 +4174,7 @@ let default_data =
     session_verbosity = "low";
     session_markdown_source = false;
     session_tps = true;
+    debug_turn_tokens = "off";
     session_new_location = "launch";
     launch_directory = "";
     experiments_flag_enabled = (fun _ -> false);

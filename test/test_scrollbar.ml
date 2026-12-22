@@ -1,7 +1,7 @@
 open Ocaml_opencode_lib
 
-(* Transcript scrollbar: config session.scrollbar (default on,
-   original) renders the opentui track/thumb at the content
+(* Transcript scrollbar: config session.scrollbar (default off,
+   routes/session showScrollbar ?? false) renders the opentui track/thumb at the content
    column's right edge; thumb tracks offset, wheel moves it,
    track press jumps and thumb drags. Settings live in cli.json
    (tui.json is only the migration source while cli.json is
@@ -90,8 +90,10 @@ let () =
   in
   assert (Tui_data.tui_config_path paths = cli);
 
-  (* --- rendering: on by default, toggle off/on --- *)
+  (* --- rendering: off by default, toggle on/off/on --- *)
   let state = long_state ~width:80 ~height:30 60 in
+  assert (thumb_cells state ~width:80 ~height:30 = []);
+  let state = enable state in
   assert (thumb_cells state ~width:80 ~height:30 <> []);
   let state = enable state in
   assert (thumb_cells state ~width:80 ~height:30 = []);
@@ -129,9 +131,10 @@ let () =
   assert (wheel_cells <> []);
   assert (List.hd (rows wheel_cells) < bottom_top);
 
-  (* --- short content: no scrollbar even when enabled --- *)
-  let short = long_state ~width:80 ~height:30 1 in
-  assert (thumb_cells short ~width:80 ~height:30 = []);
+  (* --- short content: visible track, full-height thumb
+     (verticalScrollbarOptions visible) --- *)
+  let short = enable (long_state ~width:80 ~height:30 1) in
+  assert (thumb_cells short ~width:80 ~height:30 <> []);
 
   (* --- resize: taller viewport, thumb still rendered/tracked --- *)
   let resized = Tui_app.resize_terminal state ~cols:100 ~rows:40 in
@@ -143,7 +146,7 @@ let () =
   assert (List.hd (rows resized_top_cells) < List.hd (rows resized_cells));
 
   (* --- sidebar present: track before the sidebar, not under it --- *)
-  let wide = (long_state ~width:160 ~height:40 60) in
+  let wide = enable (long_state ~width:160 ~height:40 60) in
   let wide_cells = thumb_cells wide ~width:160 ~height:40 in
   assert (wide_cells <> []);
   let wide_x = fst (List.hd wide_cells) in

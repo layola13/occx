@@ -3586,6 +3586,7 @@ let message_row_starts_of state =
        else None)
     ~thinking:(if tui.Tui.thinking_show then Tui_message.Show else Hide)
     ~tps:tui.Tui.tps_show
+    ~turn_tokens:(Tui_message.turn_tokens_of_string tui.Tui.debug_turn_tokens)
     ~verbosity:(Tui_message.verbosity_of_string tui.Tui.session_verbosity)
     ~grouping:
       (if tui.Tui.session_grouping_auto then Tui_message.Grouping_auto
@@ -3614,6 +3615,7 @@ let group_summary_rows_of state =
        else None)
     ~thinking:(if tui.Tui.thinking_show then Tui_message.Show else Hide)
     ~tps:tui.Tui.tps_show
+    ~turn_tokens:(Tui_message.turn_tokens_of_string tui.Tui.debug_turn_tokens)
     ~verbosity:(Tui_message.verbosity_of_string tui.Tui.session_verbosity)
     ~grouping:
       (if tui.Tui.session_grouping_auto then Tui_message.Grouping_auto
@@ -3642,6 +3644,7 @@ let group_summary_spans_of state =
        else None)
     ~thinking:(if tui.Tui.thinking_show then Tui_message.Show else Hide)
     ~tps:tui.Tui.tps_show
+    ~turn_tokens:(Tui_message.turn_tokens_of_string tui.Tui.debug_turn_tokens)
     ~verbosity:(Tui_message.verbosity_of_string tui.Tui.session_verbosity)
     ~grouping:
       (if tui.Tui.session_grouping_auto then Tui_message.Grouping_auto
@@ -3691,6 +3694,7 @@ let timeline_anchors_of state =
        else None)
     ~thinking:(if tui.Tui.thinking_show then Tui_message.Show else Hide)
     ~tps:tui.Tui.tps_show
+    ~turn_tokens:(Tui_message.turn_tokens_of_string tui.Tui.debug_turn_tokens)
     ~verbosity:(Tui_message.verbosity_of_string tui.Tui.session_verbosity)
     ~grouping:
       (if tui.Tui.session_grouping_auto then Tui_message.Grouping_auto
@@ -17026,6 +17030,7 @@ let copy_icon_hit state ~x ~y =
                 (if tui.Tui.thinking_show then Tui_message.Show
                  else Hide)
               ~tps:tui.Tui.tps_show
+              ~turn_tokens:(Tui_message.turn_tokens_of_string tui.Tui.debug_turn_tokens)
               ~verbosity:(Tui_message.verbosity_of_string tui.Tui.session_verbosity)
               ~grouping:
                 (if tui.Tui.session_grouping_auto then Tui_message.Grouping_auto

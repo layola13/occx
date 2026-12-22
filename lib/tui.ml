@@ -33,6 +33,9 @@ type state = {
   compaction_fold : bool;
   (* config session.tps: default true (AssistantFooter tok/s) *)
   tps_show : bool;
+  (* config debug.turn_tokens: "off" (default) | "on" | "verbose"
+     (routes/session TurnTokenUsage row) *)
+  debug_turn_tokens : string;
   (* config animations: config.animations ?? true (spinner.tsx,
      prompt footer, session-tabs); the Settings row default is
      false upstream, but every consumer defaults true *)
@@ -274,7 +277,7 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
     ?(thinking_show = false) ?(session_grouping_auto = true)
     ?(session_verbosity = "low") ?(session_markdown_source = false)
     ?(compaction_fold = false)
-    ?(tps_show = true) ?(animations = true) ?agent_color_override
+    ?(tps_show = true) ?(debug_turn_tokens = "off") ?(animations = true) ?agent_color_override
     ?agent_index
     ?(auto = false) ?context_limit ?(context_limits = [])
     ?(cache_support_models = []) session =
@@ -301,6 +304,7 @@ let create ?(agent = "build") ?(model = "") ?(provider = "")
     session_markdown_source;
     compaction_fold;
     tps_show;
+    debug_turn_tokens;
     animations;
     agent_color_override;
     agent_index =
