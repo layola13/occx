@@ -138,8 +138,13 @@ type state = {
   footer_secondary : int; (* leading actions on the left (selection none) *)
   navigated : bool; (* false until move/filter: initial current centered *)
   scroll_offset : int; (* scrollbox view offset, in entry rows *)
-  scroll_reveal : bool; (* keyboard move reveals selection minimally;
-                           wheel scrolls the view alone *)
+  scroll_reveal : bool; (* home/end and options refreshes reveal the
+                           selection minimally; wheel/hover scroll
+                           the view alone *)
+  scroll_center : bool; (* dialog-select.tsx move/moveSection and the
+                           filter effect scrollToSelection(center=true):
+                           the selected row stays mid-list (clamped);
+                           sync_scroll consumes it into scroll_offset *)
   description : string option; (* muted line under the title *)
   search_in_title : bool;
   render_filter : bool;
@@ -250,6 +255,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     navigated = false;
     scroll_offset = 0;
     scroll_reveal = true;
+    scroll_center = false;
     description;
     search_in_title;
     render_filter;
@@ -2029,7 +2035,7 @@ let move (state : state) delta =
        jumps to the opposite end, not modulo (page keys) *)
     let raw = state.selected + delta in
     let next = if raw < 0 then count - 1 else if raw >= count then 0 else raw in
-    { state with selected = next; navigated = true; scroll_reveal = true }
+    { state with selected = next; navigated = true; scroll_reveal = true; scroll_center = true }
 
 (* dialog-select.tsx moveSection: jump to the first row of the
    next/previous category section, wrapping around; sections are
@@ -2073,7 +2079,7 @@ let move_section (state : state) direction =
         List.nth sections
           (((current_index + direction) mod count + count) mod count)
       in
-      { state with selected = snd next; navigated = true; scroll_reveal = true }
+      { state with selected = snd next; navigated = true; scroll_reveal = true; scroll_center = true }
 
 (* Delete one grapheme cluster, not one code point: combining
    marks / ZWJ emoji / flags must not split (2.6.1 non-ASCII
@@ -2091,7 +2097,7 @@ let drop_last_char s =
 let with_filter (state : state) filter =
   if filter = state.filter then state
   else if filter <> "" then
-    { state with filter; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true }
+    { state with filter; selected = 0; navigated = true; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
   else
     (* ui/select.rs filter_changed(""): options_changed first
        (preserveSelection keeps the row by value), then the
@@ -2160,9 +2166,11 @@ let with_filter (state : state) filter =
     | Some value -> (
         match find_value value with
         | Some index ->
-            { state with filter; selected = index; navigated = false; scroll_offset = 0; scroll_reveal = true }
-        | None -> { state with filter; selected = preserved })
-    | None -> { state with filter; selected = preserved }
+            { state with filter; selected = index; navigated = false; scroll_offset = 0; scroll_reveal = true; scroll_center = true }
+        | None ->
+            { state with filter; selected = preserved; scroll_center = false; scroll_reveal = true })
+    | None ->
+        { state with filter; selected = preserved; scroll_center = false; scroll_reveal = true }
 
 (* dialog-select.tsx keymap: navigation/submit resolve through
    the dialog.select.* keybind registry; escape/ctrl+c close,
@@ -2185,12 +2193,12 @@ let step_bound bindings key_string (state : state) key =
   else if bound "dialog.select.home" then
     if state.locked then (state, Continue)
     else
-      ({ state with selected = 0; navigated = true; scroll_reveal = true }, Continue)
+      ({ state with selected = 0; navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
   else if bound "dialog.select.end" then
     if state.locked then (state, Continue)
     else
     let count = List.length (visible_options state) in
-    ({ state with selected = max 0 (count - 1); navigated = true; scroll_reveal = true }, Continue)
+    ({ state with selected = max 0 (count - 1); navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
   else if bound "dialog.select.submit" then
     if state.locked then (state, Continue)
     else
@@ -2221,11 +2229,11 @@ let step (state : state) key =
   | Page_up -> (move state (-10), Continue)
   | Page_down -> (move state 10, Continue)
   | Home when state.locked -> (state, Continue)
-  | Home -> ({ state with selected = 0; navigated = true; scroll_reveal = true }, Continue)
+  | Home -> ({ state with selected = 0; navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
   | End when state.locked -> (state, Continue)
   | End ->
       let count = List.length (visible_options state) in
-      ({ state with selected = max 0 (count - 1); navigated = true; scroll_reveal = true }, Continue)
+      ({ state with selected = max 0 (count - 1); navigated = true; scroll_reveal = true; scroll_center = false }, Continue)
   | Enter when state.locked -> (state, Continue)
   | Enter -> (
       match selected_option state with
@@ -2859,12 +2867,17 @@ let layout ~width ~height (state : state) =
           selected_row - (list_height / 2)
         else state.scroll_offset
       in
-      (* scrollToSelection(center=false): scroll only when the
-         selection leaves the view; reveal at the near edge,
-         first option scrolls to 0 (category header visible).
-         Wheel sets scroll_reveal=false: view moves alone. *)
+      (* scrollToSelection(center=true) on move/section/filter:
+         the selected row sits mid-list, clamped at both ends.
+         center=false (home/end, options refresh): scroll only
+         when the selection leaves the view; reveal at the near
+         edge, first option scrolls to 0 (category header
+         visible). Wheel/hover set scroll_reveal=false and
+         navigated=true: the view moves alone, and the initial
+         current-centering above must not override it. *)
       let desired =
-        if not state.scroll_reveal then base
+        if state.scroll_center then selected_row - (list_height / 2)
+        else if not state.scroll_reveal then base
         else if selected_row < base then
           if state.selected = 0 then 0 else selected_row
         else if selected_row >= base + list_height then
@@ -2927,8 +2940,12 @@ let option_at ~width ~height (state : state) ~x ~y =
    the original scrollbox: the next reveal starts from here. *)
 let sync_scroll ~width ~height (state : state) =
   let lay = layout ~width ~height state in
-  if lay.scroll_offset = state.scroll_offset then state
-  else { state with scroll_offset = lay.scroll_offset }
+  (* the centered offset is now the scrollbox position; a later
+     resize/refresh keeps it instead of recentering *)
+  if lay.scroll_offset = state.scroll_offset && not state.scroll_center
+  then state
+  else
+    { state with scroll_offset = lay.scroll_offset; scroll_center = false }
 
 (* dialog-select.tsx scrollbox wheel: the view scrolls, the
    selection stays (scrollAcceleration default step 3 rows). *)
@@ -2942,6 +2959,8 @@ let wheel_step ~width ~height (state : state) delta =
     state with
     scroll_offset = max 0 (min max_offset (lay.scroll_offset + delta));
     scroll_reveal = false;
+    scroll_center = false;
+    navigated = true;
   }
 
 let inside_box ~width ~height (state : state) ~x ~y =
@@ -3023,8 +3042,10 @@ let mouse_step ~width ~height (state : state) kind ~x ~y =
               ( {
                   state with
                   selected = index;
+                  navigated = true;
                   scroll_offset = lay.scroll_offset;
                   scroll_reveal = false;
+                  scroll_center = false;
                 },
                 Mouse_continue )
           | None -> (state, Mouse_continue)))
@@ -3038,8 +3059,10 @@ let mouse_step ~width ~height (state : state) kind ~x ~y =
               ( {
                   state with
                   selected = index;
+                  navigated = true;
                   scroll_offset = lay.scroll_offset;
                   scroll_reveal = false;
+                  scroll_center = false;
                 },
                 Mouse_select (strip_suggested item.value) )
           | Some _ -> (state, Mouse_continue)

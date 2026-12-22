@@ -3355,6 +3355,9 @@ let set_mcp_servers state mcp_servers =
                 fresh with
                 Tui_dialog.selected = find 0 options;
                 navigated = dialog.navigated;
+                scroll_offset = dialog.scroll_offset;
+                scroll_reveal = dialog.scroll_reveal;
+                scroll_center = dialog.scroll_center;
                 footer_actions =
                   Tui_dialogs.mcp_footer_actions
                     ~toggle_key:(mcp_toggle_key state) mcp_servers
@@ -4770,6 +4773,9 @@ let setting_save_failed state settings_stored message =
                   Tui_dialog.filter = dialog.Tui_dialog.filter;
                   selected = dialog.Tui_dialog.selected;
                   navigated = dialog.Tui_dialog.navigated;
+                  scroll_offset = dialog.Tui_dialog.scroll_offset;
+                  scroll_reveal = dialog.Tui_dialog.scroll_reveal;
+                  scroll_center = dialog.Tui_dialog.scroll_center;
                 } );
         }
     | _ -> state
@@ -4840,6 +4846,9 @@ let mcp_settled state name =
                 fresh with
                 Tui_dialog.selected = find 0 options;
                 navigated = dialog.navigated;
+                scroll_offset = dialog.scroll_offset;
+                scroll_reveal = dialog.scroll_reveal;
+                scroll_center = dialog.scroll_center;
                 footer_actions =
                   Tui_dialogs.mcp_footer_actions
                     ~toggle_key:(mcp_toggle_key state) state.mcp_servers
@@ -6153,6 +6162,7 @@ let rebuild_open_dialog ?previous_value state =
                 navigated = dialog.navigated;
                 scroll_offset = dialog.scroll_offset;
                 scroll_reveal = dialog.scroll_reveal;
+                scroll_center = dialog.scroll_center;
               } );
       }
   | _ -> state
@@ -6604,6 +6614,9 @@ let reopen_dialog state kind =
                 dialog with
                 Tui_dialog.selected;
                 navigated = old.Tui_dialog.navigated;
+                scroll_offset = old.Tui_dialog.scroll_offset;
+                scroll_reveal = old.Tui_dialog.scroll_reveal;
+                scroll_center = old.Tui_dialog.scroll_center;
               } );
       }
   | _ -> state
@@ -6788,6 +6801,7 @@ let rebuild_sessions_dialog state =
           rebuilt with
           Tui_dialog.scroll_offset = dialog.scroll_offset;
           scroll_reveal = dialog.scroll_reveal;
+          scroll_center = dialog.scroll_center;
         }
       in
       { state with dialog = Some (Sessions, rebuilt) }
@@ -6854,6 +6868,7 @@ let rebuild_palette_dialog state =
                      navigated = dialog.navigated;
                      scroll_offset = dialog.scroll_offset;
                      scroll_reveal = dialog.scroll_reveal;
+                     scroll_center = dialog.scroll_center;
                    } );
            }
        | _ -> state)
@@ -7929,6 +7944,9 @@ let dialog_on_move state kind dialog =
                         Tui_dialog.filter = dialog.Tui_dialog.filter;
                         selected = dialog.Tui_dialog.selected;
                         navigated = dialog.Tui_dialog.navigated;
+                        scroll_offset = dialog.Tui_dialog.scroll_offset;
+                        scroll_reveal = dialog.Tui_dialog.scroll_reveal;
+                        scroll_center = dialog.Tui_dialog.scroll_center;
                       } );
               }
           | _ -> state)
@@ -10700,6 +10718,9 @@ let change_setting state dialog direction =
                      Tui_dialog.filter = dialog.Tui_dialog.filter;
                      selected = dialog.Tui_dialog.selected;
                      navigated = dialog.Tui_dialog.navigated;
+                     scroll_offset = dialog.Tui_dialog.scroll_offset;
+                     scroll_reveal = dialog.Tui_dialog.scroll_reveal;
+                     scroll_center = dialog.Tui_dialog.scroll_center;
                    }
                  in
                  ( { state with dialog = Some (Settings, dialog) },
@@ -11201,6 +11222,8 @@ let select_dialog state kind value =
                    model_expanded = expanded;
                    navigated = prior.Tui_dialog.navigated;
                    scroll_offset = prior.Tui_dialog.scroll_offset;
+                   scroll_reveal = prior.Tui_dialog.scroll_reveal;
+                   scroll_center = prior.Tui_dialog.scroll_center;
                  }
                in
                let count =
