@@ -210,6 +210,19 @@ type state = {
       (* dialogs/free_models.rs: the no-connection picker, whose
          search reads titles only; not the title text, which the
          i18n catalog translates *)
+  model_favorites_at_open : string list option;
+      (* dialogs/model.rs favorites_at_open (cx.keep) and
+         dialogs/free_models.rs favorites: favoriting does not
+         reorder the list until the dialog is reopened, so a
+         refresh rebuild keeps the Favorites section, the Recent
+         exclusion, the search priority and the free-model order
+         of the open-time snapshot; the marker and footer title
+         still read the current favorites. None on non-model
+         dialogs; Some [] is a real empty snapshot *)
+  model_recent_at_open : string list option;
+      (* dialogs/free_models.rs recent: the free picker's recent
+         order is also captured at open (the connected catalog
+         re-reads recents on every rebuild) *)
   empty_spinner : bool;
       (* dialogs/model.rs empty view while discovering: a spinner
          glyph and gap before the empty text (motion/spinner.rs),
@@ -260,6 +273,7 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     ?(buttons = []) ?footer_text ?(hide_list = false) ?(centered = false)
     ?(fit = false) ?(clipped_description_detail = false)
     ?(new_designs = true) ?(model_expanded = []) ?(free_models = false)
+    ?model_favorites_at_open ?model_recent_at_open
     ?(empty_spinner = false)
     ?(theme = Tui_theme.default)
     ?(color_enabled = true) ~kind ~title ~title_placeholder options =
@@ -319,6 +333,8 @@ let create ?(flat = false) ?(filter_threshold = 0.0) ?current ?(size = Medium)
     new_designs;
     model_expanded;
     free_models;
+    model_favorites_at_open;
+    model_recent_at_open;
     empty_spinner;
     theme;
     color_enabled;
@@ -1441,7 +1457,47 @@ let model_favorite_title options current =
 let model_dialog ?theme ?color_enabled ?current ?(connected = true)
     ?integration_id ?integration_name ?(discovering = false)
     ?(provider_key = Some "ctrl+a") ?(favorite_key = Some "ctrl+f")
-    models =
+    ?favorites_at_open ?recent_at_open models =
+  (* dialogs/model.rs build: favorites_at_open is kept across
+     rebuilds of one open dialog (cx.keep); dialogs/free_models.rs
+     captures favorites and recents at open. A fresh open (no
+     snapshot passed) captures the current lists; a refresh
+     rebuild passes the open dialog's snapshot back in, so
+     toggling a favorite only moves the marker until reopen. *)
+  let value_of model = model.provider_id ^ "/" ^ model.model_id in
+  let favorites_at_open =
+    match favorites_at_open with
+    | Some snapshot -> snapshot
+    | None ->
+        models
+        |> List.filter (fun model -> model.favorite)
+        |> List.sort (fun a b ->
+               compare
+                 (Option.value a.favorite_rank ~default:max_int)
+                 (Option.value b.favorite_rank ~default:max_int))
+        |> List.map value_of
+  in
+  let recent_at_open =
+    match recent_at_open with
+    | Some snapshot -> snapshot
+    | None ->
+        models
+        |> List.filter (fun model -> model.recent_rank <> None)
+        |> List.sort (fun a b ->
+               compare
+                 (Option.value a.recent_rank ~default:max_int)
+                 (Option.value b.recent_rank ~default:max_int))
+        |> List.map value_of
+  in
+  let favorite_at_open model = List.mem (value_of model) favorites_at_open in
+  let recent_at_open_rank model =
+    let rec go index = function
+      | [] -> max_int
+      | value :: rest ->
+          if value = value_of model then index else go (index + 1) rest
+    in
+    go 0 recent_at_open
+  in
   (* dialog-model.tsx footer actions carry the keymap label of
      model.dialog.provider / model.dialog.favorite; an unbound
      action is not drawn (dialog-select visibleActions) *)
@@ -1470,15 +1526,15 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
       |> List.filter (fun model -> model.free && not model.deprecated)
       |> List.mapi (fun index model -> (index, model))
       |> List.sort (fun (ia, a) (ib, b) ->
+             (* free_models.rs options: favorites and recents as
+                they stood at open, then server order *)
              let favorite =
-               compare (not a.favorite) (not b.favorite)
+               compare (not (favorite_at_open a)) (not (favorite_at_open b))
              in
              if favorite <> 0 then favorite
              else
                let recent =
-                 compare
-                   (Option.value a.recent_rank ~default:max_int)
-                   (Option.value b.recent_rank ~default:max_int)
+                 compare (recent_at_open_rank a) (recent_at_open_rank b)
                in
                if recent <> 0 then recent else compare ia ib)
     in
@@ -1503,10 +1559,12 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
                ~search_footer:(if model.favorite then "*" else "")
                ~search_text:(model.provider_name ^ " " ^ model.model_id)
                ~search_category:model.provider_name ~free:model.free
-               ~favorite_priority:model.favorite
+               ~favorite_priority:(favorite_at_open model)
                ?recent_rank:model.recent_rank ())
     in
     create ?theme ?color_enabled ?current ~kind:Model ~free_models:true
+      ~model_favorites_at_open:favorites_at_open
+      ~model_recent_at_open:recent_at_open
       ~title:(I18n.tr "Free models") ~title_placeholder:(I18n.tr "Search") ~flat:true
       ~description:"Connect a provider for access to more models"
       ~footer_actions:(footer_actions "connect provider" options)
@@ -1555,7 +1613,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
            else Some (if model.favorite then "*" else ""))
         ~search_text:(model.provider_name ^ " " ^ model.model_id)
         ~search_category:(category_of model) ~free:model.free
-        ~favorite_priority:model.favorite ?recent_rank:model.recent_rank
+        ~favorite_priority:(favorite_at_open model)
+        ?recent_rank:model.recent_rank
         ?order_rank ~model_variants:model.variants ?model_hidden
         ~model_pinned:pinned ()
     in
@@ -1565,19 +1624,21 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
     let favorites =
       if not show_sections then []
       else
-        models
-        |> List.filter (fun model -> model.favorite)
-      |> List.sort (fun a b ->
-             compare
-               (Option.value a.favorite_rank ~default:max_int)
-               (Option.value b.favorite_rank ~default:max_int))
+        (* Catalog::of section(&favorites): the open-time list,
+           in its own order; a model favorited since open joins
+           only on reopen, one unfavorited since keeps its row
+           (marker gone) *)
+        List.filter_map
+          (fun value ->
+            List.find_opt (fun model -> value_of model = value) models)
+          favorites_at_open
     in
     let recents =
       if not show_sections then []
       else
         models
         |> List.filter (fun model ->
-               (not model.favorite) && model.recent_rank <> None)
+               (not (favorite_at_open model)) && model.recent_rank <> None)
       |> List.sort (fun a b ->
              compare
                (Option.value a.recent_rank ~default:max_int)
@@ -1698,7 +1759,7 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
            (stable). No Favorites/Recent sections. *)
         catalog
         |> List.stable_sort (fun a b ->
-               compare (not a.favorite) (not b.favorite))
+               compare (not (favorite_at_open a)) (not (favorite_at_open b)))
         |> List.map (fun model ->
                item_of ~category:"" ?order_rank:(order_rank model)
                  model)
@@ -1730,7 +1791,8 @@ let model_dialog ?theme ?color_enabled ?current ?(connected = true)
             else "view all integrations")
            options)
       ~footer_secondary
-      options
+      ~model_favorites_at_open:favorites_at_open
+      ~model_recent_at_open:recent_at_open options
 
 (* dialog-agent.tsx: title Select agent, placeholder Search agents,
    title is the agent id, description beside it, current marked. *)

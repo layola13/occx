@@ -396,6 +396,170 @@ let parse_http_url value =
             | Some colon -> String.sub host 0 colon
             | None -> host
         in
+        (* URL.parse host parsing for a domain: percent-decode
+           first, so a decoded forbidden code point (%2f, %25,
+           %20, a control) rejects the host, and a host that
+           ends in a number is parsed as IPv4 -- 999.1.1.1,
+           example.123, 1.2.65536, 4294967296, 0x100000000 and
+           1..2.3 all reject, while 0x7f.1, 0177.0.0.1 and a
+           trailing dot stay valid.  Fullwidth digits/letters
+           and the ideographic/fullwidth dots IDNA maps count
+           for the number check. *)
+        let domain_ok =
+          if hostname = "" || hostname.[0] = '[' then true
+          else
+            let decoded =
+              let buf = Buffer.create (String.length hostname) in
+              let hex c =
+                if c >= '0' && c <= '9' then Char.code c - 48
+                else if c >= 'a' && c <= 'f' then Char.code c - 87
+                else Char.code c - 55
+              in
+              let rec go i =
+                if i < String.length hostname then
+                  if
+                    hostname.[i] = '%'
+                    && i + 2 < String.length hostname
+                    && (let is_hex c =
+                          (c >= '0' && c <= '9')
+                          || (c >= 'a' && c <= 'f')
+                          || (c >= 'A' && c <= 'F')
+                        in
+                        is_hex hostname.[i + 1]
+                        && is_hex hostname.[i + 2])
+                  then begin
+                    Buffer.add_char buf
+                      (Char.chr
+                         ((hex hostname.[i + 1] * 16)
+                         + hex hostname.[i + 2]));
+                    go (i + 3)
+                  end
+                  else begin
+                    Buffer.add_char buf hostname.[i];
+                    go (i + 1)
+                  end
+              in
+              go 0;
+              Buffer.contents buf
+            in
+            let normalized = Buffer.create (String.length decoded) in
+            let forbidden = ref false in
+            let rec scan i =
+              if i < String.length decoded then begin
+                let cp, len = decode_cp decoded i in
+                if
+                  cp <= 0x20 || cp = 0x7f || cp = 0xfffd
+                  || (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff
+                  || (len = 1 && cp >= 0x80)
+                  || (cp < 0x80
+                     && String.contains "#%/:<>?@[\\]^|{} \"`" (Char.chr cp))
+                then forbidden := true;
+                (if cp >= 0xff10 && cp <= 0xff19 then
+                   Buffer.add_char normalized
+                     (Char.chr (48 + cp - 0xff10))
+                 else if cp >= 0xff21 && cp <= 0xff3a then
+                   Buffer.add_char normalized
+                     (Char.chr (65 + cp - 0xff21))
+                 else if cp >= 0xff41 && cp <= 0xff5a then
+                   Buffer.add_char normalized
+                     (Char.chr (97 + cp - 0xff41))
+                 else if cp = 0x3002 || cp = 0xff0e || cp = 0xff61
+                 then Buffer.add_char normalized '.'
+                 else
+                   Buffer.add_substring normalized decoded i len);
+                scan (i + len)
+              end
+            in
+            scan 0;
+            if !forbidden then false
+            else
+              let parts =
+                String.split_on_char '.' (Buffer.contents normalized)
+              in
+              let drop_trailing parts =
+                match List.rev parts with
+                | "" :: (_ :: _ as rest) -> List.rev rest
+                | _ -> parts
+              in
+              (* WHATWG IPv4 number: 0x hex, a leading 0 octal,
+                 else decimal; a bare prefix is zero, and a
+                 value past 2^32-1 caps above every limit *)
+              let ipv4_number part =
+                if part = "" then None
+                else
+                  let radix, rest =
+                    if
+                      String.length part >= 2
+                      && part.[0] = '0'
+                      && (part.[1] = 'x' || part.[1] = 'X')
+                    then
+                      ( 16,
+                        String.sub part 2 (String.length part - 2) )
+                    else if part.[0] = '0' then
+                      (8, String.sub part 1 (String.length part - 1))
+                    else (10, part)
+                  in
+                  if rest = "" then Some 0L
+                  else
+                    let digit c =
+                      if c >= '0' && c <= '9' then Char.code c - 48
+                      else if c >= 'a' && c <= 'f' then
+                        Char.code c - 87
+                      else if c >= 'A' && c <= 'F' then
+                        Char.code c - 55
+                      else -1
+                    in
+                    let rec go i acc =
+                      if i >= String.length rest then Some acc
+                      else
+                        let value = digit rest.[i] in
+                        if value < 0 || value >= radix then None
+                        else
+                          go (i + 1)
+                            (min 4294967296L
+                               (Int64.add
+                                  (Int64.mul acc (Int64.of_int radix))
+                                  (Int64.of_int value)))
+                    in
+                    go 0 0L
+              in
+              let checked = drop_trailing parts in
+              let last =
+                match List.rev checked with
+                | last :: _ -> last
+                | [] -> ""
+              in
+              let ends_in_number =
+                (last <> ""
+                && String.for_all
+                     (fun c -> c >= '0' && c <= '9')
+                     last)
+                || ipv4_number last <> None
+              in
+              if not ends_in_number then true
+              else if List.length checked > 4 then false
+              else
+                let numbers = List.map ipv4_number checked in
+                if List.exists (fun value -> value = None) numbers
+                then false
+                else
+                  let values =
+                    List.map (Option.value ~default:0L) numbers
+                  in
+                  let limit =
+                    match List.length values with
+                    | 1 -> 4294967296L
+                    | 2 -> 16777216L
+                    | 3 -> 65536L
+                    | _ -> 256L
+                  in
+                  let rec within = function
+                    | [] -> true
+                    | [ last ] -> last < limit
+                    | value :: rest -> value <= 255L && within rest
+                  in
+                  within values
+        in
         let host_ok =
           hostname <> ""
           && hostname <> "[]"
@@ -431,7 +595,7 @@ let parse_http_url value =
                     && percent (i + 3)
                   else percent (i + 1)
                 in
-                percent 0)
+                percent 0 && domain_ok)
         in
         if host = "" || contains authority " " || not port_ok
            || not host_ok
@@ -6604,6 +6768,98 @@ let web_search_provider_name = function
         else if cp = 0xfb03 then [ 0x46; 0x46; 0x49 ]
         else if cp = 0xfb04 then [ 0x46; 0x46; 0x4c ]
         else if cp = 0xfb05 || cp = 0xfb06 then [ 0x53; 0x54 ]
+        (* digraphs, incl. their titlecase forms *)
+        else if cp = 0x1c5 || cp = 0x1c6 then [ 0x1c4 ]
+        else if cp = 0x1c8 || cp = 0x1c9 then [ 0x1c7 ]
+        else if cp = 0x1cb || cp = 0x1cc then [ 0x1ca ]
+        else if cp = 0x1f2 || cp = 0x1f3 then [ 0x1f1 ]
+        (* Greek tonos and symbol letters *)
+        else if cp = 0x3ac then [ 0x386 ]
+        else if cp = 0x3ad then [ 0x388 ]
+        else if cp = 0x3ae then [ 0x389 ]
+        else if cp = 0x3af then [ 0x38a ]
+        else if cp = 0x3cc then [ 0x38c ]
+        else if cp = 0x3cd then [ 0x38e ]
+        else if cp = 0x3ce then [ 0x38f ]
+        else if cp = 0x390 then [ 0x399; 0x308; 0x301 ]
+        else if cp = 0x3b0 then [ 0x3a5; 0x308; 0x301 ]
+        else if cp = 0x3d0 then [ 0x392 ]
+        else if cp = 0x3d1 then [ 0x398 ]
+        else if cp = 0x3d5 then [ 0x3a6 ]
+        else if cp = 0x3d6 then [ 0x3a0 ]
+        else if cp = 0x3f0 then [ 0x39a ]
+        else if cp = 0x3f1 then [ 0x3a1 ]
+        else if cp = 0x3f5 then [ 0x395 ]
+        else if cp = 0x3f8 then [ 0x3f7 ]
+        else if cp = 0x3fb then [ 0x3fa ]
+        else if cp = 0x345 || cp = 0x1fbe then [ 0x399 ]
+        (* Greek ypogegrammeni: the iota subscript becomes a
+           full capital iota after the capital vowel *)
+        else if cp >= 0x1f80 && cp <= 0x1f87 then [ cp - 0x78; 0x399 ]
+        else if cp >= 0x1f88 && cp <= 0x1f8f then [ cp - 0x80; 0x399 ]
+        else if cp >= 0x1f90 && cp <= 0x1f97 then [ cp - 0x68; 0x399 ]
+        else if cp >= 0x1f98 && cp <= 0x1f9f then [ cp - 0x70; 0x399 ]
+        else if cp >= 0x1fa0 && cp <= 0x1fa7 then [ cp - 0x38; 0x399 ]
+        else if cp >= 0x1fa8 && cp <= 0x1faf then [ cp - 0x40; 0x399 ]
+        else if cp = 0x1fb2 then [ 0x1fba; 0x399 ]
+        else if cp = 0x1fb3 then [ 0x391; 0x399 ]
+        else if cp = 0x1fc2 then [ 0x1fca; 0x399 ]
+        else if cp = 0x1fc3 then [ 0x397; 0x399 ]
+        else if cp = 0x1ff2 then [ 0x1ffa; 0x399 ]
+        else if cp = 0x1ff3 then [ 0x3a9; 0x399 ]
+        else if cp = 0x1fd2 then [ 0x399; 0x308; 0x300 ]
+        else if cp = 0x1fd3 then [ 0x399; 0x308; 0x301 ]
+        else if cp = 0x1fd6 then [ 0x399; 0x342 ]
+        else if cp = 0x1fd7 then [ 0x399; 0x308; 0x342 ]
+        else if cp = 0x1fe2 then [ 0x3a5; 0x308; 0x300 ]
+        else if cp = 0x1fe3 then [ 0x3a5; 0x308; 0x301 ]
+        else if cp = 0x1fe6 then [ 0x3a5; 0x342 ]
+        else if cp = 0x1fe7 then [ 0x3a5; 0x308; 0x342 ]
+        (* Latin Extended Additional pairs *)
+        else if cp >= 0x1e01 && cp <= 0x1e95 && cp mod 2 = 1 then
+          [ cp - 1 ]
+        else if cp >= 0x1ea1 && cp <= 0x1ef9 && cp mod 2 = 1 then
+          [ cp - 1 ]
+        else if cp = 0x1e9b then [ 0x1e60 ]
+        else if cp = 0x2c65 then [ 0x23a ]
+        (* Armenian ligatures *)
+        else if cp = 0x587 then [ 0x535; 0x552 ]
+        else if cp = 0xfb13 then [ 0x544; 0x546 ]
+        else if cp = 0xfb14 then [ 0x544; 0x535 ]
+        else if cp = 0xfb15 then [ 0x544; 0x53b ]
+        else if cp = 0xfb16 then [ 0x54e; 0x546 ]
+        else if cp = 0xfb17 then [ 0x544; 0x53d ]
+        (* Cherokee small ye..yi, Glagolitic, Coptic pairs *)
+        else if cp >= 0x13f8 && cp <= 0x13fd then [ cp - 8 ]
+        else if cp >= 0x2c30 && cp <= 0x2c5e then [ cp - 0x30 ]
+        else if cp >= 0x2c81 && cp <= 0x2ce3 && cp mod 2 = 1 then
+          [ cp - 1 ]
+        else if cp = 0x2cec then [ 0x2ceb ]
+        else if cp = 0x2cee then [ 0x2ced ]
+        (* Georgian supplement small letters *)
+        else if cp >= 0x2d00 && cp <= 0x2d25 then
+          [ 0x10a0 + (cp - 0x2d00) ]
+        else if cp = 0x2d27 then [ 0x10c7 ]
+        else if cp = 0x2d2d then [ 0x10cd ]
+        (* Cyrillic Extended-B pairs (the combining marks at
+           a66f-a67f and a69d/a69f have no uppercase) *)
+        else if
+          cp >= 0xa641 && cp <= 0xa69b && cp mod 2 = 1
+          && not
+               (List.mem cp
+                  [
+                    0xa66f; 0xa671; 0xa673; 0xa675; 0xa677; 0xa679;
+                    0xa67b; 0xa67d; 0xa67f;
+                  ])
+        then [ cp - 1 ]
+        else if cp = 0x1c80 then [ 0x412 ]
+        else if cp = 0x1c81 then [ 0x414 ]
+        else if cp = 0x1c82 then [ 0x41e ]
+        else if cp = 0x1c83 then [ 0x421 ]
+        else if cp = 0x1c84 || cp = 0x1c85 then [ 0x422 ]
+        else if cp = 0x1c86 then [ 0x42a ]
+        else if cp = 0x1c87 then [ 0x462 ]
+        else if cp = 0x1c88 then [ 0xa64a ]
         else [ cp ]
       in
       let buf = Buffer.create 8 in

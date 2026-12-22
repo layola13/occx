@@ -6349,7 +6349,21 @@ let palette_dialog_of state ?(filter = "") ?remote_session
     ~has_session_media:(!session_gallery_nonempty_hook state)
     ~has_pip:(state.pip_item <> None)
     ~has_highlights:(state.screens.highlights_items <> [])
-    ~sidebar_open:state.sidebar.visible
+    ~sidebar_open:
+      (* routes/session/sidebar.rs toggle_title(place): the
+         palette says what the toggle will do, from where the
+         sidebar actually is -- narrow auto / config hide /
+         child / a right pane holding the slot all read
+         "Show sidebar" even though the legacy visible flag
+         is still true *)
+      (let layout = layout state in
+       (not (is_home state))
+       && state.screens.plugin_panel = None
+       && (not state.terminal_active)
+       && (not (diff_panel_open state))
+       && (layout.sidebar_width > 0 || layout.sidebar_overlay)
+       && sidebar_shown_at ~width:(width state)
+            ~tabs_width:layout.tabs_width state)
     ~terminal_open:state.terminal_active
     ~rich_media:(state.screens.experiments_flag_enabled "rich_media")
     ~has_image_attachments:(palette_has_media_attachments state)
@@ -6623,7 +6637,7 @@ let automation_detail_of state view row =
       |> Option.map (fun (entry : Tui_dialog.session_entry) -> entry.title))
     row
 
-let open_dialog state kind =
+let open_dialog ?model_favorites_at_open ?model_recent_at_open state kind =
   (* DialogSessionList mounts fresh: toDelete starts unset, an
      arm from a previous open never survives esc + reopen *)
   let state =
@@ -6684,7 +6698,8 @@ let open_dialog state kind =
         in
         Tui_dialog.model_dialog ~theme ~color_enabled ?current ~connected
           ?integration_id:state.model_integration ?integration_name
-          ~discovering
+          ?favorites_at_open:model_favorites_at_open
+          ?recent_at_open:model_recent_at_open ~discovering
           ~provider_key:
             (Tui_dialog.shortcut_labels_all state.screens.keybinds
                "model.dialog.provider")
@@ -7328,7 +7343,13 @@ let rebuild_palette_dialog state =
                    {
                      rebuilt with
                      Tui_dialog.selected =
-                       max 0 (min dialog.selected (max 0 (count - 1)));
+                       (* ui/select.rs options_changed: with no
+                          rows the selected index stands, so
+                          clearing a no-match filter reconciles
+                          back to it instead of the top *)
+                       (if count = 0 then dialog.selected
+                        else max 0 (min dialog.selected (count - 1)));
+                     selection_memory = dialog.selection_memory;
                      navigated = dialog.navigated;
                      scroll_offset = dialog.scroll_offset;
                      scroll_reveal = dialog.scroll_reveal;
@@ -7376,7 +7397,14 @@ let apply_palette_lookup state id entry =
 let refresh_model_connect_dialog state =
   match state.dialog with
   | Some ((Models | Connect) as kind, old) -> (
-      let state = open_dialog state kind in
+      (* dialogs/model.rs build: a refresh rebuild of the open
+         dialog keeps favorites_at_open (cx.keep); only a
+         connected-state flip reopens and recaptures it *)
+      let state =
+        open_dialog
+          ?model_favorites_at_open:old.Tui_dialog.model_favorites_at_open
+          ?model_recent_at_open:old.Tui_dialog.model_recent_at_open state kind
+      in
       match state.dialog with
       | Some (kind, rebuilt) ->
           let rebuilt =
@@ -7385,11 +7413,6 @@ let refresh_model_connect_dialog state =
               Tui_dialog.filter = old.Tui_dialog.filter;
               model_expanded = old.Tui_dialog.model_expanded;
             }
-          in
-          let visible = Tui_dialog.visible_options rebuilt in
-          let count = List.length visible in
-          let clamped =
-            max 0 (min old.Tui_dialog.selected (max 0 (count - 1)))
           in
           let provider_title dialog =
             match dialog.Tui_dialog.footer_actions with
@@ -7400,6 +7423,30 @@ let refresh_model_connect_dialog state =
             kind = Models
             && (old.Tui_dialog.free_models <> rebuilt.Tui_dialog.free_models
                || provider_title old <> provider_title rebuilt)
+          in
+          let state, rebuilt =
+            if reopened then
+              let state = open_dialog state kind in
+              match state.dialog with
+              | Some (_, fresh) ->
+                  ( state,
+                    {
+                      fresh with
+                      Tui_dialog.filter = old.Tui_dialog.filter;
+                      model_expanded = old.Tui_dialog.model_expanded;
+                    } )
+              | None -> (state, rebuilt)
+            else (state, rebuilt)
+          in
+          let visible = Tui_dialog.visible_options rebuilt in
+          let count = List.length visible in
+          (* ui/select.rs options_changed: with no rows the
+             selected index stands (connect list under a
+             no-match filter), so clearing the filter
+             reconciles back to it instead of the top *)
+          let clamped =
+            if count = 0 then old.Tui_dialog.selected
+            else max 0 (min old.Tui_dialog.selected (count - 1))
           in
           let preserve =
             kind = Models
@@ -11981,7 +12028,20 @@ let select_dialog state kind value =
              selection index stays (reconcile), the filter and the
              groups already expanded stay *)
           let category = Option.get item.Tui_dialog.model_more in
-          let state = open_dialog state Models in
+          (* dialogs/model.rs on_select +N more: set_options on
+             the same dialog, favorites_at_open stands *)
+          let state =
+            open_dialog
+              ?model_favorites_at_open:
+                (match prior_dialog with
+                 | Some (_, prior) -> prior.Tui_dialog.model_favorites_at_open
+                 | None -> None)
+              ?model_recent_at_open:
+                (match prior_dialog with
+                 | Some (_, prior) -> prior.Tui_dialog.model_recent_at_open
+                 | None -> None)
+              state Models
+          in
           (match (prior_dialog, state.dialog) with
            | Some (Models, prior), Some (Models, rebuilt) ->
                let expanded =
@@ -27268,26 +27328,12 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                           },
                         Setting_changed
                           ("diffs.fullscreen", Tui_dialogs.SBool (not docked)) )
-                | Tui_dialog.Left | Tui_dialog.Right -> (
-                    (* file tree directory toggle for the selected
-                       file's parent chain *)
-                    match current_file with
-                    | None -> (state, Continue)
-                    | Some index ->
-                        let parents =
-                          Tui_feature.file_parent_directories tree index
-                        in
-                        (match List.rev parents with
-                         | parent :: _ ->
-                             ( reopen
-                                 {
-                                   state with
-                                   diff_expanded =
-                                     Tui_feature.toggle_directory tree
-                                       state.diff_expanded (Some parent);
-                                 },
-                               Continue )
-                         | [] -> (state, Continue)))
+                (* diffs/keys.rs: no left/right action -- the
+                   file tree is mouse-controlled (diff.expand /
+                   diff.collapse are deprecated "none"); an
+                   unbound arrow does nothing here. A user
+                   binding of an arrow to a diff.* command was
+                   already taken by the bound branches above. *)
                 | _ -> (state, Continue))
             | Plugins -> (
                 (* plugins.tsx: DialogSelect + ctrl+a internal,
