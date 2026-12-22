@@ -328,20 +328,25 @@ let diff_previewed ~mode (file : diff_file) =
 let diff_image_height ~terminal_height =
   max 3 (min 8 (terminal_height / 4))
 
-(* view.rs image_body rows (text form): the label, the picture
-   slot of image_height rows, then the size / enlarge row for a
-   ready preview; a loading/failed slot is its one line. The
-   slot column is height+2 with gap 1 under the label. *)
+(* view.rs image_body rows (text form): the label, then the
+   slot column of height+2 rows with gap 1 under the label --
+   a ready preview fills it with the picture, a gap and the
+   size / enlarge row, while a loading/failed/undecodable
+   line sits at its top and the rest of the slot stays blank,
+   so the card does not shrink until the preview lands *)
 let diff_image_body_lines ~terminal_height preview =
   let height = diff_image_height ~terminal_height in
   let slot =
     match preview with
-    | None | Some Diff_preview_loading -> [ "Loading image…" ]
-    | Some Diff_preview_failed -> [ "Could not load image" ]
-    | Some Diff_preview_undecodable -> [ "Could not decode image" ]
     | Some (Diff_preview_ready (width, tall)) ->
         List.init height (fun _ -> "")
         @ [ ""; Printf.sprintf "%d x %d  Click to enlarge" width tall ]
+    | None | Some Diff_preview_loading ->
+        "Loading image…" :: List.init (height + 1) (fun _ -> "")
+    | Some Diff_preview_failed ->
+        "Could not load image" :: List.init (height + 1) (fun _ -> "")
+    | Some Diff_preview_undecodable ->
+        "Could not decode image" :: List.init (height + 1) (fun _ -> "")
   in
   "Working tree preview" :: "" :: slot @ [ "" ]
 

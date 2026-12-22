@@ -993,9 +993,14 @@ let mini_form_unsupported (view : Form_present.view) =
                [ "string"; "number"; "integer"; "boolean"; "multiselect";
                  "external" ])
         then
+          (* footers/form.rs unsupported: an unknown field whose
+             type is not a string reads "unknown field", not an
+             empty type name in the unsupported wording *)
           Some
-            (Printf.sprintf "Field type %s is not supported in Mini yet."
-               field.type_)
+            (if field.type_ = "" then "This form uses an unknown field."
+             else
+               Printf.sprintf "Field type %s is not supported in Mini yet."
+                 field.type_)
         else if field.when_ <> [] then
           Some "Conditional forms are not supported in Mini yet."
         else if field.type_ = "string" && field.pattern <> None then

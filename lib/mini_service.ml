@@ -653,6 +653,7 @@ let form_unsupported (form : form) =
         (* mini footers/form.rs unsupported: per field, unknown
            type first, then when, then a string pattern *)
         match field.field_type with
+        | F_unknown "" -> Some "This form uses an unknown field."
         | F_unknown name ->
             Some (Printf.sprintf "Field type %s is not supported in Mini yet." name)
         | _ ->

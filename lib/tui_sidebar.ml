@@ -333,9 +333,13 @@ let sidebar_header ?color ?inner ~width s segments =
    paddingRight 1 inside the sidebar padding 2/2, so builtin
    section rows paint in width-5, not the footer's width-4. *)
 let context_section ?color ~width s =
-  (* sidebar/context.tsx: Show when usage or cost > 0; an
-     infinite cost still shows ("$∞ spent", Intl USD) *)
-  if s.tokens = None && not (s.cost > 0.) then []
+  (* sidebar_context.rs view/update: the snapshot exists only
+     with usage or a finite positive cost (a non-finite family
+     cost sanitizes to 0), and the spent/subagents rows each
+     need a finite positive amount -- an infinite cost shows
+     no spent row and alone hides the section *)
+  let spent = Float.is_finite s.cost && s.cost > 0. in
+  if s.tokens = None && not spent then []
   else
     let muted = s.theme.text_muted in
     [
@@ -358,12 +362,12 @@ let context_section ?color ~width s =
                   [ sidebar_line ?color ~inner:(width - 5) ~width s muted false
                       (if s.cold_start then "cold start \u{00b7} 0% cached"
                        else cached ^ "% cached") ]))
-    @ (if s.cost > 0. then
+    @ (if spent then
          [
            sidebar_line ?color ~inner:(width - 5) ~width s muted false
              (money s.cost ^ " spent");
          ]
-         @ (if s.subagent_cost > 0. then
+         @ (if Float.is_finite s.subagent_cost && s.subagent_cost > 0. then
               [
                 sidebar_line ?color ~inner:(width - 5) ~width s muted false
                   (money s.subagent_cost ^ " subagents");

@@ -73,6 +73,21 @@ let last_assistant_with_usage ?boundary messages =
 
 let model_key (model : Message.model_ref) = model.providerID ^ "/" ^ model.id
 
+(* sidebar_context.rs usage(): percent is the rounded ratio only
+   when the model's context limit is positive and the ratio is
+   finite (a raw total near f64::MAX over a tiny limit overflows
+   to infinity and yields no percent, never a wrapped negative);
+   a finite ratio past the int range saturates like Rust's
+   [as i64] cast, to the widest int this type holds *)
+let percent_of ~raw_tokens ~limit =
+  if limit <= 0 then None
+  else
+    let ratio = raw_tokens /. float_of_int limit *. 100. in
+    if not (Float.is_finite ratio) then None
+    else if ratio >= float_of_int max_int then Some max_int
+    else if ratio <= float_of_int min_int then Some min_int
+    else Some (int_of_float (Float.round ratio))
+
 (* Model cost-tier cache support: any tier prices cache read or
    write. [costs] is Models_catalog.model_info.cost. *)
 let cost_tiers_price_cache (costs : Models_catalog.cost list) =
