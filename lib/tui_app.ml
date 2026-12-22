@@ -331,6 +331,9 @@ type state = {
   diff_view : string;
   diff_help : bool;
   diff_g_pending : bool;
+  (* single-patch last file marked reviewed: mark_reviewed is a
+     no-op on it until another file is selected (exhaustedFileIndex) *)
+  diff_exhausted : int option;
   (* DiffBaseDialog resource: debounced search phases *)
   diff_base_status : [ `Idle | `Loading | `Error ];
   diff_base_due : (float * string * bool) option;
@@ -2185,6 +2188,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
          | _ -> "split");
       diff_help = false;
       diff_g_pending = false;
+      diff_exhausted = None;
       diff_base_status = `Idle;
       diff_base_due = None;
       open_view_project = None;
@@ -5077,6 +5081,8 @@ let open_panel state kind =
           diff_scroll = 0;
           diff_selected = None;
           diff_hunk = None;
+          diff_reviewed = [];
+          diff_exhausted = None;
         }
     | Stats
       when not (match state.panel with Some (Stats, _) -> true | _ -> false) ->
@@ -13665,17 +13671,13 @@ let pad_line_to buf width line =
 
 let diff_visible_files state =
   let files = state.screens.diff_files in
-  let tree = Tui_feature.build_file_tree files in
-  let rows =
-    Tui_feature.flatten_file_tree ~expanded:state.diff_expanded tree
-  in
-  let ordered = Tui_feature.ordered_patch_file_indexes rows in
+  (* patchFileIndexes ignores tree collapse *)
+  let ordered = Tui_feature.patch_file_indexes files in
   if not state.diff_single then ordered
   else
     match
-      (match state.diff_selected with
-       | Some index -> Some index
-       | None -> List.nth_opt ordered 0)
+      Tui_feature.single_patch_file_index state.diff_selected None
+        (List.nth_opt ordered 0)
     with
     | Some index -> [ index ]
     | None -> []
@@ -13714,7 +13716,8 @@ let diff_body ~width state =
         body )
     when cached_files == files && cached_visible = visible
          && cached_reviewed = reviewed && cached_width = width
-         && cached_view = state.diff_view ^ "/" ^ diff_wrap_setting state
+         && cached_view = state.diff_view ^ "/" ^ diff_wrap_setting state ^ "/"
+         ^ state.screens.diff_source
          && cached_color = tui.Tui.color_enabled
          && cached_theme == tui.Tui.theme ->
       body
@@ -13723,10 +13726,9 @@ let diff_body ~width state =
         Tui_feature.show_file_tree state.diff_tree (List.length files)
         && not (Tui_feature.diff_compact width)
       in
-      let tree_width =
-        if show_tree then max 30 (min 40 (width / 4)) else 0
+      let pane =
+        max 1 (Tui_feature.diff_patch_pane_width ~width ~tree:show_tree)
       in
-      let pane = max 1 (width - tree_width) in
       let lines = ref [] in
       let line_count = ref 0 in
       let file_anchors = ref [] in
@@ -13741,24 +13743,43 @@ let diff_body ~width state =
           | None -> ()
           | Some file ->
               file_anchors := (file_index, !line_count) :: !file_anchors;
+              let is_reviewed = List.mem file.file reviewed in
               push
-                (Printf.sprintf "%s%s  +%d -%d"
-                   (if List.mem file.file reviewed then "✓ " else "")
-                   file.file file.additions file.deletions);
+                (if Tui_feature.is_diff_image_file file.file then
+                   Printf.sprintf "%s%s  Image"
+                     (if is_reviewed then "✓ " else "")
+                     file.file
+                 else
+                   Printf.sprintf "%s%s  +%d -%d"
+                     (if is_reviewed then "✓ " else "")
+                     file.file file.additions file.deletions);
               let view =
                 if file.status <> "modified" then Tui_message.Unified
                 else if state.diff_view = "split" && pane >= 100 then
                   Tui_message.Split
                 else Tui_message.Unified
               in
-              let rendered =
-                Tui_message.diff_lines ~color:tui.Tui.color_enabled
-                  ~theme:tui.Tui.theme ~view
-                  ~wrap:(diff_wrap_of_setting state) ~width:pane file.patch
+              (* reviewed files collapse to the header card;
+                 committed-image / patch-less files show the
+                 fallback line; neither has hunk anchors *)
+              let fallback =
+                if is_reviewed then Some ""
+                else
+                  Tui_feature.diff_file_fallback
+                    ~mode:state.screens.diff_source file
               in
-              let plain =
-                Tui_message.diff_lines ~color:false ~view
-                  ~wrap:(diff_wrap_of_setting state) ~width:pane file.patch
+              let rendered, plain =
+                match fallback with
+                | Some "" -> ([], [])
+                | Some text -> ([ text ], [ text ])
+                | None ->
+                    ( Tui_message.diff_lines ~color:tui.Tui.color_enabled
+                        ~theme:tui.Tui.theme ~view
+                        ~wrap:(diff_wrap_of_setting state) ~width:pane
+                        file.patch,
+                      Tui_message.diff_lines ~color:false ~view
+                        ~wrap:(diff_wrap_of_setting state) ~width:pane
+                        file.patch )
               in
               let hunk_index = ref 0 in
               List.iter2
@@ -13795,7 +13816,8 @@ let diff_body ~width state =
                visible,
                reviewed,
                width,
-               state.diff_view ^ "/" ^ diff_wrap_setting state,
+               state.diff_view ^ "/" ^ diff_wrap_setting state ^ "/"
+         ^ state.screens.diff_source,
                tui.Tui.color_enabled,
                tui.Tui.theme,
                body )
@@ -13935,7 +13957,7 @@ let diff_panel_lines ~width ~height state =
         List.map (pad_line width) lines @ footer
     | None ->
         let tree_width =
-          if show_tree then max 30 (min 40 (width / 4)) else 0
+          if show_tree then Tui_feature.diff_file_tree_width width else 0
         in
         let body, _, _ = diff_body ~width state in
         let tree_lines =
@@ -18054,13 +18076,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 let clamp_scroll n = max 0 (min n max_scroll) in
                 let files = state.screens.diff_files in
                 let tree = Tui_feature.build_file_tree files in
-                let rows =
-                  Tui_feature.flatten_file_tree
-                    ~expanded:state.diff_expanded tree
-                in
-                let ordered =
-                  Tui_feature.ordered_patch_file_indexes rows
-                in
+                let ordered = Tui_feature.patch_file_indexes files in
                 let current_file =
                   match state.diff_selected with
                   | Some index -> Some index
@@ -18081,6 +18097,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                       {
                         state with
                         diff_selected = Some index;
+                        diff_exhausted = None;
                         diff_scroll =
                           clamp_scroll (if line > 0 then line - 1 else 0);
                         diff_hunk = None;
@@ -18129,6 +18146,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                                {
                                  state with
                                  diff_selected = Some index;
+                                 diff_exhausted = None;
                                  diff_scroll = 0;
                                  diff_hunk = None;
                                },
@@ -18224,6 +18242,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                              {
                                state with
                                diff_selected = Some file_index;
+                               diff_exhausted = None;
                                diff_scroll = scroll;
                                diff_hunk =
                                  Some (file_index, hunk_index, scroll);
@@ -18250,6 +18269,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                                {
                                  state with
                                  diff_selected = Some index;
+                                 diff_exhausted = None;
                                  diff_scroll = 0;
                                  diff_hunk = None;
                                },
@@ -18257,6 +18277,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                          else (reopen (scroll_to_file index), Continue))
                 | _ when bound state "diff.mark_reviewed" event -> (
                     match current_file with
+                    | Some index when state.diff_exhausted = Some index ->
+                        (state, Continue)
                     | None -> (state, Continue)
                     | Some index -> (
                         match
@@ -18292,19 +18314,32 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                                       {
                                         state with
                                         diff_selected = Some next;
+                                        diff_exhausted = None;
                                         diff_scroll = 0;
                                       },
                                     Continue )
                               | _ ->
+                                  (* last file: exhausted, a second
+                                     mark_reviewed does not reopen it *)
                                   ( reopen
-                                      { state with diff_selected = Some index },
+                                      {
+                                        state with
+                                        diff_selected = Some index;
+                                        diff_exhausted = Some index;
+                                      },
                                     Continue )
                             else
                               ( reopen
-                                  { state with diff_selected = Some index },
+                                  {
+                                    state with
+                                    diff_selected = Some index;
+                                    diff_exhausted = None;
+                                  },
                                 Continue )))
                 | _ when bound state "diff.toggle_file_tree" event ->
-                    if width state < 110 then (state, Continue)
+                    (* enabled: () => !compact() *)
+                    if Tui_feature.diff_compact (width state) then
+                      (state, Continue)
                     else
                       ( reopen { state with diff_tree = not state.diff_tree },
                         Continue )
@@ -18319,6 +18354,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                             state with
                             diff_single = true;
                             diff_selected = current_file;
+                            diff_exhausted = None;
                             diff_scroll = 0;
                             diff_hunk = None;
                           },
@@ -18326,7 +18362,17 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                 | _ when bound state "diff.switch_source" event ->
                     (open_dialog state Diff_source, Continue)
                 | _ when bound state "diff.toggle_view" event ->
-                    if width state < 100 then (state, Continue)
+                    (* splitAvailable: patch pane >= MIN_SPLIT_WIDTH *)
+                    if
+                      not
+                        (Tui_feature.diff_split_available
+                           ~width:(width state)
+                           ~tree:
+                             (Tui_feature.show_file_tree state.diff_tree
+                                (List.length files)
+                             && not
+                                  (Tui_feature.diff_compact (width state))))
+                    then (state, Continue)
                     else
                       ( reopen
                           {

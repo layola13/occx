@@ -3368,77 +3368,69 @@ let parse_diff patch =
   (* remaining old/new rows in the current hunk: a bare empty
      line inside a hunk is a blank context line (opentui counts
      it, util/diff splitRows), while the empty tail after the
-     final newline is not a row *)
+     final newline is not a row. The remaining counts also tell
+     a "+++ b/file" header apart from an added line whose content
+     starts with "++ " (and "--- " likewise): inside a hunk those
+     are content rows, not headers. *)
   let old_left = ref 0 and new_left = ref 0 in
   String.split_on_char '\n' patch
   |> filter_map_tail (fun line ->
-         if starts_with "@@ " line || starts_with "@@-" line then begin
-           (* @@ -a,b +c,d @@ (counts default to 1) *)
-           let scan marker =
-             match String.index_opt line marker with
-             | None -> (0, 1)
-             | Some i ->
-                 let rec digits j acc =
-                   if j < String.length line && line.[j] >= '0'
-                      && line.[j] <= '9'
-                   then digits (j + 1) ((acc * 10) + Char.code line.[j] - 48)
-                   else (acc, j)
-                 in
-                 let start, j = digits (i + 1) 0 in
-                 if j < String.length line && line.[j] = ',' then
-                   (start, fst (digits (j + 1) 0))
-                 else (start, 1)
-           in
-           let old_start, old_count = scan '-' in
-           let new_start, new_count = scan '+' in
-           old_no := old_start;
-           new_no := new_start;
-           old_left := old_count;
-           new_left := new_count;
-           Some (Hunk line)
-         end
-         else if
-           (* file headers are not diff rows: DiffRenderable
-              renders hunks only *)
-           starts_with "+++ " line || starts_with "--- " line
-           || starts_with "diff --git " line
-           || starts_with "index " line
-           || starts_with "new file" line
-           || starts_with "deleted file" line
-           || starts_with "old mode" line || starts_with "new mode" line
-           || starts_with "similarity " line
-           || starts_with "rename " line || starts_with "copy " line
-           || starts_with "Binary files" line
-           || starts_with "\\ " line
-         then None
-         else if starts_with "+" line then begin
-           let row = Added (!new_no, String.sub line 1 (String.length line - 1)) in
-           incr new_no;
-           decr new_left;
-           Some row
-         end
-         else if starts_with "-" line then begin
-           let row =
-             Removed (!old_no, String.sub line 1 (String.length line - 1))
-           in
-           incr old_no;
-           decr old_left;
-           Some row
-         end
-         else if line = "" && !old_left <= 0 && !new_left <= 0 then None
-         else begin
-           let text =
-             if starts_with " " line then
-               String.sub line 1 (String.length line - 1)
-             else line
-           in
-           let row = Context (!old_no, !new_no, text) in
-           incr old_no;
-           incr new_no;
-           decr old_left;
-           decr new_left;
-           Some row
-         end)
+         match Tui_util.parse_hunk_header line with
+         | Some (old_start, old_count, new_start, new_count) ->
+             old_no := old_start;
+             new_no := new_start;
+             old_left := old_count;
+             new_left := new_count;
+             Some (Hunk line)
+         | None ->
+             let in_hunk = !old_left > 0 || !new_left > 0 in
+             if
+               (* file headers are not diff rows: DiffRenderable
+                  renders hunks only *)
+               (not in_hunk)
+               && (starts_with "+++ " line || starts_with "--- " line
+                  || starts_with "diff --git " line
+                  || starts_with "index " line
+                  || starts_with "new file" line
+                  || starts_with "deleted file" line
+                  || starts_with "old mode" line
+                  || starts_with "new mode" line
+                  || starts_with "similarity " line
+                  || starts_with "rename " line || starts_with "copy " line
+                  || starts_with "Binary files" line
+                  || starts_with "\\ " line)
+             then None
+             else if starts_with "+" line then begin
+               let row =
+                 Added (!new_no, String.sub line 1 (String.length line - 1))
+               in
+               incr new_no;
+               decr new_left;
+               Some row
+             end
+             else if starts_with "-" line then begin
+               let row =
+                 Removed (!old_no, String.sub line 1 (String.length line - 1))
+               in
+               incr old_no;
+               decr old_left;
+               Some row
+             end
+             else if line = "" && not in_hunk then None
+             else if starts_with "\\ " line then None
+             else begin
+               let text =
+                 if starts_with " " line then
+                   String.sub line 1 (String.length line - 1)
+                 else line
+               in
+               let row = Context (!old_no, !new_no, text) in
+               incr old_no;
+               incr new_no;
+               decr old_left;
+               decr new_left;
+               Some row
+             end)
 
 let diff_lines ?(color = true) ?(theme = Tui_theme.default) ?(view = Auto)
     ?(wrap = Wrap_word) ~width patch =
@@ -3462,6 +3454,10 @@ let diff_lines ?(color = true) ?(theme = Tui_theme.default) ?(view = Auto)
              end
          | _ -> true)
   in
+  (* patch-diff.tsx gutter minDigits: widest line number any hunk
+     header reaches (start + count - 1 on both sides), so every
+     hunk/split side shares one gutter width even when the last
+     rows of the widest hunk are on the other side. *)
   let max_no =
     List.fold_left
       (fun acc row ->
@@ -3470,6 +3466,20 @@ let diff_lines ?(color = true) ?(theme = Tui_theme.default) ?(view = Auto)
         | Context (a, b, _) -> max acc (max a b)
         | Hunk _ | Meta _ -> acc)
       1 rows
+  in
+  (* the first hunk header row is filtered out above, so scan the
+     patch headers themselves for the gutter width *)
+  let max_no =
+    String.split_on_char '\n' patch
+    |> List.fold_left
+         (fun acc line ->
+           match Tui_util.parse_hunk_header line with
+           | Some (old_start, old_count, new_start, new_count) ->
+               max acc
+                 (max (old_start + old_count - 1)
+                    (new_start + new_count - 1))
+           | None -> acc)
+         max_no
   in
   let digits = String.length (string_of_int max_no) in
   let gutter no bg =

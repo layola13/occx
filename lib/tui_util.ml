@@ -2052,7 +2052,12 @@ type added_patch_chunk = {
 }
 
 let split_added_patch patch size =
-  (* find "@@ -0,0 +1,N @@" header line *)
+  if size <= 0 then None
+  else
+  (* find "@@ -0,0 +1,N @@" header line: the original regex is
+     /^@@ -0,0 \+1,(\d+) @@[^\n]*\n/m, so the closing @@ and a
+     trailing newline are required, and N=0 never matches the
+     line count (the body slice is [""]). *)
   let lines_all = String.split_on_char '\n' patch in
   let rec find_header index = function
     | [] -> None
@@ -2060,11 +2065,13 @@ let split_added_patch patch size =
         if starts_with "@@ -0,0 +1," line then
           let after = String.sub line 11 (String.length line - 11) in
           match String.index_opt after ' ' with
-          | Some i -> (
+          | Some i
+            when starts_with " @@"
+                   (String.sub after i (String.length after - i)) -> (
               match int_of_string_opt (String.sub after 0 i) with
-              | Some count -> Some (index, count)
-              | None -> find_header (index + 1) rest)
-          | None -> find_header (index + 1) rest
+              | Some count when count > 0 -> Some (index, count)
+              | _ -> find_header (index + 1) rest)
+          | _ -> find_header (index + 1) rest
         else find_header (index + 1) rest
   in
   match find_header 0 lines_all with
@@ -2121,6 +2128,125 @@ let split_added_patch patch size =
                  lines = slice;
                  rows = List.length slice;
                }))
+
+(* --- util/diff.ts splitPatchHunks --- *)
+
+type patch_hunk = {
+  hunk_patch : string;
+  hunk_header : string option;
+  hunk_rows : int option;
+}
+
+(* /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*$/ : a hunk header line.
+   Returns (old_start, old_count, new_start, new_count), counts
+   defaulting to 1. Shared by the diff renderers so a content line
+   like "@@ foo" is never mistaken for a header. *)
+let parse_hunk_header line =
+  let len = String.length line in
+  let digits i =
+    let rec go j acc =
+      if j < len && line.[j] >= '0' && line.[j] <= '9' then
+        go (j + 1) ((acc * 10) + Char.code line.[j] - 48)
+      else (acc, j)
+    in
+    if i < len && line.[i] >= '0' && line.[i] <= '9' then Some (go i 0)
+    else None
+  in
+  let range i =
+    match digits i with
+    | None -> None
+    | Some (start, j) ->
+        if j < len && line.[j] = ',' then
+          match digits (j + 1) with
+          | Some (count, k) -> Some (start, count, k)
+          | None -> None
+        else Some (start, 1, j)
+  in
+  if not (starts_with "@@ -" line) then None
+  else
+    match range 4 with
+    | Some (old_start, old_count, j)
+      when j + 2 < len && line.[j] = ' ' && line.[j + 1] = '+' -> (
+        match range (j + 2) with
+        | Some (new_start, new_count, k)
+          when k + 2 < len && String.sub line k 3 = " @@" ->
+            Some (old_start, old_count, new_start, new_count)
+        | _ -> None)
+    | _ -> None
+
+(* splitRows: visual rows of one hunk in split view; context and
+   blank lines take one row, "\ No newline" none, and a run of
+   +/- lines takes max(additions, deletions). *)
+let split_hunk_rows hunk =
+  let lines =
+    let body =
+      match String.index_opt hunk '\n' with
+      | Some i -> String.sub hunk (i + 1) (String.length hunk - i - 1)
+      | None -> ""
+    in
+    let body =
+      if body <> "" && body.[String.length body - 1] = '\n' then
+        String.sub body 0 (String.length body - 1)
+      else body
+    in
+    if body = "" then [] else String.split_on_char '\n' body
+  in
+  let rec go rows = function
+    | [] -> rows
+    | line :: rest when line = "" || line.[0] = ' ' -> go (rows + 1) rest
+    | line :: rest when line.[0] = '\\' -> go rows rest
+    | lines ->
+        let rec run additions deletions = function
+          | line :: rest when line <> "" && line.[0] = '+' ->
+              run (additions + 1) deletions rest
+          | line :: rest when line <> "" && line.[0] = '-' ->
+              run additions (deletions + 1) rest
+          | rest -> (max additions deletions, rest)
+        in
+        let taken, rest = run 0 0 lines in
+        go (rows + taken) rest
+  in
+  go 0 lines
+
+let split_patch_hunks patch =
+  let lines = String.split_on_char '\n' patch in
+  (* byte offset of each line start *)
+  let offsets =
+    let rec go offset acc = function
+      | [] -> List.rev acc
+      | line :: rest -> go (offset + String.length line + 1) (offset :: acc) rest
+    in
+    go 0 [] lines
+  in
+  let starts =
+    List.filter_map
+      (fun (line, offset) ->
+        if parse_hunk_header line <> None then Some offset else None)
+      (List.combine lines offsets)
+  in
+  match starts with
+  | [] | [ _ ] -> [ { hunk_patch = patch; hunk_header = None; hunk_rows = None } ]
+  | first :: _ ->
+      let prefix = String.sub patch 0 first in
+      let rec build = function
+        | [] -> []
+        | [ start ] -> [ (start, String.length patch) ]
+        | start :: (next :: _ as rest) -> (start, next) :: build rest
+      in
+      List.map
+        (fun (start, stop) ->
+          let slice = String.sub patch start (stop - start) in
+          let header =
+            match String.index_opt slice '\n' with
+            | Some i -> String.sub slice 0 i
+            | None -> slice
+          in
+          {
+            hunk_patch = prefix ^ slice;
+            hunk_header = Some header;
+            hunk_rows = Some (split_hunk_rows slice);
+          })
+        (build starts)
 
 (* --- util/permission.ts (presentation subset) --- *)
 
