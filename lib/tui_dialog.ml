@@ -804,27 +804,45 @@ let palette_session_id ~sessions filter =
       then Some trimmed
       else None
 
-(* util/locale.ts truncate: UTF-16 length, not display width --
-   a 20-char CJK label fits the palette's 30 limit untruncated.
-   Slicing keeps whole code points (a split surrogate pair would
-   render as a replacement char). *)
+(* ui/select.rs truncate: character (code point) count, not
+   display width -- a 20-char CJK label fits the palette's 30
+   limit untruncated, and an astral character counts once. *)
 let truncate_chars limit text =
-  let units cp = if cp >= 0x10000 then 2 else 1 in
-  let cps = Fuzzy.codepoints text in
-  let total = List.fold_left (fun acc cp -> acc + units cp) 0 cps in
-  if total <= limit then text
+  (* scan only limit+1 code points: shown_title runs over every
+     row of a several-thousand-option list *)
+  let rec go index count cut =
+    if count > limit then Some cut
+    else if index >= String.length text then None
+    else
+      let decode = String.get_utf_8_uchar text index in
+      let step = max 1 (Uchar.utf_decode_length decode) in
+      go (index + step) (count + 1)
+        (if count = limit - 2 then index + step else cut)
+  in
+  match go 0 0 0 with
+  | None -> text
+  | Some cut -> String.sub text 0 cut ^ "\u{2026}"
+
+(* ui/select.rs truncate_middle, counting characters: details
+   under a row are cut in the middle to the content width. *)
+let truncate_middle_chars max text =
+  if max <= 0 then ""
   else
-    let buf = Buffer.create (String.length text) in
-    let rec go used = function
-      | [] -> ()
-      | cp :: rest ->
-          if used + units cp <= limit - 1 then begin
-            Fuzzy.encode_cp buf cp;
-            go (used + units cp) rest
-          end
-    in
-    go 0 cps;
-    Buffer.contents buf ^ "\u{2026}"
+    let cps = Array.of_list (Fuzzy.codepoints text) in
+    let count = Array.length cps in
+    if count <= max then text
+    else
+      let keep_start = (max - 1 + 1) / 2 in
+      let keep_end = (max - 1) / 2 in
+      let buf = Buffer.create (String.length text) in
+      for i = 0 to keep_start - 1 do
+        Fuzzy.encode_cp buf cps.(i)
+      done;
+      Buffer.add_string buf "\u{2026}";
+      for i = count - keep_end to count - 1 do
+        Fuzzy.encode_cp buf cps.(i)
+      done;
+      Buffer.contents buf
 
 let command_palette ?theme ?color_enabled ?(commands = default_commands)
     ?(home = false) ?(has_sessions = false) ?(connected = false)
@@ -1933,25 +1951,53 @@ let grouped (state : state) =
 (* dialog-select.tsx optionDescription / optionFooter *)
 let flatten (state : state) = state.flat && state.filter <> ""
 
+(* ui/select.rs look: an empty search description falls back to
+   a non-empty description, a grouped description equal to its
+   category ("" when uncategorized) is suppressed, and an empty
+   footer -- including an empty search footer, which blocks the
+   category/footer fallback -- shows nothing. *)
 let option_description (state : state) (item : item) =
+  let nonempty = function Some text when text <> "" -> Some text | _ -> None in
   if flatten state then
-    match item.search_description with
+    match nonempty item.search_description with
     | Some _ as value -> value
-    | None -> item.description
+    | None -> nonempty item.description
   else
     match item.description with
-    | Some text when Some text <> item.category -> Some text
+    | Some text
+      when text <> "" && text <> Option.value item.category ~default:"" ->
+        Some text
     | _ -> None
 
 let option_footer (state : state) (item : item) =
-  if flatten state then
-    match item.search_footer with
-    | Some _ as value -> value
-    | None -> (
-        match item.category with
-        | Some _ as value -> value
-        | None -> item.footer)
-  else item.footer
+  let footer =
+    if flatten state then
+      match item.search_footer with
+      | Some _ as value -> value
+      | None -> (
+          match item.category with
+          | Some _ as value -> value
+          | None -> item.footer)
+    else item.footer
+  in
+  match footer with Some text when text <> "" -> Some text | _ -> None
+
+(* ui/select.rs shown_title: the title cut to 61 characters. *)
+let shown_title (item : item) = truncate_chars 61 item.title
+
+let breaks text =
+  let count = ref 0 in
+  String.iter (fun c -> if c = '\n' then incr count) text;
+  !count
+
+(* ui/select.rs option_rows: a row is as tall as its title and
+   description lines or its footer lines, whichever is more
+   (queued prompts carry multi-line titles), plus its details,
+   which are separate entries here. *)
+let option_row_height (state : state) (item : item) =
+  let description = Option.value (option_description state item) ~default:"" in
+  let footer = Option.value (option_footer state item) ~default:"" in
+  1 + max (breaks (shown_title item) + breaks description) (breaks footer)
 
 let footer_visible ~active (item : item) =
   (not item.footer_selected_only) || active
@@ -1982,7 +2028,20 @@ let entries (state : state) =
          in
          header @ rows)
 
-let entry_height = function Category (_, first) -> if first then 1 else 2 | _ -> 1
+(* Laid-out height: a category header takes a row per line of
+   its name (plus the blank row unless first), an option row
+   its option_row_height. *)
+let entry_height (state : state) = function
+  | Category (title, first) -> (if first then 1 else 2) + breaks title
+  | Option_row (_, item) -> option_row_height state item
+  | Detail_line _ -> 1
+
+(* ui/select.rs list height counts one row per option, detail
+   and header; line breaks in titles do not count, so a list of
+   multi-line rows keeps its height and scrolls instead. *)
+let counted_entry_height = function
+  | Category (_, first) -> if first then 1 else 2
+  | Option_row _ | Detail_line _ -> 1
 
 (* --- geometry (ui/dialog.tsx + dialog-select.tsx) ---
    Box width dialogWidth capped at terminal-2, top gap height/4,
@@ -2150,7 +2209,7 @@ let clipped_detail ~width ~height ~list_height (state : state)
               max 0 (text_width footer - item.footer_overhang) + 1
           | _ -> 0
         in
-        let title = truncate 61 item.title in
+        let title = shown_title item in
         if
           text_width title + 1 + text_width description
           <= row_width - trailing
@@ -2330,7 +2389,10 @@ let layout ~width ~height (state : state) =
   let header_h = header_height ~width state in
   let listed = entries state in
   let total_rows =
-    List.fold_left (fun acc e -> acc + entry_height e) 0 listed
+    List.fold_left (fun acc e -> acc + entry_height state e) 0 listed
+  in
+  let counted_rows =
+    List.fold_left (fun acc e -> acc + counted_entry_height e) 0 listed
   in
   let limit = max 0 (height / 2 - 6) in
   let list_height =
@@ -2340,7 +2402,7 @@ let layout ~width ~height (state : state) =
     | None ->
         if state.hide_list then 0
         else if listed = [] then 1
-        else min total_rows limit
+        else min counted_rows limit
   in
   let detail_height =
     if has_detail ~width ~height ~list_height state then
@@ -2398,7 +2460,7 @@ let layout ~width ~height (state : state) =
     let rec go row = function
       | [] -> 0
       | Option_row (index, _) :: _ when index = state.selected -> row
-      | entry :: rest -> go (row + entry_height entry) rest
+      | entry :: rest -> go (row + entry_height state entry) rest
     in
     go 0 listed
   in
@@ -2466,7 +2528,7 @@ let option_at ~width ~height (state : state) ~x ~y =
     let rec go row = function
       | [] -> None
       | entry :: rest ->
-          let h = entry_height entry in
+          let h = entry_height state entry in
           if target >= row && target < row + h then
             match entry with
             | Option_row (index, item) -> Some (index, item)
@@ -2487,7 +2549,7 @@ let sync_scroll ~width ~height (state : state) =
 let wheel_step ~width ~height (state : state) delta =
   let lay = layout ~width ~height state in
   let total_rows =
-    List.fold_left (fun acc e -> acc + entry_height e) 0 (entries state)
+    List.fold_left (fun acc e -> acc + entry_height state e) 0 (entries state)
   in
   let max_offset = max 0 (total_rows - lay.list_height) in
   {
@@ -2689,14 +2751,16 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
           | None -> false)
     in
     let description = option_description state item in
-    let footer =
-      if footer_visible ~active item then option_footer state item else None
-    in
+    (* ui/select.rs option_row: an option's own bg/fg apply only
+       on the active row (the stash/delete confirm row) *)
     let row_bg =
-      if active then theme.background_action_primary.focused else bg
+      if active then
+        Option.value item.row_bg ~default:theme.background_action_primary.focused
+      else bg
     in
     let title_fg =
-      if active then theme.text_action_primary.focused
+      if active then
+        Option.value item.row_fg ~default:theme.text_action_primary.focused
       else if current && not state.new_designs then
         theme.text_formfield.selected
       else theme.text_base
@@ -2751,45 +2815,89 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
               false )
           else (" ", theme.text_formfield.selected, false)
     in
-    (* bar(1) + padding to list inset, marker in the gutter cell *)
+    (* bar(1) + padding to list inset, marker in the gutter cell.
+       ui/select.rs option_row: the title (61 chars) and the
+       description after it form one text, so a multi-line title
+       or description takes that many rows, the footer beside
+       them from the top; the bar and marker sit on the first. *)
     let title_col = dialog_list_inset in
-    let footer_text = Option.value footer ~default:"" in
+    let footer_lines =
+      String.split_on_char '\n' (Option.value (option_footer state item) ~default:"")
+    in
+    let footer_width =
+      List.fold_left (fun acc line -> max acc (text_width line)) 0 footer_lines
+    in
     let title_budget =
       box_width - title_col - dialog_list_inset + item.footer_overhang
-      - (if footer_text = "" then 0 else text_width footer_text + 1)
+      - (if footer_width = 0 then 0 else footer_width + 1)
     in
-    let title_visible = truncate (max 0 title_budget) item.title in
-    let description_visible =
+    let title_lines = String.split_on_char '\n' (shown_title item) in
+    let text_lines =
       match description with
-      | None -> ""
-      | Some text ->
-          let budget = title_budget - text_width title_visible - 1 in
-          if budget <= 0 then "" else " " ^ truncate budget text
+      | None -> List.map (fun line -> (line, "")) title_lines
+      | Some text -> (
+          match String.split_on_char '\n' text with
+          | [] -> List.map (fun line -> (line, "")) title_lines
+          | first :: rest ->
+              let rec attach = function
+                | [] -> [ ("", " " ^ first) ]
+                | [ last ] -> [ (last, " " ^ first) ]
+                | line :: lines -> (line, "") :: attach lines
+              in
+              attach title_lines @ List.map (fun line -> ("", line)) rest)
     in
-    let used =
-      title_col + text_width title_visible + text_width description_visible
-    in
-    let gap =
-      max 0
-        (box_width - dialog_list_inset + item.footer_overhang
-        - text_width footer_text - used)
-    in
-    dialog_line
-      [
-        (1, styled ?color state ~fg:theme.text_formfield.focused ~bg:row_bg bar);
-        (1, styled ?color state ~bg:row_bg " ");
-        (1, styled ?color state ~fg:marker_fg ~bg:row_bg ~bold:marker_bold marker);
-        (1, styled ?color state ~bg:row_bg " ");
-        ( text_width title_visible,
-          styled ?color state ~fg:title_fg ~bg:row_bg
-            ~bold:(active && not state.new_designs) title_visible );
-        ( text_width description_visible,
-          styled ?color state ~fg:secondary_fg ~bg:row_bg description_visible );
-        (gap, styled ?color state ~bg:row_bg (String.make gap ' '));
-        ( text_width footer_text,
-          styled ?color state ~fg:footer_fg ~bg:row_bg
-            ~bold:item.footer_bold footer_text );
-      ]
+    let height = max (List.length text_lines) (List.length footer_lines) in
+    List.init height (fun i ->
+        let title_line, description_line =
+          match List.nth_opt text_lines i with
+          | Some pair -> pair
+          | None -> ("", "")
+        in
+        let footer_text =
+          if footer_visible ~active item then
+            Option.value (List.nth_opt footer_lines i) ~default:""
+          else ""
+        in
+        let title_visible = truncate (max 0 title_budget) title_line in
+        let description_visible =
+          let budget = title_budget - text_width title_visible in
+          if budget <= 0 then "" else truncate budget description_line
+        in
+        let used =
+          title_col + text_width title_visible + text_width description_visible
+        in
+        (* the footer cell is as wide as its widest line; shorter
+           lines sit at its left, not right-aligned *)
+        let gap =
+          max 0
+            (box_width - dialog_list_inset + item.footer_overhang
+            - footer_width - used)
+        in
+        dialog_line
+          [
+            ( 1,
+              styled ?color state
+                ~fg:(Option.value item.row_bg ~default:theme.text_formfield.focused)
+                ~bg:row_bg (if i = 0 then bar else " ") );
+            (1, styled ?color state ~bg:row_bg " ");
+            ( 1,
+              styled ?color state ~fg:marker_fg ~bg:row_bg
+                ~bold:(marker_bold && i = 0)
+                (if i = 0 then marker else " ") );
+            (1, styled ?color state ~bg:row_bg " ");
+            ( text_width title_visible,
+              styled ?color state ~fg:title_fg ~bg:row_bg
+                ~bold:(active && not state.new_designs) title_visible );
+            ( text_width description_visible,
+              styled ?color state ~fg:secondary_fg ~bg:row_bg description_visible );
+            (gap, styled ?color state ~bg:row_bg (String.make gap ' '));
+            ( text_width footer_text,
+              styled ?color state ~fg:footer_fg ~bg:row_bg
+                ~bold:item.footer_bold footer_text );
+            ( max 0 (footer_width - text_width footer_text),
+              styled ?color state ~bg:row_bg
+                (String.make (max 0 (footer_width - text_width footer_text)) ' ') );
+          ])
   in
   let list_lines =
     let options = visible_options state in
@@ -2809,31 +2917,31 @@ let render_lines ?color ?(frame = 0) ?(animations = true) ~width ~height
            else theme.text_muted)
           false;
       ]
-    else begin
-      let index = ref 0 in
-      (* thousands of model options: tail-recursive row building,
+    else
+      (* thousands of model options: tail-recursive line building,
          the List.concat_map/List.map form overflowed small
          thread stacks *)
-      grouped state
+      entries state
       |> List.fold_left
-           (fun acc (category, items) ->
-             let header_lines =
-               if category = "" then []
-               else
-                 (if !index = 0 then [] else [ dialog_line [] ])
-                 @ [ inset_line category theme.text_muted true ]
+           (fun acc entry ->
+             let lines =
+               match entry with
+               | Category (category, first) ->
+                   (if first then [] else [ dialog_line [] ])
+                   @ List.map
+                       (fun line -> inset_line line theme.text_muted true)
+                       (String.split_on_char '\n' category)
+               | Option_row (index, item) -> row index item
+               | Detail_line detail ->
+                   [
+                     inset_line
+                       (truncate_middle_chars (max 1 (box_width - 12)) detail)
+                       theme.text_muted false;
+                   ]
              in
-             let rows =
-               items
-               |> Tui_util.map_tail (fun item ->
-                      let line = row !index item in
-                      incr index;
-                      line)
-             in
-             List.rev_append (List.rev_append header_lines rows) acc)
+             List.rev_append lines acc)
            []
       |> List.rev
-    end
   in
   let footer_lines =
     match (state.buttons, state.footer_text, effective_footer_actions state) with
