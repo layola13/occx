@@ -588,19 +588,21 @@ let append_history state (entry : history_entry) =
     { state with history; history_index = 0; draft = None }
 
 (* usePromptHistory.move: index 0 is the live draft, -1 the newest entry.
-   Moving while the shown entry was edited is refused. *)
+   Moving while the shown entry was edited is refused. Only [next]
+   is bounds-checked: a stale index past the oldest entry (the
+   history shrank under it) reads entries.at(index) as undefined,
+   so a non-empty prompt is refused but an empty one steps back
+   into range instead of sticking forever. *)
 let history_move state direction =
   let next = state.history_index + direction in
-  if
-    next < -List.length state.history || next > 0
-    || state.history_index < -List.length state.history
-  then None
+  if next < -List.length state.history || next > 0 then None
   else if
     state.history_index < 0
     && state.text <> ""
-    && (List.nth state.history
-          (List.length state.history + state.history_index))
-         .text
+    && (let at = List.length state.history + state.history_index in
+        match if at < 0 then None else List.nth_opt state.history at with
+        | Some entry -> entry.text
+        | None -> "")
        <> state.text
   then None
   else
@@ -1407,9 +1409,18 @@ let directory_options candidates query =
    "~", under home "~/rel", anything else the absolute path. *)
 let directory_recent_value ~home directory =
   (* path.relative resolves both sides first: "/home/u/./src"
-     is "~/src", "/home/u/../x" is outside and stays as stored *)
-  let home = normalize_posix_path home in
-  let resolved = normalize_posix_path directory in
+     is "~/src", "/home/u/../x" is outside and stays as stored.
+     A relative (or empty) side resolves against the cwd, so
+     home "." with directory "src" is "~/src", while an empty
+     home never swallows an absolute directory. *)
+  let resolve path =
+    normalize_posix_path
+      (if Filename.is_relative path then
+         Filename.concat (Sys.getcwd ()) path
+       else path)
+  in
+  let home = resolve home in
+  let resolved = resolve directory in
   if resolved = home then "~"
   else if
     String.length resolved > String.length home
@@ -1900,13 +1911,15 @@ let autocomplete_complete state =
           (* expandDirectory: displayText is (value ?? display)
              .trimEnd() first -- a recent directory whose name
              ends in whitespace expands without it -- then the
-             directory branch adds a trailing separator,
-             selection reset; the caller's refresh recomputes
-             the listing for the new query *)
+             directory branch adds a trailing path.sep (a
+             backslash on Windows, unlike the reference branch's
+             fixed "/"), selection reset; the caller's refresh
+             recomputes the listing for the new query *)
           let value = trim_end_unicode opt.value in
+          let sep = String.make 1 Platform.path_sep in
           let path =
-            if String.ends_with ~suffix:"/" value then value
-            else value ^ "/"
+            if String.ends_with ~suffix:sep value then value
+            else value ^ sep
           in
           let state = replace state ac.index state.cursor path in
           ({ state with autocomplete = Some { ac with selected = 0; confirming = None } }, Continue)
