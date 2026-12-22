@@ -12246,6 +12246,7 @@ let step_connect_mouse state view kind ~x ~y =
               | Tui_dialog.Mouse_close -> (close_connect state, Continue)
               | Tui_dialog.Mouse_select _ ->
                   step_connect_view state view Tui_dialog.Enter
+              | Tui_dialog.Mouse_button _ -> (state, Continue)
               | Tui_dialog.Mouse_footer index -> (
                   match
                     (if index < 0 then None
@@ -12363,7 +12364,8 @@ let step_connect_mouse state view kind ~x ~y =
                           (close_connect state, Continue)
                       | Tui_dialog.Mouse_select _ ->
                           step_connect_form state form Tui_dialog.Enter
-                      | Tui_dialog.Mouse_footer _ -> (state, Continue))))
+                      | Tui_dialog.Mouse_footer _ -> (state, Continue)
+                      | Tui_dialog.Mouse_button _ -> (state, Continue))))
           | None ->
               if
                 field.field_type = "string" && field.options <> []
@@ -14670,13 +14672,15 @@ let render_lines_base ?color ~width ~height state =
       (* z-order: diff viewer 2500 < toast 2600 < dialog 3000
          (ui/toast.tsx); dialog panels below keep toast hidden *)
       Tui_screens.overlay_toast ~theme:(tui state).Tui.theme
-        ~color_enabled:(tui state).Tui.color_enabled ~width
+        ~color_enabled:(tui state).Tui.color_enabled
+        ~hovered:state.toast_hovered ~width
         state.toast_queue (diff_panel_lines ~width ~height state)
   | Some (Plugins, _) -> plugins_panel_lines ~width ~height state
   | Some (Stats, _) -> stats_panel_lines ~width ~height state
   | Some (Terminal, _) ->
       Tui_screens.overlay_toast ~theme:(tui state).Tui.theme
-        ~color_enabled:(tui state).Tui.color_enabled ~width
+        ~color_enabled:(tui state).Tui.color_enabled
+        ~hovered:state.toast_hovered ~width
         state.toast_queue (terminal_panel_lines ~width ~height state)
   | Some (_, panel) -> Tui_dialogs.render_panel_lines ~width ~height panel
   | None -> (
@@ -14857,7 +14861,8 @@ let render_lines_base ?color ~width ~height state =
       in
       let lines =
         Tui_screens.overlay_toast ~theme:(tui state).Tui.theme
-          ~color_enabled:(tui state).Tui.color_enabled ~width
+          ~color_enabled:(tui state).Tui.color_enabled
+          ~hovered:state.toast_hovered ~width
           state.toast_queue lines
       in
       let lines =
@@ -16859,6 +16864,8 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                         ->
                           [ ("  no  ", `Workspace "no");
                             ("  yes  ", `Workspace "yes") ]
+                      | Alert when new_designs state ->
+                          [ ("ok enter", `Key 'M') ]
                       | Alert -> [ ("   ok   ", `Key 'M') ]
                       | Export_options when not (new_designs state) ->
                           [ ((I18n.tr "Copy"), `Export "copy");
@@ -17083,6 +17090,11 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    select_dialog
                      { state with dialog = Some (dialog_kind, dialog) }
                      dialog_kind value
+               | Tui_dialog.Mouse_button _ ->
+                   (* DialogButtons belong to the plugin dialog;
+                      its answer is owned by the wiring wait loop *)
+                   ( { state with dialog = Some (dialog_kind, dialog) },
+                     Continue )
                | Tui_dialog.Mouse_footer index -> (
                    let state =
                      { state with dialog = Some (dialog_kind, dialog) }

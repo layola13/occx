@@ -1957,82 +1957,130 @@ let toast_variant_color theme = function
   | Toast_warning -> theme.Tui_theme.text_feedback_warning.base
   | Toast_error -> theme.Tui_theme.text_feedback_error.base
 
-(* ToastSurface: absolute top=1 right=2, maxWidth min(60, width-6),
-   SplitBorder ┃ both sides in the variant color, padding 2/1 on
-   background.raised.high, affordance › label or x, +N more.
-   Returns (row, col, lines) to overlay, or None. *)
-let toast_overlay ?(theme = Tui_theme.default) ?(color_enabled = true) ~width
-    state =
+(* ToastSurface: absolute top=1 right=2, maxWidth min(60, width-6)
+   but shrink-to-content, SplitBorder ┃ both sides in the variant
+   color, padding 2/1 on background.raised.high, title row with
+   marginBottom 1, pending with marginTop 1, affordance › label or
+   x at marginLeft 2 (muted; hovered action.primary, bold only with
+   an action). An empty title is falsy in the original <Show>, so
+   it renders the no-title form. Same geometry as
+   Tui_pixel.toast_image. Returns (row, col, lines), or None. *)
+let toast_overlay ?(theme = Tui_theme.default) ?(color_enabled = true)
+    ?(hovered = false) ~width state =
   match state.current with
   | None -> None
   | Some toast ->
       let max_width = min 60 (width - 6) in
       if max_width < 8 then None
       else
-        let inner = max_width - 2 (* borders *) - 4 (* padding *) in
+        let title =
+          match toast.toast_title with Some "" -> None | title -> title
+        in
         let affordance =
           match toast.action_label with
           | Some label -> "› " ^ label
           | None -> "x"
         in
+        let affordance_w = Tui.text_width affordance in
+        let max_inner = max_width - 6 (* borders + padding *) in
+        let message_lines =
+          wrap_words
+            (match title with
+             | Some _ -> max_inner
+             | None -> max 1 (max_inner - affordance_w - 2))
+            toast.message
+        in
+        let title_w =
+          match title with
+          | Some title -> Tui.text_width title + 2 + affordance_w
+          | None -> 0
+        in
+        let message_w =
+          message_lines |> List.map Tui.text_width |> List.fold_left max 0
+        in
+        let inner =
+          min max_inner
+            (max title_w
+               (match title with
+                | Some _ -> message_w
+                | None -> message_w + 2 + affordance_w))
+        in
+        let inner = max inner (min max_inner (affordance_w + 2)) in
         let styled = Tui_theme.style ~enabled:color_enabled in
         let bg = theme.background_raised_high in
         let border =
           styled ~fg:(toast_variant_color theme toast.variant) ~bg "┃"
         in
-        let row text fg bold =
-          let visible = Tui.truncate inner text in
-          border
-          ^ styled ~bg "  "
-          ^ styled ~fg ~bg ~bold visible
-          ^ styled ~bg
-              (String.make (max 0 (inner - Tui.text_width visible)) ' ')
+        let affordance_styled =
+          styled
+            ~fg:
+              (if hovered then theme.text_action_primary.base
+               else theme.text_muted)
+            ~bg ~bold:(hovered && toast.action_label <> None) affordance
+        in
+        let row segments =
+          let visible =
+            List.fold_left (fun acc (w, _) -> acc + w) 0 segments
+          in
+          border ^ styled ~bg "  "
+          ^ String.concat "" (List.map snd segments)
+          ^ styled ~bg (String.make (max 0 (inner - visible)) ' ')
           ^ styled ~bg "  " ^ border
         in
-        let blank = row "" theme.text_base false in
+        let text_row text fg bold =
+          let visible = Tui.truncate inner text in
+          row [ (Tui.text_width visible, styled ~fg ~bg ~bold visible) ]
+        in
+        let blank = row [] in
+        let content_row left left_w fg bold =
+          let gap = max 2 (inner - left_w - affordance_w) in
+          row
+            [
+              (left_w, styled ~fg ~bg ~bold left);
+              (gap, styled ~bg (String.make gap ' '));
+              (affordance_w, affordance_styled);
+            ]
+        in
         let body =
-          match toast.toast_title with
+          match title with
           | Some title ->
-              let gap =
-                max 1
-                  (inner - Tui.text_width title
-                   - Tui.text_width affordance - 2)
+              let shown =
+                Tui.truncate (max 0 (inner - affordance_w - 2)) title
               in
-              let title_line =
-                Tui.truncate (inner - Tui.text_width affordance - 2) title
-                ^ String.make gap ' ' ^ "  " ^ affordance
-              in
-              row title_line theme.text_base true
-              :: (wrap_words inner toast.message
-                  |> List.map (fun line -> row line theme.text_base false))
-          | None ->
-              let text_width = max 1 (inner - Tui.text_width affordance - 2) in
-              (match wrap_words text_width toast.message with
-               | [] -> [ row affordance theme.text_muted false ]
-               | first :: rest ->
-                   let gap =
-                     max 2
-                       (inner - Tui.text_width first
-                        - Tui.text_width affordance)
-                   in
-                   row (first ^ String.make gap ' ' ^ affordance)
-                     theme.text_base false
-                   :: List.map (fun line -> row line theme.text_base false) rest)
+              content_row shown (Tui.text_width shown) theme.text_base true
+              :: blank
+              :: List.map
+                   (fun line -> text_row line theme.text_base false)
+                   message_lines
+          | None -> (
+              match message_lines with
+              | [] -> [ content_row "" 0 theme.text_base false ]
+              | first :: rest ->
+                  content_row first (Tui.text_width first) theme.text_base
+                    false
+                  :: List.map
+                       (fun line -> text_row line theme.text_base false)
+                       rest)
         in
         let pending =
           let count = toast_pending state in
           if count > 0 then
-            [ row ("+" ^ string_of_int count ^ " more") theme.text_muted false ]
+            [
+              blank;
+              text_row
+                ("+" ^ string_of_int count ^ " more")
+                theme.text_muted false;
+            ]
           else []
         in
         let lines = blank :: body @ pending @ [ blank ] in
-        let box_width = max_width in
+        let box_width = inner + 6 in
         Some (1, max 0 (width - 2 - box_width), lines)
 
 (* overlay toast lines onto rendered screen lines (z 2600: above
    content, below dialogs — caller skips it while a dialog is open) *)
-let overlay_toast ?theme ?color_enabled ~width state lines =
-  match toast_overlay ?theme ?color_enabled ~width state with
+let overlay_toast ?theme ?color_enabled ?hovered ~width state lines =
+  match toast_overlay ?theme ?color_enabled ?hovered ~width state with
   | None -> lines
   | Some (row, col, toast_lines) ->
       lines

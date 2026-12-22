@@ -686,6 +686,12 @@ let toast_image ?(hovered = false) ~theme ~width state =
   match state.Tui_screens.current with
   | None -> None
   | Some toast ->
+      (* <Show when={title}>: an empty title is falsy, no title row *)
+      let toast =
+        if toast.toast_title = Some "" then
+          { toast with Tui_screens.toast_title = None }
+        else toast
+      in
       let max_width = min 60 (width - 6) in
       if max_width < 8 then None
       else
@@ -3226,7 +3232,9 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
   in
   let lay = Tui_dialog.layout ~width ~height state in
   let bw = lay.box_width in
-  let list_inset = Tui_dialog.dialog_list_inset in
+  (* generic confirm/alert/prompt/show dialogs keep DIALOG_INSET;
+     select dialogs line up with the list gutter *)
+  let list_inset = Tui_dialog.inset_of state in
   let inner = max 0 (bw - (2 * list_inset)) in
   let inset_row img =
     exact ~bg ~width:bw ~height:(I.height img)
@@ -3264,7 +3272,14 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
         header_image ~new_designs ~theme ~width:inner state.title
       in
       let description =
-        match if new_designs then state.description else None with
+        (* body message renders in the list area below; a prompt
+           description is always shown, a select header
+           description only under new designs *)
+        match
+          if Tui_dialog.body_message state <> None then None
+          else if state.hide_list || new_designs then state.description
+          else None
+        with
         | Some text ->
             [ paragraph ~fg:theme.text_muted ~bg ~width:inner text ]
         | None -> []
@@ -3427,7 +3442,12 @@ let select_image ?base ?(new_designs = true) ~theme ~width ~height
              ])
   in
   let list =
-    if state.hide_list then fill ~width:bw ~height:0 bg
+    if state.hide_list then
+      match Tui_dialog.body_message state with
+      | Some text ->
+          inset_row
+            (paragraph ~fg:theme.text_muted ~bg ~width:inner text)
+      | None -> fill ~width:bw ~height:0 bg
     else if entry_images = [] then
       let message =
         Tui_dialog.empty_message state
