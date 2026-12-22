@@ -2676,7 +2676,7 @@ let message_row_starts_of state =
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
     ~width:(transcript_width_of state)
-    (Session.history tui.Tui.session)
+    (fst (Tui_live.visible_history tui))
 
 let group_summary_rows_of state =
   let tui = tui state in
@@ -2703,7 +2703,7 @@ let group_summary_rows_of state =
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
     ~width:(transcript_width_of state)
-    (Session.history tui.Tui.session)
+    (fst (Tui_live.visible_history tui))
 
 (* anchors.ts registry for the current transcript, same render
    arguments as the summary rows *)
@@ -2733,7 +2733,7 @@ let timeline_anchors_of state =
     ~diff_view:(diff_view_of_setting state)
     ~diff_wrap:(diff_wrap_of_setting state)
     ~width:(transcript_width_of state)
-    (Session.history tui.Tui.session)
+    (fst (Tui_live.visible_history tui))
 
 let compaction_expanded_of state message_id =
   let tui = tui state in
