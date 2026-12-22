@@ -244,6 +244,7 @@ type state = {
   screen_scroll : int;
   transcript_offset : int option;
   latest_hovered : bool; (* session-jump-to-latest hover *)
+  stuck_hovered : bool; (* sticky group header hover *)
   (* routes/session scrollbox: None = sticky bottom, Some n =
      n lines from the transcript top (independent scroll state) *)
   update_active : int;
@@ -1358,6 +1359,22 @@ let sidebar_config_hide state =
       | _ -> false)
   | None -> false
 
+(* config session.submit_scroll: "keep" leaves the reader where
+   they are on submit instead of jumping to the latest
+   (scroll.rs follow_submits; default "bottom") *)
+let submit_scroll_keep state =
+  match
+    List.find_opt
+      (fun (setting : Tui_dialogs.setting) ->
+        setting.path = [ "session"; "submit_scroll" ])
+      Tui_dialogs.settings
+  with
+  | Some setting -> (
+      match state.settings_stored setting with
+      | Some (Tui_dialogs.SString "keep") -> true
+      | _ -> false)
+  | None -> false
+
 (* config.animations ?? true (routes/session/sidebar.tsx) *)
 let animations_stored settings_stored =
   match
@@ -2309,6 +2326,7 @@ let create ?(width = 80) ?(height = 24) ?sidebar ?tabs ?composer
       screen_scroll = 0;
       transcript_offset = None;
       latest_hovered = false;
+      stuck_hovered = false;
       update_active = 0;
       image_index = 0;
       image_failed = false;
@@ -3052,6 +3070,51 @@ let group_summary_rows_of state =
     ~width:(transcript_width_of state)
     (fst (Tui_live.visible_history tui))
 
+let group_summary_spans_of state =
+  let tui = tui state in
+  Tui_message.group_summary_spans ~color:false ~theme:tui.Tui.theme
+    ?model_name:
+      (if tui.Tui.model_label <> "" then Some tui.Tui.model_label
+       else None)
+    ~thinking:(if tui.Tui.thinking_show then Tui_message.Show else Hide)
+    ~tps:tui.Tui.tps_show
+    ~verbosity:(Tui_message.verbosity_of_string tui.Tui.session_verbosity)
+    ~grouping:
+      (if tui.Tui.session_grouping_auto then Tui_message.Grouping_auto
+       else Tui_message.Grouping_none)
+    ~markdown:
+      (if tui.Tui.session_markdown_source then Tui_message.Source
+       else Tui_message.Rendered)
+    ~expanded_groups:state.live.expanded_reasoning_groups
+    ~compaction_fold:tui.Tui.compaction_fold
+    ?find:(find_view_of state)
+    ~subagent_costs:(subagent_costs_of state)
+    ~model_names:(model_names_of state)
+    ~subagent_running:(subagent_running_of state)
+    ~frame:state.live.frame
+    ~diff_view:(diff_view_of_setting state)
+    ~diff_wrap:(diff_wrap_of_setting state)
+    ~width:(transcript_width_of state)
+    (fst (Tui_live.visible_history tui))
+
+(* grouping.rs Stuck + list.rs update_stuck: the top-level open
+   group/compaction whose header is above the viewport's first
+   history row while its body reaches into it. Its header copy
+   paints over the first transcript line; a click (or
+   session.group.collapse) closes it. *)
+let stuck_header_of state =
+  if is_home state then None
+  else
+    let _, _, _, offset = transcript_geometry state in
+    let top = offset - 1 in
+    if top <= 0 then None
+    else
+      group_summary_spans_of state
+      |> List.find_opt (fun (span : Tui_message.summary_span) ->
+             span.span_level = 0 && span.span_expanded
+             && span.span_offset < top
+             && span.span_offset + span.span_height > top)
+
 (* anchors.ts registry for the current transcript, same render
    arguments as the summary rows *)
 let timeline_anchors_of state =
@@ -3175,6 +3238,27 @@ let toggle_group state key =
   in
   anchor_after_toggle ~before:state ~after ~header_key:key
     ~compaction:false ~expanded
+
+(* list.rs unstick: closing the group/compaction the sticky
+   first line shows moves the view to its real header first, so
+   the header lands on that line as the body goes. *)
+let collapse_stuck state =
+  match stuck_header_of state with
+  | None -> state
+  | Some span ->
+      let state =
+        { (set_offset state (span.span_offset + 1)) with
+          stuck_hovered = false
+        }
+      in
+      if
+        String.length span.span_key > 11
+        && String.sub span.span_key 0 11 = "compaction:"
+      then
+        toggle_compaction state
+          (String.sub span.span_key 11
+             (String.length span.span_key - 11))
+      else toggle_group state span.span_key
 
 (* The fold effect: a summary that folds on its own (verbosity
    drop, completion landing on reload) leaves the reader inside
@@ -3386,77 +3470,107 @@ let forget_tab_scroll state session_id =
 
 (* --- Find actions (routes/session find state machine) --- *)
 
-(* centerFind: the match row centered in the viewport. The row
-   is located in the message's rendered lines (the occurrence-th
-   case-insensitive hit in plain text); a match the markdown
-   concealed falls back to the message start. *)
+(* centerFind: the match row centered in the viewport. The
+   occurrence counts inside its own part only (find_view.rs
+   locates the row in the part's widget): counting across the
+   whole message lands on an earlier part's match when a later
+   text part holds the current one, and tool/reasoning lines
+   are not searchable at all. The part's anchor gives its top;
+   a part with no mounted anchor (folded inside a group) falls
+   back to the message start. *)
 let center_find_match state (m : Tui_find.match_) =
-  let starts = message_row_starts_of state in
-  match
-    List.find_map
-      (fun (id, start, _) -> if id = m.message_id then Some start else None)
-      starts
-  with
+  let tui = tui state in
+  let message =
+    List.find_opt
+      (fun message -> Message.id message = m.message_id)
+      (Session.history tui.Tui.session)
+  in
+  match message with
   | None -> state
-  | Some start ->
-      let tui = tui state in
-      let message =
-        List.find_opt
-          (fun message -> Message.id message = m.message_id)
-          (Session.history tui.Tui.session)
+  | Some message ->
+      let width = transcript_width_of state in
+      let mode =
+        if tui.Tui.session_markdown_source then Tui_message.Source
+        else Tui_message.Rendered
       in
-      let row_in_message =
+      let part_lines =
         match message with
-        | None -> 0
-        | Some message ->
-            let lines =
-              Tui_message.message_lines ~color:false ~theme:tui.Tui.theme
-                ~animations:(animations_enabled state)
-                ~thinking:
-                  (if tui.Tui.thinking_show then Tui_message.Show
-                   else Hide)
-                ~verbosity:
-                  (Tui_message.verbosity_of_string
-                     tui.Tui.session_verbosity)
-                ~grouping:
-                  (if tui.Tui.session_grouping_auto then
-                     Tui_message.Grouping_auto
-                   else Tui_message.Grouping_none)
-                ~markdown:
-                  (if tui.Tui.session_markdown_source then
-                     Tui_message.Source
-                   else Tui_message.Rendered)
-                ~expanded_groups:state.live.expanded_reasoning_groups
-                ~compaction_fold:tui.Tui.compaction_fold
-                ?find:(find_view_of state)
-                ~subagent_costs:(subagent_costs_of state)
-                ~model_names:(model_names_of state)
-                ~subagent_running:(subagent_running_of state)
-                ~frame:state.live.frame
-                ~diff_view:(diff_view_of_setting state)
-                ~diff_wrap:(diff_wrap_of_setting state)
-                ~width:(transcript_width_of state) message
+        | Message.Assistant { content; _ } ->
+            let ordinal =
+              if
+                String.length m.part_id > 5
+                && String.sub m.part_id 0 5 = "text:"
+              then
+                int_of_string_opt
+                  (String.sub m.part_id 5 (String.length m.part_id - 5))
+              else None
             in
-            let needle = Tui_find.pattern state.find_query in
-            let seen = ref 0 in
-            let found = ref None in
-            List.iteri
-              (fun i line ->
-                if !found = None then
-                  let count = Tui_find.count_in line needle in
-                  if !seen + count > m.occurrence then found := Some i
-                  else seen := !seen + count)
-              lines;
-            Option.value !found ~default:0
+            let texts =
+              List.filter_map
+                (function
+                  | Message.Text { text; _ } -> Some text | _ -> None)
+                content
+            in
+            (match Option.bind ordinal (List.nth_opt texts) with
+             | Some text ->
+                 Tui_message.text_part_lines ~color:false
+                   ~theme:tui.Tui.theme ~mode ~width text
+             | None -> [])
+        | Message.User _ ->
+            Tui_message.user_lines ~color:false ~theme:tui.Tui.theme
+              ~width message
+        | Message.Compaction { status; _ } ->
+            let summary =
+              match status with
+              | Message.Compaction_completed { summary; _ } -> summary
+              | Message.Compaction_failed { error; _ }
+                when error.type_ <> "aborted" ->
+                  error.message
+              | _ -> ""
+            in
+            (* divider + blank above the summary body *)
+            "" :: ""
+            :: Tui_message.indent3
+                 (Tui_message.markdown_lines ~color:false
+                    ~theme:tui.Tui.theme ~mode
+                    ~width:(max 1 (width - 3))
+                    (String.trim summary))
+        | _ -> []
+      in
+      let needle = Tui_find.pattern state.find_query in
+      let seen = ref 0 in
+      let found = ref None in
+      List.iteri
+        (fun i line ->
+          if !found = None then
+            let count = Tui_find.count_in line needle in
+            if !seen + count > m.occurrence then found := Some i
+            else seen := !seen + count)
+        part_lines;
+      let row_in_part = Option.value !found ~default:0 in
+      let base =
+        match
+          List.find_opt
+            (fun (anchor : Tui_message.timeline_anchor) ->
+              anchor.anchor_target
+              = Tui_message.Anchor_part
+                  { message_id = m.message_id; part_id = m.part_id })
+            (timeline_anchors_of state)
+        with
+        | Some anchor -> anchor.anchor_row + 1 + row_in_part
+        | None -> (
+            match
+              List.find_map
+                (fun (id, start, _) ->
+                  if id = m.message_id then Some start else None)
+                (message_row_starts_of state)
+            with
+            | Some start -> start + 1
+            | None -> 0)
       in
       let total, view, _, _ = transcript_geometry state in
       let content = total - state.navigation_slack in
-      let top =
-        max 0
-          (min
-             (start + 1 + row_in_message - (view / 2))
-             (content - view))
-      in
+      let top = max 0 (min (base - (view / 2)) (content - view)) in
       align_message state m.message_id top
 
 (* revealFind: Find's current match holds its compaction open
@@ -4741,8 +4855,15 @@ let palette_dialog_of state ?(filter = "") ?remote_session
          Tui_dialogs.settings)
     ~has_compaction_fold:
       (tui.Tui.compaction_fold
-       && List.exists Tui_message.compaction_can_fold
-            (Session.history tui.Tui.session))
+       &&
+       let _, view, _, offset = transcript_geometry state in
+       group_summary_spans_of state
+       |> List.exists (fun (span : Tui_message.summary_span) ->
+              String.length span.span_key > 11
+              && String.sub span.span_key 0 11 = "compaction:"
+              && span.span_offset + 1 < offset + view
+              && span.span_offset + span.span_height + 1 > offset))
+    ~has_stuck_group:(stuck_header_of state <> None)
     ~has_session_find:
       (state.screens.experiments_flag_enabled "session-find")
     ~has_highlights:(state.screens.highlights_items <> [])
@@ -6651,7 +6772,10 @@ let admit_pending ?(mentions = []) state ~delivery ~text ~files =
     }
   in
   !pending_admit_hook entry;
-  { (clear_message_navigation state) with queued = state.queued @ [ entry ]; transcript_offset = None }
+  if submit_scroll_keep state then
+    { state with queued = state.queued @ [ entry ] }
+  else
+    { (clear_message_navigation state) with queued = state.queued @ [ entry ]; transcript_offset = None }
 
 (* Command dispatch: commands this layer can perform itself
    (dialogs, sidebar, composer, theme, exit, editor) are done;
@@ -7619,6 +7743,13 @@ let rec dispatch_command state command =
       in
       let boundaries = List.filter_map boundary history in
       let _, _, _, offset = transcript_metrics state in
+      let from_scroll_top () =
+        if forward then
+          List.find_opt (fun (_, y, _) -> y > offset) boundaries
+        else
+          List.rev boundaries
+          |> List.find_opt (fun (_, y, _) -> y < offset)
+      in
       let target =
         match state.navigation_message with
         | Some current -> (
@@ -7630,13 +7761,12 @@ let rec dispatch_command state command =
             match index 0 boundaries with
             | Some i ->
                 List.nth_opt boundaries (if forward then i + 1 else i - 1)
-            | None -> None)
-        | None ->
-            if forward then
-              List.find_opt (fun (_, y, _) -> y > offset) boundaries
-            else
-              List.rev boundaries
-              |> List.find_opt (fun (_, y, _) -> y < offset)
+            (* navigation.rs find_boundary: a pinned message that
+               is no longer a boundary (a Find/timeline jump to a
+               compaction, a verbosity change) falls back to
+               searching from the scroll top *)
+            | None -> from_scroll_top ())
+        | None -> from_scroll_top ()
       in
       (match target with
        | Some (message_id, _, top) ->
@@ -8189,27 +8319,45 @@ let rec dispatch_command state command =
       let tui = tui state in
       if not tui.Tui.compaction_fold then (close_dialog state, Continue)
       else
+        (* list.rs compaction(): the lowest foldable compaction
+           intersecting the viewport -- body on screen counts,
+           not only its divider row; the sticky copy closes
+           through unstick *)
         let _, view, _, offset = transcript_metrics state in
         let shown =
-          group_summary_rows_of state
-          |> List.filter (fun (key, row) ->
-                 String.length key > 11
-                 && String.sub key 0 11 = "compaction:"
-                 && row + 1 >= offset && row + 1 < offset + view)
+          group_summary_spans_of state
+          |> List.filter (fun (span : Tui_message.summary_span) ->
+                 String.length span.span_key > 11
+                 && String.sub span.span_key 0 11 = "compaction:"
+                 && span.span_offset + 1 < offset + view
+                 && span.span_offset + span.span_height + 1 > offset)
           |> List.fold_left
-               (fun best (key, row) ->
+               (fun best (span : Tui_message.summary_span) ->
                  match best with
-                 | Some (_, best_row) when best_row >= row -> best
-                 | _ -> Some (key, row))
+                 | Some (best_span : Tui_message.summary_span)
+                   when best_span.span_offset >= span.span_offset ->
+                     best
+                 | _ -> Some span)
                None
         in
         (match shown with
          | None -> (close_dialog state, Continue)
-         | Some (key, _) ->
-             let message_id =
-               String.sub key 11 (String.length key - 11)
-             in
-             (close_dialog (toggle_compaction state message_id), Continue))
+         | Some span -> (
+             match stuck_header_of state with
+             | Some stuck when stuck.span_key = span.span_key ->
+                 (close_dialog (collapse_stuck state), Continue)
+             | _ ->
+                 let message_id =
+                   String.sub span.span_key 11
+                     (String.length span.span_key - 11)
+                 in
+                 ( close_dialog (toggle_compaction state message_id),
+                   Continue )))
+  | "session.group.collapse" ->
+      (* scroll.rs session.group.collapse (palette only): close
+         the open group/compaction the sticky first line shows;
+         disabled (no-op) while no header is stuck *)
+      (close_dialog (collapse_stuck state), Continue)
   | "session.page.up" ->
       let _, view, _, _ = transcript_metrics state in
       (move_transcript state (-(max 1 (view / 2))), Continue)
@@ -9245,8 +9393,15 @@ let submit_prompt_inner ?(files = []) ?(mentions = []) ?(admit = true) state tex
         text
     in
     (* submitting re-sticks the transcript to the bottom
-       (routes/session toBottom on submit) *)
-    ({ (clear_message_navigation state) with live; transcript_offset = None }, Submit text)
+       (routes/session toBottom on submit), unless
+       session.submit_scroll is "keep" *)
+    ( (if submit_scroll_keep state then { state with live }
+       else
+         { (clear_message_navigation state) with
+           live;
+           transcript_offset = None
+         }),
+      Submit text )
   end
 
 (* typed slash command (autocomplete dismissed, pasted, or with
@@ -14079,6 +14234,47 @@ let content_lines_inner ?color ~width ~height state =
           ~width ~height:body_height ~offset:state.transcript_offset
           state.live
       in
+      (* grouping.rs Stuck: while an open group's/compaction's
+         header is above the view and its body reaches into it,
+         a copy of the header paints over the first transcript
+         line on a raised surface (a step higher on hover) with
+         a rule after the label *)
+      let body =
+        match (stuck_header_of state, body) with
+        | Some span, _first :: rest when body_height > 0 ->
+            let header =
+              Tui_live.transcript_body_window ?color
+                ~diff_view:(diff_view_of_setting state)
+                ~diff_wrap:(diff_wrap_of_setting state)
+                ?find:(find_view_of state)
+                ~subagent_costs:(subagent_costs_of state)
+                ~model_names:(model_names_of state)
+                ~subagent_running:(subagent_running_of state)
+                ~width ~height:1
+                ~offset:(Some (span.span_offset + 1))
+                state.live
+              |> (function line :: _ -> line | [] -> "")
+            in
+            let theme = (tui state).Tui.theme in
+            let surface =
+              if state.stuck_hovered then
+                theme.Tui_theme.background_raised_max
+              else theme.Tui_theme.background_raised_high
+            in
+            let header = Tui.truncate width header in
+            let header_width = Tui.text_width header in
+            let tail =
+              if header_width < width - 1 then
+                " "
+                ^ styled ?color state ~fg:theme.Tui_theme.border_base
+                    (String.concat ""
+                       (List.init (width - header_width - 1) (fun _ ->
+                            "\u{2500}")))
+              else String.make (max 0 (width - header_width)) ' '
+            in
+            styled ?color state ~bg:surface (header ^ tail) :: rest
+        | _ -> body
+      in
       (* prompt row: body + jump row + composer.top + dock +
          composer (bottom layout above) *)
       let prompt_start =
@@ -15673,6 +15869,7 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
         && next.toast_queue == state.toast_queue
         && next.update_hovered = state.update_hovered
         && next.latest_hovered = state.latest_hovered
+        && next.stuck_hovered = state.stuck_hovered
         && next.go_selected = state.go_selected
         && next.workspace_changes_active
            = state.workspace_changes_active
@@ -16060,9 +16257,23 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
              (render_lines ~color:false ~width:w ~height:h state)
              ~x ~y
       in
+      let stuck_hit =
+        state.dialog = None && state.panel = None
+        && state.connect_view = None && not (is_home state)
+        &&
+        let layout = layout_of ~width:w state in
+        let strip = if layout.tabs_horizontal then 1 else 0 in
+        y = strip
+        && x >= layout.tabs_width
+        && x < layout.tabs_width + layout.content_width
+        && stuck_header_of state <> None
+      in
       let state =
         if kind = `Drag && state.mouse_press = None then
-          { state with latest_hovered = jump_hit }
+          { state with
+            latest_hovered = jump_hit;
+            stuck_hovered = stuck_hit
+          }
         else state
       in
       (* routes/session UserMessage onMouseUp: a plain click on a
@@ -17346,12 +17557,21 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                  else
                    let layout = layout_of ~width:w state in
                    let strip = if layout.tabs_horizontal then 1 else 0 in
-                   let _, _, _, offset = transcript_metrics state in
-                   let history_row = offset + (y - strip) - 1 in
-                   List.find_opt
-                     (fun (_, row) -> row = history_row)
-                     (group_summary_rows_of state)
-                   |> Option.map fst
+                   (* sticky header copy on the first transcript
+                      line: the whole line closes its group *)
+                   match stuck_header_of state with
+                   | Some span
+                     when y = strip
+                          && x >= layout.tabs_width
+                          && x < layout.tabs_width + layout.content_width ->
+                       Some (span.span_key, true)
+                   | _ ->
+                       let _, _, _, offset = transcript_metrics state in
+                       let history_row = offset + (y - strip) - 1 in
+                       List.find_opt
+                         (fun (_, row) -> row = history_row)
+                         (group_summary_rows_of state)
+                       |> Option.map (fun (key, _) -> (key, false))
                in
                match copy_click with
                | Some (message, `Reply) ->
@@ -17388,12 +17608,15 @@ let rec step_term_event ?(now = Unix.gettimeofday ()) ?(hover = false)
                    ({ state with reply_target = None }, Continue)
                | None -> (
                match thought_click with
-               | Some key ->
+               | Some (key, stuck) ->
                    (* header click: setGroupExpanded with the
                       header as anchor; a compaction toggle also
-                      clears Find's held-open *)
+                      clears Find's held-open. The sticky copy
+                      closes through unstick (view to the header
+                      first) *)
                    let state =
-                     if
+                     if stuck then collapse_stuck state
+                     else if
                        String.length key > 11
                        && String.sub key 0 11 = "compaction:"
                      then
