@@ -80,19 +80,25 @@ let strip_prefix s prefix =
   else s
 
 (* Parse a unified diff (git diff output, possibly multi-file)
-   into DiffFile records: file from +++ b/<path> (--- a/<path>
-   for deletions), status from new/deleted file mode, counts
-   from +/- body lines. A bare patch without diff --git headers
-   becomes one file named by its +++ line. *)
+   into DiffFile records. The original file list comes from
+   name-status (vcs/git.ts, --no-renames), so binary and
+   mode-only changes are listed too with an empty-ish patch;
+   here the file falls back to the diff --git / rename / Binary
+   header when no ---/+++ pair exists. Counts follow the hunk
+   bodies: an added line whose content starts with "++ " is
+   "+++ ..." in the patch and still counts (the remaining hunk
+   counts tell it from the +++ header). A bare patch without
+   diff --git headers becomes one file named by its +++ line. *)
 let parse_patch text =
   let lines = String.split_on_char '\n' text in
   let files = ref [] in
   let current = ref None in
+  let old_left = ref 0 and new_left = ref 0 in
   let flush () =
     match !current with
     | None -> ()
     | Some (file, patch_lines, additions, deletions, status) ->
-        if file <> "" || patch_lines <> [] then
+        if file <> "" then
           files :=
             {
               file;
@@ -102,7 +108,9 @@ let parse_patch text =
               status;
             }
             :: !files;
-        current := None
+        current := None;
+        old_left := 0;
+        new_left := 0
   in
   let ensure () =
     match !current with
@@ -113,32 +121,99 @@ let parse_patch text =
     ensure ();
     match !current with Some c -> current := Some (f c) | None -> ()
   in
+  (* "a/<path> b/<path>" (diff --git), "a/<path> and b/<path>
+     differ" (Binary files): the b/ side names the file, as in
+     vcs/patch.ts fileFromGitHeader (first " b/" separator). *)
+  let file_of_git_header rest =
+    let rec find i =
+      if i + 3 > String.length rest then None
+      else if String.sub rest i 3 = " b/" then
+        Some (String.sub rest (i + 3) (String.length rest - i - 3))
+      else find (i + 1)
+    in
+    match find 0 with
+    | Some path ->
+        let path =
+          match String.index_opt path '\t' with
+          | Some i -> String.sub path 0 i
+          | None -> path
+        in
+        (* Binary files a/x and b/x differ *)
+        let suffix = " differ" in
+        if
+          String.length path > String.length suffix
+          && String.sub path
+               (String.length path - String.length suffix)
+               (String.length suffix)
+             = suffix
+        then
+          String.sub path 0 (String.length path - String.length suffix)
+        else path
+    | None -> ""
+  in
+  let path_of_header line =
+    (* --- a/<path>[\t<timestamp>] / +++ b/<path> *)
+    let raw = String.sub line 4 (String.length line - 4) in
+    let raw =
+      match String.index_opt raw '\t' with
+      | Some i -> String.sub raw 0 i
+      | None -> raw
+    in
+    if starts_with raw "a/" || starts_with raw "b/" then
+      String.sub raw 2 (String.length raw - 2)
+    else raw
+  in
   List.iter
     (fun line ->
       if starts_with line "diff --git " then begin
         flush ();
-        current := Some ("", [ line ], 0, 0, "modified")
+        let rest = String.sub line 11 (String.length line - 11) in
+        current := Some (file_of_git_header rest, [ line ], 0, 0, "modified")
       end
       else begin
         ensure ();
+        let in_hunk = !old_left > 0 || !new_left > 0 in
+        (match Tui_util.parse_hunk_header line with
+         | Some (_, old_count, _, new_count) ->
+             old_left := old_count;
+             new_left := new_count
+         | None ->
+             if in_hunk then begin
+               if starts_with line "+" then decr new_left
+               else if starts_with line "-" then decr old_left
+               else if starts_with line "\\" then ()
+               else begin
+                 decr old_left;
+                 decr new_left
+               end
+             end);
         update (fun (file, patch, add, del, status) ->
             let file, status =
-              if starts_with line "new file mode" then (file, "added")
+              if in_hunk then (file, status)
+              else if starts_with line "new file mode" then (file, "added")
               else if starts_with line "deleted file mode" then
                 (file, "deleted")
+              else if starts_with line "rename to " then
+                (String.sub line 10 (String.length line - 10), status)
+              else if starts_with line "copy to " then
+                (String.sub line 8 (String.length line - 8), status)
+              else if starts_with line "Binary files " then
+                let name = file_of_git_header line in
+                if name <> "" then (name, status) else (file, status)
               else if starts_with line "+++ " then
-                let path = strip_prefix (String.sub line 4 (String.length line - 4)) "b/" in
-                if path = "/dev/null" then (file, "deleted") else (path, status)
-              else if starts_with line "--- " && file = "" then
-                let path = strip_prefix (String.sub line 4 (String.length line - 4)) "a/" in
-                if path = "/dev/null" then (file, "added") else (path, status)
+                let path = path_of_header line in
+                if path = "/dev/null" then (file, "deleted")
+                else (path, status)
+              else if starts_with line "--- " then
+                let path = path_of_header line in
+                if path = "/dev/null" then (file, "added")
+                else if file = "" then (path, status)
+                else (file, status)
               else (file, status)
             in
             let add, del =
-              if starts_with line "+" && not (starts_with line "+++") then
-                (add + 1, del)
-              else if starts_with line "-" && not (starts_with line "---")
-              then (add, del + 1)
+              if in_hunk && starts_with line "+" then (add + 1, del)
+              else if in_hunk && starts_with line "-" then (add, del + 1)
               else (add, del)
             in
             (file, line :: patch, add, del, status))
@@ -146,15 +221,42 @@ let parse_patch text =
     lines;
   flush ();
   List.rev !files
-  |> List.filter (fun f -> f.file <> "" && String.trim f.patch <> "")
 
 (* Hunk header line indexes inside a patch (@@ -a,b +c,d @@). *)
 let hunk_starts patch =
   String.split_on_char '\n' patch
   |> List.mapi (fun i line -> (i, line))
   |> List.filter_map (fun (i, line) ->
-         if starts_with line "@@ " || starts_with line "@@-" then Some i
-         else None)
+         if Tui_util.parse_hunk_header line <> None then Some i else None)
+
+(* diff-viewer-image.tsx isDiffImageFile *)
+let is_diff_image_file file =
+  let lower = String.lowercase_ascii file in
+  List.exists
+    (fun suffix ->
+      String.length lower >= String.length suffix
+      && String.sub lower
+           (String.length lower - String.length suffix)
+           (String.length suffix)
+         = suffix)
+    [ ".png"; ".jpg"; ".jpeg"; ".webp"; ".gif" ]
+
+(* diff-viewer.tsx card body fallback: committed images and
+   patch-less files get an explanatory line instead of a
+   PatchDiff. (A deleted image with a patch still renders the
+   patch; only the patch-less case reads as deleted.) *)
+let diff_file_fallback ~mode (file : diff_file) =
+  if mode = "committed" && is_diff_image_file file.file then
+    Some
+      "Committed image preview unavailable. The working-tree image \
+       is not shown."
+  else if String.trim file.patch = "" then
+    Some
+      (if file.status = "deleted" && is_diff_image_file file.file then
+         "Deleted image. The previous revision is not available for \
+          preview."
+       else "No patch available for this file.")
+  else None
 
 (* --- file tree (diff-viewer-file-tree-utils.ts) --- *)
 
@@ -321,6 +423,19 @@ let file_parent_directories tree file_index =
 let ordered_patch_file_indexes rows =
   List.filter_map (fun row -> row.row_file_index) rows
 
+(* patchFileIndexes: orderedPatchFileIndexes(flattenFileTree(tree))
+   with NO expanded set, so collapsing a directory in the tree
+   never removes its files from the patch list or from file/hunk
+   navigation. *)
+let patch_file_indexes files =
+  ordered_patch_file_indexes (flatten_file_tree (build_file_tree files))
+
+(* singlePatchFileIndex: selected ?? current ?? first *)
+let single_patch_file_index selected current first =
+  match selected with
+  | Some _ -> selected
+  | None -> ( match current with Some _ -> current | None -> first)
+
 let move_patch_file_index indexes current offset =
   match indexes with
   | [] -> None
@@ -352,6 +467,19 @@ let show_file_tree enabled file_count = enabled && file_count > 0
 let diff_full_layout_min_width = 30 + (2 * 2) + (108 / 2)
 
 let diff_compact width = width < diff_full_layout_min_width
+
+(* fileTreeWidth: clamp(width/4, 30, 40); patchPaneWidth subtracts
+   the tree (when shown) and the card inset on both sides
+   (FULL_INSET=2, compact 0); split view needs MIN_SPLIT_WIDTH=100
+   of patch pane, not of terminal. *)
+let diff_file_tree_width width = max 30 (min 40 (width / 4))
+
+let diff_patch_pane_width ~width ~tree =
+  let inset = if diff_compact width then 0 else 2 in
+  width - (if tree then diff_file_tree_width width else 0) - (inset * 2)
+
+let diff_split_available ~width ~tree =
+  diff_patch_pane_width ~width ~tree >= 100
 
 let diff_needs_base mode = mode = "branch" || mode = "committed"
 
@@ -487,7 +615,7 @@ let diff_help_height ~terminal_height groups =
    Returns lines plus (file_index, header_line) and
    (file_index, hunk_index, line) anchors for jump navigation,
    mirroring patchNode/hunk node positions. *)
-let diff_body_lines ~files ~visible ~reviewed =
+let diff_body_lines_mode ~mode ~files ~visible ~reviewed =
   let lines = ref [] in
   let line_count = ref 0 in
   let file_anchors = ref [] in
@@ -506,14 +634,29 @@ let diff_body_lines ~files ~visible ~reviewed =
       | Some file ->
           let header_line = !line_count in
           file_anchors := (file_index, header_line) :: !file_anchors;
+          let is_reviewed = List.mem file.file reviewed in
           push
-            (Printf.sprintf "%s%s  +%d -%d"
-               (if List.mem file.file reviewed then "✓ " else "")
-               file.file file.additions file.deletions);
-          let patch_lines = String.split_on_char '\n' file.patch in
+            (if is_diff_image_file file.file then
+               Printf.sprintf "%s%s  Image"
+                 (if is_reviewed then "✓ " else "")
+                 file.file
+             else
+               Printf.sprintf "%s%s  +%d -%d"
+                 (if is_reviewed then "✓ " else "")
+                 file.file file.additions file.deletions);
+          (* a reviewed file collapses to its header card; a
+             patch-less / committed-image file shows its fallback
+             line; neither contributes hunk anchors *)
+          let patch_lines =
+            if is_reviewed then []
+            else
+              match diff_file_fallback ~mode file with
+              | Some text -> [ text ]
+              | None -> String.split_on_char '\n' file.patch
+          in
           List.iter
             (fun line ->
-              if starts_with line "@@ " || starts_with line "@@-" then begin
+              if Tui_util.parse_hunk_header line <> None then begin
                 hunk_anchors :=
                   (file_index, !hunk_count, !line_count)
                   :: !hunk_anchors;
@@ -532,6 +675,9 @@ let diff_body_lines ~files ~visible ~reviewed =
            let n = Option.value (Hashtbl.find_opt counts file_index) ~default:0 in
            Hashtbl.replace counts file_index (n + 1);
            (file_index, n, line)) )
+
+let diff_body_lines ~files ~visible ~reviewed =
+  diff_body_lines_mode ~mode:"branch" ~files ~visible ~reviewed
 
 (* jumpRelativeHunk: from the selected hunk when the scroll
    position still matches, else first hunk below / last above
@@ -553,8 +699,11 @@ let jump_hunk ~anchors ~selected ~scroll_top offset =
     | _ -> -1
   in
   let content_top = scroll_top + 2 in
-  if selected_index <> -1 && selected_index + offset >= 0 then
-    List.nth_opt sorted (selected_index + offset)
+  if selected_index <> -1 then
+    (* hunks[selectedIndex + offset]: past either end is a no-op,
+       never a fallback scan to another hunk *)
+    if selected_index + offset < 0 then None
+    else List.nth_opt sorted (selected_index + offset)
   else if offset = 1 then
     List.find_opt (fun (_, _, line) -> line > content_top) sorted
   else
@@ -581,13 +730,15 @@ let split_diff_lines ~width lines =
   in
   let rec go acc = function
     | [] -> List.rev acc
-    | line :: rest when is_del line ->
-        let rec take pred taken = function
-          | l :: tail when pred l -> take pred (l :: taken) tail
-          | tail -> (List.rev taken, tail)
+    | line :: rest when is_del line || is_add line ->
+        (* one change run: deletions and additions may interleave;
+           they pair in order, shorter side blank *)
+        let rec take dels adds = function
+          | l :: tail when is_del l -> take (l :: dels) adds tail
+          | l :: tail when is_add l -> take dels (l :: adds) tail
+          | tail -> (List.rev dels, List.rev adds, tail)
         in
-        let dels, rest = take is_del [] (line :: rest) in
-        let adds, rest = take is_add [] rest in
+        let dels, adds, rest = take [] [] (line :: rest) in
         let rows =
           List.init (max (List.length dels) (List.length adds)) (fun i ->
               pair
@@ -595,20 +746,12 @@ let split_diff_lines ~width lines =
                 (Option.value (List.nth_opt adds i) ~default:""))
         in
         go (List.rev_append rows acc) rest
-    | line :: rest when is_add line ->
-        let rec take taken = function
-          | l :: tail when is_add l -> take (l :: taken) tail
-          | tail -> (List.rev taken, tail)
-        in
-        let adds, rest = take [] (line :: rest) in
-        go
-          (List.rev_append (List.map (pair "") adds) acc)
-          rest
     | line :: rest
       when starts_with line "diff --git" || starts_with line "---"
            || starts_with line "+++" || starts_with line "@@"
            || starts_with line "index " || starts_with line "new file"
-           || starts_with line "deleted file" || line = "" ->
+           || starts_with line "deleted file" || starts_with line "\\ "
+           || line = "" ->
         go (line :: acc) rest
     | line :: rest ->
         (* context line: both columns *)

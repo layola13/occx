@@ -1363,7 +1363,7 @@ let stats_lines_of store =
    a repository. *)
 let diff_files_of_directory directory =
   let command =
-    Printf.sprintf "git -C %s diff --no-color -U12 HEAD 2>%s"
+    Printf.sprintf "git -C %s diff --no-color --no-ext-diff --no-renames -U12 HEAD 2>%s"
       (Filename.quote directory) Platform.Process.devnull_path
   in
   match Unix.open_process_in command with
@@ -1585,18 +1585,10 @@ let diff_files_of_source ~directory ~mode ?(turn_files = []) ?base () =
                if patch_text = "" then None
                else
                  let additions =
-                   String.split_on_char '\n' patch_text
-                   |> List.fold_left
-                        (fun acc line ->
-                          if
-                            String.length line > 0 && line.[0] = '+'
-                            && not
-                                 (String.length line >= 3
-                                 && String.sub line 0 3 = "+++")
-                          then acc + 1
-                          else acc)
-                        0
-                 in
+                  match Tui_feature.parse_patch patch_text with
+                  | [ parsed ] -> parsed.Tui_feature.additions
+                  | _ -> 0
+                in
                  Some
                    {
                      Tui_feature.file;
@@ -1609,7 +1601,7 @@ let diff_files_of_source ~directory ~mode ?(turn_files = []) ?base () =
   in
   match mode with
   | "working" ->
-      let files = patch [ "diff"; "--no-color"; "-U12"; "HEAD" ] in
+      let files = patch [ "diff"; "--no-color"; "--no-ext-diff"; "--no-renames"; "-U12"; "HEAD" ] in
       (files @ untracked_patch files, Some "vs HEAD")
   | "committed" -> (
       match
@@ -1622,7 +1614,7 @@ let diff_files_of_source ~directory ~mode ?(turn_files = []) ?base () =
       with
       | Some (name, merge_base) ->
           ( patch
-              [ "diff"; "--no-color"; "-U12"; merge_base; "HEAD" ],
+              [ "diff"; "--no-color"; "--no-ext-diff"; "--no-renames"; "-U12"; merge_base; "HEAD" ],
             Some ("vs " ^ name) )
       | None -> ([], Some "Base not reported"))
   | "turn" ->
@@ -1630,7 +1622,7 @@ let diff_files_of_source ~directory ~mode ?(turn_files = []) ?base () =
         if turn_files = [] then []
         else
           patch
-            ([ "diff"; "--no-color"; "-U12"; "HEAD"; "--" ]
+            ([ "diff"; "--no-color"; "--no-ext-diff"; "--no-renames"; "-U12"; "HEAD"; "--" ]
             @ List.map (fun f -> ":(literal)" ^ f) turn_files)
       in
       let untracked =
@@ -1650,10 +1642,10 @@ let diff_files_of_source ~directory ~mode ?(turn_files = []) ?base () =
          | None -> diff_base_of directory)
       with
       | Some (name, merge_base) ->
-          let files = patch [ "diff"; "--no-color"; "-U12"; merge_base ] in
+          let files = patch [ "diff"; "--no-color"; "--no-ext-diff"; "--no-renames"; "-U12"; merge_base ] in
           (files @ untracked_patch files, Some ("vs " ^ name))
       | None ->
-          let files = patch [ "diff"; "--no-color"; "-U12"; "HEAD" ] in
+          let files = patch [ "diff"; "--no-color"; "--no-ext-diff"; "--no-renames"; "-U12"; "HEAD" ] in
           (files @ untracked_patch files, Some "Base not reported"))
 
 (* session.diff turn files: paths edit/write/patch tools touched
