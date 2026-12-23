@@ -29,7 +29,10 @@
   codex_cli_adjacent_artifacts codex_cli_module_rename_registry
   codex_cli_scan_registry_artifacts codex_cli_integration_test_cases
   codex_cli_env_display_goldens codex_cli_root_wiring_plan
-  codex_cli_scan_registry_integration_cases codex_cli_parse)
+  codex_cli_scan_registry_integration_cases
+  codex_cli_execpolicy_test_cases codex_cli_exec_server_standalone_tests
+  codex_cli_adjacent_unit_test_cases codex_cli_exec_server_unit_test_cases
+  codex_cli_scan_registry_adjacent_tests codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))
 

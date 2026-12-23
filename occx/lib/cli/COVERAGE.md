@@ -2917,3 +2917,162 @@ differential loop executes it after 2026-12-24 07:36 CST.
 | root-wiring-exit-status | cli/src/exit_status.rs unix/windows mapping | codex_cli_root_wiring_plan + codex_cli_root_exit_router | exit code + stdout/stderr separation | code, else 128+signal, else 1 | windows arm has no signal case |
 | filename-norm-new-modules | occx/lib/cli new filenames this pass | codex_cli_module_rename_registry | format-determined goldens | integration_test_bodies/env_display_goldens/root_wiring_plan/scan_registry_integration_bodies all semantic | standing item: re-check every round |
 | filename-norm-inventory-grown | occx/lib/cli .ml inventory after this pass | codex_cli_module_rename_registry | format-determined goldens | 76 .ml files, zero serial/index residue | standing item: re-check every round |
+
+## Adjacent-crate test bodies (2026-12-23, no-network/no-debug)
+
+No dune build this pass (coordinator instruction); new
+modules parse-checked only (ocamlc -stop-after parsing),
+no tests run, no network, login/dialogue or oracle
+differential work.  bin/main untouched.
+
+New modules: codex_cli_execpolicy_test_cases.ml
+(748 lines), codex_cli_exec_server_standalone_tests.ml
+(446), codex_cli_adjacent_unit_test_cases.ml (657),
+codex_cli_exec_server_unit_test_cases.ml (651),
+codex_cli_scan_registry_adjacent_tests.ml (203); wired
+into dune + codex_cli_parse facade aliases; filename
+inventory in codex_cli_module_rename_registry grown
+76 -> 81 .ml files; every new file <= 2000 lines, STUB
+markers still 0.
+
+- [x] execpolicy integration-test bodies:
+  execpolicy/tests/basic.rs (1086 upstream lines, 31
+  tests) whose names were inventoried but bodies
+  untranscribed -- append dedupe contents, network-rule
+  domain compilation + wildcard rejection, basic/
+  justification/add-prefix evaluations, multi-file
+  rules, first-token alias expansion vs tail Alts,
+  match/not_match enforcement, strictest-decision
+  single/multiple commands, heuristics fallback,
+  host_executable declaration errors + last-wins,
+  resolution arms (allowlist/empty/no-mapping/exact),
+  managed-requirement amendment acceptance tables,
+  canonical-matching example fixture verbatim.
+- [x] exec-server standalone integration tests:
+  exec-server-cli/tests/standalone.rs (261, 3) +
+  plugin_reconcile.rs (192, 3) -- registration bearer
+  plaintext rejection + before/after desktop sign-in,
+  version line, sandbox arms, stdio frame sequence
+  (initialize/environment/reconcile -32601/fs/process
+  exit arms), reconcile capability by plugins flag,
+  inventory auth headers, token rotation vs account
+  switch outcomes, Noise connect args shape.
+- [x] Adjacent unit-test bodies: websocket-auth
+  auth_tests (288, 14), tcp-tunnel ssh (112, 3) /
+  transport (367, 6) / http2 (282, 4) / websocket
+  (299, 5) peer cases, utils/cli shared_options (30, 2)
+  + override_usage (87, 4), execpolicy
+  sandbox_migration_tests (58, 1) -- guard substrings,
+  JWT arms, CONNECT authority/headers, QUIC/H2/WS
+  fallback outcomes, payload shapes, ignored real-ssh
+  env gate, worktree merge, masked override keys +
+  migration hints verbatim, banned-rule strip rule.
+- [x] exec-server-cli unit-test bodies: config_tests
+  (198, 9), exec_server_args_tests (380, 11),
+  exec_server_auth_tests (658, 12),
+  exec_server_credential_tests (215, 5),
+  exec_server_telemetry_tests (33, 1) -- reconcile
+  config arms, api-key host rules, stdin account claim,
+  clap ErrorKind table + validation wording, credential
+  pipe lifecycle/latch/EOF/expiry/schema rows, auth
+  disk rotation + identity guards, concurrent-rotation
+  and cancelled-caller self-exec arms, SigV4 signing
+  preservation, parent-disconnect shutdown.
+- [x] Filename-norm standing re-check: 5 new filenames
+  all semantic class names (execpolicy_test_cases,
+  exec_server_standalone_tests,
+  adjacent_unit_test_cases,
+  exec_server_unit_test_cases,
+  scan_registry_adjacent_tests); inventory 81 .ml,
+  zero serial/index/non-semantic residue.
+- [x] Differential scan list expanded by 22 concrete
+  surfaces (316 total in this partition):
+  execpolicy-test-bodies 5,
+  exec-server-standalone-tests 4,
+  adjacent-unit-test-bodies 5,
+  exec-server-unit-test-bodies 6, filename-norm 2
+  (standing).  Registry in code:
+  Codex_cli_scan_registry_adjacent_tests.
+  scan_entries_adjacent_tests
+  (render_scan_table_adjacent_tests reproduces the
+  table below).  Registration only, verdict not-run --
+  no comparison was run this pass (hard rule).
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml,
+auth_login.ml and sqrequest/ checked -- opencode/Bun
+shapes, no codex execpolicy/executor/tunnel test
+wording, nothing carried verbatim per lion criterion;
+no link to ocaml_opencode_lib (copy-style reuse only).
+In-library reuse: Codex_cli_adjacent_inventory test-name
+tables, Codex_cli_execpolicy_bodies decision vocabulary,
+Codex_cli_websocket_tunnel_auth decision tables,
+Codex_cli_utils_options override semantics,
+Codex_cli_scan_registry entry type and
+Codex_cli_scan_registry_integration_cases cumulative
+list.  New-write share: 100% of the new modules
+(fixture bytes and assertion shapes are upstream data
+copied 1:1).
+照抄登记: upstream fixture/assertion bytes copied 1:1
+into code (policy fixtures, canonical-matching
+examples, mock expectations, header names, hint
+strings, synthetic fixture tokens/keys); values stay
+in code, not in reports; masking decision deferred
+per copy rule.  No real credential values involved:
+synthetic fixtures only, env names only for the
+real-ssh gate.
+
+Remaining long tail: bin/main actual rewiring +
+integrator (non-cli-owned) arm bodies themselves
+(TUI rendering/session, app-server ConfigManager/
+AuthManager/browser OAuth, config/provider/cloud
+bodies, gRPC code-mode transport, Core launch-settings
+consumption, execpolicy rule-matching engine,
+executor/relay transports), scan/integration/unit
+replay execution (differential round, after the hard
+rule), miniz compressed-block byte identity at the
+crate's exact code-buffer schedule (crate-captured
+vectors still needed), Windows/macOS OS-bound effects
+(named as plan steps, not executable on Linux x64).
+Inside the cli partition's own, adjacent and flattened
+directories, every inventoried file now has its body
+transcribed, including the adjacent-crate test files
+above.  Nothing was run live (hard rule to 2026-12-24
+07:36 CST).
+
+### Differential scan list expansion (registered this pass, not executed)
+
+22 new surfaces in 5 categories (execpolicy-test-bodies
+5, exec-server-standalone-tests 4,
+adjacent-unit-test-bodies 5,
+exec-server-unit-test-bodies 6, filename-norm 2
+standing); 316 total with the earlier registries.
+Oracle: codex-cli 0.164.0-alpha.9 captures; upstream
+source baseline 52baeae.  Registration only, verdict
+not-run -- no comparison was run this pass (hard rule);
+the differential loop executes it after 2026-12-24
+07:36 CST.
+
+| surface | upstream | occx module | method | exit/streams | known deviation |
+|---|---|---|---|---|---|
+| execpolicy-basic-evaluations | execpolicy/tests/basic.rs check evaluations + justifications | codex_cli_execpolicy_test_cases | format-determined goldens | 31 tests, strictest decision, heuristics fallback | none known |
+| execpolicy-network-domains | network_rule compile to allowed/denied domain lists | codex_cli_execpolicy_test_cases | format-determined goldens | allow/deny lists in source order, prompt excluded | none known |
+| execpolicy-alias-expansion | first-token alias expansion vs tail Alts tokens | codex_cli_execpolicy_test_cases | format-determined goldens | one rule per first alias, no cartesian tail | none known |
+| execpolicy-host-resolution | host_executable declaration + resolution arms | codex_cli_execpolicy_test_cases | format-determined goldens | allowlist/empty/no-mapping/exact-match outcomes | windows .exe arm not executable on linux x64 |
+| execpolicy-canonical-matching | canonical_matching examples + managed amendment rows | codex_cli_execpolicy_test_cases | format-determined goldens | case-fold examples, amendment acceptance table | none known |
+| exec-server-registration-bearer | exec-server-cli/tests/standalone.rs registration arms | codex_cli_exec_server_standalone_tests | exit code + stdout/stderr separation | plaintext registry rejected; stdin bearer used before/after sign-in | mock registry only, no live network |
+| exec-server-stdio-helpers | standalone initialize/environment/reconcile/fs/process frames | codex_cli_exec_server_standalone_tests | exit code + stdout/stderr separation | version line, -32601 reconcile, exit 7 unsandboxed / 0 sandboxed | sandbox arm needs system bubblewrap |
+| exec-server-plugin-reconcile | exec-server-cli/tests/plugin_reconcile.rs capability + login | codex_cli_exec_server_standalone_tests | exit code + stdout/stderr separation | capability by plugins flag, inventory auth headers | mock service only, no live network |
+| exec-server-account-switch | token rotation accepted, account switch rejected | codex_cli_exec_server_standalone_tests | exit code + stdout/stderr separation | Disconnected or Server wording, one service request | none known |
+| websocket-auth-unit-cases | websocket-auth/src/auth_tests.rs args + JWT arms | codex_cli_adjacent_unit_test_cases | format-determined goldens | 14 tests, guard substrings, 401 outcomes | synthetic fixture tokens only |
+| tcp-tunnel-ssh-unit-cases | tcp-tunnel/src/ssh_tests.rs routing + credential isolation | codex_cli_adjacent_unit_test_cases | format-determined goldens | CONNECT authority/headers, validation before credentials | none known |
+| tcp-tunnel-peer-cases | tcp-tunnel transport/http2/websocket peer cases | codex_cli_adjacent_unit_test_cases | exit code + stdout/stderr separation | QUIC preference, H2 fallback, WS fallback, rejection terminal | real-ssh case ignored upstream, env-gated |
+| utils-cli-unit-cases | utils/cli shared-options + override-usage tests | codex_cli_adjacent_unit_test_cases | format-determined goldens | worktree merge, masked keys, migration hints verbatim | none known |
+| execpolicy-migration-unit-case | execpolicy sandbox_migration_tests.rs banned allow rules | codex_cli_adjacent_unit_test_cases | format-determined goldens | case-insensitive strip once, marker v1, rerun no-op | none known |
+| exec-server-config-unit-cases | exec-server-cli config_tests.rs reconcile + host rules | codex_cli_exec_server_unit_test_cases | format-determined goldens | project layer ignored, assertion modes, api-key hosts | none known |
+| exec-server-args-unit-cases | exec-server-cli exec_server_args_tests.rs parse/validate rows | codex_cli_exec_server_unit_test_cases | exit code + stdout/stderr separation | clap ErrorKind table, validation wording verbatim | standalone help snapshot in adjacent artifacts |
+| exec-server-credential-unit-cases | exec-server-cli credential pipe lifecycle + latch rows | codex_cli_exec_server_unit_test_cases | format-determined goldens | rotation, malformed latch, EOF, expiry, schema rejects | synthetic fixture tokens only |
+| exec-server-auth-rotation-cases | exec-server-cli auth disk rotation + identity guards | codex_cli_exec_server_unit_test_cases | format-determined goldens | account/user/plan/agent-identity rejection arms | synthetic fixture tokens only |
+| exec-server-auth-concurrency-cases | concurrent rotation + cancelled-caller refresh arms | codex_cli_exec_server_unit_test_cases | exit code + stdout/stderr separation | self-exec modes, mock whoami/refresh, stored outcomes | mock endpoints only, no live network |
+| exec-server-sigv4-unit-cases | SigV4 signing preservation + error arms, telemetry shutdown | codex_cli_exec_server_unit_test_cases | format-determined goldens | payload/metadata preserved, scope shape, parent disconnect | synthetic fixture keys only |
+| filename-norm-adjacent-test-modules | occx/lib/cli new filenames this pass | codex_cli_module_rename_registry | format-determined goldens | execpolicy_test_cases/exec_server_standalone_tests/adjacent_unit_test_cases/exec_server_unit_test_cases/scan_registry_adjacent_tests all semantic | standing item: re-check every round |
+| filename-norm-inventory-adjacent-tests | occx/lib/cli .ml inventory after this pass | codex_cli_module_rename_registry | format-determined goldens | 81 .ml files, zero serial/index residue | standing item: re-check every round |

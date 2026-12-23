@@ -39,6 +39,14 @@ module Env_display_goldens = Codex_cli_env_display_goldens
 module Root_wiring_plan = Codex_cli_root_wiring_plan
 module Scan_registry_integration_bodies =
   Codex_cli_scan_registry_integration_cases
+module Execpolicy_test_cases = Codex_cli_execpolicy_test_cases
+module Exec_server_standalone_tests =
+  Codex_cli_exec_server_standalone_tests
+module Adjacent_unit_test_cases = Codex_cli_adjacent_unit_test_cases
+module Exec_server_unit_test_cases =
+  Codex_cli_exec_server_unit_test_cases
+module Scan_registry_adjacent_tests =
+  Codex_cli_scan_registry_adjacent_tests
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches
