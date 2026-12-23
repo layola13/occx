@@ -832,3 +832,107 @@ emoji ZWJ sequence validity list (emoji-zwj-sequences
 RGI set; classification here is structural), ratatui
 painting execution, pty/byte-exact goldens, selftest
 run, login/dialogue flows -- deferred by instruction.
+
+## Bidi-paragraph / RGI-emoji round 8 (2026-12-23 night, T7 continuation 8)
+
+Transcription only per user hard rule (until 2026-12-24
+07:36 CST: no online/network testing, no login/dialogue
+testing, no debugging, no pty capture). Only
+`occx/lib/tui/` touched; no git commit/push by this round.
+Build sanity: `dune build -j 2 occx/lib/tui/` passes clean
+(run with `--build-dir /tmp/occx-t7-build8` because the
+shared `_build` lock was held by another track; same
+target, -j 2). No tests run. Inventory unchanged (936
+surface / 593 test / 0 stub); this round closes round 7's
+two named remainders: full UAX #9 paragraph level
+resolution and the emoji RGI/ZWJ validity list.
+
+Result: 2 new modules, 6,264 lines (hand-written ~1,144,
+mechanically generated tables ~5,120); lib/tui now 78 .ml
+files, 59,750 lines.
+
+New modules (task area -> semantics):
+- codex_bidi_paragraph (929; hand 799 + generated
+  BidiBrackets table 130): unicode-bidi 0.3.18 surface as
+  consumed by terminal_hyperlinks/bidi.rs
+  (ParagraphBidiInfo::new levels per byte + reorder_visual
+  + Level ltr/rtl/raise), markdown_render
+  (get_base_direction, round 7) and text_formatting
+  (bidi_class). UAX #9 (Unicode 15.1) in full: P1
+  paragraph splitting (BidiInfo::new shape, separator
+  belongs to the paragraph it ends, no trailing empty
+  paragraph), P2 first-strong scan skipping isolate
+  contents (distinct from get_base_direction's Mixed
+  scan) / P3 default, X1 status stack (max level 125,
+  overflow isolate/embedding + valid isolate counters),
+  X2-X5 embeddings/overrides, X5a/X5b isolates, X5c FSI
+  direction by P2/P3 on its contents, X6 override
+  application, X6a PDI (overflow/unmatched/matched,
+  embedding reset), X7 PDF, X8 B reset, X9 removal of
+  RLE/LRE/RLO/LRO/PDF/BN, X10/BD13 isolating run
+  sequences with sos/eos (incl. unmatched-initiator eos
+  rule), W1-W7, N0 bracket pairs via BD16 (63-opener
+  stack, canonical-equivalent brackets U+2329/3008 and
+  U+232A/3009, opener-order processing, NSM followers of
+  changed brackets, EN/AN as R), N1/N2 neutrals
+  (initiators/PDI neutral for N but level-fixed by X),
+  I1/I2 implicit levels, L1 reset (S/B and preceding or
+  trailing WS) per paragraph and per line
+  (reorder_line), L2 visual order (round-7
+  reorder_visual), L4 mirroring projection with
+  drop_removed option, and bidi.rs's resolve shape
+  (force-LTR base for '&', heading bytes filled LTR).
+  X9-removed characters have no level in UAX #9
+  (BidiTest 'x'); byte-level convention pinned in code:
+  initiators/BN take the embedding level in effect
+  before them, PDF/PDI the level after their pop.
+- codex_emoji_rgi (5,335; hand ~345 + generated ~4,990):
+  emojis 0.9.1 surface as consumed by dot/reactions.rs
+  (get/iter/skin_tones/name) and dot/typing.rs (get
+  validity gate). Tables mechanically extracted from
+  local UCD 15.1.0 emoji data: emoji-test.txt
+  fully-qualified RGI set (3,773 sequences, CLDR order,
+  CLDR name, 10 groups / 101 subgroups) + sorted index
+  for exact get, minimally-qualified (1,009),
+  unqualified (243), component (9); emoji-sequences.txt
+  Basic_Emoji (1,386), keycap (12), RGI flag (258), RGI
+  tag (3), RGI modifier (655, ranges expanded);
+  emoji-zwj-sequences.txt RGI ZWJ sequences (1,468).
+  Generator consistency check: RGI set is exactly the
+  union of the sequence-type sets minus the 9
+  components. Evaluation: get/is_rgi exact lookup,
+  iter() CLDR order, qualification status
+  (fully/minimally/unqualified/component),
+  qualify() VS16-insertion to RGI form (ED-18a
+  relationship), per-type membership, ZWJ components
+  split + status (RGI / qualifiable / structural-only /
+  not-emoji) with width fallback to per-component sum
+  for non-RGI combinations, skin_tone_variants
+  (same-tone on every modifier base, RGI-filtered;
+  mixed tones are separate iter() entries),
+  without_skin_tones, longest-RGI-prefix scan and
+  scan_rgi segmentation over exact graphemes, rgi_width.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): ococ lib has no bidi engine and no emoji
+table (tui_util/tui_input/mini/tui_notty carry grapheme,
+editor, paint only), so both algorithms are new-written;
+they reuse Codex_unicode_context bidi_class/mirroring/
+reorder_visual/level helpers and
+Codex_grapheme_emoji_corners properties/sequence width
+(both over the ococ lib/tui_util.ml UAX #29 engine
+carried verbatim in Codex_buffer_depth) and
+Codex_fuzzy_match codepoints/encode_cp. Estimate: 0
+lines moved this round.
+
+Remaining long tail (depth, not stub-registered):
+X9-removed byte-level convention and L1-in-paragraph
+behaviour vs unicode-bidi 0.3.18 crate goldens (BidiTest
+x positions; pinned choices in module header), UCD
+version delta (tables pinned 15.1; unicode-bidi 0.3.18 /
+emojis 0.9.1 carry newer data -- newer RGI sequences
+absent, shortcodes from emojis crate have no local UCD
+source), URL/literal masking + colour-prose checks inside
+resolve_paragraphs (source model, round 7), ratatui
+painting execution, pty/byte-exact goldens, selftest run,
+login/dialogue flows -- deferred by instruction.
