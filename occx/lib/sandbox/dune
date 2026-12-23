@@ -1,0 +1,10 @@
+(library
+ (name codex_sandbox)
+ (modules codex_sandbox_policy codex_bwrap codex_seccomp
+  codex_dangerous_command codex_execpolicy codex_approval)
+ (libraries unix))
+
+(test
+ (name codex_sandbox_selftest)
+ (modules codex_sandbox_selftest)
+ (libraries codex_sandbox unix))

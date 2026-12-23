@@ -1,0 +1,1378 @@
+(* Execpolicy rules: decision, prefix/network rules, evaluation,
+   .rules file parsing, and amendment appending.
+
+   Upstream: codex-rs/execpolicy-rules/src/{decision,error,
+   executable_name,rule,policy}.rs, codex-rs/execpolicy/src/
+   {parser,amend,error}.rs. Baseline: openai/codex HEAD 52baeae.
+
+   STUB(codex-rs/execpolicy/src/parser.rs): upstream evaluates the
+   .rules file as Starlark (extended dialect, f-strings) with three
+   builtins: prefix_rule / network_rule / host_executable. This pass
+   parses that call surface directly (string/list/bool literals,
+   keyword or positional args, # comments, trailing commas) and
+   rejects anything else with a starlark-error-shaped message; full
+   Starlark evaluation (variables, comprehensions, f-strings) is a
+   later pass. Validation wording is transcribed verbatim.
+   STUB(execpolicy-rules/src/rule.rs canonical_key): canonical
+   matching is NFD + full case folding + NFD upstream; here it is
+   ASCII case folding only. *)
+
+(* ---- error.rs ---- *)
+
+type text_position = { line : int; column : int }
+type text_range = { start : text_position; end_ : text_position }
+type error_location = { path : string; range : text_range }
+
+type rule_error =
+  | Invalid_decision of string
+  | Invalid_pattern of string
+  | Invalid_example of string
+  | Invalid_rule of string
+  | Example_did_not_match of {
+      rules : string list;
+      examples : string list;
+      location : error_location option;
+    }
+  | Example_did_match of {
+      rule : string;
+      example : string;
+      location : error_location option;
+    }
+
+let rule_error_to_string = function
+  | Invalid_decision s -> "invalid decision: " ^ s
+  | Invalid_pattern s -> "invalid pattern element: " ^ s
+  | Invalid_example s -> "invalid example: " ^ s
+  | Invalid_rule s -> "invalid rule: " ^ s
+  | Example_did_not_match { rules; examples; _ } ->
+      Printf.sprintf
+        "expected every example to match at least one rule. rules: [%s]; \
+         unmatched examples: [%s]"
+        (String.concat "; " rules) (String.concat "; " examples)
+  | Example_did_match { rule; example; _ } ->
+      Printf.sprintf "expected example to not match rule `%s`: %s" rule example
+
+let rule_error_location = function
+  | Example_did_not_match { location; _ } -> location
+  | Example_did_match { location; _ } -> location
+  | _ -> None
+
+let rule_error_with_location err location =
+  match err with
+  | Example_did_not_match ({ location = None; _ } as r) ->
+      Example_did_not_match { r with location = Some location }
+  | Example_did_match ({ location = None; _ } as r) ->
+      Example_did_match { r with location = Some location }
+  | other -> other
+
+(* execpolicy/src/error.rs: Error::Starlark / Error::Rule *)
+type error = Starlark of string | Rule of rule_error
+
+let error_to_string = function
+  | Starlark s -> "starlark error: " ^ s
+  | Rule e -> rule_error_to_string e
+
+(* ---- decision.rs ---- *)
+
+(* Ord order matters: Evaluation takes the max. *)
+type decision =
+  | Allow (* command may run without further approval *)
+  | Prompt (* request approval; rejected with approval_policy="never" *)
+  | Prompt_user (* fresh human decision; serde "prompt-user" *)
+  | Forbidden (* blocked without further consideration *)
+
+let decision_rank = function
+  | Allow -> 0
+  | Prompt -> 1
+  | Prompt_user -> 2
+  | Forbidden -> 3
+
+let decision_to_string = function
+  | Allow -> "allow"
+  | Prompt -> "prompt"
+  | Prompt_user -> "prompt-user"
+  | Forbidden -> "forbidden"
+
+let decision_parse raw =
+  match raw with
+  | "allow" -> Ok Allow
+  | "prompt" -> Ok Prompt
+  | "forbidden" -> Ok Forbidden
+  | other -> Error (Invalid_decision other)
+
+(* ---- executable_name.rs (non-Windows) ---- *)
+
+let executable_lookup_key raw = raw
+
+let executable_path_lookup_key path =
+  match String.rindex_opt path '/' with
+  | Some i ->
+      let name = String.sub path (i + 1) (String.length path - i - 1) in
+      if name = "" then None else Some (executable_lookup_key name)
+  | None -> if path = "" then None else Some (executable_lookup_key path)
+
+(* ---- rule.rs ---- *)
+
+let canonical_key token = String.lowercase_ascii token
+
+type pattern_token = Single of string | Alts of string list
+
+let pattern_token_alternatives = function
+  | Single expected -> [ expected ]
+  | Alts alternatives -> alternatives
+
+type prefix_pattern = {
+  canonical_matching : bool;
+  first : string;
+  rest : pattern_token list;
+}
+
+let tokens_equal pattern a b =
+  if pattern.canonical_matching then canonical_key a = canonical_key b
+  else a = b
+
+let matches_prefix pattern cmd =
+  let pattern_length = List.length pattern.rest + 1 in
+  if List.length cmd < pattern_length then None
+  else
+    match cmd with
+    | [] -> None
+    | first :: _ ->
+        if not (tokens_equal pattern first pattern.first) then None
+        else
+          let cmd_rest =
+            List.filteri (fun i _ -> i >= 1 && i < pattern_length) cmd
+          in
+          let ok =
+            List.for_all2
+              (fun pattern_token cmd_token ->
+                List.exists
+                  (fun alt -> tokens_equal pattern alt cmd_token)
+                  (pattern_token_alternatives pattern_token))
+              pattern.rest cmd_rest
+          in
+          if ok then
+            Some (List.filteri (fun i _ -> i < pattern_length) cmd)
+          else None
+
+type rule_match =
+  | Prefix_rule_match of {
+      matched_prefix : string list;
+      decision : decision;
+      resolved_program : string option;
+      justification : string option;
+    }
+  | Heuristics_rule_match of { command : string list; decision : decision }
+
+let rule_match_decision = function
+  | Prefix_rule_match { decision; _ } -> decision
+  | Heuristics_rule_match { decision; _ } -> decision
+
+let rule_match_with_resolved_program m resolved_program =
+  match m with
+  | Prefix_rule_match r ->
+      Prefix_rule_match { r with resolved_program = Some resolved_program }
+  | other -> other
+
+type prefix_rule = {
+  pattern : prefix_pattern;
+  decision : decision;
+  justification : string option;
+}
+
+type network_rule_protocol = Http | Https | Socks5_tcp | Socks5_udp
+
+let network_rule_protocol_parse raw =
+  match raw with
+  | "http" -> Ok Http
+  | "https" | "https_connect" | "http-connect" -> Ok Https
+  | "socks5_tcp" -> Ok Socks5_tcp
+  | "socks5_udp" -> Ok Socks5_udp
+  | other ->
+      Error
+        (Invalid_rule
+           (Printf.sprintf
+              "network_rule protocol must be one of http, https, socks5_tcp, \
+               socks5_udp (got %s)"
+              other))
+
+let network_rule_protocol_to_policy_string = function
+  | Http -> "http"
+  | Https -> "https"
+  | Socks5_tcp -> "socks5_tcp"
+  | Socks5_udp -> "socks5_udp"
+
+type network_rule = {
+  host : string;
+  protocol : network_rule_protocol;
+  decision : decision;
+  justification : string option;
+}
+
+let trim s =
+  let n = String.length s in
+  let i = ref 0 in
+  while !i < n && (s.[!i] = ' ' || s.[!i] = '\t' || s.[!i] = '\r' || s.[!i] = '\n') do
+    incr i
+  done;
+  let j = ref (n - 1) in
+  while !j >= !i && (s.[!j] = ' ' || s.[!j] = '\t' || s.[!j] = '\r' || s.[!j] = '\n') do
+    decr j
+  done;
+  if !j < !i then "" else String.sub s !i (!j - !i + 1)
+
+let is_all_digits s =
+  s <> ""
+  && (let rec go i =
+        i >= String.length s || (s.[i] >= '0' && s.[i] <= '9' && go (i + 1))
+      in
+      go 0)
+
+(* rule.rs::normalize_network_rule_host *)
+let normalize_network_rule_host raw =
+  let host = trim raw in
+  if host = "" then Error (Invalid_rule "network_rule host cannot be empty")
+  else if
+    Codex_bwrap.contains host "://" || String.contains host '/'
+    || String.contains host '?' || String.contains host '#'
+  then
+    Error
+      (Invalid_rule
+         "network_rule host must be a hostname or IP literal (without scheme \
+          or path)")
+  else
+    let host_result =
+      if String.length host > 0 && host.[0] = '[' then
+        match String.index_opt host ']' with
+        | None ->
+            Error
+              (Invalid_rule
+                 "network_rule host has an invalid bracketed IPv6 literal")
+        | Some close ->
+            let inside = String.sub host 1 (close - 1) in
+            let rest =
+              String.sub host (close + 1) (String.length host - close - 1)
+            in
+            let port_ok =
+              String.length rest > 1
+              && rest.[0] = ':'
+              && is_all_digits (String.sub rest 1 (String.length rest - 1))
+            in
+            if rest <> "" && not port_ok then
+              Error
+                (Invalid_rule
+                   (Printf.sprintf
+                      "network_rule host contains an unsupported suffix: %s"
+                      raw))
+            else Ok inside
+      else
+        let colons =
+          String.fold_left (fun n c -> if c = ':' then n + 1 else n) 0 host
+        in
+        if colons = 1 then
+          match String.rindex_opt host ':' with
+          | Some i ->
+              let candidate = String.sub host 0 i in
+              let port =
+                String.sub host (i + 1) (String.length host - i - 1)
+              in
+              if candidate <> "" && is_all_digits port then Ok candidate
+              else Ok host
+          | None -> Ok host
+        else Ok host
+    in
+    match host_result with
+    | Error _ as e -> e
+    | Ok host ->
+        let rec strip_trailing_dots s =
+          if s <> "" && s.[String.length s - 1] = '.' then
+            strip_trailing_dots (String.sub s 0 (String.length s - 1))
+          else s
+        in
+        let normalized =
+          String.lowercase_ascii (trim (strip_trailing_dots host))
+        in
+        if normalized = "" then
+          Error (Invalid_rule "network_rule host cannot be empty")
+        else if String.contains normalized '*' then
+          Error
+            (Invalid_rule
+               "network_rule host must be a specific host; wildcards are not \
+                allowed")
+        else if
+          String.exists
+            (fun c -> c = ' ' || c = '\t' || c = '\n' || c = '\r')
+            normalized
+        then
+          Error (Invalid_rule "network_rule host cannot contain whitespace")
+        else Ok normalized
+
+let prefix_rule_matches rule cmd =
+  match matches_prefix rule.pattern cmd with
+  | None -> None
+  | Some matched_prefix ->
+      Some
+        (Prefix_rule_match
+           { matched_prefix;
+             decision = rule.decision;
+             resolved_program = None;
+             justification = rule.justification })
+
+let render_pattern_token = function
+  | Single value -> value
+  | Alts alternatives -> "[" ^ String.concat "|" alternatives ^ "]"
+
+let prefix_rule_debug rule =
+  (* Approximation of Rust Debug for PrefixRule, used only inside
+     example-validation error text. *)
+  Printf.sprintf "PrefixRule { pattern: [%s], decision: %s }"
+    (String.concat ", "
+       (rule.pattern.first :: List.map render_pattern_token rule.pattern.rest))
+    (decision_to_string rule.decision)
+
+(* shlex::try_join approximation for example rendering. *)
+let shlex_join args =
+  let needs_quote s =
+    s = ""
+    || String.exists
+         (fun c ->
+           not
+             ((c >= 'a' && c <= 'z')
+              || (c >= 'A' && c <= 'Z')
+              || (c >= '0' && c <= '9')
+              || String.contains "_@%+=:,./-" c))
+         s
+  in
+  String.concat " "
+    (List.map
+       (fun s ->
+         if needs_quote s then
+           "'" ^ String.concat "'\\''" (String.split_on_char '\'' s) ^ "'"
+         else s)
+       args)
+
+(* ---- policy.rs ---- *)
+
+type match_options = { resolve_host_executables : bool }
+
+let default_match_options = { resolve_host_executables = false }
+
+type policy = {
+  rules : prefix_rule list; (* insertion order, keyed by pattern.first *)
+  network_rules : network_rule list;
+  host_executables_by_name : (string * string list) list;
+}
+
+let empty_policy =
+  { rules = []; network_rules = []; host_executables_by_name = [] }
+
+let policy_of_parts ~rules ~network_rules ~host_executables_by_name =
+  { rules; network_rules; host_executables_by_name }
+
+let get_allowed_prefixes policy =
+  let prefixes =
+    List.filter_map
+      (fun (rule : prefix_rule) ->
+        if rule.decision <> Allow then None
+        else
+          Some
+            (rule.pattern.first
+             :: List.map render_pattern_token rule.pattern.rest))
+      policy.rules
+  in
+  let sorted = List.sort compare prefixes in
+  let rec dedup = function
+    | a :: (b :: _ as rest) -> if a = b then dedup rest else a :: dedup rest
+    | l -> l
+  in
+  dedup sorted
+
+let add_prefix_rule policy prefix decision =
+  match prefix with
+  | [] -> Error (Invalid_pattern "prefix cannot be empty")
+  | first_token :: rest ->
+      let rule =
+        { pattern =
+            { canonical_matching = false;
+              first = first_token;
+              rest = List.map (fun t -> Single t) rest };
+          decision;
+          justification = None }
+      in
+      Ok { policy with rules = policy.rules @ [ rule ] }
+
+let add_network_rule policy ~host ~protocol ~decision ~justification =
+  match normalize_network_rule_host host with
+  | Error _ as e -> e
+  | Ok host -> (
+      match justification with
+      | Some raw when trim raw = "" ->
+          Error (Invalid_rule "justification cannot be empty")
+      | _ ->
+          Ok
+            { policy with
+              network_rules =
+                policy.network_rules
+                @ [ { host; protocol; decision; justification } ] })
+
+let set_host_executable_paths policy name paths =
+  { policy with
+    host_executables_by_name =
+      (name, paths)
+      :: List.remove_assoc name policy.host_executables_by_name }
+
+let merge_overlay policy overlay =
+  { rules = policy.rules @ overlay.rules;
+    network_rules = policy.network_rules @ overlay.network_rules;
+    host_executables_by_name =
+      List.fold_left
+        (fun acc (name, paths) -> (name, paths) :: List.remove_assoc name acc)
+        policy.host_executables_by_name overlay.host_executables_by_name }
+
+let compiled_network_domains policy =
+  let upsert entries host =
+    List.filter (fun e -> e <> host) entries @ [ host ]
+  in
+  List.fold_left
+    (fun (allowed, denied) rule ->
+      match rule.decision with
+      | Allow -> (upsert allowed rule.host, List.filter (fun e -> e <> rule.host) denied)
+      | Forbidden -> (List.filter (fun e -> e <> rule.host) allowed, upsert denied rule.host)
+      | Prompt | Prompt_user -> (allowed, denied))
+    ([], []) policy.network_rules
+
+(* candidates(): exact-program rules plus canonical-matching rules
+   whose folded program equals the folded command program. *)
+let candidates policy program =
+  List.filter
+    (fun rule ->
+      rule.pattern.first = program
+      || (rule.pattern.canonical_matching
+          && canonical_key rule.pattern.first = canonical_key program))
+    policy.rules
+
+let match_exact_rules policy cmd =
+  match cmd with
+  | [] -> []
+  | first :: _ ->
+      List.filter_map
+        (fun rule -> prefix_rule_matches rule cmd)
+        (candidates policy first)
+
+let match_host_executable_rules policy cmd =
+  match cmd with
+  | [] -> []
+  | first :: rest ->
+      if not (Codex_sandbox_policy.is_absolute first) then []
+      else
+        match executable_path_lookup_key first with
+        | None -> []
+        | Some basename -> (
+            match List.assoc_opt basename policy.host_executables_by_name with
+            | Some paths when not (List.mem first paths) -> []
+            | _ ->
+                let rules =
+                  List.filter
+                    (fun rule ->
+                      rule.pattern.first = basename
+                      ||
+                      match
+                        List.assoc_opt
+                          (executable_lookup_key rule.pattern.first)
+                          policy.host_executables_by_name
+                      with
+                      | None -> true
+                      | Some paths -> List.mem first paths)
+                    (candidates policy basename)
+                in
+                List.filter_map
+                  (fun rule ->
+                    match prefix_rule_matches rule (basename :: rest) with
+                    | None -> None
+                    | Some m -> Some (rule_match_with_resolved_program m first))
+                  rules)
+
+let matches_for_command_with_options policy cmd ~heuristics_fallback options =
+  let matched = match_exact_rules policy cmd in
+  let matched =
+    if matched <> [] then matched
+    else if options.resolve_host_executables then
+      match_host_executable_rules policy cmd
+    else []
+  in
+  if matched = [] then
+    match heuristics_fallback with
+    | Some fallback ->
+        [ Heuristics_rule_match { command = cmd; decision = fallback cmd } ]
+    | None -> []
+  else matched
+
+let matches_for_command policy cmd ~heuristics_fallback =
+  matches_for_command_with_options policy cmd ~heuristics_fallback
+    default_match_options
+
+type evaluation = { decision : decision; matched_rules : rule_match list }
+
+let evaluation_is_match ev =
+  List.exists
+    (function Heuristics_rule_match _ -> false | Prefix_rule_match _ -> true)
+    ev.matched_rules
+
+let evaluation_from_matches matched_rules =
+  match matched_rules with
+  | [] ->
+      invalid_arg "invariant failed: matched_rules must be non-empty"
+  | _ ->
+      let decision =
+        List.fold_left
+          (fun acc m ->
+            let d = rule_match_decision m in
+            if decision_rank d > decision_rank acc then d else acc)
+          Allow matched_rules
+      in
+      { decision; matched_rules }
+
+let check_with_options policy cmd ~heuristics_fallback options =
+  evaluation_from_matches
+    (matches_for_command_with_options policy cmd
+       ~heuristics_fallback:(Some heuristics_fallback) options)
+
+let check policy cmd ~heuristics_fallback =
+  check_with_options policy cmd ~heuristics_fallback default_match_options
+
+let check_multiple_with_options policy commands ~heuristics_fallback options =
+  evaluation_from_matches
+    (List.concat_map
+       (fun cmd ->
+         matches_for_command_with_options policy cmd
+           ~heuristics_fallback:(Some heuristics_fallback) options)
+       commands)
+
+(* rule.rs example validation *)
+let validate_match_examples policy rules matches =
+  let options = { resolve_host_executables = true } in
+  let unmatched =
+    List.filter
+      (fun example ->
+        matches_for_command_with_options policy example
+          ~heuristics_fallback:None options
+        = [])
+      matches
+  in
+  if unmatched = [] then Ok ()
+  else
+    Error
+      (Example_did_not_match
+         { rules = List.map prefix_rule_debug rules;
+           examples = List.map shlex_join unmatched;
+           location = None })
+
+let validate_not_match_examples policy not_matches =
+  let options = { resolve_host_executables = true } in
+  let rec go = function
+    | [] -> Ok ()
+    | example :: rest -> (
+        match
+          matches_for_command_with_options policy example
+            ~heuristics_fallback:None options
+        with
+        | [] -> go rest
+        | rule :: _ ->
+            Error
+              (Example_did_match
+                 { rule =
+                     (match rule with
+                      | Prefix_rule_match { matched_prefix; _ } ->
+                          shlex_join matched_prefix
+                      | Heuristics_rule_match { command; _ } ->
+                          shlex_join command);
+                   example = shlex_join example;
+                   location = None }))
+  in
+  go not_matches
+
+(* ---- parser.rs (.rules Starlark subset, see header STUB) ---- *)
+
+type value =
+  | VString of string
+  | VBool of bool
+  | VList of value list
+  | VNone
+
+exception Parse_error of string
+
+type lexer = { src : string; mutable pos : int; mutable line : int }
+
+let lexer_peek lx =
+  if lx.pos < String.length lx.src then Some lx.src.[lx.pos] else None
+
+let rec skip_ws_comments lx =
+  match lexer_peek lx with
+  | Some (' ' | '\t' | '\r') ->
+      lx.pos <- lx.pos + 1;
+      skip_ws_comments lx
+  | Some '\n' ->
+      lx.pos <- lx.pos + 1;
+      lx.line <- lx.line + 1;
+      skip_ws_comments lx
+  | Some '#' ->
+      while
+        (match lexer_peek lx with Some '\n' | None -> false | Some _ -> true)
+      do
+        lx.pos <- lx.pos + 1
+      done;
+      skip_ws_comments lx
+  | _ -> ()
+
+let expect_char lx c =
+  skip_ws_comments lx;
+  match lexer_peek lx with
+  | Some c' when c' = c -> lx.pos <- lx.pos + 1
+  | _ ->
+      raise
+        (Parse_error
+           (Printf.sprintf "expected `%c` at line %d" c lx.line))
+
+let parse_ident lx =
+  skip_ws_comments lx;
+  let start = lx.pos in
+  while
+    (match lexer_peek lx with
+     | Some c ->
+         (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+         || (c >= '0' && c <= '9') || c = '_'
+     | None -> false)
+  do
+    lx.pos <- lx.pos + 1
+  done;
+  if lx.pos = start then
+    raise (Parse_error (Printf.sprintf "expected identifier at line %d" lx.line));
+  String.sub lx.src start (lx.pos - start)
+
+let parse_string_literal lx =
+  skip_ws_comments lx;
+  match lexer_peek lx with
+  | Some ('"' | '\'' as quote) ->
+      lx.pos <- lx.pos + 1;
+      let buf = Buffer.create 32 in
+      let rec go () =
+        match lexer_peek lx with
+        | None -> raise (Parse_error "unterminated string literal")
+        | Some c when c = quote -> lx.pos <- lx.pos + 1
+        | Some '\\' -> (
+            lx.pos <- lx.pos + 1;
+            match lexer_peek lx with
+            | None -> raise (Parse_error "unterminated string literal")
+            | Some e ->
+                lx.pos <- lx.pos + 1;
+                (match e with
+                 | 'n' -> Buffer.add_char buf '\n'
+                 | 't' -> Buffer.add_char buf '\t'
+                 | 'r' -> Buffer.add_char buf '\r'
+                 | '\\' -> Buffer.add_char buf '\\'
+                 | '"' -> Buffer.add_char buf '"'
+                 | '\'' -> Buffer.add_char buf '\''
+                 | 'u' ->
+                     (* \u{XXXX} / \uXXXX, BMP only *)
+                     let hex =
+                       if lexer_peek lx = Some '{' then begin
+                         lx.pos <- lx.pos + 1;
+                         let s = ref "" in
+                         while
+                           (match lexer_peek lx with
+                            | Some '}' | None -> false
+                            | Some _ -> true)
+                         do
+                           s := !s ^ String.make 1 lx.src.[lx.pos];
+                           lx.pos <- lx.pos + 1
+                         done;
+                         lx.pos <- lx.pos + 1;
+                         !s
+                       end
+                       else begin
+                         let s =
+                           String.sub lx.src lx.pos
+                             (min 4 (String.length lx.src - lx.pos))
+                         in
+                         lx.pos <- lx.pos + String.length s;
+                         s
+                       end
+                     in
+                     let code =
+                       try int_of_string ("0x" ^ hex) with _ -> 0xfffd
+                     in
+                     Buffer.add_utf_8_uchar buf (Uchar.of_int code)
+                 | other -> Buffer.add_char buf other);
+                go ())
+        | Some c ->
+            if c = '\n' then lx.line <- lx.line + 1;
+            Buffer.add_char buf c;
+            lx.pos <- lx.pos + 1;
+            go ()
+      in
+      go ();
+      Buffer.contents buf
+  | _ ->
+      raise
+        (Parse_error (Printf.sprintf "expected string at line %d" lx.line))
+
+let rec parse_value lx =
+  skip_ws_comments lx;
+  match lexer_peek lx with
+  | Some ('"' | '\'') -> VString (parse_string_literal lx)
+  | Some '[' ->
+      lx.pos <- lx.pos + 1;
+      let items = ref [] in
+      skip_ws_comments lx;
+      if lexer_peek lx = Some ']' then lx.pos <- lx.pos + 1
+      else begin
+        let rec loop () =
+          items := !items @ [ parse_value lx ];
+          skip_ws_comments lx;
+          match lexer_peek lx with
+          | Some ',' ->
+              lx.pos <- lx.pos + 1;
+              skip_ws_comments lx;
+              if lexer_peek lx = Some ']' then lx.pos <- lx.pos + 1
+              else loop ()
+          | Some ']' -> lx.pos <- lx.pos + 1
+          | _ ->
+              raise
+                (Parse_error
+                   (Printf.sprintf "expected `,` or `]` at line %d" lx.line))
+        in
+        loop ()
+      end;
+      VList !items
+  | Some _ -> (
+      let ident = parse_ident lx in
+      match ident with
+      | "True" -> VBool true
+      | "False" -> VBool false
+      | "None" -> VNone
+      | other ->
+          raise
+            (Parse_error
+               (Printf.sprintf
+                  "unsupported expression `%s` in execpolicy rules (only \
+                   literals and prefix_rule/network_rule/host_executable \
+                   calls are supported)"
+                  other)))
+  | None -> raise (Parse_error "unexpected end of policy file")
+
+let value_type_name = function
+  | VString _ -> "string"
+  | VBool _ -> "bool"
+  | VList _ -> "list"
+  | VNone -> "NoneType"
+
+(* parser.rs::parse_pattern_token *)
+let parse_pattern_token value =
+  match value with
+  | VString s -> Ok (Single s)
+  | VList items -> (
+      let rec collect acc = function
+        | [] -> Ok (List.rev acc)
+        | VString s :: rest -> collect (s :: acc) rest
+        | other :: _ ->
+            Error
+              (Invalid_pattern
+                 (Printf.sprintf
+                    "pattern alternative must be a string (got %s)"
+                    (value_type_name other)))
+      in
+      match collect [] items with
+      | Error _ as e -> e
+      | Ok [] ->
+          Error (Invalid_pattern "pattern alternatives cannot be empty")
+      | Ok [ single ] -> Ok (Single single)
+      | Ok tokens -> Ok (Alts tokens))
+  | other ->
+      Error
+        (Invalid_pattern
+           (Printf.sprintf
+              "pattern element must be a string or list of strings (got %s)"
+              (value_type_name other)))
+
+let parse_pattern value =
+  match value with
+  | VList items -> (
+      let rec collect acc = function
+        | [] -> Ok (List.rev acc)
+        | v :: rest -> (
+            match parse_pattern_token v with
+            | Ok t -> collect (t :: acc) rest
+            | Error _ as e -> e)
+      in
+      match collect [] items with
+      | Ok [] -> Error (Invalid_pattern "pattern cannot be empty")
+      | other -> other)
+  | other ->
+      Error
+        (Invalid_pattern
+           (Printf.sprintf "pattern must be a list (got %s)"
+              (value_type_name other)))
+
+(* shlex::split approximation for string examples. *)
+let shlex_split raw =
+  let words = ref [] in
+  let word = Buffer.create 16 in
+  let in_word = ref false in
+  let flush () =
+    if !in_word then begin
+      words := !words @ [ Buffer.contents word ];
+      Buffer.clear word;
+      in_word := false
+    end
+  in
+  let n = String.length raw in
+  let i = ref 0 in
+  let ok = ref true in
+  while !i < n && !ok do
+    match raw.[!i] with
+    | ' ' | '\t' | '\n' | '\r' ->
+        flush ();
+        incr i
+    | '\'' ->
+        in_word := true;
+        incr i;
+        while !i < n && raw.[!i] <> '\'' do
+          Buffer.add_char word raw.[!i];
+          incr i
+        done;
+        if !i >= n then ok := false else incr i
+    | '"' ->
+        in_word := true;
+        incr i;
+        while !i < n && raw.[!i] <> '"' do
+          if raw.[!i] = '\\' && !i + 1 < n then incr i;
+          Buffer.add_char word raw.[!i];
+          incr i
+        done;
+        if !i >= n then ok := false else incr i
+    | '\\' when !i + 1 < n ->
+        in_word := true;
+        Buffer.add_char word raw.[!i + 1];
+        i := !i + 2
+    | c ->
+        in_word := true;
+        Buffer.add_char word c;
+        incr i
+  done;
+  flush ();
+  if !ok then Some !words else None
+
+let parse_example value =
+  match value with
+  | VString raw -> (
+      match shlex_split raw with
+      | None ->
+          Error (Invalid_example "example string has invalid shell syntax")
+      | Some [] -> Error (Invalid_example "example cannot be an empty string")
+      | Some tokens -> Ok tokens)
+  | VList items -> (
+      let rec collect acc = function
+        | [] -> Ok (List.rev acc)
+        | VString s :: rest -> collect (s :: acc) rest
+        | other :: _ ->
+            Error
+              (Invalid_example
+                 (Printf.sprintf "example tokens must be strings (got %s)"
+                    (value_type_name other)))
+      in
+      match collect [] items with
+      | Ok [] -> Error (Invalid_example "example cannot be an empty list")
+      | other -> other)
+  | other ->
+      Error
+        (Invalid_example
+           (Printf.sprintf
+              "example must be a string or list of strings (got %s)"
+              (value_type_name other)))
+
+let parse_examples value =
+  match value with
+  | VList items ->
+      let rec collect acc = function
+        | [] -> Ok (List.rev acc)
+        | v :: rest -> (
+            match parse_example v with
+            | Ok e -> collect (e :: acc) rest
+            | Error _ as e -> e)
+      in
+      collect [] items
+  | other ->
+      Error
+        (Invalid_example
+           (Printf.sprintf "examples must be a list (got %s)"
+              (value_type_name other)))
+
+let validate_host_executable_name name =
+  if name = "" then
+    Error (Invalid_rule "host_executable name cannot be empty")
+  else if String.contains name '/' then
+    Error
+      (Invalid_rule
+         (Printf.sprintf
+            "host_executable name must be a bare executable name (got %s)"
+            name))
+  else Ok ()
+
+let parse_network_rule_decision raw =
+  match raw with "deny" -> Ok Forbidden | other -> decision_parse other
+
+type pending_validation = {
+  rules : prefix_rule list;
+  matches : string list list;
+  not_matches : string list list;
+  location : error_location option;
+}
+
+type policy_builder = {
+  mutable b_rules : prefix_rule list;
+  mutable b_network_rules : network_rule list;
+  mutable b_host_executables : (string * string list) list;
+  mutable b_pending : pending_validation list;
+}
+
+let new_policy_builder () =
+  { b_rules = []; b_network_rules = []; b_host_executables = []; b_pending = [] }
+
+let builder_build b =
+  { rules = b.b_rules;
+    network_rules = b.b_network_rules;
+    host_executables_by_name = b.b_host_executables }
+
+let validate_pending_from b start =
+  let pending = List.filteri (fun i _ -> i >= start) b.b_pending in
+  let rec go = function
+    | [] -> Ok ()
+    | v :: rest ->
+        let policy =
+          { rules = v.rules;
+            network_rules = [];
+            host_executables_by_name = b.b_host_executables }
+        in
+        let attach err =
+          match v.location with
+          | Some loc -> rule_error_with_location err loc
+          | None -> err
+        in
+        (match validate_not_match_examples policy v.not_matches with
+         | Error e -> Error (attach e)
+         | Ok () -> (
+             match validate_match_examples policy v.rules v.matches with
+             | Error e -> Error (attach e)
+             | Ok () -> go rest))
+  in
+  go pending
+
+let justification_of_value = function
+  | None | Some VNone -> Ok None
+  | Some (VString raw) ->
+      if trim raw = "" then
+        Error (Invalid_rule "justification cannot be empty")
+      else Ok (Some raw)
+  | Some other ->
+      Error
+        (Invalid_rule
+           (Printf.sprintf "justification must be a string (got %s)"
+              (value_type_name other)))
+
+let string_arg name = function
+  | VString s -> Ok s
+  | other ->
+      Error
+        (Invalid_rule
+           (Printf.sprintf "%s must be a string (got %s)" name
+              (value_type_name other)))
+
+(* One top-level call: name(args...) with positional/keyword args. *)
+let parse_call lx =
+  let name = parse_ident lx in
+  expect_char lx '(';
+  let positional = ref [] in
+  let keyword = ref [] in
+  skip_ws_comments lx;
+  if lexer_peek lx = Some ')' then lx.pos <- lx.pos + 1
+  else begin
+    let rec loop () =
+      skip_ws_comments lx;
+      let save = lx.pos in
+      let is_keyword =
+        try
+          let _ident = parse_ident lx in
+          skip_ws_comments lx;
+          if lexer_peek lx = Some '=' then true
+          else begin
+            lx.pos <- save;
+            false
+          end
+        with Parse_error _ ->
+          lx.pos <- save;
+          false
+      in
+      if is_keyword then begin
+        lx.pos <- save;
+        let key = parse_ident lx in
+        expect_char lx '=';
+        keyword := !keyword @ [ (key, parse_value lx) ]
+      end
+      else positional := !positional @ [ parse_value lx ];
+      skip_ws_comments lx;
+      match lexer_peek lx with
+      | Some ',' ->
+          lx.pos <- lx.pos + 1;
+          skip_ws_comments lx;
+          if lexer_peek lx = Some ')' then lx.pos <- lx.pos + 1 else loop ()
+      | Some ')' -> lx.pos <- lx.pos + 1
+      | _ ->
+          raise
+            (Parse_error
+               (Printf.sprintf "expected `,` or `)` at line %d" lx.line))
+    in
+    loop ()
+  end;
+  (name, !positional, !keyword)
+
+let arg_value positional keyword index name =
+  match List.assoc_opt name keyword with
+  | Some _ as v -> v
+  | None -> List.nth_opt positional index
+
+let apply_prefix_rule b ~location positional keyword =
+  let ( let* ) = Result.bind in
+  let* pattern_value =
+    match arg_value positional keyword 0 "pattern" with
+    | Some v -> Ok v
+    | None -> Error (Invalid_pattern "pattern cannot be empty")
+  in
+  let* decision =
+    match arg_value positional keyword 1 "decision" with
+    | None | Some VNone -> Ok Allow
+    | Some (VString raw) -> decision_parse raw
+    | Some other ->
+        Error
+          (Invalid_decision
+             (Printf.sprintf "(got %s)" (value_type_name other)))
+  in
+  let* justification =
+    justification_of_value (arg_value positional keyword 4 "justification")
+  in
+  let* pattern_tokens = parse_pattern pattern_value in
+  let* matches =
+    match arg_value positional keyword 2 "match" with
+    | None | Some VNone -> Ok []
+    | Some v -> parse_examples v
+  in
+  let* not_matches =
+    match arg_value positional keyword 3 "not_match" with
+    | None | Some VNone -> Ok []
+    | Some v -> parse_examples v
+  in
+  let canonical_matching =
+    match arg_value positional keyword 5 "canonical_matching" with
+    | Some (VBool v) -> v
+    | _ -> false
+  in
+  match pattern_tokens with
+  | [] -> Error (Invalid_pattern "pattern cannot be empty")
+  | first_token :: rest ->
+      let rules =
+        List.map
+          (fun head ->
+            { pattern =
+                { canonical_matching; first = head; rest };
+              decision;
+              justification })
+          (pattern_token_alternatives first_token)
+      in
+      b.b_pending <-
+        b.b_pending @ [ { rules; matches; not_matches; location } ];
+      b.b_rules <- b.b_rules @ rules;
+      Ok ()
+
+let apply_network_rule b positional keyword =
+  let ( let* ) = Result.bind in
+  let* host =
+    match arg_value positional keyword 0 "host" with
+    | Some v -> string_arg "host" v
+    | None -> Error (Invalid_rule "network_rule host cannot be empty")
+  in
+  let* protocol =
+    match arg_value positional keyword 1 "protocol" with
+    | Some (VString raw) -> network_rule_protocol_parse raw
+    | Some other ->
+        Error
+          (Invalid_rule
+             (Printf.sprintf "protocol must be a string (got %s)"
+                (value_type_name other)))
+    | None -> Error (Invalid_rule "network_rule protocol is required")
+  in
+  let* decision =
+    match arg_value positional keyword 2 "decision" with
+    | Some (VString raw) -> parse_network_rule_decision raw
+    | Some other ->
+        Error (Invalid_decision (value_type_name other))
+    | None -> Error (Invalid_rule "network_rule decision is required")
+  in
+  let* justification =
+    justification_of_value (arg_value positional keyword 3 "justification")
+  in
+  let* host = normalize_network_rule_host host in
+  b.b_network_rules <-
+    b.b_network_rules @ [ { host; protocol; decision; justification } ];
+  Ok ()
+
+let apply_host_executable b positional keyword =
+  let ( let* ) = Result.bind in
+  let* name =
+    match arg_value positional keyword 0 "name" with
+    | Some v -> string_arg "name" v
+    | None -> Error (Invalid_rule "host_executable name cannot be empty")
+  in
+  let* () = validate_host_executable_name name in
+  let* paths =
+    match arg_value positional keyword 1 "paths" with
+    | Some (VList items) ->
+        let rec collect acc = function
+          | [] -> Ok (List.rev acc)
+          | VString raw :: rest ->
+              if not (Codex_sandbox_policy.is_absolute raw) then
+                Error
+                  (Invalid_rule
+                     (Printf.sprintf
+                        "host_executable paths must be absolute (got %s)" raw))
+              else if
+                executable_path_lookup_key raw
+                <> Some (executable_lookup_key name)
+              then
+                Error
+                  (Invalid_rule
+                     (Printf.sprintf
+                        "host_executable path `%s` must have basename `%s`"
+                        raw name))
+              else if List.mem raw acc then collect acc rest
+              else collect (raw :: acc) rest
+          | other :: _ ->
+              Error
+                (Invalid_rule
+                   (Printf.sprintf
+                      "host_executable paths must be strings (got %s)"
+                      (value_type_name other)))
+        in
+        collect [] items
+    | Some other ->
+        Error
+          (Invalid_rule
+             (Printf.sprintf "host_executable paths must be a list (got %s)"
+                (value_type_name other)))
+    | None -> Ok []
+  in
+  b.b_host_executables <-
+    (executable_lookup_key name, paths)
+    :: List.remove_assoc (executable_lookup_key name) b.b_host_executables;
+  Ok ()
+
+(* PolicyParser::parse *)
+let parse_into b ~policy_identifier contents =
+  let pending_start = List.length b.b_pending in
+  let lx = { src = contents; pos = 0; line = 1 } in
+  try
+    let rec loop () =
+      skip_ws_comments lx;
+      match lexer_peek lx with
+      | None -> Ok ()
+      | Some ';' ->
+          lx.pos <- lx.pos + 1;
+          loop ()
+      | Some _ ->
+          let line = lx.line in
+          let location =
+            Some
+              { path = policy_identifier;
+                range =
+                  { start = { line; column = 1 };
+                    end_ = { line; column = 1 } } }
+          in
+          let name, positional, keyword = parse_call lx in
+          let result =
+            match name with
+            | "prefix_rule" ->
+                apply_prefix_rule b ~location positional keyword
+            | "network_rule" -> apply_network_rule b positional keyword
+            | "host_executable" ->
+                apply_host_executable b positional keyword
+            | other ->
+                Error
+                  (Invalid_rule
+                     (Printf.sprintf "unknown function `%s`" other))
+          in
+          (match result with
+           | Ok () -> loop ()
+           | Error e -> Error (Rule e))
+    in
+    match loop () with
+    | Error _ as e -> e
+    | Ok () -> (
+        match validate_pending_from b pending_start with
+        | Ok () -> Ok ()
+        | Error e -> Error (Rule e))
+  with Parse_error msg -> Error (Starlark msg)
+
+let parse_policy ~policy_identifier contents =
+  let b = new_policy_builder () in
+  match parse_into b ~policy_identifier contents with
+  | Ok () -> Ok (builder_build b)
+  | Error _ as e -> e
+
+(* ---- amend.rs ---- *)
+
+type amend_error =
+  | Empty_prefix
+  | Invalid_network_rule of string
+  | Missing_parent of string
+  | Create_policy_dir of { dir : string; source : string }
+  | Open_policy_file of { path : string; source : string }
+  | Write_policy_file of { path : string; source : string }
+  | Read_policy_file of { path : string; source : string }
+
+let amend_error_to_string = function
+  | Empty_prefix -> "prefix rule requires at least one token"
+  | Invalid_network_rule s -> "invalid network rule: " ^ s
+  | Missing_parent path -> "policy path has no parent: " ^ path
+  | Create_policy_dir { dir; source } ->
+      Printf.sprintf "failed to create policy directory %s: %s" dir source
+  | Open_policy_file { path; source } ->
+      Printf.sprintf "failed to open policy file %s: %s" path source
+  | Write_policy_file { path; source } ->
+      Printf.sprintf "failed to write to policy file %s: %s" path source
+  | Read_policy_file { path; source } ->
+      Printf.sprintf "failed to read policy file %s: %s" path source
+
+(* serde_json::to_string for one string token. *)
+let json_string s =
+  let buf = Buffer.create (String.length s + 2) in
+  Buffer.add_char buf '"';
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\\""
+      | '\\' -> Buffer.add_string buf "\\\\"
+      | '\n' -> Buffer.add_string buf "\\n"
+      | '\r' -> Buffer.add_string buf "\\r"
+      | '\t' -> Buffer.add_string buf "\\t"
+      | c when Char.code c < 0x20 ->
+          Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c))
+      | c -> Buffer.add_char buf c)
+    s;
+  Buffer.add_char buf '"';
+  Buffer.contents buf
+
+let render_allow_prefix_rule prefix =
+  let pattern =
+    "[" ^ String.concat ", " (List.map json_string prefix) ^ "]"
+  in
+  Printf.sprintf "prefix_rule(pattern=%s, decision=\"allow\")" pattern
+
+let render_network_rule ~host ~protocol ~decision ~justification =
+  let ( let* ) = Result.bind in
+  let* host =
+    match normalize_network_rule_host host with
+    | Ok h -> Ok h
+    | Error e -> Error (Invalid_network_rule (rule_error_to_string e))
+  in
+  let* () =
+    match justification with
+    | Some raw when trim raw = "" ->
+        Error (Invalid_network_rule "justification cannot be empty")
+    | _ -> Ok ()
+  in
+  let* decision_str =
+    match decision with
+    | Allow -> Ok "allow"
+    | Prompt -> Ok "prompt"
+    | Prompt_user ->
+        Error
+          (Invalid_network_rule
+             "prompt-user is only supported in managed command rules")
+    | Forbidden -> Ok "deny"
+  in
+  let args =
+    [ "host=" ^ json_string host;
+      "protocol="
+      ^ json_string (network_rule_protocol_to_policy_string protocol);
+      "decision=" ^ json_string decision_str ]
+    @ (match justification with
+       | Some j -> [ "justification=" ^ json_string j ]
+       | None -> [])
+  in
+  Ok (Printf.sprintf "network_rule(%s)" (String.concat ", " args))
+
+let parent_dir path =
+  match String.rindex_opt path '/' with
+  | Some 0 -> Some "/"
+  | Some i -> Some (String.sub path 0 i)
+  | None -> None
+
+(* append_rule_line + append_locked_line. STUB(amend.rs): advisory
+   file locking (file.lock()) is not taken in this pass. *)
+let append_rule_line policy_path rule =
+  match parent_dir policy_path with
+  | None -> Error (Missing_parent policy_path)
+  | Some dir -> (
+      let mkdir_result =
+        try
+          Unix.mkdir dir 0o777;
+          Ok ()
+        with
+        | Unix.Unix_error (Unix.EEXIST, _, _) -> Ok ()
+        | Unix.Unix_error (e, _, _) ->
+            Error
+              (Create_policy_dir { dir; source = Unix.error_message e })
+      in
+      match mkdir_result with
+      | Error _ as e -> e
+      | Ok () -> (
+          let contents =
+            try
+              let ic = open_in_bin policy_path in
+              let len = in_channel_length ic in
+              let s = really_input_string ic len in
+              close_in ic;
+              Ok s
+            with
+            | Sys_error _ when not (Sys.file_exists policy_path) -> Ok ""
+            | Sys_error msg ->
+                Error (Read_policy_file { path = policy_path; source = msg })
+          in
+          match contents with
+          | Error _ as e -> e
+          | Ok contents ->
+              if List.mem rule (String.split_on_char '\n' contents) then
+                Ok ()
+              else
+                try
+                  let oc =
+                    open_out_gen
+                      [ Open_append; Open_creat; Open_binary ]
+                      0o666 policy_path
+                  in
+                  if contents <> "" && contents.[String.length contents - 1] <> '\n'
+                  then output_char oc '\n';
+                  output_string oc (rule ^ "\n");
+                  close_out oc;
+                  Ok ()
+                with Sys_error msg ->
+                  Error
+                    (Write_policy_file { path = policy_path; source = msg })))
+
+let blocking_append_allow_prefix_rule ~policy_path prefix =
+  if prefix = [] then Error Empty_prefix
+  else append_rule_line policy_path (render_allow_prefix_rule prefix)
+
+let blocking_append_network_rule ~policy_path ~host ~protocol ~decision
+    ~justification =
+  match render_network_rule ~host ~protocol ~decision ~justification with
+  | Error _ as e -> e
+  | Ok rule -> append_rule_line policy_path rule
