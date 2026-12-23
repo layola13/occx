@@ -1619,3 +1619,114 @@ needed), Windows/macOS OS-bound effects (codesign/hdiutil/
 powershell/Appx/seatbelt/session spawn named as plan steps,
 not executable on Linux x64).  Nothing was run live (hard rule
 to 2026-12-24 07:36 CST).
+
+## Round-16 executable root / live bodies / deflate optimal parse / TLS precision (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-r16/build occx/lib/cli/codex_cli_parse.cma +
+codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache);
+selftest cases added but not run (hard rule), no network,
+login/dialogue or oracle work.  New modules
+codex_cli_round16_live.ml (657 lines),
+codex_cli_round16_root.ml (554),
+codex_cli_round16_deflate.ml (458),
+codex_cli_round16_precision.ml (594) + facade
+codex_cli_round16.ml (35), wired into dune + codex_cli_parse as
+Round16; every new file <= 2000 lines, STUB markers still 0.
+bin/main untouched.
+
+- [x] bin/main root wiring semantics (executable driver layer,
+  bin/main untouched): handle_app_exit body (fatal stderr line,
+  archive-warnings vs exit-messages branch on daemon update,
+  stdout flush + exit 1 on fatal with update never running),
+  run_update_action body (daemon variant with
+  CODEX_DAEMON_TELEMETRY_HANDOFF=1 and exact lines,
+  package-manager variant with blank line/banner/celebration,
+  Windows powershell.exe forcing + absolute-PATH resolution +
+  tempdir cwd, non-Windows WSL-normalised spawn in "/"),
+  run_update_command decisions (debug-build refusal,
+  undetectable-installation refusal), daemon-update skip
+  reasons in upstream order (workload identity,
+  CODEX_ACCESS_TOKEN, CODEX_EXEC_SERVER_URL) with exact stderr
+  wording, daemon-update failure context line, finish_tui
+  routing (state-db locked/diagnostic guidance to fatal,
+  disconnect command amended with --remote-auth-token-env),
+  driver-trace validation against the round-15 eleven-step
+  sequence, spec-checked arm router (duplicate/async-shape
+  mismatch are construction errors, unregistered arms keep the
+  not-wired error), bin_main_plan_v3.
+- [x] Live execution bodies (cli-owned, Linux-executable):
+  ExitStatus rendering ("exit status: N" / "signal: N
+  (SIGTERM)") and shell code 128+signal, spawn_status
+  (inherit stdio), spawn_capture (stdin feeding, stdout/stderr
+  caps with drain-past-cap, timeout SIGTERM-then-SIGKILL
+  escalation, env scrub/add, cwd), atomic write with 0600 +
+  fsync + rename, mkdir -p, tempdir 0700 + cleanup, try-lock
+  via lockf (already-running as value), absolute-PATH-only
+  command resolution with exact bail wording, current-exe
+  fallback wording, confirm() (stderr prompt, y/yes
+  case-insensitive), read_stdin_secret bodies for
+  --with-api-key / --with-access-token (terminal refusal,
+  reading notice, trim, empty refusal; exit 1 returned as a
+  value), prompt CRLF/CR normalisation, agents-overview and
+  interactive-terminal warning gates, remote-auth usage-error
+  classification.  Bodies compile; none run live this round.
+- [x] Crate goldens, deflate precision: exact bit-cost model
+  (token/body/stored costs, block choice by cost with
+  stored<static<dynamic tie-break), optimal-parse shortest-
+  path tokeniser under fixed lengths plus one re-pricing pass
+  under induced dynamic lengths (uber-level bound; lazy-vs-
+  optimal gap measured in goldens), level strategy dispatch
+  (0 stored, 1-3 greedy+forced static, 4-9 lazy+dynamic, 10
+  uber optimal, uber unspellable via flate2), token-stream
+  block splitting at the 256 KiB boundary, zlib/gzip framing
+  by level over round-15 headers, format-determined byte
+  goldens (stored/fixed empty, stored abc, zlib/gzip stored
+  empty) and inflate roundtrips at every level.
+- [x] Precision corners, TLS 1.3 post-handshake: extension
+  registry (21 codepoints, directions, rustls offered-by-
+  default set), GREASE values and unsolicited/duplicate
+  extension illegal_parameter rule, HelloRetryRequest (cookie
+  echo, selected group, one-retry limit, message_hash
+  transcript rule), downgrade sentinels DOWNGRD\x01/\x00 with
+  inappropriate_fallback (86), dummy ChangeCipherSpec record
+  and payload check, legacy session-id echo rules,
+  NewSessionTicket parse (lifetime/age_add/nonce/ticket/
+  early-data max, 7-day usability cap), obfuscated ticket
+  age, PSK binder (res/ext binder key, finished key, HMAC
+  over truncated hello), KeyUpdate parse/ratchet with
+  sequence reset, EncryptedExtensions and CertificateRequest
+  parse, alert fatality precision (only close_notify and
+  user_canceled may warn) and failure-to-alert mapping.
+
+Reuse this pass: ococ lib/cli.ml, lib/platform.ml,
+lib/http_server.ml and sqrequest/ checked -- opencode/Bun
+semantics, no codex dispatch/update/login/deflate/TLS wording,
+nothing carried verbatim per lion criterion.  In-library
+reuse: Codex_cli_round15_root (driver sequence, arm specs,
+plan v2), Codex_cli_round15_miniz (zlib/gzip headers),
+Codex_cli_round15_platform (WSL normalisation),
+Codex_cli_round13 (run_main, anyhow, handshake/extension
+parse, message_hash), Codex_cli_round13_miniz (package-merge
+code lengths), Codex_cli_round12 (miniz params/tokeniser/
+encoder), Codex_cli_round14_crypto (HKDF/HMAC),
+Codex_cli_round14_live (cipher suites, traffic-secret
+ratchet), Codex_cli_longtail (block emitters/choice),
+Codex_cli_live_primitives (bit writer, stored/fixed deflate,
+inflate, crc/adler, write_all), Codex_cli_dispatch
+(inventory).  New-write share: 100% of the new modules.
+照抄登记: upstream wording/constants copied 1:1 into code
+(update/login/terminal lines, HANDOFF env name, TLS
+sentinels/GREASE/extension codepoints); no credential values
+involved this round.
+
+Remaining long tail: bin/main actual rewiring to
+bin_main_plan_v3 + integrator (non-cli-owned) arm bodies
+themselves (cli-side executable driver, router, live bodies
+and gap checklist are in place), miniz compressed-block byte
+identity at the crate's exact code-buffer schedule (cost
+model + optimal bound + format-determined goldens pinned;
+crate-captured vectors still needed), Windows/macOS OS-bound
+effects (codesign/hdiutil/powershell/Appx/seatbelt/session
+spawn named as plan steps, not executable on Linux x64).
+Nothing was run live (hard rule to 2026-12-24 07:36 CST).

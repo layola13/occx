@@ -7,6 +7,9 @@
   codex_cli_round14_live codex_cli_round14_root codex_cli_round14
   codex_cli_round15_p521 codex_cli_round15_miniz codex_cli_round15_platform
   codex_cli_round15_root codex_cli_round15
+  codex_cli_round16_live codex_cli_round16_root
+  codex_cli_round16_deflate codex_cli_round16_precision
+  codex_cli_round16
   codex_cli_parse)
  (foreign_stubs (language c) (names codex_arg0_stubs codex_doctor_stubs))
  (libraries unix))

@@ -1283,5 +1283,21 @@ let () =
   check "root spec coverage complete"
     (Round15.spec_coverage_complete ());
 
+  (* round-16: executable root driver, live bodies, deflate
+     optimal parse, TLS precision corners.
+     Added under the no-debug hard rule; not run this round. *)
+  check "live goldens all match"
+    (List.for_all snd (Round16.live_goldens_check ()));
+  check "root16 goldens all match"
+    (List.for_all snd (Round16.root_goldens_check ()));
+  check "deflate goldens all match"
+    (List.for_all snd (Round16.deflate_goldens_check ()));
+  check "precision goldens all match"
+    (List.for_all snd (Round16.precision_goldens_check ()));
+  check "driver trace complete shape"
+    (Round16.driver_trace_complete [ 1; 2; 3; 4; 5; 6; 7; 8; 9; 10; 11 ]);
+  check "optimal parse not worse than lazy"
+    (Round16.lazy_vs_optimal_gap "abcabcabcabc" >= 0);
+
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
