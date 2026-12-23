@@ -974,3 +974,113 @@ routes and accept-head surfacing in sqrequest --ws, client
 certificates, HTTP/2 wire, HPACK Huffman, WebRTC media,
 platform OS primitives, zstd/gzip ratio, non-constant-time
 crypto. No online verification per hard instruction.
+
+## Tenth pass (2026-12-23, live execution wiring semantics)
+
+New module codex_live_pipeline.ml (3,906 lines) + dune
+registration. No network/login/dialogue verification per
+hard instruction; only `dune build -j 2 occx/lib/provider/`
+sanity. STUB markers remain 0. Reuse: ococ
+lib/provider_transport.ml resident-host pool carried over
+(no opencode semantics; codex naming, OCCX_SQREQUEST_HOST
+disable switch), sqrequest frame codecs / redirect budgets
+/ OAuth+Sentry+WebRTC plans from Codex_wire_plan, one-shot
+sender + companion lookup from Codex_transport, endpoint
+presets/decoders from Codex_login_flow, send state machine
+from Codex_sentry_feedback, exchanges from
+Codex_webrtc_signaling, path styles from Codex_backend.
+New code only where ococ has no equivalent: backend-client
+endpoint semantics, generated-model schema, pipeline order.
+
+- Transport host mode execution: resident pool driver --
+  acquire/retire on path change or death, submit with
+  header filtering (content-length/expect/host/empty
+  dropped, duplicates in pair form), 8-active cap with
+  one-shot overflow, 4MiB per-request queue backpressure,
+  bounded frame writes (10s request / 2s cancel, wedged
+  host killed), reader-thread demultiplexing of
+  head/chunk/end/error frames (unknown ids dropped in
+  sync, unparseable line = protocol break), cancel frame
+  semantics (no end/error afterwards), host-death failing
+  all pending with stderr tail, idle-timeout cancel
+  (activity = last complete SSE event), pre-head failure
+  replay through exactly one one-shot spawn vs post-head
+  failure / idle timeout never replaying, dispatch
+  decision host > one-shot, WS never on the host.
+- Cloud backend provider side (backend-client client.rs +
+  client/* + types.rs): RequestError/DeleteRequestError
+  taxonomy + Display + is_unauthorized runtime-denial
+  exclusion; client construction normalization (trailing
+  slashes, chatgpt host /backend-api insertion, path
+  style, three constructor pool policies, config-server
+  base), bearer-token FedRAMP claim folding with the
+  config-server exception and invalid-claims wording,
+  header assembly order (UA fallback, auth, account id,
+  FedRAMP, validation), redirect budgets (10 / explicit
+  0), exec vs exec_detailed branch order (destination
+  validation, identity error code before body, typed
+  UnexpectedStatus), bootstrap GET 5s bound + system-proxy
+  retry decision (connect/timeout/request only),
+  decode_json wording; endpoints: transcribe multipart
+  (mime table, 64KiB bound), local-thread-delete receipt
+  (204 only, no body in errors), voice settings/set,
+  share_feedback workspace-route gate + header carry-over,
+  accounts/check (list/map inventory_complete rule, SKU
+  leniency, government-workspace predicate), profiles/me,
+  config/bundle URL arms, settings/user + workspace
+  messages cache headers, credits nudge, rate-limit
+  snapshot mapping (ceil window minutes, credits,
+  spend-control unit drop, reached-kind, plan-type table,
+  preferred snapshot, luna-reserve header), reset credits
+  list/consume, statsig bootstrap (10s, camelCase payload,
+  status-only errors), gateway organization messages,
+  plan history (404 = None, approximate default, unknown
+  dimension), account profile (flattened stats, unknown
+  invocation kind), analytics routes + exact query order
+  per report, ChatGPT turn costs (sorted threads, settled
+  ids, legacy native default, checked visible total),
+  thread usage (1-100 distinct pre-validation, unexpected
+  rows, unavailable omitted), task usage (100 tasks /
+  1,000 ids pre-validation, finite percentages, TaskCredits
+  decimal validation + ordering), API-key turn costs
+  (api host remap, org/project scope headers, auth after
+  provider headers).
+- codex-backend-openapi-models: all 19 model files as a
+  45-model schema table (required / optional /
+  double-option presence, scalar/container/model kinds,
+  nested references) with serde-shaped validation
+  (missing/null required, present-field kind checks,
+  unknown fields ignored), PlanType (28 spellings, guest
+  default, other -> unknown) and RateLimitReachedKind
+  (6 spellings) tables, double-option state observable.
+- OAuth POST pipeline: plan -> exchange composition in
+  upstream order (parameter order vs BTreeMap JSON, single
+  Content-Type, redirect budget 10, redaction, rejection,
+  policy-vs-invalid decode split, no internal retry),
+  code + refresh arms, refresh recovery classification
+  hook; default sender binds the plan budget to the
+  host/one-shot dispatch.
+- Sentry pipeline: event first never replayed, attachments
+  in order with shared deadline and rate-limited stop,
+  per-attempt remaining-deadline timeout via the existing
+  send_envelope, one-attempt FeedbackTransport arm
+  (Unconfirmed on transport failure).
+- WebRTC pipeline: claim lock -> Hello -> runtime ->
+  claim -> transport/offer -> apply answer+bootstrap ->
+  open devices -> startup-controls drain -> controls ->
+  close on every exit after helper contact; per-step
+  budgets, stage error mapping, expected-message matching,
+  95s startup / 40s answer caps. Media stays helper-side.
+
+Remaining long tail: integrator wiring of host_send into
+the root transport (one-shot children still the default
+path until then), per-request timeout knob in sqrequest
+(OAuth preset / statsig 10s / bootstrap 5s bounds are
+decision-level until the engine accepts them), runtime
+auth registration itself (runtime-auth track surface),
+cloud-client task/turn execution (appserver/core side),
+WS proxy routes and accept-head surfacing in --ws,
+client certificates, HTTP/2 wire, HPACK Huffman, WebRTC
+media, platform OS primitives, zstd/gzip ratio,
+non-constant-time crypto. No online verification per hard
+instruction.
