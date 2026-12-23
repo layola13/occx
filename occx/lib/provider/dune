@@ -85,7 +85,12 @@
   codex_assistant_stream_parsing
   codex_output_truncation_budget
   codex_call_identity_cancellation_backoff
-  codex_stream_output_goldens_adoption))
+  codex_stream_output_goldens_adoption
+  codex_message_history_store
+  codex_git_root_discovery
+  codex_sleep_inhibitor_backends
+  codex_cargo_binary_resources
+  codex_message_history_goldens_adoption))
 
 (executable
  (name codex_provider_selftest)

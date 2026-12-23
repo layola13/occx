@@ -3008,3 +3008,120 @@ with inherent digits (crypto25519) and protocol names
 Codex_string_utilities_goldens_adoption.filename_is_semantic
 over provider_module_registry; violations must be empty
 before a round reports.
+
+## Twenty-fifth pass (2026-12-23, message-history dispatch)
+
+New modules codex_message_history_store.ml (1,053 lines) +
+codex_git_root_discovery.ml (331 lines) +
+codex_sleep_inhibitor_backends.ml (697 lines) +
+codex_cargo_binary_resources.ml (586 lines) +
+codex_message_history_goldens_adoption.ml (222 lines) + dune
+registration; all new files <= 2000 lines, pre-existing
+over-cap files untouched. No network/login/dialogue
+verification and no build per hard instruction this round;
+precision checks registered (30 + 14 + 17 + 21 in the bodies,
+15 in codex_message_history_goldens_adoption, not executed).
+STUB markers 0. Reuse: Codex_json wire shapes/parser executed
+for the history record codec, naming scan executed from
+codex_string_utilities_goldens_adoption, previous module
+registry extended from codex_stream_output_goldens_adoption;
+copy-style, no ocaml_opencode_lib link; sqrequest engine
+unchanged behind the verdict records. Embedded upstream
+constants copied 1:1 (history filename, buffer/trim/retry
+constants, batch caps, probe capacity and thread name,
+assertion reason and backend argv, blocker seconds, env var
+names, error/warning wording); no credential values in this
+round's sources.
+
+- Message history store (message-history lib/batch +
+  config History/HistoryPersistence shapes): history.jsonl
+  record codec (declaration-order serialization, required
+  fields, u64 ts, duplicate-field rejection, unknown fields
+  ignored), kebab-case persistence spellings with SaveAll
+  default, append plan/execution (persistence gate, parent
+  creation, single prepared line, O_APPEND + mode 0o600,
+  owner-only permission repair, exclusive lockf with 10
+  retries at 100ms and upstream exhaustion wording), trim
+  enforcement (soft cap floor(0.8 * max) clamped, newest
+  entry always retained, oldest lines dropped under lock),
+  metadata (inode identity, newline entry count, (0,0) /
+  (log_id,0) failure arms), single lookup (identity gate,
+  shared lock, warn-message catalogue, malformed/missing
+  offsets), batch lookup (128-row / 64KiB caps, oversized
+  newest row alone, malformed rows keep offsets, forward
+  suffix retention, anchored backward continuation only for
+  unchanged uncapped files, capped cursors carry no byte
+  anchor, CRLF stripping on parse).
+- Git root discovery (utils/git-discovery lib + git-utils
+  get_git_repo_root/find_ancestor_git_entry): ancestor walk
+  (.git file counts, .git directory requires HEAD,
+  non-directory base starts at parent), shared outstanding
+  probe per cwd with keys compared without canonicalization,
+  capacity 8 admission (join beats capacity), worker-owned
+  entry removal with capacity wakeup, completed results not
+  cached, detached worker thread with spawn-failure default,
+  admission decision extracted as a pure verdict.
+- Sleep inhibitor backends (utils/sleep-inhibitor lib/
+  linux_inhibitor/macos/windows_inhibitor/iokit_bindings/
+  dummy): facade state machine (disabled always releases,
+  requested state always recorded), Linux backend order with
+  preferred-backend memory, systemd/gnome argv verbatim,
+  already-active/exited/status-error acquire decisions,
+  spawn outcome steps (NotFound never warns, missing-backend
+  log latch, kill-and-reap on probe failure), parent-death
+  signal plan, real Linux child spawn/release; macOS IOKit
+  assertion decision logic over primitives (level-on
+  constant, create/release exactly once, warning wording);
+  Windows power-request logic over primitives (wide
+  NUL-terminated reason, create/set failure wording with
+  handle close, clear-then-close drop); dummy no-op backend.
+- Cargo binary resources (utils/cargo-bin lib/executable):
+  CargoBinError taxonomy and Display wording with Debug
+  quoting, CARGO_BIN_EXE raw-then-underscore env keys,
+  first-present-env-wins resolution, runfiles rlocation vs
+  absolute-existing arms with raw path preserved in errors,
+  assert_cmd fallback absolutization and failure wording,
+  find_resource Bazel/Cargo arms, resolve_bazel_runfile
+  (_main/package/resource, normalization, missing-package
+  wording), resolve_cargo_runfile Bazel-unsupported wording,
+  repo_root marker resolution with exactly four parent
+  walks, executable fixture write/copy argv plans with real
+  /bin/sh and /bin/cp execution, mode 0o755 and source
+  permission reapplication.
+- Crate goldens registry extension measured at 52baeae:
+  message-history, utils/git-discovery,
+  utils/sleep-inhibitor, utils/cargo-bin (14 .rs, 2,675
+  lines, 0 .snap); differing goldens never auto-accepted.
+
+Remaining long tail: integrator adoption of the root plans
+in bin/main (checklists supplied; root files integrator-
+owned), tokio spawn_blocking/notify execution behind the
+history and discovery verdicts, PDEATHSIG pre-exec shim
+behind the Linux sleep plan, macOS IOKit and Windows power
+primitives on their OSes, runfiles/assert_cmd external
+crate internals behind the cargo-bin resolvers, sqrequest
+engine speaking the four capabilities, OTLP/cloud protobuf
+byte-exact differential vs the external SDKs, statsig SDK
+internals (external crate, boundary transcribed), native
+media/platform stacks in their helpers/OSes, live
+registration and all online behaviour unverified per hard
+instruction.
+
+### Differential scan registry additions, message-history (register only)
+
+Verdict for every entry below: not-run.
+
+| # | Surface | Upstream source | occx module | Method | Known deviation |
+|---|---|---|---|---|---|
+| 121 | History append lock and trim | message-history/src/lib.rs | codex_message_history_store | state compare (temp home, file bytes+mode) | lockf vs flock lock domain |
+| 122 | History metadata identity and count | message-history/src/lib.rs | codex_message_history_store | state compare (temp home) | inode identity only |
+| 123 | History single lookup offset | message-history/src/lib.rs | codex_message_history_store | state compare (seeded jsonl) | none known |
+| 124 | History batch forward suffix caps | message-history/src/batch.rs | codex_message_history_store | state compare (seeded jsonl) | none known |
+| 125 | History batch backward continuation | message-history/src/batch.rs | codex_message_history_store | state compare (seeded jsonl, revision change) | mtime granularity |
+| 126 | Git root ancestor discovery | utils/git-discovery/src/lib.rs, git-utils/src/info.rs | codex_git_root_discovery | state compare (temp repo trees) | none known |
+| 127 | Git root probe sharing and capacity | utils/git-discovery/src/lib.rs | codex_git_root_discovery | state compare (scripted finders) | timing interleavings sampled |
+| 128 | Sleep inhibitor turn toggling | utils/sleep-inhibitor/src/lib.rs | codex_sleep_inhibitor_backends | state compare (scripted backends) | none known |
+| 129 | Linux sleep inhibitor backend fallback | utils/sleep-inhibitor/src/linux_inhibitor.rs | codex_sleep_inhibitor_backends | state compare (fake backend programs) | PDEATHSIG shim pending |
+| 130 | Cargo bin env resolution | utils/cargo-bin/src/lib.rs | codex_cargo_binary_resources | state compare (scripted env) | assert_cmd internals external |
+| 131 | Runfile resource and repo root | utils/cargo-bin/src/lib.rs | codex_cargo_binary_resources | state compare (scripted runfiles) | runfiles crate internals external |
+| 132 | Executable fixture write and copy | utils/cargo-bin/src/executable.rs | codex_cargo_binary_resources | state compare (temp files, mode) | none known |
