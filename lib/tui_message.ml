@@ -10115,7 +10115,17 @@ let cache_reuse_drop previous current =
 
 (* Number.toLocaleString (en-US) for token counts: thousands
    separators, up to 3 fraction digits (half-expand, trailing
-   zeros dropped), NaN/Infinity glyphs, -0 keeps its sign *)
+   zeros dropped), NaN/Infinity glyphs, -0 keeps its sign.
+   Intl rounds the exact binary value: pre-scaling by 1000 in
+   double flipped near-tie values (2.6755 is below the tie and
+   prints 2.675, not 2.676; the double under 0.0005 prints 0),
+   corrupted the fraction once the scaled value passed 2^53
+   (1e15 + 0.5 printed .512), and overflowed to "inf" past
+   ~1.8e305.  Below 2^52 the scaled rounding is exact integer
+   arithmetic on the mantissa (m * 1000 fits Int64, shifted by
+   the exponent with a half-expand remainder); at and above
+   2^52 the value is already an integer and %.0f prints its
+   exact digits. *)
 let locale_int value =
   if Float.is_nan value then "NaN"
   else if value = Float.infinity then "\u{221e}"
@@ -10125,10 +10135,35 @@ let locale_int value =
       if value < 0. || (value = 0. && Float.sign_bit value) then "-"
       else ""
     in
-    let scaled = Float.round (abs_float value *. 1000.) in
-    let whole = floor (scaled /. 1000.) in
-    let fraction = int_of_float (scaled -. (whole *. 1000.)) in
-    let digits = Printf.sprintf "%.0f" whole in
+    let magnitude = abs_float value in
+    let digits, fraction =
+      if magnitude >= 4503599627370496. (* 2^52 *) then
+        (Printf.sprintf "%.0f" magnitude, 0)
+      else if magnitude = 0. then ("0", 0)
+      else
+        let mantissa, exponent = Float.frexp magnitude in
+        let scaled_mantissa =
+          Int64.mul
+            (Int64.of_float (mantissa *. 9007199254740992.))
+            1000L
+        in
+        let shift = 53 - exponent in
+        let scaled =
+          if shift >= 64 then 0L
+          else
+            let quotient =
+              Int64.shift_right_logical scaled_mantissa shift
+            in
+            let remainder =
+              Int64.sub scaled_mantissa
+                (Int64.shift_left quotient shift)
+            in
+            let half = Int64.shift_left 1L (shift - 1) in
+            if remainder >= half then Int64.succ quotient else quotient
+        in
+        ( Int64.to_string (Int64.div scaled 1000L),
+          Int64.to_int (Int64.rem scaled 1000L) )
+    in
     let length = String.length digits in
     let buf = Buffer.create (length + (length / 3) + 5) in
     Buffer.add_string buf sign;
