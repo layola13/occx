@@ -21,16 +21,66 @@ let bool b = Bool b
 let str s = Str s
 let int i = Num (string_of_int i)
 let int64 i = Num (Int64.to_string i)
-let float f =
-  if f = Float.floor f && Float.abs f < 9.007199254740992e15 then
-    Num (Printf.sprintf "%.0f" f)
-  else Num (Printf.sprintf "%.17g" f)
+(* serde_json f64 spelling (ryu shortest round-trip, integral
+   values keep ".0"): search the shortest %e precision that
+   parses back to the same double, then render decimal inside
+   [1e-6, 1e21) and exponent form outside, ryu-style
+   ("1e21", "1.5e-7", no plus, no leading-zero exponent). *)
+let float_to_string f =
+  if f = 0.0 then if Float.sign_bit f then "-0.0" else "0.0"
+  else
+    let rec shortest prec =
+      let text = Printf.sprintf "%.*e" prec f in
+      if prec >= 17 || float_of_string text = f then text
+      else shortest (prec + 1)
+    in
+    let sci = shortest 0 in
+    (* sci = [-]d[.ddd]e<exp> *)
+    let epos = String.index sci 'e' in
+    let mantissa = String.sub sci 0 epos in
+    let exp =
+      int_of_string (String.sub sci (epos + 1) (String.length sci - epos - 1))
+    in
+    let sign, mantissa =
+      if mantissa <> "" && mantissa.[0] = '-' then
+        ("-", String.sub mantissa 1 (String.length mantissa - 1))
+      else ("", mantissa)
+    in
+    let digits =
+      String.concat "" (String.split_on_char '.' mantissa)
+    in
+    let ndigits = String.length digits in
+    let abs_f = Float.abs f in
+    if abs_f >= 1e-6 && abs_f < 1e21 then
+      if exp >= ndigits - 1 then
+        sign ^ digits ^ String.make (exp - ndigits + 1) '0' ^ ".0"
+      else if exp >= 0 then
+        sign
+        ^ String.sub digits 0 (exp + 1)
+        ^ "."
+        ^ String.sub digits (exp + 1) (ndigits - exp - 1)
+      else
+        sign ^ "0." ^ String.make (-exp - 1) '0' ^ digits
+    else
+      let mantissa =
+        if ndigits = 1 then digits
+        else
+          String.sub digits 0 1 ^ "." ^ String.sub digits 1 (ndigits - 1)
+      in
+      Printf.sprintf "%s%se%d" sign mantissa exp
+
+let float f = Num (float_to_string f)
 
 let arr xs = Arr xs
 let obj fields = Obj fields
 
+(* serde_json::Value object semantics: duplicate keys keep
+   the last value. *)
 let get key = function
-  | Obj fields -> List.assoc_opt key fields
+  | Obj fields ->
+      List.fold_left
+        (fun acc (k, v) -> if k = key then Some v else acc)
+        None fields
   | _ -> None
 
 let get_string key j =
@@ -104,8 +154,11 @@ let to_string j =
   print_into buf j;
   Buffer.contents buf
 
-(* Pretty printer, 2-space indent, matching serde_json::to_string_pretty
-   closely enough for auth.json / models_cache.json on disk. *)
+(* Pretty printer, 2-space indent, byte-matching
+   serde_json::to_string_pretty: ": " after keys, empty
+   containers inline, and float numbers re-spelled ryu-style
+   (a parsed "1e2" prints "100.0", as serde Value does);
+   integer spellings pass through. *)
 let to_string_pretty j =
   let buf = Buffer.create 1024 in
   let indent n = Buffer.add_string buf (String.make (n * 2) ' ') in
@@ -136,6 +189,13 @@ let to_string_pretty j =
         Buffer.add_char buf '\n';
         indent depth;
         Buffer.add_char buf '}'
+    | Num n
+      when String.contains n '.' || String.contains n 'e'
+           || String.contains n 'E' -> (
+        match float_of_string_opt n with
+        | Some f when Float.is_finite f ->
+            Buffer.add_string buf (float_to_string f)
+        | _ -> Buffer.add_string buf n)
     | scalar -> print_into buf scalar
   in
   go 0 j;

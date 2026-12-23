@@ -1112,8 +1112,35 @@ type jwt_claims = {
 
 let ws_auth_decode_jwt_claims ~secret token =
   let invalid = Error (ws_auth_unauthorized "invalid websocket jwt") in
+  (* jsonwebtoken segment decoding is unpadded base64url:
+     padding, foreign alphabets and length % 4 = 1 reject
+     (the shared decoder tolerates padding, so gate here).
+     Serde struct decoding also rejects duplicate known
+     fields in header and claims. *)
+  let segment_ok segment =
+    segment <> ""
+    && String.length segment mod 4 <> 1
+    && String.for_all
+         (fun c ->
+           (c >= 'A' && c <= 'Z')
+           || (c >= 'a' && c <= 'z')
+           || (c >= '0' && c <= '9')
+           || c = '-' || c = '_')
+         segment
+  in
+  let duplicate_known json keys =
+    match json with
+    | J.Obj fields ->
+        List.exists
+          (fun key ->
+            List.length (List.filter (fun (k, _) -> k = key) fields) > 1)
+          keys
+    | _ -> false
+  in
   match String.split_on_char '.' token with
-  | [ header_b64; payload_b64; signature_b64 ] -> (
+  | [ header_b64; payload_b64; signature_b64 ]
+    when segment_ok header_b64 && segment_ok payload_b64
+         && segment_ok signature_b64 -> (
       match
         ( U.base64url_decode header_b64,
           U.base64url_decode payload_b64,
@@ -1131,7 +1158,11 @@ let ws_auth_decode_jwt_claims ~secret token =
                 Statsig_cloud.hmac_sha256 ~key:secret
                   (header_b64 ^ "." ^ payload_b64)
               in
-              if (not alg_ok) || not (constant_time_eq_32 expected signature)
+              if
+                (not alg_ok)
+                || duplicate_known header [ "alg"; "typ"; "kid"; "cty" ]
+                || duplicate_known payload [ "exp"; "nbf"; "iss"; "aud" ]
+                || not (constant_time_eq_32 expected signature)
               then invalid
               else
                 let exp =

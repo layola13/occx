@@ -358,23 +358,29 @@ let stream_responses ?send_streaming_idle ?idle_timeout_ms
   let on_retry = retry_options.T.on_retry in
   let sleep_ms = retry_options.T.sleep_ms in
   let provider_attempted = ref false in
+  (* Each attempt runs the inner request-retry layer too, so a
+     persistent 500 through the recovery path makes the same
+     30 requests as the plain path; only the 401 outcome is
+     consumed here. The outcome (not just the error) is kept
+     so the outer reconnect can honour Retry-After. *)
   let rec attempt () =
     let headers = headers_of_auth () in
     match
-      T.stream_responses_attempt ?send_streaming_idle ?idle_timeout_ms
-        ~base_url ~headers ~request ~on_event ()
+      T.stream_responses_attempt_with_request_retry retry_options
+        ?send_streaming_idle ?idle_timeout_ms ~base_url ~headers ~request
+        ~on_event ()
     with
     | T.Stream_ok -> Ok ()
-    | T.Stream_failed e -> Error e
-    | T.Http_status { status; error; _ } ->
-        if status <> 401 then Error error
+    | T.Stream_failed { error; _ } as outcome -> Error (outcome, error)
+    | T.Http_status { status; error; _ } as outcome ->
+        if status <> 401 then Error (outcome, error)
         else
           match
             handle_unauthorized ~provider_recovery ~provider_attempted
               ~auth_recovery error
           with
           | Ok _execution -> attempt ()
-          | Error e -> Error e
+          | Error e -> Error (outcome, e)
   in
   (* Outer sampling reconnect (responses_retry.rs) wraps the
      401 recovery loop: recovery state persists across
@@ -384,16 +390,22 @@ let stream_responses ?send_streaming_idle ?idle_timeout_ms
   let rec outer retries =
     match attempt () with
     | Ok () -> Ok ()
-    | Error error ->
+    | Error (outcome, error) ->
         let codex_err =
           match error with
           | Codex_api_error.Protocol err -> err
           | other -> fst (Codex_api_error.map_api_error other)
         in
         let retry_count = retries + 1 in
+        let advised =
+          match outcome with
+          | T.Http_status { headers = resp_headers; _ } ->
+              T.server_retry_after_ms resp_headers
+          | _ -> None
+        in
         (match
            Codex_api_error.retry_delay_ms codex_err ~retry_count
-             ~server_retry_after_ms:None
+             ~server_retry_after_ms:advised
          with
         | Some delay_ms when retries < stream_max_retries ->
             on_retry

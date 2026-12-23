@@ -1,5 +1,58 @@
 # T4 provider differential loop pass 1 — verdict registry (2026-12-23)
 
+## Fix round 2 + pass 3 acceptance (2026-12-24, provider partition only)
+
+Counts: total 157 (was 156), 一致 85 (81), 真不同 26 (29, net -3),
+版本漂移 10, blocked-live 36. Flips to 一致: #16, #52, #121, #156.
+New: #157 (sqrequest wire header order/casing). No flip to 真不同;
+no blocked change. Build: dune build occx/bin/main.exe OK
+(--build-dir ~/.cache/occx-build-t4, TMPDIR=~/.cache/tmp; one
+transient failure was cli-partition WIP, not provider);
+provider selftest all pass incl. 5 new checks. Mock SSE pass 3
+(ports 18411-18416, evidence /tmp/occx-t4-pass3): occx hi 1 req
+exit 0 identical message/usage; err401 6 req, err429 6 req
+(oracle err429 also 6, wording byte-identical "exceeded retry
+limit, last status: 429 Too Many Requests, request id: ..."),
+err500 30 req, sse_error 6 req wording identical to oracle.
+Remaining exec diffs are root wiring (#153): originator still
+codex_cli_rs (not codex_exec), no client_metadata, 1 tool,
+no Reconnecting events, no model-metadata warning item.
+
+- #156 FIXED: usage-limit Display all arms (limit_name /
+  workspace reached-type / promo / plan), bridge stamps
+  snapshot+reached-type+promo from headers, gateway spend
+  limit carries filtered snapshot, plan spellings corrected
+  prolite/promax (was pro_lite/pro_max, never matched).
+  RefreshTokenFailed no longer maps to Fatal (no prefix).
+- #16 FIXED: pretty JSON byte-matches serde_json (spacing,
+  ryu-shortest float respelling incl. parsed "1e2"->100.0);
+  J.float shortest round-trip (1.0 not 1, 0.1 not
+  0.10000000000000001); duplicate keys last-wins (serde Value).
+- #121 FIXED: history append/lookup/batch lock is flock(2)
+  via flock(1) helper holder (lockf fallback only when
+  flock(1) absent); selftest proves exclusion vs flock holder.
+- #52 FIXED: JWT segments strict unpadded base64url,
+  duplicate known header/claims fields rejected; all decode
+  failures still collapse to "invalid websocket jwt".
+- Request assembly: turn-metadata payload gains optional
+  fields (thread_source/turn_trigger/sandbox/sandbox_mode/
+  auto_review/node_repl x2/turn_started_at/analytics/extra
+  flattened sorted) in upstream declaration order, ASCII
+  JSON; exec_identity constructor with defaults.
+- Headers: compat order beta/window/turn-metadata,
+  x-codex-exclude-stream-fields provider default added,
+  accept before content-type, caller accept/content-type not
+  duplicated. Wire order/casing still sqrequest's (#157).
+  UA arch fixed (procfs length-0 read made it "unknown").
+- Retry/auth: inner request retry extracted and shared by
+  unauthorized-recovery path (500 via recovery now 30 req,
+  was 6); inner transport retry only pre-head (no duplicate
+  partial output); retry_429/5xx/transport flags in options;
+  recovery outer reconnect honours Retry-After.
+- Login: Codex_auth_modes.run_login_status / run_logout
+  one-call storage effects with exact lines/exit codes
+  (#10/#12 now root-call only).
+
 ## Fix round 1 (2026-12-24, provider partition only)
 
 Provider-side fixes landed in occx/lib/provider (root/bin wiring
@@ -111,160 +164,161 @@ Head 34a5b8f7; provider registry items 1-152 of 2,758 total. Oracle: codex-cli 0
 
 | # | Surface | Verdict | Evidence / deviation |
 |---|---|---|---|
-| 1 | Responses request body assembly | 真不同 | fix round 1: reasoning summary=auto default + assemble_exec_request (client_metadata/prompt_cache_key/headers) in provider; developer/context input + 9 tools still root/session/tools wiring (#153) |
-| 2 | Responses SSE event parsing | 一致 | live mock SSE replay both binaries: agent_message 'Hello from mock', usage 11/3/0/5/2 identical, turn.completed; occx lacks only model-metadata warning item (item 8) |
-| 3 | SSE error/refusal mapping | 一致 | fix round 1 provider-side: Protocol(Err_stream) Display 'stream disconnected before completion: ...' + outer reconnect x5; not live-rerun (no toolchain) |
-| 4 | API error taxonomy/wording | 一致 | fix round 1 provider-side: api_bridge ladder + protocol Display (401 unexpected-status w/ url+request-id, 500 high-demand); selftest checks added, not live-rerun |
-| 5 | Rate-limit header parsing | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 6 | Retry/backoff schedule | 真不同 | fix round 1 provider-side: inner 5xx/transport x4 + outer policy-gated reconnect x5 (500->30, 401/SSE->6); Reconnecting events need root on_retry wiring (#153/#154) |
-| 7 | Transport headers/auth injection | 真不同 | fix round 1 provider-side: originator/UA default headers injected, window/turn-metadata/beta derived from client_metadata; root must set codex_exec originator + installation_id identity (#153) |
-| 8 | Models list/refresh merge | 真不同 | occx 'debug models' and model-metadata fallback warning unwired in binary (vertical-slice stub, exit 1; no item_0 error event in exec --json); oracle emits warning + catalog. models.json itself byte-identical to upstream 52baeae (diff 0 lines); oracle catalog older (see drift) |
-| 9 | Provider info/builtin providers | 一致 | source: builtin provider registry transcribed; live exec used custom mock provider successfully both binaries |
-| 10 | Login OAuth authorize/token exchange | 真不同 | occx 'login status'/'logout' binary stub exit 1 vs oracle 'Not logged in' exit 1/0; OAuth module transcribed, live IdP additionally blocked (no credentials) |
-| 11 | Device-code login polling | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 12 | Auth storage/keyring fallback | 真不同 | same binary stub for login/logout; OS keyring absent in VM so keyring fallback arm unexercised |
-| 13 | Unauthorized recovery sequence | 真不同 | fix round 1: outer reconnect wraps recovery loop; exec path still does not route through recovery (root wiring, #153) |
-| 14 | Backend client endpoints | blocked-live | backend endpoints need ChatGPT credentials; none available, not attempted |
-| 15 | ChatGPT connectors directory | blocked-live | connectors directory needs ChatGPT credentials |
-| 16 | Connector runtime disk cache | 真不同 | registered: pretty-JSON spacing of disk cache may differ (source-level) |
-| 17 | Connector publish/generation order | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 18 | App tool policy evaluation | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 19 | Statsig bootstrap/evaluation defaults | blocked-live | statsig external SDK internals + live evaluation need service/key; wire shape transcribed, key value not recorded |
-| 20 | Statsig HTTP adapter limits | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 21 | Cloud config bundle fetch/retry | blocked-live | cloud-config bundle fetch needs live service/credentials |
-| 22 | Cloud config signed cache file | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 23 | Config-server OAuth discovery | blocked-live | config-server discovery needs live gateway/IdP |
-| 24 | Realtime websocket protocol v1/v2 | blocked-live | realtime media path (ICE/DTLS/SRTP, audio) native/helper-side; protocol transcribed |
-| 25 | Realtime call SDP exchange | blocked-live | realtime call SDP exchange needs live service; ICE credentials volatile |
-| 26 | Voice helper frame protocol | blocked-live | voice helper binary absent |
-| 27 | Responses websocket connector | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 28 | HTTP client proxy/TLS policy | 真不同 | registered+source: sqrequest speaks HTTP/1.1, h2 preference degrades to h1; TLS fingerprint is sqrequest (Bun) surface, cf. item 7 UA |
-| 29 | Headers helper execution | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 30 | Response debug context extraction | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 31 | AWS/Bedrock signing chain | blocked-live | AWS/Bedrock live credential chain (IMDS/ECS/SSO) no credentials/endpoints in VM; signing source-checked |
-| 32 | Agent identity sealed box/JWKS | blocked-live | agent identity live registration/JWKS needs service |
-| 33 | Workload identity token exchange | blocked-live | workload identity live token exchange needs IdP/SPIFFE socket |
-| 34 | Files upload flow | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 35 | Images/search/memories endpoints | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 36 | Guardian reviewer call | 版本漂移 | guardian prompt text versioned vs oracle 0.164.0-alpha.9; live guardian call needs credentials |
-| 37 | Sentry/feedback upload shape | 真不同 | registered: rollout archive packing not transcribed |
-| 38 | OTEL export payloads | blocked-live | OTEL byte-exactness vs external SDK pending; no collector/SDK differential run |
-| 39 | Cloud gRPC wire bodies | 真不同 | registered: prost unknown-field retention asymmetry |
-| 40 | TCP tunnel admission/relay | blocked-live | TCP tunnel QUIC/HTTP3 engine excluded; live gateway absent |
-| 41 | Attachment store/diagnostics | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 42 | Direct tool timing segments | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 43 | Zstd request compression | 真不同 | registered+source: zstd encoder emits stored blocks (valid frame, no ratio); sequence+Huffman not activated, wire bytes differ from upstream level-3 |
-| 44 | Secrets/age local store | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 45 | Plugin fetch/materialization calls | blocked-live | plugin archive verification/materialization is plugin track; live catalog needs credentials |
-| 46 | Gateway discovery | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 47 | Remote control pairing/session | blocked-live | remote-control pairing needs live service + pairing code |
-| 48 | Crate goldens (all provider-adjacent) | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 49 | LM Studio OSS ready flow | blocked-live | LM Studio daemon/lms CLI absent in VM |
-| 50 | Ollama probe/models/version | blocked-live | Ollama daemon absent in VM |
-| 51 | Ollama pull NDJSON stream | blocked-live | Ollama daemon absent in VM (pull stream) |
-| 52 | Websocket auth upgrade gate | 真不同 | registered: JWT library error collapse in websocket-auth gate |
-| 53 | Websocket client proxy dial | 真不同 | registered: WS dial TLS fingerprint sqrequest surface; Windows 407 arm untestable in VM |
-| 54 | Happy-eyeballs address race | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 55 | Network policy types serde | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 56 | Turn milestone watches | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 57 | Runtime registration request/response | blocked-live | runtime registration needs live register endpoint |
-| 58 | Runtime assertion headers | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 59 | Runtime binding cache/recovery | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 60 | Installation id file | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 61 | User verification status/guard | blocked-live | user verification macOS provider excluded on Linux |
-| 62 | User verification key encoding | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 63 | Message board calls | blocked-live | message board service absent |
-| 64 | Message board notifications SSE | blocked-live | message board service absent (SSE) |
-| 65 | Backend OpenAPI models decode | 版本漂移 | generated backend OpenAPI models drift with backend schema; oracle predates 52baeae |
-| 66 | Message-board tool schemas/budgets | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 67 | Message-board in-memory board ops | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 68 | Message-board local board storage | 版本漂移 | SQLite version page layout differs by library version |
-| 69 | Message-board JSON search | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 70 | Message-board export | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 71 | Board host install/notify | blocked-live | board host runtime absent |
-| 72 | Voice helper control/hello | 版本漂移 | voice helper build commit stamp differs by build |
-| 73 | Voice ingress/playback bounds | blocked-live | native audio device timing excluded/absent |
-| 74 | Voice processing deadlines | blocked-live | APM/resampler internals external native |
-| 75 | Voice track pacing/playout shape | 版本漂移 | GStreamer element versions differ by environment |
-| 76 | Install context resolution | blocked-live | install context live package tree is environment-specific; source-checked only |
-| 77 | Crate goldens (message_board crates) | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 78 | Message-board MCP adapter calls | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 79 | Message-board MCP HTTP auth/metadata | blocked-live | message-board MCP HTTP live axum/rmcp session internals |
-| 80 | Message-board MCP local registry | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 81 | Board app-server notification inject | blocked-live | mock app-server inject not run against live app-server |
-| 82 | Persisted board membership | 版本漂移 | SQLite version page layout (cf. 68) |
-| 83 | Remote client initialize handshake | 版本漂移 | remote client metadata fields versioned vs oracle |
-| 84 | Remote client worker routing | blocked-live | remote client worker routing timing vs live worker |
-| 85 | Remote client progress coalescing | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 86 | WS compression negotiation/framing | 真不同 | registered: WS compression zstd stream bytes engine-bound (stored blocks, cf. 43) |
-| 87 | Codex home instructions provider | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 88 | Build info / redacted string / rustls gate | 版本漂移 | build-info target/version stamp: occx reports codex-cli 0.164.0-alpha.9 matching oracle, source baseline 52baeae is newer (models catalog oracle 11 slugs vs source 15) |
-| 89 | Crate goldens (board_mcp crates) | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 90 | Agent graph store edges/descendants | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 91 | Model-facing ID sequence | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 92 | Model ID bindings/env parse | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 93 | JSON equality comparison | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 94 | JSON to TOML conversion | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 95 | Cached str interning | 真不同 | registered: cached-str inline threshold engine-bound |
-| 96 | Head-tail buffer summaries | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 97 | Fuzzy match indices/scores | 真不同 | registered: fuzzy-match full fold tables engine-bound (see also 108) |
-| 98 | Approval presets table | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 99 | Elapsed formatting | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 100 | Blocking LRU cache gate | 真不同 | registered: blocking LRU tokio block_in_place timing not modelled |
-| 101 | OSS ready dispatch | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 102 | Crate goldens (agent_graph crates) | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 103 | Middle truncation markers/budgets | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 104 | Token-budget truncation plan | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 105 | UUID finding / markdown location | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 106 | Metric tag sanitization | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 107 | Bounded/ascii JSON serialization | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 108 | Unicode simple case fold | 版本漂移 | Unicode case-fold tables pinned 15.0.0; later codepoints are deviation surface |
-| 109 | char lowercase expansion | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 110 | Crate goldens (string utilities) | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 111 | Inline hidden tag extraction | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 112 | Citation stripping | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 113 | Proposed-plan segments | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 114 | Assistant text one pass | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 115 | UTF-8 stream rollback/errors | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 116 | Formatted truncation header/boundaries | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 117 | Mixed item budgeting/omissions | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 118 | MCP result preview truncation | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 119 | ToolCallId wire/ordering | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 120 | Backoff/cancel verdicts | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 121 | History append lock and trim | 真不同 | registered: history lock lockf vs upstream flock lock domain |
-| 122 | History metadata identity and count | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 123 | History single lookup offset | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 124 | History batch forward suffix caps | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 125 | History batch backward continuation | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 126 | Git root ancestor discovery | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 127 | Git root probe sharing and capacity | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 128 | Sleep inhibitor turn toggling | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 129 | Linux sleep inhibitor backend fallback | 真不同 | registered: Linux sleep inhibitor PDEATHSIG pre-exec shim pending |
-| 130 | Cargo bin env resolution | blocked-live | assert_cmd crate internals external |
-| 131 | Runfile resource and repo root | blocked-live | runfiles crate internals external |
-| 132 | Executable fixture write and copy | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 133 | OTLP protobuf decode round trip | 一致 | source: OTLP decode round-trip; explicit false/0 asymmetry closed by item 149 encoder |
-| 134 | OTLP proto3 JSON mapping | 真不同 | registered: OTLP proto3 JSON enum numeric spelling |
-| 135 | OTLP gRPC framing and partial success | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 136 | Statsig initialize request shape | blocked-live | statsig initialize vs live SDK endpoint; SDK metadata members external, key not recorded |
-| 137 | Statsig bootstrap unwrap and tier | 一致 | source: statsig bootstrap unwrap/tier transcribed; live bootstrap blocked under item 19 |
-| 138 | Statsig exposure batching | blocked-live | statsig exposure flush timing is SDK-internal/live |
-| 139 | Statsig HTTP adapter limits | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 140 | Engine capability frame admission | 真不同 | registered: sqrequest engine process does not speak capability frames; admission codec only |
-| 141 | Timeout deadline wheel expiry | 真不同 | registered: timeout wheel monotonic clock injected, engine expiry absent (cf. 140) |
-| 142 | WebSocket accept-head validation | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
-| 143 | Client identity presentation | blocked-live | client identity TLS stack in engine; live handshake not run |
-| 144 | HTTP/2 settings ping goaway codec | 真不同 | registered: HTTP/2 codec present, HPACK in root wiring, no h2 wire engine (cf. 28) |
-| 145 | Provider scope census set equality | 一致 | census re-measured: 19 scope crates, non-test .rs counts sum 231 = COVERAGE [x] list |
-| 146 | Statsig evaluation runtime rounds | blocked-live | statsig evaluation rounds vs live SDK; flush timing external |
-| 147 | Statsig gate/config read reasons | blocked-live | statsig gate/config SDK-internal hashing external |
-| 148 | Native media file classification | 一致 | census: voice-host 17 + realtime-webrtc 8 non-test files match classification counts |
-| 149 | OTLP anyvalue oneof exact encode | 一致 | source: exact AnyValue oneof encode closing registered asymmetry (codex_provider_clearance_census) |
-| 150 | OTLP encode/decode pairing | 真不同 | registered: OTLP encode/decode pairing enum numeric spelling (cf. 134) |
-| 151 | sqrequest four-capability clearance | 真不同 | registered: sqrequest four-capability clearance verdicts only; engine process absent |
-| 152 | Adjacent crate census totals | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
+| 1 | Responses request body assembly | 真不同 | pass3 mock: reasoning summary=auto now sent; client_metadata/developer input/9 tools still root wiring (#153); provider assembly incl. full turn-metadata fields ready |
+| 2 |  Responses SSE event parsing  | 一致 | live mock SSE replay both binaries: agent_message 'Hello from mock', usage 11/3/0/5/2 identical, turn.completed; occx lacks only model-metadata warning item (item 8) |
+| 3 |  SSE error/refusal mapping  | 一致 | fix round 1 provider-side: Protocol(Err_stream) Display 'stream disconnected before completion: ...' + outer reconnect x5; not live-rerun (no toolchain) |
+| 4 |  API error taxonomy/wording  | 一致 | fix round 1 provider-side: api_bridge ladder + protocol Display (401 unexpected-status w/ url+request-id, 500 high-demand); selftest checks added, not live-rerun |
+| 5 |  Rate-limit header parsing  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 6 | Retry/backoff schedule | 真不同 | pass3 mock counts match oracle (401/429/SSE 6, 500 30); inner retry pre-head only + flags; Reconnecting events still need root on_retry (#153) |
+| 7 | Transport headers/auth injection | 真不同 | pass3: originator/UA present (arch fixed), exclude-stream-fields sent; originator codex_cli_rs not codex_exec and beta/window/turn-metadata absent until root identity wiring (#153); wire order/casing sqrequest (#157) |
+| 8 | Models list/refresh merge | 真不同 | unchanged pass3: debug models + model-metadata warning item unwired in binary (root); catalog byte-identical |
+| 9 |  Provider info/builtin providers  | 一致 | source: builtin provider registry transcribed; live exec used custom mock provider successfully both binaries |
+| 10 | Login OAuth authorize/token exchange | 真不同 | provider run_login_status/run_logout effects added; binary stub still root wiring; live IdP blocked (no credentials) |
+| 11 |  Device-code login polling  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 12 | Auth storage/keyring fallback | 真不同 | same: storage effects ready provider-side, binary wiring root; keyring fallback unexercised (no OS keyring) |
+| 13 | Unauthorized recovery sequence | 真不同 | recovery path now shares inner retry (500->30) + Retry-After outer; exec still not routed through recovery (root, #153) |
+| 14 |  Backend client endpoints  | blocked-live | backend endpoints need ChatGPT credentials; none available, not attempted |
+| 15 |  ChatGPT connectors directory  | blocked-live | connectors directory needs ChatGPT credentials |
+| 16 | Connector runtime disk cache | 一致 | fix round 2: pretty JSON byte-matches serde_json incl. float respelling; duplicate keys last-wins |
+| 17 |  Connector publish/generation order  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 18 |  App tool policy evaluation  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 19 |  Statsig bootstrap/evaluation defaults  | blocked-live | statsig external SDK internals + live evaluation need service/key; wire shape transcribed, key value not recorded |
+| 20 |  Statsig HTTP adapter limits  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 21 |  Cloud config bundle fetch/retry  | blocked-live | cloud-config bundle fetch needs live service/credentials |
+| 22 |  Cloud config signed cache file  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 23 |  Config-server OAuth discovery  | blocked-live | config-server discovery needs live gateway/IdP |
+| 24 |  Realtime websocket protocol v1/v2  | blocked-live | realtime media path (ICE/DTLS/SRTP, audio) native/helper-side; protocol transcribed |
+| 25 |  Realtime call SDP exchange  | blocked-live | realtime call SDP exchange needs live service; ICE credentials volatile |
+| 26 |  Voice helper frame protocol  | blocked-live | voice helper binary absent |
+| 27 |  Responses websocket connector  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 28 |  HTTP client proxy/TLS policy  | 真不同 | registered+source: sqrequest speaks HTTP/1.1, h2 preference degrades to h1; TLS fingerprint is sqrequest (Bun) surface, cf. item 7 UA |
+| 29 |  Headers helper execution  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 30 |  Response debug context extraction  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 31 |  AWS/Bedrock signing chain  | blocked-live | AWS/Bedrock live credential chain (IMDS/ECS/SSO) no credentials/endpoints in VM; signing source-checked |
+| 32 |  Agent identity sealed box/JWKS  | blocked-live | agent identity live registration/JWKS needs service |
+| 33 |  Workload identity token exchange  | blocked-live | workload identity live token exchange needs IdP/SPIFFE socket |
+| 34 |  Files upload flow  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 35 |  Images/search/memories endpoints  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 36 |  Guardian reviewer call  | 版本漂移 | guardian prompt text versioned vs oracle 0.164.0-alpha.9; live guardian call needs credentials |
+| 37 |  Sentry/feedback upload shape  | 真不同 | registered: rollout archive packing not transcribed |
+| 38 |  OTEL export payloads  | blocked-live | OTEL byte-exactness vs external SDK pending; no collector/SDK differential run |
+| 39 |  Cloud gRPC wire bodies  | 真不同 | registered: prost unknown-field retention asymmetry |
+| 40 |  TCP tunnel admission/relay  | blocked-live | TCP tunnel QUIC/HTTP3 engine excluded; live gateway absent |
+| 41 |  Attachment store/diagnostics  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 42 |  Direct tool timing segments  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 43 |  Zstd request compression  | 真不同 | registered+source: zstd encoder emits stored blocks (valid frame, no ratio); sequence+Huffman not activated, wire bytes differ from upstream level-3 |
+| 44 |  Secrets/age local store  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 45 |  Plugin fetch/materialization calls  | blocked-live | plugin archive verification/materialization is plugin track; live catalog needs credentials |
+| 46 |  Gateway discovery  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 47 |  Remote control pairing/session  | blocked-live | remote-control pairing needs live service + pairing code |
+| 48 |  Crate goldens (all provider-adjacent)  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 49 |  LM Studio OSS ready flow  | blocked-live | LM Studio daemon/lms CLI absent in VM |
+| 50 |  Ollama probe/models/version  | blocked-live | Ollama daemon absent in VM |
+| 51 |  Ollama pull NDJSON stream  | blocked-live | Ollama daemon absent in VM (pull stream) |
+| 52 | Websocket auth upgrade gate | 一致 | fix round 2: strict unpadded base64url segments + duplicate known fields rejected; single collapsed error wording as upstream |
+| 53 |  Websocket client proxy dial  | 真不同 | registered: WS dial TLS fingerprint sqrequest surface; Windows 407 arm untestable in VM |
+| 54 |  Happy-eyeballs address race  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 55 |  Network policy types serde  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 56 |  Turn milestone watches  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 57 |  Runtime registration request/response  | blocked-live | runtime registration needs live register endpoint |
+| 58 |  Runtime assertion headers  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 59 |  Runtime binding cache/recovery  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 60 |  Installation id file  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 61 |  User verification status/guard  | blocked-live | user verification macOS provider excluded on Linux |
+| 62 |  User verification key encoding  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 63 |  Message board calls  | blocked-live | message board service absent |
+| 64 |  Message board notifications SSE  | blocked-live | message board service absent (SSE) |
+| 65 |  Backend OpenAPI models decode  | 版本漂移 | generated backend OpenAPI models drift with backend schema; oracle predates 52baeae |
+| 66 |  Message-board tool schemas/budgets  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 67 |  Message-board in-memory board ops  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 68 |  Message-board local board storage  | 版本漂移 | SQLite version page layout differs by library version |
+| 69 |  Message-board JSON search  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 70 |  Message-board export  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 71 |  Board host install/notify  | blocked-live | board host runtime absent |
+| 72 |  Voice helper control/hello  | 版本漂移 | voice helper build commit stamp differs by build |
+| 73 |  Voice ingress/playback bounds  | blocked-live | native audio device timing excluded/absent |
+| 74 |  Voice processing deadlines  | blocked-live | APM/resampler internals external native |
+| 75 |  Voice track pacing/playout shape  | 版本漂移 | GStreamer element versions differ by environment |
+| 76 |  Install context resolution  | blocked-live | install context live package tree is environment-specific; source-checked only |
+| 77 |  Crate goldens (message_board crates)  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 78 |  Message-board MCP adapter calls  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 79 |  Message-board MCP HTTP auth/metadata  | blocked-live | message-board MCP HTTP live axum/rmcp session internals |
+| 80 |  Message-board MCP local registry  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 81 |  Board app-server notification inject  | blocked-live | mock app-server inject not run against live app-server |
+| 82 |  Persisted board membership  | 版本漂移 | SQLite version page layout (cf. 68) |
+| 83 |  Remote client initialize handshake  | 版本漂移 | remote client metadata fields versioned vs oracle |
+| 84 |  Remote client worker routing  | blocked-live | remote client worker routing timing vs live worker |
+| 85 |  Remote client progress coalescing  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 86 |  WS compression negotiation/framing  | 真不同 | registered: WS compression zstd stream bytes engine-bound (stored blocks, cf. 43) |
+| 87 |  Codex home instructions provider  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 88 |  Build info / redacted string / rustls gate  | 版本漂移 | build-info target/version stamp: occx reports codex-cli 0.164.0-alpha.9 matching oracle, source baseline 52baeae is newer (models catalog oracle 11 slugs vs source 15) |
+| 89 |  Crate goldens (board_mcp crates)  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 90 |  Agent graph store edges/descendants  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 91 |  Model-facing ID sequence  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 92 |  Model ID bindings/env parse  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 93 |  JSON equality comparison  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 94 |  JSON to TOML conversion  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 95 |  Cached str interning  | 真不同 | registered: cached-str inline threshold engine-bound |
+| 96 |  Head-tail buffer summaries  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 97 |  Fuzzy match indices/scores  | 真不同 | registered: fuzzy-match full fold tables engine-bound (see also 108) |
+| 98 |  Approval presets table  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 99 |  Elapsed formatting  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 100 |  Blocking LRU cache gate  | 真不同 | registered: blocking LRU tokio block_in_place timing not modelled |
+| 101 |  OSS ready dispatch  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 102 |  Crate goldens (agent_graph crates)  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 103 |  Middle truncation markers/budgets  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 104 |  Token-budget truncation plan  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 105 |  UUID finding / markdown location  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 106 |  Metric tag sanitization  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 107 |  Bounded/ascii JSON serialization  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 108 |  Unicode simple case fold  | 版本漂移 | Unicode case-fold tables pinned 15.0.0; later codepoints are deviation surface |
+| 109 |  char lowercase expansion  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 110 |  Crate goldens (string utilities)  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 111 |  Inline hidden tag extraction  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 112 |  Citation stripping  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 113 |  Proposed-plan segments  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 114 |  Assistant text one pass  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 115 |  UTF-8 stream rollback/errors  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 116 |  Formatted truncation header/boundaries  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 117 |  Mixed item budgeting/omissions  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 118 |  MCP result preview truncation  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 119 |  ToolCallId wire/ordering  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 120 |  Backoff/cancel verdicts  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 121 | History append lock and trim | 一致 | fix round 2: flock(2) via flock(1) helper holder for append/lookup/batch, selftest exclusion proven; lockf fallback only without flock(1) |
+| 122 |  History metadata identity and count  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 123 |  History single lookup offset  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 124 |  History batch forward suffix caps  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 125 |  History batch backward continuation  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 126 |  Git root ancestor discovery  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 127 |  Git root probe sharing and capacity  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 128 |  Sleep inhibitor turn toggling  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 129 |  Linux sleep inhibitor backend fallback  | 真不同 | registered: Linux sleep inhibitor PDEATHSIG pre-exec shim pending |
+| 130 |  Cargo bin env resolution  | blocked-live | assert_cmd crate internals external |
+| 131 |  Runfile resource and repo root  | blocked-live | runfiles crate internals external |
+| 132 |  Executable fixture write and copy  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 133 |  OTLP protobuf decode round trip  | 一致 | source: OTLP decode round-trip; explicit false/0 asymmetry closed by item 149 encoder |
+| 134 |  OTLP proto3 JSON mapping  | 真不同 | registered: OTLP proto3 JSON enum numeric spelling |
+| 135 |  OTLP gRPC framing and partial success  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 136 |  Statsig initialize request shape  | blocked-live | statsig initialize vs live SDK endpoint; SDK metadata members external, key not recorded |
+| 137 |  Statsig bootstrap unwrap and tier  | 一致 | source: statsig bootstrap unwrap/tier transcribed; live bootstrap blocked under item 19 |
+| 138 |  Statsig exposure batching  | blocked-live | statsig exposure flush timing is SDK-internal/live |
+| 139 |  Statsig HTTP adapter limits  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 140 |  Engine capability frame admission  | 真不同 | registered: sqrequest engine process does not speak capability frames; admission codec only |
+| 141 |  Timeout deadline wheel expiry  | 真不同 | registered: timeout wheel monotonic clock injected, engine expiry absent (cf. 140) |
+| 142 |  WebSocket accept-head validation  | 一致 | source-level: upstream source at 52baeae vs occx module transcribed, registered deviation none/minor-volatile (ids/timestamps/jitter masked); not live-executed this pass (no dune build) |
+| 143 |  Client identity presentation  | blocked-live | client identity TLS stack in engine; live handshake not run |
+| 144 |  HTTP/2 settings ping goaway codec  | 真不同 | registered: HTTP/2 codec present, HPACK in root wiring, no h2 wire engine (cf. 28) |
+| 145 |  Provider scope census set equality  | 一致 | census re-measured: 19 scope crates, non-test .rs counts sum 231 = COVERAGE [x] list |
+| 146 |  Statsig evaluation runtime rounds  | blocked-live | statsig evaluation rounds vs live SDK; flush timing external |
+| 147 |  Statsig gate/config read reasons  | blocked-live | statsig gate/config SDK-internal hashing external |
+| 148 |  Native media file classification  | 一致 | census: voice-host 17 + realtime-webrtc 8 non-test files match classification counts |
+| 149 |  OTLP anyvalue oneof exact encode  | 一致 | source: exact AnyValue oneof encode closing registered asymmetry (codex_provider_clearance_census) |
+| 150 |  OTLP encode/decode pairing  | 真不同 | registered: OTLP encode/decode pairing enum numeric spelling (cf. 134) |
+| 151 |  sqrequest four-capability clearance  | 真不同 | registered: sqrequest four-capability clearance verdicts only; engine process absent |
+| 152 |  Adjacent crate census totals  | 一致 | census re-measured: 14 adjacent crates, non-test .rs counts sum 180 |
 
-| 153 | Root integration for provider fixes | 真不同 | new fix round 1: root/bin must set_default_originator "codex_exec", resolve_installation_id, assemble_exec_request identity, pass on_retry (Reconnecting events), route exec through unauthorized recovery |
-| 154 | Partial output on reconnect | 真不同 | new fix round 1: transport retries deliver events live; root accumulators duplicate partial text unless reset in on_retry |
-| 155 | User-Agent OS/terminal shape | 版本漂移 | fix round 1: os-release version normalized to os_info semver (24.04->24.4.0); terminal token is env subset (TERM_PROGRAM/TERM), full terminal-detection table not transcribed |
-| 156 | Usage-limit Display snapshot arms | 真不同 | new fix round 1: plan-branch Display done; limit_name/rate_limit_reached_type/promo_message arms need snapshot fields in bridge record |
+| 153 | Root integration for provider fixes | 真不同 | root must: set_default_originator codex_exec + set_user_agent_suffix, resolve_installation_id, assemble_exec_request identity (metadata fields), on_retry Reconnecting + accumulator reset, route exec through unauthorized recovery, call run_login_status/run_logout, debug models |
+| 154 |  Partial output on reconnect  | 真不同 | new fix round 1: transport retries deliver events live; root accumulators duplicate partial text unless reset in on_retry |
+| 155 | User-Agent OS/terminal shape | 版本漂移 | fix round 2: UA arch fixed (x86_64, procfs read); terminal token env subset and exec suffix root-set remain |
+| 156 | Usage-limit Display snapshot arms | 一致 | fix round 2: all Display arms + bridge header snapshot/promo/reached-type + prolite/promax spellings; selftest |
+| 157 |  Transport wire header order/casing  | 真不同 | new pass3: provider header list order fixed but sqrequest/Bun reorders and recases on wire (Accept/Content-Type/User-Agent first); engine surface, cf. #28 |

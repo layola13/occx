@@ -140,10 +140,22 @@ let os_info_string () =
   let read_file path =
     try
       let ic = open_in path in
+      (* procfs files report length 0; read to EOF instead *)
       let contents =
         Fun.protect
           ~finally:(fun () -> close_in_noerr ic)
-          (fun () -> really_input_string ic (in_channel_length ic))
+          (fun () ->
+            let buf = Buffer.create 256 in
+            let chunk = Bytes.create 256 in
+            let rec go () =
+              let n = input ic chunk 0 (Bytes.length chunk) in
+              if n > 0 then begin
+                Buffer.add_subbytes buf chunk 0 n;
+                go ()
+              end
+            in
+            go ();
+            Buffer.contents buf)
       in
       Some contents
     with _ -> None
@@ -297,10 +309,22 @@ let resolve_installation_id codex_home =
   let read_existing () =
     try
       let ic = open_in path in
+      (* procfs files report length 0; read to EOF instead *)
       let contents =
         Fun.protect
           ~finally:(fun () -> close_in_noerr ic)
-          (fun () -> really_input_string ic (in_channel_length ic))
+          (fun () ->
+            let buf = Buffer.create 256 in
+            let chunk = Bytes.create 256 in
+            let rec go () =
+              let n = input ic chunk 0 (Bytes.length chunk) in
+              if n > 0 then begin
+                Buffer.add_subbytes buf chunk 0 n;
+                go ()
+              end
+            in
+            go ();
+            Buffer.contents buf)
       in
       let trimmed = U.trim contents in
       if uuid_parseable trimmed then Some (String.lowercase_ascii trimmed)

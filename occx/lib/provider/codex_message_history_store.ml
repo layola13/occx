@@ -13,9 +13,13 @@
    Reuse: Codex_json wire shapes and parser executed for the
    record codec (copy-style reuse, no ocaml_opencode_lib link);
    the sqrequest transport is not involved in this surface.
-   Advisory locking is Unix.lockf (F_TLOCK exclusive for append,
-   F_RLOCK shared for lookup/batch), the flock equivalent for a
-   held descriptor, matching codex_oauth_session_store. *)
+   Advisory locking is flock(2) (Rust std File::try_lock /
+   try_lock_shared upstream), held by a flock(1) helper
+   process for the critical section: OCaml stdlib only exposes
+   POSIX fcntl locks (Unix.lockf), which live in a different
+   lock domain and do not exclude a flock holder. The helper
+   is the mechanism; lock semantics/wording are upstream's.
+   Without flock(1) the lockf path remains as fallback. *)
 
 module J = Codex_json
 
@@ -29,6 +33,88 @@ let history_read_buffer_size = 8192
 let history_soft_cap_ratio = 0.8
 let max_retries = 10
 let retry_sleep_ms = 100
+
+
+(* ---------- flock(2) via flock(1) helper ---------- *)
+
+type flock_holder = {
+  holder_pid : int;
+  holder_stdin : Unix.file_descr;
+  holder_stdout : Unix.file_descr;
+}
+
+type flock_acquire =
+  | Flock_acquired of flock_holder
+  | Flock_contended
+  | Flock_unavailable
+
+let flock_program () =
+  let executable path =
+    try
+      Unix.access path [ Unix.X_OK ];
+      true
+    with Unix.Unix_error _ -> false
+  in
+  match Sys.getenv_opt "PATH" with
+  | None -> None
+  | Some path ->
+      String.split_on_char ':' path
+      |> List.find_map (fun dir ->
+             let candidate = Filename.concat dir "flock" in
+             if executable candidate then Some candidate else None)
+
+(* Spawn `flock [-s] -n <path> sh -c 'echo ready; cat'`: the
+   helper holds the flock while cat waits on stdin; readiness
+   is the echoed line, contention is exit-before-ready.
+   Closing stdin releases the lock. *)
+let acquire_flock ~path ~shared =
+  match flock_program () with
+  | None -> Flock_unavailable
+  | Some prog -> (
+      let stdin_r, stdin_w = Unix.pipe () in
+      let stdout_r, stdout_w = Unix.pipe () in
+      List.iter Unix.set_close_on_exec [ stdin_w; stdout_r ];
+      let args =
+        (prog :: (if shared then [ "-s" ] else [])
+        @ [ "-n"; path; "sh"; "-c"; "echo ready; cat" ])
+        |> Array.of_list
+      in
+      match
+        Unix.create_process prog args stdin_r stdout_w Unix.stderr
+      with
+      | exception Unix.Unix_error _ ->
+          List.iter
+            (fun fd -> try Unix.close fd with _ -> ())
+            [ stdin_r; stdin_w; stdout_r; stdout_w ];
+          Flock_unavailable
+      | pid ->
+          Unix.close stdin_r;
+          Unix.close stdout_w;
+          let buf = Bytes.create 64 in
+          let rec read_ready acc =
+            match Unix.read stdout_r buf 0 (Bytes.length buf) with
+            | 0 -> acc
+            | n -> (
+                let acc = acc ^ Bytes.sub_string buf 0 n in
+                if String.contains acc '\n' then acc else read_ready acc)
+            | exception Unix.Unix_error (Unix.EINTR, _, _) -> read_ready acc
+            | exception Unix.Unix_error _ -> acc
+          in
+          let ready = read_ready "" in
+          if String.length ready >= 5 && String.sub ready 0 5 = "ready" then
+            Flock_acquired
+              { holder_pid = pid; holder_stdin = stdin_w; holder_stdout = stdout_r }
+          else begin
+            (try Unix.close stdin_w with _ -> ());
+            (try Unix.close stdout_r with _ -> ());
+            (try ignore (Unix.waitpid [] pid) with _ -> ());
+            Flock_contended
+          end)
+
+let release_flock holder =
+  (try Unix.close holder.holder_stdin with _ -> ());
+  (try Unix.close holder.holder_stdout with _ -> ());
+  try ignore (Unix.waitpid [] holder.holder_pid) with _ -> ()
 
 let max_batch_rows = 128
 let max_batch_bytes = 64 * 1024
@@ -403,24 +489,27 @@ let append_entry_at text conversation_id ts config =
               | exception Unix.Unix_error (error, _, _) ->
                   finish (Error (Unix.error_message error))
               | () ->
+                  let run_append release =
+                    let result =
+                      match
+                        ignore (Unix.lseek fd 0 Unix.SEEK_END);
+                        write_all_fd fd plan.plan_line;
+                        enforce_history_limit fd plan.plan_max_bytes
+                      with
+                      | () -> Ok Appended
+                      | exception Unix.Unix_error (error, _, _) ->
+                          Error (Unix.error_message error)
+                    in
+                    release ();
+                    result
+                  in
                   let rec attempt remaining =
-                    match Unix.lockf fd Unix.F_TLOCK 0 with
-                    | () -> begin
-                        match
-                          ignore (Unix.lseek fd 0 Unix.SEEK_END);
-                          write_all_fd fd plan.plan_line;
-                          enforce_history_limit fd plan.plan_max_bytes
-                        with
-                        | () ->
-                            (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
-                            Ok Appended
-                        | exception Unix.Unix_error (error, _, _) ->
-                            (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
-                            Error (Unix.error_message error)
-                      end
-                    | exception
-                        Unix.Unix_error
-                          ((Unix.EACCES | Unix.EAGAIN), _, _) ->
+                    match
+                      acquire_flock ~path:plan.plan_path ~shared:false
+                    with
+                    | Flock_acquired holder ->
+                        run_append (fun () -> release_flock holder)
+                    | Flock_contended ->
                         if remaining <= 1 then
                           Error
                             "could not acquire exclusive lock on history \
@@ -429,8 +518,24 @@ let append_entry_at text conversation_id ts config =
                           sleep_ms retry_sleep_ms;
                           attempt (remaining - 1)
                         end
-                    | exception Unix.Unix_error (error, _, _) ->
-                        Error (Unix.error_message error)
+                    | Flock_unavailable -> (
+                        match Unix.lockf fd Unix.F_TLOCK 0 with
+                        | () ->
+                            run_append (fun () ->
+                                try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ())
+                        | exception
+                            Unix.Unix_error
+                              ((Unix.EACCES | Unix.EAGAIN), _, _) ->
+                            if remaining <= 1 then
+                              Error
+                                "could not acquire exclusive lock on \
+                                 history file after multiple attempts"
+                            else begin
+                              sleep_ms retry_sleep_ms;
+                              attempt (remaining - 1)
+                            end
+                        | exception Unix.Unix_error (error, _, _) ->
+                            Error (Unix.error_message error))
                   in
                   finish (attempt max_retries)
               end
@@ -510,27 +615,40 @@ let lookup_in_contents contents offset =
 
 (* Shared-lock retry loop shared by lookup and lookup_batch.
    Returns the lock verdict wording per caller. *)
-let with_shared_lock fd exhausted_message body =
+let with_shared_lock ~path fd exhausted_message body =
+  let run_body release =
+    let result =
+      match body () with
+      | value -> Ok value
+      | exception Unix.Unix_error (error, _, _) ->
+          Error (Unix.error_message error)
+      | exception Failure message -> Error message
+    in
+    release ();
+    result
+  in
   let rec attempt remaining =
-    match Unix.lockf fd Unix.F_RLOCK 0 with
-    | () ->
-        let result =
-          match body () with
-          | value -> Ok value
-          | exception Unix.Unix_error (error, _, _) ->
-              Error (Unix.error_message error)
-          | exception Failure message -> Error message
-        in
-        (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
-        result
-    | exception Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN), _, _) ->
+    match acquire_flock ~path ~shared:true with
+    | Flock_acquired holder -> run_body (fun () -> release_flock holder)
+    | Flock_contended ->
         if remaining <= 1 then Error exhausted_message
         else begin
           sleep_ms retry_sleep_ms;
           attempt (remaining - 1)
         end
-    | exception Unix.Unix_error (error, _, _) ->
-        Error (Unix.error_message error)
+    | Flock_unavailable -> (
+        match Unix.lockf fd Unix.F_RLOCK 0 with
+        | () ->
+            run_body (fun () ->
+                try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ())
+        | exception Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN), _, _) ->
+            if remaining <= 1 then Error exhausted_message
+            else begin
+              sleep_ms retry_sleep_ms;
+              attempt (remaining - 1)
+            end
+        | exception Unix.Unix_error (error, _, _) ->
+            Error (Unix.error_message error))
   in
   attempt max_retries
 
@@ -563,7 +681,7 @@ let lookup_history_entry path log_id offset =
               else
                 finish
                   (match
-                     with_shared_lock fd
+                     with_shared_lock ~path fd
                        "failed to acquire shared lock on history file"
                        (fun () ->
                          ignore (Unix.lseek fd 0 Unix.SEEK_SET);
@@ -844,7 +962,7 @@ let lookup_batch log_id cursor config =
             finish (Ok history_batch_default)
           else
             finish
-              (with_shared_lock fd
+              (with_shared_lock ~path fd
                  "could not acquire shared history lock after multiple \
                   attempts"
                  (fun () ->

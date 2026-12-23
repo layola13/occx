@@ -496,6 +496,48 @@ let build_responses_headers ~beta_features ~turn_state =
    baseline (remote_compaction_v2 enabled by default). *)
 let default_beta_features = "remote_compaction_v2"
 
+(* Optional CodexTurnMetadataPayload fields beyond identity
+   (responses_metadata.rs), in payload declaration order.
+   [extra] is the flattened BTreeMap (responses_api_metadata /
+   app-server metadata after reserved-key filtering), emitted
+   sorted by key after every named field. *)
+type turn_metadata_fields = {
+  history_initialization : string;
+  parent_thread_id : string option;
+  parent_turn_id : string option;
+  subagent_kind : string option;
+  thread_source : string option;
+  turn_trigger : string option;
+  sandbox : string option;
+  sandbox_mode : string option;
+  auto_review_enabled : bool option;
+  node_repl_auto_review_required : bool option;
+  node_repl_disabled : bool option;
+  turn_started_at_unix_ms : int64 option;
+  history_ingest_requested : bool option;
+  analytics_enabled : bool option;
+  extra : (string * string) list;
+}
+
+let default_turn_metadata_fields =
+  {
+    history_initialization = "new";
+    parent_thread_id = None;
+    parent_turn_id = None;
+    subagent_kind = None;
+    thread_source = None;
+    turn_trigger = None;
+    sandbox = None;
+    sandbox_mode = None;
+    auto_review_enabled = None;
+    node_repl_auto_review_required = None;
+    node_repl_disabled = None;
+    turn_started_at_unix_ms = None;
+    history_ingest_requested = None;
+    analytics_enabled = None;
+    extra = [];
+  }
+
 type exec_request_identity = {
   installation_id : string;
   session_id : string;
@@ -504,7 +546,21 @@ type exec_request_identity = {
   window_number : int;
   context_window_id : string;
   agent_name : string;
+  metadata : turn_metadata_fields;
 }
+
+let exec_identity ~installation_id ~session_id ~thread_id ~turn_id
+    ~window_number ~context_window_id ~agent_name =
+  {
+    installation_id;
+    session_id;
+    thread_id;
+    turn_id;
+    window_number;
+    context_window_id;
+    agent_name;
+    metadata = default_turn_metadata_fields;
+  }
 
 let window_id_of identity =
   Printf.sprintf "%s:%d" identity.thread_id identity.window_number
@@ -513,21 +569,49 @@ let window_id_of identity =
    travels both as the x-codex-turn-metadata header and inside
    client_metadata. *)
 let turn_metadata_json identity =
-  J.to_string
+  let m = identity.metadata in
+  let opt_str name = function
+    | Some value -> [ (name, J.str value) ]
+    | None -> []
+  in
+  let opt_bool name = function
+    | Some value -> [ (name, J.bool value) ]
+    | None -> []
+  in
+  J.to_ascii_string
     (J.obj
-       [
-         ("installation_id", J.str identity.installation_id);
-         ("session_id", J.str identity.session_id);
-         ("thread_id", J.str identity.thread_id);
-         ("agent_name", J.str identity.agent_name);
-         ("turn_id", J.str identity.turn_id);
-         ("window_id", J.str (window_id_of identity));
-         ("window_number", J.int identity.window_number);
-         ("context_window_id", J.str identity.context_window_id);
-         ("request_kind", J.str "turn");
-         ("history_initialization", J.str "new");
-         ("root_turn_id", J.str identity.turn_id);
-       ])
+       ([
+          ("installation_id", J.str identity.installation_id);
+          ("session_id", J.str identity.session_id);
+          ("thread_id", J.str identity.thread_id);
+          ("agent_name", J.str identity.agent_name);
+          ("turn_id", J.str identity.turn_id);
+          ("window_id", J.str (window_id_of identity));
+          ("window_number", J.int identity.window_number);
+          ("context_window_id", J.str identity.context_window_id);
+          ("request_kind", J.str "turn");
+          ("history_initialization", J.str m.history_initialization);
+        ]
+       @ opt_str "parent_thread_id" m.parent_thread_id
+       @ opt_str "parent_turn_id" m.parent_turn_id
+       @ [ ("root_turn_id", J.str identity.turn_id) ]
+       @ opt_str "subagent_kind" m.subagent_kind
+       @ opt_str "thread_source" m.thread_source
+       @ opt_str "turn_trigger" m.turn_trigger
+       @ opt_str "sandbox" m.sandbox
+       @ opt_str "sandbox_mode" m.sandbox_mode
+       @ opt_bool "auto_review_enabled" m.auto_review_enabled
+       @ opt_bool "node_repl_auto_review_required"
+           m.node_repl_auto_review_required
+       @ opt_bool "node_repl_disabled" m.node_repl_disabled
+       @ (match m.turn_started_at_unix_ms with
+          | Some value -> [ ("turn_started_at_unix_ms", J.int64 value) ]
+          | None -> [])
+       @ opt_bool "history_ingest_requested" m.history_ingest_requested
+       @ opt_bool "analytics_enabled" m.analytics_enabled
+       @ List.map
+           (fun (k, v) -> (k, J.str v))
+           (List.sort (fun (a, _) (b, _) -> String.compare a b) m.extra)))
 
 (* responses_metadata.client_metadata (include_internal=false
    surface): installation/originator/session/thread/window,

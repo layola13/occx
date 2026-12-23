@@ -993,6 +993,17 @@ let () =
          window_number = 0;
          context_window_id = "ctx-1";
          agent_name = "/root";
+         metadata =
+           {
+             P.Codex_responses.default_turn_metadata_fields with
+             thread_source = Some "user";
+             turn_trigger = Some "exec";
+             sandbox = Some "seccomp";
+             sandbox_mode = Some "read-only";
+             auto_review_enabled = Some false;
+             analytics_enabled = Some true;
+             extra = [ ("model", "gpt-mock") ];
+           };
        }
      in
      let request, headers =
@@ -1106,6 +1117,118 @@ let () =
      with
      | P.Codex_oauth_session_store.Login_required_outcome -> true
      | _ -> false);
+
+  (* --- fix round 2 --- *)
+  check "usage limit snapshot arms"
+    (let body =
+       "{\"error\":{\"type\":\"usage_limit_reached\",\"plan_type\":\"prolite\"}}"
+     in
+     let err headers =
+       P.Codex_transport.http_error_of_body ~status:429 ~headers body
+       |> P.Codex_api_error.to_string
+     in
+     P.Codex_encoding_utilities.contains_substring
+       (err [ ("x-codex-limit-name", "codex_other") ])
+       "usage limit for codex_other. Switch to another model now"
+     && P.Codex_encoding_utilities.contains_substring
+          (err
+             [ ("x-codex-rate-limit-reached-type",
+                "workspace_member_credits_depleted") ])
+          "Ask your workspace owner to refill"
+     && P.Codex_encoding_utilities.contains_substring
+          (err [ ("x-codex-promo-message", "Promo text") ])
+          "usage limit. Promo text, or try again later."
+     && P.Codex_encoding_utilities.contains_substring (err [])
+          "purchase more credits or try again later.");
+  check "json float shortest and ascii"
+    (J.float_to_string 1.0 = "1.0" && J.float_to_string 0.1 = "0.1"
+     && J.float_to_string 100.0 = "100.0"
+     && J.float_to_string 12.5 = "12.5"
+     && J.to_ascii_string (J.obj [ ("k", J.str "\u{4e2d}\u{1f600}") ])
+        = "{\"k\":\"\\u4e2d\\ud83d\\ude00\"}"
+     && J.to_string_pretty (J.obj [ ("a", J.Num "1e2") ])
+        = "{\n  \"a\": 100.0\n}");
+  check "login status and logout effects"
+    (let dir =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-login-status-%d" (Unix.getpid ()))
+     in
+     (try Unix.mkdir dir 0o755 with _ -> ());
+     let status =
+       P.Codex_auth_modes.run_login_status ~codex_home:dir
+         ~mode:P.Codex_auth_modes.File
+     in
+     let logout =
+       P.Codex_auth_modes.run_logout ~codex_home:dir
+         ~mode:P.Codex_auth_modes.File
+     in
+     status.P.Codex_auth.lines = [ "Not logged in" ]
+     && status.exit_code = 1 && logout.lines = [ "Not logged in" ]
+     && logout.exit_code = 0);
+  check "history flock excludes flock holder"
+    (let dir =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-history-flock-%d" (Unix.getpid ()))
+     in
+     (try Unix.mkdir dir 0o755 with _ -> ());
+     let path = Filename.concat dir "history.jsonl" in
+     let oc = open_out path in
+     close_out oc;
+     match
+       P.Codex_message_history_store.acquire_flock ~path ~shared:false
+     with
+     | P.Codex_message_history_store.Flock_acquired holder ->
+         let contended =
+           P.Codex_message_history_store.acquire_flock ~path ~shared:false
+           = P.Codex_message_history_store.Flock_contended
+         in
+         P.Codex_message_history_store.release_flock holder;
+         let reacquired =
+           match
+             P.Codex_message_history_store.acquire_flock ~path
+               ~shared:true
+           with
+           | P.Codex_message_history_store.Flock_acquired holder2 ->
+               P.Codex_message_history_store.release_flock holder2;
+               true
+           | _ -> false
+         in
+         contended && reacquired
+     | _ -> false);
+  check "transport header order and stream-fields exclusion"
+    (let captured = ref [] in
+     let send_streaming_idle ~idle_timeout_ms:_ ~activity:_ (req : P.Codex_transport.http_request) ~on_head
+         _on_chunk =
+       captured := req.P.Codex_transport.headers;
+       on_head 500 [];
+       Ok (500, [])
+     in
+     let identity =
+       P.Codex_responses.exec_identity ~installation_id:"inst-1"
+         ~session_id:"thread-1" ~thread_id:"thread-1" ~turn_id:"turn-1"
+         ~window_number:0 ~context_window_id:"ctx-1" ~agent_name:"/root"
+     in
+     let request, headers =
+       P.Codex_responses.assemble_exec_request ~identity ~model:"gpt-mock"
+         ~input:[ P.Codex_responses.user_message "hi" ] ~tools:None
+     in
+     let _outcome =
+       P.Codex_transport.stream_responses_attempt ~send_streaming_idle
+         ~base_url:"http://127.0.0.1:1/v1" ~headers ~request
+         ~on_event:(fun _ -> ()) ()
+     in
+     let names = List.map fst !captured in
+     let rec index_of name i = function
+       | [] -> -1
+       | x :: rest -> if x = name then i else index_of name (i + 1) rest
+     in
+     index_of "x-codex-beta-features" 0 names
+     < index_of "x-codex-window-id" 0 names
+     && index_of "x-codex-window-id" 0 names
+        < index_of "x-codex-turn-metadata" 0 names
+     && index_of "accept" 0 names < index_of "content-type" 0 names
+     && List.assoc_opt "x-codex-exclude-stream-fields" !captured
+        = Some "delta.sequence_number,reasoning.added.encrypted_content");
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

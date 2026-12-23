@@ -3392,3 +3392,18 @@ codex_exec originator, installation_id, assemble_exec_request,
 on_retry Reconnecting events + accumulator reset, recovery
 routing), usage-limit snapshot Display arms (#156), full
 terminal-detection table (#155).
+
+## Differential fix round 2 + pass 3 (2026-12-24, provider partition)
+
+Verdict counts: total 157, 一致 85, 真不同 26 (net -3),
+版本漂移 10, blocked-live 36. Flips: #16 connector disk cache
+(pretty JSON byte-match + ryu float), #52 websocket JWT gate
+(strict segments/duplicates), #121 history flock(2) helper,
+#156 usage-limit Display arms + bridge headers. New #157
+sqrequest wire header order/casing. Mock pass 3: hi 1 req,
+401/429/SSE-error 6 req, 500 30 req, 429 wording identical
+to oracle. Provider-side request assembly (full turn-metadata
+fields, ASCII JSON), headers (compat order, exclude-stream-
+fields, UA arch), retry (inner pre-head only, flags, shared
+with unauthorized recovery), login status/logout effects are
+ready; exec integration remains root wiring (#153).

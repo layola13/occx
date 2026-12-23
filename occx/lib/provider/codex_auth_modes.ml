@@ -1263,3 +1263,35 @@ let record_of_managed_binding ~runtime_id ~private_key ~account_id
     chatgpt_account_is_fedramp;
     task_id = None;
   }
+
+(* ---------- cli/src/login.rs run_login_status / run_logout
+   storage effects ---------- *)
+
+(* One-call login status for the root integrator: load stored
+   auth (CODEX_API_KEY env is NOT consulted upstream:
+   enable_codex_api_key_env=false) and render the exact
+   stderr lines + exit code. Workload-identity status is
+   config-owned and stays with the caller. *)
+let run_login_status ~codex_home ~mode =
+  match load_auth ~codex_home ~mode with
+  | Ok auth -> A.login_status_of_auth auth
+  | Error err ->
+      {
+        A.lines = [ Printf.sprintf "Error checking login status: %s" err ];
+        exit_code = 1;
+      }
+
+(* Stored-auth logout: delete from the configured store and
+   render the exact stderr line + exit code (always 0 on
+   success, logged in or not). Config-server logout, token
+   revocation and Bedrock config clearing are caller-owned
+   upstream steps around this. *)
+let run_logout ~codex_home ~mode =
+  match delete_auth_for_logout ~codex_home ~mode with
+  | Ok removed ->
+      { A.lines = [ A.logout_message removed ]; exit_code = 0 }
+  | Error err ->
+      {
+        A.lines = [ Printf.sprintf "Error logging out: %s" err ];
+        exit_code = 1;
+      }

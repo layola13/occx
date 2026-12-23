@@ -46,7 +46,10 @@ type provider_rejection =
 type codex_err =
   | Err_context_window_exceeded
   | Err_spend_limit_exceeded of spend_limit_scope
-  | Err_gateway_spend_limit_exceeded of string
+  | Err_gateway_spend_limit_exceeded of {
+      message : string;
+      rate_limits : Codex_retry.rate_limit_snapshot option;
+    }
   | Err_quota_exceeded
   | Err_usage_not_included
   | Err_session_budget_exceeded
@@ -83,7 +86,12 @@ type codex_err =
       plan_type : string option;
       resets_at : int64 option;
       limit_window_minutes : int option;
+      limit_name : string option;
+      promo_message : string option;
+      rate_limit_reached_type : string option;
     }
+  | Err_refresh_token_failed of string
+  | Err_gateway_login_required of string
   | Err_retry_limit of { status : int; request_id : string option }
   | Err_request_timeout
   | Err_fatal of string
@@ -160,9 +168,11 @@ let provider_rejection_to_string = function
   | Rejection_http r -> unexpected_response_to_string r
   | Rejection_stream message -> message
 
-(* UsageLimitReachedError Display (plan branches; the
-   limit-name / reached-type / promo arms need snapshot fields
-   the bridge record does not carry yet). *)
+(* UsageLimitReachedError Display (protocol/src/error.rs),
+   verbatim arm order: non-codex/non-gpt-reserve limit_name,
+   workspace reached-type, promo_message, then plan branches.
+   Plan spellings are the serde names (prolite/promax, not
+   pro_lite/pro_max). *)
 let format_retry_timestamp resets_at =
   let reset = Unix.localtime (Int64.to_float resets_at) in
   let now = Unix.localtime (Unix.gettimeofday ()) in
@@ -195,7 +205,9 @@ let format_retry_timestamp resets_at =
     Printf.sprintf "%s %d%s, %d %s" months.(reset.Unix.tm_mon) day suffix
       (reset.Unix.tm_year + 1900) time
 
-let usage_limit_to_string ~plan_type ~resets_at =
+
+let usage_limit_to_string ~plan_type ~resets_at ~limit_name ~promo_message
+    ~rate_limit_reached_type =
   let retry_suffix =
     match resets_at with
     | Some at -> Printf.sprintf " Try again at %s." (format_retry_timestamp at)
@@ -207,29 +219,64 @@ let usage_limit_to_string ~plan_type ~resets_at =
         Printf.sprintf " or try again at %s." (format_retry_timestamp at)
     | None -> " or try again later."
   in
-  match plan_type with
-  | Some "plus" ->
+  let limit_name =
+    match limit_name with
+    | Some name ->
+        let name = U.trim name in
+        if
+          name = ""
+          || String.lowercase_ascii name = "codex"
+          || String.lowercase_ascii name = "gpt-reserve"
+        then None
+        else Some name
+    | None -> None
+  in
+  match limit_name with
+  | Some name ->
       Printf.sprintf
-        "You\u{2019}ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits%s"
-        retry_suffix_after_or
-  | Some
-      ( "team" | "self_serve_business_prolite"
-      | "self_serve_business_usage_based" | "business" | "ent26" | "hc_consumption"
-      | "law" | "finserv" | "enterprise_cbp_automation"
-      | "enterprise_cbp_usage_based" | "sci" | "sci_plus" ) ->
-      Printf.sprintf
-        "You\u{2019}ve hit your usage limit. To get more access now, send a request to your admin%s"
-        retry_suffix_after_or
-  | Some ("free" | "go") ->
-      Printf.sprintf
-        "You\u{2019}ve hit your usage limit. Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus),%s"
-        retry_suffix_after_or
-  | Some ("pro" | "pro_lite" | "pro_max") ->
-      Printf.sprintf
-        "You\u{2019}ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits%s"
-        retry_suffix_after_or
-  | _ ->
-      Printf.sprintf "You\u{2019}ve hit your usage limit.%s" retry_suffix
+        "You\u{2019}ve hit your usage limit for %s. Switch to another model now,%s"
+        name retry_suffix_after_or
+  | None -> (
+      match rate_limit_reached_type with
+      | Some "workspace_owner_credits_depleted" ->
+          "Your workspace is out of credits. Add credits to continue."
+      | Some "workspace_member_credits_depleted" ->
+          "Your workspace is out of credits. Ask your workspace owner to refill in order to continue."
+      | Some "workspace_owner_usage_limit_reached" ->
+          "You hit your spend cap set in your workspace. Increase your spend cap to continue."
+      | Some "workspace_member_usage_limit_reached" ->
+          "You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue."
+      | _ -> (
+          match promo_message with
+          | Some promo ->
+              Printf.sprintf "You\u{2019}ve hit your usage limit. %s,%s" promo
+                retry_suffix_after_or
+          | None -> (
+              match plan_type with
+              | Some "plus" ->
+                  Printf.sprintf
+                    "You\u{2019}ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits%s"
+                    retry_suffix_after_or
+              | Some
+                  ( "team" | "self_serve_business_prolite"
+                  | "self_serve_business_usage_based" | "business" | "ent26"
+                  | "hc_consumption" | "law" | "finserv"
+                  | "enterprise_cbp_automation" | "enterprise_cbp_usage_based"
+                  | "sci" | "sci_plus" ) ->
+                  Printf.sprintf
+                    "You\u{2019}ve hit your usage limit. To get more access now, send a request to your admin%s"
+                    retry_suffix_after_or
+              | Some ("free" | "go") ->
+                  Printf.sprintf
+                    "You\u{2019}ve hit your usage limit. Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus),%s"
+                    retry_suffix_after_or
+              | Some ("pro" | "prolite" | "promax") ->
+                  Printf.sprintf
+                    "You\u{2019}ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits%s"
+                    retry_suffix_after_or
+              | _ ->
+                  Printf.sprintf "You\u{2019}ve hit your usage limit.%s"
+                    retry_suffix)))
 
 let codex_err_to_string = function
   | Err_context_window_exceeded ->
@@ -240,7 +287,9 @@ let codex_err_to_string = function
         | Api_key_scope -> "key"
         | Project_scope -> "project"
         | Organization_scope -> "organization")
-  | Err_gateway_spend_limit_exceeded message -> message
+  | Err_gateway_spend_limit_exceeded { message; _ } -> message
+  | Err_refresh_token_failed message -> message
+  | Err_gateway_login_required message -> message
   | Err_quota_exceeded -> "Quota exceeded. Check your plan and billing details."
   | Err_usage_not_included ->
       "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus."
@@ -275,8 +324,11 @@ let codex_err_to_string = function
   | Err_misalignment_policy_violation message -> message
   | Err_internal_server_error ->
       "We\u{2019}re currently experiencing high demand, which may cause temporary errors."
-  | Err_usage_limit_reached { plan_type; resets_at; _ } ->
-      usage_limit_to_string ~plan_type ~resets_at
+  | Err_usage_limit_reached
+      { plan_type; resets_at; limit_name; promo_message;
+        rate_limit_reached_type; _ } ->
+      usage_limit_to_string ~plan_type ~resets_at ~limit_name ~promo_message
+        ~rate_limit_reached_type
   | Err_retry_limit { status; request_id } ->
       Printf.sprintf "exceeded retry limit, last status: %s%s"
         (U.http_status_display status)
@@ -331,6 +383,7 @@ let retry_policy_of_codex_err = function
   | Err_workspace_access_denied _ | Err_access_program_not_enabled _
   | Err_strong_session_required _ | Err_misalignment_policy_violation _
   | Err_context_window_exceeded | Err_usage_limit_reached _
+  | Err_refresh_token_failed _ | Err_gateway_login_required _
   | Err_fatal _ ->
       Retry_never
   | Err_server_overloaded | Err_policy_capacity_unavailable
@@ -768,7 +821,7 @@ let map_api_error_details = function
       Err_misalignment_policy_violation message
   | Rate_limit msg -> Err_stream msg
   | Transport msg -> Err_stream msg
-  | Refresh_token_failed msg -> Err_fatal msg
+  | Refresh_token_failed msg -> Err_refresh_token_failed msg
   | Fatal msg -> Err_fatal msg
   | Protocol err -> err
 
@@ -896,12 +949,43 @@ and map_transport_http_fallback ?url ~status ~headers ~body ~parsed_body
       Option.bind provider_error (J.get_string "type")
     in
     if error_type = Some "usage_limit_reached" then
+      (* api_bridge: snapshot from the active-limit headers,
+         reached-type stamped onto it; promo from its header. *)
+      let limit_id =
+        List.find_map
+          (fun (k, v) ->
+            if String.lowercase_ascii k = "x-codex-active-limit" then Some v
+            else None)
+          headers
+      in
+      let rate_limit_reached_type =
+        Codex_retry.parse_rate_limit_reached_type headers
+      in
+      let rate_limits =
+        Option.map
+          (fun snapshot ->
+            { snapshot with
+              Codex_retry.rate_limit_reached_type = rate_limit_reached_type
+            })
+          (Codex_retry.parse_rate_limit_for_limit headers limit_id)
+      in
       if error_code = Some "spend_limit_reached" then
         ( Err_gateway_spend_limit_exceeded
-            (Option.value error_message
-               ~default:
-                 "You've reached your spend limit. Contact your \
-                  administrator for more access."),
+            {
+              message =
+                Option.value error_message
+                  ~default:
+                    "You've reached your spend limit. Contact your \
+                     administrator for more access.";
+              rate_limits =
+                (match rate_limits with
+                 | Some snapshot
+                   when Codex_retry.has_rate_limit_data snapshot
+                        || snapshot.Codex_retry.rate_limit_reached_type
+                           <> None ->
+                     Some snapshot
+                 | _ -> None);
+            },
           None )
       else
         let usage = Option.value provider_error ~default:J.null in
@@ -913,6 +997,10 @@ and map_transport_http_fallback ?url ~status ~headers ~body ~parsed_body
                 (match J.get_int "limit_window_minutes" usage with
                  | Some m when m >= 0 && m <= 65535 -> Some m
                  | _ -> None);
+              limit_name =
+                Option.bind rate_limits (fun s -> s.Codex_retry.limit_name);
+              promo_message = Codex_retry.parse_promo_message headers;
+              rate_limit_reached_type;
             },
           None )
     else if error_type = Some "usage_not_included" then
