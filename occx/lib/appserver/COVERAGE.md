@@ -1403,6 +1403,65 @@ execution), bin/main subcommand arms + mock-hook replacement
 (registered below, deferred past the hard rule), upstream test
 bodies beyond counts/snapshot registry.
 
+## Semantic round 20 (codex_round20.ml, 1,720 lines)
+
+COVERAGE long tail item by item, executable pure folds / decision
+functions / ordered plans, nothing run: Outgoing20
+(outgoing_message.rs cancellation scopes by method, turn gate,
+abort-pending wording, context replace warning, connection-closed
+order, send eligibility snapshot/register/recheck, server ids from
+0, notify dropped-vs-missing warnings, thread cancel recorded-only,
+write-once turn id, withdraw silent, global vs filtered
+notifications); Thread_sub20 (thread_goal feature gate before
+parse + ephemeral/not-found/ownership/sqlite wordings + snapshot
+enqueue warnings; thread_queue add/start order, cursor offset,
+archived/ephemeral/active-turn wordings; thread_attachments
+64KiB/256/256/100/100 caps, invalid_params class; thread_delete
+metrics, root validation order, store error map; projects
+sortDirection gate, name/idempotency 512B, roots raw-then-resolved
+duplicates, thread-id duplicates, store-error downgrade);
+Daemon20 (settings defaults 60m/60s/300s, stored camelCase shape,
+load vs updater-load validation order, load_for_stop discard-not-
+clamp, save merge/tmp/rename preserving unknown keys, telemetry
+presence tags; update_policy managed gate default-allow + wording;
+diagnostics record shape + emit terminal/tracing/stderr decision;
+telemetry child_failure reverse-scan classification incl. config
+location rule, StartError reason/stage + os-kind tags); Remote20
+(protocol target paths, enroll/refresh/pairing field sets, event
+tags, envelope optional-key omission, chatgpt/localhost host rules,
+trailing-slash + scheme wording; desired_state persisted mapping,
+resolve short-circuit, enable order + account recheck + error
+kinds; segment caps 100KiB/150KiB/100MiB/1024/128, chunk validity,
+ignore rule, assembly decision, eviction, split decision/growth
+loop/drop warnings); Mcp_conn20 (required-server accumulation +
+join wording, dormant status never starts, retry detection,
+reusable catalog gate, network-policy meta strip/capture-once/
+capability pair, resources operations); Cloud20 (auth currency
+owner/same-login/expiry/fedramp gates, before-and-after catalog
+recheck wordings, validate_cli_config order, requirements strip
+sets + remainder bail, thread-title backend/origin/routing/
+account-uniqueness/collect rules 30s/8KiB, visible/events);
+Goldens20 (11 crates re-measured, totals unchanged from round 19:
+751 rs / 382,315 lines / 6 snap / 2,118 tokio / 868 unit, complete
+6-snapshot inventory, insta header split); Differential_scan20
+(36-entry extension, below); Precision20 (18 constants, embedded
+constants copied verbatim into code per copy-first rule -- no
+credential value exists in this surface -- 23 ordering corners,
+pure self-check values). Reuse: Codex_json/Codex_rpc (ococ
+json/mcp framing ancestry), Codex_round18 string helpers;
+outgoing/thread-sub/daemon/remote/mcp/cloud bodies are new writes
+(ococ has no equivalents).
+
+Uncopied long tail after round 20: live execution behind every
+fold above (outgoing fan-out + callback delivery, goal/queue/
+attachment/delete/project store operations, daemon settings IO +
+managed-policy load + child spawn, remote-control dial/enrollment/
+segment transport, MCP required wait + resource calls, cloud auth
+load + title stream), bin/main subcommand arms + mock-hook
+replacement (integrator-owned), differential execution against the
+oracle (registered below, deferred past the hard rule), upstream
+test bodies beyond counts/snapshot registry.
+
 ## Differential scan registry (round 17, registration only)
 
 For the post-transcription differential loop.  Methods:
@@ -1552,8 +1611,64 @@ Differential_scan19.  No comparison was executed this round.
 | 113 | feedback diagnostics attachment | `feedback/src/feedback_diagnostics.rs` | `codex_round19 Feedback19` | file-compare | proxy order fixed, values verbatim |
 | 114 | feedback upload retry | `feedback/src/upload.rs` | `codex_round19 Feedback19` | state-compare | event never replayed, 250/500ms |
 
+## Differential scan registry extension (round 20, registration only)
+
+36 further entries (115-150), same methods and normalization rules
+as the round-17 registry above; mirrored in codex_round20.ml
+Differential_scan20.  No comparison was executed this round.
+Entries name the concrete command/input surface (method or
+operation) and the expected observable surface (response bytes,
+notification order, file or state) to compare post-hard-rule.
+
+| # | Surface | Upstream source | occx module | Method | Known version deviation |
+|---|---|---|---|---|---|
+| 115 | outgoing cancellation scope | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | jsonrpc-bytes | process userVerification sample search scopes by method |
+| 116 | outgoing abort pending | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | notification-order | turn state changed wording for every pending |
+| 117 | outgoing context replace | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | state-compare | replaced unresolved context warns |
+| 118 | outgoing connection closed order | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | notification-order | replays stop before pending abort |
+| 119 | outgoing notify unknown id | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | jsonrpc-bytes | dropped receiver vs missing callback warnings |
+| 120 | outgoing thread cancel | `app-server/src/outgoing_message.rs` | `codex_round20 Outgoing20` | state-compare | unrecorded requests never thread-cancelled |
+| 121 | thread goal feature gate | `app-server/src/request_processors/thread_goal_processor.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | goals disabled before thread parse |
+| 122 | thread goal ephemeral | `app-server/src/request_processors/thread_goal_processor.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | ephemeral wording with thread id |
+| 123 | thread queue add order | `app-server/src/request_processors/thread_queue_processor.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | image urls before require thread |
+| 124 | thread queue start guards | `app-server/src/request_processors/thread_queue_processor.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | resume first then active turn |
+| 125 | thread attachment limits | `app-server/src/request_processors/thread_attachments.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | 64KiB payload 256 type identity 100 page |
+| 126 | thread attachment error class | `app-server/src/request_processors/thread_attachments.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | invalid_params not invalid_request |
+| 127 | thread delete root validation | `app-server/src/request_processors/thread_delete.rs` | `codex_round20 Thread_sub20` | notification-order | validate prepare delete notify order |
+| 128 | project validation | `app-server/src/request_processors/projects.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | name idempotency roots thread ids order |
+| 129 | project store error downgrade | `app-server/src/request_processors/projects.rs` | `codex_round20 Thread_sub20` | jsonrpc-bytes | not found text downgrades to invalid_params |
+| 130 | daemon settings defaults | `app-server-daemon/src/settings.rs` | `codex_round20 Daemon20` | state-compare | 60 minute interval 60s grace 300s max |
+| 131 | daemon settings load for stop | `app-server-daemon/src/settings.rs` | `codex_round20 Daemon20` | state-compare | over max grace discarded not clamped |
+| 132 | daemon settings save merge | `app-server-daemon/src/settings.rs` | `codex_round20 Daemon20` | file-compare | unknown keys survive tmp rename |
+| 133 | daemon update policy | `app-server-daemon/src/update_policy.rs` | `codex_round20 Daemon20` | state-compare | absent feature entry allows updates |
+| 134 | daemon diagnostics emit | `app-server-daemon/src/diagnostics.rs` | `codex_round20 Daemon20` | state-compare | terminal drops redirected stderr writes |
+| 135 | daemon child failure classify | `app-server-daemon/src/telemetry.rs` | `codex_round20 Daemon20` | state-compare | reverse line scan fixed labels only |
+| 136 | remote protocol envelope | `app-server-transport/src/transport/remote_control/protocol.rs` | `codex_round20 Remote20` | jsonrpc-bytes | optional keys skipped never null |
+| 137 | remote url normalize | `app-server-transport/src/transport/remote_control/protocol.rs` | `codex_round20 Remote20` | jsonrpc-bytes | chatgpt https localhost http trailing slash |
+| 138 | remote desired state | `app-server-transport/src/transport/remote_control/desired_state.rs` | `codex_round20 Remote20` | state-compare | persisted 1 enabled null disabled |
+| 139 | remote enable order | `app-server-transport/src/transport/remote_control/desired_state.rs` | `codex_round20 Remote20` | notification-order | account recheck before set preference |
+| 140 | remote segment reassembly | `app-server-transport/src/transport/remote_control/segment.rs` | `codex_round20 Remote20` | notification-order | in order chunks metadata mismatch drops |
+| 141 | remote segment split | `app-server-transport/src/transport/remote_control/segment.rs` | `codex_round20 Remote20` | state-compare | 150KiB pass 100KiB target count growth |
+| 142 | mcp required servers | `codex-mcp/src/connection_manager/required.rs` | `codex_round20 Mcp_conn20` | jsonrpc-bytes | failures accumulate joined semicolon |
+| 143 | mcp status dormant | `codex-mcp/src/connection_manager/status.rs` | `codex_round20 Mcp_conn20` | state-compare | observing never starts dormant server |
+| 144 | mcp network policy meta | `codex-mcp/src/connection_manager/network_policy.rs` | `codex_round20 Mcp_conn20` | jsonrpc-bytes | caller meta stripped trusted inserted once |
+| 145 | cloud auth currency | `app-server-client/src/cloud_backend/auth.rs` | `codex_round20 Cloud20` | state-compare | owner same login expiry fedramp gates |
+| 146 | cloud cli config validate | `app-server-client/src/cloud_backend/auth.rs` | `codex_round20 Cloud20` | jsonrpc-bytes | workload identity production backend bails |
+| 147 | cloud requirements strip | `app-server-client/src/cloud_backend/auth.rs` | `codex_round20 Cloud20` | state-compare | hooks apps rules stripped remainder bails |
+| 148 | cloud title routing | `app-server-client/src/cloud_backend/thread_title.rs` | `codex_round20 Cloud20` | jsonrpc-bytes | unique account origin routing override |
+| 149 | cloud title collect | `app-server-client/src/cloud_backend/thread_title.rs` | `codex_round20 Cloud20` | notification-order | last non commentary 8KiB cap empty bail |
+| 150 | crate goldens inventory | `app-server/tests/suite/v2/snapshots` | `codex_round20 Goldens20` | file-compare | 6 snapshots header excluded |
+
 ## Verification
 
+Semantic round 20 per user direction (12h hard rule to
+2026-12-24 07:36 CST): transcription only, no network/login/
+dialogue testing, no debugging, server not run, differential
+registry extended but not executed; minimal build sanity only
+(`dune build -j 2 --build-dir ~/.cache/occx-appserver-r20-build
+occx/lib/appserver` passes, no warnings, TMPDIR redirected to
+~/.cache/tmp; selftest not run).  Crate counts re-measured locally
+from the upstream tree during transcription (unchanged totals).
 Semantic round 19 per user direction (12h hard rule to
 2026-12-24 07:36 CST): transcription only, no network/login/
 dialogue testing, no debugging, server not run, differential
