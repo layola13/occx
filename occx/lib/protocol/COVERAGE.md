@@ -1032,3 +1032,112 @@ Remaining long tail (honest list):
   Op CodexResult string wording.
 None verified beyond compile sanity (hard rule until
 2026-12-24 07:36 CST).
+
+## Round 8 (T2 protocol): generated TS/Python schema + SDK type semantics
+
+New modules (30,823 lines total), dune build occx/lib/protocol
+-j2 OK (compile sanity only; hard rule until 2026-12-24 07:36
+CST, no network/login/dialogue testing, no debugging). Only
+occx/lib/protocol/ touched; no commit/push.
+
+- [x] codex-rs/app-server-protocol/schema/typescript/*.ts
+  (95 root/v1 types) + index.ts barrel (95 re-exports + `export
+  * as v2`) -> codex_generated_schema (20,670 lines with v2)
+- [x] codex-rs/app-server-protocol/schema/typescript/v2/*.ts
+  (753 types) + v2/index.ts (753 re-exports)
+  -> codex_generated_schema
+- [x] codex-rs/app-server-protocol/schema/typescript/
+  serde_json/JsonValue.ts -> json_value (null = JsonValue_Null
+  constructor at top level)
+- [x] 849 TS types total as OCaml types in one mutual group
+  (+1,142 anonymous branch/field types): 561 records, 147
+  literal unions (closed variants + _to_wire/_of_wire), 84
+  mixed/tagged unions (53 with _tag discriminant extractors),
+  170 intersections (field merge / flatten referenced record /
+  distribute over union; 3 record+index-signature extra_entries),
+  52 index-signature maps + 34 Record<K,V> maps as association
+  lists, Record<string,never> empty types, tuples, bigint =
+  int64, unknown/any = Codex_json.t, number refined via Python
+  schema (107 int64 + 173 int64 by field name + 1 float, 11 stay
+  ts_number). `field?: T` = T optional (Absent/Present) kept
+  distinct from `T | null` = T option, composing where upstream
+  composes. 5 root/v2 name duplicates: root copies v1_<name>
+  (SessionSource/WebSearchAction genuinely differ root vs v2).
+  Mapping tables: type_mappings (849), field_mappings (2,738:
+  ts_field/python_field/ocaml_field/optional/nullable/ts_type/
+  python_type/python_default), variant_mappings (1,757).
+  Naming rules transcribed as code: camel_to_snake
+  (update_sdk_artifacts.py _camel_to_snake regex semantics),
+  pascal_of_literal (_to_pascal_case), discriminator_keys
+  (type/method/mode/state/status/role/reason),
+  _variant_definition_name branch-naming rule in module header.
+- [x] sdk/python/src/openai_codex/generated/v2_all.py (1,221
+  classes: 983 BaseModel, 142 Enum, 5 open (str,Enum), 91
+  RootModel, 1 legacy alias) -> codex_generated_python
+  (7,979 lines): 749 name-shared classes point at
+  Codex_generated_schema, 472 Python-only synthetic branch
+  classes transcribed as OCaml types (+429 anonymous literal
+  types, 1,558 field rows). populate_by_name / extra forbid
+  (21) / extra allow (2) / Field(alias,title) / defaults /
+  open-enum _missing_ (5, _Unknown constructor where
+  Python-only) / model_validator recorded in class_mappings
+  (1,221 rows). Python `T | None = None` absent-vs-null
+  collapse recorded, not reproduced.
+- [x] sdk/python/src/openai_codex/generated/
+  notification_registry.py: KnownNotificationPayload (86),
+  NOTIFICATION_MODELS (88 methods), direct (28) vs nested (2)
+  turn-id carrier tables -> codex_generated_python tables +
+  sdk_py_known_notification_payload variant in codex_sdk_types.
+- [x] sdk/python/scripts/update_sdk_artifacts.py generation
+  rules (datamodel-codegen flags, variant naming, open-enum
+  post-passes, legacy alias) -> module headers + naming code.
+- [x] sdk/typescript/src/*.ts hand-written types (59 aliases:
+  codexOptions 3, events 11, items 22, thread 6, threadOptions
+  5, turnOptions 2, functionTools 2, internal appServer 3 /
+  appServerEvents 2 / appServerOptions 1 / appServerResume 1 /
+  cli 1) + index.ts (39 re-exports) + 6 classes as opaque
+  handles -> codex_sdk_types (2,174 lines with Python side).
+  Omit field subtraction, Extract discriminant branch, typeof/
+  keyof const-object values, AbortSignal/AsyncGenerator/
+  Promise host types transcribed.
+- [x] sdk/python/src/openai_codex/*.py hand-written types
+  (51 classes + 15 aliases: _inputs/_run/_output/models/
+  _approval_mode/_sandbox/errors/_goal/_login/_message_router/
+  client.CodexConfig/_runtime_requirements/api handles) +
+  __init__ exports (39) + types.py exports (37)
+  -> codex_sdk_types; errors hierarchy as sdk_py_error variant
+  + map_jsonrpc_error code table.
+
+Reuse (iron rule): Codex_json.t (ococ lib/json.ml value shape,
+carried in round 1) for unknown/any/Any; identifier rules from
+ococ lib/codemode_schema.ml; shared TS/Python types transcribed
+once (S/P module references, no duplication). Checked ococ
+lib/codemode_schema.ml, lib/schema_contracts.ml, lib/aisdk_*.ml:
+opencode code-mode/schema/AI-SDK semantics, no codex app-server
+schema or SDK type layer to reuse, so the transcription is new;
+no dune dependency on the ococ library. Module headers note
+upstream paths per type group; per-type paths in type_mappings.
+
+Remaining long tail (honest list):
+- schema/json{,/v1,/v2}/*.json (335 JSON Schema documents) and
+  schema/precomputed/*.json.zst not transcribed as separate
+  artifacts: they are the generator input for the same type set
+  transcribed from the TS/Python output; JSON Schema constraint
+  keywords (pattern/format/min/max, descriptions) are not
+  carried into the OCaml types.
+- No JSON codecs generated for the 849+472 types (types +
+  mapping tables + wire/tag functions only); pydantic/ts-rs
+  validation behaviour (model_validator display fallback,
+  _missing_ minting, populate_by_name acceptance) recorded in
+  tables, not executed.
+- 11 TS number fields stay ts_number (float) where the Python
+  schema gives no int/float refinement; Python int is int64
+  (arbitrary precision not modelled).
+- SDK behaviour classes are opaque handles (method surfaces
+  belong to appserver/cli tracks); sdk/typescript samples/ and
+  tests/, sdk/python examples/, notebooks/, docs/, tests/ and
+  sdk/python-runtime type shapes not transcribed.
+- Host synchronisation fields (threading.Condition,
+  queue.Queue, LockType) opaque Codex_json.t.
+None verified beyond compile sanity (hard rule until
+2026-12-24 07:36 CST).

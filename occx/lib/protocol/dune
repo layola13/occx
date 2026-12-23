@@ -21,7 +21,10 @@
   codex_protocol_semantics
   codex_zstd_entropy
   codex_rollout_typed
-  codex_archive_codec))
+  codex_archive_codec
+  codex_generated_schema
+  codex_generated_python
+  codex_sdk_types))
 
 (executable
  (name codex_protocol_selfcheck)
