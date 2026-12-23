@@ -18,7 +18,14 @@
    globals used by .rules files.
    Validation wording is transcribed verbatim.
    canonical_key (rule.rs) is NFD + full case folding + NFD with
-   Latin/Greek/Cyrillic tables; other scripts pass through. *)
+   Latin/Greek/Cyrillic tables; other scripts pass through.
+   Round 7 corners (see Codex_starlark_corners for the full
+   specification): floor division/modulo, bitwise operators,
+   not-in, slice step, hex/octal/binary literals, triple-quoted
+   and raw strings, extra escapes, codepoint len, method corners
+   (split maxsplit/multi-char, strip chars, replace count,
+   startswith tuple, removeprefix/suffix, partition), augmented
+   assignment operators, keyword arguments in calls. *)
 
 (* ---- error.rs ---- *)
 
@@ -874,6 +881,42 @@ let parse_ident lx =
 let parse_string_literal lx =
   skip_ws_comments lx;
   match lexer_peek lx with
+  | Some ('"' | '\'' as quote)
+    when lx.pos + 2 < String.length lx.src
+         && lx.src.[lx.pos + 1] = quote
+         && lx.src.[lx.pos + 2] = quote ->
+      (* Triple-quoted: newlines literal, escapes still processed
+         by the shared loop via a sentinel: collect raw span then
+         decode escapes with the corner decoder shape. *)
+      lx.pos <- lx.pos + 3;
+      let buf = Buffer.create 64 in
+      let rec go () =
+        if lx.pos + 2 < String.length lx.src
+           && lx.src.[lx.pos] = quote
+           && lx.src.[lx.pos + 1] = quote
+           && lx.src.[lx.pos + 2] = quote
+        then lx.pos <- lx.pos + 3
+        else
+          match lexer_peek lx with
+          | None -> raise (Parse_error "unterminated string literal")
+          | Some '\\' ->
+              lx.pos <- lx.pos + 1;
+              (match lexer_peek lx with
+               | Some 'n' -> Buffer.add_char buf '\n'; lx.pos <- lx.pos + 1
+               | Some 't' -> Buffer.add_char buf '\t'; lx.pos <- lx.pos + 1
+               | Some 'r' -> Buffer.add_char buf '\r'; lx.pos <- lx.pos + 1
+               | Some '\\' -> Buffer.add_char buf '\\'; lx.pos <- lx.pos + 1
+               | Some c -> Buffer.add_char buf c; lx.pos <- lx.pos + 1
+               | None -> raise (Parse_error "unterminated string literal"));
+              go ()
+          | Some c ->
+              if c = '\n' then lx.line <- lx.line + 1;
+              Buffer.add_char buf c;
+              lx.pos <- lx.pos + 1;
+              go ()
+      in
+      go ();
+      Buffer.contents buf
   | Some ('"' | '\'' as quote) ->
       lx.pos <- lx.pos + 1;
       let buf = Buffer.create 32 in
@@ -891,6 +934,20 @@ let parse_string_literal lx =
                  | 'n' -> Buffer.add_char buf '\n'
                  | 't' -> Buffer.add_char buf '\t'
                  | 'r' -> Buffer.add_char buf '\r'
+                 | 'a' -> Buffer.add_char buf '\007'
+                 | 'b' -> Buffer.add_char buf '\008'
+                 | 'f' -> Buffer.add_char buf '\012'
+                 | 'v' -> Buffer.add_char buf '\011'
+                 | 'x' ->
+                     let hex =
+                       String.sub lx.src lx.pos
+                         (min 2 (String.length lx.src - lx.pos))
+                     in
+                     lx.pos <- lx.pos + String.length hex;
+                     let code =
+                       try int_of_string ("0x" ^ hex) with _ -> 0xfffd
+                     in
+                     Buffer.add_utf_8_uchar buf (Uchar.of_int code)
                  | '\\' -> Buffer.add_char buf '\\'
                  | '"' -> Buffer.add_char buf '"'
                  | '\'' -> Buffer.add_char buf '\''
@@ -1055,7 +1112,7 @@ and parse_not lx =
   else parse_comparison lx
 
 and parse_comparison lx =
-  let left = parse_additive lx in
+  let left = parse_bitwise_or lx in
   skip_ws_comments lx;
   let op =
     List.find_opt (lexer_starts_with lx) [ "=="; "!="; "<="; ">="; "<"; ">" ]
@@ -1063,7 +1120,7 @@ and parse_comparison lx =
   match op with
   | Some op ->
       lx.pos <- lx.pos + String.length op;
-      let right = parse_additive lx in
+      let right = parse_bitwise_or lx in
       let cmp =
         match (left, right) with
         | VInt a, VInt b -> compare a b
@@ -1079,9 +1136,18 @@ and parse_comparison lx =
          | ">" -> cmp > 0
          | _ -> cmp >= 0)
   | None ->
-      if eat_keyword lx "in" then begin
-        let right = parse_additive lx in
-        VBool
+      let not_in =
+        let save = lx.pos and save_line = lx.line in
+        if eat_keyword lx "not" && eat_keyword lx "in" then true
+        else begin
+          lx.pos <- save;
+          lx.line <- save_line;
+          false
+        end
+      in
+      if not_in || eat_keyword lx "in" then begin
+        let right = parse_bitwise_or lx in
+        let found =
           (match right with
            | VList items | VTuple items -> List.mem left items
            | VString haystack -> (
@@ -1097,8 +1163,90 @@ and parse_comparison lx =
                | _ -> false)
            | VDict pairs -> List.exists (fun (k, _) -> k = left) pairs
            | _ -> false)
+        in
+        VBool (if not_in then not found else found)
       end
       else left
+
+(* Bitwise precedence: | < ^ < & < << >> < additive. *)
+and parse_bitwise_or lx =
+  let rec go left =
+    skip_ws_comments lx;
+    if lexer_peek lx = Some '|' && not (lexer_starts_with lx "||") then begin
+      lx.pos <- lx.pos + 1;
+      let right = parse_bitwise_xor lx in
+      go
+        (match (left, right) with
+         | VInt a, VInt b -> VInt (a lor b)
+         | _ ->
+             raise
+               (Parse_error
+                  (Printf.sprintf "unsupported operands for |: %s and %s"
+                     (value_type_name left) (value_type_name right))))
+    end
+    else left
+  in
+  go (parse_bitwise_xor lx)
+
+and parse_bitwise_xor lx =
+  let rec go left =
+    skip_ws_comments lx;
+    if lexer_peek lx = Some '^' then begin
+      lx.pos <- lx.pos + 1;
+      let right = parse_bitwise_and lx in
+      go
+        (match (left, right) with
+         | VInt a, VInt b -> VInt (a lxor b)
+         | _ ->
+             raise
+               (Parse_error
+                  (Printf.sprintf "unsupported operands for ^: %s and %s"
+                     (value_type_name left) (value_type_name right))))
+    end
+    else left
+  in
+  go (parse_bitwise_and lx)
+
+and parse_bitwise_and lx =
+  let rec go left =
+    skip_ws_comments lx;
+    if lexer_peek lx = Some '&' && not (lexer_starts_with lx "&&") then begin
+      lx.pos <- lx.pos + 1;
+      let right = parse_shift lx in
+      go
+        (match (left, right) with
+         | VInt a, VInt b -> VInt (a land b)
+         | _ ->
+             raise
+               (Parse_error
+                  (Printf.sprintf "unsupported operands for &: %s and %s"
+                     (value_type_name left) (value_type_name right))))
+    end
+    else left
+  in
+  go (parse_shift lx)
+
+and parse_shift lx =
+  let rec go left =
+    skip_ws_comments lx;
+    if lexer_starts_with lx "<<" || lexer_starts_with lx ">>" then begin
+      let is_left = lexer_starts_with lx "<<" in
+      lx.pos <- lx.pos + 2;
+      let right = parse_additive lx in
+      go
+        (match (left, right) with
+         | VInt _, VInt n when n < 0 ->
+             raise (Parse_error "negative shift count")
+         | VInt a, VInt b -> VInt (if is_left then a lsl b else a asr b)
+         | _ ->
+             raise
+               (Parse_error
+                  (Printf.sprintf "unsupported operands for shift: %s and %s"
+                     (value_type_name left) (value_type_name right))))
+    end
+    else left
+  in
+  go (parse_additive lx)
 
 and parse_additive lx =
   let rec go left =
@@ -1172,7 +1320,10 @@ and parse_multiplicative lx =
           (match (left, right) with
            | VInt _, VInt 0 ->
                raise (Parse_error "integer division by zero")
-           | VInt a, VInt b -> VInt (a / b)
+           | VInt a, VInt b ->
+               (* Starlark / and // are floor division. *)
+               let q = a / b in
+               VInt (if a mod b <> 0 && (a < 0) <> (b < 0) then q - 1 else q)
            | _ ->
                raise
                  (Parse_error
@@ -1186,7 +1337,10 @@ and parse_multiplicative lx =
         go
           (match (left, right) with
            | VInt _, VInt 0 -> raise (Parse_error "integer modulo by zero")
-           | VInt a, VInt b -> VInt (a mod b)
+           | VInt a, VInt b ->
+               (* Starlark % takes the divisor's sign. *)
+               let r = a mod b in
+               VInt (if r <> 0 && (r < 0) <> (b < 0) then r + b else r)
            | VString fmt, arg ->
                (* %-formatting, single %s/%d subset *)
                let args =
@@ -1232,6 +1386,15 @@ and parse_multiplicative lx =
 and parse_unary lx =
   skip_ws_comments lx;
   match lexer_peek lx with
+  | Some '~' ->
+      lx.pos <- lx.pos + 1;
+      (match parse_unary lx with
+       | VInt n -> VInt (lnot n)
+       | other ->
+           raise
+             (Parse_error
+                (Printf.sprintf "unsupported operand for ~: %s at line %d"
+                   (value_type_name other) lx.line)))
   | Some '-' ->
       lx.pos <- lx.pos + 1;
       (match parse_unary lx with
@@ -1254,26 +1417,39 @@ and parse_postfix lx =
         lx.pos <- lx.pos + 1;
         skip_ws_comments lx;
         let slice_or_index =
+          let parse_bound () =
+            skip_ws_comments lx;
+            if lexer_peek lx = Some ']' || lexer_peek lx = Some ':' then None
+            else Some (parse_expr lx)
+          in
           if lexer_peek lx = Some ':' then begin
             lx.pos <- lx.pos + 1;
-            let stop =
-              skip_ws_comments lx;
-              if lexer_peek lx = Some ']' then None
-              else Some (parse_expr lx)
+            let stop = parse_bound () in
+            skip_ws_comments lx;
+            let step =
+              if lexer_peek lx = Some ':' then begin
+                lx.pos <- lx.pos + 1;
+                parse_bound ()
+              end
+              else None
             in
-            `Slice (None, stop)
+            `Slice (None, stop, step)
           end
           else begin
             let first = parse_expr lx in
             skip_ws_comments lx;
             if lexer_peek lx = Some ':' then begin
               lx.pos <- lx.pos + 1;
-              let stop =
-                skip_ws_comments lx;
-                if lexer_peek lx = Some ']' then None
-                else Some (parse_expr lx)
+              let stop = parse_bound () in
+              skip_ws_comments lx;
+              let step =
+                if lexer_peek lx = Some ':' then begin
+                  lx.pos <- lx.pos + 1;
+                  parse_bound ()
+                end
+                else None
               in
-              `Slice (Some first, stop)
+              `Slice (Some first, stop, step)
             end
             else `Index first
           end
@@ -1349,36 +1525,71 @@ and apply_index lx value = function
             (Parse_error
                (Printf.sprintf "value of type %s is not indexable at line %d"
                   (value_type_name value) lx.line)))
-  | `Slice (start, stop) ->
-      let bound default = function
-        | None -> default
-        | Some (VInt n) -> n
+  | `Slice (start, stop, step) ->
+      let bound_opt = function
+        | None -> None
+        | Some (VInt n) -> Some n
         | Some other ->
             raise
               (Parse_error
                  (Printf.sprintf "slice bound must be int (got %s)"
                     (value_type_name other)))
       in
+      let start = bound_opt start and stop = bound_opt stop in
+      let step =
+        match bound_opt step with
+        | None -> 1
+        | Some 0 -> raise (Parse_error "slice step cannot be zero")
+        | Some n -> n
+      in
+      (* Python/Starlark slice normalization (see corners module). *)
+      let indices length =
+        if step > 0 then
+          let clamp i =
+            let i = if i < 0 then length + i else i in
+            max 0 (min length i)
+          in
+          let lo = clamp (Option.value start ~default:0) in
+          let hi = clamp (Option.value stop ~default:length) in
+          let rec go i acc =
+            if i < hi then go (i + step) (i :: acc) else List.rev acc
+          in
+          go lo []
+        else
+          let clamp i =
+            let i = if i < 0 then length + i else i in
+            max (-1) (min (length - 1) i)
+          in
+          let hi = clamp (Option.value start ~default:(length - 1)) in
+          let lo = clamp (Option.value stop ~default:(-length - 1)) in
+          let rec go i acc =
+            if i > lo then go (i + step) (i :: acc) else List.rev acc
+          in
+          go hi []
+      in
       (match value with
        | VList items | VTuple items ->
-           let n = List.length items in
-           let clamp i =
-             let i = if i < 0 then n + i else i in
-             max 0 (min n i)
-           in
-           let lo = clamp (bound 0 start) and hi = clamp (bound n stop) in
-           let sliced =
-             List.filteri (fun i _ -> i >= lo && i < hi) items
-           in
+           let sliced = List.map (List.nth items) (indices (List.length items)) in
            (match value with VList _ -> VList sliced | _ -> VTuple sliced)
        | VString s ->
-           let n = String.length s in
-           let clamp i =
-             let i = if i < 0 then n + i else i in
-             max 0 (min n i)
+           let points =
+             let n = String.length s in
+             let rec go i acc =
+               if i >= n then List.rev acc
+               else
+                 let b = Char.code s.[i] in
+                 let len =
+                   if b < 0x80 then 1 else if b < 0xE0 then 2
+                   else if b < 0xF0 then 3 else 4
+                 in
+                 let len = min len (n - i) in
+                 go (i + len) (String.sub s i len :: acc)
+             in
+             go 0 []
            in
-           let lo = clamp (bound 0 start) and hi = clamp (bound n stop) in
-           VString (String.sub s lo (max 0 (hi - lo)))
+           VString
+             (String.concat ""
+                (List.map (List.nth points) (indices (List.length points))))
        | _ ->
            raise
              (Parse_error
@@ -1386,21 +1597,58 @@ and apply_index lx value = function
                    (value_type_name value))))
 
 and call_function lx fn args =
-  let rec bind env params args =
+  call_function_kwargs lx fn args []
+
+and call_function_kwargs lx fn args kwargs =
+  (* Binding: positionals fill left to right, keywords match by
+     name (duplicate/unknown are errors), defaults fill the rest
+     (see Codex_starlark_corners.bind_arguments). *)
+  let rec fill bound params args =
     match (params, args) with
-    | [], [] -> env
+    | _, [] -> (bound, params)
     | (name, _) :: params, arg :: args ->
-        bind ((name, arg) :: env) params args
-    | (name, Some default) :: params, [] ->
-        bind ((name, default) :: env) params []
-    | _ ->
+        fill ((name, arg) :: bound) params args
+    | [], _ :: _ ->
         raise
           (Parse_error
              (Printf.sprintf
                 "function %s called with wrong number of arguments at line %d"
                 fn.fn_name lx.line))
   in
-  let env = ref (bind fn.fn_captured fn.fn_params args) in
+  let bound, remaining = fill [] fn.fn_params args in
+  let bound =
+    List.fold_left
+      (fun bound (name, value) ->
+        if List.mem_assoc name bound then
+          raise
+            (Parse_error
+               (Printf.sprintf
+                  "function %s: argument %s given by position and by name"
+                  fn.fn_name name))
+        else if not (List.exists (fun (n, _) -> n = name) fn.fn_params) then
+          raise
+            (Parse_error
+               (Printf.sprintf
+                  "function %s: unexpected keyword argument %s" fn.fn_name
+                  name))
+        else (name, value) :: bound)
+      bound kwargs
+  in
+  let bound =
+    List.fold_left
+      (fun bound (name, default) ->
+        if List.mem_assoc name bound then bound
+        else
+          match default with
+          | Some value -> (name, value) :: bound
+          | None ->
+              raise
+                (Parse_error
+                   (Printf.sprintf "function %s: missing argument %s"
+                      fn.fn_name name)))
+      bound remaining
+  in
+  let env = ref (bound @ fn.fn_captured) in
   if fn.fn_lambda then
     let sub = { src = fn.fn_body; pos = 0; line = lx.line; env } in
     parse_expr sub
@@ -1454,10 +1702,22 @@ and apply_method lx value method_name args =
               (String.split_on_char ' ' (String.trim s))))
   | VString s, "split", [ sep ] ->
       let sep = str_arg sep in
-      if String.length sep = 1 then
+      if sep = "" then raise (Parse_error "empty separator")
+      else if String.length sep = 1 then
         VList (List.map (fun w -> VString w) (String.split_on_char sep.[0] s))
       else
-        raise (Parse_error "split separator must be one character")
+        let n = String.length s and m = String.length sep in
+        let rec go i acc =
+          let rec find j =
+            if j + m > n then None
+            else if String.sub s j m = sep then Some j
+            else find (j + 1)
+          in
+          match find i with
+          | None -> List.rev (String.sub s i (n - i) :: acc)
+          | Some j -> go (j + m) (String.sub s i (j - i) :: acc)
+        in
+        VList (List.map (fun w -> VString w) (go 0 []))
   | VString sep, "join", [ VList items ] ->
       VString
         (String.concat sep
@@ -1485,13 +1745,11 @@ and apply_method lx value method_name args =
           end
         done;
         VString (Buffer.contents buf)
-  | VString s, "startswith", [ prefix ] ->
-      let prefix = str_arg prefix in
+  | VString s, "startswith", [ VString prefix ] ->
       VBool
         (String.length s >= String.length prefix
          && String.sub s 0 (String.length prefix) = prefix)
-  | VString s, "endswith", [ suffix ] ->
-      let suffix = str_arg suffix in
+  | VString s, "endswith", [ VString suffix ] ->
       VBool
         (String.length s >= String.length suffix
          && String.sub s (String.length s - String.length suffix)
@@ -1539,6 +1797,127 @@ and apply_method lx value method_name args =
   | VDict pairs, "values", [] -> VList (List.map snd pairs)
   | VDict pairs, "items", [] ->
       VList (List.map (fun (k, v) -> VTuple [ k; v ]) pairs)
+  | VString s, "strip", [ chars ] ->
+      let chars = str_arg chars in
+      let set =
+        List.init (String.length chars) (fun i -> chars.[i])
+      in
+      let i = ref 0 and j = ref (String.length s) in
+      while !i < !j && List.mem s.[!i] set do incr i done;
+      while !j > !i && List.mem s.[!j - 1] set do decr j done;
+      VString (String.sub s !i (!j - !i))
+  | VString s, "split", [ sep; VInt maxsplit ] ->
+      let sep = str_arg sep in
+      if sep = "" then raise (Parse_error "empty separator")
+      else
+        let n = String.length s and m = String.length sep in
+        let rec go i splits acc =
+          if maxsplit >= 0 && splits >= maxsplit then
+            List.rev (String.sub s i (n - i) :: acc)
+          else
+            let rec find j =
+              if j + m > n then None
+              else if String.sub s j m = sep then Some j
+              else find (j + 1)
+            in
+            match find i with
+            | None -> List.rev (String.sub s i (n - i) :: acc)
+            | Some j -> go (j + m) (splits + 1) (String.sub s i (j - i) :: acc)
+        in
+        VList (List.map (fun w -> VString w) (go 0 0 []))
+  | VString s, "replace", [ old; new_; VInt count ] ->
+      let old = str_arg old and new_ = str_arg new_ in
+      if old = "" then VString s
+      else
+        let buf = Buffer.create (String.length s) in
+        let i = ref 0 and done_ = ref 0 in
+        while !i < String.length s do
+          if
+            (count < 0 || !done_ < count)
+            && !i + String.length old <= String.length s
+            && String.sub s !i (String.length old) = old
+          then begin
+            Buffer.add_string buf new_;
+            i := !i + String.length old;
+            incr done_
+          end
+          else begin
+            Buffer.add_char buf s.[!i];
+            incr i
+          end
+        done;
+        VString (Buffer.contents buf)
+  | VString s, "startswith", [ VTuple prefixes ] ->
+      VBool
+        (List.exists
+           (function
+             | VString prefix ->
+                 String.length s >= String.length prefix
+                 && String.sub s 0 (String.length prefix) = prefix
+             | _ -> false)
+           prefixes)
+  | VString s, "endswith", [ VTuple suffixes ] ->
+      VBool
+        (List.exists
+           (function
+             | VString suffix ->
+                 String.length s >= String.length suffix
+                 && String.sub s (String.length s - String.length suffix)
+                      (String.length suffix)
+                    = suffix
+             | _ -> false)
+           suffixes)
+  | VString s, "removeprefix", [ prefix ] ->
+      let prefix = str_arg prefix in
+      VString
+        (if
+           String.length s >= String.length prefix
+           && String.sub s 0 (String.length prefix) = prefix
+         then
+           String.sub s (String.length prefix)
+             (String.length s - String.length prefix)
+         else s)
+  | VString s, "removesuffix", [ suffix ] ->
+      let suffix = str_arg suffix in
+      VString
+        (if
+           String.length s >= String.length suffix
+           && String.sub s (String.length s - String.length suffix)
+                (String.length suffix)
+              = suffix
+         then String.sub s 0 (String.length s - String.length suffix)
+         else s)
+  | VString s, ("partition" | "rpartition"), [ sep ] ->
+      let sep = str_arg sep in
+      if sep = "" then raise (Parse_error "empty separator")
+      else
+        let n = String.length s and m = String.length sep in
+        let found =
+          if method_name = "partition" then
+            let rec find j =
+              if j + m > n then None
+              else if String.sub s j m = sep then Some j
+              else find (j + 1)
+            in
+            find 0
+          else
+            let rec find j =
+              if j < 0 then None
+              else if String.sub s j m = sep then Some j
+              else find (j - 1)
+            in
+            find (n - m)
+        in
+        (match found with
+         | None ->
+             if method_name = "partition" then
+               VTuple [ VString s; VString ""; VString "" ]
+             else VTuple [ VString ""; VString ""; VString s ]
+         | Some j ->
+             VTuple
+               [ VString (String.sub s 0 j);
+                 VString sep;
+                 VString (String.sub s (j + m) (n - j - m)) ])
   | _ ->
       raise
         (Parse_error
@@ -1624,7 +2003,9 @@ and parse_primary lx =
       let start = lx.pos in
       while
         (match lexer_peek lx with
-         | Some c -> (c >= '0' && c <= '9') || c = '_'
+         | Some c ->
+             (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
+             || (c >= 'A' && c <= 'Z') || c = '_'
          | None -> false)
       do
         lx.pos <- lx.pos + 1
@@ -1634,7 +2015,14 @@ and parse_primary lx =
           (String.split_on_char '_'
              (String.sub lx.src start (lx.pos - start)))
       in
-      VInt (int_of_string text)
+      (* 0x / 0o / 0b literals; OCaml int_of_string accepts the
+         same prefixes. *)
+      VInt
+        (try int_of_string text
+         with _ ->
+           raise
+             (Parse_error
+                (Printf.sprintf "invalid int literal: %s" text)))
   | Some _ ->
       (* f-string / raw-string prefixes *)
       if
@@ -1644,8 +2032,32 @@ and parse_primary lx =
       else if
         lexer_starts_with lx "r\"" || lexer_starts_with lx "r'"
       then begin
+        (* Raw string: backslashes are literal (a backslash still
+           prevents quote termination and is kept). *)
         lx.pos <- lx.pos + 1;
-        VString (parse_string_literal lx)
+        let quote = lx.src.[lx.pos] in
+        lx.pos <- lx.pos + 1;
+        let buf = Buffer.create 32 in
+        let rec go () =
+          match lexer_peek lx with
+          | None -> raise (Parse_error "unterminated string literal")
+          | Some c when c = quote -> lx.pos <- lx.pos + 1
+          | Some '\\' ->
+              Buffer.add_char buf '\\';
+              lx.pos <- lx.pos + 1;
+              (match lexer_peek lx with
+               | Some c ->
+                   Buffer.add_char buf c;
+                   lx.pos <- lx.pos + 1
+               | None -> raise (Parse_error "unterminated string literal"));
+              go ()
+          | Some c ->
+              Buffer.add_char buf c;
+              lx.pos <- lx.pos + 1;
+              go ()
+        in
+        go ();
+        VString (Buffer.contents buf)
       end
       else begin
         let ident = parse_ident lx in
@@ -1709,11 +2121,37 @@ and parse_primary lx =
               (* builtin calls: len/str/list/tuple/int/bool/range *)
               lx.pos <- lx.pos + 1;
               let args = ref [] in
+              let kwargs = ref [] in
               skip_ws_comments lx;
               if lexer_peek lx = Some ')' then lx.pos <- lx.pos + 1
               else begin
                 let rec loop () =
-                  args := !args @ [ parse_expr lx ];
+                  (* keyword argument: ident = expr (not ==) *)
+                  let save = lx.pos and save_line = lx.line in
+                  let kwarg =
+                    try
+                      let ident = parse_ident lx in
+                      skip_ws_comments lx;
+                      if
+                        lexer_peek lx = Some '='
+                        && not (lexer_starts_with lx "==")
+                      then begin
+                        lx.pos <- lx.pos + 1;
+                        Some (ident, parse_expr lx)
+                      end
+                      else begin
+                        lx.pos <- save;
+                        lx.line <- save_line;
+                        None
+                      end
+                    with Parse_error _ ->
+                      lx.pos <- save;
+                      lx.line <- save_line;
+                      None
+                  in
+                  (match kwarg with
+                   | Some pair -> kwargs := !kwargs @ [ pair ]
+                   | None -> args := !args @ [ parse_expr lx ]);
                   skip_ws_comments lx;
                   match lexer_peek lx with
                   | Some ',' ->
@@ -1732,8 +2170,9 @@ and parse_primary lx =
                 loop ()
               end;
               (match List.assoc_opt name !(lx.env) with
-               | Some (VFunction fn) -> call_function lx fn !args
-               | _ -> apply_builtin lx name !args)
+               | Some (VFunction fn) ->
+                   call_function_kwargs lx fn !args !kwargs
+               | _ -> apply_builtin_kwargs lx name !args !kwargs)
             end
             else
               match List.assoc_opt name !(lx.env) with
@@ -1746,9 +2185,40 @@ and parse_primary lx =
       end
   | None -> raise (Parse_error "unexpected end of policy file")
 
+and apply_builtin_kwargs lx name args kwargs =
+  (* Keyword corners for standard globals; others reject kwargs. *)
+  match (name, args, kwargs) with
+  | "sorted", [ VList items ], [ ("reverse", VBool reverse) ] ->
+      let sorted =
+        List.sort
+          (fun a b ->
+            match (a, b) with
+            | VString x, VString y -> String.compare x y
+            | VInt x, VInt y -> compare x y
+            | _ -> String.compare (value_to_string a) (value_to_string b))
+          items
+      in
+      VList (if reverse then List.rev sorted else sorted)
+  | "enumerate", [ VList items ], [ ("start", VInt start) ] ->
+      VList
+        (List.mapi (fun i item -> VTuple [ VInt (start + i); item ]) items)
+  | _, _, [] -> apply_builtin lx name args
+  | _ ->
+      raise
+        (Parse_error
+           (Printf.sprintf "unsupported keyword arguments for `%s` at line %d"
+              name lx.line))
+
 and apply_builtin lx name args =
   match (name, args) with
-  | "len", [ VString s ] -> VInt (String.length s)
+  | "len", [ VString s ] ->
+      (* Codepoints, not bytes: count non-continuation bytes. *)
+      VInt
+        (let count = ref 0 in
+         String.iter
+           (fun c -> if Char.code c land 0xC0 <> 0x80 then incr count)
+           s;
+         !count)
   | "len", [ (VList items | VTuple items) ] -> VInt (List.length items)
   | "len", [ VDict pairs ] -> VInt (List.length pairs)
   | "str", [ value ] -> VString (value_to_string value)
@@ -2719,8 +3189,17 @@ let rec exec_statements b ~policy_identifier lx =
                 lx.env := (var, value) :: List.remove_assoc var !(lx.env);
                 true
               end
-              else if lexer_starts_with lx "+=" then begin
-                lx.pos <- lx.pos + 2;
+              else if
+                List.exists (lexer_starts_with lx)
+                  [ "//="; "<<="; ">>="; "+="; "-="; "*="; "/="; "%=";
+                    "|="; "^="; "&=" ]
+              then begin
+                let aug_op =
+                  List.find (lexer_starts_with lx)
+                    [ "//="; "<<="; ">>="; "+="; "-="; "*="; "/="; "%=";
+                      "|="; "^="; "&=" ]
+                in
+                lx.pos <- lx.pos + String.length aug_op;
                 let rhs = parse_value lx in
                 let current =
                   match List.assoc_opt var !(lx.env) with
@@ -2731,15 +3210,44 @@ let rec exec_statements b ~policy_identifier lx =
                            (Printf.sprintf "Variable %s not found" var))
                 in
                 let combined =
-                  match (current, rhs) with
-                  | VList a, VList b -> VList (a @ b)
-                  | VString a, VString b -> VString (a ^ b)
-                  | VInt a, VInt b -> VInt (a + b)
+                  match (aug_op, current, rhs) with
+                  | "+=", VList a, VList b -> VList (a @ b)
+                  | "+=", VString a, VString b -> VString (a ^ b)
+                  | "+=", VInt a, VInt b -> VInt (a + b)
+                  | "-=", VInt a, VInt b -> VInt (a - b)
+                  | "*=", VInt a, VInt b -> VInt (a * b)
+                  | "*=", VString a, VInt n ->
+                      if n <= 0 then VString ""
+                      else VString (String.concat "" (List.init n (fun _ -> a)))
+                  | "*=", VList a, VInt n ->
+                      if n <= 0 then VList []
+                      else VList (List.concat (List.init n (fun _ -> a)))
+                  | ("/=" | "//="), VInt _, VInt 0 ->
+                      raise (Parse_error "integer division by zero")
+                  | ("/=" | "//="), VInt a, VInt b ->
+                      let q = a / b in
+                      VInt
+                        (if a mod b <> 0 && (a < 0) <> (b < 0) then q - 1
+                         else q)
+                  | "%=", VInt _, VInt 0 ->
+                      raise (Parse_error "integer modulo by zero")
+                  | "%=", VInt a, VInt b ->
+                      let r = a mod b in
+                      VInt (if r <> 0 && (r < 0) <> (b < 0) then r + b else r)
+                  | "|=", VInt a, VInt b -> VInt (a lor b)
+                  | "^=", VInt a, VInt b -> VInt (a lxor b)
+                  | "&=", VInt a, VInt b -> VInt (a land b)
+                  | "<<=", VInt a, VInt b ->
+                      if b < 0 then raise (Parse_error "negative shift count")
+                      else VInt (a lsl b)
+                  | ">>=", VInt a, VInt b ->
+                      if b < 0 then raise (Parse_error "negative shift count")
+                      else VInt (a asr b)
                   | _ ->
                       raise
                         (Parse_error
                            (Printf.sprintf
-                              "unsupported operands for +=: %s and %s"
+                              "unsupported operands for %s: %s and %s" aug_op
                               (value_type_name current)
                               (value_type_name rhs)))
                 in

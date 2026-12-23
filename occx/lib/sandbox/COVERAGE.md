@@ -682,3 +682,96 @@ wiring (integrator), host execution of the decision surfaces
 above (history snapshots, reviewer inference, PTY/pipe tasks,
 seatbelt/windows/MXC session spawn on platform OCCX-057/058),
 tree-sitter grammar binding.
+
+## Round 7 (2026-12-23, transcription only, 12h hard rule)
+No network/login/dialogue testing, no debugging, no platform
+real-run (macOS/Windows P2 semantics only); minimum compile
+sanity only (`dune build -j 2 occx/lib/sandbox/codex_sandbox.cma`
++ selftest exe compile, pass; selftest not run). Net +3,252
+lines .ml in this directory (2 new modules, execpolicy evaluator
+corners, selftest checks); STUB mentions in sandbox .ml remain 0.
+
+- codex_helper_stage_order.ml (new): platform spawn execution
+  order deepened — run_main preamble validation order as a
+  first-failure decision (descriptor distinctness/takes and
+  inner-exe close before cwd identity; transparent-TCP shape
+  before empty command; verify-fd-mount inner-only before
+  inner/legacy incompatibility; credential procfs before profile
+  resolution before legacy full-write before credential
+  projection; panic 101 vs bwrap-build-error 1 vs plain 1 vs
+  clap 2), stage selection (inner > full-write-direct, skipped
+  under managed networking > outer bwrap > legacy), seccomp
+  mode selection (managed forces filter, proxy-routed only with
+  grants, VM-socket fallback) and timing anchors (outer: none,
+  bwrap mounts first; inner: proxy activation before seccomp,
+  Relay::prepare after, fork last so supervisor/relay/command
+  all filtered; full-write/legacy: in-process before exec),
+  inner stage step order (statm launcher-death 128+SIGKILL,
+  fd-mount verify, capability emptiness, credential env before
+  proxy claim, readiness byte, inherit-pid relay fork/setpgid/
+  kill ordering vs in-supervisor serve), outer stage order
+  (proxy prepare before argv, launcher selection before proc
+  preflight, preflight gate + failure-text matcher + 64KiB cap,
+  registry lock dropped before fork, EMFILE hint), supervisor
+  chain proxy -> mount-cleanup -> bwrap with per-layer
+  track_launcher statm accumulation and insertion index, inner
+  argv construction + index-1 flag insertion order, argv0 splice
+  vs overwrite, route marker P/F/R + host-access W/S/U bytes,
+  signal forwarding (group then pid), exit_with_wait_status;
+  managed proxy wiring (prepare decision order + wording/kinds,
+  route planning per-entry outcomes, loopback endpoint/default
+  ports, activate claim-once/fd/ready/env-rewrite/SOCKS-bridge
+  decisions, bridge thread start + private-fd fallback, accept
+  EMFILE retry, connection-slot try vs blocking by routing,
+  attribution frame before bytes, copy shutdown 1s flush);
+  domain allowlist wiring (execpolicy compiled domains ->
+  configured decision deny > review-demotes-allow > allow incl.
+  numeric-IP restriction, evaluate order with decider only on
+  NotAllowed + Approved recheck demotion + audit source/reason +
+  DialPolicy only on allow, dial-time resolved/non-public gate
+  + attempts BLOCKED/DIALED audit condition, DialPolicy target
+  matching); seatbelt/windows/MXC P2 registration table (stage
+  order, enforcement timing analogue, off-platform wording,
+  transcribed-in pointers; OCCX-057/058).
+- codex_starlark_corners.ml (new): execpolicy Starlark
+  evaluation corners as pure semantics — floor div/mod, bitwise
+  ops + precedence table, int literal forms/underscores,
+  type-strict equality (True != 1), ordering comparability,
+  hashability, membership, short-circuit and/or/conditional and
+  chained-comparison evaluation order (thunk forms), codepoint
+  string len/index/slice with step normalization, escape
+  decoding table, repr escaping, percent-format and f-string
+  format-spec/conversion, string method corners (split/rsplit
+  maxsplit + multi-char sep, strip char set, replace count,
+  startswith tuple, removeprefix/suffix, partition), list/dict
+  mutation + frozen rules, dict upsert/pop/setdefault order,
+  argument binding (positional/keyword/star-args/star-star,
+  duplicate/unknown/missing) with the three policy builtin
+  signatures, call unpacking, tuple unpack, augmented operator
+  set, comprehension clause order + iterable forms, range/
+  sorted/min/max/zip/enumerate corners, int base parsing, load
+  spec + frozen/idempotent rules, PolicyParser::parse order
+  (pending-validation snapshot, not_match before match) and
+  per-builtin evaluation order.
+- codex_execpolicy.ml evaluator corners backfilled: floor
+  division/modulo, bitwise | ^ & << >> and unary ~, not-in,
+  slice step (list/tuple/string codepoints), hex/octal/binary
+  literals, triple-quoted strings, raw strings (no escape
+  processing), extra escapes (a/b/f/v/x), codepoint len, method
+  corners (multi-char split + maxsplit, strip chars, replace
+  count, startswith/endswith tuple, removeprefix/suffix,
+  partition/rpartition), augmented assignments (-= *= /= //=
+  %= |= ^= &= <<= >>=), keyword arguments in user-function
+  calls (duplicate/unknown/missing errors) and sorted(reverse=)/
+  enumerate(start=).
+- codex_sandbox_selftest.ml: pure round-7 checks appended
+  (compile-checked only this round).
+
+Remaining registered wiring (not sandbox transcription):
+bin/main dispatch + helper_program + spawn-helper registration
+wiring (integrator), host execution of the decision surfaces
+above (fork/exec/supervisors, proxy bridges, PTY/pipe tasks,
+seatbelt/windows/MXC session spawn on platform OCCX-057/058),
+tree-sitter grammar binding, Starlark dict comprehension +
+eager-branch evaluation in the interleaved parser (specified in
+codex_starlark_corners, parser restructure deferred).

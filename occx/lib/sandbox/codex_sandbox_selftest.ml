@@ -547,6 +547,98 @@ let () =
   check "spawn helper report parse"
     (Sx.spawn_helper_parse_report "\000\002\000\000\000"
      = Sx.Report_setup_failed 2);
+
+  (* --- round 7: helper stage order + starlark corners, pure --- *)
+  let module Hs = Codex_helper_stage_order in
+  let module Sc = Codex_starlark_corners in
+  check "preamble transparent before empty command"
+    (match
+       Hs.first_preamble_failure
+         { Hs.preamble_inputs_default with
+           transparent_tcp = true;
+           command_empty = true }
+     with
+     | Some f -> f.Hs.pf_step = "transparent tcp requirements"
+     | None -> false);
+  check "stage full-write managed goes outer"
+    (Hs.select_stage
+       { Hs.preamble_inputs_default with
+         full_disk_write = true;
+         managed_network_present = true }
+     = Hs.Stage_outer_bwrap);
+  check "seccomp managed forces restricted"
+    (Hs.network_seccomp_mode ~network_enabled:true ~managed_present:true
+       ~proxy_routing:None ~full_disk_write:true
+     = Hs.Seccomp_restricted);
+  check "seccomp vm socket fallback"
+    (Hs.network_seccomp_mode ~network_enabled:true ~managed_present:false
+       ~proxy_routing:None ~full_disk_write:false
+     = Hs.Seccomp_vm_socket_restricted);
+  check "supervisor chain statm count"
+    (Hs.statm_fd_count ~bridges_nonempty:true
+       ~registrations_nonempty:true ~inherit_pid_namespace:false
+     = 3);
+  check "inner argv managed order"
+    (Hs.build_inner_argv ~program:"codex" ~sandbox_policy_cwd:"/w"
+       ~command_cwd:None ~permission_profile_json:"{}"
+       ~managed_network_json:(Some "{}") ~proxy_route_spec:(Some "[]")
+       ~command:[ "ls" ]
+     = Ok
+         [ "codex"; "--sandbox-policy-cwd"; "/w"; "--permission-profile";
+           "{}"; "--apply-seccomp-then-exec"; "--managed-network"; "{}";
+           "--proxy-route-spec"; "[]"; "--"; "ls" ]);
+  check "route marker replaced"
+    (Hs.inner_route_marker ~fd_pinned:true ~system_bwrap:true
+       ~identity_changed:true ~install_path_missing:false
+     = Hs.Route_fd_replaced);
+  check "proc failure matcher"
+    (Hs.is_proc_mount_failure
+       "bwrap: Can't mount proc on /newroot/proc: Operation not permitted");
+  check "domain deny wins over allow"
+    (Hs.configured_host_decision ~deny_match:true
+       ~deny_restricts_numeric:false ~review_match:false
+       ~review_restricts_numeric:false ~allow_match:true
+     = Hs.Configured_blocked Hs.Block_denied);
+  check "decider allow recheck demotes"
+    (let out =
+       Hs.evaluate_host_policy
+         ~configured:(Hs.Configured_blocked Hs.Block_not_allowed)
+         ~has_decider:true ~decider_reviews:false ~has_transaction:false
+         ~decider_decision:Hs.Decider_allow
+         ~recheck_blocked_reason:(Some Hs.Block_denied)
+         ~has_dial_target:true
+     in
+     (not out.Hs.ev_allow) && out.Hs.ev_dial_authorization = None);
+  check "p2 registrations"
+    (List.length Hs.p2_registrations = 3);
+  check "starlark floor div mod"
+    (Sc.floor_div (-7) 2 = Ok (-4) && Sc.floor_mod (-7) 2 = Ok 1);
+  check "starlark slice step"
+    (Sc.string_slice "abcdef" ~start:None ~stop:None ~step:(Some (-1))
+     = Ok "fedcba");
+  check "starlark int literal hex"
+    (Sc.parse_int_literal "0x1_0" = Ok 16);
+  check "starlark percent format"
+    (Sc.starlark_percent_format "%05d-%s"
+       (Codex_execpolicy.VTuple
+          [ Codex_execpolicy.VInt 42; Codex_execpolicy.VString "x" ])
+     = Ok "00042-x");
+  check "starlark bind kwargs"
+    (match
+       Sc.bind_arguments Sc.prefix_rule_signature
+         ~positional:[ Codex_execpolicy.VList [] ]
+         ~keyword:[ ("decision", Codex_execpolicy.VString "allow") ]
+     with
+     | Ok bound -> List.mem_assoc "canonical_matching" bound.Sc.bound_values
+     | Error _ -> false);
+  check "execpolicy corners evaluate"
+    (match
+       Codex_execpolicy.parse_policy ~policy_identifier:"t.rules"
+         "x = -7 // 2\ny = 0x10 | 3\nprefix_rule(pattern=[\"ls\"], \
+          decision=\"allow\")\n"
+     with
+     | Ok _ -> true
+     | Error _ -> false);
   if !failures > 0 then begin
     Printf.printf "%d failures\n" !failures;
     exit 1
