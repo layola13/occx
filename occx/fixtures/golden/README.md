@@ -9,12 +9,14 @@ Provenance and口径 — read before trusting these as 1:1 evidence:
   24 visible + 4 hidden, Linux view (macOS/Windows-only `app`
   cfg-gated out upstream). This is source-derived, NOT captured
   from an upstream binary.
-- `help.txt`, `version.txt` — current occx skeleton output,
-  frozen as regression goldens. They are shaped after upstream
-  (bin_name `codex`, two-line usage, about lines from the enum)
-  but are NOT yet byte-diffed against a real upstream binary;
-  clap wrapping/option sections will differ. Do not cite as
-  upstream-verbatim.
+- `help.txt`, `version.txt` — occx output frozen as regression
+  goldens. `help.txt` was regenerated 2026-12-23 (vertical slice
+  step 1) when bin/main was wired to the clap-behaviour parse layer:
+  it is now rendered from the spec tables transcribed from upstream
+  derive definitions at baseline `52baeae`, superseding the earlier
+  skeleton help. Still NOT byte-diffed against a real upstream
+  binary (OCCX-001, no binary on this machine); clap wrapping and
+  styling may differ. Do not cite as upstream-verbatim.
 
 Next freeze step (P1): obtain/build upstream binary at a known
 release, capture `--help`, every subcommand `--help`,

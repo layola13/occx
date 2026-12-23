@@ -1,31 +1,116 @@
-(* occx P0 skeleton entry point.  Dispatch only: every real
-   subcommand is an explicit not-yet-implemented stub so the
-   skeleton can never be mistaken for a working Codex. *)
+(* occx entry point, vertical slice step 1 (CONTRACT.md section 8):
+   bin/main wired to the clap-behaviour CLI parse layer
+   (occx/lib/cli) and the layered config loader (occx/lib/config).
+
+   Behaviour now real:
+   - --help / -h / help <cmd...> rendered from the transcribed spec
+     tables; --version; clap-shaped parse errors on stderr, exit 2.
+     An unrecognised first word is the interactive PROMPT, matching
+     upstream (positional fallback), not an unknown-subcommand error.
+   - `completion [shell]` generates bash/zsh/fish scripts from the
+     spec tables (elvish/powershell still STUB in the generator).
+   - Every other parsed command resolves CODEX_HOME (fatal on a bad
+     path, upstream wording) and loads the layered config
+     (packaged defaults -> system -> user -> profile-v2 -> project
+     -> session flags incl. -c overrides, --profile, --strict-config,
+     exec --ignore-user-config) before dispatch; config errors are
+     fatal, loader warnings go to stderr.
+
+   Still STUB: actual execution of every command (interactive TUI,
+   exec turn, login, app-server, ...).  Dispatch says so explicitly
+   and exits 1; nothing here pretends to be a working Codex yet.
+   Next vertical-slice steps: sqrequest streaming round, one
+   read-only tool, rollout persistence, TUI minimal loop. *)
 
 open Occx_lib
 
+module Cli = Codex_integration.Cli_parse
+module Clap = Cli.Clap
+module Loader = Codex_integration.Config_loader
+module Toml = Codex_integration.Config_toml
+
+let fatal msg =
+  prerr_endline msg;
+  exit 1
+
+(* Session-flag overrides mapped from dedicated CLI flags, mirroring
+   upstream session config overrides (-m/--model, -s/--sandbox). *)
+let session_overrides (m : Clap.matches) =
+  let opt id key =
+    match Clap.get_one m id with
+    | Some v -> [ (key, Toml.String v) ]
+    | None -> []
+  in
+  opt "model" "model" @ opt "sandbox_mode" "sandbox_mode"
+
+let load_config (m : Clap.matches) =
+  let home =
+    match Codex_home.find_codex_home () with
+    | Ok home -> home
+    | Error err -> fatal err
+  in
+  let cwd =
+    match Clap.get_one m "cwd" with
+    | Some dir -> dir
+    | None -> Sys.getcwd ()
+  in
+  let options =
+    {
+      (Loader.default_options ~codex_home:home) with
+      cwd = Some cwd;
+      profile = Clap.get_one m "config_profile_v2";
+      cli_overrides = Clap.get_all m "raw_overrides";
+      session_overrides = session_overrides m;
+      ignore_user_config = Clap.get_flag m "ignore_user_config";
+      strict_config = Clap.get_flag m "strict_config";
+    }
+  in
+  match Loader.load options with
+  | Error err -> fatal err
+  | Ok result ->
+      List.iter prerr_endline result.Loader.warnings;
+      result
+
+let run_completion (m : Clap.matches) =
+  let shell_name =
+    Option.value (Clap.get_positional m "shell") ~default:"bash"
+  in
+  match Cli.Completion.shell_of_string shell_name with
+  | None -> fatal ("occx: unknown shell '" ^ shell_name ^ "'")
+  | Some shell -> (
+      match Cli.Completion.generate shell Cli.Spec.root with
+      | Some script -> print_string script
+      | None ->
+          fatal
+            (Printf.sprintf
+               "occx vertical slice: completion for %s not yet implemented \
+                (STUB, upstream baseline %s)."
+               shell_name Codex_version.upstream_baseline))
+
+let dispatch (m : Clap.matches) =
+  match m.Clap.command_path with
+  | [ "codex"; "completion" ] -> run_completion m
+  | path ->
+      let result = load_config m in
+      let what =
+        match path with
+        | [ "codex" ] -> "interactive TUI"
+        | _ -> "'" ^ String.concat " " (List.tl path) ^ "'"
+      in
+      Printf.eprintf
+        "occx vertical slice: %s parsed and config loaded (%d layers), \
+         execution not yet implemented (upstream baseline %s).\n"
+        what
+        (List.length result.Loader.layers)
+        Codex_version.upstream_baseline;
+      exit 1
+
 let () =
   let argv = List.tl (Array.to_list Sys.argv) in
-  match Codex_cli.parse argv with
-  | Codex_cli.Help -> print_string Codex_cli.help_text
-  | Codex_cli.Version -> print_endline Codex_version.version_line
-  | Codex_cli.Command_help c -> print_string (Codex_cli.command_help_text c)
-  | Codex_cli.Unknown_command name ->
-      prerr_string (Codex_cli.unknown_command_text name);
+  match Cli.parse argv with
+  | Cli.Help text -> print_string text
+  | Cli.Version -> print_endline Codex_version.version_line
+  | Cli.Error msg ->
+      prerr_string msg;
       exit 2
-  | Codex_cli.Interactive_stub ->
-      prerr_endline
-        "occx P0 skeleton: interactive TUI not yet implemented (upstream \
-         baseline 52baeae). Run with --help.";
-      exit 1
-  | Codex_cli.Run (c, _args) -> (
-      match Codex_home.find_codex_home () with
-      | Error err ->
-          prerr_endline err;
-          exit 1
-      | Ok _home ->
-          Printf.eprintf
-            "occx P0 skeleton: '%s' not yet implemented (upstream baseline \
-             %s).\n"
-            c.Codex_cli.name Codex_version.upstream_baseline;
-          exit 1)
+  | Cli.Parsed m -> dispatch m
