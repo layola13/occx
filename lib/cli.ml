@@ -5804,13 +5804,23 @@ let home_memory_wake_hook : (context -> string -> unit) option ref = ref None
 
 let home_memory_activated : (context * string) list ref = ref []
 
+(* /memory runtime toggle (user addition): overrides the flag
+   for this process; config persistence is separate. *)
+let home_memory_override : bool option ref = ref None
+let home_memory_unregisters : (unit -> unit) list ref = ref []
+
+let home_memory_enabled ctx =
+  Option.value !home_memory_override
+    ~default:(flag_enabled ctx "home_memory")
+
 let activate_home_memory ctx service =
-  if flag_enabled ctx "home_memory" then begin
+  if home_memory_enabled ctx then begin
     let paths = Platform.Paths.current () in
     let directory = Platform.Paths.join paths.data "files" in
     let skills = Platform.Paths.join paths.config "skills" in
     Home_memory.ensure_dirs ~directory ~skills;
-    Reference.transform service (fun editor ->
+    let unregister =
+      Reference.transform_scoped service (fun editor ->
         editor.Reference.add "files"
           (Reference.Local
              {
@@ -5818,7 +5828,9 @@ let activate_home_memory ctx service =
                description =
                  Some (Home_memory.description ~directory ~skills);
                hidden = None;
-             }));
+             }))
+    in
+    home_memory_unregisters := unregister :: !home_memory_unregisters;
     let db = Option.map Store_wiring.db ctx.wired in
     let info_of (session : Session.t) : Home_memory.session_info =
       {
@@ -5886,8 +5898,9 @@ let activate_home_memory ctx service =
     in
     let rec tick () =
       (try
-         Home_memory.run_maintenance deps ~directory ~skills
-           ~home:paths.home ~now_ms:(Message.now_ms ())
+         if home_memory_enabled ctx then
+           Home_memory.run_maintenance deps ~directory ~skills
+             ~home:paths.home ~now_ms:(Message.now_ms ())
        with exn ->
          Logging.warn
            ("memory maintenance failed: " ^ Printexc.to_string exn));
@@ -5896,6 +5909,44 @@ let activate_home_memory ctx service =
     in
     ignore (Thread.create tick ())
   end
+
+(* /memory on|off|status: persist + apply now. On activates
+   every known location; off unregisters the files reference
+   and stops maintenance ticks. *)
+let apply_memory_command ctx args =
+  match Home_memory.parse_command args with
+  | Home_memory.Usage -> Error Home_memory.usage
+  | Home_memory.Status ->
+      Ok (Home_memory.status_message (home_memory_enabled ctx))
+  | (Home_memory.On | Home_memory.Off) as command ->
+      let enabled = command = Home_memory.On in
+      (match Home_memory.set_enabled enabled with
+       | Error message -> Error message
+       | Ok _path ->
+           home_memory_override := Some enabled;
+           if enabled then
+             List.iter
+               (fun (cached, directory) ->
+                 if cached == ctx then
+                   match
+                     List.find_map
+                       (fun (c, dir, service) ->
+                         if c == ctx && dir = directory then
+                           Some service
+                         else None)
+                       !reference_services
+                   with
+                   | Some service -> activate_home_memory ctx service
+                   | None -> ())
+               !home_memory_activated
+           else begin
+             List.iter (fun unregister -> unregister ())
+               !home_memory_unregisters;
+             home_memory_unregisters := []
+           end;
+           Ok
+             (Home_memory.status_message enabled
+              ^ " Saved to global config."))
 
 let reference_service_of ?directory ctx =
   let directory = Option.value directory ~default:(Sys.getcwd ()) in
@@ -18005,6 +18056,30 @@ let mini_live_terminal ?(plugin_frontend = false) ?layout ?renderer ctx
                    appends its system row below the old
                    conversation, never clears the terminal *)
                 paint_current ()
+            | Mini_live.Memory args ->
+                let message =
+                  match apply_memory_command ctx args with
+                  | Ok message -> message
+                  | Error message -> message
+                in
+                Mini_live.engine_update engine (fun state ->
+                    {
+                      state with
+                      Mini_live.mini =
+                        {
+                          state.Mini_live.mini with
+                          Mini.entries =
+                            state.Mini_live.mini.Mini.entries
+                            @ [
+                                {
+                                  Mini.kind = Mini.System;
+                                  text = message;
+                                  detail = "";
+                                };
+                              ];
+                        };
+                    });
+                paint_current ()
             | Mini_live.Compact ->
                 compact_session_now ctx
                   (Mini_live.engine_state engine).Mini_live.mini.Mini
@@ -20750,6 +20825,14 @@ let root_tui ~server_endpoint ~auto ~directory ~prompt ~session_id ~continue_ =
                          });
                     true
                 | None -> true
+              else if String.starts_with ~prefix:"memory:" name then begin
+                let args =
+                  String.sub name 7 (String.length name - 7)
+                in
+                Tui_app.notify_memory_result
+                  (apply_memory_command ctx args);
+                true
+              end
               else if String.starts_with ~prefix:"btw:" name then begin
                 (* btw.tsx: session.generate with the side-question
                    instructions, off the UI thread; the result

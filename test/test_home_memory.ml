@@ -190,4 +190,33 @@ let () =
   in
   check "release default off" (not (enabled "latest" []));
   check "dev default on" (enabled "dev" []);
+  (* /memory slash (user addition): parse + config persist *)
+  check "parse on" (Home_memory.parse_command "on" = Home_memory.On);
+  check "parse off" (Home_memory.parse_command " OFF " = Home_memory.Off);
+  check "parse status" (Home_memory.parse_command "" = Home_memory.Status);
+  check "parse usage" (Home_memory.parse_command "x" = Home_memory.Usage);
+  check "slash registry"
+    (match Tui_slash.resolve "memory" with
+     | Some c -> c.Tui_slash.arguments
+     | None -> false);
+  check "mini builtin"
+    (List.exists
+       (fun o -> o.Tui_slash.mini_name = "memory")
+       (Tui_slash.mini_options ()));
+  check "mini args" (Mini.memory_command_args "/memory on" = Some "on");
+  let dir = Filename.temp_file "memcfg" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  (match
+     Config_update.update ~directory:dir
+       (Json.Object
+          [ ( "experimental",
+              Json.Object [ ("home_memory", Json.Bool true) ] ) ])
+   with
+   | Ok path ->
+       let ic = open_in_bin path in
+       let text = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       check "config persisted" (contains text "\"home_memory\": true")
+   | Error message -> check ("config update: " ^ message) false);
   print_endline "test_home_memory: ok"

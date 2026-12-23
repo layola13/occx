@@ -126,6 +126,10 @@ let registry =
     cmd ~context:Feature "plugins.list" (I18n.tr "Plugins") (I18n.tr "System") "plugins";
     cmd ~context:Feature "stats.open" (I18n.tr "Usage statistics") (I18n.tr "System")
       "stats";
+    (* user addition 2026-12-23: no upstream /memory slash *)
+    cmd ~context:App ~arguments:true
+      ~description:"Global memory on|off|status" "memory.toggle"
+      (I18n.tr "Global memory") (I18n.tr "System") "memory";
   ]
 
 let resolve name =
@@ -289,6 +293,7 @@ let mini_builtins =
     ("settings", "configure Mini transcript output");
     ("new", "start a new session");
     ("compact", "compact older session context to free space");
+    ("memory", "global memory on|off|status");
     ("exit", "close OpenCode");
     ("quit", "close OpenCode");
     ("q", "close OpenCode");
