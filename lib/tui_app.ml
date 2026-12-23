@@ -15205,8 +15205,9 @@ and step_input state key =
   let state =
     match frecency_visit with
     | Some path ->
-        (* updateFrecency also bumps the in-memory store, so the
-           next ranking already counts this pick *)
+        (* updateFrecency also bumps the in-memory store; the
+           ranking never reads it back (par462), but the store
+           state mirrors the original provider's *)
         let entry =
           Prompt_attach.record_frecency
             (Platform.Paths.current ()).Platform.Paths.state

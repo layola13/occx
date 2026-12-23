@@ -132,9 +132,12 @@ type candidates = {
      supplemental /cd options while the query is empty *)
   directory_recents : string list;
   (* prompt/frecency.tsx store: (absolute path, frequency,
-     lastOpen ms). The fuzzysort scoreFn multiplies a non-file
-     option carrying a path (a reference alias, path = its name)
-     by 1 + frecency; file options are pre-ranked and untouched. *)
+     lastOpen ms), loaded and bumped on a pick like the original.
+     It never moves the ranking: the fuzzysort scoreFn scales by
+     1 + frecency only for an option carrying a path, and no
+     non-file option does (a reference alias's path lives on the
+     part insertPart records, not on the option); file options
+     are pre-ranked and untouched (par462). *)
   frecency : (string * float * float) list;
 }
 
@@ -1114,10 +1117,15 @@ let slash_head_js text =
 (* prompt/autocomplete.tsx: fuzzysort.go over value (trimEnd),
    description for slash commands only, and aliases joined with a
    space; threshold 0.5 for references, 0 for commands, limit 10;
-   a prefix or alias match doubles the score, then the whole score
-   scales by 1 + frecency for an option carrying a path (only the
-   reference aliases do among non-file options; getFrecency
-   resolves the name against the launch cwd). *)
+   a prefix or alias match doubles the score. The scoreFn's
+   1 + frecency factor reads obj.path, which no non-file option
+   carries -- skills, reference aliases, agents and commands are
+   built without one (the alias's name is the inserted part's
+   path, counted by updateFrecency on a pick, not the option's),
+   and file options with a path are appended pre-ranked, never
+   fuzzied -- so frecency never reorders this list (par462;
+   Rust autocomplete/mod.rs rank() likewise reads item.path,
+   None for every ranked item). *)
 let fuzzy_score query target = Fuzzy.single_score query target
 
 let trim_end s = trim_end_unicode s
@@ -1133,7 +1141,7 @@ let matched_alias query (opt : completion_option) =
     | Some _ as found -> found
     | None -> List.find_opt (fun alias -> starts_with query alias) opt.aliases
 
-let filter_options ?(frecency = []) ?now_ms mode query options =
+let filter_options mode query options =
   if query = "" then options
   else begin
     let arr = Array.of_list options in
@@ -1157,48 +1165,11 @@ let filter_options ?(frecency = []) ?now_ms mode query options =
         ])
       ~score_fn:(fun _scores combined index ->
         let opt = arr.(index) in
-        let combined =
-          if
-            starts_with (prefix ^ query) (target opt)
-            || matched_alias query opt <> None
-          then combined *. 2.0
-          else combined
-        in
-        (* scoreFn: score * (1 + frecencyScore), the path resolved
-           against the launch cwd (prompt/frecency.tsx getFrecency);
-           calculateFrecency decays by age in days *)
-        let frecency_score =
-          if opt.kind <> OReference then 0.
-          else
-            let absolute =
-              (* path.resolve(cwd, name), lexical fold *)
-              let joined = Filename.concat (Sys.getcwd ()) opt.value in
-              if joined = "" || joined.[0] <> '/' then joined
-              else
-                let segments =
-                  List.fold_left
-                    (fun acc segment ->
-                      match segment with
-                      | "" | "." -> acc
-                      | ".." -> (
-                          match acc with _ :: rest -> rest | [] -> [])
-                      | segment -> segment :: acc)
-                    [] (String.split_on_char '/' joined)
-                in
-                "/" ^ String.concat "/" (List.rev segments)
-            in
-            match
-              List.find_opt (fun (path, _, _) -> path = absolute) frecency
-            with
-            | None -> 0.
-            | Some (_, frequency, last_open) ->
-                let now_ms =
-                  Option.value now_ms
-                    ~default:(Unix.gettimeofday () *. 1000.)
-                in
-                frequency /. (1. +. ((now_ms -. last_open) /. 86400000.))
-        in
-        combined *. (1. +. frecency_score))
+        if
+          starts_with (prefix ^ query) (target opt)
+          || matched_alias query opt <> None
+        then combined *. 2.0
+        else combined)
       search options
     |> List.map (fun i -> arr.(i))
     |> List.map (fun (opt : completion_option) ->
@@ -1621,8 +1592,7 @@ let refresh_autocomplete state candidates =
               if query = "" then non_file @ files
               else
                 take 10
-                  (filter_options ~frecency:candidates.frecency Reference
-                     query non_file
+                  (filter_options Reference query non_file
                   @ files))
     in
     (* only the directory search can fail (file.list error) *)

@@ -5,9 +5,10 @@ open Ocaml_opencode_lib
    component/prompt/metadata.tsx Show gate, prompt/index.tsx
    locationLabelDisplay, prompt/history.tsx parsePromptInfo,
    prompt/stash.tsx parsePromptStash):
-   - the fuzzysort scoreFn scales by 1 + frecency for options
-     carrying a path (reference aliases); the provider store is
-     loaded into candidates and bumped in memory on a pick.
+   - the provider frecency store is loaded into candidates and
+     bumped in memory on a pick (par462: it never scales the
+     ranking -- no non-file option carries the path the scoreFn
+     reads, a reference alias included).
    - with no agent resolved the metadata row is blank whole,
      model included; a narrow terminal only drops the label.
    - the footer location truncates as a file path (tail kept).
@@ -62,28 +63,27 @@ let () =
     |> List.map (fun (o : Tui_input.completion_option) -> o.value)
   in
   check "no frecency keeps order" (plain = [ "docs"; "docs-b" ]);
-  let now_ms = 1_700_000_000_000. in
+  (* par462: a heavily picked alias does not jump the queue --
+     the option carries no path for the scoreFn's frecency
+     factor, however full frecency.jsonl is *)
+  let candidates =
+    {
+      Tui_input.no_candidates with
+      references = [ reference "docs"; reference "docs-b" ];
+      frecency =
+        [ (Filename.concat (Sys.getcwd ()) "docs-b", 50., 1_700_000_000_000.) ];
+    }
+  in
   let boosted =
-    Tui_input.filter_options
-      ~frecency:
-        [ (Filename.concat (Sys.getcwd ()) "docs-b", 50., now_ms) ]
-      ~now_ms Tui_input.Reference "docs" options
-    |> List.map (fun (o : Tui_input.completion_option) -> o.value)
+    Tui_input.refresh_autocomplete (Tui_input.of_text "@doc") candidates
+    |> fun s ->
+    match s.Tui_input.autocomplete with
+    | Some ac ->
+        List.map (fun (o : Tui_input.completion_option) -> o.value) ac.options
+    | None -> []
   in
-  check "frecency boosts reference alias" (boosted = [ "docs-b"; "docs" ]);
-  (* an old, rarely picked alias decays below the tie *)
-  let decayed =
-    Tui_input.filter_options
-      ~frecency:
-        [
-          ( Filename.concat (Sys.getcwd ()) "docs-b",
-            100.,
-            now_ms -. (365. *. 86400000.) );
-        ]
-      ~now_ms Tui_input.Reference "docs" options
-    |> List.map (fun (o : Tui_input.completion_option) -> o.value)
-  in
-  check "decayed frecency still counts" (decayed = [ "docs-b"; "docs" ]);
+  check "frecency does not boost reference alias"
+    (boosted = [ "docs"; "docs-b" ]);
 
   (* --- metadata row with no agent (metadata.tsx) --- *)
   let session = Session.create_new () in
