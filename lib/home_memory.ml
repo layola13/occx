@@ -364,3 +364,28 @@ let run_maintenance deps ~directory ~skills ~home ~now_ms =
                 (state_to_json
                    { session = Some session; pending = None; last = now_ms })
             end)
+
+(* /memory on|off|status: user-requested addition (2026-12-23);
+   upstream v2.6.6 has no such slash command. Persists
+   experimental.home_memory in the global config; the caller
+   applies the runtime toggle immediately. *)
+type command = On | Off | Status | Usage
+
+let parse_command args =
+  match String.lowercase_ascii (String.trim args) with
+  | "on" | "enable" | "enabled" | "true" -> On
+  | "off" | "disable" | "disabled" | "false" -> Off
+  | "" | "status" -> Status
+  | _ -> Usage
+
+let usage = "Usage: /memory on|off|status"
+
+let status_message enabled =
+  "Global memory (home-memory) is " ^ (if enabled then "on" else "off")
+  ^ ". /memory on|off to change."
+
+let set_enabled enabled =
+  Config_update.update
+    (Json.Object
+       [ ( "experimental",
+           Json.Object [ ("home_memory", Json.Bool enabled) ] ) ])

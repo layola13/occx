@@ -240,7 +240,8 @@ let apply_patch text patch =
   in
   with_agents >>= fun with_agents ->
   experimental_field with_agents "mcp_apps" >>= fun with_mcp_apps ->
-  experimental_field with_mcp_apps "env_secrets"
+  experimental_field with_mcp_apps "env_secrets" >>= fun with_env ->
+  experimental_field with_env "home_memory"
 
 (* Config.update's updateLock: patches serialize. *)
 let update_lock = Mutex.create ()

@@ -962,6 +962,23 @@ let take_btw_results () =
   Mutex.unlock btw_result_mutex;
   pending
 
+(* /memory result toast mailbox (user addition): the host
+   applies the toggle and reports back here. *)
+let memory_result_mutex = Mutex.create ()
+let memory_result_mailbox : (string, string) result list ref = ref []
+
+let notify_memory_result result =
+  Mutex.lock memory_result_mutex;
+  memory_result_mailbox := !memory_result_mailbox @ [ result ];
+  Mutex.unlock memory_result_mutex
+
+let take_memory_results () =
+  Mutex.lock memory_result_mutex;
+  let pending = !memory_result_mailbox in
+  memory_result_mailbox := [];
+  Mutex.unlock memory_result_mutex;
+  pending
+
 (* btw.tsx instructions + question, joined with a blank line:
    session.generate exposes the session's tools but runs no
    tool loop, so a tool call would surface as an empty answer. *)
@@ -8656,7 +8673,22 @@ let start_btw state ~question =
 
 (* btw.tsx then/catch/finally: the Answer dialog with the
    trimmed answer, else toast.error; pending-- either way. *)
+let apply_memory_results state =
+  List.fold_left
+    (fun state result ->
+      match result with
+      | Ok message ->
+          show_toast state
+            (Tui_screens.toast_make ~variant:Tui_screens.Toast_info
+               ~duration_ms:5000 message)
+      | Error message ->
+          show_toast state
+            (Tui_screens.toast_make ~variant:Tui_screens.Toast_error
+               ~duration_ms:5000 message))
+    state (take_memory_results ())
+
 let apply_btw_results state =
+  let state = apply_memory_results state in
   List.fold_left
     (fun state (question, result) ->
       let state =
@@ -13381,6 +13413,7 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
               else
                 ( start_btw state ~question:args,
                   Command ("btw:" ^ args) )
+          | "memory.toggle" -> (state, Command ("memory:" ^ args))
           | "mcp.list" ->
               (* dialogs/mcp.rs show_server(input, details): a named
                  failed server opens its error detail directly, any

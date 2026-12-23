@@ -168,6 +168,7 @@ type action =
   | Shell_submit of string
   | New_session
   | Compact
+  | Memory of string
   | Settings
   | Editor
   | Interrupt
@@ -732,7 +733,7 @@ let submit_text state ?delivery ?(shell = false) ?files text =
               not
                 (List.mem name
                    [ "editor"; "settings"; "new"; "compact"; "exit";
-                     "quit"; "q" ])
+                     "quit"; "q"; "memory" ])
           | None -> false)
     then
       (* parseSlashCommand pending: catalog not loaded yet *)
@@ -751,6 +752,7 @@ let submit_text state ?delivery ?(shell = false) ?files text =
     else if
       shell || Mini.is_new_command text || Mini.is_compact_command text
       || Mini.is_exit_command text
+      || Mini.memory_command_args text <> None
     then `Text (state, text)
     else
       match parse_slash_head text with
@@ -3050,6 +3052,7 @@ let step_key ?(async = false) ?height state key =
                    | Mini.Shell_submit text -> (state, Shell_submit text)
                    | Mini.New_session -> (state, New_session)
                    | Mini.Compact -> (state, Compact)
+                   | Mini.Memory args -> (state, Memory args)
                    | Mini.Settings ->
                        (!open_settings_panel state, Settings)
                    | Mini.Editor -> (state, Editor)
