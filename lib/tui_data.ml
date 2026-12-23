@@ -352,8 +352,17 @@ let flag_env_override ?getenv flag =
       then Some true
       else None
 
-let flag_source_env ?getenv flag =
-  flag_env_override ?getenv flag <> None
+(* flagState(...).source === "env" (config/flag.ts over
+   flag/resolve.ts): a local-only flag outside local/dev resolves
+   {enabled:false, source:"default"} whatever OPENCODE_FLAGS
+   says, so env never locks it there; in local/dev an explicit
+   entry (or "all", opencode_api not being opt-in-only) is env.
+   Channel defaults to the release channel for callers that do
+   not thread app.channel; the TUI wiring passes env.channel. *)
+let flag_source_env ?getenv ?(channel = "latest") flag =
+  let on_by_default = channel = "local" || channel = "dev" in
+  if List.mem flag flag_local_only && not on_by_default then false
+  else flag_env_override ?getenv flag <> None
 
 let flag_enabled_of ?getenv ~config ~channel flag =
   let on_by_default = channel = "local" || channel = "dev" in
@@ -2285,7 +2294,7 @@ let screens_of_env ?(plugin_lines = []) ?(plugin_infos = [])
     launch_directory = env.directory;
     experiments_flag_enabled =
       flag_enabled_of ~config ~channel:env.channel;
-    experiments_flag_source_env = flag_source_env;
+    experiments_flag_source_env = flag_source_env ~channel:env.channel;
     stash_entries = load_stash ~path:(stash_path env.paths);
     diff_lines;
     plugin_lines;

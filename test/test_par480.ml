@@ -13,7 +13,9 @@
    model id).  assistant_footer_lines now takes the catalog
    ([model_names], already threaded to the transcript for
    subagent/model-switch rows) and resolves per message;
-   [model_name] only applies when no catalog is loaded. *)
+   [model_name] only applies when no catalog is loaded
+   (superseded by par484: no catalog also falls back to the
+   message's own provider/id). *)
 
 open Ocaml_opencode_lib
 
@@ -67,14 +69,16 @@ let () =
     (contains rendered "removed/gone");
   check "footer unknown not current label"
     (not (contains rendered "Muse Ember"));
-  (* no catalog loaded: the caller's label still applies *)
+  (* no catalog loaded: provider/id, not the caller's label
+     (par484) *)
   let rendered =
     join
       (Tui_message.message_lines ~color:false ~width:80
          ~model_name:"Muse Ember" old)
   in
-  check "footer no catalog keeps caller label"
-    (contains rendered "Muse Ember");
+  check "footer no catalog provider/id"
+    (contains rendered "anthropic/sonnet"
+    && not (contains rendered "Muse Ember"));
   (* the usage-limit notice title names the message's model too *)
   let limited =
     assistant ~id:"msg_lim" ~provider:"anthropic" ~model_id:"sonnet"

@@ -9254,17 +9254,22 @@ let error_message_text (e : Message.error) =
                      []))))
 
 let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
-    ?(agent_index = 0) ?model_name ?(model_names = []) ?duration
+    ?(agent_index = 0) ?model_name:_ ?(model_names = []) ?duration
     ?tokens_per_second ?copy_icon ~width (message : Message.t) =
   match message with
   | Message.Assistant
       { base = msg_base; agent; model; error; retry; time_completed; _ } ->
-      (* AssistantFooter (routes/session/index.tsx) and
-         useLimitNotice (component/usage.tsx) resolve the name
-         from the message's own model in the catalog, never the
+      (* Footer::update + Context::model_name
+         (routes/session/messages/footer.rs, list.rs) and
+         limit_notice (messages/errors.rs) resolve the name from
+         the message's own model in the catalog, never the
          currently selected model: switching models must not
-         relabel earlier footers.  [model_name] is only the
-         caller's label for when no catalog is loaded at all. *)
+         relabel earlier footers.  No catalog loaded yet (the
+         original's models default to empty) still falls back to
+         the message's own provider/id (footer) or bare id
+         (limit notice) -- the caller's selected-model label,
+         which may even read "<id> (unavailable)", never leaks
+         into another message's footer. *)
       let catalog_name =
         List.find_map
           (fun (provider, id, name) ->
@@ -9274,11 +9279,7 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
           model_names
       in
       let notice_model_name =
-        match catalog_name with
-        | Some name -> name
-        | None ->
-            if model_names <> [] then model.id
-            else Option.value model_name ~default:model.id
+        Option.value catalog_name ~default:model.id
       in
       let interrupted =
         match error with
@@ -9399,13 +9400,8 @@ let assistant_footer_lines ?(color = true) ?(theme = Tui_theme.default)
         else agent_color theme agent_index
       in
       let model_label =
-        match catalog_name with
-        | Some name -> name
-        | None ->
-            if model_names <> [] then model.providerID ^ "/" ^ model.id
-            else
-              Option.value model_name
-                ~default:(model.providerID ^ "/" ^ model.id)
+        Option.value catalog_name
+          ~default:(model.providerID ^ "/" ^ model.id)
       in
       let muted = styled ~color theme.Tui_theme.text_muted in
       let footer =
