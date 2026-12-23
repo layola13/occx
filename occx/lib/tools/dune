@@ -43,7 +43,15 @@
   codex_plugin_bundle
   codex_tree_sitter
   codex_tree_sitter_grammar
-  codex_tree_sitter_lr)
+  codex_tree_sitter_lr
+  codex_live_approvals
+  codex_live_mcp_process
+  codex_live_agent_session
+  codex_live_code_mode_process
+  codex_live_goals_pool
+  codex_live_exec_server
+  codex_live_image_codec
+  codex_live_apply_patch_fs)
  (libraries unix)
  (foreign_stubs
   (language c)

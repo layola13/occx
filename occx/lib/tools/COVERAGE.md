@@ -555,3 +555,61 @@ Registered long tail, by owner (after round 4):
    profile-level transforms in codex_request_permissions.ml).
    All decision/ordering/error semantics for these now live
    in the round-4 modules; wiring is integrator/session work.
+
+## Round 9: live execution body wiring semantics
+
+Eight new modules transcribe the live objects behind the
+previously injected effects (state machines over injected
+effects; nothing is spawned, opened, or run):
+
+- codex_live_approvals.ml — approvals.rs (ApprovalContext/
+  Action/CacheKey/Resolution, hook -> guardian/user routing,
+  managed human checkpoint gate, retry approval ids),
+  network_approval.rs (NetworkApprovalService, pending host
+  approvals, session host decisions, call attribution,
+  registration/deferred finish), sandboxing.rs (ApprovalStore,
+  with_cached_approval, ExecApprovalRequirement +
+  default_exec_approval_requirement, sandbox override),
+  orchestrator.rs run/retry order. User prompt surface reuses
+  the stage-1 hybrid gate over ococ permission.ml via
+  codex_request_permissions review_decision.
+- codex_live_mcp_process.ml — rmcp stdio launcher (command,
+  replacement slot/registration, cleanup claim, process-group
+  termination plan, placement variants), streamable-HTTP retry
+  + session expiry, OAuth storage/refresh-lock/issuer binding,
+  discovery + login flow phases, connection-pool lease,
+  connection-manager startup/required semantics.
+- codex_live_agent_session.ml — LocalAgentControl/Runtime
+  objects, tree membership/shutdown, thread object,
+  start-or-steer submission outcomes, execution limiter,
+  spawn/resume step order + rollback, interrupt/completion.
+- codex_live_code_mode_process.ml — host CLI/listen parsing,
+  HostLimits permits (2048 cells, 8192 in-flight), recent
+  request-id ring, host process supervision/reopen, session
+  table, deadline yield semantics, process metrics.
+- codex_live_goals_pool.ml — RuntimeDbSpec table (goals_1.
+  sqlite), journal-mode policy (WAL/DELETE/RequireDelete),
+  pool sizing + busy/acquire timeouts, connection-init order,
+  busy retry, runtime init order + corruption recovery,
+  transactional migration.
+- codex_live_exec_server.ml — listen URL (ws/stdio/stdio-mux),
+  websocket auth/origin/readiness, noise authorization timeout,
+  session registry attach/resume/detach/expire (80s recovery
+  retention), pong watchdog, inbound caps, registry retry
+  budgets, fs-helper LRU pool, session process table.
+- codex_live_image_codec.ml — codec surface behind
+  codex_image_decision: encoder params (legacy JPEG q85/WebP
+  lossless/PNG RGBA8; sanitizer PNG fast+adaptive/JPEG q90),
+  color types, ICC->sRGB gating, sanitizer + legacy pipeline
+  stage order, decoded-pixel cap, malformed-decode mapping.
+- codex_live_apply_patch_fs.ml — follow_symlinks plumbing
+  (invocation false, forwarded Some(false)), no-follow access
+  decisions, per-hunk FS step order, BoundOutput leaf/link/
+  verify semantics, sandboxed-helper routing.
+
+Remaining long tail: actual host wiring of these objects
+(process spawn, sockets, HTTP, SQLite driver, image codec,
+V8) by the integrator/session lines; precision byte-verify
+vs upstream post-hard-rule. Note: codex_image_decision
+can_preserve_source_bytes includes Gif; upstream lib.rs
+preserves only Png/Jpeg/WebP — flagged, not changed this round.
