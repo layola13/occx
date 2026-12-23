@@ -45,6 +45,9 @@ module Gold17 = Codex_config.Codex_config_r17_goldens
 module Live18 = Codex_config.Codex_config_r18_live
 module Prec18 = Codex_config.Codex_config_r18_precision
 module Gold18 = Codex_config.Codex_config_r18_goldens
+module Dt19 = Codex_config.Codex_config_r19_datetime
+module Live19 = Codex_config.Codex_config_r19_live
+module Gold19 = Codex_config.Codex_config_r19_goldens
 
 let failures = ref 0
 let checks = ref 0
@@ -1903,6 +1906,25 @@ code_mode = { enabled = true }
      && Gold18.scan_registry_r18_validate () = Ok ()
      && List.length Gold18.pending_differentials_r18 = 8
      && (let report = Gold18.precomputed_verify_r18 () in
+         report.Interp.pr_mismatch = []
+         && List.length report.Interp.pr_pending = 8));
+
+  check "r19 datetime parse + display shape"
+    (Dt19.normalize_token "1979-05-27t07:32:00.120z"
+     = Dt19.Normalized_to "1979-05-27T07:32:00.12Z"
+     && Dt19.parse_datetime_opt "2023-02-29" = None
+     && Dt19.parse_datetime_opt "2024-02-29" <> None);
+  check "r19 custom CA + native roots shape"
+    (Live19.der_item_length "\x30\x03\x02\x01\x05" = Some 5
+     && Live19.der_item_length "\x30\x80\x02\x01\x05" = None
+     && Live19.native_roots_fresh_read
+          [ (Eff.ssl_cert_file_env, "") ]);
+  check "r19 goldens + scan expansion"
+    (Gold19.scan_expansion_r19_count = 24
+     && Gold19.scan_registry_r19_count = 96
+     && Gold19.scan_registry_r19_validate () = Ok ()
+     && List.length Gold19.pending_differentials_r19 = 8
+     && (let report = Gold19.precomputed_verify_r19 () in
          report.Interp.pr_mismatch = []
          && List.length report.Interp.pr_pending = 8));
 

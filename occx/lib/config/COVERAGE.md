@@ -1979,3 +1979,142 @@ pending goldens r18-*; differential scan execution itself
 | cfg-72 | codex-home symlink + project root markers | config/src/codex_home_symlink.rs, project_root_markers.rs, loader/project_discovery.rs | Codex_config_state | 状态对比 | none known |
 
 Method census (72 total): PTY 4, crate golden 15, mock SSE 14, oracle 字节 9, 平台捕获 8, 状态对比 22.
+
+## Round 19 T1: toml Datetime本体 / custom_ca+native_roots本体 / goldens + 扫描扩充
+
+New modules (each <=2000 lines, registered last in dune in
+order): codex_config_r19_datetime.ml (701),
+codex_config_r19_live.ml (881),
+codex_config_r19_goldens.ml (566).  Closing the round-18
+remaining long tail on the semantic side where upstream
+source exists locally; per-module checklists live in-code
+(datetime19_coverage, live19_coverage, goldens19_coverage).
+
+- [x] toml Datetime本体 (toml crate Datetime as used by
+  config/src/fingerprint.rs; round 18 kept the source
+  token verbatim in the private-key map and only flagged
+  normalization): full parse of offset/local date-time,
+  local date, local time (T/t/space separator, mandatory
+  seconds, leap second rejected, Gregorian leap rule and
+  month lengths, hour/minute/second and offset ranges),
+  fractional seconds stored as nanoseconds (right-pad,
+  truncate past 9 digits, no rounding), Display
+  normalization (uppercase T/Z, fraction omitted at zero
+  else trailing zeros trimmed, numeric zero offset stays
+  +00:00 because Offset::Z is distinct from
+  Offset::Custom(0)), Ord/equality (Z vs +00:00 unequal),
+  days-from-civil/civil-from-days/weekday, offset
+  date-time Unix seconds + same-instant reading, and
+  canonical_json19/version_for_toml19 re-issued over the
+  Display string so spelling variants fingerprint
+  identically upstream-style; divergence classifier vs
+  the round-18 token-verbatim bytes.
+- [x] custom_ca.rs 本体 (836 incl. tests; previously only
+  the probe binary + effects plan summary): PEM section
+  iterator with SectionKind classification, base64 body
+  decode (invalid byte/padding/length errors, RFC1421
+  header lines fail decode), mismatched/missing END
+  errors, outside text ignored; NormalizedPem substring
+  trigger (comment mention flips the branch) + label
+  rewrite + trusted-only DER trim; der_item_length exact
+  (short/long form, indefinite 0x80 rejected, unbounded
+  length-octet count with checked mul/add, past-input
+  rejected; effects body capped count at 4);
+  parse_certificates fold (CRL ignored with exactly one
+  info log, malformed CRL bails before classification,
+  other kinds skipped, zero certs = NoItemsFound detail,
+  read failure = ReadCaFile kind preserved);
+  load_certificates log wrap; reqwest fold (use_rustls_tls
+  only with bundle, 1-based register index, build
+  branches, subprocess-tests no_proxy variant); rustls
+  fold (native roots + bundle, maybe_ None without bundle
+  vs always_ builds, enable_sni/no-client-auth shape).
+- [x] native_roots.rs 本体 (113): SSL_CERT_FILE/
+  SSL_CERT_DIR presence (empty counts) forces fresh read,
+  otherwise Weak/OnceLock coalescing of overlapping loads
+  with later callers reloading, poisoned mutex recovered
+  via into_inner, load errors warn count-only, parsable-
+  only registration; macOS PlatformTrust three domains
+  (user 0/admin 1/system 2) compared separately,
+  errSecNoTrustSettings -25263 = empty domain, other
+  failure = None snapshot.
+- [x] Crate goldens语义 r19: 11 computed (datetime parse,
+  display, calendar, fingerprint v19, PEM sections,
+  trusted normalization, DER length, CA fold,
+  registration folds, native-roots loader, scan
+  expansion) + 8 pending differentials (fraction
+  grouping, offset Ord, pem error Display, registration
+  verdicts, native roots platform, fingerprint datetime
+  bytes, trusted comment trigger, loader platform
+  layers), each pending mapped to a scan-registry id;
+  pending never passes.
+- [x] Differential scan registry expansion: cfg-73..cfg-96
+  (24 new surfaces, table below; code mirror
+  differential_scan_expansion_r19 in
+  codex_config_r19_goldens.ml, merged registry 96 entries
+  validated unique/non-empty).  Registration only, no
+  comparison executed.
+
+Reuse (copy-style, not linked; config links only unix/str):
+canonical escape/sort/dedup + private datetime key +
+lossy UTF-8 from Codex_config_r18_precision, SHA-256 from
+Codex_config_state, ryu/zmij digits from
+Codex_config_effects (ococ lib/json.ml lineage), env
+names/hint/bundle selection/error Display from
+Codex_config_effects, registry types from
+Codex_config_r17_goldens + merged registry from
+Codex_config_r18_goldens, precomputed gate from
+Codex_config_interp.  ococ has no toml Datetime
+parse/Display, PEM section iterator, DER trim, custom-CA
+registration fold or native-roots coalescing loader;
+those are new, transcribed from upstream.  照抄登记:
+private datetime key, env names, hint, error/log
+wordings, PEM labels, DER detail string, trust domain
+numbers; values live in code only.
+
+Self-checks: +3 in codex_config_test.ml (compile-checked
+only by integrator, per instruction: no build this
+round).  No network testing, no login/dialogue testing,
+no debugging, per hard instruction.  No git commit/push.
+
+Remaining long tail: real reqwest/rustls registration
+verdicts + native root contents + SecTrustSettings
+bytes (platform capture); pinned-crate Datetime
+fraction grouping / Offset Ord / pem::Error Display
+(crate goldens); integrator swap of
+Codex_config_r18_precision canonical and
+Codex_config_effects pem_blocks/der_first_item_length
+call sites to the r19 bodies; pending goldens r19-*;
+differential scan execution itself (96 surfaces:
+cfg-01..cfg-72 above + cfg-73..cfg-96 below).
+
+### Differential scan registry expansion (round 19, registration only)
+
+| ID | 差异面 | 上游来源文件 | occx 对应模块 | 对拍方法 | 已知版本偏差 |
+|---|---|---|---|---|---|
+| cfg-73 | toml Datetime fractional Display grouping | config/src/fingerprint.rs (toml crate Datetime) | Codex_config_r19_datetime | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-74 | toml Datetime Offset Ord + equality | config/src/fingerprint.rs (toml crate Datetime) | Codex_config_r19_datetime | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-75 | rustls-pki-types pem::Error Display | http-client/src/custom_ca.rs (rustls-pki-types pem) | Codex_config_r19_live | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-76 | custom CA certificate registration verdicts | http-client/src/custom_ca.rs | Codex_config_r19_live | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-77 | native roots store + macOS PlatformTrust bytes | http-client/src/native_roots.rs | Codex_config_r19_live | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-78 | config diagnostics rendering + spans | config/src/diagnostics.rs, loader/diagnostics_tests.rs | Codex_config_diagnostics | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-79 | strict config unknown-field errors | config/src/strict_config.rs | Codex_config_loader | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-80 | config constraint checking + messages | config/src/constraint.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-81 | config overrides application order | config/src/overrides.rs | Codex_config_merge | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-82 | loader local/managed layer selection | config/src/loader/local.rs, loader/managed_requirements.rs, loader/layer_io.rs | Codex_config_loader | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-83 | loader macOS/Windows platform layers | config/src/loader/macos.rs, loader/windows.rs | Codex_config_loader | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-84 | requirements gateway layer composition | config/src/requirements_layers/gateway.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-85 | requirements layer stack merge order | config/src/requirements_layers/stack.rs, layer.rs, models.rs | Codex_config_requirements | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-86 | cloud config discovery + source choice | cloud-config/src/discovery.rs, config_source.rs | Codex_config_cloud | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-87 | cloud config cache read/write shape | cloud-config/src/cache.rs | Codex_config_cloud | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-88 | cloud bundle loader fetch + fallback | cloud-config/src/bundle_loader.rs, backend.rs, service.rs | Codex_config_cloud_backend | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-89 | config-schema generator output | config-schema/src/main.rs, config/src/schema.rs | Codex_config_schema | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-90 | chatgpt hosts + routing affinity | http-client/src/chatgpt_hosts.rs, chatgpt_routing_affinity.rs, chatgpt_cloudflare_cookies.rs | Codex_config_live | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-91 | openai endpoints + default headers | http-client/src/openai_endpoints.rs, openai_headers.rs | Codex_config_live | mock SSE | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-92 | header map construction + casing | http-client/src/header_map.rs | Codex_config_body | crate golden | crate pin @52baeae Cargo.lock |
+| cfg-93 | transport error taxonomy + Display | http-client/src/error.rs, transport.rs | Codex_config_body | oracle 字节 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-94 | client builder defaults + TLS config | http-client/src/client_builder.rs, client.rs, client_tls.rs | Codex_config_effects | 状态对比 | oracle 0.164.0-alpha.9 < source 52baeae |
+| cfg-95 | TLS backend fallback decision | http-client/src/tls_backend_fallback.rs, windows_tls.rs | Codex_config_effects | 平台捕获 | 平台行为, Linux oracle 不可定 |
+| cfg-96 | route-aware client pool reuse keys | http-client/src/route_aware_client_pool.rs | Codex_config_exec_pool | 平台捕获 | 平台行为, Linux oracle 不可定 |
+
+Method census (96 total): PTY 4, crate golden 20, mock SSE 18, oracle 字节 12, 平台捕获 13, 状态对比 29.
