@@ -784,7 +784,35 @@ let call_provider runner ~session_id request =
   let rec go attempt =
     if interrupted runner session_id then `Interrupted
     else
-      match runner.provider { request with attempt } with
+      match
+        match runner.provider { request with attempt } with
+        | Error _ as error -> error
+        | Ok events -> (
+            (* step.ts: no terminal finish / unknown finish is an
+               incomplete-stream failure inside the retry loop. *)
+            match Turn.complete (Turn.fold events) with
+            | Error message ->
+                Error
+                  (provider_error ~retryable:true
+                     {
+                       Message.type_ = "incomplete-stream";
+                       message;
+                       status = None;
+                       retryAfterMs = None; response_body = None;
+                     })
+            | Ok turn when turn.finish.reason = Turn.Unknown ->
+                Error
+                  (provider_error ~retryable:true
+                     {
+                       Message.type_ = "incomplete-stream";
+                       message =
+                         "The provider response ended with an unknown \
+                          finish reason.";
+                       status = None;
+                       retryAfterMs = None; response_body = None;
+                     })
+            | Ok _ -> Ok events)
+      with
       | Ok events -> `Events events
       | Error error -> (
           match retry_decision state error with

@@ -2081,13 +2081,33 @@ let stream_anthropic ?metadata_key ?include_raw request ~on_event =
   try
     (* includeRaw sees frames outside the named event set too.
        anthropic-messages defines no terminal predicate in the
-       original; consume until EOF (an error frame fails in step). *)
-    if Option.value include_raw ~default:false then
-      send_sse ~terminal:Stream.never_terminal ~on_info request
-        ~on_payload:step
-    else
-      send_sse ~events:Provider_anthropic.sse_events
-        ~terminal:Stream.never_terminal ~on_info request ~on_payload:step
+       original; consume until EOF (an error frame fails in step).
+       route/client.ts requireTerminalEvent still applies: EOF
+       before message_stop is an incomplete-stream failure, not a
+       silent success the step then settles without retry. *)
+    match
+      if Option.value include_raw ~default:false then
+        send_sse ~terminal:Stream.never_terminal ~on_info request
+          ~on_payload:step
+      else
+        send_sse ~events:Provider_anthropic.sse_events
+          ~terminal:Stream.never_terminal ~on_info request ~on_payload:step
+    with
+    | Error _ as error -> error
+    | Ok info ->
+        if parser.finished then Ok info
+        else
+          Error
+            (make_error
+               ~message:"The provider response ended unexpectedly."
+               ~problem:"incomplete-stream" ~retryable:true
+               ~http:
+                 {
+                   Provider_error.url = request.url;
+                   status = info.status;
+                   headers = info.headers;
+                 }
+               ())
   with Provider_error e ->
     Error
       (of_provider_error

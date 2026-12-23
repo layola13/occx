@@ -1108,7 +1108,19 @@ let drive_running_ids () =
 let session_execution_active state =
   let session_id = Session.id (tui state).Tui.session in
   is_running state || drive_running session_id
+  || Session_execution.is_active session_id
   || Session_claim.foreign_active session_id
+
+(* A drain this process owns outside the TUI live fold (a
+   background-job notice wake turn): the TUI looks idle, but a
+   submit must steer into that drain, not start a second drive
+   whose stream_turn coalesces to zero events and settles as
+   "stream ended without a finish event". Foreign-terminal
+   ownership keeps its own queue-and-wait path in drive_impl. *)
+let session_drain_active state =
+  let session_id = Session.id (tui state).Tui.session in
+  is_running state || drive_running session_id
+  || Session_execution.is_active session_id
 
 
 (* component/session-tabs.tsx detail(): sessionTabDetail of
@@ -11240,7 +11252,7 @@ and dispatch_command state command =
             ~delivery:Queue ~text ~files
         in
         let state = sync_input { state with input } in
-        if is_running state then (state, Continue)
+        if session_drain_active state then (state, Continue)
         else begin
           (* idle boundary: the queued prompt is picked up at
              once (inbox plan reach "input") *)
@@ -13187,7 +13199,7 @@ let submit_prompt_inner ?(files = []) ?(mentions = []) ?(admit = true) state tex
   | None ->
   if (tui state).Tui.agent = "" then (state, Continue)
   else if (tui state).Tui.model = "" then prompt_model_warning state
-  else if is_running state then
+  else if session_drain_active state then
     (* prompt/index.tsx submit() defaults to steer: admitted at
        once as a pending row, delivered before the agent's next
        model call even mid-work -- not a parallel turn, and not
@@ -13419,7 +13431,7 @@ let submit_prompt ?(files = []) ?(mentions = []) state text =
                      user prompt. Idle: no /goal user message is
                      admitted (goal.ts synthetic notice row only),
                      and pause/clear/status drive no turn. *)
-                  if is_running state then
+                  if session_drain_active state then
                     match !goal_command_hook with
                     | Some hook -> (
                         match
