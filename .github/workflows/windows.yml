@@ -94,7 +94,7 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          Compress-Archive -Path stage/* -DestinationPath special-opencode-fast-windows-x64.zip -CompressionLevel Optimal
+          7z a -tzip -mx=9 special-opencode-fast-windows-x64.zip ./stage/* | Out-Null; if ($LASTEXITCODE -ne 0) { throw '7z package failed' }
           Get-ChildItem stage
       - uses: actions/upload-artifact@v4
         with:
