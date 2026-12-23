@@ -18,13 +18,19 @@
 
 (* --- Settings persistence --- *)
 
+(* dialogs/settings.rs number_value + jsonc.rs number_text: a
+   whole number under 9e15 writes as an integer, any other finite
+   number as JS Number.toString (shortest round-trip, so a volume
+   stepped 0.2 + 0.1 writes 0.30000000000000004, not %g's 0.3),
+   and NaN/Infinity become null (serde Number::from_f64). *)
 let json_of_setting_value = function
   | Tui_dialogs.SBool value -> Json.Bool value
   | Tui_dialogs.SString value -> Json.String value
   | Tui_dialogs.SNumber value ->
-      Json.Number
-        (if Float.is_integer value then string_of_int (int_of_float value)
-         else Printf.sprintf "%g" value)
+      if not (Float.is_finite value) then Json.Null
+      else if Float.is_integer value && Float.abs value < 9.0e15 then
+        Json.Number (string_of_int (int_of_float value))
+      else Json.Number (Json.js_number_text value)
 
 let setting_value_of_json = function
   | Json.Bool value -> Some (Tui_dialogs.SBool value)
