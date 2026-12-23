@@ -1,5 +1,5 @@
 (* Live body wiring semantics, cli side (round 9).
-   Upstream baseline 52baeae.  Round 8 (codex_cli_live_exec) wired
+   Upstream baseline 52baeae.  Round 8 (codex_cli_pipeline_drivers) wired
    the installer/update/bundle pipelines; this module is the layer
    underneath them: the daemon lifecycle bodies themselves
    (start/stop/restart/health/signal/lock order), the helper-main
@@ -66,11 +66,11 @@
    cross-spawn semantics), lib/fs_util.ml, sqrequest/ -- none
    carries codex daemon/helper/store wording or order; per the
    lion criterion nothing is carried verbatim.  In-library reuse:
-   Codex_cli_live_exec helper-role resolution, tar path/size
+   Codex_cli_pipeline_drivers helper-role resolution, tar path/size
    guards and unpack error taxonomy, Codex_arg0 marker spellings.
    New-write share: 100% of this module. *)
 
-module Live_exec = Codex_cli_live_exec
+module Pipeline_drivers = Codex_cli_pipeline_drivers
 module Arg0 = Codex_arg0
 
 let starts_with s prefix =
@@ -2216,7 +2216,7 @@ let tar_classify ~type_char ~header_size ~pax =
   | 'S' -> Class_unsupported "GNUSparse"
   | c ->
       Class_unsupported
-        (Live_exec.tar_entry_type_debug (Live_exec.tar_entry_type_of_char c))
+        (Pipeline_drivers.tar_entry_type_debug (Pipeline_drivers.tar_entry_type_of_char c))
 
 (* Full validated unpack: round-8 unpack_tar_to_fs order, plus
    (1) checksum validation of every header block before its entry
@@ -2229,7 +2229,7 @@ let tar_classify ~type_char ~header_size ~pax =
    record, when present, overrides the header size for the stored
    stream length (tar crate applies it before yielding). *)
 let unpack_tar_validated ~os ~destination ~max_total_bytes tar_bytes =
-  let open Live_exec in
+  let open Pipeline_drivers in
   match mkdir_all_fs destination with
   | Error source ->
       Error

@@ -32,15 +32,15 @@
    only; goldens are hand-derived from RFC 1950/1951/1952
    and RFC 4648.
 
-   Reuse: in-library only -- Codex_cli_live_primitives
-   (crc32, base64, hex), Codex_cli_round16_deflate (level
-   strategy dispatch), Codex_cli_round15_miniz (framing
+   Reuse: in-library only -- Codex_cli_codec_hash_primitives
+   (crc32, base64, hex), Codex_cli_deflate_optimal_parse (level
+   strategy dispatch), Codex_cli_miniz_schedule_goldens (framing
    headers).  ococ lib/json.ml and sqrequest/ checked:
    opencode/Bun shapes, nothing carried verbatim per lion
    criterion; no link to ocaml_opencode_lib.
    New-write share: 100% of this module. *)
 
-module P = Codex_cli_live_primitives
+module P = Codex_cli_codec_hash_primitives
 
 (* ================================================================ *)
 (* 1. Capture verdict classification                                *)
@@ -206,7 +206,7 @@ let base64_vectors =
 let cap stdout stderr exit =
   { cap_stdout = stdout; cap_stderr = stderr; cap_exit = exit }
 
-let goldens17_check () =
+let capture_goldens_check () =
   [
     ( "exact verdict",
       classify_verdict ~oracle:(cap "a\n" "" 0) ~occx:(cap "a\n" "" 0)

@@ -22,7 +22,7 @@
    carried verbatim per lion criterion; no link to
    ocaml_opencode_lib (copy-style reuse only).
    In-library reuse: Codex_cli_spec.tui_args (visible
-   flag surface), Codex_cli_round20_utils_cli (shared
+   flag surface), Codex_cli_utils_options (shared
    options merge).  New-write share: 100% (field table
    and wording are upstream data copied 1:1). *)
 

@@ -20,32 +20,32 @@
      With rounds 17/18 this closes the help tree: root,
      29 arms, 45 nested nodes.
    - exec-tests (8): exec/tests replay surfaces from
-     codex_cli_round19_exec_tests (136 tests; seatbelt
+     codex_cli_exec_integration_tests (136 tests; seatbelt
      macos-only registered not-executable on Linux).
    - manifests (4): Cargo target/dependency tables and
-     BUILD.bazel rules from codex_cli_round19_manifests.
+     BUILD.bazel rules from codex_cli_crate_manifests.
    - build-bench (2): cli/build.rs directive list and
      the Bazel-only codex-help e2e benchmark shape.
    - unit-tests (1): src unit-test replay (447 tests)
-     from codex_cli_round19_unit_tests.
+     from codex_cli_src_unit_tests.
    - env-surface (4): env inventory, dotenv filter,
      proxy both-cases rows, credential classification
-     from codex_cli_round19_env.
+     from codex_cli_env_surface.
 
    Oracle identity and version-skew masking are the
    round-17 rules (oracle codex-cli 0.164.0-alpha.9,
    upstream baseline 52baeae; spec follows upstream).
 
-   Reuse: in-library Codex_cli_round17_scan entry type
-   and method names, Codex_cli_round18_scan cumulative
+   Reuse: in-library Codex_cli_scan_registry entry type
+   and method names, Codex_cli_scan_registry_help_snapshots cumulative
    list; ococ has no oracle registry, nothing carried
    verbatim per lion criterion; no link to
    ocaml_opencode_lib.  New-write share: 100%. *)
 
-module S = Codex_cli_round17_scan
-module S18 = Codex_cli_round18_scan
+module S = Codex_cli_scan_registry
+module Scan_help_snapshots = Codex_cli_scan_registry_help_snapshots
 
-let scan_entries_19 =
+let scan_entries_nested_help =
   [
     S.entry "help-login-status" "nested-help" "cli/src/login.rs LoginCommand::status" "codex_cli_spec + codex_clap" S.Oracle_help "0, stdout" "oracle older; mask per round-17 rules";
     S.entry "help-sandbox-uninstall" "nested-help" "cli/src/main.rs SandboxCommand::uninstall" "codex_cli_spec + codex_clap" S.Oracle_help "0, stdout" "oracle older; mask per round-17 rules";
@@ -92,46 +92,46 @@ let scan_entries_19 =
     S.entry "help-exec-resume" "nested-help" "exec/src/cli.rs ExecCommand::resume" "codex_cli_spec + codex_clap" S.Oracle_help "0, stdout" "oracle older; mask per round-17 rules";
     S.entry "help-exec-fork" "nested-help" "exec/src/cli.rs ExecCommand::fork" "codex_cli_spec + codex_clap" S.Oracle_help "0, stdout" "oracle older; mask per round-17 rules";
     S.entry "help-exec-review" "nested-help" "exec/src/cli.rs ExecCommand::review" "codex_cli_spec + codex_clap" S.Oracle_help "0, stdout" "oracle older; mask per round-17 rules";
-    S.entry "exec-tests-suite-replay" "exec-tests" "exec/tests/suite (21 modules)" "codex_cli_round19_exec_tests" S.Exit_and_streams "per-test status, stdout/stderr, CODEX_HOME state" "seatbelt macos-only; replay after hard rule";
-    S.entry "exec-tests-json-output" "exec-tests" "exec/tests/event_processor_with_json_output.rs" "codex_cli_round19_exec_tests" S.Exit_and_streams "JSONL event lines" "none known; transcription only, replay after hard rule";
-    S.entry "exec-tests-resume" "exec-tests" "exec/tests/suite/resume.rs" "codex_exec_logic" S.Exit_and_streams "per-test status, rollout state" "none known; transcription only, replay after hard rule";
-    S.entry "exec-tests-apply-patch" "exec-tests" "exec/tests/suite/apply_patch.rs + fixture" "codex_cli_round19_exec_tests" S.Exit_and_streams "per-test status, filesystem effects" "fixture byte-pinned round-19";
-    S.entry "exec-tests-auth-env" "exec-tests" "exec/tests/suite/auth_env.rs + daybreak.rs" "codex_cli_round19_env" S.Exit_and_streams "per-test status, env-driven auth" "credential values synthetic only";
-    S.entry "exec-tests-sandbox" "exec-tests" "exec/tests/suite/sandbox.rs" "codex_cli_round19_exec_tests" S.Exit_and_streams "per-test status, filesystem effects" "linux/macos arms per cfg";
-    S.entry "exec-tests-seatbelt" "exec-tests" "exec/tests/suite/seatbelt.rs" "codex_cli_round19_exec_tests" S.Exit_and_streams "per-test status, filesystem effects" "not executable on linux x64";
+    S.entry "exec-tests-suite-replay" "exec-tests" "exec/tests/suite (21 modules)" "codex_cli_exec_integration_tests" S.Exit_and_streams "per-test status, stdout/stderr, CODEX_HOME state" "seatbelt macos-only; replay after hard rule";
+    S.entry "exec-tests-json-output" "exec-tests" "exec/tests/event_processor_with_json_output.rs" "codex_cli_exec_integration_tests" S.Exit_and_streams "JSONL event lines" "none known; transcription only, replay after hard rule";
+    S.entry "exec-tests-resume" "exec-tests" "exec/tests/suite/resume.rs" "codex_exec_run_logic" S.Exit_and_streams "per-test status, rollout state" "none known; transcription only, replay after hard rule";
+    S.entry "exec-tests-apply-patch" "exec-tests" "exec/tests/suite/apply_patch.rs + fixture" "codex_cli_exec_integration_tests" S.Exit_and_streams "per-test status, filesystem effects" "fixture byte-pinned round-19";
+    S.entry "exec-tests-auth-env" "exec-tests" "exec/tests/suite/auth_env.rs + daybreak.rs" "codex_cli_env_surface" S.Exit_and_streams "per-test status, env-driven auth" "credential values synthetic only";
+    S.entry "exec-tests-sandbox" "exec-tests" "exec/tests/suite/sandbox.rs" "codex_cli_exec_integration_tests" S.Exit_and_streams "per-test status, filesystem effects" "linux/macos arms per cfg";
+    S.entry "exec-tests-seatbelt" "exec-tests" "exec/tests/suite/seatbelt.rs" "codex_cli_exec_integration_tests" S.Exit_and_streams "per-test status, filesystem effects" "not executable on linux x64";
     S.entry "exec-tests-worktree" "exec-tests" "exec/tests/suite/worktree.rs" "codex_cli_dispatch" S.Exit_and_streams "per-test status, checkout state" "none known; transcription only, replay after hard rule";
-    S.entry "manifest-cli-targets" "manifests" "cli/Cargo.toml bins/lib/test" "codex_cli_round19_manifests" S.Golden_bytes "n/a, target table" "none known; transcription only";
-    S.entry "manifest-exec-arg0-targets" "manifests" "exec/Cargo.toml + arg0/Cargo.toml" "codex_cli_round19_manifests" S.Golden_bytes "n/a, target table" "autotests=false exec only";
-    S.entry "manifest-dependencies" "manifests" "cli/exec/arg0 Cargo.toml dependencies (169)" "codex_cli_round19_manifests" S.Golden_bytes "n/a, dependency table" "feature lists verbatim";
-    S.entry "manifest-bazel" "manifests" "cli/exec/arg0 BUILD.bazel" "codex_cli_round19_manifests" S.Golden_bytes "n/a, rule table" "daemon package test linux/macos only";
-    S.entry "build-rs-macos-link" "build-bench" "cli/build.rs" "codex_cli_round19_manifests" S.Golden_bytes "n/a, directive list" "macos arm not executable on linux x64";
-    S.entry "bench-codex-help" "build-bench" "cli/e2e_benches/codex_help.rs" "codex_cli_round19_manifests" S.Exit_and_streams "0, --help success asserted" "Bazel-only, sample 20x1";
-    S.entry "env-inventory" "env-surface" "cli/exec/arg0 env names (76 names, 442 sites)" "codex_cli_round19_env" S.Golden_bytes "n/a, name/site table" "values never transcribed";
-    S.entry "env-dotenv-filter" "env-surface" "arg0/src/lib.rs load_dotenv/set_filtered" "codex_cli_round19_env" S.Golden_bytes "n/a, filter verdicts" "CODEX_* and resume tokens dropped";
-    S.entry "env-proxy-both-cases" "env-surface" "cli doctor proxy env rows" "codex_doctor + codex_cli_round19_env" S.Oracle_output "0, stdout" "proxy diagnostics raw verbatim round-6";
-    S.entry "env-credential-classification" "env-surface" "cli/exec/arg0 credential-shaped names" "codex_cli_round19_env" S.Golden_bytes "n/a, classification" "synthetic values only in replay";
-    S.entry "unit-tests-replay" "unit-tests" "cli/src + exec/src + arg0/src unit tests (447)" "codex_cli_round19_unit_tests" S.Exit_and_streams "per-test status vs occx selftest coverage" "none known; transcription only, replay after hard rule";
+    S.entry "manifest-cli-targets" "manifests" "cli/Cargo.toml bins/lib/test" "codex_cli_crate_manifests" S.Golden_bytes "n/a, target table" "none known; transcription only";
+    S.entry "manifest-exec-arg0-targets" "manifests" "exec/Cargo.toml + arg0/Cargo.toml" "codex_cli_crate_manifests" S.Golden_bytes "n/a, target table" "autotests=false exec only";
+    S.entry "manifest-dependencies" "manifests" "cli/exec/arg0 Cargo.toml dependencies (169)" "codex_cli_crate_manifests" S.Golden_bytes "n/a, dependency table" "feature lists verbatim";
+    S.entry "manifest-bazel" "manifests" "cli/exec/arg0 BUILD.bazel" "codex_cli_crate_manifests" S.Golden_bytes "n/a, rule table" "daemon package test linux/macos only";
+    S.entry "build-rs-macos-link" "build-bench" "cli/build.rs" "codex_cli_crate_manifests" S.Golden_bytes "n/a, directive list" "macos arm not executable on linux x64";
+    S.entry "bench-codex-help" "build-bench" "cli/e2e_benches/codex_help.rs" "codex_cli_crate_manifests" S.Exit_and_streams "0, --help success asserted" "Bazel-only, sample 20x1";
+    S.entry "env-inventory" "env-surface" "cli/exec/arg0 env names (76 names, 442 sites)" "codex_cli_env_surface" S.Golden_bytes "n/a, name/site table" "values never transcribed";
+    S.entry "env-dotenv-filter" "env-surface" "arg0/src/lib.rs load_dotenv/set_filtered" "codex_cli_env_surface" S.Golden_bytes "n/a, filter verdicts" "CODEX_* and resume tokens dropped";
+    S.entry "env-proxy-both-cases" "env-surface" "cli doctor proxy env rows" "codex_doctor + codex_cli_env_surface" S.Oracle_output "0, stdout" "proxy diagnostics raw verbatim round-6";
+    S.entry "env-credential-classification" "env-surface" "cli/exec/arg0 credential-shaped names" "codex_cli_env_surface" S.Golden_bytes "n/a, classification" "synthetic values only in replay";
+    S.entry "unit-tests-replay" "unit-tests" "cli/src + exec/src + arg0/src unit tests (447)" "codex_cli_src_unit_tests" S.Exit_and_streams "per-test status vs occx selftest coverage" "none known; transcription only, replay after hard rule";
   ]
 
-let scan_entry_count_19 = List.length scan_entries_19
+let scan_entry_count_nested_help = List.length scan_entries_nested_help
 
-let scan_entries_all = S18.scan_entries_all @ scan_entries_19
+let scan_entries_all = Scan_help_snapshots.scan_entries_all @ scan_entries_nested_help
 
 let scan_entry_count_all = List.length scan_entries_all
 
-let scan_categories_19 =
+let scan_categories_nested_help =
   List.sort_uniq compare
-    (List.map (fun e -> e.S.se_category) scan_entries_19)
+    (List.map (fun e -> e.S.se_category) scan_entries_nested_help)
 
 let scan_count_in_category category =
   List.length
-    (List.filter (fun e -> e.S.se_category = category) scan_entries_19)
+    (List.filter (fun e -> e.S.se_category = category) scan_entries_nested_help)
 
 let scan_names_unique_all () =
   let names = List.map (fun e -> e.S.se_name) scan_entries_all in
   List.length (List.sort_uniq compare names) = List.length names
 
-let render_scan_table_19 () =
+let render_scan_table_nested_help () =
   let header =
     "| surface | upstream | occx module | method | exit/streams \
      | known deviation |\n\
@@ -144,24 +144,24 @@ let render_scan_table_19 () =
           e.S.se_upstream e.S.se_occx
           (S.scan_method_name e.S.se_method)
           e.S.se_exit e.S.se_deviation)
-      scan_entries_19
+      scan_entries_nested_help
   in
   header ^ String.concat "" rows
 
-let scan19_goldens_check () =
+let scan_nested_help_check () =
   [
-    ("64 new scan entries", scan_entry_count_19 = 64);
+    ("64 new scan entries", scan_entry_count_nested_help = 64);
     ("176 scan entries total", scan_entry_count_all = 112 + 64);
     ("scan names unique overall", scan_names_unique_all ());
-    ("6 new categories", List.length scan_categories_19 = 6);
+    ("6 new categories", List.length scan_categories_nested_help = 6);
     ("45 nested-help entries", scan_count_in_category "nested-help" = 45);
     ("8 exec-tests entries", scan_count_in_category "exec-tests" = 8);
     ( "every new entry has upstream and occx module",
       List.for_all
         (fun e -> e.S.se_upstream <> "" && e.S.se_occx <> "")
-        scan_entries_19 );
+        scan_entries_nested_help );
     ( "table renders header plus rows",
       List.length
-        (String.split_on_char '\n' (render_scan_table_19 ()))
-      = scan_entry_count_19 + 3 );
+        (String.split_on_char '\n' (render_scan_table_nested_help ()))
+      = scan_entry_count_nested_help + 3 );
   ]

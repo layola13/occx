@@ -36,10 +36,10 @@
    opencode/Bun semantics, no codex tunnel/auth wording,
    nothing carried verbatim per lion criterion; no link
    to ocaml_opencode_lib.  In-library reuse:
-   Codex_cli_live_primitives Sha256, Codex_cli_round14
+   Codex_cli_codec_hash_primitives Sha256, Codex_cli_crypto_dispatch
    HMAC.  New-write share: 100%. *)
 
-module P = Codex_cli_live_primitives
+module P = Codex_cli_codec_hash_primitives
 
 (* ================= websocket-auth ================= *)
 

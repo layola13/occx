@@ -8,22 +8,22 @@
    plugin_mcp_launch}.rs -- were only transcribed at the
    flag surface through round 20.
 
-   1. TUI cli: Codex_cli_round21_tui_cli -- 22-field
+   1. TUI cli: Codex_cli_tui_options -- 22-field
       inventory (14 skip / 6 visible / 2 flatten),
       InitialApprovalPreset, Deref/wrapper impls,
       mark_tui_args conflicts + auto-review help.
-   2. Startup config: Codex_cli_round21_startup --
+   2. Startup config: Codex_cli_startup_config --
       print_startup_config JSON-line discipline,
       read_startup_config sign-out/recovery tree,
       logout routing, startup_manager identity, error
       constructors, oauth::serve 3-method pipe machine.
-   3. Host/launch: Codex_cli_round21_host_launch --
+   3. Host/launch: Codex_cli_code_mode_host_launch --
       RedactedHostUrlParser + parse_host_url order,
       transport selection, plugin launch order/overwrite
       + windows env casefold, 8-file/9-test inventory.
-   4. Root: Codex_cli_round21_root bin_main_plan_v7
+   4. Root: Codex_cli_flattened_root_plan bin_main_plan_flattened_groups
       (bin/main untouched).
-   5. Scan: Codex_cli_round21_scan adds 40 concrete
+   5. Scan: Codex_cli_scan_registry_flattened adds 40 concrete
       surfaces (264 total in this partition);
       registration only, nothing executed.
 
@@ -34,8 +34,8 @@
    crate-schedule byte identity, Windows/macOS OS-bound
    effects.  Nothing was run live. *)
 
-include Codex_cli_round21_tui_cli
-include Codex_cli_round21_startup
-include Codex_cli_round21_host_launch
-include Codex_cli_round21_root
-include Codex_cli_round21_scan
+include Codex_cli_tui_options
+include Codex_cli_startup_config
+include Codex_cli_code_mode_host_launch
+include Codex_cli_flattened_root_plan
+include Codex_cli_scan_registry_flattened

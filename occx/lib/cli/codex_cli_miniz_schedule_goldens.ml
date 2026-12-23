@@ -14,19 +14,19 @@
    it needs crate-captured vectors, which the hard rule forbids
    producing this round.
 
-   Reuse: in-library only -- Codex_cli_round13_miniz (flush
+   Reuse: in-library only -- Codex_cli_miniz_flush_huffman (flush
    kinds, code-buffer thresholds, byte_golden + verdict),
-   Codex_cli_round12 (tokenisation, miniz_gzip, golden
-   comparator), Codex_cli_live_primitives (stored deflate,
+   Codex_cli_root_interpreter (tokenisation, miniz_gzip, golden
+   comparator), Codex_cli_codec_hash_primitives (stored deflate,
    zlib_encode, crc32/adler32, inflate).  ococ lib/cli.ml,
    lib/platform.ml, lib/http_server.ml and sqrequest/ checked:
    no miniz/flate2 wording, nothing carried verbatim per lion
    criterion; no link to ocaml_opencode_lib.  New-write share:
    100% of this module. *)
 
-module P = Codex_cli_live_primitives
-module R12 = Codex_cli_round12
-module M13 = Codex_cli_round13_miniz
+module P = Codex_cli_codec_hash_primitives
+module Root_interp = Codex_cli_root_interpreter
+module Miniz_flush = Codex_cli_miniz_flush_huffman
 
 (* ================================================================ *)
 (* 1. miniz C-API constant tables (mz_compat / tdefl shape)         *)
@@ -45,16 +45,16 @@ let mz_finish = 4
 let mz_block = 5
 
 let mz_flush_of_kind = function
-  | M13.Flush_none -> mz_no_flush
-  | M13.Flush_partial -> mz_partial_flush
-  | M13.Flush_sync -> mz_sync_flush
-  | M13.Flush_full -> mz_full_flush
-  | M13.Flush_finish -> mz_finish
+  | Miniz_flush.Flush_none -> mz_no_flush
+  | Miniz_flush.Flush_partial -> mz_partial_flush
+  | Miniz_flush.Flush_sync -> mz_sync_flush
+  | Miniz_flush.Flush_full -> mz_full_flush
+  | Miniz_flush.Flush_finish -> mz_finish
 
 let flate2_exposes_flush = function
-  | M13.Flush_partial -> false
-  | M13.Flush_none | M13.Flush_sync | M13.Flush_full
-  | M13.Flush_finish ->
+  | Miniz_flush.Flush_partial -> false
+  | Miniz_flush.Flush_none | Miniz_flush.Flush_sync | Miniz_flush.Flush_full
+  | Miniz_flush.Flush_finish ->
       true
 
 (* Status codes returned across the miniz compat layer; flate2
@@ -274,7 +274,7 @@ let schedule_boundaries tokens flushes =
           }
         in
         (match explicit with
-        | Some M13.Flush_finish ->
+        | Some Miniz_flush.Flush_finish ->
             List.rev
               ({
                  sb_after_token = index;
@@ -287,18 +287,18 @@ let schedule_boundaries tokens flushes =
             go (index + 1) 0 0
               (boundary
                  (match flush with
-                 | M13.Flush_sync -> "sync-flush"
-                 | M13.Flush_full -> "full-flush"
-                 | M13.Flush_partial -> "partial-flush"
-                 | M13.Flush_none -> "explicit-none"
-                 | M13.Flush_finish -> "finish")
-                 (M13.miniz_flush_resets_dictionary flush)
+                 | Miniz_flush.Flush_sync -> "sync-flush"
+                 | Miniz_flush.Flush_full -> "full-flush"
+                 | Miniz_flush.Flush_partial -> "partial-flush"
+                 | Miniz_flush.Flush_none -> "explicit-none"
+                 | Miniz_flush.Flush_finish -> "finish")
+                 (Miniz_flush.miniz_flush_resets_dictionary flush)
               :: acc)
               rest
         | None ->
-            if entries >= M13.miniz_lz_code_buf_entries then
+            if entries >= Miniz_flush.miniz_lz_code_buf_entries then
               go (index + 1) 0 0 (boundary "code-buffer" false :: acc) rest
-            else if input >= M13.miniz_flush_input_threshold then
+            else if input >= Miniz_flush.miniz_flush_input_threshold then
               go (index + 1) 0 0 (boundary "input" false :: acc) rest
             else go (index + 1) entries input acc rest)
   in
@@ -324,40 +324,40 @@ let schedule_bfinal_discipline boundaries =
    definitions -- no match-search or Huffman choice is
    involved, so these goldens are exact, not approximate.
    Compared through the round-13 verdict / round-12 comparator. *)
-let goldens_v2 () : M13.byte_golden list =
+let schedule_goldens () : Miniz_flush.byte_golden list =
   [
     {
-      M13.bg_case = "deflate-stored-empty";
+      Miniz_flush.bg_case = "deflate-stored-empty";
       bg_expected_hex = "010000ffff";
       bg_actual = P.deflate_stored "";
     };
     {
-      M13.bg_case = "deflate-stored-abc";
+      Miniz_flush.bg_case = "deflate-stored-abc";
       bg_expected_hex = "010300fcff616263";
       bg_actual = P.deflate_stored "abc";
     };
     {
-      M13.bg_case = "zlib-header-level0";
+      Miniz_flush.bg_case = "zlib-header-level0";
       bg_expected_hex = "7801";
       bg_actual = zlib_header 0;
     };
     {
-      M13.bg_case = "zlib-header-level2";
+      Miniz_flush.bg_case = "zlib-header-level2";
       bg_expected_hex = "785e";
       bg_actual = zlib_header 2;
     };
     {
-      M13.bg_case = "zlib-header-level6";
+      Miniz_flush.bg_case = "zlib-header-level6";
       bg_expected_hex = "789c";
       bg_actual = zlib_header 6;
     };
     {
-      M13.bg_case = "zlib-header-level9";
+      Miniz_flush.bg_case = "zlib-header-level9";
       bg_expected_hex = "78da";
       bg_actual = zlib_header 9;
     };
     {
-      M13.bg_case = "zlib-stored-abc";
+      Miniz_flush.bg_case = "zlib-stored-abc";
       (* 7801 + stored abc + adler32("abc") = 024d0127 *)
       bg_expected_hex = "7801010300fcff616263024d0127";
       bg_actual =
@@ -371,24 +371,24 @@ let goldens_v2 () : M13.byte_golden list =
                       0xffl)));
     };
     {
-      M13.bg_case = "gzip-header-level9-xfl2";
+      Miniz_flush.bg_case = "gzip-header-level9-xfl2";
       bg_expected_hex = "1f8b08000000000002ff";
       bg_actual = gzip_header 9;
     };
     {
-      M13.bg_case = "gzip-header-level1-xfl4";
+      Miniz_flush.bg_case = "gzip-header-level1-xfl4";
       bg_expected_hex = "1f8b08000000000004ff";
       bg_actual = gzip_header 1;
     };
     {
-      M13.bg_case = "gzip-stored-abc";
+      Miniz_flush.bg_case = "gzip-stored-abc";
       (* header + stored abc + crc32("abc")=352441c2 LE + isize 3 *)
       bg_expected_hex =
         "1f8b08000000000000ff010300fcff616263c241243503000000";
       bg_actual = gzip_stored "abc";
     };
     {
-      M13.bg_case = "crc32-abc";
+      Miniz_flush.bg_case = "crc32-abc";
       bg_expected_hex = "352441c2";
       bg_actual =
         String.init 4 (fun i ->
@@ -400,7 +400,7 @@ let goldens_v2 () : M13.byte_golden list =
                     0xffl)));
     };
     {
-      M13.bg_case = "adler32-abc";
+      Miniz_flush.bg_case = "adler32-abc";
       bg_expected_hex = "024d0127";
       bg_actual =
         String.init 4 (fun i ->
@@ -413,7 +413,7 @@ let goldens_v2 () : M13.byte_golden list =
     };
   ]
 
-let goldens_v2_check () = List.map M13.byte_golden_verdict (goldens_v2 ())
+let schedule_goldens_check () = List.map Miniz_flush.byte_golden_verdict (schedule_goldens ())
 
 (* Round-trip shape over the schedule model inputs (asserted in
    selftest, not run under the hard rule): stored gzip/zlib
@@ -428,7 +428,7 @@ let schedule_model_check () =
     List.init 70000 (fun _ -> Sched_literal)
     @ [ Sched_match 258; Sched_literal ]
   in
-  let boundaries = schedule_boundaries tokens [ (10, M13.Flush_sync) ] in
+  let boundaries = schedule_boundaries tokens [ (10, Miniz_flush.Flush_sync) ] in
   schedule_bfinal_discipline boundaries
   && List.exists (fun b -> b.sb_reason = "sync-flush") boundaries
   && List.exists (fun b -> b.sb_reason = "code-buffer") boundaries

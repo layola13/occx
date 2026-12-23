@@ -1,6 +1,6 @@
 (* Effectful-body semantics for the CLI partition: the decision,
    classification and wording layer of the bodies that dispatch
-   (codex_cli_dispatch.ml) and logic (codex_cli_logic.ml) enter as
+   (codex_cli_dispatch.ml) and logic (codex_cli_subcommand_logic.ml) enter as
    classified inputs.  Live execution backends (TUI rendering,
    app-server transport, HTTP fetch, process spawn, Sentry upload)
    stay with the integrator / owning tracks; every guard order,
@@ -2862,7 +2862,7 @@ let marketplace_list_json ~sources rows =
 
 (* run_upgrade runs the upgrade on a blocking thread with a
    config-layer reload closure; outcome rendering itself lives in
-   codex_cli_logic. *)
+   codex_cli_subcommand_logic. *)
 let marketplace_upgrade_steps =
   [
     "plugins_manager_for_config";

@@ -13,13 +13,13 @@
    signing, no randomness -- matching what a TLS client needs.
 
    Nothing was run live (12h hard rule to 2026-12-24 07:36 CST):
-   minimum compile sanity only.  Reuse: Codex_cli_round14_crypto
-   (bignum extensions, SHA-512), Codex_cli_live_primitives
+   minimum compile sanity only.  Reuse: Codex_cli_cipher_hash_primitives
+   (bignum extensions, SHA-512), Codex_cli_codec_hash_primitives
    (Bignum core, hex); ococ checked, nothing carried verbatim per
    the lion criterion.  New-write share: 100% of this module. *)
 
-module P = Codex_cli_live_primitives
-module C = Codex_cli_round14_crypto
+module P = Codex_cli_codec_hash_primitives
+module C = Codex_cli_cipher_hash_primitives
 module B = P.Bignum
 
 open C

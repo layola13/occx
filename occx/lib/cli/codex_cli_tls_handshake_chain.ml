@@ -1,14 +1,14 @@
 (* Cli round-13 semantics, sections 7-9: TLS record layer +
    handshake framing, X.509 parse + chain verification, and
    HMAC/HKDF/TLS 1.3 key-schedule labels (live execution
-   backend).  Split verbatim from codex_cli_round13.ml
+   backend).  Split verbatim from codex_cli_executable_backend.ml
    (2026-12-23, 2000-line file rule); see that facade for the
    full upstream provenance (baseline 52baeae) and reuse note.
    The small helper prelude below is the original module's,
    repeated so this submodule is self-contained.  No semantic
    change. *)
 
-module P = Codex_cli_live_primitives
+module P = Codex_cli_codec_hash_primitives
 
 let starts_with = P.starts_with
 let lowercase = String.lowercase_ascii

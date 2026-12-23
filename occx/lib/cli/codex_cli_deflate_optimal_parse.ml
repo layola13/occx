@@ -34,11 +34,11 @@
       cost-model arithmetic, and optimal-vs-lazy size order.
       No golden claims byte identity with a live crate run.
 
-   Reuse: in-library only -- Codex_cli_round12 (miniz params,
+   Reuse: in-library only -- Codex_cli_root_interpreter (miniz params,
    probe table, lazy tokeniser, tokens_execute),
-   Codex_cli_round15_miniz (zlib/gzip headers, flush/status
-   tables), Codex_cli_longtail (dynamic/fixed block emitters,
-   block-size boundary), Codex_cli_live_primitives (bit
+   Codex_cli_miniz_schedule_goldens (zlib/gzip headers, flush/status
+   tables), Codex_cli_tls_deflate_sandbox (dynamic/fixed block emitters,
+   block-size boundary), Codex_cli_codec_hash_primitives (bit
    writer, stored/fixed deflate, inflate, crc32/adler32,
    length/dist code tables).  ococ lib/cli.ml, lib/platform.ml,
    lib/http_server.ml and sqrequest/ checked: opencode/Bun
@@ -46,10 +46,10 @@
    verbatim per lion criterion; no link to
    ocaml_opencode_lib.  New-write share: 100% of this module. *)
 
-module P = Codex_cli_live_primitives
-module L = Codex_cli_longtail
-module R12 = Codex_cli_round12
-module M15 = Codex_cli_round15_miniz
+module P = Codex_cli_codec_hash_primitives
+module L = Codex_cli_tls_deflate_sandbox
+module Root_interp = Codex_cli_root_interpreter
+module Miniz_schedule = Codex_cli_miniz_schedule_goldens
 
 (* ================================================================ *)
 (* 1. Exact bit-cost model                                          *)
@@ -135,10 +135,10 @@ let choose_block_by_cost ~data_len ~static_bits ~dynamic_bits =
    exactly like a probe budget, newest first. *)
 let matches_at ?(max_candidates = 4096) data i =
   let n = String.length data in
-  if i + R12.miniz_min_match > n then []
+  if i + Root_interp.miniz_min_match > n then []
   else begin
-    let max_len = min R12.miniz_max_match (n - i) in
-    let earliest = max 0 (i - R12.miniz_dict_size) in
+    let max_len = min Root_interp.miniz_max_match (n - i) in
+    let earliest = max 0 (i - Root_interp.miniz_dict_size) in
     let best_by_length = Array.make (max_len + 1) 0 in
     let candidates = ref 0 in
     let j = ref (i - 1) in
@@ -156,14 +156,14 @@ let matches_at ?(max_candidates = 4096) data i =
            following position are accounted for.  Newest
            candidate first means the first distance recorded
            for a length is the nearest. *)
-        for l = R12.miniz_min_match to !len do
+        for l = Root_interp.miniz_min_match to !len do
           if best_by_length.(l) = 0 then best_by_length.(l) <- i - !j
         done
       end;
       decr j
     done;
     let acc = ref [] in
-    for l = max_len downto R12.miniz_min_match do
+    for l = max_len downto Root_interp.miniz_min_match do
       if best_by_length.(l) <> 0 then acc := (l, best_by_length.(l)) :: !acc
     done;
     !acc
@@ -236,8 +236,8 @@ let token_frequencies tokens =
 let optimal_parse_dynamic data =
   let first_tokens, _ = optimal_parse_fixed data in
   let lit_freq, dist_freq = token_frequencies first_tokens in
-  let lit_lengths = Codex_cli_round13_miniz.miniz_code_lengths ~max_bits:15 lit_freq in
-  let dist_lengths = Codex_cli_round13_miniz.miniz_code_lengths ~max_bits:15 dist_freq in
+  let lit_lengths = Codex_cli_miniz_flush_huffman.miniz_code_lengths ~max_bits:15 lit_freq in
+  let dist_lengths = Codex_cli_miniz_flush_huffman.miniz_code_lengths ~max_bits:15 dist_freq in
   (* Symbols the first parse never used get no code; the
      re-parse must still be able to emit any literal, so
      unused literals are priced at the maximum length rather
@@ -258,7 +258,7 @@ let optimal_parse_dynamic data =
    lengths.  Never negative: the DP explores every token
    stream the lazy parse could emit. *)
 let lazy_vs_optimal_gap data =
-  let lazy_tokens = R12.miniz_tokenize ~level:6 data in
+  let lazy_tokens = Root_interp.miniz_tokenize ~level:6 data in
   let _optimal_tokens, optimal_bits = optimal_parse_fixed data in
   match fixed_tokens_cost lazy_tokens with
   | Some lazy_bits -> lazy_bits - optimal_bits
@@ -352,10 +352,10 @@ let deflate_by_level ~level data =
         P.bw_finish bw
       end
   | Strategy_stored | Strategy_greedy_static | Strategy_lazy_dynamic ->
-      R12.miniz_deflate ~level:(max 0 (min 9 level)) data
+      Root_interp.miniz_deflate ~level:(max 0 (min 9 level)) data
 
 let zlib_by_level ~level data =
-  M15.zlib_header level ^ deflate_by_level ~level data
+  Miniz_schedule.zlib_header level ^ deflate_by_level ~level data
   ^
   let adler = P.adler32 data in
   String.init 4 (fun i ->
@@ -366,8 +366,8 @@ let zlib_by_level ~level data =
               0xffl)))
 
 let gzip_by_level ~level data =
-  M15.gzip_header level ^ deflate_by_level ~level data
-  ^ M15.gzip_trailer data
+  Miniz_schedule.gzip_header level ^ deflate_by_level ~level data
+  ^ Miniz_schedule.gzip_trailer data
 
 (* ================================================================ *)
 (* 4. Goldens (hand-derived; no crate capture)                      *)
@@ -387,10 +387,10 @@ let deflate_goldens () =
     ("stored-abc", hex (P.deflate_stored "abc"), "010300fcff616263");
     ( "zlib-stored-empty",
       hex (zlib_by_level ~level:0 ""),
-      hex (M15.zlib_header 0) ^ "010000ffff00000001" );
+      hex (Miniz_schedule.zlib_header 0) ^ "010000ffff00000001" );
     ( "gzip-stored-empty",
       hex (gzip_by_level ~level:0 ""),
-      hex (M15.gzip_header 0) ^ "010000ffff0000000000000000" );
+      hex (Miniz_schedule.gzip_header 0) ^ "010000ffff0000000000000000" );
     ( "level-strategies",
       String.concat ","
         (List.map
@@ -449,7 +449,7 @@ let deflate_goldens_check () =
         List.for_all
           (fun data ->
             let tokens, _bits = optimal_parse_fixed data in
-            R12.tokens_execute tokens = Ok data)
+            Root_interp.tokens_execute tokens = Ok data)
           samples );
       ( "uber-not-larger-than-lazy-stream",
         let data = List.nth samples 4 in

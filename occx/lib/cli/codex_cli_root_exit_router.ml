@@ -3,7 +3,7 @@
    to 2026-12-24 07:36 CST).
 
    Deepens the round-15 registered long tail item "bin/main
-   actual rewiring to bin_main_plan_v2 + integrator effect
+   actual rewiring to bin_main_plan_body_specs + integrator effect
    bodies themselves".  bin/main remains integrator-owned and
    untouched; what lands here is the executable form of the
    plan, so the integrator's remaining work is literally
@@ -38,11 +38,11 @@
    exercised only through hand-derived goldens over injected
    printers/runners in the selftest, not run this round.
 
-   Reuse: in-library only -- Codex_cli_round16_live (spawn
+   Reuse: in-library only -- Codex_cli_process_terminal_bodies (spawn
    bodies, exit-status rendering, PATH resolution),
-   Codex_cli_round15_root (driver sequence, arm body specs,
-   exit mappings), Codex_cli_round14_root (wiring manifest),
-   Codex_cli_round13 (run_main driver, anyhow shape),
+   Codex_cli_root_body_plan (driver sequence, arm body specs,
+   exit mappings), Codex_cli_dispatch_arms (wiring manifest),
+   Codex_cli_executable_backend (run_main driver, anyhow shape),
    Codex_cli_dispatch (subcommand inventory/wording),
    Codex_cli_bundle_update (update wording cross-check).
    ococ lib/cli.ml checked: opencode entry semantics, no
@@ -50,9 +50,9 @@
    per lion criterion; no link to ocaml_opencode_lib.
    New-write share: 100% of this module. *)
 
-module R13 = Codex_cli_round13
-module R15 = Codex_cli_round15_root
-module LIVE = Codex_cli_round16_live
+module Exec_backend = Codex_cli_executable_backend
+module Root_body_plan = Codex_cli_root_body_plan
+module LIVE = Codex_cli_process_terminal_bodies
 module D = Codex_cli_dispatch
 
 (* ================================================================ *)
@@ -106,7 +106,7 @@ type exit_effects = {
 type handle_exit_outcome =
   | Handle_ok
   | Handle_fatal_exit_1 (* flush done; driver exits 1 *)
-  | Handle_error of R13.anyhow_error
+  | Handle_error of Exec_backend.anyhow_error
 
 (* run_update_action body.  Daemon variant first: it needs
    the launching executable and never prints the blank line.
@@ -121,7 +121,7 @@ let run_update_action effects action =
   | Update_daemon command_args -> (
       match effects.ee_cli_executable with
       | None ->
-          Handle_error (R13.anyhow "Cannot locate the launching Codex CLI")
+          Handle_error (Exec_backend.anyhow "Cannot locate the launching Codex CLI")
       | Some executable ->
           effects.ee_print_out "Updating the local background server...";
           let spec =
@@ -132,7 +132,7 @@ let run_update_action effects action =
             }
           in
           (match effects.ee_spawn_status spec with
-           | Error msg -> Handle_error (R13.anyhow msg)
+           | Error msg -> Handle_error (Exec_backend.anyhow msg)
            | Ok status ->
                if LIVE.exit_status_success status then begin
                  effects.ee_print_out "Relaunch Codex to reconnect.";
@@ -140,7 +140,7 @@ let run_update_action effects action =
                end
                else
                  Handle_error
-                   (R13.anyhow (LIVE.daemon_update_failure_message status))))
+                   (Exec_backend.anyhow (LIVE.daemon_update_failure_message status))))
   | Update_package_manager ua -> begin
       effects.ee_print_out "";
       effects.ee_print_out
@@ -174,10 +174,10 @@ let run_update_action effects action =
                ~args:ua.ua_args)
       in
       match spec_result with
-      | Error msg -> Handle_error (R13.anyhow msg)
+      | Error msg -> Handle_error (Exec_backend.anyhow msg)
       | Ok spec -> (
           match effects.ee_spawn_status spec with
-          | Error msg -> Handle_error (R13.anyhow msg)
+          | Error msg -> Handle_error (Exec_backend.anyhow msg)
           | Ok status ->
               if LIVE.exit_status_success status then begin
                 effects.ee_print_out
@@ -187,7 +187,7 @@ let run_update_action effects action =
               end
               else
                 Handle_error
-                  (R13.anyhow
+                  (Exec_backend.anyhow
                      (LIVE.update_failure_message
                         ~command_str:ua.ua_command_str status)))
     end
@@ -212,7 +212,7 @@ let handle_app_exit effects info =
   if is_fatal then
     match effects.ee_flush_out () with
     | Ok () -> Handle_fatal_exit_1
-    | Error msg -> Handle_error (R13.anyhow msg)
+    | Error msg -> Handle_error (Exec_backend.anyhow msg)
   else
     match info.ae_update_action with
     | None -> Handle_ok
@@ -320,7 +320,7 @@ let finish_tui = function
    Validation rejects out-of-order, duplicated and unknown
    steps, and any step after a fatal short-circuit marker. *)
 let driver_step_numbers =
-  List.map fst R15.driver_sequence
+  List.map fst Root_body_plan.driver_sequence
 
 let validate_driver_trace trace =
   let rec go last = function
@@ -351,17 +351,17 @@ let driver_trace_complete trace =
    round-13 default. *)
 type arm_body = {
   ab_subcommand : D.subcommand;
-  ab_async : R15.async_shape;
-  ab_run : unit -> (unit, R13.anyhow_error) result;
+  ab_async : Root_body_plan.async_shape;
+  ab_run : unit -> (unit, Exec_backend.anyhow_error) result;
 }
 
 type arm_router = { ar_bodies : arm_body list }
 
 let async_shape_name = function
-  | R15.Sync_body -> "sync"
-  | R15.Async_body -> "async"
-  | R15.Deferred_tui -> "deferred-tui"
-  | R15.Process_exit -> "process-exit"
+  | Root_body_plan.Sync_body -> "sync"
+  | Root_body_plan.Async_body -> "async"
+  | Root_body_plan.Deferred_tui -> "deferred-tui"
+  | Root_body_plan.Process_exit -> "process-exit"
 
 let make_arm_router bodies =
   let rec check seen = function
@@ -373,8 +373,8 @@ let make_arm_router bodies =
         else
           match
             List.find_opt
-              (fun spec -> spec.R15.bs_subcommand = body.ab_subcommand)
-              R15.arm_body_specs
+              (fun spec -> spec.Root_body_plan.bs_subcommand = body.ab_subcommand)
+              Root_body_plan.arm_body_specs
           with
           | None ->
               (* Cli-owned arms have no integrator spec; they
@@ -382,14 +382,14 @@ let make_arm_router bodies =
                  still be registered here for uniformity. *)
               check (name :: seen) rest
           | Some spec ->
-              if spec.R15.bs_async <> body.ab_async then
+              if spec.Root_body_plan.bs_async <> body.ab_async then
                 Error
                   (Printf.sprintf
                      "arm `codex %s` async shape %s does not match \
                       specification %s"
                      name
                      (async_shape_name body.ab_async)
-                     (async_shape_name spec.R15.bs_async))
+                     (async_shape_name spec.Root_body_plan.bs_async))
               else check (name :: seen) rest
   in
   check [] bodies
@@ -401,7 +401,7 @@ let router_dispatch router subcommand =
       router.ar_bodies
   with
   | Some body -> body.ab_run ()
-  | None -> Error (R13.not_wired_error subcommand)
+  | None -> Error (Exec_backend.not_wired_error subcommand)
 
 let router_registered_names router =
   List.map
@@ -409,26 +409,26 @@ let router_registered_names router =
     router.ar_bodies
 
 let router_missing_arms router =
-  R15.arm_body_specs
+  Root_body_plan.arm_body_specs
   |> List.filter (fun spec ->
          not
            (List.exists
-              (fun body -> body.ab_subcommand = spec.R15.bs_subcommand)
+              (fun body -> body.ab_subcommand = spec.Root_body_plan.bs_subcommand)
               router.ar_bodies))
-  |> List.map (fun spec -> D.subcommand_name spec.R15.bs_subcommand)
+  |> List.map (fun spec -> D.subcommand_name spec.Root_body_plan.bs_subcommand)
 
 (* ================================================================ *)
 (* 5. bin/main plan v3                                              *)
 (* ================================================================ *)
 
-let bin_main_plan_v3 ~os ~version_line =
-  R15.bin_main_plan_v2 ~os ~version_line
+let bin_main_plan_exit_router ~os ~version_line =
+  Root_body_plan.bin_main_plan_body_specs ~os ~version_line
   @ [
       "handle_app_exit / run_update_action bodies: \
-       Round16.handle_app_exit over Round16_live spawn";
-      "arm bodies registered through Round16.make_arm_router \
+       Executable_bodies_tls.handle_app_exit over Codex_cli_process_terminal_bodies spawn";
+      "arm bodies registered through Executable_bodies_tls.make_arm_router \
        (spec-checked); missing arms keep the not-wired error";
-      "driver trace validated against Round15.driver_sequence \
+      "driver trace validated against P521_miniz_platform.driver_sequence \
        before exit-code mapping";
     ]
 
@@ -540,11 +540,11 @@ let root_goldens () =
       string_of_int
         (List.length
            (router_missing_arms { ar_bodies = [] })),
-      string_of_int (List.length R15.arm_body_specs) );
+      string_of_int (List.length Root_body_plan.arm_body_specs) );
     ( "plan-v3-extends-v2",
       string_of_bool
-        (List.length (bin_main_plan_v3 ~os:"linux" ~version_line:"v")
-         = List.length (R15.bin_main_plan_v2 ~os:"linux" ~version_line:"v")
+        (List.length (bin_main_plan_exit_router ~os:"linux" ~version_line:"v")
+         = List.length (Root_body_plan.bin_main_plan_body_specs ~os:"linux" ~version_line:"v")
            + 3),
       "true" );
   ]

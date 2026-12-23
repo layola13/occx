@@ -59,11 +59,11 @@
    lib/blob_store.ml -- none carries codex update/daemon/plugin
    wording or presentation order, so per lion's criterion nothing
    is carried verbatim from ococ.  In-library reuse instead:
-   update-action tables + spawn plan from Codex_cli_effects,
+   update-action tables + spawn plan from Codex_cli_effect_decisions,
    archive-verification / bundle-error taxonomy from
    Codex_cli_feedback_bundle, doctor updates check from
-   Codex_doctor, exit classes from Codex_cli_logic, JSON escaping
-   from Codex_cli_effects.json_escape.  New-write share: 100% of
+   Codex_doctor, exit classes from Codex_cli_subcommand_logic, JSON escaping
+   from Codex_cli_effect_decisions.json_escape.  New-write share: 100% of
    this file. *)
 
 (* ============================================================ *)
@@ -131,7 +131,7 @@ let presentation_anyhow_error ~prior chain =
   {
     lines = prior @ List.map stderr_line (anyhow_error_lines chain);
     exit_code =
-      Codex_cli_logic.exit_code_of_class Codex_cli_logic.Exit_anyhow_error;
+      Codex_cli_subcommand_logic.exit_code_of_class Codex_cli_subcommand_logic.Exit_anyhow_error;
   }
 
 let clap_error_exit = 2
@@ -316,7 +316,7 @@ let download_trigger_inventory =
    method (tui get_update_action); undetected bails with
    "Could not detect the Codex installation method. Please
    update manually: https://developers.openai.com/codex/cli/".
-   Both wordings live in Codex_cli_effects
+   Both wordings live in Codex_cli_effect_decisions
    (update_command_debug_message /
    update_command_unknown_install_message). *)
 type update_command_outcome =
@@ -324,7 +324,7 @@ type update_command_outcome =
   | Update_unknown_install
   | Update_cli_failed of string list
       (* run_update_action error chain *)
-  | Update_cli_ok_daemon_skipped of Codex_cli_effects.daemon_update_skip
+  | Update_cli_ok_daemon_skipped of Codex_cli_effect_decisions.daemon_update_skip
   | Update_cli_ok_no_pending_daemon
   | Update_cli_ok_daemon_failed of string list
       (* daemon-half error chain, before the retry context *)
@@ -336,7 +336,7 @@ type update_command_outcome =
       "Skipping the background server update because ..."
       line prints to stderr BEFORE the CLI update banner.
       Priority: workload identity > CODEX_ACCESS_TOKEN >
-      CODEX_EXEC_SERVER_URL (Codex_cli_effects.daemon_update_skip).
+      CODEX_EXEC_SERVER_URL (Codex_cli_effect_decisions.daemon_update_skip).
    2. With no skip, CliUpdate::pending() is awaited BEFORE the
       CLI update runs (a standalone CLI update can replace a
       legacy daemon's pin marker, so eligibility is captured
@@ -367,13 +367,13 @@ type update_command_outcome =
 let update_presentation ~skip ~cmd_str = function
   | Update_debug_build ->
       presentation_anyhow_error ~prior:[]
-        [ Codex_cli_effects.update_command_debug_message ]
+        [ Codex_cli_effect_decisions.update_command_debug_message ]
   | Update_unknown_install ->
       presentation_anyhow_error ~prior:[]
-        [ Codex_cli_effects.update_command_unknown_install_message ]
+        [ Codex_cli_effect_decisions.update_command_unknown_install_message ]
   | Update_cli_failed chain ->
       let prior =
-        (match Codex_cli_effects.daemon_update_skip_message skip with
+        (match Codex_cli_effect_decisions.daemon_update_skip_message skip with
         | Some message -> [ stderr_line message ]
         | None -> [])
         @ [
@@ -384,7 +384,7 @@ let update_presentation ~skip ~cmd_str = function
       presentation_anyhow_error ~prior chain
   | Update_cli_ok_daemon_skipped skip ->
       presentation_ok
-        ((match Codex_cli_effects.daemon_update_skip_message skip with
+        ((match Codex_cli_effect_decisions.daemon_update_skip_message skip with
          | Some message -> [ stderr_line message ]
          | None -> [])
         @ [
@@ -409,9 +409,9 @@ let update_presentation ~skip ~cmd_str = function
             stdout_line (Printf.sprintf "Updating Codex via `%s`..." cmd_str);
             stdout_line "";
             stdout_line "🎉 Update ran successfully! Please restart Codex.";
-            stderr_line Codex_cli_effects.daemon_update_progress_message;
+            stderr_line Codex_cli_effect_decisions.daemon_update_progress_message;
           ]
-        (Codex_cli_effects.daemon_update_failure_context :: chain)
+        (Codex_cli_effect_decisions.daemon_update_failure_context :: chain)
   | Update_cli_ok_daemon_done message ->
       presentation_ok
         ([
@@ -419,7 +419,7 @@ let update_presentation ~skip ~cmd_str = function
            stdout_line (Printf.sprintf "Updating Codex via `%s`..." cmd_str);
            stdout_line "";
            stdout_line "🎉 Update ran successfully! Please restart Codex.";
-           stderr_line Codex_cli_effects.daemon_update_progress_message;
+           stderr_line Codex_cli_effect_decisions.daemon_update_progress_message;
          ]
         @ match message with
           | Some message -> [ stdout_line message ]
@@ -437,7 +437,7 @@ let update_presentation ~skip ~cmd_str = function
    no relaunch line), else "Relaunch Codex to reconnect.".
    A missing launching executable bails "Cannot locate the
    launching Codex CLI" before any banner.  Plan tables:
-   Codex_cli_effects.handle_app_exit_plan / updater_spawn_plan. *)
+   Codex_cli_effect_decisions.handle_app_exit_plan / updater_spawn_plan. *)
 let daemon_action_failure_message status =
   Printf.sprintf "Daemon update failed with status %s" status
 
@@ -473,15 +473,15 @@ type daemon_update_output = {
 
 let daemon_update_output_json output =
   let opt = function
-    | Some value -> "\"" ^ Codex_cli_effects.json_escape value ^ "\""
+    | Some value -> "\"" ^ Codex_cli_effect_decisions.json_escape value ^ "\""
     | None -> "null"
   in
   Printf.sprintf
     "{\"status\":\"%s\",\"managedCodexPath\":\"%s\",\"installedVersion\":%s,\"runningVersion\":%s,\"message\":\"%s\"}"
     (daemon_update_status_wire output.status)
-    (Codex_cli_effects.json_escape output.managed_codex_path)
+    (Codex_cli_effect_decisions.json_escape output.managed_codex_path)
     (opt output.installed_version) (opt output.running_version)
-    (Codex_cli_effects.json_escape output.message)
+    (Codex_cli_effect_decisions.json_escape output.message)
 
 (* The three restart-outcome messages (manual_update::run) and
    the unsupported / pinned / migrated messages.  Status is
@@ -1344,7 +1344,7 @@ let plugin_add_steps ~remote =
    "No plugins found in marketplace `{name}`." / "No
    marketplace plugins found.".  BrokenPipe during render or
    flush is success exit 0.  Table/JSON renderers:
-   Codex_cli_effects.render_plugin_list_human / plugin_list_json. *)
+   Codex_cli_effect_decisions.render_plugin_list_human / plugin_list_json. *)
 let plugin_list_fetch_warning err =
   Printf.sprintf "Warning: failed to list remote marketplace plugins: %s" err
 
@@ -1434,7 +1434,7 @@ let marketplace_upgrade_presentation ~json ~marketplace_name outcome =
       "["
       ^ String.concat ","
           (List.map
-             (fun v -> "\"" ^ Codex_cli_effects.json_escape v ^ "\"")
+             (fun v -> "\"" ^ Codex_cli_effect_decisions.json_escape v ^ "\"")
              values)
       ^ "]"
     in

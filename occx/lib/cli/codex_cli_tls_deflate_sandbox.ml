@@ -44,12 +44,12 @@
    and lib/http_server.ml checked -- Bun/opencode semantics, no
    codex backend-selection, sandbox-policy or app-server wording;
    per the lion criterion nothing is carried verbatim.
-   In-library reuse: Codex_cli_live_primitives (LZ77, bit writer,
+   In-library reuse: Codex_cli_codec_hash_primitives (LZ77, bit writer,
    canonical codes, crc/adler, seatbelt policy shape, DACL
    evaluation, helper roots, URL parse), Codex_cli_dispatch
    (subcommand inventory).  New-write share: 100% of this module. *)
 
-module P = Codex_cli_live_primitives
+module P = Codex_cli_codec_hash_primitives
 module D = Codex_cli_dispatch
 
 let starts_with = P.starts_with

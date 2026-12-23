@@ -1,16 +1,16 @@
 (* Cli round-13 semantics, sections 1-6: precision corners,
    main() prologue, executable root driver, helper mains, daemon
    entry and remote-control entry.  Split verbatim from
-   codex_cli_round13.ml (2026-12-23, 2000-line file rule); see
+   codex_cli_executable_backend.ml (2026-12-23, 2000-line file rule); see
    that facade for the full upstream provenance (baseline
    52baeae) and reuse note.  No semantic change. *)
 
-module P = Codex_cli_live_primitives
+module P = Codex_cli_codec_hash_primitives
 module D = Codex_cli_dispatch
 module A0 = Codex_arg0
 module Clap = Codex_clap
 module Spec = Codex_cli_spec
-module LB = Codex_cli_live_bodies
+module Daemon_bodies = Codex_cli_daemon_helper_bodies
 
 let starts_with = P.starts_with
 let lowercase = String.lowercase_ascii
@@ -763,7 +763,7 @@ let launcher_frame_cap = 16 * 1024 * 1024
 
 let launcher_ready_frame ~id =
   Printf.sprintf "{\"version\":%d,\"ready\":true,\"id\":%s}"
-    launcher_protocol_version (LB.json_string id)
+    launcher_protocol_version (Daemon_bodies.json_string id)
 
 type launcher_frame_class =
   | Launcher_frame_ok of string
@@ -775,7 +775,7 @@ let launcher_classify_frame ~expected_id frame =
   if String.length frame > launcher_frame_cap then
     Launcher_frame_too_large (String.length frame)
   else if contains frame "\"error\"" then Launcher_frame_error frame
-  else if contains frame ("\"id\":" ^ LB.json_string expected_id) then
+  else if contains frame ("\"id\":" ^ Daemon_bodies.json_string expected_id) then
     Launcher_frame_ok frame
   else Launcher_frame_bad_id
 
@@ -957,7 +957,7 @@ type daemon_effects = {
     yes:bool -> (string option, anyhow_error) result;
   de_update_public : unit -> (string option, anyhow_error) result;
   de_run_pid_update_loop : restore_release:bool -> (unit, anyhow_error) result;
-  de_remote_control : LB.remote_control_mode -> (string, anyhow_error) result;
+  de_remote_control : Daemon_bodies.remote_control_mode -> (string, anyhow_error) result;
   de_record_telemetry : string -> (unit, anyhow_error) result -> unit;
   de_print_line : string -> unit;
   de_build_updater_factory : unit -> (unit, anyhow_error) result;
@@ -986,9 +986,9 @@ let run_daemon_command effects command =
   | Daemon_start _ | Daemon_restart _ | Daemon_stop | Daemon_version ->
       print_json (effects.de_lifecycle command)
   | Daemon_enable_remote_control ->
-      print_json (effects.de_remote_control LB.Rc_enabled)
+      print_json (effects.de_remote_control Daemon_bodies.Rc_enabled)
   | Daemon_disable_remote_control ->
-      print_json (effects.de_remote_control LB.Rc_disabled)
+      print_json (effects.de_remote_control Daemon_bodies.Rc_disabled)
   | Daemon_update_from_cli { yes } ->
       let result = effects.de_update_from_cli ~yes in
       effects.de_record_telemetry "this_cli"

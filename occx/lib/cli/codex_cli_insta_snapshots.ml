@@ -40,7 +40,7 @@
    checked -- opencode shapes, no insta/codex snapshot
    wording, nothing carried verbatim per lion criterion;
    no link to ocaml_opencode_lib.  In-library reuse:
-   Codex_cli_round17_goldens (verdict classifier).
+   Codex_cli_capture_goldens (verdict classifier).
    New-write share: 100% (fixture bytes are upstream
    data copied 1:1 per the copy rule). *)
 
@@ -996,7 +996,7 @@ let snap_verdict sg rendered_body =
         in
         go 0
 
-let goldens18_check () =
+let insta_snapshots_check () =
   [
     ("27 snap goldens", snap_golden_count = 27);
     ( "snap byte total",

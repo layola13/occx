@@ -16,24 +16,24 @@ line-by-line.
 - [x] `codex-rs/arg0/src/janitor_tests.rs` (test) -> codex_arg0.ml
 - [x] `codex-rs/arg0/src/lib.rs` (src) -> codex_arg0.ml
 - [x] `codex-rs/arg0/src/linux_startup_env.rs` (src) -> codex_arg0.ml
-- [x] `codex-rs/cli/src/app_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/app_server_proxy.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/bin/logs_client.rs` (src) -> codex_cli_logic.ml (Args/filter/timestamp/format_row surface; SQLite tail loop is protocol-track state DB wiring)
-- [x] `codex-rs/cli/src/cloud_config.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/config_override_args.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/config_override_args_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/daemon_install.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/daemon_install_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/daemon_telemetry.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/daemon_update_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/debug_sandbox.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/debug_sandbox/cloud_config.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/debug_sandbox/cloud_config_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/debug_sandbox/pid_tracker.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/debug_sandbox/seatbelt.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/desktop_app/mac.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/desktop_app/mod.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/desktop_app/windows.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/app_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/app_server_proxy.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/bin/logs_client.rs` (src) -> codex_cli_subcommand_logic.ml (Args/filter/timestamp/format_row surface; SQLite tail loop is protocol-track state DB wiring)
+- [x] `codex-rs/cli/src/cloud_config.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/config_override_args.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/config_override_args_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/daemon_install.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/daemon_install_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/daemon_telemetry.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/daemon_update_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/debug_sandbox.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/debug_sandbox/cloud_config.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/debug_sandbox/cloud_config_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/debug_sandbox/pid_tracker.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/debug_sandbox/seatbelt.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/desktop_app/mac.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/desktop_app/mod.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/desktop_app/windows.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
 - [x] `codex-rs/cli/src/doctor.rs` (src) -> codex_doctor.ml (+spec flags)
 - [x] `codex-rs/cli/src/doctor/auth_tests.rs` (test) -> codex_doctor.ml (+spec flags)
 - [x] `codex-rs/cli/src/doctor/background.rs` (src) -> codex_doctor.ml (+spec flags)
@@ -66,50 +66,50 @@ line-by-line.
 - [x] `codex-rs/cli/src/doctor/windows_dev_drive.rs` (src) -> codex_doctor.ml (+spec flags)
 - [x] `codex-rs/cli/src/doctor/windows_dev_drive_tests.rs` (test) -> codex_doctor.ml (+spec flags)
 - [x] `codex-rs/cli/src/exec_args_tests.rs` (test) -> codex_cli_spec.ml + codex_cli_parse.ml
-- [x] `codex-rs/cli/src/exec_server_args_tests.rs` (test) -> codex_cli_spec.ml / codex_cli_logic.ml
-- [x] `codex-rs/cli/src/exit_status.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/git_credential.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/exec_server_args_tests.rs` (test) -> codex_cli_spec.ml / codex_cli_subcommand_logic.ml
+- [x] `codex-rs/cli/src/exit_status.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/git_credential.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
 - [x] `codex-rs/cli/src/lib.rs` (src) -> codex_cli_spec.ml (sandbox command)
-- [x] `codex-rs/cli/src/login.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/login_status_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/login_storage_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/login.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/login_status_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/login_storage_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
 - [x] `codex-rs/cli/src/main.rs` (src) -> codex_cli_spec.ml + codex_clap.ml + codex_completion.ml
-- [x] `codex-rs/cli/src/marketplace_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/mcp_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/mcp_cmd_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/mcp_login.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/mcp_login_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/migrate_nfs_db.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/migrate_rollouts.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/plugin_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/plugin_cmd_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/queue_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/remote_control_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/sandbox_setup.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/sandbox_uninstall.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/shared_sandbox_launcher.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/state_db_recovery.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/cli/src/wsl_paths.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_logic.ml (wording/logic)
-- [x] `codex-rs/exec/src/approval_warning.rs` (src) -> codex_exec_logic.ml
+- [x] `codex-rs/cli/src/marketplace_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/mcp_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/mcp_cmd_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/mcp_login.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/mcp_login_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/migrate_nfs_db.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/migrate_rollouts.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/plugin_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/plugin_cmd_tests.rs` (test) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/queue_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/remote_control_cmd.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/sandbox_setup.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/sandbox_uninstall.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/shared_sandbox_launcher.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/state_db_recovery.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/cli/src/wsl_paths.rs` (src) -> codex_cli_spec.ml (flags) + codex_cli_subcommand_logic.ml (wording/logic)
+- [x] `codex-rs/exec/src/approval_warning.rs` (src) -> codex_exec_run_logic.ml
 - [x] `codex-rs/exec/src/cli.rs` (src) -> codex_cli_spec.ml + codex_cli_parse.ml
 - [x] `codex-rs/exec/src/cli_tests.rs` (test) -> codex_cli_spec.ml + codex_cli_parse.ml
-- [x] `codex-rs/exec/src/conversation_options.rs` (src) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/daybreak.rs` (src) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/event_processor.rs` (src) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/event_processor_with_human_output.rs` (src) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/event_processor_with_human_output_tests.rs` (test) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/event_processor_with_jsonl_output.rs` (src) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/event_processor_with_jsonl_output_tests.rs` (test) -> codex_exec_logic.ml
+- [x] `codex-rs/exec/src/conversation_options.rs` (src) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/daybreak.rs` (src) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/event_processor.rs` (src) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/event_processor_with_human_output.rs` (src) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/event_processor_with_human_output_tests.rs` (test) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/event_processor_with_jsonl_output.rs` (src) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/event_processor_with_jsonl_output_tests.rs` (test) -> codex_exec_run_logic.ml
 - [x] `codex-rs/exec/src/exec_events.rs` (src) -> codex_exec_events.ml
-- [x] `codex-rs/exec/src/launch_flags.rs` (src) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/lib.rs` (src) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/lib_tests.rs` (test) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/main.rs` (src) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/main_tests.rs` (test) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/mcp_log_filter.rs` (src) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/remote.rs` (src) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/remote_tests.rs` (test) -> codex_exec_logic.ml
-- [x] `codex-rs/exec/src/worktree.rs` (src) -> codex_exec_logic.ml
+- [x] `codex-rs/exec/src/launch_flags.rs` (src) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/lib.rs` (src) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/lib_tests.rs` (test) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/main.rs` (src) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/main_tests.rs` (test) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/mcp_log_filter.rs` (src) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/remote.rs` (src) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/remote_tests.rs` (test) -> codex_exec_run_logic.ml
+- [x] `codex-rs/exec/src/worktree.rs` (src) -> codex_exec_run_logic.ml
 
 ## Flattened flag-definition sources (outside the three dirs)
 
@@ -172,7 +172,7 @@ login/dialogue testing, wording/logic transcribed from upstream
    app-server (non-multiple) and requires="startup_mode" resolution
    for startup_client_info (app-server/src/{plugin_mcp_launch,
    startup_config}.rs).  into_settings validation transcribed in
-   codex_cli_logic plugin_mcp_launch_settings (PluginId::parse,
+   codex_cli_subcommand_logic plugin_mcp_launch_settings (PluginId::parse,
    server-name, absolute-path, duplicate command/env errors,
    launch-env JSON validation).
 2. exec_events typed payloads: WebSearchAction
@@ -432,7 +432,7 @@ registered version-skew known diff.  STUB markers in lib/cli code:
 
 ## Round-4 effectful-body semantics (2026-12-23, no-network/no-debug)
 
-New module codex_cli_effects.ml (2,885 lines) + dune module entry;
+New module codex_cli_effect_decisions.ml (2,885 lines) + dune module entry;
 minimum compile sanity only (dune build -j 2
 occx/lib/cli/codex_cli_parse.cma, ok after waiting out a sibling
 track's build lock), no tests run, no network, login/dialogue or
@@ -600,7 +600,7 @@ lib/cli (19,354 -> 20,457 .ml lines), STUB markers still 0.
   codex-home), standalone app-server AppServerArgs
   (--session-source default vscode; differs from `codex
   app-server`, which hardcodes VSCode upstream).
-- [x] Exit-code classification table (codex_cli_logic.ml):
+- [x] Exit-code classification table (codex_cli_subcommand_logic.ml):
   clap 2 / help+version 0 / anyhow main Err 1 with Error line /
   silent process::exit(1) guards / doctor Fail+probe codes /
   debug-sandbox child status (128+signal) / windows session
@@ -732,8 +732,8 @@ as Feedback_bundle), STUB markers still 0.
 Reuse this pass: ococ lib/cli.ml, lib/json.ml, lib/blob_store.ml
 and sqrequest/ checked -- opencode/Bun shapes, no codex feedback
 or plugin wording, nothing carried verbatim per lion criterion.
-In-library reuse: Codex_cli_effects size budgets,
-Codex_doctor.redact_detail, Codex_cli_logic exit classes.
+In-library reuse: Codex_cli_effect_decisions size budgets,
+Codex_doctor.redact_detail, Codex_cli_subcommand_logic exit classes.
 New-write share: 100% of the new module.
 
 Remaining long tail: live codecs/transports themselves (ZIP/
@@ -822,10 +822,10 @@ Bundle_update), STUB markers still 0.
 Reuse this pass: ococ lib/cli.ml, lib/json.ml, sqrequest/ and
 lib/blob_store.ml checked -- opencode/Bun shapes, no codex
 update/daemon/plugin wording, nothing carried verbatim per
-lion criterion.  In-library reuse: Codex_cli_effects update
+lion criterion.  In-library reuse: Codex_cli_effect_decisions update
 tables/spawn plan/json_escape, Codex_cli_feedback_bundle
 verification/bundle taxonomy, Codex_doctor updates check,
-Codex_cli_logic exit classes.  New-write share: 100% of the
+Codex_cli_subcommand_logic exit classes.  New-write share: 100% of the
 new module.
 
 Remaining long tail: live bodies themselves (HTTP installer/
@@ -848,7 +848,7 @@ Minimum compile sanity only (dune build -j 2
 occx/lib/cli/codex_cli_parse.cma and codex_cli_selftest.exe, ok
 after waiting out sibling build locks); selftest cases added but
 not run (hard rule), no network, login/dialogue or oracle
-differential work.  New module codex_cli_live_exec.ml (2,519
+differential work.  New module codex_cli_pipeline_drivers.ml (2,519
 lines, wired into dune + codex_cli_parse as Live_exec), STUB
 markers still 0.  Pipelines are real drivers over injected
 effect records: order/guards/retry/cancellation/error precedence
@@ -950,7 +950,7 @@ Nothing was run live (hard rule to 2026-12-24 07:36 CST).
 Minimum compile sanity only (dune build -j 2 --build-dir
 /tmp/occx-r9-cli occx/lib/cli, ok); selftest cases added but not
 run (hard rule), no network, login/dialogue or oracle work.  New
-module codex_cli_live_bodies.ml (3,238 lines, wired into dune +
+module codex_cli_daemon_helper_bodies.ml (3,238 lines, wired into dune +
 codex_cli_parse as Live_bodies), STUB markers still 0.  Drivers
 run over injected effect records; owning-track primitives (HTTP,
 RSA, DEFLATE, blake3 compression, sandbox policy, app-server
@@ -1024,7 +1024,7 @@ protocol) stay behind those records.
 Reuse this pass: ococ lib/cli.ml, lib/platform.ml, lib/fs_util.ml
 and sqrequest/ checked -- opencode/Bun shapes, no codex
 daemon/helper/store wording, nothing carried verbatim per lion
-criterion.  In-library reuse: Codex_cli_live_exec helper-role
+criterion.  In-library reuse: Codex_cli_pipeline_drivers helper-role
 resolution and tar path/size guards + unpack taxonomy,
 Codex_arg0 marker spellings; protocol-track archive codec
 cross-checked for tar checksum/sparse shapes (no code copied,
@@ -1045,7 +1045,7 @@ Minimum compile sanity only (dune build -j 2 occx/lib/cli, ok;
 build dir outside the repo after /tmp filled); selftest
 known-answer cases added but not run (hard rule), no network,
 login/dialogue or oracle work.  New module
-codex_cli_live_primitives.ml (3,163 lines, wired into dune +
+codex_cli_codec_hash_primitives.ml (3,163 lines, wired into dune +
 codex_cli_parse as Live_primitives), STUB markers still 0.  The
 round-9 registered long tail -- the bodies behind the effect
 records -- is now implemented in-partition where it can live
@@ -1145,7 +1145,7 @@ was locked by a sibling track;
 occx/lib/cli/codex_cli_parse.cma + codex_cli_selftest.exe, ok);
 selftest cases added but not run (hard rule), no network,
 login/dialogue or oracle differential work.  New module
-codex_cli_longtail.ml (2,233 lines, wired into dune +
+codex_cli_tls_deflate_sandbox.ml (2,233 lines, wired into dune +
 codex_cli_parse as Longtail, plus Dispatch alias), STUB markers
 still 0.  This clears the five round-10 registered items on the
 cli side:
@@ -1225,7 +1225,7 @@ Reuse this pass: ococ sqrequest/ TLS shape, lib/cli.ml,
 lib/platform.ml, lib/http_server.ml checked -- Bun/opencode
 semantics, no codex backend/sandbox/app-server wording, nothing
 carried verbatim per lion criterion.  In-library reuse:
-Codex_cli_live_primitives (LZ77, bit writer, canonical codes,
+Codex_cli_codec_hash_primitives (LZ77, bit writer, canonical codes,
 crc/adler, seatbelt shape, DACL, URL parse, lexical paths),
 Codex_cli_dispatch (subcommand inventory/names).  New-write
 share: 100% of the new module.
@@ -1247,7 +1247,7 @@ Minimum compile sanity only (dune build -j 2 --build-dir
 codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache
 because /tmp was full); selftest cases added but not run (hard
 rule), no network, login/dialogue or oracle work.  New module
-codex_cli_round12.ml (2,116 lines, wired into dune +
+codex_cli_root_interpreter.ml (2,116 lines, wired into dune +
 codex_cli_parse as Round12), STUB markers still 0.  bin/main
 untouched.
 
@@ -1314,8 +1314,8 @@ Reuse this pass: ococ lib/cli.ml, lib/platform.ml,
 lib/http_server.ml and sqrequest/ checked -- opencode/Bun
 semantics, no codex root/TLS/miniz wording, nothing carried
 verbatim per lion criterion.  In-library reuse:
-Codex_cli_longtail (root plan, TLS classification, deflate
-choice/emission), Codex_cli_live_primitives (LZ tokens, bit
+Codex_cli_tls_deflate_sandbox (root plan, TLS classification, deflate
+choice/emission), Codex_cli_codec_hash_primitives (LZ tokens, bit
 writer, crc/adler), Codex_cli_dispatch (subcommand inventory).
 New-write share: 100% of the new module.
 
@@ -1336,7 +1336,7 @@ Minimum compile sanity only (dune build -j 2 --build-dir
 codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache);
 selftest cases added but not run (hard rule), no network,
 login/dialogue or oracle work.  New module
-codex_cli_round13.ml (2,556 lines, wired into dune +
+codex_cli_executable_backend.ml (2,556 lines, wired into dune +
 codex_cli_parse as Round13), STUB markers still 0.  bin/main
 untouched; bin_main_replacement is the exact one-expression
 wiring for the integrator.
@@ -1431,10 +1431,10 @@ wording, nothing carried verbatim per lion criterion.
 In-library reuse: Codex_arg0 (decide/run_dispatch/scrub),
 Codex_clap + Codex_cli_spec (parse), Codex_completion
 (generate), Codex_cli_dispatch (guards/inventory),
-Codex_cli_live_bodies (daemon JSON), Codex_cli_live_primitives
+Codex_cli_daemon_helper_bodies (daemon JSON), Codex_cli_codec_hash_primitives
 (SHA-256, RSA verify, bit writer, canonical codes, CRC/Adler,
-BLAKE3), Codex_cli_longtail (deflate emission/RLE),
-Codex_cli_round12 (miniz tokenisation, golden compare).
+BLAKE3), Codex_cli_tls_deflate_sandbox (deflate emission/RLE),
+Codex_cli_root_interpreter (miniz tokenisation, golden compare).
 New-write share: 100% of the new module.
 
 Remaining long tail: bin/main actual rewiring to
@@ -1456,9 +1456,9 @@ Minimum compile sanity only (dune build -j 2 --build-dir
 codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache);
 selftest cases added but not run (hard rule), no network,
 login/dialogue or oracle work.  New modules
-codex_cli_round14_crypto.ml (787 lines),
-codex_cli_round14_ecc.ml (506), codex_cli_round14_live.ml (790),
-codex_cli_round14_root.ml (456) + facade codex_cli_round14.ml
+codex_cli_cipher_hash_primitives.ml (787 lines),
+codex_cli_ecc_key_exchange.ml (506), codex_cli_tls_record_protection.ml (790),
+codex_cli_dispatch_arms.ml (456) + facade codex_cli_crypto_dispatch.ml
 (30), wired into dune + codex_cli_parse as Round14; every new
 file <= 2000 lines, STUB markers still 0.  bin/main untouched.
 
@@ -1512,10 +1512,10 @@ Reuse this pass: ococ lib/cli.ml, lib/platform.ml,
 lib/http_server.ml and sqrequest/ checked -- opencode/Bun
 semantics, no codex TLS/AEAD/ECC/dispatch wording, nothing
 carried verbatim per lion criterion.  In-library reuse:
-Codex_cli_live_primitives (Bignum core, Sha256, RSA SPKI,
-DER), Codex_cli_round13 (record framing, X.509 parse, chain
+Codex_cli_codec_hash_primitives (Bignum core, Sha256, RSA SPKI,
+DER), Codex_cli_executable_backend (record framing, X.509 parse, chain
 rules, run_main/root_effects), Codex_cli_dispatch
-(inventory), Codex_cli_logic (features wording/rows).
+(inventory), Codex_cli_subcommand_logic (features wording/rows).
 New-write share: 100% of the new modules.
 
 Remaining long tail: bin/main actual rewiring to
@@ -1536,10 +1536,10 @@ Minimum compile sanity only (dune build -j 2 --build-dir
 codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache,
 /tmp full); selftest cases added but not run (hard rule), no
 network, login/dialogue or oracle work.  New modules
-codex_cli_round15_p521.ml (417 lines),
-codex_cli_round15_miniz.ml (434), codex_cli_round15_platform.ml
-(525), codex_cli_round15_root.ml (448) + facade
-codex_cli_round15.ml (33), wired into dune + codex_cli_parse as
+codex_cli_ecdsa_p521.ml (417 lines),
+codex_cli_miniz_schedule_goldens.ml (434), codex_cli_platform_arms.ml
+(525), codex_cli_root_body_plan.ml (448) + facade
+codex_cli_p521_miniz_platform.ml (33), wired into dune + codex_cli_parse as
 Round15; every new file <= 2000 lines, STUB markers still 0.
 bin/main untouched.
 
@@ -1593,24 +1593,24 @@ bin/main untouched.
   error notes; spec coverage over the round-14 manifest
   checked in goldens), effect-router plan, body ordering
   constraints, gap-closure checklist keyed to the manifest,
-  bin_main_plan_v2.
+  bin_main_plan_body_specs.
 
 Reuse this pass: ococ lib/cli.ml, lib/platform.ml,
 lib/http_server.ml and sqrequest/ checked -- opencode/Bun
 semantics, no codex P-521/miniz/desktop-app/dispatch wording,
 nothing carried verbatim per lion criterion.  In-library
-reuse: Codex_cli_round14_ecc (Jacobian, DER, ecdsa_verify),
-Codex_cli_round14_live (SPKI parts, verify_link2, CertVerify
-context), Codex_cli_round14_crypto (SHA-512, bignum helpers),
-Codex_cli_round14_root (manifest), Codex_cli_round13 (X.509,
-chain taxonomy, run_main/root_effects), Codex_cli_round13_miniz
-(flush kinds/thresholds/golden verdict), Codex_cli_round12
-(golden comparator), Codex_cli_live_primitives (stored
+reuse: Codex_cli_ecc_key_exchange (Jacobian, DER, ecdsa_verify),
+Codex_cli_tls_record_protection (SPKI parts, verify_link2, CertVerify
+context), Codex_cli_cipher_hash_primitives (SHA-512, bignum helpers),
+Codex_cli_dispatch_arms (manifest), Codex_cli_executable_backend (X.509,
+chain taxonomy, run_main/root_effects), Codex_cli_miniz_flush_huffman
+(flush kinds/thresholds/golden verdict), Codex_cli_root_interpreter
+(golden comparator), Codex_cli_codec_hash_primitives (stored
 deflate, CRC/Adler), Codex_cli_dispatch (inventory).
 New-write share: 100% of the new modules.
 
 Remaining long tail: bin/main actual rewiring to
-bin_main_plan_v2 + integrator effect bodies themselves (cli-side
+bin_main_plan_body_specs + integrator effect bodies themselves (cli-side
 driver, cli-owned arms, manifest, body specifications and gap
 checklist are in place), miniz compressed-block byte identity
 at the crate's exact code-buffer schedule (schedule model +
@@ -1627,11 +1627,11 @@ Minimum compile sanity only (dune build -j 2 --build-dir
 codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache);
 selftest cases added but not run (hard rule), no network,
 login/dialogue or oracle work.  New modules
-codex_cli_round16_live.ml (657 lines),
-codex_cli_round16_root.ml (554),
-codex_cli_round16_deflate.ml (458),
-codex_cli_round16_precision.ml (594) + facade
-codex_cli_round16.ml (35), wired into dune + codex_cli_parse as
+codex_cli_process_terminal_bodies.ml (657 lines),
+codex_cli_root_exit_router.ml (554),
+codex_cli_deflate_optimal_parse.ml (458),
+codex_cli_tls_post_handshake.ml (594) + facade
+codex_cli_executable_bodies_tls.ml (35), wired into dune + codex_cli_parse as
 Round16; every new file <= 2000 lines, STUB markers still 0.
 bin/main untouched.
 
@@ -1654,7 +1654,7 @@ bin/main untouched.
   driver-trace validation against the round-15 eleven-step
   sequence, spec-checked arm router (duplicate/async-shape
   mismatch are construction errors, unregistered arms keep the
-  not-wired error), bin_main_plan_v3.
+  not-wired error), bin_main_plan_exit_router.
 - [x] Live execution bodies (cli-owned, Linux-executable):
   ExitStatus rendering ("exit status: N" / "signal: N
   (SIGTERM)") and shell code 128+signal, spawn_status
@@ -1703,16 +1703,16 @@ Reuse this pass: ococ lib/cli.ml, lib/platform.ml,
 lib/http_server.ml and sqrequest/ checked -- opencode/Bun
 semantics, no codex dispatch/update/login/deflate/TLS wording,
 nothing carried verbatim per lion criterion.  In-library
-reuse: Codex_cli_round15_root (driver sequence, arm specs,
-plan v2), Codex_cli_round15_miniz (zlib/gzip headers),
-Codex_cli_round15_platform (WSL normalisation),
-Codex_cli_round13 (run_main, anyhow, handshake/extension
-parse, message_hash), Codex_cli_round13_miniz (package-merge
-code lengths), Codex_cli_round12 (miniz params/tokeniser/
-encoder), Codex_cli_round14_crypto (HKDF/HMAC),
-Codex_cli_round14_live (cipher suites, traffic-secret
-ratchet), Codex_cli_longtail (block emitters/choice),
-Codex_cli_live_primitives (bit writer, stored/fixed deflate,
+reuse: Codex_cli_root_body_plan (driver sequence, arm specs,
+plan v2), Codex_cli_miniz_schedule_goldens (zlib/gzip headers),
+Codex_cli_platform_arms (WSL normalisation),
+Codex_cli_executable_backend (run_main, anyhow, handshake/extension
+parse, message_hash), Codex_cli_miniz_flush_huffman (package-merge
+code lengths), Codex_cli_root_interpreter (miniz params/tokeniser/
+encoder), Codex_cli_cipher_hash_primitives (HKDF/HMAC),
+Codex_cli_tls_record_protection (cipher suites, traffic-secret
+ratchet), Codex_cli_tls_deflate_sandbox (block emitters/choice),
+Codex_cli_codec_hash_primitives (bit writer, stored/fixed deflate,
 inflate, crc/adler, write_all), Codex_cli_dispatch
 (inventory).  New-write share: 100% of the new modules.
 照抄登记: upstream wording/constants copied 1:1 into code
@@ -1721,7 +1721,7 @@ sentinels/GREASE/extension codepoints); no credential values
 involved this round.
 
 Remaining long tail: bin/main actual rewiring to
-bin_main_plan_v3 + integrator (non-cli-owned) arm bodies
+bin_main_plan_exit_router + integrator (non-cli-owned) arm bodies
 themselves (cli-side executable driver, router, live bodies
 and gap checklist are in place), miniz compressed-block byte
 identity at the crate's exact code-buffer schedule (cost
@@ -1738,11 +1738,11 @@ Minimum compile sanity only (dune build -j 2 --build-dir
 codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache);
 selftest cases added but not run (hard rule), no network,
 login/dialogue or oracle differential work.  New modules
-codex_cli_round17_root.ml (365 lines),
-codex_cli_round17_goldens.ml (257),
-codex_cli_round17_precision.ml (247),
-codex_cli_round17_scan.ml (270) + facade
-codex_cli_round17.ml (32), wired into dune + codex_cli_parse
+codex_cli_integrator_handoff.ml (365 lines),
+codex_cli_capture_goldens.ml (257),
+codex_cli_clap_surface_rules.ml (247),
+codex_cli_scan_registry.ml (270) + facade
+codex_cli_handoff_goldens_scan.ml (32), wired into dune + codex_cli_parse
 as Round17; every new file <= 2000 lines, STUB markers still
 0.  bin/main untouched.
 
@@ -1761,7 +1761,7 @@ as Round17; every new file <= 2000 lines, STUB markers still
   / handle_app_exit fatal / not-wired interim, with flush
   order), child-spawn env contract (scrub list from
   linux_startup_env + handoff markers, inject list),
-  bin_main_plan_v4.
+  bin_main_plan_handoff.
 - [x] Crate goldens semantics: capture-verdict classifier
   (exact / version-skew-only / stream-swap / exit-mismatch /
   byte-diff with first-diff offset) and version-skew masking
@@ -1789,9 +1789,9 @@ Reuse this pass: ococ lib/cli.ml, lib/json.ml, sqrequest/
 checked -- opencode/Bun semantics, no codex dispatch/clap/
 crate wording, nothing carried verbatim per lion criterion.
 In-library reuse: Codex_cli_dispatch (inventory),
-Codex_cli_round15_root (arm_body_specs), Codex_cli_round16_root
-(bin_main_plan_v3), Codex_cli_round13 (executor_owner),
-Codex_cli_live_primitives (crc32/adler32/base64/hex),
+Codex_cli_root_body_plan (arm_body_specs), Codex_cli_root_exit_router
+(bin_main_plan_exit_router), Codex_cli_executable_backend (executor_owner),
+Codex_cli_codec_hash_primitives (crc32/adler32/base64/hex),
 Codex_clap (did_you_mean).  New-write share: 100% of the new
 modules.
 照抄登记: upstream wording/constants copied 1:1 into code
@@ -1799,7 +1799,7 @@ modules.
 no credential values involved this round.
 
 Remaining long tail: bin/main actual rewiring to
-bin_main_plan_v4 + integrator (non-cli-owned) arm bodies
+bin_main_plan_handoff + integrator (non-cli-owned) arm bodies
 themselves (registry validation, router, live bodies and
 gap checklist are in place), miniz compressed-block byte
 identity at the crate's exact code-buffer schedule
@@ -1814,9 +1814,9 @@ Linux x64).  Nothing was run live (hard rule to 2026-12-24
 55 surfaces in 7 categories (help-version 6, clap-error 9,
 dispatch 8, subcommand-output 16, exit-streams 6,
 crate-goldens 6, platform 4).  Registry in code:
-Codex_cli_round17_scan.scan_entries (render_scan_table
+Codex_cli_scan_registry.scan_entries (render_scan_table
 reproduces this table); verdict classification and
-version-skew masking in Codex_cli_round17_goldens.  Oracle:
+version-skew masking in Codex_cli_capture_goldens.  Oracle:
 codex-cli 0.164.0-alpha.9 captures; upstream source baseline
 52baeae.  Registration only -- no comparison was run this
 round (hard rule); the differential loop executes it after
@@ -1847,38 +1847,38 @@ round (hard rule); the differential loop executes it after
 | agents-launch-guards | cli/src/main.rs agents arm | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
 | app-server-startup-guards | app-server startup args | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
 | sandbox-unsupported-os | cli/src/main.rs sandbox arm | codex_cli_dispatch | exit code + stdout/stderr separation | 1, stderr | windows/macos arms not on linux |
-| features-list | cli/src/main.rs FeaturesCli | codex_cli_logic | oracle stdout bytes | 0, stdout | none known; transcription only |
-| mcp-list-and-add-validation | cli/src/mcp_cmd.rs | codex_cli_logic | exit code + stdout/stderr separation | 0/1, table stdout | none known; transcription only |
-| login-status | cli/src/login.rs | codex_cli_logic | oracle stdout bytes | 0, stdout | none known; transcription only |
-| logout | cli/src/main.rs LogoutCommand | codex_cli_logic | oracle stdout bytes | 0, stdout | none known; transcription only |
+| features-list | cli/src/main.rs FeaturesCli | codex_cli_subcommand_logic | oracle stdout bytes | 0, stdout | none known; transcription only |
+| mcp-list-and-add-validation | cli/src/mcp_cmd.rs | codex_cli_subcommand_logic | exit code + stdout/stderr separation | 0/1, table stdout | none known; transcription only |
+| login-status | cli/src/login.rs | codex_cli_subcommand_logic | oracle stdout bytes | 0, stdout | none known; transcription only |
+| logout | cli/src/main.rs LogoutCommand | codex_cli_subcommand_logic | oracle stdout bytes | 0, stdout | none known; transcription only |
 | doctor-human-report | cli/src/doctor.rs + doctor/output.rs | codex_doctor | oracle stdout bytes | 0 warning / 1 fail, stdout | nested ANSI composition approximation, precision pass |
 | doctor-json-report | cli/src/doctor/output.rs | codex_doctor | oracle stdout bytes | 0 warning / 1 fail, stdout | none known; transcription only |
 | debug-models-bundled | cli/src/main.rs run_debug_models_command | codex_cli_bundle_update | oracle stdout bytes | 0, stdout | none known; transcription only |
-| debug-prompt-input | cli/src/main.rs run_debug_prompt_input_command | codex_cli_effects | oracle stdout bytes | 0, stdout | none known; transcription only |
-| update-refusals | cli/src/main.rs run_update_command | codex_cli_round16_root | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
-| plugin-list-json | cli/src/plugin_cmd.rs | codex_cli_effects | oracle stdout bytes | 0, stdout | none known; transcription only |
-| marketplace-list | cli/src/marketplace_cmd.rs | codex_cli_effects | oracle stdout bytes | 0, stdout | none known; transcription only |
-| queue-validation | cli/src/queue_cmd.rs | codex_cli_logic | oracle error bytes | 2, stderr | none known; transcription only |
+| debug-prompt-input | cli/src/main.rs run_debug_prompt_input_command | codex_cli_effect_decisions | oracle stdout bytes | 0, stdout | none known; transcription only |
+| update-refusals | cli/src/main.rs run_update_command | codex_cli_root_exit_router | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
+| plugin-list-json | cli/src/plugin_cmd.rs | codex_cli_effect_decisions | oracle stdout bytes | 0, stdout | none known; transcription only |
+| marketplace-list | cli/src/marketplace_cmd.rs | codex_cli_effect_decisions | oracle stdout bytes | 0, stdout | none known; transcription only |
+| queue-validation | cli/src/queue_cmd.rs | codex_cli_subcommand_logic | oracle error bytes | 2, stderr | none known; transcription only |
 | archive-delete-messages | tui/src/session_archive_commands.rs | codex_cli_dispatch | exit code + stdout/stderr separation | 0/1, stdout/stderr | none known; transcription only |
-| git-credential-protocol | cli/src/git_credential.rs | codex_cli_logic | oracle stdout bytes | 0, stdout protocol | oracle older: apply/cloud/stdio-to-uds present, git-credential/migrate-nfs-db absent; -c/--enable/--disable wording differs |
-| exec-jsonl-events | exec/src/event_processor_with_jsonl_output.rs | codex_exec_logic + codex_exec_events | oracle stdout bytes | 0/1, stdout jsonl | none known; transcription only |
-| exec-human-events | exec/src/event_processor_with_human_output.rs | codex_exec_logic | oracle stdout bytes | 0/1, stdout | none known; transcription only |
+| git-credential-protocol | cli/src/git_credential.rs | codex_cli_subcommand_logic | oracle stdout bytes | 0, stdout protocol | oracle older: apply/cloud/stdio-to-uds present, git-credential/migrate-nfs-db absent; -c/--enable/--disable wording differs |
+| exec-jsonl-events | exec/src/event_processor_with_jsonl_output.rs | codex_exec_run_logic + codex_exec_events | oracle stdout bytes | 0/1, stdout jsonl | none known; transcription only |
+| exec-human-events | exec/src/event_processor_with_human_output.rs | codex_exec_run_logic | oracle stdout bytes | 0/1, stdout | none known; transcription only |
 | anyhow-error-chain | cli/src/main.rs main | codex_cli_bundle_update | exit code + stdout/stderr separation | 1, stderr | none known; transcription only |
 | doctor-fail-silent-exit | cli/src/doctor.rs | codex_doctor | exit code + stdout/stderr separation | 1 after report | none known; transcription only |
-| debug-sandbox-child-status | cli/src/debug_sandbox.rs | codex_cli_logic | exit code + stdout/stderr separation | child code / 128+signal | none known; transcription only |
-| broken-pipe-success | cli/src/plugin_cmd.rs | codex_cli_effects | exit code + stdout/stderr separation | 0 on EPIPE | none known; transcription only |
-| handle-app-exit-fatal | cli/src/main.rs handle_app_exit | codex_cli_round16_root | exit code + stdout/stderr separation | 1, stderr, update skipped | none known; transcription only |
+| debug-sandbox-child-status | cli/src/debug_sandbox.rs | codex_cli_subcommand_logic | exit code + stdout/stderr separation | child code / 128+signal | none known; transcription only |
+| broken-pipe-success | cli/src/plugin_cmd.rs | codex_cli_effect_decisions | exit code + stdout/stderr separation | 0 on EPIPE | none known; transcription only |
+| handle-app-exit-fatal | cli/src/main.rs handle_app_exit | codex_cli_root_exit_router | exit code + stdout/stderr separation | 1, stderr, update skipped | none known; transcription only |
 | arg0-helper-dispatch | arg0/src/lib.rs | codex_arg0 | exit code + stdout/stderr separation | helper code | none known; transcription only |
-| miniz-levels | miniz_oxide via flate2 | codex_cli_round16_deflate | format-determined goldens | n/a | compressed-block crate schedule unclaimed, round-16/17 |
-| gzip-zlib-framing | flate2 framing | codex_cli_round17_goldens | format-determined goldens | n/a | none known; transcription only |
+| miniz-levels | miniz_oxide via flate2 | codex_cli_deflate_optimal_parse | format-determined goldens | n/a | compressed-block crate schedule unclaimed, round-16/17 |
+| gzip-zlib-framing | flate2 framing | codex_cli_capture_goldens | format-determined goldens | n/a | none known; transcription only |
 | serde-json-pretty | serde_json | codex_exec_events json_value | format-determined goldens | n/a | ClientInfo grammar approximation round-5 |
 | uuid-forms | uuid crate parse_str | codex_clap | format-determined goldens | n/a | none known; transcription only |
-| base64-launcher | cli/src/shared_sandbox_launcher.rs | codex_cli_live_primitives | format-determined goldens | n/a | none known; transcription only |
+| base64-launcher | cli/src/shared_sandbox_launcher.rs | codex_cli_codec_hash_primitives | format-determined goldens | n/a | none known; transcription only |
 | completion-arg-ordering | clap_complete 4 | codex_completion | format-determined goldens | n/a | oracle older: apply/cloud/stdio-to-uds present, git-credential/migrate-nfs-db absent; -c/--enable/--disable wording differs |
 | app-absent-on-linux | cli/src/desktop_app/mod.rs cfg | codex_cli_spec | oracle error bytes | 2, stderr on linux | macos/windows only upstream |
-| windows-update-path | cli/src/main.rs resolve_windows_update_command_from_path | codex_cli_round16_root | format-determined goldens | n/a | not executable on linux x64 |
-| macos-desktop-plan | cli/src/desktop_app/mac.rs | codex_cli_logic | format-determined goldens | n/a | not executable on linux x64 |
-| wsl-path-normalisation | cli/src/wsl_paths.rs | codex_cli_round15_platform | format-determined goldens | n/a | none known; transcription only |
+| windows-update-path | cli/src/main.rs resolve_windows_update_command_from_path | codex_cli_root_exit_router | format-determined goldens | n/a | not executable on linux x64 |
+| macos-desktop-plan | cli/src/desktop_app/mac.rs | codex_cli_subcommand_logic | format-determined goldens | n/a | not executable on linux x64 |
+| wsl-path-normalisation | cli/src/wsl_paths.rs | codex_cli_platform_arms | format-determined goldens | n/a | none known; transcription only |
 
 ## Round-18 final handoff / integration tests / insta goldens / scan expansion (2026-12-23, no-network/no-debug)
 
@@ -1887,9 +1887,9 @@ Minimum compile sanity only (dune build -j 2 --build-dir
 codex_cli_selftest.exe, ok; TMPDIR redirected under ~/.cache);
 selftest cases added but not run (hard rule), no network,
 login/dialogue or oracle differential work.  New modules
-codex_cli_round18_root.ml, codex_cli_round18_live.ml,
-codex_cli_round18_goldens.ml, codex_cli_round18_precision.ml,
-codex_cli_round18_scan.ml + facade codex_cli_round18.ml, wired
+codex_cli_bin_main_handoff.ml, codex_cli_integration_tests.ml,
+codex_cli_insta_snapshots.ml, codex_cli_insta_assertions.ml,
+codex_cli_scan_registry_help_snapshots.ml + facade codex_cli_snapshot_tests_handoff.ml, wired
 into dune + codex_cli_parse as Round18; every new file
 <= 2000 lines, STUB markers still 0.  bin/main untouched.
 
@@ -1904,7 +1904,7 @@ into dune + codex_cli_parse as Round18; every new file
   --codex-run-as-apply-patch/helper argv0
   codex-linux-sandbox/completion/app-absent-on-linux) with
   stream/exit, ordered integrator verification checklist
-  (10 steps, registered not run), bin_main_plan_v5.
+  (10 steps, registered not run), bin_main_plan_bin_main_source.
 - [x] Live execution bodies (cli/tests semantics): the
   previously untranscribed integration-test surface -- 43
   files, 16,744 lines, 288 tests -- as harness semantics
@@ -1943,7 +1943,7 @@ into dune + codex_cli_parse as Round18; every new file
   69 assert sites, exact body after site normalisation),
   root-wiring 3 (argv smoke set, registry gap report,
   bin/main replacement source).  Registry in code:
-  Codex_cli_round18_scan.scan_entries_18 (render_scan_table_18
+  Codex_cli_scan_registry_help_snapshots.scan_entries_18 (render_scan_table_18
   reproduces the table below).  Registration only -- no
   comparison was run this round (hard rule).
 
@@ -1952,9 +1952,9 @@ sqrequest/ checked -- opencode/Bun semantics, no codex
 harness/insta/dispatch wording, nothing carried verbatim per
 lion criterion; no link to ocaml_opencode_lib.  In-library
 reuse: Codex_cli_dispatch (inventory/names),
-Codex_cli_round17_root (registry/classes/plan v4),
-Codex_cli_round17_scan (entry type/methods),
-Codex_cli_round17_goldens (verdict rules), Codex_cli_round13
+Codex_cli_integrator_handoff (registry/classes/plan v4),
+Codex_cli_scan_registry (entry type/methods),
+Codex_cli_capture_goldens (verdict rules), Codex_cli_executable_backend
 (driver/effects).  New-write share: 100% of the new modules
 (fixture/inventory bytes are upstream data copied 1:1).
 照抄登记: upstream wording/constants copied 1:1 into code
@@ -2015,45 +2015,45 @@ Registration only -- no comparison was run this round
 | help-responses-api-proxy | cli/src/main.rs Subcommand::responses-api-proxy | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
 | help-exec-server | cli/src/main.rs Subcommand::exec-server | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
 | help-features | cli/src/main.rs Subcommand::features | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
-| integration-app-server | cli/tests/app_server.rs | codex_cli_round18_live | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-daemon | cli/tests/app_server_daemon.rs + daemon_startup.rs | codex_cli_round18_live | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-cloud-config | cli/tests/cloud_config.rs | codex_cli_round18_live | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-app-server | cli/tests/app_server.rs | codex_cli_integration_tests | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-daemon | cli/tests/app_server_daemon.rs + daemon_startup.rs | codex_cli_integration_tests | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-cloud-config | cli/tests/cloud_config.rs | codex_cli_integration_tests | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
 | integration-doctor | cli/tests/doctor_enterprise_network.rs + doctor_path_safety.rs | codex_doctor | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-exec-server | cli/tests/exec_server.rs + exec_server_websocket_auth.rs | codex_cli_round18_live | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-features | cli/tests/features.rs | codex_cli_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-login | cli/tests/login.rs | codex_cli_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-marketplace | cli/tests/marketplace_add.rs + marketplace_remove.rs + marketplace_upgrade.rs | codex_cli_effects | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-mcp | cli/tests/mcp_add_remove.rs + mcp_list.rs + mcp_login.rs | codex_cli_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-plugin | cli/tests/plugin_cli.rs | codex_cli_effects | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-queue | cli/tests/queue.rs | codex_cli_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-remote-exec | cli/tests/remote_exec.rs + common/remote_exec.rs | codex_exec_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-sandbox | cli/tests/sandbox_cloud_config.rs + sandbox_network_proxy.rs + sandbox_tty.rs + sandbox_uninstall.rs + shared_sandbox_launcher.rs | codex_cli_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-exec-server | cli/tests/exec_server.rs + exec_server_websocket_auth.rs | codex_cli_integration_tests | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-features | cli/tests/features.rs | codex_cli_subcommand_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-login | cli/tests/login.rs | codex_cli_subcommand_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-marketplace | cli/tests/marketplace_add.rs + marketplace_remove.rs + marketplace_upgrade.rs | codex_cli_effect_decisions | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-mcp | cli/tests/mcp_add_remove.rs + mcp_list.rs + mcp_login.rs | codex_cli_subcommand_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-plugin | cli/tests/plugin_cli.rs | codex_cli_effect_decisions | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-queue | cli/tests/queue.rs | codex_cli_subcommand_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-remote-exec | cli/tests/remote_exec.rs + common/remote_exec.rs | codex_exec_run_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-sandbox | cli/tests/sandbox_cloud_config.rs + sandbox_network_proxy.rs + sandbox_tty.rs + sandbox_uninstall.rs + shared_sandbox_launcher.rs | codex_cli_subcommand_logic | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
 | integration-worktree | cli/tests/worktree.rs | codex_cli_dispatch | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
-| integration-arg0-delete-update | cli/tests/arg0_dispatch.rs + delete.rs + update.rs | codex_arg0 + codex_cli_round16_root | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
+| integration-arg0-delete-update | cli/tests/arg0_dispatch.rs + delete.rs + update.rs | codex_arg0 + codex_cli_root_exit_router | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | none known; transcription only, replay after hard rule |
 | snap-doctor-human | cli/src/snapshots doctor dumb/terminfo/websocket | codex_doctor | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
 | snap-doctor-output | cli/src/doctor/snapshots output copyable/env rows | codex_doctor | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
 | snap-doctor-background-git-fs | cli/src/doctor/snapshots background/git/filesystem_paths | codex_doctor | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
 | snap-exec-server-help | cli/src/snapshots exec_server_help_documents_remote_options | codex_cli_spec + codex_clap | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
 | snap-worktree-errors | cli/src/snapshots unsupported_worktree_commands | codex_cli_dispatch | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
-| snap-login-storage | cli/src/snapshots login storage fallback/error | codex_cli_logic | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
-| snap-daemon-startup | cli/tests/snapshots daemon_startup agents/launcher | codex_cli_round18_live | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-login-storage | cli/src/snapshots login storage fallback/error | codex_cli_subcommand_logic | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-daemon-startup | cli/tests/snapshots daemon_startup agents/launcher | codex_cli_integration_tests | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
 | snap-doctor-enterprise-path | cli/tests/snapshots doctor_enterprise_network + doctor_path_safety | codex_doctor | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
-| snap-features | cli/tests/snapshots features mcp-list/remote-add-dir | codex_cli_logic | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
-| snap-inline-sites | 69 assert_snapshot sites cli/exec/arg0 | codex_cli_round18_precision | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
-| root-argv-smoke-set | cli/src/main.rs main + arg0/src/lib.rs | codex_cli_round18_root | exit code + stdout/stderr separation | per-example stream/exit | none known; transcription only |
-| arm-registry-gap-report | cli/src/main.rs dispatch_cli inventory | codex_cli_round17_root | exit code + stdout/stderr separation | 1, stderr on gaps | none known; transcription only |
-| bin-main-replacement-source | cli/src/main.rs main | codex_cli_round18_root | format-determined goldens | n/a, source text | none known; transcription only |
+| snap-features | cli/tests/snapshots features mcp-list/remote-add-dir | codex_cli_subcommand_logic | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| snap-inline-sites | 69 assert_snapshot sites cli/exec/arg0 | codex_cli_insta_assertions | format-determined goldens | n/a, exact body after site normalisation | header drift is its own class, round-18 precision |
+| root-argv-smoke-set | cli/src/main.rs main + arg0/src/lib.rs | codex_cli_bin_main_handoff | exit code + stdout/stderr separation | per-example stream/exit | none known; transcription only |
+| arm-registry-gap-report | cli/src/main.rs dispatch_cli inventory | codex_cli_integrator_handoff | exit code + stdout/stderr separation | 1, stderr on gaps | none known; transcription only |
+| bin-main-replacement-source | cli/src/main.rs main | codex_cli_bin_main_handoff | format-determined goldens | n/a, source text | none known; transcription only |
 ## Round-19 exec/unit tests, manifests, env surface, nested-help scan (2026-12-23, no-network/no-debug)
 
 No build, commit, push or relay this round (task
 instruction); no network, login/dialogue or oracle
 differential work.  New modules
-codex_cli_round19_exec_tests.ml (383 lines),
-codex_cli_round19_manifests.ml (449),
-codex_cli_round19_env.ml (332),
-codex_cli_round19_unit_tests.ml (606),
-codex_cli_round19_scan.ml (167) + facade
-codex_cli_round19.ml (40), wired into dune +
+codex_cli_exec_integration_tests.ml (383 lines),
+codex_cli_crate_manifests.ml (449),
+codex_cli_env_surface.ml (332),
+codex_cli_src_unit_tests.ml (606),
+codex_cli_scan_registry_nested_help.ml (167) + facade
+codex_cli_tests_manifests_env.ml (40), wired into dune +
 codex_cli_parse as Round19; every new file <= 2000
 lines, STUB markers still 0.  bin/main untouched.
 
@@ -2107,7 +2107,7 @@ lines, STUB markers still 0.  bin/main untouched.
   remote-control 3, exec resume/fork/review), exec-tests
   8, manifests 4, build-bench 2, env-surface 4,
   unit-tests 1.  Registry in code:
-  Codex_cli_round19_scan.scan_entries_19
+  Codex_cli_scan_registry_nested_help.scan_entries_19
   (render_scan_table_19 reproduces the table below).
   Registration only -- no comparison was run this round
   (hard rule).
@@ -2117,8 +2117,8 @@ lib/platform.ml, sqrequest/ and ococ manifests checked
 -- opencode/Bun semantics and package names, nothing
 carried verbatim per lion criterion; no link to
 ocaml_opencode_lib (copy-style reuse only).  In-library
-reuse: Codex_cli_round17_scan entry type/methods,
-Codex_cli_round18_scan cumulative list, Codex_arg0
+reuse: Codex_cli_scan_registry entry type/methods,
+Codex_cli_scan_registry_help_snapshots cumulative list, Codex_arg0
 scrub/dotenv bodies, Codex_doctor env rows.  New-write
 share: 100% of the new modules (inventories are
 upstream data copied 1:1).
@@ -2199,25 +2199,25 @@ executes it after 2026-12-24 07:36 CST.
 | help-exec-resume | exec/src/cli.rs ExecCommand::resume | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
 | help-exec-fork | exec/src/cli.rs ExecCommand::fork | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
 | help-exec-review | exec/src/cli.rs ExecCommand::review | codex_cli_spec + codex_clap | oracle help bytes | 0, stdout | oracle older; mask per round-17 rules |
-| exec-tests-suite-replay | exec/tests/suite (21 modules) | codex_cli_round19_exec_tests | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | seatbelt macos-only; replay after hard rule |
-| exec-tests-json-output | exec/tests/event_processor_with_json_output.rs | codex_cli_round19_exec_tests | exit code + stdout/stderr separation | JSONL event lines | none known; transcription only, replay after hard rule |
-| exec-tests-resume | exec/tests/suite/resume.rs | codex_exec_logic | exit code + stdout/stderr separation | per-test status, rollout state | none known; transcription only, replay after hard rule |
-| exec-tests-apply-patch | exec/tests/suite/apply_patch.rs + fixture | codex_cli_round19_exec_tests | exit code + stdout/stderr separation | per-test status, filesystem effects | fixture byte-pinned round-19 |
-| exec-tests-auth-env | exec/tests/suite/auth_env.rs + daybreak.rs | codex_cli_round19_env | exit code + stdout/stderr separation | per-test status, env-driven auth | credential values synthetic only |
-| exec-tests-sandbox | exec/tests/suite/sandbox.rs | codex_cli_round19_exec_tests | exit code + stdout/stderr separation | per-test status, filesystem effects | linux/macos arms per cfg |
-| exec-tests-seatbelt | exec/tests/suite/seatbelt.rs | codex_cli_round19_exec_tests | exit code + stdout/stderr separation | per-test status, filesystem effects | not executable on linux x64 |
+| exec-tests-suite-replay | exec/tests/suite (21 modules) | codex_cli_exec_integration_tests | exit code + stdout/stderr separation | per-test status, stdout/stderr, CODEX_HOME state | seatbelt macos-only; replay after hard rule |
+| exec-tests-json-output | exec/tests/event_processor_with_json_output.rs | codex_cli_exec_integration_tests | exit code + stdout/stderr separation | JSONL event lines | none known; transcription only, replay after hard rule |
+| exec-tests-resume | exec/tests/suite/resume.rs | codex_exec_run_logic | exit code + stdout/stderr separation | per-test status, rollout state | none known; transcription only, replay after hard rule |
+| exec-tests-apply-patch | exec/tests/suite/apply_patch.rs + fixture | codex_cli_exec_integration_tests | exit code + stdout/stderr separation | per-test status, filesystem effects | fixture byte-pinned round-19 |
+| exec-tests-auth-env | exec/tests/suite/auth_env.rs + daybreak.rs | codex_cli_env_surface | exit code + stdout/stderr separation | per-test status, env-driven auth | credential values synthetic only |
+| exec-tests-sandbox | exec/tests/suite/sandbox.rs | codex_cli_exec_integration_tests | exit code + stdout/stderr separation | per-test status, filesystem effects | linux/macos arms per cfg |
+| exec-tests-seatbelt | exec/tests/suite/seatbelt.rs | codex_cli_exec_integration_tests | exit code + stdout/stderr separation | per-test status, filesystem effects | not executable on linux x64 |
 | exec-tests-worktree | exec/tests/suite/worktree.rs | codex_cli_dispatch | exit code + stdout/stderr separation | per-test status, checkout state | none known; transcription only, replay after hard rule |
-| manifest-cli-targets | cli/Cargo.toml bins/lib/test | codex_cli_round19_manifests | format-determined goldens | n/a, target table | none known; transcription only |
-| manifest-exec-arg0-targets | exec/Cargo.toml + arg0/Cargo.toml | codex_cli_round19_manifests | format-determined goldens | n/a, target table | autotests=false exec only |
-| manifest-dependencies | cli/exec/arg0 Cargo.toml dependencies (169) | codex_cli_round19_manifests | format-determined goldens | n/a, dependency table | feature lists verbatim |
-| manifest-bazel | cli/exec/arg0 BUILD.bazel | codex_cli_round19_manifests | format-determined goldens | n/a, rule table | daemon package test linux/macos only |
-| build-rs-macos-link | cli/build.rs | codex_cli_round19_manifests | format-determined goldens | n/a, directive list | macos arm not executable on linux x64 |
-| bench-codex-help | cli/e2e_benches/codex_help.rs | codex_cli_round19_manifests | exit code + stdout/stderr separation | 0, --help success asserted | Bazel-only, sample 20x1 |
-| env-inventory | cli/exec/arg0 env names (76 names, 442 sites) | codex_cli_round19_env | format-determined goldens | n/a, name/site table | values never transcribed |
-| env-dotenv-filter | arg0/src/lib.rs load_dotenv/set_filtered | codex_cli_round19_env | format-determined goldens | n/a, filter verdicts | CODEX_* and resume tokens dropped |
-| env-proxy-both-cases | cli doctor proxy env rows | codex_doctor + codex_cli_round19_env | oracle stdout bytes | 0, stdout | proxy diagnostics raw verbatim round-6 |
-| env-credential-classification | cli/exec/arg0 credential-shaped names | codex_cli_round19_env | format-determined goldens | n/a, classification | synthetic values only in replay |
-| unit-tests-replay | cli/src + exec/src + arg0/src unit tests (447) | codex_cli_round19_unit_tests | exit code + stdout/stderr separation | per-test status vs occx selftest coverage | none known; transcription only, replay after hard rule |
+| manifest-cli-targets | cli/Cargo.toml bins/lib/test | codex_cli_crate_manifests | format-determined goldens | n/a, target table | none known; transcription only |
+| manifest-exec-arg0-targets | exec/Cargo.toml + arg0/Cargo.toml | codex_cli_crate_manifests | format-determined goldens | n/a, target table | autotests=false exec only |
+| manifest-dependencies | cli/exec/arg0 Cargo.toml dependencies (169) | codex_cli_crate_manifests | format-determined goldens | n/a, dependency table | feature lists verbatim |
+| manifest-bazel | cli/exec/arg0 BUILD.bazel | codex_cli_crate_manifests | format-determined goldens | n/a, rule table | daemon package test linux/macos only |
+| build-rs-macos-link | cli/build.rs | codex_cli_crate_manifests | format-determined goldens | n/a, directive list | macos arm not executable on linux x64 |
+| bench-codex-help | cli/e2e_benches/codex_help.rs | codex_cli_crate_manifests | exit code + stdout/stderr separation | 0, --help success asserted | Bazel-only, sample 20x1 |
+| env-inventory | cli/exec/arg0 env names (76 names, 442 sites) | codex_cli_env_surface | format-determined goldens | n/a, name/site table | values never transcribed |
+| env-dotenv-filter | arg0/src/lib.rs load_dotenv/set_filtered | codex_cli_env_surface | format-determined goldens | n/a, filter verdicts | CODEX_* and resume tokens dropped |
+| env-proxy-both-cases | cli doctor proxy env rows | codex_doctor + codex_cli_env_surface | oracle stdout bytes | 0, stdout | proxy diagnostics raw verbatim round-6 |
+| env-credential-classification | cli/exec/arg0 credential-shaped names | codex_cli_env_surface | format-determined goldens | n/a, classification | synthetic values only in replay |
+| unit-tests-replay | cli/src + exec/src + arg0/src unit tests (447) | codex_cli_src_unit_tests | exit code + stdout/stderr separation | per-test status vs occx selftest coverage | none known; transcription only, replay after hard rule |
 
 ## Round-20 adjacent-crate bodies / inventory / root v6 / scan (2026-12-23, no-network/no-debug)
 
@@ -2226,14 +2226,14 @@ Minimum compile sanity only (dune build -j 2 --build-dir
 + codex_cli_selftest.exe, ok; TMPDIR under ~/.cache);
 no tests run, no network, login/dialogue or oracle
 differential work.  New modules
-codex_cli_round20_adjacent.ml (437 lines),
-codex_cli_round20_legacy_fields.ml (344),
-codex_cli_round20_utils_cli.ml (1029),
-codex_cli_round20_execpolicy.ml (665),
-codex_cli_round20_tunnel_auth.ml (789),
-codex_cli_round20_root.ml (161),
-codex_cli_round20_scan.ml (133) + facade
-codex_cli_round20.ml (47), wired into dune +
+codex_cli_adjacent_inventory.ml (437 lines),
+codex_cli_legacy_fields.ml (344),
+codex_cli_utils_options.ml (1029),
+codex_cli_execpolicy_bodies.ml (665),
+codex_cli_websocket_tunnel_auth.ml (789),
+codex_cli_standalone_entries.ml (161),
+codex_cli_scan_registry_adjacent.ml (133) + facade
+codex_cli_adjacent_crates.ml (47), wired into dune +
 codex_cli_parse as Round20; every new file <= 2000
 lines (max 1029), STUB markers still 0.  bin/main
 untouched.  Net +3,605 .ml lines in lib/cli.
@@ -2300,14 +2300,14 @@ untouched.  Net +3,605 .ml lines in lib/cli.
   bin/main untouched): standalone entry table
   (execpolicy clap-direct, exec-server arg0-first,
   tcp-tunnel hidden arm) with exit models, 8 adjacent
-  argv examples, integrator steps, bin_main_plan_v6 =
+  argv examples, integrator steps, bin_main_plan_standalone_entries =
   v5 + 6.
 - [x] Differential scan list expanded by 48 concrete
   surfaces (224 total in this partition): adjacent-help
   6, utils-cli 10, execpolicy 10, tunnel-auth 12,
-  exec-server-cli 6, root-v6 4; each entry names the
+  exec-server-cli 6, root-standalone-entries 4; each entry names the
   command/input and expected exit/stream/payload.
-  Registry in code: Codex_cli_round20_scan.
+  Registry in code: Codex_cli_scan_registry_adjacent.
   scan_entries_20 (render_scan_table_20 reproduces the
   table below).  Registration only -- no comparison
   was run this round (hard rule).
@@ -2318,9 +2318,9 @@ transport) and ococ manifests checked -- opencode/Bun
 semantics and package names, nothing carried verbatim
 per lion criterion; no link to ocaml_opencode_lib
 (copy-style reuse only).  In-library reuse:
-Codex_cli_live_primitives Sha256/hex, Codex_cli_round17/
+Codex_cli_codec_hash_primitives Sha256/hex, Codex_cli_handoff_goldens_scan/
 19 scan entry type and cumulative list,
-Codex_cli_round18_root plan v5, Codex_exec_events JSON
+Codex_cli_bin_main_handoff plan v5, Codex_exec_events JSON
 escaping shape.  New-write share: 100% of the new
 modules (inventories/tables are upstream data copied
 1:1).
@@ -2349,7 +2349,7 @@ was run live (hard rule to 2026-12-24 07:36 CST).
 
 48 new surfaces in 6 categories (adjacent-help 6,
 utils-cli 10, execpolicy 10, tunnel-auth 12,
-exec-server-cli 6, root-v6 4); 224 total with rounds
+exec-server-cli 6, root-standalone-entries 4); 224 total with rounds
 17-19.  Oracle: codex-cli 0.164.0-alpha.9 captures;
 upstream source baseline 52baeae.  Registration only --
 no comparison was run this round (hard rule); the
@@ -2358,54 +2358,54 @@ CST.
 
 | surface | upstream | occx module | method | exit/streams | known deviation |
 |---|---|---|---|---|---|
-| help-execpolicy-standalone | `codex-execpolicy --help` execpolicy/src/main.rs | codex_cli_round20_execpolicy | oracle help bytes | 0, stdout about + check | standalone binary, no oracle capture; upstream bytes |
-| help-execpolicy-check | `codex-execpolicy check --help` execpolicycheck.rs | codex_cli_round20_execpolicy | oracle help bytes | 0, stdout -r/--pretty/--resolve-host-executables/COMMAND | standalone binary; upstream bytes |
-| help-exec-server-standalone | `codex-exec-server --help` exec-server-cli/src/lib.rs | codex_cli_round20_tunnel_auth | oracle help bytes | 0, stdout flattened -c + command flags | standalone binary; upstream bytes |
-| version-exec-server-standalone | `codex-exec-server --version` | codex_cli_round20_root | oracle version bytes | 0, stdout version line | version skew masked per round-17 |
-| help-tcp-tunnel-arm | `codex tcp-tunnel --help` tcp-tunnel/src/lib.rs Args | codex_cli_spec + codex_cli_round20_tunnel_auth | oracle help bytes | 0, stdout hidden-arm flags | oracle older; mask per round-17 rules |
-| help-ws-auth-flags | `codex app-server --help` websocket-auth WebsocketAuthArgs flattened | codex_cli_spec + codex_cli_round20_tunnel_auth | oracle help bytes | 0, stdout --ws-* flag group | oracle older; mask per round-17 rules |
-| utils-env-display-empty | format_env_display(None, []) | codex_cli_round20_utils_cli | format-determined goldens | \"-\" | body transcribed; upstream test divergence registered |
-| utils-env-display-sorted | format_env_display({B,A}, []) | codex_cli_round20_utils_cli | format-determined goldens | \"A=*****, B=*****\" | none known |
-| utils-env-display-vars | format_env_display(None, [TOKEN,PATH]) body vs test expectation | codex_cli_round20_utils_cli | format-determined goldens | body: TOKEN=*****, PATH=*****; test expects redacted form | upstream body/test divergence, body wins (lion) |
-| utils-sanitize-csi-osc8 | sanitize_terminal_text CSI colour + OSC8 link + BEL | codex_cli_round20_utils_cli | format-determined goldens | visible text only, tab/newline kept | none known |
-| utils-resume-command-quoting | resume_command names: plain / -dash / two words / quote'case | codex_cli_round20_utils_cli | format-determined goldens | codex resume [--] <shlex-joined> | none known |
-| utils-legacy-keys-unknown | `codex -c future_setting=true ...` legacy_keys | codex_cli_round20_utils_cli + legacy_fields | exit code + stdout/stderr separation | unknown configuration field error naming the key | none known |
-| utils-legacy-keys-masked | legacy_keys mcp_servers.dev.env.SECRET=... + hooks.Stop table | codex_cli_round20_utils_cli | format-determined goldens | wildcard-masked key set, deduplicated | names only, no values in report |
-| utils-guardian-positions | `-c features.guardianv3=[512,true,true,true,['route',100],{...},1]` | codex_cli_round20_utils_cli | format-determined goldens | positional array named in frozen order, batch_timeout_ms=100 | none known |
-| utils-override-usage-record | OverrideUsage::record analytics on/off, 1 vs many keys | codex_cli_round20_utils_cli | format-determined goldens | launch + per-key counter calls, * masked to _ | telemetry names in code only |
-| utils-deprecation-warnings | conversation flag + server startup -c deprecation lines, tui hint | codex_cli_round20_utils_cli | exit code + stdout/stderr separation | stderr Warning lines verbatim, hint composition | none known |
-| execpolicy-check-allow | `codex-execpolicy check -r p.rules -- git status` allow rule | codex_cli_round20_execpolicy | oracle stdout bytes | 0, stdout JSON matchedRules + decision allow | rules engine integrator-owned |
-| execpolicy-check-no-match | `codex-execpolicy check -r p.rules -- rm -rf /` no rule | codex_cli_round20_execpolicy | oracle stdout bytes | 0, stdout {\"matchedRules\":[]} decision omitted | none known |
-| execpolicy-check-pretty | `codex-execpolicy check --pretty -r p.rules -- git status` | codex_cli_round20_execpolicy | oracle stdout bytes | 0, stdout serde pretty JSON 2-space | none known |
-| execpolicy-check-missing-rules | `codex-execpolicy check git status` without -r | codex_cli_round20_execpolicy | oracle error bytes | 2, stderr clap required -r/--rules | none known |
-| execpolicy-check-missing-file | `codex-execpolicy check -r /nonexistent.rules -- git` | codex_cli_round20_execpolicy | exit code + stdout/stderr separation | 1, stderr failed to read policy at <path> context | none known |
-| execpolicy-check-parse-error | policy file with invalid Starlark / decision | codex_cli_round20_execpolicy | exit code + stdout/stderr separation | 1, stderr failed to parse policy at <path>, span location | none known |
-| execpolicy-append-allow | blocking_append_allow_prefix_rule [git,status] to empty file | codex_cli_round20_execpolicy | format-determined goldens | prefix_rule(pattern=[\"git\", \"status\"], decision=\"allow\") + newline | filesystem effect in replay sandbox |
-| execpolicy-append-dedupe | append same allow rule twice; file without trailing newline | codex_cli_round20_execpolicy | format-determined goldens | second append no-op; newline separation inserted | none known |
-| execpolicy-append-network | blocking_append_network_rule host/protocol/deny/justification; prompt-user | codex_cli_round20_execpolicy | format-determined goldens | network_rule(...) line; prompt-user rejected wording | none known |
-| execpolicy-sandbox-migration | prefix_rule_migration banned allow rules + marker present/absent | codex_cli_round20_execpolicy | format-determined goldens | banned lines stripped case-insensitively; marker v1; one-shot | none known |
-| ws-auth-capability-guards | --ws-auth capability-token with/without token file/sha256, both, signed-only flags | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | exact bail wordings per guard table | none known |
-| ws-auth-signed-guards | --ws-auth signed-bearer-token missing secret file / token flags present | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | exact bail wordings per guard table | none known |
-| ws-auth-no-mode-flags | --ws-issuer without --ws-auth | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | websocket auth flags require --ws-auth ... wording | none known |
-| ws-auth-sha256-arg | --ws-token-sha256 short/non-hex/64-hex | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | 64-character hex digest error or accepted | synthetic digest only |
-| ws-authorize-capability | authorize_upgrade Bearer correct/wrong/missing/non-Bearer | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | 401 wordings: missing/invalid header/invalid token | synthetic token only |
-| ws-authorize-jwt-claims | signed bearer exp/nbf/iss/aud each failing, skew boundary | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | 401 expired/not-valid-yet/issuer/audience wordings in order | synthetic secret only |
-| ws-secret-file-rules | secret file empty/whitespace/<32 bytes signed secret | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | must-not-be-empty / at-least-32-bytes wordings | synthetic files only |
-| ws-nonloopback-gate | bind 0.0.0.0 vs 127.0.0.1 with no-auth policy | codex_cli_round20_tunnel_auth | format-determined goldens | unauthenticated non-loopback detected only off-loopback | none known |
-| tunnel-proxy-target-parse | proxy URL http/userinfo/query/non-origin/untrusted/@target/no-port | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | validation wordings in upstream order | gateway value in code only |
-| tunnel-connect-rejection | CONNECT 403 plain vs Zscaler Server header, 405, 501, 200 | codex_cli_round20_tunnel_auth | format-determined goldens | blocked vs rejected classification + display | none known |
-| tunnel-ssh-destination | environment-id valid/invalid/missing, legacy target ipv4/port/token-file | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | headers x-portals-* or invalid/missing wordings | none known |
-| tunnel-token-file-private | token file mode 0600 vs 0644, oversize, websocket+legacy target | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | token file must be private / WebSocket requires native OAuth | synthetic token only |
-| exec-server-standalone-order | `codex-exec-server -c future_setting=true` legacy validation before run | codex_cli_round20_tunnel_auth + utils_cli | exit code + stdout/stderr separation | 1, stderr unknown-field anyhow line; arg0 helpers first | none known |
-| exec-server-api-key-host | remote registration URL https openai/subdomain/localhost/example, http loopback | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | allowed vs restricted-host wording | none known |
-| exec-server-credential-frame | stdin credential frame oversize/wrong-env/expired/valid | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | credential error taxonomy wordings in order | synthetic credential only |
-| exec-server-chatgpt-stdin | ChatGPT stdin token non-pipe/oversize/account mismatch | codex_cli_round20_tunnel_auth | exit code + stdout/stderr separation | pipe/bounded/mismatch wordings | synthetic token only |
-| exec-server-telemetry-defaults | telemetry init defaults + shutdown parent-close/signal | codex_cli_round20_tunnel_auth | format-determined goldens | analytics off, log filter, service name, shutdown lines | telemetry values in code only |
-| adjacent-inventory | adjacent crates file/test/dep/env inventory vs upstream tree | codex_cli_round20_adjacent | format-determined goldens | 65 files, 142 tests, 92 deps, env names table | names only, no values |
-| root-plan-v6 | bin_main_plan_v6 linux vs v5 | codex_cli_round20_root | format-determined goldens | v5 + 6 adjacent-entry steps | bin/main integrator-owned |
-| root-adjacent-argv-smoke | adjacent_root_argv_examples 8 invocations | codex_cli_round20_root | exit code + stdout/stderr separation | per-example exit/stream/payload | replay after hard rule |
-| root-standalone-exit-models | execpolicy vs exec-server vs tcp-tunnel exit models | codex_cli_round20_root | exit code + stdout/stderr separation | clap 2 / anyhow 1 / JSON 0 separation | none known |
-| adjacent-unit-tests-replay | adjacent crate unit tests (142) replay vs occx coverage | codex_cli_round20_adjacent | exit code + stdout/stderr separation | per-test status | replay after hard rule |
+| help-execpolicy-standalone | `codex-execpolicy --help` execpolicy/src/main.rs | codex_cli_execpolicy_bodies | oracle help bytes | 0, stdout about + check | standalone binary, no oracle capture; upstream bytes |
+| help-execpolicy-check | `codex-execpolicy check --help` execpolicycheck.rs | codex_cli_execpolicy_bodies | oracle help bytes | 0, stdout -r/--pretty/--resolve-host-executables/COMMAND | standalone binary; upstream bytes |
+| help-exec-server-standalone | `codex-exec-server --help` exec-server-cli/src/lib.rs | codex_cli_websocket_tunnel_auth | oracle help bytes | 0, stdout flattened -c + command flags | standalone binary; upstream bytes |
+| version-exec-server-standalone | `codex-exec-server --version` | codex_cli_standalone_entries | oracle version bytes | 0, stdout version line | version skew masked per round-17 |
+| help-tcp-tunnel-arm | `codex tcp-tunnel --help` tcp-tunnel/src/lib.rs Args | codex_cli_spec + codex_cli_websocket_tunnel_auth | oracle help bytes | 0, stdout hidden-arm flags | oracle older; mask per round-17 rules |
+| help-ws-auth-flags | `codex app-server --help` websocket-auth WebsocketAuthArgs flattened | codex_cli_spec + codex_cli_websocket_tunnel_auth | oracle help bytes | 0, stdout --ws-* flag group | oracle older; mask per round-17 rules |
+| utils-env-display-empty | format_env_display(None, []) | codex_cli_utils_options | format-determined goldens | \"-\" | body transcribed; upstream test divergence registered |
+| utils-env-display-sorted | format_env_display({B,A}, []) | codex_cli_utils_options | format-determined goldens | \"A=*****, B=*****\" | none known |
+| utils-env-display-vars | format_env_display(None, [TOKEN,PATH]) body vs test expectation | codex_cli_utils_options | format-determined goldens | body: TOKEN=*****, PATH=*****; test expects redacted form | upstream body/test divergence, body wins (lion) |
+| utils-sanitize-csi-osc8 | sanitize_terminal_text CSI colour + OSC8 link + BEL | codex_cli_utils_options | format-determined goldens | visible text only, tab/newline kept | none known |
+| utils-resume-command-quoting | resume_command names: plain / -dash / two words / quote'case | codex_cli_utils_options | format-determined goldens | codex resume [--] <shlex-joined> | none known |
+| utils-legacy-keys-unknown | `codex -c future_setting=true ...` legacy_keys | codex_cli_utils_options + legacy_fields | exit code + stdout/stderr separation | unknown configuration field error naming the key | none known |
+| utils-legacy-keys-masked | legacy_keys mcp_servers.dev.env.SECRET=... + hooks.Stop table | codex_cli_utils_options | format-determined goldens | wildcard-masked key set, deduplicated | names only, no values in report |
+| utils-guardian-positions | `-c features.guardianv3=[512,true,true,true,['route',100],{...},1]` | codex_cli_utils_options | format-determined goldens | positional array named in frozen order, batch_timeout_ms=100 | none known |
+| utils-override-usage-record | OverrideUsage::record analytics on/off, 1 vs many keys | codex_cli_utils_options | format-determined goldens | launch + per-key counter calls, * masked to _ | telemetry names in code only |
+| utils-deprecation-warnings | conversation flag + server startup -c deprecation lines, tui hint | codex_cli_utils_options | exit code + stdout/stderr separation | stderr Warning lines verbatim, hint composition | none known |
+| execpolicy-check-allow | `codex-execpolicy check -r p.rules -- git status` allow rule | codex_cli_execpolicy_bodies | oracle stdout bytes | 0, stdout JSON matchedRules + decision allow | rules engine integrator-owned |
+| execpolicy-check-no-match | `codex-execpolicy check -r p.rules -- rm -rf /` no rule | codex_cli_execpolicy_bodies | oracle stdout bytes | 0, stdout {\"matchedRules\":[]} decision omitted | none known |
+| execpolicy-check-pretty | `codex-execpolicy check --pretty -r p.rules -- git status` | codex_cli_execpolicy_bodies | oracle stdout bytes | 0, stdout serde pretty JSON 2-space | none known |
+| execpolicy-check-missing-rules | `codex-execpolicy check git status` without -r | codex_cli_execpolicy_bodies | oracle error bytes | 2, stderr clap required -r/--rules | none known |
+| execpolicy-check-missing-file | `codex-execpolicy check -r /nonexistent.rules -- git` | codex_cli_execpolicy_bodies | exit code + stdout/stderr separation | 1, stderr failed to read policy at <path> context | none known |
+| execpolicy-check-parse-error | policy file with invalid Starlark / decision | codex_cli_execpolicy_bodies | exit code + stdout/stderr separation | 1, stderr failed to parse policy at <path>, span location | none known |
+| execpolicy-append-allow | blocking_append_allow_prefix_rule [git,status] to empty file | codex_cli_execpolicy_bodies | format-determined goldens | prefix_rule(pattern=[\"git\", \"status\"], decision=\"allow\") + newline | filesystem effect in replay sandbox |
+| execpolicy-append-dedupe | append same allow rule twice; file without trailing newline | codex_cli_execpolicy_bodies | format-determined goldens | second append no-op; newline separation inserted | none known |
+| execpolicy-append-network | blocking_append_network_rule host/protocol/deny/justification; prompt-user | codex_cli_execpolicy_bodies | format-determined goldens | network_rule(...) line; prompt-user rejected wording | none known |
+| execpolicy-sandbox-migration | prefix_rule_migration banned allow rules + marker present/absent | codex_cli_execpolicy_bodies | format-determined goldens | banned lines stripped case-insensitively; marker v1; one-shot | none known |
+| ws-auth-capability-guards | --ws-auth capability-token with/without token file/sha256, both, signed-only flags | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | exact bail wordings per guard table | none known |
+| ws-auth-signed-guards | --ws-auth signed-bearer-token missing secret file / token flags present | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | exact bail wordings per guard table | none known |
+| ws-auth-no-mode-flags | --ws-issuer without --ws-auth | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | websocket auth flags require --ws-auth ... wording | none known |
+| ws-auth-sha256-arg | --ws-token-sha256 short/non-hex/64-hex | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | 64-character hex digest error or accepted | synthetic digest only |
+| ws-authorize-capability | authorize_upgrade Bearer correct/wrong/missing/non-Bearer | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | 401 wordings: missing/invalid header/invalid token | synthetic token only |
+| ws-authorize-jwt-claims | signed bearer exp/nbf/iss/aud each failing, skew boundary | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | 401 expired/not-valid-yet/issuer/audience wordings in order | synthetic secret only |
+| ws-secret-file-rules | secret file empty/whitespace/<32 bytes signed secret | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | must-not-be-empty / at-least-32-bytes wordings | synthetic files only |
+| ws-nonloopback-gate | bind 0.0.0.0 vs 127.0.0.1 with no-auth policy | codex_cli_websocket_tunnel_auth | format-determined goldens | unauthenticated non-loopback detected only off-loopback | none known |
+| tunnel-proxy-target-parse | proxy URL http/userinfo/query/non-origin/untrusted/@target/no-port | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | validation wordings in upstream order | gateway value in code only |
+| tunnel-connect-rejection | CONNECT 403 plain vs Zscaler Server header, 405, 501, 200 | codex_cli_websocket_tunnel_auth | format-determined goldens | blocked vs rejected classification + display | none known |
+| tunnel-ssh-destination | environment-id valid/invalid/missing, legacy target ipv4/port/token-file | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | headers x-portals-* or invalid/missing wordings | none known |
+| tunnel-token-file-private | token file mode 0600 vs 0644, oversize, websocket+legacy target | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | token file must be private / WebSocket requires native OAuth | synthetic token only |
+| exec-server-standalone-order | `codex-exec-server -c future_setting=true` legacy validation before run | codex_cli_websocket_tunnel_auth + utils_cli | exit code + stdout/stderr separation | 1, stderr unknown-field anyhow line; arg0 helpers first | none known |
+| exec-server-api-key-host | remote registration URL https openai/subdomain/localhost/example, http loopback | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | allowed vs restricted-host wording | none known |
+| exec-server-credential-frame | stdin credential frame oversize/wrong-env/expired/valid | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | credential error taxonomy wordings in order | synthetic credential only |
+| exec-server-chatgpt-stdin | ChatGPT stdin token non-pipe/oversize/account mismatch | codex_cli_websocket_tunnel_auth | exit code + stdout/stderr separation | pipe/bounded/mismatch wordings | synthetic token only |
+| exec-server-telemetry-defaults | telemetry init defaults + shutdown parent-close/signal | codex_cli_websocket_tunnel_auth | format-determined goldens | analytics off, log filter, service name, shutdown lines | telemetry values in code only |
+| adjacent-inventory | adjacent crates file/test/dep/env inventory vs upstream tree | codex_cli_adjacent_inventory | format-determined goldens | 65 files, 142 tests, 92 deps, env names table | names only, no values |
+| root-plan-standalone-entries | bin_main_plan_standalone_entries linux vs v5 | codex_cli_standalone_entries | format-determined goldens | v5 + 6 adjacent-entry steps | bin/main integrator-owned |
+| root-adjacent-argv-smoke | adjacent_root_argv_examples 8 invocations | codex_cli_standalone_entries | exit code + stdout/stderr separation | per-example exit/stream/payload | replay after hard rule |
+| root-standalone-exit-models | execpolicy vs exec-server vs tcp-tunnel exit models | codex_cli_standalone_entries | exit code + stdout/stderr separation | clap 2 / anyhow 1 / JSON 0 separation | none known |
+| adjacent-unit-tests-replay | adjacent crate unit tests (142) replay vs occx coverage | codex_cli_adjacent_inventory | exit code + stdout/stderr separation | per-test status | replay after hard rule |
 
 ## Round-21 flattened-group bodies / root v7 / scan (2026-12-23, no-network/no-debug)
 
@@ -2414,12 +2414,12 @@ Minimum compile sanity only (dune build -j 2 --build-dir
 + codex_cli_selftest.exe, ok; TMPDIR under ~/.cache);
 no tests run, no network, login/dialogue or oracle
 differential work.  New modules
-codex_cli_round21_tui_cli.ml (388 lines),
-codex_cli_round21_startup.ml (626),
-codex_cli_round21_host_launch.ml (351),
-codex_cli_round21_root.ml (86),
-codex_cli_round21_scan.ml (121) + facade
-codex_cli_round21.ml (41), wired into dune +
+codex_cli_tui_options.ml (388 lines),
+codex_cli_startup_config.ml (626),
+codex_cli_code_mode_host_launch.ml (351),
+codex_cli_flattened_root_plan.ml (86),
+codex_cli_scan_registry_flattened.ml (121) + facade
+codex_cli_flattened_groups.ml (41), wired into dune +
 codex_cli_parse as Round21; every new file <= 2000
 lines (max 626), STUB markers still 0.  bin/main
 untouched.  Net +1,613 .ml lines in lib/cli.
@@ -2489,17 +2489,17 @@ plugin_mcp_launch}.rs plus their test files: 8 files,
   parse_launch_env order incl. windows-only casefold
   duplicate arm (Linux accepts), test inventory (3)
   with compose shape + invalid-input table; body
-  cross-checked against codex_cli_logic (one body).
+  cross-checked against codex_cli_subcommand_logic (one body).
 - [x] bin/main root wiring semantics (plan/driver form,
   bin/main untouched): integrator steps for the four
   groups, 8 flattened argv examples,
-  bin_main_plan_v7 = v6 + 6.
+  bin_main_plan_flattened_groups = v6 + 6.
 - [x] Differential scan list expanded by 40 concrete
   surfaces (264 total in this partition): tui-cli 8,
   startup-config 12, startup-oauth 10, code-mode-host 5,
   plugin-launch 5; each entry names the command/input
   and expected exit/stream/payload.  Registry in code:
-  Codex_cli_round21_scan.scan_entries_21
+  Codex_cli_scan_registry_flattened.scan_entries_21
   (render_scan_table_21 reproduces the table below).
   Registration only -- no comparison was run this round
   (hard rule).
@@ -2510,10 +2510,10 @@ opencode TUI/auth/JSON/transport semantics, nothing
 carried verbatim per lion criterion; no link to
 ocaml_opencode_lib (copy-style reuse only).  In-library
 reuse: Codex_clap.validate_value Code_mode_host_url,
-Codex_cli_logic.plugin_mcp_launch_settings,
-Codex_exec_events JSON escaping, Codex_cli_round17/20
+Codex_cli_subcommand_logic.plugin_mcp_launch_settings,
+Codex_exec_events JSON escaping, Codex_cli_handoff_goldens_scan/20
 scan entry type and cumulative list,
-Codex_cli_round20_root plan v6.  New-write share: 100%
+Codex_cli_standalone_entries plan v6.  New-write share: 100%
 of the new modules (inventories/tables are upstream
 data copied 1:1).
 照抄登记: upstream wording/constants copied 1:1 into
@@ -2555,43 +2555,244 @@ executes it after 2026-12-24 07:36 CST.
 
 | surface | upstream | occx module | method | exit/streams | known deviation |
 |---|---|---|---|---|---|
-| tui-field-inventory | tui/src/cli.rs Cli 22 fields | codex_cli_round21_tui_cli | format-determined goldens | 14 skip / 6 visible / 2 flatten, declaration order | none known |
-| tui-approval-conflict-bypass | `codex -a never --dangerously-bypass-approvals-and-sandbox` | codex_cli_round21_tui_cli + codex_clap | oracle error bytes | 2, stderr clap conflict | oracle older; mask per round-17 rules |
-| tui-approval-conflict-auto-review | `codex --ask-for-approval never --auto-review` | codex_cli_round21_tui_cli + codex_clap | oracle error bytes | 2, stderr clap conflict | oracle older; mask per round-17 rules |
-| tui-auto-review-help | `codex --help` auto-review line | codex_cli_round21_tui_cli + codex_cli_spec | oracle help bytes | 0, stdout mark_tui_args help incl. codex agents sentence | oracle older; mask per round-17 rules |
-| tui-no-alt-screen-long-help | `codex --help` no-alt-screen long help | codex_cli_round21_tui_cli + codex_cli_spec | oracle help bytes | 0, stdout inline-mode paragraph | oracle older; mask per round-17 rules |
-| tui-skip-fields-absent | `codex --resume-picker` / `--fork-last` unknown flags | codex_cli_round21_tui_cli + codex_clap | oracle error bytes | 2, stderr unknown argument (skip fields unexposed) | none known |
-| tui-entry-mode-classification | resume/fork/agents wrapper skip-field sets | codex_cli_round21_tui_cli | format-determined goldens | plain/resume/fork/agents classification | wrapper dispatch integrator-owned |
-| tui-deref-wrapper | TuiSharedCliOptions augment + update paths | codex_cli_round21_tui_cli | format-determined goldens | mark_tui_args on both augment paths | none known |
-| startup-args-relations | `codex app-server --startup-sign-out` without print flag | codex_cli_round21_startup + codex_cli_spec | oracle error bytes | 2, stderr clap requires print_startup_config | oracle older; mask per round-17 rules |
-| startup-mode-conflicts | `codex app-server --print-startup-config --listen stdio://` | codex_cli_round21_startup + codex_cli_spec | oracle error bytes | 2, stderr clap conflict listen | oracle older; mask per round-17 rules |
-| startup-client-info-requires | `codex app-server --startup-client-info {}` no mode | codex_cli_round21_startup + codex_cli_spec | oracle error bytes | 2, stderr clap requires startup_mode | none known |
-| startup-print-ok | `codex app-server --print-startup-config` valid config | codex_cli_round21_startup | exit code + stdout/stderr separation | 0, stdout one JSON line appServerVersion + configRequirements | config body config-track; replay after hard rule |
-| startup-print-error | `codex app-server --print-startup-config` invalid config | codex_cli_round21_startup | exit code + stdout/stderr separation | nonzero, stdout one JSON line {error}, startup configuration unavailable | none known |
-| startup-sign-out-external-auth | --print-startup-config --startup-sign-out with external auth selected | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout error envelope, external-auth wording, -32600 | synthetic env only |
-| startup-bootstrap-fallback | sign-out with cloud policy unavailable | codex_cli_round21_startup | format-determined goldens | bootstrap config retained, sign-out sequence runs | cloud body provider-track |
-| startup-relogin-recovery | relogin action with multiple saved accounts | codex_cli_round21_startup | format-determined goldens | Confirm sign-out of all saved accounts + savedAccountRecovery | none known |
-| startup-config-server-auth | config server Auth requires_login vs not | codex_cli_round21_startup | format-determined goldens | configServerLogin action vs LoginFailed data shapes | none known |
-| startup-error-data | config load error with/without data, warning range | codex_cli_round21_startup | format-determined goldens | configLoad data filePath/line/column/detail or passthrough | none known |
-| startup-manager-identity | --startup-client-info name/version, invalid header name | codex_cli_round21_startup | exit code + stdout/stderr separation | originator + UA suffix name; version, or invalid client name -32602 | none known |
-| startup-logout-routing | logout_cli_account ChatGPT vs api-key vs none | codex_cli_round21_startup | format-determined goldens | configured vs single logout route | auth body provider-track |
-| startup-oauth-unknown-method | pipe request method initialize | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply -32601 Unknown startup OAuth method | replay after hard rule |
-| startup-oauth-manager-error | pipe with manager construction failure | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply manager error verbatim per request | none known |
-| startup-oauth-login-guards | login wrong target / modelProvider / deviceAuth | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply -32602 guard wordings in order | none known |
-| startup-oauth-in-progress | second login / configRequirements/read while active | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply -32600 Sign-in already in progress | none known |
-| startup-oauth-not-configured | login with no config_server requirements | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply LoginFailed not configured | none known |
-| startup-oauth-handoff | login success start | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout changed notification started/configServer/authUrl, no reply yet | browser body provider-track |
-| startup-oauth-cancel | cancel pending login (oauth_tests shape) | codex_cli_round21_startup | exit code + stdout/stderr separation | login-id LoginFailed cancelled, then cancel-id result {} | replay after hard rule |
-| startup-oauth-cancel-idle | cancel with no active attempt | codex_cli_round21_startup | exit code + stdout/stderr separation | stdout reply result {} only | none known |
-| startup-oauth-read-resolution | configRequirements/read success + sign-in-required failure | codex_cli_round21_startup | exit code + stdout/stderr separation | result + appServerVersion; resolution kept on failure | none known |
-| startup-oauth-eof-malformed | EOF mid-attempt; malformed JSON line | codex_cli_round21_startup | exit code + stdout/stderr separation | EOF exit 0; malformed line pipe error, no reply | none known |
-| host-accept-endpoints | parse_host_url http loopback port / https host | codex_cli_round21_host_launch | format-determined goldens | Ok Url both | none known |
-| host-credentials-redacted | --code-mode-host with userinfo variants | codex_cli_round21_host_launch | oracle error bytes | 2, stderr credentials wording, no user/secret echo | synthetic credentials only |
-| host-reject-table | parse_host_url 12 invalid endpoints | codex_cli_round21_host_launch | format-determined goldens | all Err, scheme/fragment/credentials/path-query order | url exotic-host approximation round-5 |
-| host-transport-selection | omitted vs explicit --code-mode-host | codex_cli_round21_host_launch | format-determined goldens | Local vs Grpc(url) | grpc body integrator-owned |
-| host-nonutf8 | --code-mode-host non-UTF8 argv bytes | codex_cli_round21_host_launch | exit code + stdout/stderr separation | 2, stderr InvalidUtf8 wording | none known |
-| launch-compose | plugin_launch_flags_compose_per_server argv shape | codex_cli_round21_host_launch + codex_cli_logic | format-determined goldens | per-server cwd/executable/env regrouped by field | none known |
-| launch-duplicates | duplicate command/env vs duplicate cwd/configured | codex_cli_round21_host_launch + codex_cli_logic | exit code + stdout/stderr separation | command/env InvalidInput duplicate wording; cwd/configured overwrite | none known |
-| launch-invalid-inputs | relative executable, env non-string/=key/NUL value | codex_cli_round21_host_launch + codex_cli_logic | exit code + stdout/stderr separation | InvalidInput each | none known |
-| launch-windows-env-casefold | env PATH/Path duplicate linux vs windows | codex_cli_round21_host_launch | format-determined goldens | linux accepted, windows invalid launch environment | windows arm not executable on linux x64 |
-| launch-root-plan-v7 | bin_main_plan_v7 linux vs v6 + flattened argv examples | codex_cli_round21_root | format-determined goldens | v6 + 6 steps, 8 examples | bin/main integrator-owned |
+| tui-field-inventory | tui/src/cli.rs Cli 22 fields | codex_cli_tui_options | format-determined goldens | 14 skip / 6 visible / 2 flatten, declaration order | none known |
+| tui-approval-conflict-bypass | `codex -a never --dangerously-bypass-approvals-and-sandbox` | codex_cli_tui_options + codex_clap | oracle error bytes | 2, stderr clap conflict | oracle older; mask per round-17 rules |
+| tui-approval-conflict-auto-review | `codex --ask-for-approval never --auto-review` | codex_cli_tui_options + codex_clap | oracle error bytes | 2, stderr clap conflict | oracle older; mask per round-17 rules |
+| tui-auto-review-help | `codex --help` auto-review line | codex_cli_tui_options + codex_cli_spec | oracle help bytes | 0, stdout mark_tui_args help incl. codex agents sentence | oracle older; mask per round-17 rules |
+| tui-no-alt-screen-long-help | `codex --help` no-alt-screen long help | codex_cli_tui_options + codex_cli_spec | oracle help bytes | 0, stdout inline-mode paragraph | oracle older; mask per round-17 rules |
+| tui-skip-fields-absent | `codex --resume-picker` / `--fork-last` unknown flags | codex_cli_tui_options + codex_clap | oracle error bytes | 2, stderr unknown argument (skip fields unexposed) | none known |
+| tui-entry-mode-classification | resume/fork/agents wrapper skip-field sets | codex_cli_tui_options | format-determined goldens | plain/resume/fork/agents classification | wrapper dispatch integrator-owned |
+| tui-deref-wrapper | TuiSharedCliOptions augment + update paths | codex_cli_tui_options | format-determined goldens | mark_tui_args on both augment paths | none known |
+| startup-args-relations | `codex app-server --startup-sign-out` without print flag | codex_cli_startup_config + codex_cli_spec | oracle error bytes | 2, stderr clap requires print_startup_config | oracle older; mask per round-17 rules |
+| startup-mode-conflicts | `codex app-server --print-startup-config --listen stdio://` | codex_cli_startup_config + codex_cli_spec | oracle error bytes | 2, stderr clap conflict listen | oracle older; mask per round-17 rules |
+| startup-client-info-requires | `codex app-server --startup-client-info {}` no mode | codex_cli_startup_config + codex_cli_spec | oracle error bytes | 2, stderr clap requires startup_mode | none known |
+| startup-print-ok | `codex app-server --print-startup-config` valid config | codex_cli_startup_config | exit code + stdout/stderr separation | 0, stdout one JSON line appServerVersion + configRequirements | config body config-track; replay after hard rule |
+| startup-print-error | `codex app-server --print-startup-config` invalid config | codex_cli_startup_config | exit code + stdout/stderr separation | nonzero, stdout one JSON line {error}, startup configuration unavailable | none known |
+| startup-sign-out-external-auth | --print-startup-config --startup-sign-out with external auth selected | codex_cli_startup_config | exit code + stdout/stderr separation | stdout error envelope, external-auth wording, -32600 | synthetic env only |
+| startup-bootstrap-fallback | sign-out with cloud policy unavailable | codex_cli_startup_config | format-determined goldens | bootstrap config retained, sign-out sequence runs | cloud body provider-track |
+| startup-relogin-recovery | relogin action with multiple saved accounts | codex_cli_startup_config | format-determined goldens | Confirm sign-out of all saved accounts + savedAccountRecovery | none known |
+| startup-config-server-auth | config server Auth requires_login vs not | codex_cli_startup_config | format-determined goldens | configServerLogin action vs LoginFailed data shapes | none known |
+| startup-error-data | config load error with/without data, warning range | codex_cli_startup_config | format-determined goldens | configLoad data filePath/line/column/detail or passthrough | none known |
+| startup-manager-identity | --startup-client-info name/version, invalid header name | codex_cli_startup_config | exit code + stdout/stderr separation | originator + UA suffix name; version, or invalid client name -32602 | none known |
+| startup-logout-routing | logout_cli_account ChatGPT vs api-key vs none | codex_cli_startup_config | format-determined goldens | configured vs single logout route | auth body provider-track |
+| startup-oauth-unknown-method | pipe request method initialize | codex_cli_startup_config | exit code + stdout/stderr separation | stdout reply -32601 Unknown startup OAuth method | replay after hard rule |
+| startup-oauth-manager-error | pipe with manager construction failure | codex_cli_startup_config | exit code + stdout/stderr separation | stdout reply manager error verbatim per request | none known |
+| startup-oauth-login-guards | login wrong target / modelProvider / deviceAuth | codex_cli_startup_config | exit code + stdout/stderr separation | stdout reply -32602 guard wordings in order | none known |
+| startup-oauth-in-progress | second login / configRequirements/read while active | codex_cli_startup_config | exit code + stdout/stderr separation | stdout reply -32600 Sign-in already in progress | none known |
+| startup-oauth-not-configured | login with no config_server requirements | codex_cli_startup_config | exit code + stdout/stderr separation | stdout reply LoginFailed not configured | none known |
+| startup-oauth-handoff | login success start | codex_cli_startup_config | exit code + stdout/stderr separation | stdout changed notification started/configServer/authUrl, no reply yet | browser body provider-track |
+| startup-oauth-cancel | cancel pending login (oauth_tests shape) | codex_cli_startup_config | exit code + stdout/stderr separation | login-id LoginFailed cancelled, then cancel-id result {} | replay after hard rule |
+| startup-oauth-cancel-idle | cancel with no active attempt | codex_cli_startup_config | exit code + stdout/stderr separation | stdout reply result {} only | none known |
+| startup-oauth-read-resolution | configRequirements/read success + sign-in-required failure | codex_cli_startup_config | exit code + stdout/stderr separation | result + appServerVersion; resolution kept on failure | none known |
+| startup-oauth-eof-malformed | EOF mid-attempt; malformed JSON line | codex_cli_startup_config | exit code + stdout/stderr separation | EOF exit 0; malformed line pipe error, no reply | none known |
+| host-accept-endpoints | parse_host_url http loopback port / https host | codex_cli_code_mode_host_launch | format-determined goldens | Ok Url both | none known |
+| host-credentials-redacted | --code-mode-host with userinfo variants | codex_cli_code_mode_host_launch | oracle error bytes | 2, stderr credentials wording, no user/secret echo | synthetic credentials only |
+| host-reject-table | parse_host_url 12 invalid endpoints | codex_cli_code_mode_host_launch | format-determined goldens | all Err, scheme/fragment/credentials/path-query order | url exotic-host approximation round-5 |
+| host-transport-selection | omitted vs explicit --code-mode-host | codex_cli_code_mode_host_launch | format-determined goldens | Local vs Grpc(url) | grpc body integrator-owned |
+| host-nonutf8 | --code-mode-host non-UTF8 argv bytes | codex_cli_code_mode_host_launch | exit code + stdout/stderr separation | 2, stderr InvalidUtf8 wording | none known |
+| launch-compose | plugin_launch_flags_compose_per_server argv shape | codex_cli_code_mode_host_launch + codex_cli_subcommand_logic | format-determined goldens | per-server cwd/executable/env regrouped by field | none known |
+| launch-duplicates | duplicate command/env vs duplicate cwd/configured | codex_cli_code_mode_host_launch + codex_cli_subcommand_logic | exit code + stdout/stderr separation | command/env InvalidInput duplicate wording; cwd/configured overwrite | none known |
+| launch-invalid-inputs | relative executable, env non-string/=key/NUL value | codex_cli_code_mode_host_launch + codex_cli_subcommand_logic | exit code + stdout/stderr separation | InvalidInput each | none known |
+| launch-windows-env-casefold | env PATH/Path duplicate linux vs windows | codex_cli_code_mode_host_launch | format-determined goldens | linux accepted, windows invalid launch environment | windows arm not executable on linux x64 |
+| launch-root-plan-flattened | bin_main_plan_flattened_groups linux vs v6 + flattened argv examples | codex_cli_flattened_root_plan | format-determined goldens | v6 + 6 steps, 8 examples | bin/main integrator-owned |
+
+## Semantic rename + adjacent artifacts / filename-norm scan (2026-12-23, no-network/no-debug)
+
+Minimum compile sanity only (dune build -j 2 --build-dir
+~/.cache/occx-cli-rename/build occx/lib/cli/codex_cli_parse.cma
++ codex_cli_selftest.exe, ok; TMPDIR under ~/.cache);
+no tests run, no network, login/dialogue or oracle
+differential work.  Rename pass first (user rule: no
+serial-number filenames, no index/non-semantic
+suffixes; every filename a true semantic class/module
+name): 58 modules renamed by git mv --
+51 serial round-numbered modules plus 7 non-semantic
+names (longtail / live-star / vague logic-effects) --
+content semantics unchanged; dune, in-directory
+module references (incl. facade aliases in
+codex_cli_parse / codex_cli_selftest and serial
+identifiers such as bin_main_plan_vN, scan_entries_NN,
+*_checkNN) and this file synchronised.  Old names
+survive only as registry data in
+codex_cli_module_rename_registry and in the mapping
+table below; historical pass headings above are
+provenance, their module references now point at the
+semantic names.  No directory-external references to
+the renamed modules existed (checked occx-wide;
+codex_cli_parse itself was not renamed).
+
+New modules: codex_cli_adjacent_artifacts.ml
+(651 lines),
+codex_cli_module_rename_registry.ml
+(279),
+codex_cli_scan_registry_artifacts.ml
+(161),
+wired into dune + codex_cli_parse; every new file
+<= 2000 lines, STUB markers still 0.  bin/main
+untouched.
+
+### Old -> new module mapping (58)
+
+| old module file | new module file |
+|---|---|
+| codex_cli_round12.ml | codex_cli_root_interpreter.ml |
+| codex_cli_round13.ml | codex_cli_executable_backend.ml |
+| codex_cli_round13_main.ml | codex_cli_main_driver.ml |
+| codex_cli_round13_tls.ml | codex_cli_tls_handshake_chain.ml |
+| codex_cli_round13_miniz.ml | codex_cli_miniz_flush_huffman.ml |
+| codex_cli_round14.ml | codex_cli_crypto_dispatch.ml |
+| codex_cli_round14_crypto.ml | codex_cli_cipher_hash_primitives.ml |
+| codex_cli_round14_ecc.ml | codex_cli_ecc_key_exchange.ml |
+| codex_cli_round14_live.ml | codex_cli_tls_record_protection.ml |
+| codex_cli_round14_root.ml | codex_cli_dispatch_arms.ml |
+| codex_cli_round15.ml | codex_cli_p521_miniz_platform.ml |
+| codex_cli_round15_p521.ml | codex_cli_ecdsa_p521.ml |
+| codex_cli_round15_miniz.ml | codex_cli_miniz_schedule_goldens.ml |
+| codex_cli_round15_platform.ml | codex_cli_platform_arms.ml |
+| codex_cli_round15_root.ml | codex_cli_root_body_plan.ml |
+| codex_cli_round16.ml | codex_cli_executable_bodies_tls.ml |
+| codex_cli_round16_live.ml | codex_cli_process_terminal_bodies.ml |
+| codex_cli_round16_root.ml | codex_cli_root_exit_router.ml |
+| codex_cli_round16_deflate.ml | codex_cli_deflate_optimal_parse.ml |
+| codex_cli_round16_precision.ml | codex_cli_tls_post_handshake.ml |
+| codex_cli_round17.ml | codex_cli_handoff_goldens_scan.ml |
+| codex_cli_round17_root.ml | codex_cli_integrator_handoff.ml |
+| codex_cli_round17_goldens.ml | codex_cli_capture_goldens.ml |
+| codex_cli_round17_precision.ml | codex_cli_clap_surface_rules.ml |
+| codex_cli_round17_scan.ml | codex_cli_scan_registry.ml |
+| codex_cli_round18.ml | codex_cli_snapshot_tests_handoff.ml |
+| codex_cli_round18_root.ml | codex_cli_bin_main_handoff.ml |
+| codex_cli_round18_live.ml | codex_cli_integration_tests.ml |
+| codex_cli_round18_goldens.ml | codex_cli_insta_snapshots.ml |
+| codex_cli_round18_precision.ml | codex_cli_insta_assertions.ml |
+| codex_cli_round18_scan.ml | codex_cli_scan_registry_help_snapshots.ml |
+| codex_cli_round19.ml | codex_cli_tests_manifests_env.ml |
+| codex_cli_round19_exec_tests.ml | codex_cli_exec_integration_tests.ml |
+| codex_cli_round19_manifests.ml | codex_cli_crate_manifests.ml |
+| codex_cli_round19_env.ml | codex_cli_env_surface.ml |
+| codex_cli_round19_unit_tests.ml | codex_cli_src_unit_tests.ml |
+| codex_cli_round19_scan.ml | codex_cli_scan_registry_nested_help.ml |
+| codex_cli_round20.ml | codex_cli_adjacent_crates.ml |
+| codex_cli_round20_adjacent.ml | codex_cli_adjacent_inventory.ml |
+| codex_cli_round20_utils_cli.ml | codex_cli_utils_options.ml |
+| codex_cli_round20_legacy_fields.ml | codex_cli_legacy_fields.ml |
+| codex_cli_round20_execpolicy.ml | codex_cli_execpolicy_bodies.ml |
+| codex_cli_round20_tunnel_auth.ml | codex_cli_websocket_tunnel_auth.ml |
+| codex_cli_round20_root.ml | codex_cli_standalone_entries.ml |
+| codex_cli_round20_scan.ml | codex_cli_scan_registry_adjacent.ml |
+| codex_cli_round21.ml | codex_cli_flattened_groups.ml |
+| codex_cli_round21_tui_cli.ml | codex_cli_tui_options.ml |
+| codex_cli_round21_startup.ml | codex_cli_startup_config.ml |
+| codex_cli_round21_host_launch.ml | codex_cli_code_mode_host_launch.ml |
+| codex_cli_round21_root.ml | codex_cli_flattened_root_plan.ml |
+| codex_cli_round21_scan.ml | codex_cli_scan_registry_flattened.ml |
+| codex_cli_longtail.ml | codex_cli_tls_deflate_sandbox.ml |
+| codex_cli_live_exec.ml | codex_cli_pipeline_drivers.ml |
+| codex_cli_live_bodies.ml | codex_cli_daemon_helper_bodies.ml |
+| codex_cli_live_primitives.ml | codex_cli_codec_hash_primitives.ml |
+| codex_cli_logic.ml | codex_cli_subcommand_logic.ml |
+| codex_cli_effects.ml | codex_cli_effect_decisions.ml |
+| codex_exec_logic.ml | codex_exec_run_logic.ml |
+
+- [x] Adjacent-crate artifact long tail: the five
+  non-.rs artifacts inventoried by
+  codex_cli_adjacent_inventory but not transcribed --
+  exec-server-cli standalone-help insta snapshot
+  (137 lines / 4308 bytes, header source /
+  assertion_line 338 / expression help, long-option
+  inventory), tcp-tunnel README (26 / 2409),
+  execpolicy README (99 / 4651, heading + fence
+  inventory), execpolicy example policy (78 / 1342,
+  8 prefix_rules with decisions and match/not_match
+  counts), tcp-tunnel real-ssh.sh (40 / 1521,
+  PORTALS_TEST_* env gate + ignored-test invocation)
+  -- carried byte-for-byte in
+  codex_cli_adjacent_artifacts, cross-checked against
+  the inventory line/byte table; snapshot header via
+  codex_cli_insta_snapshots.parse_snap.
+- [x] Filename-norm standing scan item: registered
+  in codex_cli_scan_registry_artifacts (category
+  filename-norm, 4 surfaces) and here -- every future
+  pass re-checks occx/lib/cli filenames for
+  serial/index shapes (roundNN, _rNN, partN, vN,
+  precisionNN, liveNN) and non-semantic suffixes
+  (longtail, tail, deep, misc, extra, live-star);
+  codex_cli_module_rename_registry.filename_is_semantic
+  is the predicate over the pinned inventory
+  (72 .ml files, all semantic;
+  upstream-semantic numeric tokens such as the p521
+  curve name are accepted, not flagged as indexes).
+- [x] Differential scan list expanded by 14 concrete
+  surfaces (278 total in this partition):
+  adjacent-artifacts 6, module-rename 4,
+  filename-norm 4 (standing).  Registry in code:
+  Codex_cli_scan_registry_artifacts.scan_entries_artifacts
+  (render_scan_table_artifacts reproduces the table
+  below).  Registration only -- no comparison was run
+  this pass (hard rule).
+
+Reuse this pass: ococ lib/cli.ml, lib/json.ml
+checked -- opencode shapes, no adjacent-artifact
+wording, nothing carried verbatim per lion criterion;
+no link to ocaml_opencode_lib (copy-style reuse
+only).  In-library reuse:
+Codex_cli_insta_snapshots.parse_snap,
+Codex_cli_adjacent_inventory file table,
+Codex_cli_execpolicy_bodies decision vocabulary,
+Codex_cli_scan_registry entry type and
+Codex_cli_scan_registry_flattened cumulative list.
+New-write share: 100% of the new modules (artifact
+bytes and rename table are upstream/registry data
+copied 1:1).
+照抄登记: upstream artifact bytes copied 1:1 into
+code (standalone-help snapshot, both READMEs,
+example policy, real-ssh script); values stay in
+code, not in reports; masking decision deferred per
+copy rule.  No credential values involved (env names
+only, synthetic fixtures).
+
+Remaining long tail: bin/main actual rewiring +
+integrator (non-cli-owned) arm bodies themselves
+(TUI rendering/session, app-server ConfigManager/
+AuthManager/browser OAuth, config/provider/cloud
+bodies, gRPC code-mode transport, Core launch-settings
+consumption), scan/integration/unit replay execution
+(differential round, after the hard rule), miniz
+compressed-block byte identity at the crate's exact
+code-buffer schedule (crate-captured vectors still
+needed), Windows/macOS OS-bound effects (named as
+plan steps, not executable on Linux x64),
+format_env_display upstream body/test divergence
+(body transcribed).  Inside the cli partition's own
+and adjacent/flattened directories, every inventoried
+file now has its body transcribed.  Nothing was run
+live (hard rule to 2026-12-24 07:36 CST).
+
+### Differential scan list expansion (registered this pass, not executed)
+
+14 new surfaces in 3 categories (adjacent-artifacts 6,
+module-rename 4, filename-norm 4 standing); 278 total
+with the earlier registries.  Oracle: codex-cli
+0.164.0-alpha.9 captures; upstream source baseline
+52baeae.  Registration only -- no comparison was run
+this pass (hard rule); the differential loop executes
+it after 2026-12-24 07:36 CST.  The filename-norm
+category is a standing item: re-checked every round,
+not a one-off surface.
+
+| surface | upstream | occx module | method | exit/streams | known deviation |
+|---|---|---|---|---|---|
+| artifact-standalone-help-snap | exec-server-cli standalone --help snapshot body | codex_cli_adjacent_artifacts | format-determined goldens | 137 lines / 4308 bytes, header source+assertion_line+expression | oracle older; mask per scan-registry rules |
+| artifact-standalone-help-options | standalone help long-option inventory in body order | codex_cli_adjacent_artifacts | format-determined goldens | listen/remote-transport/exit-on-stdin-close documented | none known |
+| artifact-tcp-tunnel-readme | tcp-tunnel/README.md SSH portal transport contract | codex_cli_adjacent_artifacts | format-determined goldens | 26 lines / 2409 bytes verbatim | none known |
+| artifact-execpolicy-readme | execpolicy/README.md sections and fences | codex_cli_adjacent_artifacts | format-determined goldens | 99 lines / 4651 bytes, 5 headings, starlark/bash/json fences | none known |
+| artifact-execpolicy-example | execpolicy/examples/example.codexpolicy rule inventory | codex_cli_adjacent_artifacts + codex_cli_execpolicy_bodies | format-determined goldens | 8 prefix_rules, forbidden/prompt/allow decisions | example not recommended for actual use (upstream header) |
+| artifact-real-ssh-harness | tcp-tunnel/tests/real-ssh.sh env gate + test invocation | codex_cli_adjacent_artifacts | format-determined goldens | PORTALS_TEST_* names, real_ssh_delivery_over_http3 ignored test | opt-in linux harness, not executed (hard rule) |
+| rename-mapping-complete | old -> new module table for serial/non-semantic filenames | codex_cli_module_rename_registry | format-determined goldens | 58 renames, targets unique and present in inventory | old names registry data only |
+| rename-dune-sync | occx/lib/cli/dune module list after rename | codex_cli_module_rename_registry | format-determined goldens | every renamed target listed, no old module listed | bin/main integrator-owned |
+| rename-parse-aliases | codex_cli_parse facade aliases after rename | codex_cli_parse | format-determined goldens | semantic aliases only, no serial alias | none known |
+| rename-coverage-sync | COVERAGE.md module references after rename | codex_cli_module_rename_registry | format-determined goldens | references point at semantic module names | historical pass headings retained as provenance |
+| filename-norm-inventory | occx/lib/cli .ml/.mli filename inventory, every pass | codex_cli_module_rename_registry | format-determined goldens | all filenames semantic, zero serial/index residue | standing item: re-check every round |
+| filename-norm-serial-shapes | roundNN/_rNN/partN/vN/precisionNN/liveNN filename shapes | codex_cli_module_rename_registry | format-determined goldens | predicate rejects every serial shape | standing item: re-check every round |
+| filename-norm-nonsemantic-suffixes | longtail/tail/deep/misc/extra/live_* filename suffixes | codex_cli_module_rename_registry | format-determined goldens | predicate rejects every non-semantic suffix | standing item: re-check every round |
+| filename-norm-upstream-tokens | upstream-semantic numeric tokens (p521 curve name) | codex_cli_module_rename_registry | format-determined goldens | semantic numeric tokens accepted, not flagged as index | standing item: re-check every round |

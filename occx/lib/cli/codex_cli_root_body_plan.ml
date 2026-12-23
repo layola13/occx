@@ -20,8 +20,8 @@
    flow was exercised (hard rule); arm bodies are transcribed
    as step plans, not executed.
 
-   Reuse: in-library only -- Codex_cli_round14_root (manifest,
-   cli-owned arms), Codex_cli_round13 (run_main, root_effects,
+   Reuse: in-library only -- Codex_cli_dispatch_arms (manifest,
+   cli-owned arms), Codex_cli_executable_backend (run_main, root_effects,
    executor_owner, anyhow shape), Codex_cli_dispatch
    (subcommand inventory).  ococ lib/cli.ml checked: opencode
    entry semantics, no codex dispatch wording, nothing carried
@@ -29,8 +29,8 @@
    ocaml_opencode_lib.  New-write share: 100% of this module. *)
 
 module D = Codex_cli_dispatch
-module R13 = Codex_cli_round13
-module R14 = Codex_cli_round14_root
+module Exec_backend = Codex_cli_executable_backend
+module Dispatch_arms = Codex_cli_dispatch_arms
 
 (* ================================================================ *)
 (* 1. Driver sequencing around dispatch (main.rs main/dispatch_cli) *)
@@ -148,7 +148,7 @@ type arm_body_spec = {
 let spec subcommand async stdout_owner steps error_notes =
   {
     bs_subcommand = subcommand;
-    bs_owner = R13.executor_owner subcommand;
+    bs_owner = Exec_backend.executor_owner subcommand;
     bs_async = async;
     bs_stdout_owner = stdout_owner;
     bs_steps = steps;
@@ -293,15 +293,15 @@ let spec_of_subcommand subcommand =
    (round-13/14) and intentionally absent. *)
 let manifest_arms_needing_spec =
   List.filter
-    (fun arm -> arm.R14.am_status <> R14.Wired_cli_owned)
-    R14.wiring_manifest
+    (fun arm -> arm.Dispatch_arms.am_status <> Dispatch_arms.Wired_cli_owned)
+    Dispatch_arms.wiring_manifest
 
 let spec_coverage () =
   List.map
     (fun arm ->
-      ( arm.R14.am_name,
+      ( arm.Dispatch_arms.am_name,
         List.exists
-          (fun s -> D.subcommand_name s.bs_subcommand = arm.R14.am_name)
+          (fun s -> D.subcommand_name s.bs_subcommand = arm.Dispatch_arms.am_name)
           arm_body_specs ))
     manifest_arms_needing_spec
 
@@ -320,8 +320,8 @@ let spec_coverage_complete () =
 let effect_router_plan =
   [
     "re_execute Completion/Features/Update/Doctor/Execpolicy/\
-     Debug/Sandbox -> Round13.run_main completion arm / \
-     Round14.run_features_* / Round14.run_cli_owned_arm";
+     Debug/Sandbox -> Executable_backend.run_main completion arm / \
+     Crypto_dispatch.run_features_* / Crypto_dispatch.run_cli_owned_arm";
     "re_execute other arms -> owning-track body per \
      arm_body_specs (owner field)";
     "re_launch_tui/re_await_tui -> tui track (Agents/Resume/\
@@ -369,8 +369,8 @@ let gap_checklist =
   List.map
     (fun arm ->
       {
-        gi_arm = arm.R14.am_name;
-        gi_owner = arm.R14.am_owner;
+        gi_arm = arm.Dispatch_arms.am_name;
+        gi_owner = arm.Dispatch_arms.am_owner;
         gi_cli_side_done =
           "driver, guards, manifest entry, body specification \
            (round-15), not-wired default";
@@ -386,12 +386,12 @@ let gap_checklist_length = List.length gap_checklist
    expression in bin/main; everything else is library wiring
    the integrator owns.  bin/main itself is not touched by the
    cli line. *)
-let bin_main_plan_v2 ~os ~version_line =
-  R14.bin_main_plan ~os ~version_line
+let bin_main_plan_body_specs ~os ~version_line =
+  Dispatch_arms.bin_main_plan ~os ~version_line
   @ [
-      "re_execute router per Round15.effect_router_plan; arm \
-       bodies per Round15.arm_body_specs";
-      "verify each arm against Round15.gap_checklist + \
+      "re_execute router per P521_miniz_platform.effect_router_plan; arm \
+       bodies per P521_miniz_platform.arm_body_specs";
+      "verify each arm against P521_miniz_platform.gap_checklist + \
        exit_mappings before removing its not-wired default";
     ]
 

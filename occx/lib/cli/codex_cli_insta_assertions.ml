@@ -195,7 +195,7 @@ let classify_snap_compare ~expected_header ~actual_header
     Snap_compare_header_drift
   else Snap_compare_exact
 
-let precision18_check () =
+let insta_assertions_check () =
   [
     ("69 snapshot assert sites", snap_assert_site_count = 69);
     ( "45 inline sites",

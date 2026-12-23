@@ -136,15 +136,15 @@ let scan_entries =
       Exit_and_streams "1, stderr" "windows/macos arms not on linux";
     (* subcommand output *)
     entry "features-list" "subcommand-output"
-      "cli/src/main.rs FeaturesCli" "codex_cli_logic" Oracle_output
+      "cli/src/main.rs FeaturesCli" "codex_cli_subcommand_logic" Oracle_output
       "0, stdout" none_known;
     entry "mcp-list-and-add-validation" "subcommand-output"
-      "cli/src/mcp_cmd.rs" "codex_cli_logic" Exit_and_streams
+      "cli/src/mcp_cmd.rs" "codex_cli_subcommand_logic" Exit_and_streams
       "0/1, table stdout" none_known;
     entry "login-status" "subcommand-output" "cli/src/login.rs"
-      "codex_cli_logic" Oracle_output "0, stdout" none_known;
+      "codex_cli_subcommand_logic" Oracle_output "0, stdout" none_known;
     entry "logout" "subcommand-output" "cli/src/main.rs LogoutCommand"
-      "codex_cli_logic" Oracle_output "0, stdout" none_known;
+      "codex_cli_subcommand_logic" Oracle_output "0, stdout" none_known;
     entry "doctor-human-report" "subcommand-output"
       "cli/src/doctor.rs + doctor/output.rs" "codex_doctor"
       Oracle_output "0 warning / 1 fail, stdout"
@@ -157,29 +157,29 @@ let scan_entries =
       "codex_cli_bundle_update" Oracle_output "0, stdout" none_known;
     entry "debug-prompt-input" "subcommand-output"
       "cli/src/main.rs run_debug_prompt_input_command"
-      "codex_cli_effects" Oracle_output "0, stdout" none_known;
+      "codex_cli_effect_decisions" Oracle_output "0, stdout" none_known;
     entry "update-refusals" "subcommand-output"
-      "cli/src/main.rs run_update_command" "codex_cli_round16_root"
+      "cli/src/main.rs run_update_command" "codex_cli_root_exit_router"
       Exit_and_streams "1, stderr" none_known;
     entry "plugin-list-json" "subcommand-output" "cli/src/plugin_cmd.rs"
-      "codex_cli_effects" Oracle_output "0, stdout" none_known;
+      "codex_cli_effect_decisions" Oracle_output "0, stdout" none_known;
     entry "marketplace-list" "subcommand-output"
-      "cli/src/marketplace_cmd.rs" "codex_cli_effects" Oracle_output
+      "cli/src/marketplace_cmd.rs" "codex_cli_effect_decisions" Oracle_output
       "0, stdout" none_known;
     entry "queue-validation" "subcommand-output" "cli/src/queue_cmd.rs"
-      "codex_cli_logic" Oracle_error "2, stderr" none_known;
+      "codex_cli_subcommand_logic" Oracle_error "2, stderr" none_known;
     entry "archive-delete-messages" "subcommand-output"
       "tui/src/session_archive_commands.rs" "codex_cli_dispatch"
       Exit_and_streams "0/1, stdout/stderr" none_known;
     entry "git-credential-protocol" "subcommand-output"
-      "cli/src/git_credential.rs" "codex_cli_logic" Oracle_output
+      "cli/src/git_credential.rs" "codex_cli_subcommand_logic" Oracle_output
       "0, stdout protocol" skew_completion;
     entry "exec-jsonl-events" "subcommand-output"
       "exec/src/event_processor_with_jsonl_output.rs"
-      "codex_exec_logic + codex_exec_events" Oracle_output
+      "codex_exec_run_logic + codex_exec_events" Oracle_output
       "0/1, stdout jsonl" none_known;
     entry "exec-human-events" "subcommand-output"
-      "exec/src/event_processor_with_human_output.rs" "codex_exec_logic"
+      "exec/src/event_processor_with_human_output.rs" "codex_exec_run_logic"
       Oracle_output "0/1, stdout" none_known;
     (* exit / stream discipline *)
     entry "anyhow-error-chain" "exit-streams" "cli/src/main.rs main"
@@ -188,28 +188,28 @@ let scan_entries =
     entry "doctor-fail-silent-exit" "exit-streams" "cli/src/doctor.rs"
       "codex_doctor" Exit_and_streams "1 after report" none_known;
     entry "debug-sandbox-child-status" "exit-streams"
-      "cli/src/debug_sandbox.rs" "codex_cli_logic" Exit_and_streams
+      "cli/src/debug_sandbox.rs" "codex_cli_subcommand_logic" Exit_and_streams
       "child code / 128+signal" none_known;
     entry "broken-pipe-success" "exit-streams" "cli/src/plugin_cmd.rs"
-      "codex_cli_effects" Exit_and_streams "0 on EPIPE" none_known;
+      "codex_cli_effect_decisions" Exit_and_streams "0 on EPIPE" none_known;
     entry "handle-app-exit-fatal" "exit-streams"
-      "cli/src/main.rs handle_app_exit" "codex_cli_round16_root"
+      "cli/src/main.rs handle_app_exit" "codex_cli_root_exit_router"
       Exit_and_streams "1, stderr, update skipped" none_known;
     entry "arg0-helper-dispatch" "exit-streams" "arg0/src/lib.rs"
       "codex_arg0" Exit_and_streams "helper code" none_known;
     (* crate goldens *)
     entry "miniz-levels" "crate-goldens" "miniz_oxide via flate2"
-      "codex_cli_round16_deflate" Golden_bytes "n/a"
+      "codex_cli_deflate_optimal_parse" Golden_bytes "n/a"
       "compressed-block crate schedule unclaimed, round-16/17";
     entry "gzip-zlib-framing" "crate-goldens" "flate2 framing"
-      "codex_cli_round17_goldens" Golden_bytes "n/a" none_known;
+      "codex_cli_capture_goldens" Golden_bytes "n/a" none_known;
     entry "serde-json-pretty" "crate-goldens" "serde_json"
       "codex_exec_events json_value" Golden_bytes "n/a"
       "ClientInfo grammar approximation round-5";
     entry "uuid-forms" "crate-goldens" "uuid crate parse_str"
       "codex_clap" Golden_bytes "n/a" none_known;
     entry "base64-launcher" "crate-goldens"
-      "cli/src/shared_sandbox_launcher.rs" "codex_cli_live_primitives"
+      "cli/src/shared_sandbox_launcher.rs" "codex_cli_codec_hash_primitives"
       Golden_bytes "n/a" none_known;
     entry "completion-arg-ordering" "crate-goldens" "clap_complete 4"
       "codex_completion" Golden_bytes "n/a" skew_completion;
@@ -219,13 +219,13 @@ let scan_entries =
       "2, stderr on linux" "macos/windows only upstream";
     entry "windows-update-path" "platform"
       "cli/src/main.rs resolve_windows_update_command_from_path"
-      "codex_cli_round16_root" Golden_bytes "n/a"
+      "codex_cli_root_exit_router" Golden_bytes "n/a"
       "not executable on linux x64";
     entry "macos-desktop-plan" "platform" "cli/src/desktop_app/mac.rs"
-      "codex_cli_logic" Golden_bytes "n/a"
+      "codex_cli_subcommand_logic" Golden_bytes "n/a"
       "not executable on linux x64";
     entry "wsl-path-normalisation" "platform" "cli/src/wsl_paths.rs"
-      "codex_cli_round15_platform" Golden_bytes "n/a" none_known;
+      "codex_cli_platform_arms" Golden_bytes "n/a" none_known;
   ]
 
 let scan_entry_count = List.length scan_entries
@@ -254,7 +254,7 @@ let render_scan_table () =
   in
   header ^ String.concat "" rows
 
-let scan17_goldens_check () =
+let scan_registry_check () =
   [
     ("scan entries registered", scan_entry_count = 55);
     ("scan names unique", scan_names_unique ());

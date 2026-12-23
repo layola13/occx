@@ -27,7 +27,7 @@
    ocaml_opencode_lib (copy-style reuse only).
    In-library reuse: Codex_exec_events JSON escaping
    (obj/str/bool), Codex_cli_dispatch startup guard,
-   Codex_cli_round20_utils_cli CliConfigOverrides
+   Codex_cli_utils_options CliConfigOverrides
    entries.  New-write share: 100% (wording/constants
    are upstream data copied 1:1; values stay in code). *)
 

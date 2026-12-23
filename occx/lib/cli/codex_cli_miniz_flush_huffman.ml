@@ -1,13 +1,13 @@
 (* Cli round-13 semantics, section 10: miniz_oxide block
    flushing and Huffman construction plus hand-derived byte
    goldens (crate goldens).  Split verbatim from
-   codex_cli_round13.ml (2026-12-23, 2000-line file rule); see
+   codex_cli_executable_backend.ml (2026-12-23, 2000-line file rule); see
    that facade for the full upstream provenance (baseline
    52baeae) and reuse note.  No semantic change. *)
 
-module P = Codex_cli_live_primitives
-module L = Codex_cli_longtail
-module R12 = Codex_cli_round12
+module P = Codex_cli_codec_hash_primitives
+module L = Codex_cli_tls_deflate_sandbox
+module Root_interp = Codex_cli_root_interpreter
 
 (* ================================================================ *)
 (* 10. Crate goldens: miniz flushing + Huffman construction         *)
@@ -230,7 +230,7 @@ let miniz_deflate_flushed ~level data =
       let rec go off =
         let chunk_len = min miniz_flush_input_threshold (n - off) in
         let chunk = String.sub data off chunk_len in
-        let tokens = R12.miniz_tokenize ~level chunk in
+        let tokens = Root_interp.miniz_tokenize ~level chunk in
         let last = off + chunk_len >= n in
         (match miniz_choose_block ~level ~data_len:chunk_len tokens with
         | Mz_dynamic -> miniz_emit_dynamic_block bw ~bfinal:last tokens
@@ -278,7 +278,7 @@ let miniz_stream_feed stream chunk flush =
       stream.mz_dict_reset_pending <- miniz_flush_resets_dictionary flush;
       let bw = P.bw_create () in
       if data <> "" then begin
-        let tokens = R12.miniz_tokenize ~level:stream.mz_level data in
+        let tokens = Root_interp.miniz_tokenize ~level:stream.mz_level data in
         L.deflate_emit_fixed_block bw ~bfinal:false tokens
       end;
       emit_sync_flush bw;
@@ -289,7 +289,7 @@ let miniz_stream_feed stream chunk flush =
       if data = "" then ""
       else
         let bw = P.bw_create () in
-        let tokens = R12.miniz_tokenize ~level:stream.mz_level data in
+        let tokens = Root_interp.miniz_tokenize ~level:stream.mz_level data in
         L.deflate_emit_fixed_block bw ~bfinal:false tokens;
         P.bw_finish bw
   | Flush_finish ->
@@ -319,7 +319,7 @@ let byte_goldens () =
     {
       bg_case = "gzip-empty";
       bg_expected_hex = "1f8b08000000000000ff03000000000000000000";
-      bg_actual = R12.miniz_gzip ~level:6 "";
+      bg_actual = Root_interp.miniz_gzip ~level:6 "";
     };
     {
       bg_case = "zlib-empty";
@@ -377,14 +377,14 @@ let byte_golden_verdict golden =
   in
   let record bytes =
     {
-      R12.gr_case = golden.bg_case;
+      Root_interp.gr_case = golden.bg_case;
       gr_stdout = bytes;
       gr_stderr = "";
       gr_exit_code = 0;
       gr_trace = [];
     }
   in
-  R12.golden_compare ~known_skew_surfaces:[] (record expected)
+  Root_interp.golden_compare ~known_skew_surfaces:[] (record expected)
     (record golden.bg_actual)
 
 let byte_goldens_check () = List.map byte_golden_verdict (byte_goldens ())

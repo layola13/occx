@@ -8,13 +8,13 @@
    codex-rs/app-server/src/plugin_mcp_launch.rs (140)
    + plugin_mcp_launch_tests.rs (97).  Through round 20
    only the flag surface (codex_cli_spec) and the
-   into_settings validation (codex_cli_logic) were
+   into_settings validation (codex_cli_subcommand_logic) were
    transcribed.  This module transcribes the remaining
    bodies: RedactedHostUrlParser error-kind discipline
    and parse_host_url check order, the
    AppServerCodeModeHostArgs -> CodeModeHostTransport
    conversion, plugin launch chunking/order/overwrite
-   semantics restated against codex_cli_logic, the
+   semantics restated against codex_cli_subcommand_logic, the
    windows env-key casefold arm, and both test-file
    inventories with their exact input tables.  The
    gRPC host transport and Core McpLaunchSettings
@@ -26,13 +26,13 @@
    ocaml_opencode_lib (copy-style reuse only).
    In-library reuse: Codex_clap.validate_value
    Code_mode_host_url (the parse_host_url body),
-   Codex_cli_logic.plugin_mcp_launch_settings +
+   Codex_cli_subcommand_logic.plugin_mcp_launch_settings +
    parse_plugin_id + absolute_path_checked.
    New-write share: 100% (wording/test tables are
    upstream data copied 1:1). *)
 
 module Clap = Codex_clap
-module Logic = Codex_cli_logic
+module Logic = Codex_cli_subcommand_logic
 
 (* ---- code_mode_host.rs args + transport ---- *)
 
@@ -247,7 +247,7 @@ let plugin_launch_helper_plan =
   ]
 
 (* Cross-check against the in-library body: the round-21
-   plan above is the same order codex_cli_logic
+   plan above is the same order codex_cli_subcommand_logic
    implements; expose it so the integrator wires one
    body, not two. *)
 let plugin_launch_settings = Logic.plugin_mcp_launch_settings
@@ -291,7 +291,7 @@ let plugin_launch_invalid_inputs =
 
 (* ---- file inventory for the round-21 scope ---- *)
 
-let round21_file_inventory =
+let flattened_file_inventory =
   [
     ("tui/src/cli.rs", 175, "src");
     ("app-server/src/startup_config.rs", 313, "src");
@@ -303,18 +303,18 @@ let round21_file_inventory =
     ("app-server/src/plugin_mcp_launch_tests.rs", 97, "test");
   ]
 
-let round21_upstream_lines =
-  List.fold_left (fun acc (_, n, _) -> acc + n) 0 round21_file_inventory
+let flattened_upstream_lines =
+  List.fold_left (fun acc (_, n, _) -> acc + n) 0 flattened_file_inventory
 
-let round21_test_count =
+let flattened_test_count =
   List.length code_mode_host_tests + List.length plugin_launch_tests + 1
-(* +1 oauth test, inventoried in round21_startup *)
+(* +1 oauth test, inventoried in codex_cli_startup_config *)
 
 let host_launch21_goldens_check () =
   [
-    ("8 files inventoried", List.length round21_file_inventory = 8);
-    ("1241 upstream lines", round21_upstream_lines = 1241);
-    ("9 tests inventoried", round21_test_count = 9);
+    ("8 files inventoried", List.length flattened_file_inventory = 8);
+    ("1241 upstream lines", flattened_upstream_lines = 1241);
+    ("9 tests inventoried", flattened_test_count = 9);
     ( "omitted host is local",
       code_mode_transport_of_args None = Code_mode_local );
     ( "explicit host is grpc",

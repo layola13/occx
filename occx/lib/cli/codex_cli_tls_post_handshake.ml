@@ -39,21 +39,21 @@
    Goldens are hand-derived wire bytes and RFC 8446
    constants; nothing was run live (hard rule).
 
-   Reuse: in-library only -- Codex_cli_round13_tls via
-   Codex_cli_round13 (handshake framing, extension parse,
-   HKDF labels, alert table), Codex_cli_round14_crypto
-   (HKDF/HMAC per hash), Codex_cli_round14_live (cipher
-   suites, next_traffic_secret), Codex_cli_live_primitives
+   Reuse: in-library only -- Codex_cli_tls_handshake_chain via
+   Codex_cli_executable_backend (handshake framing, extension parse,
+   HKDF labels, alert table), Codex_cli_cipher_hash_primitives
+   (HKDF/HMAC per hash), Codex_cli_tls_record_protection (cipher
+   suites, next_traffic_secret), Codex_cli_codec_hash_primitives
    (SHA-256, hex).  ococ lib/cli.ml, lib/platform.ml,
    lib/http_server.ml and sqrequest/ checked: opencode/Bun
    semantics, no TLS wording, nothing carried verbatim per
    lion criterion; no link to ocaml_opencode_lib.
    New-write share: 100% of this module. *)
 
-module P = Codex_cli_live_primitives
-module R13 = Codex_cli_round13
-module C = Codex_cli_round14_crypto
-module LIVE14 = Codex_cli_round14_live
+module P = Codex_cli_codec_hash_primitives
+module Exec_backend = Codex_cli_executable_backend
+module C = Codex_cli_cipher_hash_primitives
+module Tls_record_protection = Codex_cli_tls_record_protection
 
 (* ================================================================ *)
 (* 1. Extension registry                                            *)
@@ -192,11 +192,11 @@ let parse_hello_retry_extensions extensions =
     hr_cookie = find 44;
     hr_selected_group =
       (match find 51 with
-       | Some body -> R13.read_u16 body 0
+       | Some body -> Exec_backend.read_u16 body 0
        | None -> None);
     hr_supported_version =
       (match find 43 with
-       | Some body -> R13.read_u16 body 0
+       | Some body -> Exec_backend.read_u16 body 0
        | None -> None);
   }
 
@@ -220,7 +220,7 @@ let retry_decide ~already_retried retry =
    hash (round-13 message_hash_wire), then HRR, then the
    second ClientHello. *)
 let retry_transcript ~client_hello1_wire ~hrr_wire ~client_hello2_wire =
-  R13.message_hash_wire client_hello1_wire
+  Exec_backend.message_hash_wire client_hello1_wire
   ^ hrr_wire ^ client_hello2_wire
 
 (* ================================================================ *)
@@ -303,7 +303,7 @@ let parse_new_session_ticket body =
       else
         let nonce = String.sub body 9 nonce_len in
         let ticket_off = 9 + nonce_len in
-        (match R13.read_u16 body ticket_off with
+        (match Exec_backend.read_u16 body ticket_off with
          | None -> None
          | Some ticket_len ->
              let ticket_start = ticket_off + 2 in
@@ -311,10 +311,10 @@ let parse_new_session_ticket body =
              else
                let ticket = String.sub body ticket_start ticket_len in
                let ext_off = ticket_start + ticket_len in
-               (match R13.read_u16 body ext_off with
+               (match Exec_backend.read_u16 body ext_off with
                 | Some ext_len when ext_off + 2 + ext_len = n -> (
                     match
-                      R13.parse_extensions
+                      Exec_backend.parse_extensions
                         (String.sub body (ext_off + 2) ext_len)
                     with
                     | None -> None
@@ -350,13 +350,13 @@ let obfuscated_ticket_age ~age_ms ~age_add =
    Hash(truncated ClientHello)).  The truncated hello is the
    ClientHello up to but not including the binders vector. *)
 let psk_binder_key suite ~early_secret ~resumption =
-  let hash = LIVE14.cipher_suite_hash suite in
+  let hash = Tls_record_protection.cipher_suite_hash suite in
   C.derive_secret hash ~secret:early_secret
     ~label:(if resumption then "res binder" else "ext binder")
     ~transcript_hash:(hash.C.ha_digest "")
 
 let psk_binder suite ~early_secret ~resumption ~truncated_hello =
-  let hash = LIVE14.cipher_suite_hash suite in
+  let hash = Tls_record_protection.cipher_suite_hash suite in
   let binder_key = psk_binder_key suite ~early_secret ~resumption in
   let finished_key =
     C.hkdf_expand_label hash ~secret:binder_key ~label:"finished"
@@ -385,16 +385,16 @@ let key_update_body update =
   String.make 1 (Char.chr (key_update_byte update))
 
 let ratchet_traffic_secret suite secret =
-  LIVE14.next_traffic_secret suite secret
+  Tls_record_protection.next_traffic_secret suite secret
 
 (* ================================================================ *)
 (* 5. EncryptedExtensions / CertificateRequest parse                *)
 (* ================================================================ *)
 
 let parse_encrypted_extensions body =
-  match R13.read_u16 body 0 with
+  match Exec_backend.read_u16 body 0 with
   | Some len when 2 + len = String.length body ->
-      R13.parse_extensions (String.sub body 2 len)
+      Exec_backend.parse_extensions (String.sub body 2 len)
   | _ -> None
 
 type certificate_request = {
@@ -412,21 +412,21 @@ let parse_certificate_request body =
     else
       let context = String.sub body 1 context_len in
       let ext_off = 1 + context_len in
-      match R13.read_u16 body ext_off with
+      match Exec_backend.read_u16 body ext_off with
       | Some ext_len when ext_off + 2 + ext_len = n -> (
           match
-            R13.parse_extensions (String.sub body (ext_off + 2) ext_len)
+            Exec_backend.parse_extensions (String.sub body (ext_off + 2) ext_len)
           with
           | None -> None
           | Some extensions ->
               let signature_algorithms =
                 match List.assoc_opt 13 extensions with
                 | Some value -> (
-                    match R13.read_u16 value 0 with
+                    match Exec_backend.read_u16 value 0 with
                     | Some list_len when 2 + list_len <= String.length value ->
                         List.init (list_len / 2) (fun i ->
                             Option.value
-                              (R13.read_u16 value (2 + (2 * i)))
+                              (Exec_backend.read_u16 value (2 + (2 * i)))
                               ~default:0)
                     | _ -> [])
                 | None -> []
@@ -434,12 +434,12 @@ let parse_certificate_request body =
               let authorities =
                 match List.assoc_opt 47 extensions with
                 | Some value -> (
-                    match R13.read_u16 value 0 with
+                    match Exec_backend.read_u16 value 0 with
                     | Some list_len when 2 + list_len <= String.length value ->
                         let rec go off acc =
                           if off >= 2 + list_len then List.rev acc
                           else
-                            match R13.read_u16 value off with
+                            match Exec_backend.read_u16 value off with
                             | Some len
                               when off + 2 + len <= 2 + list_len ->
                                 go (off + 2 + len)
@@ -583,7 +583,7 @@ let precision_goldens () =
     ( "binder-length-sha256-suite",
       string_of_int
         (String.length
-           (psk_binder LIVE14.Tls_aes_128_gcm_sha256
+           (psk_binder Tls_record_protection.Tls_aes_128_gcm_sha256
               ~early_secret:(String.make 32 '\x01') ~resumption:true
               ~truncated_hello:"hello")),
       "32" );

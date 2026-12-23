@@ -26,22 +26,22 @@
    n as below; field element width 66 bytes (521 bits padded to
    the next byte boundary, leading byte 0x00 or 0x01).
 
-   Reuse: in-library only -- Codex_cli_round14_ecc (Jacobian
+   Reuse: in-library only -- Codex_cli_ecc_key_exchange (Jacobian
    add/double/scalar-mul, DER signature parse, ecdsa_verify),
-   Codex_cli_round14_live (SPKI parts, verify_link2,
+   Codex_cli_tls_record_protection (SPKI parts, verify_link2,
    verify_chain2 rules, CertificateVerify context),
-   Codex_cli_round14_crypto (SHA-512), Codex_cli_round13 (X.509
+   Codex_cli_cipher_hash_primitives (SHA-512), Codex_cli_executable_backend (X.509
    record, chain error taxonomy).  ococ lib/cli.ml,
    lib/platform.ml, lib/http_server.ml and sqrequest/ checked:
    opencode/Bun semantics, no codex TLS/P-521 wording, nothing
    carried verbatim per lion criterion; no link to
    ocaml_opencode_lib.  New-write share: 100% of this module. *)
 
-module P = Codex_cli_live_primitives
-module C = Codex_cli_round14_crypto
-module E = Codex_cli_round14_ecc
-module L14 = Codex_cli_round14_live
-module R13 = Codex_cli_round13
+module P = Codex_cli_codec_hash_primitives
+module C = Codex_cli_cipher_hash_primitives
+module E = Codex_cli_ecc_key_exchange
+module Tls_record_protection = Codex_cli_tls_record_protection
+module Exec_backend = Codex_cli_executable_backend
 module B = P.Bignum
 
 (* ================================================================ *)
@@ -132,7 +132,7 @@ let p521_ecdsa_verify_sha512 ~public_key ~message ~signature =
 (* 3. SPKI parsing v3: round-14 keys plus P-521                     *)
 (* ================================================================ *)
 
-type spki_key_v3 =
+type spki_key_with_p521 =
   | Spki3_rsa of P.rsa_public_key
   | Spki3_ec of E.ec_curve * E.ec_point
   | Spki3_ed25519 of string
@@ -142,17 +142,17 @@ type spki_key_v3 =
    brainpool, explicit parameters in place of an OID) stay
    rejected: webpki's algorithm table has no entry for them,
    and explicit-parameter EC keys are not accepted at all. *)
-let parse_spki_v3 der =
-  match L14.spki_parts der with
+let parse_spki_with_p521 der =
+  match Tls_record_protection.spki_parts der with
   | None -> None
   | Some (oid, param, key_bytes) ->
-      if oid = L14.oid_ec_public_key then
+      if oid = Tls_record_protection.oid_ec_public_key then
         match param with
-        | Some curve_oid when curve_oid = L14.oid_curve_p256 ->
+        | Some curve_oid when curve_oid = Tls_record_protection.oid_curve_p256 ->
             Option.map
               (fun pt -> Spki3_ec (E.curve_p256, pt))
               (E.ec_parse_uncompressed E.curve_p256 key_bytes)
-        | Some curve_oid when curve_oid = L14.oid_curve_p384 ->
+        | Some curve_oid when curve_oid = Tls_record_protection.oid_curve_p384 ->
             Option.map
               (fun pt -> Spki3_ec (E.curve_p384, pt))
               (E.ec_parse_uncompressed E.curve_p384 key_bytes)
@@ -161,14 +161,14 @@ let parse_spki_v3 der =
               (fun pt -> Spki3_ec (curve_p521, pt))
               (p521_parse_uncompressed key_bytes)
         | _ -> None
-      else if oid = L14.oid_ed25519_key then
+      else if oid = Tls_record_protection.oid_ed25519_key then
         if String.length key_bytes = 32 then
           Some (Spki3_ed25519 key_bytes)
         else None
       else
         Option.map (fun key -> Spki3_rsa key) (P.rsa_parse_spki der)
 
-let spki_v3_curve_name = function
+let spki_with_p521_curve_name = function
   | Spki3_ec (curve, _) -> Some curve.E.ec_name
   | Spki3_rsa _ | Spki3_ed25519 _ -> None
 
@@ -187,25 +187,25 @@ let spki_v3_curve_name = function
    curve, and webpki's table pairs P-521 with SHA-512 only.
    Everything else delegates to verify_link2 unchanged, so the
    v3 link is a strict superset of v2 acceptance. *)
-let verify_link3 (cert : R13.x509_cert) (issuer : R13.x509_cert) =
-  let bad = Error R13.Chain_bad_signature in
-  if cert.R13.xc_sig_alg_oid = oid_ecdsa_sha512 then
-    match parse_spki_v3 issuer.R13.xc_spki_der with
+let verify_link3 (cert : Exec_backend.x509_cert) (issuer : Exec_backend.x509_cert) =
+  let bad = Error Exec_backend.Chain_bad_signature in
+  if cert.Exec_backend.xc_sig_alg_oid = oid_ecdsa_sha512 then
+    match parse_spki_with_p521 issuer.Exec_backend.xc_spki_der with
     | Some (Spki3_ec (curve, point)) when curve.E.ec_name = "secp521r1" -> (
-        match E.ecdsa_parse_der_signature cert.R13.xc_signature with
+        match E.ecdsa_parse_der_signature cert.Exec_backend.xc_signature with
         | Some (r, s) ->
             if
               p521_ecdsa_verify ~public_key:point
-                ~digest:(C.Sha512.digest cert.R13.xc_tbs_der) ~r ~s
+                ~digest:(C.Sha512.digest cert.Exec_backend.xc_tbs_der) ~r ~s
             then Ok ()
             else bad
         | None -> bad)
     | Some (Spki3_ec _) ->
         (* SHA-512 over P-256/P-384: round-14 generic path. *)
-        L14.verify_link2 cert issuer
+        Tls_record_protection.verify_link2 cert issuer
     | Some _ -> bad
     | None -> bad
-  else L14.verify_link2 cert issuer
+  else Tls_record_protection.verify_link2 cert issuer
 
 (* Full chain with v3 links; validity / hostname / CA /
    path-length rules are round-13's as restated by round-14
@@ -217,32 +217,32 @@ let verify_link3 (cert : R13.x509_cert) (issuer : R13.x509_cert) =
 let verify_chain3 ~now ~host ~anchors chain =
   let ( let* ) x f = match x with Ok v -> f v | Error _ as e -> e in
   match chain with
-  | [] -> Error R13.Chain_empty
+  | [] -> Error Exec_backend.Chain_empty
   | leaf :: _ ->
-      let validity (cert : R13.x509_cert) =
-        if now < cert.R13.xc_not_before then
-          Error R13.Chain_not_yet_valid
-        else if now > cert.R13.xc_not_after then
-          Error R13.Chain_expired
+      let validity (cert : Exec_backend.x509_cert) =
+        if now < cert.Exec_backend.xc_not_before then
+          Error Exec_backend.Chain_not_yet_valid
+        else if now > cert.Exec_backend.xc_not_after then
+          Error Exec_backend.Chain_expired
         else Ok ()
       in
       let* () = validity leaf in
       let* () =
         if
           List.exists
-            (fun pattern -> R13.dns_name_matches ~pattern ~host)
-            leaf.R13.xc_san_dns
+            (fun pattern -> Exec_backend.dns_name_matches ~pattern ~host)
+            leaf.Exec_backend.xc_san_dns
         then Ok ()
-        else Error R13.Chain_hostname_mismatch
+        else Error Exec_backend.Chain_hostname_mismatch
       in
       let rec go certs ca_below =
         match certs with
-        | [] -> Error R13.Chain_unknown_issuer
+        | [] -> Error Exec_backend.Chain_unknown_issuer
         | [ last ] -> (
             match
               List.find_opt
-                (fun (anchor : R13.x509_cert) ->
-                  anchor.R13.xc_subject_der = last.R13.xc_issuer_der)
+                (fun (anchor : Exec_backend.x509_cert) ->
+                  anchor.Exec_backend.xc_subject_der = last.Exec_backend.xc_issuer_der)
                 anchors
             with
             | Some anchor ->
@@ -251,22 +251,22 @@ let verify_chain3 ~now ~host ~anchors chain =
             | None ->
                 if
                   List.exists
-                    (fun (anchor : R13.x509_cert) ->
-                      anchor.R13.xc_subject_der
-                      = last.R13.xc_subject_der)
+                    (fun (anchor : Exec_backend.x509_cert) ->
+                      anchor.Exec_backend.xc_subject_der
+                      = last.Exec_backend.xc_subject_der)
                     anchors
                 then Ok ()
-                else Error R13.Chain_unknown_issuer)
+                else Error Exec_backend.Chain_unknown_issuer)
         | cert :: (issuer :: _ as rest) ->
             let* () = validity issuer in
             let* () =
-              if issuer.R13.xc_is_ca then Ok ()
-              else Error R13.Chain_not_ca
+              if issuer.Exec_backend.xc_is_ca then Ok ()
+              else Error Exec_backend.Chain_not_ca
             in
             let* () =
-              match issuer.R13.xc_path_len with
+              match issuer.Exec_backend.xc_path_len with
               | Some max when ca_below > max ->
-                  Error R13.Chain_path_len_exceeded
+                  Error Exec_backend.Chain_path_len_exceeded
               | _ -> Ok ()
             in
             let* () = verify_link3 cert issuer in
@@ -282,7 +282,7 @@ let verify_chain3 ~now ~host ~anchors chain =
    as not verifiable; v2 flips exactly that one entry.  The
    legacy PKCS#1 schemes remain TLS 1.2-only in rustls but
    verifiable in this body, as round-14 recorded. *)
-let signature_scheme_verifiable_v2 (_scheme : L14.signature_scheme) =
+let signature_scheme_verifiable_with_p521 (_scheme : Tls_record_protection.signature_scheme) =
   true
 
 let signature_scheme_verifiable_delta =
@@ -296,18 +296,18 @@ let signature_scheme_verifiable_delta =
 let verify_certificate_verify_v2 scheme ~spki_der ~is_server
     ~transcript_hash ~signature =
   match scheme with
-  | L14.Scheme_ecdsa_secp521r1_sha512 -> (
+  | Tls_record_protection.Scheme_ecdsa_secp521r1_sha512 -> (
       let signed =
-        L14.certificate_verify_context ~is_server ^ transcript_hash
+        Tls_record_protection.certificate_verify_context ~is_server ^ transcript_hash
       in
-      match parse_spki_v3 spki_der with
+      match parse_spki_with_p521 spki_der with
       | Some (Spki3_ec (curve, point))
         when curve.E.ec_name = "secp521r1" ->
           p521_ecdsa_verify_sha512 ~public_key:point ~message:signed
             ~signature
       | _ -> false)
   | _ ->
-      L14.verify_certificate_verify scheme ~spki_der ~is_server
+      Tls_record_protection.verify_certificate_verify scheme ~spki_der ~is_server
         ~transcript_hash ~signature
 
 (* signature_algorithms advertisement order (rustls default
@@ -317,13 +317,13 @@ let verify_certificate_verify_v2 scheme ~spki_der ~is_server
    key_share group. *)
 let default_signature_algorithms =
   [
-    L14.Scheme_ecdsa_secp256r1_sha256;
-    L14.Scheme_ecdsa_secp384r1_sha384;
-    L14.Scheme_ecdsa_secp521r1_sha512;
-    L14.Scheme_ed25519;
-    L14.Scheme_rsa_pss_rsae_sha256;
-    L14.Scheme_rsa_pss_rsae_sha384;
-    L14.Scheme_rsa_pss_rsae_sha512;
+    Tls_record_protection.Scheme_ecdsa_secp256r1_sha256;
+    Tls_record_protection.Scheme_ecdsa_secp384r1_sha384;
+    Tls_record_protection.Scheme_ecdsa_secp521r1_sha512;
+    Tls_record_protection.Scheme_ed25519;
+    Tls_record_protection.Scheme_rsa_pss_rsae_sha256;
+    Tls_record_protection.Scheme_rsa_pss_rsae_sha384;
+    Tls_record_protection.Scheme_rsa_pss_rsae_sha512;
   ]
 
 let default_supported_groups =
@@ -406,8 +406,8 @@ let p521_goldens () =
       pg_expected = "01";
       pg_actual =
         bool_hex
-          (signature_scheme_verifiable_v2
-             L14.Scheme_ecdsa_secp521r1_sha512);
+          (signature_scheme_verifiable_with_p521
+             Tls_record_protection.Scheme_ecdsa_secp521r1_sha512);
     };
   ]
 

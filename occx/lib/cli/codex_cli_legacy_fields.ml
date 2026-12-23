@@ -11,7 +11,7 @@
    header: do not regenerate with new config fields; the
    last addition preserves per-launch revocation of MCP
    helper environment grants.  Consumed by
-   Codex_cli_round20_utils_cli.legacy_field /
+   Codex_cli_utils_options.legacy_field /
    collect_legacy_keys exactly as upstream fields() is
    consumed by config_override.rs.  Unknown paths yield
    the empty field list upstream (match default), which
@@ -332,7 +332,7 @@ let legacy_field_names path =
 
 let legacy_path_count = List.length legacy_fields_table
 
-let legacy20_goldens_check () =
+let legacy_fields_check () =
   [
     ("root path present", legacy_fields "" <> "");
     ("unknown path is empty", legacy_fields "no.such.path" = "");

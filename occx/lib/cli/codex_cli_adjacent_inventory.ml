@@ -22,7 +22,7 @@
    codex adjacent-crate wording, nothing carried verbatim
    per lion criterion; no link to ocaml_opencode_lib
    (copy-style reuse only).  In-library reuse:
-   Codex_cli_round19_manifests / _env table shapes.
+   Codex_cli_crate_manifests / _env table shapes.
    New-write share: 100% (inventories are upstream data
    copied 1:1 per the copy rule). *)
 

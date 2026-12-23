@@ -19,13 +19,13 @@
    (FIPS 197 5.1.1).
 
    Nothing was run live (12h hard rule to 2026-12-24 07:36 CST):
-   minimum compile sanity only.  Reuse: Codex_cli_live_primitives
+   minimum compile sanity only.  Reuse: Codex_cli_codec_hash_primitives
    (Bignum, Sha256, hex); ococ lib/cli.ml, lib/platform.ml,
    lib/http_server.ml and sqrequest/ checked -- opencode/Bun
    shapes, no codex TLS/AEAD wording, nothing carried verbatim per
    the lion criterion.  New-write share: 100% of this module. *)
 
-module P = Codex_cli_live_primitives
+module P = Codex_cli_codec_hash_primitives
 module B = P.Bignum
 
 (* ================================================================ *)

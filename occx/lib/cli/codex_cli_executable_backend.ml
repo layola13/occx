@@ -62,24 +62,24 @@
    reuse: Codex_arg0 (decide/run_dispatch/scrub), Codex_clap +
    Codex_cli_spec (parse), Codex_completion (generate),
    Codex_cli_dispatch (guards + subcommand inventory),
-   Codex_cli_live_bodies (daemon JSON shapes),
-   Codex_cli_live_primitives (SHA-256, RSA verify, bit writer,
-   canonical codes), Codex_cli_longtail (deflate emission),
-   Codex_cli_round12 (root program, golden compare, miniz
+   Codex_cli_daemon_helper_bodies (daemon JSON shapes),
+   Codex_cli_codec_hash_primitives (SHA-256, RSA verify, bit writer,
+   canonical codes), Codex_cli_tls_deflate_sandbox (deflate emission),
+   Codex_cli_root_interpreter (root program, golden compare, miniz
    tokenisation).  New-write share: 100% of this module. *)
 
 (* Split (2026-12-23, 2000-line file rule): the body moved
    verbatim into three semantic submodules --
-   Codex_cli_round13_main (sections 1-6: precision corners,
+   Codex_cli_main_driver (sections 1-6: precision corners,
    main() prologue/root driver, helper mains, daemon and
-   remote-control entries), Codex_cli_round13_tls (sections
+   remote-control entries), Codex_cli_tls_handshake_chain (sections
    7-9: TLS record/handshake, X.509 chain verification,
-   HMAC/HKDF key schedule) and Codex_cli_round13_miniz
+   HMAC/HKDF key schedule) and Codex_cli_miniz_flush_huffman
    (section 10: miniz flushing/Huffman + byte goldens) -- and
    this file is the facade re-exporting them via [include], so
-   existing references (e.g. Codex_cli_parse.Round13) are
+   existing references (e.g. Codex_cli_parse.Executable_backend) are
    unchanged.  Code was only moved; no semantic change. *)
 
-include Codex_cli_round13_main
-include Codex_cli_round13_tls
-include Codex_cli_round13_miniz
+include Codex_cli_main_driver
+include Codex_cli_tls_handshake_chain
+include Codex_cli_miniz_flush_huffman

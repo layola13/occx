@@ -191,7 +191,7 @@ let classify_token token =
 (* 6. Goldens (hand-derived)                                        *)
 (* ================================================================ *)
 
-let precision17_goldens_check () =
+let clap_surface_rules_check () =
   [
     ("piped capture is plain", not (color_enabled plain_capture_env));
     ( "tty enables colour",

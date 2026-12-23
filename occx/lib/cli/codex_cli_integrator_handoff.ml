@@ -3,7 +3,7 @@
    to 2026-12-24 07:36 CST).
 
    Deepens the round-16 registered long tail item "bin/main
-   actual rewiring to bin_main_plan_v3 + integrator arm
+   actual rewiring to bin_main_plan_exit_router + integrator arm
    bodies".  bin/main remains integrator-owned and untouched;
    what lands here is the handoff contract in executable form,
    so the integrator's remaining work is mechanical:
@@ -27,24 +27,24 @@
       root scrubs before spawning helpers/updaters and which
       it injects, per linux_startup_env.rs and the daemon
       handoff in main.rs.
-   5. bin_main_plan_v4: plan v3 plus the handoff checklist
+   5. bin_main_plan_handoff: plan v3 plus the handoff checklist
       steps above.
 
    Nothing was run live (hard rule): minimum compile sanity
    only; goldens are hand-derived.
 
    Reuse: in-library only -- Codex_cli_dispatch (inventory),
-   Codex_cli_round15_root (arm_body_specs, async_shape),
-   Codex_cli_round16_root (bin_main_plan_v3),
-   Codex_cli_round13 (executor_owner).  ococ lib/cli.ml
+   Codex_cli_root_body_plan (arm_body_specs, async_shape),
+   Codex_cli_root_exit_router (bin_main_plan_exit_router),
+   Codex_cli_executable_backend (executor_owner).  ococ lib/cli.ml
    checked: opencode entry semantics, no codex dispatch
    wording, nothing carried verbatim per lion criterion; no
    link to ocaml_opencode_lib.  New-write share: 100%. *)
 
 module D = Codex_cli_dispatch
-module R13 = Codex_cli_round13
-module R15 = Codex_cli_round15_root
-module R16 = Codex_cli_round16_root
+module Exec_backend = Codex_cli_executable_backend
+module Root_body_plan = Codex_cli_root_body_plan
+module Root_exit_router = Codex_cli_root_exit_router
 
 (* ================================================================ *)
 (* 1. Arm classification + registry validation                      *)
@@ -69,15 +69,15 @@ let arm_class_name = function
    are the cli-owned executors of rounds 13/14.  App-server
    is process-exit on its shutdown path (round-13 note). *)
 let classify_arm subcommand =
-  match R15.spec_of_subcommand subcommand with
+  match Root_body_plan.spec_of_subcommand subcommand with
   | None -> Cli_owned
   | Some spec -> (
-      match (subcommand, spec.R15.bs_async) with
+      match (subcommand, spec.Root_body_plan.bs_async) with
       | D.App_server, _ -> Process_exit_arm
-      | _, R15.Deferred_tui -> Deferred_tui_arm
-      | _, R15.Async_body -> Integrator_async
-      | _, R15.Sync_body -> Integrator_sync
-      | _, R15.Process_exit -> Process_exit_arm)
+      | _, Root_body_plan.Deferred_tui -> Deferred_tui_arm
+      | _, Root_body_plan.Async_body -> Integrator_async
+      | _, Root_body_plan.Sync_body -> Integrator_sync
+      | _, Root_body_plan.Process_exit -> Process_exit_arm)
 
 let all_subcommands =
   [
@@ -104,7 +104,7 @@ let expected_registry =
       {
         re_subcommand = subcommand;
         re_class = classify_arm subcommand;
-        re_owner = R13.executor_owner subcommand;
+        re_owner = Exec_backend.executor_owner subcommand;
       })
     all_subcommands
 
@@ -308,29 +308,29 @@ let env_contract_ok () =
     env_injected_for_child
 
 (* ================================================================ *)
-(* 5. bin_main_plan_v4                                              *)
+(* 5. bin_main_plan_handoff                                              *)
 (* ================================================================ *)
 
-let bin_main_plan_v4 ~os ~version_line =
-  R16.bin_main_plan_v3 ~os ~version_line
+let bin_main_plan_handoff ~os ~version_line =
+  Root_exit_router.bin_main_plan_exit_router ~os ~version_line
   @ [
-      "arm registry validated by Round17.validate_registry \
+      "arm registry validated by Handoff_goldens_scan.validate_registry \
        before first dispatch; gap report is a startup error";
-      "root invocation classified per Round17.root_invocation_order \
+      "root invocation classified per Handoff_goldens_scan.root_invocation_order \
        (helpers before clap, help/version short-circuit)";
-      "final exit code/stream per Round17.exit_mapping; \
+      "final exit code/stream per Handoff_goldens_scan.exit_mapping; \
        flush order is part of the mapping";
-      "child spawns scrub Round17.env_scrub_before_spawn and \
+      "child spawns scrub Handoff_goldens_scan.env_scrub_before_spawn and \
        inject only env_injected_for_child names";
       "differential scan list: occx/lib/cli/COVERAGE.md \
-       round-17 section (registry in Codex_cli_round17_scan)";
+       round-17 section (registry in Codex_cli_scan_registry)";
     ]
 
 (* ================================================================ *)
 (* 6. Goldens (hand-derived)                                        *)
 (* ================================================================ *)
 
-let root17_goldens_check () =
+let integrator_handoff_check () =
   let broken =
     List.filter
       (fun e -> e.re_subcommand <> D.Exec)
@@ -359,7 +359,7 @@ let root17_goldens_check () =
       (invocation_outcome Help_short_circuit).io_exit_code = Some 0 );
     ("env contract disjoint", env_contract_ok ());
     ( "plan v4 extends v3",
-      List.length (bin_main_plan_v4 ~os:"linux" ~version_line:"v")
-      = List.length (R16.bin_main_plan_v3 ~os:"linux" ~version_line:"v")
+      List.length (bin_main_plan_handoff ~os:"linux" ~version_line:"v")
+      = List.length (Root_exit_router.bin_main_plan_exit_router ~os:"linux" ~version_line:"v")
         + 5 );
   ]

@@ -12,16 +12,16 @@
    itself is not modified by this track.
 
    Nothing was run live (12h hard rule to 2026-12-24 07:36 CST):
-   minimum compile sanity only.  Reuse: Codex_cli_round13
+   minimum compile sanity only.  Reuse: Codex_cli_executable_backend
    (run_main, root_effects, anyhow rendering), Codex_cli_dispatch
-   (subcommand inventory), Codex_cli_logic (features wording +
+   (subcommand inventory), Codex_cli_subcommand_logic (features wording +
    row formatting); ococ lib/cli.ml checked -- opencode command
    shapes, no codex dispatch wording, nothing carried verbatim
    per the lion criterion.  New-write share: 100%. *)
 
 module D = Codex_cli_dispatch
-module L = Codex_cli_logic
-module R13 = Codex_cli_round13
+module L = Codex_cli_subcommand_logic
+module Exec_backend = Codex_cli_executable_backend
 module Clap = Codex_clap
 
 let ( let* ) x f = match x with Ok v -> f v | Error _ as e -> e
@@ -35,7 +35,7 @@ let reject_remote_mode ~remote ~remote_auth_token_env ~subcommand =
   match remote with
   | Some endpoint ->
       Error
-        (R13.anyhow
+        (Exec_backend.anyhow
            (Printf.sprintf
               "`--remote %s` is only supported for interactive TUI \
                commands, not `codex %s`"
@@ -43,7 +43,7 @@ let reject_remote_mode ~remote ~remote_auth_token_env ~subcommand =
   | None ->
       if remote_auth_token_env <> None then
         Error
-          (R13.anyhow
+          (Exec_backend.anyhow
              (Printf.sprintf
                 "`--remote-auth-token-env` is only supported for \
                  interactive TUI commands, not `codex %s`"
@@ -91,7 +91,7 @@ let features_remote_gate_name = function
 
 let validate_feature ~known_feature feature =
   if known_feature feature then Ok ()
-  else Error (R13.anyhow (L.unknown_feature_error feature))
+  else Error (Exec_backend.anyhow (L.unknown_feature_error feature))
 
 let feature_toggles_to_overrides ~known_feature ~enable ~disable =
   let rec go acc = function
@@ -142,12 +142,12 @@ type features_effects = {
   fe_print_err : string -> unit;
   fe_known_feature : string -> bool;
   fe_policy_allows : string -> bool;
-  fe_find_codex_home : unit -> (string, R13.anyhow_error) result;
+  fe_find_codex_home : unit -> (string, Exec_backend.anyhow_error) result;
   fe_set_feature_enabled :
     codex_home:string -> feature:string -> enabled:bool ->
-    (unit, R13.anyhow_error) result;
+    (unit, Exec_backend.anyhow_error) result;
   fe_load_feature_defs :
-    raw_overrides:string list -> (feature_def list, R13.anyhow_error) result;
+    raw_overrides:string list -> (feature_def list, Exec_backend.anyhow_error) result;
   fe_stage_of : string -> feature_stage option;
 }
 
@@ -190,7 +190,7 @@ let run_features_set effects ~remote ~remote_auth_token_env ~enabled feature =
   let* () = validate_feature ~known_feature:effects.fe_known_feature feature in
   let* () =
     if enabled && not (effects.fe_policy_allows feature) then
-      Error (R13.anyhow (L.feature_policy_error feature))
+      Error (Exec_backend.anyhow (L.feature_policy_error feature))
     else Ok ()
   in
   let* codex_home = effects.fe_find_codex_home () in
@@ -220,14 +220,14 @@ let run_features_set effects ~remote ~remote_auth_token_env ~enabled feature =
 type arm_effects = {
   ae_print_out : string -> unit;
   ae_print_err : string -> unit;
-  ae_run_update : unit -> (unit, R13.anyhow_error) result;
-  ae_run_doctor : Clap.matches -> (unit, R13.anyhow_error) result;
+  ae_run_update : unit -> (unit, Exec_backend.anyhow_error) result;
+  ae_run_doctor : Clap.matches -> (unit, Exec_backend.anyhow_error) result;
   ae_run_execpolicy_check :
-    Clap.matches -> (unit, R13.anyhow_error) result;
+    Clap.matches -> (unit, Exec_backend.anyhow_error) result;
   ae_run_debug :
-    string -> Clap.matches -> (unit, R13.anyhow_error) result;
+    string -> Clap.matches -> (unit, Exec_backend.anyhow_error) result;
   ae_run_sandbox :
-    os:string -> Clap.matches -> (unit, R13.anyhow_error) result;
+    os:string -> Clap.matches -> (unit, Exec_backend.anyhow_error) result;
   ae_os : string;
 }
 
@@ -265,11 +265,11 @@ let run_cli_owned_arm effects ~remote ~remote_auth_token_env subcommand
       let* () = gate "sandbox" in
       if List.mem effects.ae_os [ "macos"; "linux"; "windows" ] then
         effects.ae_run_sandbox ~os:effects.ae_os m
-      else Error (R13.anyhow sandbox_unsupported_os_error)
+      else Error (Exec_backend.anyhow sandbox_unsupported_os_error)
   | D.Completion -> Ok () (* executed by round-13 run_main *)
   | _ ->
       Error
-        (R13.anyhow
+        (Exec_backend.anyhow
            (Printf.sprintf "occx: `codex %s` is not a cli-owned arm"
               (D.subcommand_name subcommand)))
 
@@ -330,33 +330,33 @@ type arm_manifest = {
 
 let arm_manifest_of subcommand =
   let name = D.subcommand_name subcommand in
-  let owner = R13.executor_owner subcommand in
+  let owner = Exec_backend.executor_owner subcommand in
   let status, entry, effects =
     match subcommand with
     | D.Completion ->
         ( Wired_cli_owned,
-          "Codex_cli_parse.Round13.run_main (completion arm)",
+          "Codex_cli_parse.Executable_backend.run_main (completion arm)",
           [ "re_print_out" ] )
     | D.Features ->
         ( Wired_cli_owned,
-          "Codex_cli_parse.Round14.run_features_list / run_features_set",
+          "Codex_cli_parse.Crypto_dispatch.run_features_list / run_features_set",
           [ "fe_load_feature_defs"; "fe_set_feature_enabled";
             "fe_find_codex_home" ] )
     | D.Update | D.Doctor | D.Execpolicy | D.Debug | D.Sandbox ->
         ( Wired_cli_owned,
-          "Codex_cli_parse.Round14.run_cli_owned_arm",
+          "Codex_cli_parse.Crypto_dispatch.run_cli_owned_arm",
           [ "ae_run_" ^ name ] )
     | D.Exec | D.App_server ->
         ( Wired_in_bin_main_model,
-          "integrator effect via Round13.root_effects.re_execute",
+          "integrator effect via Executable_backend.root_effects.re_execute",
           [ "re_execute" ] )
     | D.Agents ->
         ( Needs_integrator_effect,
-          "Round13.root_effects.re_launch_tui + re_await_tui",
+          "Executable_backend.root_effects.re_launch_tui + re_await_tui",
           [ "re_launch_tui"; "re_await_tui" ] )
     | _ ->
         ( Needs_integrator_effect,
-          "integrator effect via Round13.root_effects.re_execute",
+          "integrator effect via Executable_backend.root_effects.re_execute",
           [ "re_execute" ] )
   in
   {
@@ -396,10 +396,10 @@ let wiring_gap_summary =
 let bin_main_plan ~os ~version_line =
   [
     Printf.sprintf
-      "let () = Codex_cli_parse.Round13.bin_main_replacement ~os:%S \
+      "let () = Codex_cli_parse.Executable_backend.bin_main_replacement ~os:%S \
        ~version_line:%S ()"
       os version_line;
-    "re_execute: route cli-owned arms to Round14.run_cli_owned_arm / \
+    "re_execute: route cli-owned arms to Crypto_dispatch.run_cli_owned_arm / \
      run_features_*; other arms to owning-track executors";
     "re_launch_tui/re_await_tui: tui track; re_run_sandbox_launcher: \
      sandbox track; re_helpers: arg0 helper mains";

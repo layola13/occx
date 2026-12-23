@@ -35,11 +35,11 @@
    are hand-derived from the upstream wording and the pure
    decisions only.
 
-   Reuse: in-library only -- Codex_cli_live_primitives
-   (write_all, unix_error_message, trim), Codex_cli_round13
+   Reuse: in-library only -- Codex_cli_codec_hash_primitives
+   (write_all, unix_error_message, trim), Codex_cli_executable_backend
    (anyhow shape, broken-pipe classification),
    Codex_cli_bundle_update (update-action wording),
-   Codex_cli_round15_platform (WSL path normalisation for
+   Codex_cli_platform_arms (WSL path normalisation for
    the non-Windows update spawn).  ococ lib/cli.ml,
    lib/platform.ml, lib/http_server.ml and sqrequest/
    checked: opencode/Bun process semantics, no codex
@@ -48,9 +48,9 @@
    ocaml_opencode_lib.  New-write share: 100% of this
    module. *)
 
-module P = Codex_cli_live_primitives
-module R13 = Codex_cli_round13
-module R15P = Codex_cli_round15_platform
+module P = Codex_cli_codec_hash_primitives
+module Exec_backend = Codex_cli_executable_backend
+module Platform_arms = Codex_cli_platform_arms
 
 (* ================================================================ *)
 (* 1. Exit status rendering (std::process::ExitStatus Display)      *)
@@ -567,8 +567,8 @@ let update_spawn_spec ~os ~is_wsl ~command ~args =
     }
   else
     {
-      (spawn_spec (R15P.normalize_for_wsl ~is_wsl command)
-         (List.map (R15P.normalize_for_wsl ~is_wsl) args))
+      (spawn_spec (Platform_arms.normalize_for_wsl ~is_wsl command)
+         (List.map (Platform_arms.normalize_for_wsl ~is_wsl) args))
       with
       sp_cwd = Some "/";
     }
@@ -648,7 +648,7 @@ let live_goldens () =
       "Could not find an absolute update command `npm` on PATH. \
        Please update manually: https://developers.openai.com/codex/cli/" );
     ( "anyhow-exit-code",
-      string_of_int R13.main_error_exit_code,
+      string_of_int Exec_backend.main_error_exit_code,
       "1" );
   ]
 

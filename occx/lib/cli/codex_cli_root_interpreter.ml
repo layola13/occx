@@ -54,15 +54,15 @@
    and sqrequest/ checked -- opencode/Bun shapes, no codex root
    dispatch, TLS backend or miniz wording; per the lion criterion
    nothing is carried verbatim.  In-library reuse:
-   Codex_cli_longtail (root plan, TLS classification, deflate
-   block choice/emission), Codex_cli_live_primitives (LZ tokens,
+   Codex_cli_tls_deflate_sandbox (root plan, TLS classification, deflate
+   block choice/emission), Codex_cli_codec_hash_primitives (LZ tokens,
    bit writer, crc/adler, URL parse), Codex_cli_dispatch
    (subcommand inventory + guard wording).  New-write share:
    100% of this module. *)
 
-module P = Codex_cli_live_primitives
+module P = Codex_cli_codec_hash_primitives
 module D = Codex_cli_dispatch
-module L = Codex_cli_longtail
+module L = Codex_cli_tls_deflate_sandbox
 
 let starts_with = P.starts_with
 let lowercase = String.lowercase_ascii

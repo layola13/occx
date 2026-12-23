@@ -492,7 +492,7 @@ let cfg_gated_test_files =
       "executable in debug builds only" );
   ]
 
-let live18_check () =
+let integration_tests_check () =
   [
     ("43 integration test files", integration_test_file_count = 43);
     ( "integration test lines",

@@ -15,7 +15,7 @@
      feedback_attachments partition/order, display_classification,
      attachment filename constants, size budgets; the Sentry DSN
      value is a credential-shaped constant, deliberately not
-     transcribed, as in codex_cli_effects.ml)
+     transcribed, as in codex_cli_effect_decisions.ml)
    - feedback/src/archive.rs (atomic local ZIP export: Limits,
      BudgetWriter, Role append rules, manifest, entry naming,
      persist_noclobber publication) + archive_tests.rs cases
@@ -27,7 +27,7 @@
    - feedback/src/daemon_logs.rs (bounded updater log tails)
    - feedback/src/guardian.rs (auto-review-failures attachment)
    - feedback/src/upload.rs, report_upload.rs: already in
-     codex_cli_effects.ml, only cross-referenced here
+     codex_cli_effect_decisions.ml, only cross-referenced here
    - app-server/src/request_processors/feedback_processor.rs
      (feedback/save + feedback/upload entry guards/wording as seen
      from the CLI side; processor body is appserver-track owned)
@@ -65,9 +65,9 @@
    -- none carries codex feedback/plugin wording or archive
    layout, so per lion's criterion nothing is carried verbatim
    from ococ.  In-library reuse instead: size budgets and upload
-   classification from Codex_cli_effects, doctor detail redaction
+   classification from Codex_cli_effect_decisions, doctor detail redaction
    from Codex_doctor.redact_detail, exit classes from
-   Codex_cli_logic.  New-write share: 100% of this file. *)
+   Codex_cli_subcommand_logic.  New-write share: 100% of this file. *)
 
 (* ============================================================ *)
 (* 1. Feedback command surface: there is no CLI subcommand       *)
@@ -179,11 +179,11 @@ let feedback_max_attachment_bytes = 64 * 1024 * 1024
 let feedback_max_attachments_bytes = 126 * 1024 * 1024
 
 (* Reused, not redefined: MAX_DECODED_UPLOAD_BYTES / MAX_EVENT_BYTES
-   already transcribed in codex_cli_effects.ml. *)
+   already transcribed in codex_cli_effect_decisions.ml. *)
 let feedback_max_decoded_upload_bytes =
-  Codex_cli_effects.feedback_max_decoded_upload_bytes
+  Codex_cli_effect_decisions.feedback_max_decoded_upload_bytes
 
-let feedback_max_event_bytes = Codex_cli_effects.feedback_max_event_bytes
+let feedback_max_event_bytes = Codex_cli_effect_decisions.feedback_max_event_bytes
 let feedback_upload_timeout_secs = 300
 let feedback_max_tags = 512
 let feedback_tags_target = "feedback_tags"
@@ -701,7 +701,7 @@ let feedback_upload_input_order ~include_logs ~has_diagnostics ~has_rollouts =
   @ [ Upload_diagnostic_path ]
 
 (* Upload completion semantics (upload_feedback_with_dsn; transport
-   classification itself is in codex_cli_effects.ml): event first,
+   classification itself is in codex_cli_effect_decisions.ml): event first,
    status must be success ("Sentry rejected feedback upload with
    HTTP status {status}"), on_accepted(report_id) fires before
    attachments; each attachment failure is logged and the rest
@@ -987,8 +987,8 @@ let doctor_feedback_tag_keys =
                     marketplace overrides, MarketplaceCli::run
      remove -> run_plugin_remove(&overrides, args)
    Any Err propagates to main: anyhow "Error: ..." + exit 1
-   (Codex_cli_logic.Exit_anyhow_error).  Success output shapes are
-   already transcribed in codex_cli_effects.ml. *)
+   (Codex_cli_subcommand_logic.Exit_anyhow_error).  Success output shapes are
+   already transcribed in codex_cli_effect_decisions.ml. *)
 let plugin_dispatch_remote_reject_name = "plugin"
 
 type plugin_subcommand = Plugin_add | Plugin_list | Plugin_marketplace
@@ -1138,7 +1138,7 @@ let validate_plugin_version_segment version =
    outcome.  Local arm: find_marketplace_for_plugin then
    manager.install_plugin.  Context load (config, auth with
    codex-api-key env enabled, remote-catalog manager choice) is
-   already classified in codex_cli_effects.ml. *)
+   already classified in codex_cli_effect_decisions.ml. *)
 let plugin_add_remote_install_attempt_id_is_none = true
 let plugin_add_on_effective_plugins_changed_is_none = true
 
@@ -1765,7 +1765,7 @@ let checkout_name_mismatch_message ~manifest_name ~remote_name =
    is anyhow main Err -> "Error: {err}" on stderr, exit 1;
    success (incl. BrokenPipe on list) exits 0.  Reused classes: *)
 let plugin_runtime_error_exit =
-  Codex_cli_logic.exit_code_of_class Codex_cli_logic.Exit_anyhow_error
+  Codex_cli_subcommand_logic.exit_code_of_class Codex_cli_subcommand_logic.Exit_anyhow_error
 
 let plugin_parse_error_exit = 2
 let plugin_success_exit = 0

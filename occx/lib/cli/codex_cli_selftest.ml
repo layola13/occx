@@ -360,25 +360,25 @@ let () =
 
   (* exec logic *)
   check "prompt stdin context"
-    (Exec_logic.prompt_with_stdin_context "hi" "ctx"
+    (Exec_run_logic.prompt_with_stdin_context "hi" "ctx"
      = "hi\n\n<stdin>\nctx\n</stdin>");
   check "review target empty"
-    (Exec_logic.build_review_target ~uncommitted:false ~base:None ~commit:None
+    (Exec_run_logic.build_review_target ~uncommitted:false ~base:None ~commit:None
        ~title:None ~prompt:(Some "  ")
      = Error "Review prompt cannot be empty");
   check "approval warning never"
-    (Exec_logic.human_approval_warning ~policy:"never" ~reviewer:"user"
+    (Exec_run_logic.human_approval_warning ~policy:"never" ~reviewer:"user"
        ~flags_supported:true
      = []);
   check "mcp log filter"
-    (Exec_logic.mcp_worker_event_suppressed ~target:"rmcp::transport::worker"
+    (Exec_run_logic.mcp_worker_event_suppressed ~target:"rmcp::transport::worker"
        ~message:
          "worker quit with fatal: Transport channel closed, when Client(HttpStatus { status: 401 })");
   check "blended total"
-    (Exec_logic.blended_total ~input_tokens:100 ~cached_input_tokens:30
+    (Exec_run_logic.blended_total ~input_tokens:100 ~cached_input_tokens:30
        ~output_tokens:10
      = 80);
-  check "tokens separators" (Exec_logic.format_with_separators 1234567 = "1,234,567");
+  check "tokens separators" (Exec_run_logic.format_with_separators 1234567 = "1,234,567");
 
   (* doctor *)
   let report =
@@ -403,15 +403,15 @@ let () =
 
   (* cli logic *)
   check "wsl path"
-    (Cli_logic.win_path_to_wsl "C:\\Temp\\codex.zip"
+    (Subcommand_logic.win_path_to_wsl "C:\\Temp\\codex.zip"
      = Some "/mnt/c/Temp/codex.zip");
   check "exit status signal"
-    (Cli_logic.exit_code_of_status ~code:None ~signal:(Some 9) = 137);
+    (Subcommand_logic.exit_code_of_status ~code:None ~signal:(Some 9) = 137);
   check "plugin selection"
-    (Cli_logic.parse_plugin_selection "sample@debug" None
+    (Subcommand_logic.parse_plugin_selection "sample@debug" None
      = Ok ("sample", "debug"));
   check "git credential eligible"
-    (Cli_logic.git_credential_request_eligible
+    (Subcommand_logic.git_credential_request_eligible
        [
          ("capability[]", "authtype"); ("protocol", "https");
          ("host", "chatgpt.com");
@@ -419,14 +419,14 @@ let () =
        ]);
   check "git credential rejects dotdot"
     (not
-       (Cli_logic.git_credential_request_eligible
+       (Subcommand_logic.git_credential_request_eligible
           [
             ("capability[]", "authtype"); ("protocol", "https");
             ("host", "chatgpt.com");
             ("path", "backend-api/codex/sites/git/../etc");
           ]));
-  check "format bytes" (Cli_logic.format_bytes 2048 = "2.0 KB");
-  check "format elapsed" (Cli_logic.format_elapsed_s 3661 = "1h01m01s");
+  check "format bytes" (Subcommand_logic.format_bytes 2048 = "2.0 KB");
+  check "format elapsed" (Subcommand_logic.format_elapsed_s 3661 = "1h01m01s");
 
   (* exec events JSONL *)
   let line =
@@ -518,10 +518,10 @@ let () =
   expect_error "env exit-on-stdin-close requires remote" [ "exec-server" ]
     "--remote";
   Unix.putenv "CODEX_EXEC_SERVER_EXIT_ON_STDIN_CLOSE" "false";
-  check "exit class clap" (Cli_logic.exit_code_of_class Cli_logic.Exit_clap_error = 2);
+  check "exit class clap" (Subcommand_logic.exit_code_of_class Subcommand_logic.Exit_clap_error = 2);
   check "exit class signal"
-    (Cli_logic.exit_code_of_class
-       (Cli_logic.Exit_child_status { code = None; signal = Some 9 })
+    (Subcommand_logic.exit_code_of_class
+       (Subcommand_logic.Exit_child_status { code = None; signal = Some 9 })
      = 137);
 
   (* Round 6: feedback archive + plugin bundle CLI semantics.
@@ -651,118 +651,118 @@ let () =
 
   (* round-8 live-exec semantics (compiled, not run under hard rule) *)
   check "helper role launcher after arg0"
-    (Live_exec.resolve_helper_role ~os:"linux" ~argv0:"codex"
+    (Pipeline_drivers.resolve_helper_role ~os:"linux" ~argv0:"codex"
        ~args:[ "--codex-run-as-sandbox-launcher" ]
-     = Live_exec.Role_sandbox_launcher
-     && Live_exec.resolve_helper_role ~os:"linux"
+     = Pipeline_drivers.Role_sandbox_launcher
+     && Pipeline_drivers.resolve_helper_role ~os:"linux"
           ~argv0:"/x/codex-linux-sandbox"
           ~args:[ "--codex-run-as-sandbox-launcher" ]
-        = Live_exec.Role_linux_sandbox
-     && Live_exec.resolve_helper_role ~os:"windows" ~argv0:"codex"
+        = Pipeline_drivers.Role_linux_sandbox
+     && Pipeline_drivers.resolve_helper_role ~os:"windows" ~argv0:"codex"
           ~args:[ "--codex-run-as-arg0-exec-helper" ]
-        = Live_exec.Role_main);
+        = Pipeline_drivers.Role_main);
   check "installer guards order"
-    (Live_exec.check_installer_guards ~script:"CODEX_INSTALL_DAEMON_ONLY"
+    (Pipeline_drivers.check_installer_guards ~script:"CODEX_INSTALL_DAEMON_ONLY"
        ~guard:"CODEX_INSTALL_IF_LATEST" ~daemon_owned_root:true
      = Error
          "standalone installer does not support CODEX_INSTALL_IF_LATEST \
           guarded updates");
   check "stderr tail ring"
-    (let tail = Live_exec.stderr_tail_create () in
-     Live_exec.stderr_tail_push tail (String.make 3000 'a');
-     Live_exec.stderr_tail_push tail "bc";
-     String.length (Live_exec.stderr_tail_contents tail) = 2048
-     && Live_exec.stderr_tail_contents tail
+    (let tail = Pipeline_drivers.stderr_tail_create () in
+     Pipeline_drivers.stderr_tail_push tail (String.make 3000 'a');
+     Pipeline_drivers.stderr_tail_push tail "bc";
+     String.length (Pipeline_drivers.stderr_tail_contents tail) = 2048
+     && Pipeline_drivers.stderr_tail_contents tail
         = String.make 2046 'a' ^ "bc");
   check "tar checked path"
-    (Live_exec.checked_tar_output_path ~os:"linux" ~destination:"/d"
+    (Pipeline_drivers.checked_tar_output_path ~os:"linux" ~destination:"/d"
        "./a/b.txt"
      = Ok "/d/a/b.txt"
      && (match
-           Live_exec.checked_tar_output_path ~os:"linux" ~destination:"/d"
+           Pipeline_drivers.checked_tar_output_path ~os:"linux" ~destination:"/d"
              "../evil"
          with
-        | Error (Live_exec.Unpack_invalid _) -> true
+        | Error (Pipeline_drivers.Unpack_invalid _) -> true
         | _ -> false));
   check "bundle limit clamp"
-    (Live_exec.bundle_effective_limit (Some (200 * 1024 * 1024))
+    (Pipeline_drivers.bundle_effective_limit (Some (200 * 1024 * 1024))
      = 100 * 1024 * 1024);
   check "daemon skip priority"
-    (Live_exec.daemon_skip_gate ~workload_identity:true
+    (Pipeline_drivers.daemon_skip_gate ~workload_identity:true
        ~access_token_present:true ~exec_server_url_present:true
-     = Live_exec.Skip_workload_identity);
+     = Pipeline_drivers.Skip_workload_identity);
   check "manual frames same length"
-    (String.length Live_exec.manual_update_frame
-     = String.length Live_exec.manual_check_frame);
+    (String.length Pipeline_drivers.manual_update_frame
+     = String.length Pipeline_drivers.manual_check_frame);
   check "platform target"
-    (Live_exec.platform_target ~os:"linux" ~arch:"x86_64" ~gnu:true
+    (Pipeline_drivers.platform_target ~os:"linux" ~arch:"x86_64" ~gnu:true
      = Ok "x86_64-unknown-linux-gnu");
 
   check "daemon pid namespace"
-    (Live_bodies.daemon_pid_names ~codex_home:"/h"
+    (Daemon_helper_bodies.daemon_pid_names ~codex_home:"/h"
        ~managed_codex_bin:"/h/packages/standalone/current/bin/codex"
      = ("app-server.pid", "app-server-updater.pid")
-     && Live_bodies.daemon_pid_names ~codex_home:"/h"
+     && Daemon_helper_bodies.daemon_pid_names ~codex_home:"/h"
           ~managed_codex_bin:"/h/packages/app-server-daemon/current/bin/codex"
         = ("daemon.pid", "daemon-updater.pid"));
   check "with_extension siblings"
-    (Live_bodies.with_extension "/s/daemon.pid" "pid.lock" = "/s/daemon.pid.lock"
-     && Live_bodies.with_extension "/s/settings.json" "tmp" = "/s/settings.tmp"
-     && Live_bodies.with_extension "/s/daemon-updater.pid" "sock"
+    (Daemon_helper_bodies.with_extension "/s/daemon.pid" "pid.lock" = "/s/daemon.pid.lock"
+     && Daemon_helper_bodies.with_extension "/s/settings.json" "tmp" = "/s/settings.tmp"
+     && Daemon_helper_bodies.with_extension "/s/daemon-updater.pid" "sock"
         = "/s/daemon-updater.sock");
   check "restart decision table"
-    (Live_bodies.restart_decision ~mode:Live_bodies.Restart_if_version_changed
+    (Daemon_helper_bodies.restart_decision ~mode:Daemon_helper_bodies.Restart_if_version_changed
        ~info_version:None ~managed_version:None
-     = Live_bodies.Decision_not_ready
-     && Live_bodies.restart_decision
-          ~mode:Live_bodies.Restart_if_version_changed
+     = Daemon_helper_bodies.Decision_not_ready
+     && Daemon_helper_bodies.restart_decision
+          ~mode:Daemon_helper_bodies.Restart_if_version_changed
           ~info_version:(Some "1") ~managed_version:(Some "1")
-        = Live_bodies.Decision_already_current
-     && Live_bodies.restart_decision ~mode:Live_bodies.Restart_always
+        = Daemon_helper_bodies.Decision_already_current
+     && Daemon_helper_bodies.restart_decision ~mode:Daemon_helper_bodies.Restart_always
           ~info_version:(Some "1") ~managed_version:(Some "1")
-        = Live_bodies.Decision_restart);
+        = Daemon_helper_bodies.Decision_restart);
   check "updater ensure marker rule"
-    (Live_bodies.ensure_updater_decision ~auto_update_enabled:true
+    (Daemon_helper_bodies.ensure_updater_decision ~auto_update_enabled:true
        ~policy_allowed:true ~stable:false ~has_marker:true ~resolved_ok:true
        ~supports_loop:true ~selection_still_current:true
-     = Live_bodies.Updater_keep_and_false);
+     = Daemon_helper_bodies.Updater_keep_and_false);
   check "pid command args"
-    (Live_bodies.pid_command_args ~kind:(Live_bodies.Pid_app_server false)
+    (Daemon_helper_bodies.pid_command_args ~kind:(Daemon_helper_bodies.Pid_app_server false)
        ~feature_overrides:[ ("b", true); ("a", false) ]
      = [ "app-server"; "--listen"; "unix://"; "--analytics-default-enabled";
          "-c"; "features.a=false"; "-c"; "features.b=true" ]
-     && Live_bodies.pid_command_env (Live_bodies.Pid_app_server false)
+     && Daemon_helper_bodies.pid_command_env (Daemon_helper_bodies.Pid_app_server false)
         = Some ("CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED", "1"));
   check "helper routing table size"
-    (List.length Live_bodies.helper_routing_table = 8);
+    (List.length Daemon_helper_bodies.helper_routing_table = 8);
   check "arg0 exec helper missing"
-    (Live_bodies.arg0_exec_helper_decision [ "x" ]
+    (Daemon_helper_bodies.arg0_exec_helper_decision [ "x" ]
      = Error ("missing program for exec helper", 1));
   check "daemon dispatch check ownership"
-    (Live_bodies.daemon_dispatch_of
-       (Live_bodies.Daemon_pid_update_loop (true, None))
-     = Live_bodies.Dispatch_check_ownership_silent);
+    (Daemon_helper_bodies.daemon_dispatch_of
+       (Daemon_helper_bodies.Daemon_pid_update_loop (true, None))
+     = Daemon_helper_bodies.Dispatch_check_ownership_silent);
   check "tar checksum roundtrip"
     (let block = Bytes.make 512 '\x00' in
      Bytes.blit_string "file.txt" 0 block 0 8;
      Bytes.blit_string "ustar\x00" 0 block 257 6;
-     let sum = Live_bodies.tar_checksum_unsigned (Bytes.to_string block) in
+     let sum = Daemon_helper_bodies.tar_checksum_unsigned (Bytes.to_string block) in
      Bytes.blit_string (Printf.sprintf "%06o\x00 " sum) 0 block 148 8;
-     Live_bodies.tar_checksum_valid (Bytes.to_string block)
-     && Live_bodies.tar_magic_of (Bytes.to_string block)
-        = Live_bodies.Magic_ustar);
+     Daemon_helper_bodies.tar_checksum_valid (Bytes.to_string block)
+     && Daemon_helper_bodies.tar_magic_of (Bytes.to_string block)
+        = Daemon_helper_bodies.Magic_ustar);
   check "sparse classify gnu unsupported"
-    (Live_bodies.tar_classify ~type_char:'S' ~header_size:10L ~pax:None
-     = Live_bodies.Class_unsupported "GNUSparse");
+    (Daemon_helper_bodies.tar_classify ~type_char:'S' ~header_size:10L ~pax:None
+     = Daemon_helper_bodies.Class_unsupported "GNUSparse");
   check "sparse expand holes"
-    (Live_bodies.expand_sparse ~real_size:6L
-       [ { Live_bodies.sp_offset = 2L; sp_size = 2L } ] "ab"
+    (Daemon_helper_bodies.expand_sparse ~real_size:6L
+       [ { Daemon_helper_bodies.sp_offset = 2L; sp_size = 2L } ] "ab"
      = "\x00\x00ab\x00\x00");
   check "store same release fallback"
-    (let effects : Live_bodies.store_effects =
+    (let effects : Daemon_helper_bodies.store_effects =
        {
          store_read_state =
-           (fun _ -> Ok (Live_bodies.Entry_remote ("r1", Some "1")));
+           (fun _ -> Ok (Daemon_helper_bodies.Entry_remote ("r1", Some "1")));
          store_staging_dir = (fun _ -> Ok "/staging");
          store_detach = (fun _ _ -> Ok "/backup");
          store_detached_changed = (fun _ _ -> false);
@@ -773,149 +773,149 @@ let () =
          store_warn = (fun _ -> ());
        }
      in
-     Live_bodies.replace_remote_plugin_root ~live:"/live"
+     Daemon_helper_bodies.replace_remote_plugin_root ~live:"/live"
        ~staged_entry:(Some "/staged")
-       ~before:(Live_bodies.Entry_remote ("r1", Some "1"))
+       ~before:(Daemon_helper_bodies.Entry_remote ("r1", Some "1"))
        ~matches_same_release:(fun _ -> true) effects
-     = Ok Live_bodies.Replacement_same_release);
+     = Ok Daemon_helper_bodies.Replacement_same_release);
   check "verify absent not required"
-    (let effects : Live_bodies.verify_effects =
+    (let effects : Daemon_helper_bodies.verify_effects =
        {
          verify_sha256_hex = (fun _ -> Ok "");
-         verify_fetch_key = (fun _ -> Error Live_bodies.Fail_unknown_signing_key);
+         verify_fetch_key = (fun _ -> Error Daemon_helper_bodies.Fail_unknown_signing_key);
          verify_decode_b64 = (fun _ -> None);
          verify_rsa = (fun _ _ _ -> false);
          verify_telemetry = (fun _ _ -> ());
        }
      in
-     Live_bodies.verify_archive ~signing:Live_bodies.Signing_absent
+     Daemon_helper_bodies.verify_archive ~signing:Daemon_helper_bodies.Signing_absent
        ~archive_bytes:"x" ~plugin_scope:"global" effects
      = Ok `Not_required);
   check "verify digest before key fetch"
     (let fetched = ref false in
-     let effects : Live_bodies.verify_effects =
+     let effects : Daemon_helper_bodies.verify_effects =
        {
          verify_sha256_hex = (fun _ -> Ok (String.make 64 'b'));
          verify_fetch_key =
-           (fun _ -> fetched := true; Error Live_bodies.Fail_unknown_signing_key);
+           (fun _ -> fetched := true; Error Daemon_helper_bodies.Fail_unknown_signing_key);
          verify_decode_b64 = (fun s -> Some s);
          verify_rsa = (fun _ _ _ -> true);
          verify_telemetry = (fun _ _ -> ());
        }
      in
-     Live_bodies.verify_archive
+     Daemon_helper_bodies.verify_archive
        ~signing:
-         (Live_bodies.Signing_present
+         (Daemon_helper_bodies.Signing_present
             {
-              Live_bodies.sm_sha256 = String.make 64 'a';
+              Daemon_helper_bodies.sm_sha256 = String.make 64 'a';
               sm_signature = "c2ln";
               sm_key_id = "k1";
               sm_algorithm = "RSA_PKCS1_SHA256";
             })
        ~archive_bytes:"x" ~plugin_scope:"global" effects
-     = Error Live_bodies.Fail_digest_mismatch
+     = Error Daemon_helper_bodies.Fail_digest_mismatch
      && not !fetched);
 
   (* Round 10 live primitives: known-answer vectors, added but not
      run under the hard rule; compile sanity only. *)
   check "sha256 abc"
-    (Live_primitives.Sha256.hex_digest "abc"
+    (Codec_hash_primitives.Sha256.hex_digest "abc"
      = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   check "crc32 check value"
-    (Live_primitives.crc32 "123456789" = 0xcbf43926l);
+    (Codec_hash_primitives.crc32 "123456789" = 0xcbf43926l);
   check "blake3 empty"
-    (Live_primitives.Blake3.hash_hex ""
+    (Codec_hash_primitives.Blake3.hash_hex ""
      = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
   check "blake3 abc"
-    (Live_primitives.Blake3.hash_hex "abc"
+    (Codec_hash_primitives.Blake3.hash_hex "abc"
      = "6437b3ac38465133ffb63b75273a8db54885f8ecc035c40c0e0a77a2c06b8a5c2");
   check "gzip roundtrip"
     (let data = String.make 5000 'x' ^ "hello hello hello" in
-     Live_primitives.gzip_decode (Live_primitives.gzip_encode data)
+     Codec_hash_primitives.gzip_decode (Codec_hash_primitives.gzip_encode data)
      = Ok data);
   check "deflate roundtrip incompressible"
     (let data =
        String.init 4096 (fun i -> Char.chr ((i * 167 + 13) land 0xff))
      in
-     Live_primitives.inflate (Live_primitives.deflate data) = Ok data);
+     Codec_hash_primitives.inflate (Codec_hash_primitives.deflate data) = Ok data);
   check "zlib roundtrip"
-    (Live_primitives.zlib_decode (Live_primitives.zlib_encode "codex")
+    (Codec_hash_primitives.zlib_decode (Codec_hash_primitives.zlib_encode "codex")
      = Ok "codex");
   check "pax size overrides header"
     (match
-       Live_primitives.tar_resolve_sizes ~header_size:10L
+       Codec_hash_primitives.tar_resolve_sizes ~header_size:10L
          ~global_records:[] ~local_records:[ ("size", "9999") ]
          ~sparse_1_0_map_len:0
      with
-     | Ok r -> r.Live_primitives.tsr_stored_len = 9999L
+     | Ok r -> r.Codec_hash_primitives.tsr_stored_len = 9999L
      | Error _ -> false);
   check "seatbelt argv fixed executable"
     (let policy =
-       Live_primitives.seatbelt_build_policy
-         ~profile:Live_primitives.Seatbelt_process ~roots:[]
+       Codec_hash_primitives.seatbelt_build_policy
+         ~profile:Codec_hash_primitives.Seatbelt_process ~roots:[]
          ~full_read:true ~full_write:false ~network_enabled:false
          ~extra_unix_sockets:[]
      in
-     match Live_primitives.seatbelt_command_argv policy [ "ls" ] with
+     match Codec_hash_primitives.seatbelt_command_argv policy [ "ls" ] with
      | "/usr/bin/sandbox-exec" :: "-p" :: _ -> true
      | _ -> false);
   check "windows job kill on close flag"
-    (Live_primitives.windows_job_limit_flags
-       Live_primitives.windows_job_default_limits
-     = Live_primitives.job_object_limit_kill_on_job_close);
+    (Codec_hash_primitives.windows_job_limit_flags
+       Codec_hash_primitives.windows_job_default_limits
+     = Codec_hash_primitives.job_object_limit_kill_on_job_close);
   check "acl deny defeats grant"
     (let aces =
        [
          {
-           Live_primitives.ace_kind = Live_primitives.Ace_allow;
+           Codec_hash_primitives.ace_kind = Codec_hash_primitives.Ace_allow;
            ace_sid = "S-1-5-21-1";
-           ace_mask = Live_primitives.file_generic_write;
+           ace_mask = Codec_hash_primitives.file_generic_write;
            ace_inherit_only = false;
            ace_inheritable = true;
          };
          {
-           Live_primitives.ace_kind = Live_primitives.Ace_deny;
+           Codec_hash_primitives.ace_kind = Codec_hash_primitives.Ace_deny;
            ace_sid = "S-1-5-21-1";
-           ace_mask = Live_primitives.file_generic_write;
+           ace_mask = Codec_hash_primitives.file_generic_write;
            ace_inherit_only = false;
            ace_inheritable = true;
          };
        ]
      in
      not
-       (Live_primitives.dacl_grants aces "S-1-5-21-1"
-          Live_primitives.file_generic_write));
+       (Codec_hash_primitives.dacl_grants aces "S-1-5-21-1"
+          Codec_hash_primitives.file_generic_write));
 
   (* Round 11 long tail: cases added, not run (hard rule). *)
   check "tls fallback protocol version"
-    (Longtail.tls_should_retry_with_rustls ~is_connect:true
+    (Tls_deflate_sandbox.tls_should_retry_with_rustls ~is_connect:true
        ~is_timeout:false
        ~chain:
          [
            {
-             Longtail.te_message = "tlsv1 alert protocol version";
+             Tls_deflate_sandbox.te_message = "tlsv1 alert protocol version";
              te_raw_os_error = None;
            };
          ]);
   check "tls fallback certificate veto"
     (not
-       (Longtail.tls_should_retry_with_rustls ~is_connect:true
+       (Tls_deflate_sandbox.tls_should_retry_with_rustls ~is_connect:true
           ~is_timeout:false
           ~chain:
             [
               {
-                Longtail.te_message = "bad protocol version";
+                Tls_deflate_sandbox.te_message = "bad protocol version";
                 te_raw_os_error = None;
               };
               {
-                Longtail.te_message = "certificate expired";
+                Tls_deflate_sandbox.te_message = "certificate expired";
                 te_raw_os_error = None;
               };
             ]));
   check "tls ca env precedence"
-    (Longtail.tls_env_root_source
+    (Tls_deflate_sandbox.tls_env_root_source
        [ ("CODEX_CA_CERTIFICATE", ""); ("SSL_CERT_FILE", "/tmp/ca.pem") ]
-     = Longtail.Roots_env_bundle
+     = Tls_deflate_sandbox.Roots_env_bundle
          { env_name = "SSL_CERT_FILE"; path = "/tmp/ca.pem" });
   check "dynamic deflate roundtrip"
     (let data =
@@ -923,87 +923,87 @@ let () =
          (List.init 200 (fun i ->
               Printf.sprintf "line %d the quick brown fox\n" i))
      in
-     Live_primitives.inflate (Longtail.deflate_dynamic data) = Ok data);
+     Codec_hash_primitives.inflate (Tls_deflate_sandbox.deflate_dynamic data) = Ok data);
   check "dynamic gzip roundtrip"
     (let data = String.make 8000 'a' ^ "tail" in
-     Live_primitives.gzip_decode
-       (Longtail.gzip_encode_level ~level:Longtail.Deflate_default data)
+     Codec_hash_primitives.gzip_decode
+       (Tls_deflate_sandbox.gzip_encode_level ~level:Tls_deflate_sandbox.Deflate_default data)
      = Ok data);
   check "deflate choice stored for level none"
-    (Longtail.deflate_choose_block ~level:Longtail.Deflate_none
-       ~data_len:3 (Live_primitives.lz77_tokenize "abc")
-     = Longtail.Block_stored);
+    (Tls_deflate_sandbox.deflate_choose_block ~level:Tls_deflate_sandbox.Deflate_none
+       ~data_len:3 (Codec_hash_primitives.lz77_tokenize "abc")
+     = Tls_deflate_sandbox.Block_stored);
   check "linux tmpdir binding ceiling"
     (match
-       Longtail.bind_linux_policy_environment
+       Tls_deflate_sandbox.bind_linux_policy_environment
          ~entries:
            [
-             Longtail.fs_entry Longtail.Fs_special_root Longtail.Fs_read;
-             Longtail.fs_entry Longtail.Fs_special_tmpdir
-               Longtail.Fs_write;
+             Tls_deflate_sandbox.fs_entry Tls_deflate_sandbox.Fs_special_root Tls_deflate_sandbox.Fs_read;
+             Tls_deflate_sandbox.fs_entry Tls_deflate_sandbox.Fs_special_tmpdir
+               Tls_deflate_sandbox.Fs_write;
            ]
          ~command_env:[ ("TMPDIR", "/tmp/work") ] ~policy_cwd:"/repo"
          ~canonical_cwd:None ~user_home:(Some "/home/u")
          ~legacy_landlock:false
      with
      | Ok (_, Some binding) ->
-         binding.Longtail.lb_ceiling = Some Longtail.Fs_read
-         && binding.Longtail.lb_implicit_tmpdir_root = Some "/tmp/work"
+         binding.Tls_deflate_sandbox.lb_ceiling = Some Tls_deflate_sandbox.Fs_read
+         && binding.Tls_deflate_sandbox.lb_implicit_tmpdir_root = Some "/tmp/work"
      | _ -> false);
   check "fs effective access deny glob"
-    (Longtail.fs_effective_access
+    (Tls_deflate_sandbox.fs_effective_access
        [
-         Longtail.fs_entry (Longtail.Fs_concrete "/repo")
-           Longtail.Fs_write;
-         Longtail.fs_entry (Longtail.Fs_glob "*.pem") Longtail.Fs_deny;
+         Tls_deflate_sandbox.fs_entry (Tls_deflate_sandbox.Fs_concrete "/repo")
+           Tls_deflate_sandbox.Fs_write;
+         Tls_deflate_sandbox.fs_entry (Tls_deflate_sandbox.Fs_glob "*.pem") Tls_deflate_sandbox.Fs_deny;
        ]
        "/repo/key.pem"
-     = Longtail.Fs_deny);
+     = Tls_deflate_sandbox.Fs_deny);
   check "rpc not initialized"
     (match
-       Longtail.rpc_dispatch Longtail.rpc_session_new ~draining:false
+       Tls_deflate_sandbox.rpc_dispatch Tls_deflate_sandbox.rpc_session_new ~draining:false
          ~request:
            {
-             Longtail.rq_id = "1";
+             Tls_deflate_sandbox.rq_id = "1";
              rq_method = "thread/list";
              rq_experimental_reason = None;
              rq_thread_id = None;
            }
          ~handle:(fun _ -> Ok "x")
      with
-     | Longtail.Rpc_error_sent err, _ -> err.Longtail.re_code = -32600
+     | Tls_deflate_sandbox.Rpc_error_sent err, _ -> err.Tls_deflate_sandbox.re_code = -32600
      | _ -> false);
   check "rpc turn admission recheck draining"
     (let session =
        {
-         Longtail.rpc_session_new with
-         Longtail.rs_initialized = true;
+         Tls_deflate_sandbox.rpc_session_new with
+         Tls_deflate_sandbox.rs_initialized = true;
        }
      in
      match
-       Longtail.rpc_dispatch session ~draining:true
+       Tls_deflate_sandbox.rpc_dispatch session ~draining:true
          ~request:
            {
-             Longtail.rq_id = "2";
+             Tls_deflate_sandbox.rq_id = "2";
              rq_method = "turn/start";
              rq_experimental_reason = None;
              rq_thread_id = Some "t1";
            }
          ~handle:(fun _ -> Ok "x")
      with
-     | Longtail.Rpc_error_sent err, _ ->
-         err.Longtail.re_data_reason = Some "serverShuttingDown"
+     | Tls_deflate_sandbox.Rpc_error_sent err, _ ->
+         err.Tls_deflate_sandbox.re_data_reason = Some "serverShuttingDown"
      | _ -> false);
   check "root plan completion skips config"
     (let steps =
-       Longtail.root_plan ~platform:Longtail.Platform_linux ~argv:[]
-         ~outcome:(Longtail.Root_parsed (Some Dispatch.Completion))
+       Tls_deflate_sandbox.root_plan ~platform:Tls_deflate_sandbox.Platform_linux ~argv:[]
+         ~outcome:(Tls_deflate_sandbox.Root_parsed (Some Dispatch.Completion))
      in
-     not (List.mem Longtail.Root_load_config steps));
+     not (List.mem Tls_deflate_sandbox.Root_load_config steps));
   check "root launcher arity"
-    (Longtail.root_launcher_decision ~platform:Longtail.Platform_linux
+    (Tls_deflate_sandbox.root_launcher_decision ~platform:Tls_deflate_sandbox.Platform_linux
        [ "--codex-run-as-sandbox-launcher"; "extra" ]
-     = Longtail.Launcher_error
+     = Tls_deflate_sandbox.Launcher_error
          "--codex-run-as-sandbox-launcher does not accept additional \
           arguments");
 
@@ -1011,139 +1011,139 @@ let () =
   (* Round 12: cases added, not run (hard rule). *)
   check "root interpreter tui awaited after dispatch"
     (let r =
-       Round12.root_execute ~platform:Longtail.Platform_linux ~argv:[]
-         ~outcome:(Longtail.Root_parsed None) (fun _ ->
-           Round12.Eff_continue)
+       Root_interpreter.root_execute ~platform:Tls_deflate_sandbox.Platform_linux ~argv:[]
+         ~outcome:(Tls_deflate_sandbox.Root_parsed None) (fun _ ->
+           Root_interpreter.Eff_continue)
      in
-     r.Round12.rr_exit_code = 0 && r.Round12.rr_tui_awaited);
+     r.Root_interpreter.rr_exit_code = 0 && r.Root_interpreter.rr_tui_awaited);
   check "root interpreter guard error prevents tui"
     (let r =
-       Round12.root_execute ~platform:Longtail.Platform_linux ~argv:[]
-         ~outcome:(Longtail.Root_parsed None) (fun instr ->
+       Root_interpreter.root_execute ~platform:Tls_deflate_sandbox.Platform_linux ~argv:[]
+         ~outcome:(Tls_deflate_sandbox.Root_parsed None) (fun instr ->
            match instr with
-           | Round12.Ri_guard_cloud_surface ->
-               Round12.Eff_anyhow_error "cloud"
-           | _ -> Round12.Eff_continue)
+           | Root_interpreter.Ri_guard_cloud_surface ->
+               Root_interpreter.Eff_anyhow_error "cloud"
+           | _ -> Root_interpreter.Eff_continue)
      in
-     r.Round12.rr_exit_code = 1 && not r.Round12.rr_tui_awaited);
+     r.Root_interpreter.rr_exit_code = 1 && not r.Root_interpreter.rr_tui_awaited);
   check "precomputed root plans agree"
-    (Round12.verify_precomputed_root_plans () = []);
+    (Root_interpreter.verify_precomputed_root_plans () = []);
   check "precomputed tls matrix agrees"
-    (Round12.verify_precomputed_tls_matrix () = []);
+    (Root_interpreter.verify_precomputed_tls_matrix () = []);
   check "miniz goldens"
-    (List.for_all (fun v -> v.Round12.mg_ok) (Round12.miniz_goldens_check ()));
+    (List.for_all (fun v -> v.Root_interpreter.mg_ok) (Root_interpreter.miniz_goldens_check ()));
   check "miniz deflate roundtrip level 1 and 6"
     (let data = String.make 5000 'x' ^ "hello hello hello" in
-     Live_primitives.inflate (Round12.miniz_deflate ~level:1 data) = Ok data
-     && Live_primitives.inflate (Round12.miniz_deflate ~level:6 data)
+     Codec_hash_primitives.inflate (Root_interpreter.miniz_deflate ~level:1 data) = Ok data
+     && Codec_hash_primitives.inflate (Root_interpreter.miniz_deflate ~level:6 data)
         = Ok data);
   check "tls env bundle adds to native roots"
     (let d =
-       Round12.tls_builder_decide
+       Root_interpreter.tls_builder_decide
          {
-           Round12.tb_platform = Longtail.Platform_linux;
+           Root_interpreter.tb_platform = Tls_deflate_sandbox.Platform_linux;
            tb_explicit_rustls = false;
            tb_http2_prior_knowledge = false;
            tb_macos_platform_verifier = false;
            tb_explicit_root = false;
            tb_client_identity = false;
-           tb_env = [ ("CODEX_CA_CERTIFICATE", Round12.Env_utf8 "/tmp/ca.pem") ];
+           tb_env = [ ("CODEX_CA_CERTIFICATE", Root_interpreter.Env_utf8 "/tmp/ca.pem") ];
          }
      in
-     Round12.tls_roots_tag d.Round12.td_roots = "native+env"
-     && d.Round12.td_backend = Longtail.Tls_rustls);
+     Root_interpreter.tls_roots_tag d.Root_interpreter.td_roots = "native+env"
+     && d.Root_interpreter.td_backend = Tls_deflate_sandbox.Tls_rustls);
   check "tls non-utf8 ssl cert file counts for custom trust only"
-    (Round12.tls_has_custom_trust_precise
-       [ ("SSL_CERT_FILE", Round12.Env_non_utf8) ]
-     && Round12.tls_configured_ca_bundle
-          [ ("SSL_CERT_FILE", Round12.Env_non_utf8) ]
+    (Root_interpreter.tls_has_custom_trust_precise
+       [ ("SSL_CERT_FILE", Root_interpreter.Env_non_utf8) ]
+     && Root_interpreter.tls_configured_ca_bundle
+          [ ("SSL_CERT_FILE", Root_interpreter.Env_non_utf8) ]
         = None);
   check "tls fallback top message not scanned"
     (not
-       (Round12.tls_should_retry_precise ~is_connect:true ~is_timeout:false
+       (Root_interpreter.tls_should_retry_precise ~is_connect:true ~is_timeout:false
           ~top_message:"tlsv1 alert protocol version" ~source_chain:[]));
   check "tls fallback later veto kills recognised"
     (not
-       (Round12.tls_chain_retryable_precise
+       (Root_interpreter.tls_chain_retryable_precise
           [
             {
-              Round12.ce_message = "bad protocol version";
+              Root_interpreter.ce_message = "bad protocol version";
               ce_raw_os_error = None;
               ce_is_io_error = false;
             };
             {
-              Round12.ce_message = "certificate expired";
+              Root_interpreter.ce_message = "certificate expired";
               ce_raw_os_error = None;
               ce_is_io_error = false;
             };
           ]));
   check "der item length long form"
-    (Round12.der_item_length ("\x30\x82\x01\x00" ^ String.make 256 'a')
+    (Root_interpreter.der_item_length ("\x30\x82\x01\x00" ^ String.make 256 'a')
      = Some 260);
   check "golden compare exit code class"
     (let g =
        {
-         Round12.gr_case = "x";
+         Root_interpreter.gr_case = "x";
          gr_stdout = "a";
          gr_stderr = "";
          gr_exit_code = 0;
          gr_trace = [];
        }
      in
-     (Round12.golden_compare ~known_skew_surfaces:[] g
-        { g with Round12.gr_exit_code = 2 })
-       .Round12.gv_class
-     = Round12.Diff_exit_code);
+     (Root_interpreter.golden_compare ~known_skew_surfaces:[] g
+        { g with Root_interpreter.gr_exit_code = 2 })
+       .Root_interpreter.gv_class
+     = Root_interpreter.Diff_exit_code);
 
   (* round-13: executable root, daemon/remote-control entry,
      TLS record/X.509/HKDF, miniz flushing + byte goldens.
      Added under the no-debug hard rule; not run this round. *)
   check "anyhow chain rendering"
-    (Round13.render_anyhow_debug
-       (Round13.anyhow_context "outer" (Round13.anyhow "inner"))
+    (Executable_backend.render_anyhow_debug
+       (Executable_backend.anyhow_context "outer" (Executable_backend.anyhow "inner"))
      = "outer\n\nCaused by:\n    inner");
   check "remote control disabled env exact 1"
     (fst
-       (Round13.take_remote_control_disabled_env_pure
-          [ (Round13.remote_control_disabled_env_var, "1") ])
+       (Executable_backend.take_remote_control_disabled_env_pure
+          [ (Executable_backend.remote_control_disabled_env_var, "1") ])
      && not
           (fst
-             (Round13.take_remote_control_disabled_env_pure
-                [ (Round13.remote_control_disabled_env_var, "true") ])));
+             (Executable_backend.take_remote_control_disabled_env_pure
+                [ (Executable_backend.remote_control_disabled_env_var, "true") ])));
   check "sandbox launcher arity"
     (match
-       Round13.sandbox_launcher_decide ~os:"linux"
+       Executable_backend.sandbox_launcher_decide ~os:"linux"
          ~args:[ "--codex-run-as-sandbox-launcher"; "extra" ]
          ~linux_sandbox_exe:None
      with
-    | Round13.Launcher_arity_error _ -> true
+    | Executable_backend.Launcher_arity_error _ -> true
     | _ -> false);
   check "daemon feature alias precedence"
     (match
-       Round13.daemon_feature_overrides ~action:"start"
+       Executable_backend.daemon_feature_overrides ~action:"start"
          ~known_feature:(fun n -> Some n)
          [
-           ("imagegenext", Round13.Tv_bool true);
-           ("image_generation", Round13.Tv_bool false);
+           ("imagegenext", Executable_backend.Tv_bool true);
+           ("image_generation", Executable_backend.Tv_bool false);
          ]
      with
     | Ok [ ("image_generation", false) ] -> true
     | _ -> false);
   check "daemon unknown feature wording"
     (match
-       Round13.daemon_feature_overrides ~action:"restart"
+       Executable_backend.daemon_feature_overrides ~action:"restart"
          ~known_feature:(fun _ -> None)
-         [ ("nope", Round13.Tv_bool true) ]
+         [ ("nope", Executable_backend.Tv_bool true) ]
      with
     | Error e ->
-         e.Round13.ae_message
+         e.Executable_backend.ae_message
          = "daemon restart requires a boolean feature toggle: nope"
     | Ok _ -> false);
   check "remote-control no-daemon subcommand bail"
     (match
-       Round13.run_remote_control
+       Executable_backend.run_remote_control
          {
-           Round13.rcf_progress = (fun _ -> Ok ());
+           Executable_backend.rcf_progress = (fun _ -> Ok ());
            rcf_daemon_eligible = (fun () -> Ok true);
            rcf_run_foreground = (fun ~json:_ -> Ok ());
            rcf_start_daemon = (fun () -> Ok None);
@@ -1155,35 +1155,35 @@ let () =
            rcf_print = (fun _ -> ());
            rcf_os = "linux";
          }
-         ~json:false ~no_daemon:true ~subcommand:Round13.Rc_start
+         ~json:false ~no_daemon:true ~subcommand:Executable_backend.Rc_start
      with
     | Error _ -> true
     | Ok () -> false);
   check "tls record roundtrip"
     (match
-       Round13.tls_record_encode Round13.Ct_handshake "hello"
+       Executable_backend.tls_record_encode Executable_backend.Ct_handshake "hello"
      with
     | Ok wire -> (
-        match Round13.tls_record_decode wire with
-        | Ok (record, "") -> record.Round13.tr_payload = "hello"
+        match Executable_backend.tls_record_decode wire with
+        | Ok (record, "") -> record.Executable_backend.tr_payload = "hello"
         | _ -> false)
     | Error _ -> false);
   check "tls alert name"
-    (Round13.tls_alert_name 48 = "unknown_ca");
+    (Executable_backend.tls_alert_name 48 = "unknown_ca");
   check "dns wildcard one label"
-    (Round13.dns_name_matches ~pattern:"*.example.com"
+    (Executable_backend.dns_name_matches ~pattern:"*.example.com"
        ~host:"a.example.com"
      && not
-          (Round13.dns_name_matches ~pattern:"*.example.com"
+          (Executable_backend.dns_name_matches ~pattern:"*.example.com"
              ~host:"a.b.example.com"));
   check "hkdf expand label length"
     (String.length
-       (Round13.hkdf_expand_label ~secret:(String.make 32 '\x01')
+       (Executable_backend.hkdf_expand_label ~secret:(String.make 32 '\x01')
           ~label:"key" ~context:"" ~length:16)
      = 16);
   check "miniz code lengths kraft"
     (let lengths =
-       Round13.miniz_code_lengths ~max_bits:15 [| 10; 5; 3; 1; 1 |]
+       Executable_backend.miniz_code_lengths ~max_bits:15 [| 10; 5; 3; 1; 1 |]
      in
      Array.fold_left
        (fun acc l -> acc +. (2. ** float_of_int (-l)))
@@ -1191,148 +1191,148 @@ let () =
      <= 1.0);
   check "byte goldens all match"
     (List.for_all
-       (fun v -> v.Round12.gv_divergences = [])
-       (Round13.byte_goldens_check ()));
+       (fun v -> v.Root_interpreter.gv_divergences = [])
+       (Executable_backend.byte_goldens_check ()));
   check "miniz flushed roundtrip"
-    (Round13.miniz_flushed_roundtrip ~level:6
+    (Executable_backend.miniz_flushed_roundtrip ~level:6
        (String.make 5000 'a' ^ "hello hello hello"));
 
   (* round-14: TLS record protection + ECDSA/Ed25519 links,
      published-vector goldens, cli-owned root arms.
      Added under the no-debug hard rule; not run this round. *)
   check "crypto goldens all match"
-    (List.for_all snd (Round14.crypto_goldens_check ()));
+    (List.for_all snd (Crypto_dispatch.crypto_goldens_check ()));
   check "tls13 record protect/unprotect roundtrip"
     (let layer =
-       Round14.record_layer_create Round14.Tls_aes_128_gcm_sha256
+       Crypto_dispatch.record_layer_create Crypto_dispatch.Tls_aes_128_gcm_sha256
          ~send_secret:(String.make 32 '\x02')
          ~recv_secret:(String.make 32 '\x02')
      in
      match
-       Round14.record_layer_send layer Round13.Ct_application_data "hello"
+       Crypto_dispatch.record_layer_send layer Executable_backend.Ct_application_data "hello"
      with
      | Ok wire -> (
-         match Round14.record_layer_recv layer wire with
-         | Ok (Round13.Ct_application_data, "hello") -> true
+         match Crypto_dispatch.record_layer_recv layer wire with
+         | Ok (Executable_backend.Ct_application_data, "hello") -> true
          | _ -> false)
      | Error _ -> false);
   check "tls13 chacha record padding stripped"
     (let keys =
-       Round14.traffic_keys_of_secret Round14.Tls_chacha20_poly1305_sha256
+       Crypto_dispatch.traffic_keys_of_secret Crypto_dispatch.Tls_chacha20_poly1305_sha256
          (String.make 32 '\x03')
      in
      match
-       Round14.protect_record Round14.Tls_chacha20_poly1305_sha256 keys
-         ~seq:0L ~padding:8 Round13.Ct_handshake "abc"
+       Crypto_dispatch.protect_record Crypto_dispatch.Tls_chacha20_poly1305_sha256 keys
+         ~seq:0L ~padding:8 Executable_backend.Ct_handshake "abc"
      with
      | Ok wire -> (
          match
-           Round14.unprotect_record Round14.Tls_chacha20_poly1305_sha256
+           Crypto_dispatch.unprotect_record Crypto_dispatch.Tls_chacha20_poly1305_sha256
              keys ~seq:0L wire
          with
-         | Ok (Round13.Ct_handshake, "abc") -> true
+         | Ok (Executable_backend.Ct_handshake, "abc") -> true
          | _ -> false)
      | Error _ -> false);
   check "ecdsa p256 generator-key verify"
-    (let curve = Round14.curve_p256 in
-     let digest = Live_primitives.Sha256.digest "occx" in
+    (let curve = Crypto_dispatch.curve_p256 in
+     let digest = Codec_hash_primitives.Sha256.digest "occx" in
      (* d = 1, k = 1: r = Gx mod n, s = e + r (mod n). *)
      let r =
-       Round14.bn_mod curve.Round14.ec_gx curve.Round14.ec_n
+       Crypto_dispatch.bn_mod curve.Crypto_dispatch.ec_gx curve.Crypto_dispatch.ec_n
      in
-     let e = Live_primitives.Bignum.of_bytes_be digest in
-     let s = Round14.bn_addmod e r curve.Round14.ec_n in
-     Round14.ecdsa_verify curve
-       ~public_key:(Round14.ec_generator curve) ~digest ~r ~s);
+     let e = Codec_hash_primitives.Bignum.of_bytes_be digest in
+     let s = Crypto_dispatch.bn_addmod e r curve.Crypto_dispatch.ec_n in
+     Crypto_dispatch.ecdsa_verify curve
+       ~public_key:(Crypto_dispatch.ec_generator curve) ~digest ~r ~s);
   check "x25519 small-order rejected"
-    (Round14.x25519 ~scalar:(String.make 32 '\x01')
+    (Crypto_dispatch.x25519 ~scalar:(String.make 32 '\x01')
        ~u_coordinate:(String.make 32 '\x00')
      = None);
   check "reject remote wording"
     (match
-       Round14.reject_remote_mode ~remote:(Some "ws://h:1")
+       Crypto_dispatch.reject_remote_mode ~remote:(Some "ws://h:1")
          ~remote_auth_token_env:None ~subcommand:"doctor"
      with
      | Error e ->
-         e.Round13.ae_message
+         e.Executable_backend.ae_message
          = "`--remote ws://h:1` is only supported for interactive TUI \
             commands, not `codex doctor`"
      | Ok () -> false);
   check "feature toggles order"
-    (Round14.feature_toggles_to_overrides ~known_feature:(fun _ -> true)
+    (Crypto_dispatch.feature_toggles_to_overrides ~known_feature:(fun _ -> true)
        ~enable:[ "a" ] ~disable:[ "b" ]
      = Ok [ "features.a=true"; "features.b=false" ]);
   check "wiring manifest covers all arms"
-    (List.length Round14.wiring_manifest = 29);
+    (List.length Crypto_dispatch.wiring_manifest = 29);
 
   (* round-15: P-521 chain/CertificateVerify, miniz goldens v2,
      Windows/macOS arm semantics, root effect-body plan.
      Added under the no-debug hard rule; not run this round. *)
   check "p521 goldens all match"
-    (List.for_all snd (Round15.p521_goldens_check ()));
+    (List.for_all snd (P521_miniz_platform.p521_goldens_check ()));
   check "miniz goldens v2 all match"
     (List.for_all
-       (fun v -> v.Round12.gv_divergences = [])
-       (Round15.goldens_v2_check ()));
+       (fun v -> v.Root_interpreter.gv_divergences = [])
+       (P521_miniz_platform.schedule_goldens_check ()));
   check "miniz schedule model discipline"
-    (Round15.schedule_model_check ());
+    (P521_miniz_platform.schedule_model_check ());
   check "platform goldens all match"
-    (List.for_all snd (Round15.platform_goldens_check ()));
+    (List.for_all snd (P521_miniz_platform.platform_goldens_check ()));
   check "root goldens all match"
-    (List.for_all snd (Round15.root_goldens_check ()));
+    (List.for_all snd (P521_miniz_platform.root_goldens_check ()));
   check "root spec coverage complete"
-    (Round15.spec_coverage_complete ());
+    (P521_miniz_platform.spec_coverage_complete ());
 
   (* round-16: executable root driver, live bodies, deflate
      optimal parse, TLS precision corners.
      Added under the no-debug hard rule; not run this round. *)
   check "live goldens all match"
-    (List.for_all snd (Round16.live_goldens_check ()));
+    (List.for_all snd (Executable_bodies_tls.live_goldens_check ()));
   check "root16 goldens all match"
-    (List.for_all snd (Round16.root_goldens_check ()));
+    (List.for_all snd (Executable_bodies_tls.root_goldens_check ()));
   check "deflate goldens all match"
-    (List.for_all snd (Round16.deflate_goldens_check ()));
+    (List.for_all snd (Executable_bodies_tls.deflate_goldens_check ()));
   check "precision goldens all match"
-    (List.for_all snd (Round16.precision_goldens_check ()));
+    (List.for_all snd (Executable_bodies_tls.precision_goldens_check ()));
   check "driver trace complete shape"
-    (Round16.driver_trace_complete [ 1; 2; 3; 4; 5; 6; 7; 8; 9; 10; 11 ]);
+    (Executable_bodies_tls.driver_trace_complete [ 1; 2; 3; 4; 5; 6; 7; 8; 9; 10; 11 ]);
   check "optimal parse not worse than lazy"
-    (Round16.lazy_vs_optimal_gap "abcabcabcabc" >= 0);
+    (Executable_bodies_tls.lazy_vs_optimal_gap "abcabcabcabc" >= 0);
 
   (* round-17: integrator handoff, crate goldens, precision
      corners, differential scan registry.
      Added under the no-debug hard rule; not run this round. *)
   check "root17 goldens all match"
-    (List.for_all snd (Round17.root17_goldens_check ()));
+    (List.for_all snd (Handoff_goldens_scan.integrator_handoff_check ()));
   check "goldens17 all match"
-    (List.for_all snd (Round17.goldens17_check ()));
+    (List.for_all snd (Handoff_goldens_scan.capture_goldens_check ()));
   check "precision17 goldens all match"
-    (List.for_all snd (Round17.precision17_goldens_check ()));
+    (List.for_all snd (Handoff_goldens_scan.clap_surface_rules_check ()));
   check "scan17 goldens all match"
-    (List.for_all snd (Round17.scan17_goldens_check ()));
-  check "scan registry 55 entries" (Round17.scan_entry_count = 55);
+    (List.for_all snd (Handoff_goldens_scan.scan_registry_check ()));
+  check "scan registry 55 entries" (Handoff_goldens_scan.scan_entry_count = 55);
   check "arm registry complete"
-    (Round17.registry_complete Round17.expected_registry);
+    (Handoff_goldens_scan.registry_complete Handoff_goldens_scan.expected_registry);
 
   (* round-18: bin/main final handoff, integration-test
      live semantics, insta snap goldens, insta precision,
      scan registry expansion.
      Added under the no-debug hard rule; not run this round. *)
   check "root18 goldens all match"
-    (List.for_all snd (Round18.root18_goldens_check ()));
+    (List.for_all snd (Snapshot_tests_handoff.bin_main_handoff_check ()));
   check "live18 goldens all match"
-    (List.for_all snd (Round18.live18_check ()));
+    (List.for_all snd (Snapshot_tests_handoff.integration_tests_check ()));
   check "goldens18 all match"
-    (List.for_all snd (Round18.goldens18_check ()));
+    (List.for_all snd (Snapshot_tests_handoff.insta_snapshots_check ()));
   check "precision18 goldens all match"
-    (List.for_all snd (Round18.precision18_check ()));
+    (List.for_all snd (Snapshot_tests_handoff.insta_assertions_check ()));
   check "scan18 goldens all match"
-    (List.for_all snd (Round18.scan18_goldens_check ()));
+    (List.for_all snd (Snapshot_tests_handoff.scan_help_snapshots_check ()));
   check "scan registry 112 entries"
-    (Round18.scan_entry_count_all = 112);
-  check "snap goldens 27 files" (Round18.snap_golden_count = 27);
+    (Snapshot_tests_handoff.scan_entry_count_all = 112);
+  check "snap goldens 27 files" (Snapshot_tests_handoff.snap_golden_count = 27);
   check "integration tests 288"
-    (Round18.integration_test_count = 288);
+    (Snapshot_tests_handoff.integration_test_count = 288);
 
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

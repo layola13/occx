@@ -1072,7 +1072,7 @@ let websocket_auth_args =
 
 (* codex-rs/app-server/src/plugin_mcp_launch.rs PluginMcpLaunchArgs:
    hidden, num_args = 3 each (Fixed_values 3, repeatable), value_names
-   verbatim.  into_settings validation is in codex_cli_logic
+   verbatim.  into_settings validation is in codex_cli_subcommand_logic
    (plugin_mcp_launch_settings). *)
 let plugin_mcp_launch_args =
   List.map

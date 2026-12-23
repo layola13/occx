@@ -4,7 +4,7 @@
 
    Rounds 11-17 built the root plan, interpreter,
    executable driver, cli-owned arms, arm specs, router,
-   registry validation and bin_main_plan_v4.  bin/main
+   registry validation and bin_main_plan_handoff.  bin/main
    itself stays integrator-owned and untouched by this
    track (partition rule).  This module closes the cli
    side of that long tail by pinning the exact artefacts
@@ -14,7 +14,7 @@
    1. [bin_main_source]: the complete replacement text for
       occx/bin/main.ml's entry expression, referencing
       only the cli library's public driver
-      (Codex_cli_round13.bin_main_replacement over
+      (Codex_cli_executable_backend.bin_main_replacement over
       default_effects, registry pre-validated by round 17).
       Integrator effect bodies replace default_effects
       field-by-field; no other root code is needed.
@@ -35,18 +35,18 @@
       subcommand exit 2, completion stdout, not-wired
       arms error naming their owner) -- registered here,
       not executed this round (hard rule).
-   5. bin_main_plan_v5 = v4 + this round's steps.
+   5. bin_main_plan_bin_main_source = v4 + this round's steps.
 
    Reuse: in-library only -- Codex_cli_dispatch
-   (inventory/names), Codex_cli_round17_root (registry,
-   classes, plan v4), Codex_cli_round13 (driver/effects).
+   (inventory/names), Codex_cli_integrator_handoff (registry,
+   classes, plan v4), Codex_cli_executable_backend (driver/effects).
    ococ lib/cli.ml checked: opencode entry semantics, no
    codex dispatch wording, nothing carried verbatim per
    lion criterion; no link to ocaml_opencode_lib.
    New-write share: 100%. *)
 
 module D = Codex_cli_dispatch
-module R17 = Codex_cli_round17_root
+module Integrator_handoff = Codex_cli_integrator_handoff
 
 (* ================================================================ *)
 (* 1. Exact bin/main replacement source (integrator drops in)       *)
@@ -59,15 +59,15 @@ let bin_main_source =
    field-by-field; arm registry is validated before\n\
    dispatch (round-17 contract). *)\n\
    let () =\n\
-  \  let registry = Codex_cli_parse.Round17.expected_registry in\n\
-  \  (match Codex_cli_parse.Round17.validate_registry registry with\n\
+  \  let registry = Codex_cli_parse.Handoff_goldens_scan.expected_registry in\n\
+  \  (match Codex_cli_parse.Handoff_goldens_scan.validate_registry registry with\n\
   \   | [] -> ()\n\
   \   | gaps ->\n\
   \       prerr_string\n\
-  \         (Codex_cli_parse.Round17.render_gap_report registry);\n\
+  \         (Codex_cli_parse.Handoff_goldens_scan.render_gap_report registry);\n\
   \       ignore gaps;\n\
   \       exit 1);\n\
-  \  Codex_cli_parse.Round13.bin_main_replacement ~os:\"linux\"\n\
+  \  Codex_cli_parse.Executable_backend.bin_main_replacement ~os:\"linux\"\n\
   \    ~version_line:Codex_version.version_line ()\n"
 
 (* ================================================================ *)
@@ -82,24 +82,24 @@ type arm_effect_signature = {
 }
 
 let effect_field_of_class = function
-  | R17.Cli_owned -> "cli-owned body (no integrator effect)"
-  | R17.Integrator_async -> "root_effects.re_execute (awaited)"
-  | R17.Integrator_sync -> "root_effects.re_execute"
-  | R17.Deferred_tui_arm ->
+  | Integrator_handoff.Cli_owned -> "cli-owned body (no integrator effect)"
+  | Integrator_handoff.Integrator_async -> "root_effects.re_execute (awaited)"
+  | Integrator_handoff.Integrator_sync -> "root_effects.re_execute"
+  | Integrator_handoff.Deferred_tui_arm ->
       "root_effects.re_launch_tui + re_await_tui"
-  | R17.Process_exit_arm ->
+  | Integrator_handoff.Process_exit_arm ->
       "root_effects.re_execute; body may process::exit"
 
 let arm_effect_signatures =
   List.map
     (fun e ->
       {
-        aes_arm = D.subcommand_name e.R17.re_subcommand;
-        aes_class = R17.arm_class_name e.R17.re_class;
-        aes_owner = e.R17.re_owner;
-        aes_effect_field = effect_field_of_class e.R17.re_class;
+        aes_arm = D.subcommand_name e.Integrator_handoff.re_subcommand;
+        aes_class = Integrator_handoff.arm_class_name e.Integrator_handoff.re_class;
+        aes_owner = e.Integrator_handoff.re_owner;
+        aes_effect_field = effect_field_of_class e.Integrator_handoff.re_class;
       })
-    R17.expected_registry
+    Integrator_handoff.expected_registry
 
 let signature_of_arm name =
   List.find_opt (fun s -> s.aes_arm = name) arm_effect_signatures
@@ -186,7 +186,7 @@ let root_argv_examples =
 let integrator_verification_steps =
   [
     "registry gap report empty before first dispatch \
-     (Round17.validate_registry = [])";
+     (Handoff_goldens_scan.validate_registry = [])";
     "root --help / --version byte-compare vs oracle \
      (scan: root-help, version)";
     "every subcommand --help byte-compare (scan: \
@@ -207,22 +207,22 @@ let integrator_verification_steps =
      (round-18 live module; scan: integration-*)";
   ]
 
-let bin_main_plan_v5 ~os ~version_line =
-  R17.bin_main_plan_v4 ~os ~version_line
+let bin_main_plan_bin_main_source ~os ~version_line =
+  Integrator_handoff.bin_main_plan_handoff ~os ~version_line
   @ [
-      "bin/main entry text is Round18.bin_main_source verbatim; \
+      "bin/main entry text is Snapshot_tests_handoff.bin_main_source verbatim; \
        integrator bodies replace default_effects fields only";
-      "per-arm effect field per Round18.arm_effect_signatures \
+      "per-arm effect field per Snapshot_tests_handoff.arm_effect_signatures \
        (29 arms, round-17 registry classes/owners)";
-      "root smoke set is Round18.root_argv_examples; \
+      "root smoke set is Snapshot_tests_handoff.root_argv_examples; \
        verification order is integrator_verification_steps";
       "snapshot goldens: 27 insta .snap files verbatim in \
-       Round18 goldens; assert sites in Round18 precision";
+       Snapshot_tests_handoff goldens; assert sites in Snapshot_tests_handoff precision";
       "integration tests: 43 files / 288 tests registered in \
-       Round18 live; replay is differential-round work";
+       Snapshot_tests_handoff live; replay is differential-round work";
     ]
 
-let root18_goldens_check () =
+let bin_main_handoff_check () =
   [
     ( "29 arm signatures",
       List.length arm_effect_signatures = 29 );
@@ -246,7 +246,7 @@ let root18_goldens_check () =
     ( "10 verification steps",
       List.length integrator_verification_steps = 10 );
     ( "plan v5 extends v4 by 5",
-      List.length (bin_main_plan_v5 ~os:"linux" ~version_line:"v")
-      = List.length (R17.bin_main_plan_v4 ~os:"linux" ~version_line:"v")
+      List.length (bin_main_plan_bin_main_source ~os:"linux" ~version_line:"v")
+      = List.length (Integrator_handoff.bin_main_plan_handoff ~os:"linux" ~version_line:"v")
         + 5 );
   ]

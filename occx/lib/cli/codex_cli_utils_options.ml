@@ -30,7 +30,7 @@
      (first-= split, trim, TOML-or-literal-string value,
      quote stripping, use_legacy_landlock
      canonicalisation), legacy_keys over the frozen
-     schema (Codex_cli_round20_legacy_fields), guardian
+     schema (Codex_cli_legacy_fields), guardian
      positional naming, prepend_root_overrides, and the
      collect_config_overrides localisation plan.
    - server_startup.rs: option key/flag table, apply
@@ -45,10 +45,10 @@
    opencode flag/config semantics, no codex utils-cli
    wording, nothing carried verbatim per lion criterion;
    no link to ocaml_opencode_lib.  In-library reuse:
-   Codex_cli_round20_legacy_fields (frozen schema).
+   Codex_cli_legacy_fields (frozen schema).
    New-write share: 100%. *)
 
-module L = Codex_cli_round20_legacy_fields
+module L = Codex_cli_legacy_fields
 
 let trim = String.trim
 

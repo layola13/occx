@@ -4,7 +4,7 @@
 
    bin/main stays integrator-owned and untouched
    (partition rule).  Rounds 11-18 pinned the root plan
-   through bin_main_plan_v5.  This module extends it with
+   through bin_main_plan_bin_main_source.  This module extends it with
    the adjacent crates' standalone entry semantics as
    driver/plan data for the integrator:
 
@@ -17,22 +17,22 @@
       dispatches arg0 helpers before clap; execpolicy
       parses clap directly; both exit through anyhow
       main (Error line, exit 1) vs clap (exit 2).
-   3. bin_main_plan_v6 = v5 + this round's steps, plus
+   3. bin_main_plan_standalone_entries = v5 + this round's steps, plus
       canonical argv examples for the adjacent entries
       with expected stream/exit for the differential
       loop.  Registration only, nothing executed.
 
-   Reuse: in-library only -- Codex_cli_round18_root
-   (plan v5), Codex_cli_round20_execpolicy /
+   Reuse: in-library only -- Codex_cli_bin_main_handoff
+   (plan v5), Codex_cli_execpolicy_bodies /
    _tunnel_auth (entry semantics).  ococ lib/cli.ml
    checked: opencode entry semantics, no codex dispatch
    wording, nothing carried verbatim per lion criterion;
    no link to ocaml_opencode_lib.  New-write share:
    100%. *)
 
-module R18 = Codex_cli_round18_root
-module EP = Codex_cli_round20_execpolicy
-module TA = Codex_cli_round20_tunnel_auth
+module Bin_main_handoff = Codex_cli_bin_main_handoff
+module EP = Codex_cli_execpolicy_bodies
+module TA = Codex_cli_websocket_tunnel_auth
 
 type standalone_entry = {
   se_binary : string;
@@ -76,7 +76,7 @@ let standalone_entries =
     };
   ]
 
-let adjacent_root_argv_examples =
+let standalone_root_argv_examples =
   [
     ( "codex-execpolicy --help",
       "0, stdout, about + check subcommand" );
@@ -99,58 +99,58 @@ let adjacent_root_argv_examples =
       "2, stderr clap required-unless error" );
   ]
 
-let integrator_steps_20 =
+let integrator_steps_standalone =
   [
     "wire codex-execpolicy check to \
-     Round20_execpolicy load/format semantics; rules \
+     Codex_cli_execpolicy_bodies load/format semantics; rules \
      engine from execpolicy-rules owner";
     "wire codex-exec-server standalone per \
-     Round20_tunnel_auth.exec_server_standalone_plan; \
+     Codex_cli_websocket_tunnel_auth.exec_server_standalone_plan; \
      arg0 dispatch before parse";
     "wire tcp-tunnel arm guards/mode selection per \
-     Round20_tunnel_auth; transports integrator-owned";
+     Codex_cli_websocket_tunnel_auth; transports integrator-owned";
     "websocket-auth policy construction from \
-     Round20_tunnel_auth.ws_try_into_settings at every \
+     Codex_cli_websocket_tunnel_auth.ws_try_into_settings at every \
      ws listener bind; unauthenticated non-loopback \
      gate before listen";
-    "utils/cli bodies from Round20_utils_cli replace \
+    "utils/cli bodies from Codex_cli_utils_options replace \
      ad-hoc -c handling: legacy_keys validation, \
      override-usage record, conversation/server \
      deprecation warnings";
     "adjacent inventory replay: 65 files / 142 tests / \
-     92 deps in Round20_adjacent; scan round-20 entries \
+     92 deps in Codex_cli_adjacent_inventory; scan round-20 entries \
      after the hard rule";
   ]
 
-let bin_main_plan_v6 ~os ~version_line =
-  R18.bin_main_plan_v5 ~os ~version_line
+let bin_main_plan_standalone_entries ~os ~version_line =
+  Bin_main_handoff.bin_main_plan_bin_main_source ~os ~version_line
   @ [
       "adjacent standalone entries per \
-       Round20_root.standalone_entries (execpolicy, \
+       Codex_cli_standalone_entries.standalone_entries (execpolicy, \
        exec-server, tcp-tunnel arm)";
       "exec-server arg0 dispatch before clap; execpolicy \
        clap-direct; exit models per standalone_entries";
       "websocket-auth settings/policy/authorize from \
-       Round20_tunnel_auth at ws listener binds";
-      "utils/cli -c semantics from Round20_utils_cli \
+       Codex_cli_websocket_tunnel_auth at ws listener binds";
+      "utils/cli -c semantics from Codex_cli_utils_options \
        (legacy schema, usage record, deprecation \
        warnings)";
       "adjacent argv smoke set is \
-       Round20_root.adjacent_root_argv_examples";
-      "integrator order is Round20_root.\
-       integrator_steps_20";
+       Codex_cli_standalone_entries.standalone_root_argv_examples";
+      "integrator order is Codex_cli_standalone_entries.\
+       integrator_steps_standalone";
     ]
 
-let root20_goldens_check () =
+let standalone_entries_check () =
   [
     ("3 standalone entries", List.length standalone_entries = 3);
     ( "8 adjacent argv examples",
-      List.length adjacent_root_argv_examples = 8 );
+      List.length standalone_root_argv_examples = 8 );
     ( "plan v6 extends v5 by 6",
       List.length
-        (bin_main_plan_v6 ~os:"linux" ~version_line:"v")
+        (bin_main_plan_standalone_entries ~os:"linux" ~version_line:"v")
       = List.length
-          (R18.bin_main_plan_v5 ~os:"linux" ~version_line:"v")
+          (Bin_main_handoff.bin_main_plan_bin_main_source ~os:"linux" ~version_line:"v")
         + 6 );
     ( "exec-server dispatches arg0 first",
       List.exists

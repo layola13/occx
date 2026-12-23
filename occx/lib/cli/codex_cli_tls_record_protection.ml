@@ -12,18 +12,18 @@
 
    Nothing was run live (12h hard rule to 2026-12-24 07:36 CST):
    minimum compile sanity only; goldens are published test
-   vectors, not crate-captured.  Reuse: Codex_cli_round13
+   vectors, not crate-captured.  Reuse: Codex_cli_executable_backend
    (record framing, X.509 parse, chain rules, HKDF labels),
-   Codex_cli_round14_crypto (SHA-384/512, AES-GCM,
-   ChaCha20-Poly1305), Codex_cli_round14_ecc (X25519, ECDSA,
-   Ed25519), Codex_cli_live_primitives (RSA SPKI, DER);
+   Codex_cli_cipher_hash_primitives (SHA-384/512, AES-GCM,
+   ChaCha20-Poly1305), Codex_cli_ecc_key_exchange (X25519, ECDSA,
+   Ed25519), Codex_cli_codec_hash_primitives (RSA SPKI, DER);
    ococ checked, nothing carried verbatim per the lion
    criterion.  New-write share: 100% of this module. *)
 
-module P = Codex_cli_live_primitives
-module R13 = Codex_cli_round13
-module C = Codex_cli_round14_crypto
-module E = Codex_cli_round14_ecc
+module P = Codex_cli_codec_hash_primitives
+module Exec_backend = Codex_cli_executable_backend
+module C = Codex_cli_cipher_hash_primitives
+module E = Codex_cli_ecc_key_exchange
 module B = P.Bignum
 
 (* ================================================================ *)
@@ -142,10 +142,10 @@ let record_header payload_len =
 let protect_record suite keys ~seq ?(padding = 0) content_type plaintext =
   let inner =
     plaintext
-    ^ String.make 1 (Char.chr (R13.tls_content_type_byte content_type))
+    ^ String.make 1 (Char.chr (Exec_backend.tls_content_type_byte content_type))
     ^ String.make padding '\x00'
   in
-  if String.length plaintext > R13.tls_max_plaintext_fragment then
+  if String.length plaintext > Exec_backend.tls_max_plaintext_fragment then
     Error (Protect_plaintext_too_long (String.length plaintext))
   else begin
     let payload_len = String.length inner + cipher_suite_tag_len suite in
@@ -159,7 +159,7 @@ let protect_record suite keys ~seq ?(padding = 0) content_type plaintext =
 
 let unprotect_record suite keys ~seq wire =
   let n = String.length wire in
-  if n < R13.tls_record_header_len + cipher_suite_tag_len suite + 1 then
+  if n < Exec_backend.tls_record_header_len + cipher_suite_tag_len suite + 1 then
     Error (Unprotect_too_short n)
   else if Char.code wire.[0] <> 23 then
     Error (Unprotect_bad_outer_type (Char.code wire.[0]))
@@ -169,12 +169,12 @@ let unprotect_record suite keys ~seq wire =
          ((Char.code wire.[1] lsl 8) lor Char.code wire.[2]))
   else begin
     let payload_len = (Char.code wire.[3] lsl 8) lor Char.code wire.[4] in
-    if n < R13.tls_record_header_len + payload_len then
+    if n < Exec_backend.tls_record_header_len + payload_len then
       Error (Unprotect_too_short n)
     else begin
-      let header = String.sub wire 0 R13.tls_record_header_len in
+      let header = String.sub wire 0 Exec_backend.tls_record_header_len in
       let body =
-        String.sub wire R13.tls_record_header_len payload_len
+        String.sub wire Exec_backend.tls_record_header_len payload_len
       in
       let tag_len = cipher_suite_tag_len suite in
       let ciphertext = String.sub body 0 (payload_len - tag_len) in
@@ -189,8 +189,8 @@ let unprotect_record suite keys ~seq wire =
             if i < 0 then Error Unprotect_missing_inner_type
             else if inner.[i] = '\x00' then strip (i - 1)
             else
-              match R13.tls_content_type_of_byte (Char.code inner.[i]) with
-              | R13.Ct_unknown byte -> Error (Unprotect_unknown_inner_type byte)
+              match Exec_backend.tls_content_type_of_byte (Char.code inner.[i]) with
+              | Exec_backend.Ct_unknown byte -> Error (Unprotect_unknown_inner_type byte)
               | content_type ->
                   Ok (content_type, String.sub inner 0 i)
           in
@@ -284,7 +284,7 @@ let spki_parts der =
         let param_oid =
           match P.der_read oid.P.der_rest with
           | Some param when param.P.der_tag = 0x06 ->
-              Some (R13.oid_to_string param.P.der_contents)
+              Some (Exec_backend.oid_to_string param.P.der_contents)
           | _ -> None
         in
         let* bits = P.der_read alg.P.der_rest in
@@ -295,7 +295,7 @@ let spki_parts der =
         then None
         else
           Some
-            ( R13.oid_to_string oid.P.der_contents,
+            ( Exec_backend.oid_to_string oid.P.der_contents,
               param_oid,
               String.sub bits.P.der_contents 1
                 (String.length bits.P.der_contents - 1) )
@@ -455,14 +455,14 @@ let oid_ecdsa_sha512 = "1.2.840.10045.4.3.4"
    OID on the certificate selects the scheme; the issuer SPKI
    must be of the matching key type (webpki rejects mismatches
    as bad signatures, never as unsupported-and-accepted). *)
-let verify_link2 (cert : R13.x509_cert) (issuer : R13.x509_cert) =
-  let bad = Error R13.Chain_bad_signature in
-  let tbs = cert.R13.xc_tbs_der and signature = cert.R13.xc_signature in
-  match parse_spki issuer.R13.xc_spki_der with
+let verify_link2 (cert : Exec_backend.x509_cert) (issuer : Exec_backend.x509_cert) =
+  let bad = Error Exec_backend.Chain_bad_signature in
+  let tbs = cert.Exec_backend.xc_tbs_der and signature = cert.Exec_backend.xc_signature in
+  match parse_spki issuer.Exec_backend.xc_spki_der with
   | None -> bad
   | Some key -> (
-      match (cert.R13.xc_sig_alg_oid, key) with
-      | oid, Spki_rsa rsa when oid = R13.oid_sha256_with_rsa ->
+      match (cert.Exec_backend.xc_sig_alg_oid, key) with
+      | oid, Spki_rsa rsa when oid = Exec_backend.oid_sha256_with_rsa ->
           if
             P.rsa_verify_digest_sha256 rsa (P.Sha256.digest tbs) signature
           then Ok ()
@@ -494,10 +494,10 @@ let verify_link2 (cert : R13.x509_cert) (issuer : R13.x509_cert) =
           then Ok ()
           else bad
       | oid, Spki_ec (curve, point)
-        when oid = R13.oid_ecdsa_sha256 || oid = oid_ecdsa_sha384
+        when oid = Exec_backend.oid_ecdsa_sha256 || oid = oid_ecdsa_sha384
              || oid = oid_ecdsa_sha512 -> (
           let digest =
-            if oid = R13.oid_ecdsa_sha256 then P.Sha256.digest tbs
+            if oid = Exec_backend.oid_ecdsa_sha256 then P.Sha256.digest tbs
             else if oid = oid_ecdsa_sha384 then C.Sha512.digest384 tbs
             else C.Sha512.digest tbs
           in
@@ -507,41 +507,41 @@ let verify_link2 (cert : R13.x509_cert) (issuer : R13.x509_cert) =
                 Ok ()
               else bad
           | None -> bad)
-      | oid, Spki_ed25519 public_key when oid = R13.oid_ed25519 ->
+      | oid, Spki_ed25519 public_key when oid = Exec_backend.oid_ed25519 ->
           if E.ed25519_verify ~public_key ~message:tbs ~signature then
             Ok ()
           else bad
-      | oid, _ -> Error (R13.Chain_unsupported_signature oid))
+      | oid, _ -> Error (Exec_backend.Chain_unsupported_signature oid))
 
 (* Full chain with v2 links; validity/hostname/CA/path-length
    rules are round-13's, restated over verify_link2. *)
 let verify_chain2 ~now ~host ~anchors chain =
   let ( let* ) x f = match x with Ok v -> f v | Error _ as e -> e in
   match chain with
-  | [] -> Error R13.Chain_empty
+  | [] -> Error Exec_backend.Chain_empty
   | leaf :: _ ->
-      let validity (cert : R13.x509_cert) =
-        if now < cert.R13.xc_not_before then Error R13.Chain_not_yet_valid
-        else if now > cert.R13.xc_not_after then Error R13.Chain_expired
+      let validity (cert : Exec_backend.x509_cert) =
+        if now < cert.Exec_backend.xc_not_before then Error Exec_backend.Chain_not_yet_valid
+        else if now > cert.Exec_backend.xc_not_after then Error Exec_backend.Chain_expired
         else Ok ()
       in
       let* () = validity leaf in
       let* () =
         if
           List.exists
-            (fun pattern -> R13.dns_name_matches ~pattern ~host)
-            leaf.R13.xc_san_dns
+            (fun pattern -> Exec_backend.dns_name_matches ~pattern ~host)
+            leaf.Exec_backend.xc_san_dns
         then Ok ()
-        else Error R13.Chain_hostname_mismatch
+        else Error Exec_backend.Chain_hostname_mismatch
       in
       let rec go certs ca_below =
         match certs with
-        | [] -> Error R13.Chain_unknown_issuer
+        | [] -> Error Exec_backend.Chain_unknown_issuer
         | [ last ] -> (
             match
               List.find_opt
-                (fun (anchor : R13.x509_cert) ->
-                  anchor.R13.xc_subject_der = last.R13.xc_issuer_der)
+                (fun (anchor : Exec_backend.x509_cert) ->
+                  anchor.Exec_backend.xc_subject_der = last.Exec_backend.xc_issuer_der)
                 anchors
             with
             | Some anchor ->
@@ -550,20 +550,20 @@ let verify_chain2 ~now ~host ~anchors chain =
             | None ->
                 if
                   List.exists
-                    (fun (anchor : R13.x509_cert) ->
-                      anchor.R13.xc_subject_der = last.R13.xc_subject_der)
+                    (fun (anchor : Exec_backend.x509_cert) ->
+                      anchor.Exec_backend.xc_subject_der = last.Exec_backend.xc_subject_der)
                     anchors
                 then Ok ()
-                else Error R13.Chain_unknown_issuer)
+                else Error Exec_backend.Chain_unknown_issuer)
         | cert :: (issuer :: _ as rest) ->
             let* () = validity issuer in
             let* () =
-              if issuer.R13.xc_is_ca then Ok () else Error R13.Chain_not_ca
+              if issuer.Exec_backend.xc_is_ca then Ok () else Error Exec_backend.Chain_not_ca
             in
             let* () =
-              match issuer.R13.xc_path_len with
+              match issuer.Exec_backend.xc_path_len with
               | Some max when ca_below > max ->
-                  Error R13.Chain_path_len_exceeded
+                  Error Exec_backend.Chain_path_len_exceeded
               | _ -> Ok ()
             in
             let* () = verify_link2 cert issuer in
@@ -774,7 +774,7 @@ let crypto_goldens () =
       cg_case = "hkdf sha256 agrees with round13 expand-label";
       cg_expected_hex =
         hex
-          (R13.hkdf_expand_label ~secret:(String.make 32 '\x01')
+          (Exec_backend.hkdf_expand_label ~secret:(String.make 32 '\x01')
              ~label:"key" ~context:"" ~length:16);
       cg_actual_hex =
         hex
