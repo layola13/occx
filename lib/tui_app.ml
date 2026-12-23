@@ -18511,21 +18511,18 @@ let form_lines ?color ?height ~width state (view : Form_present.view) =
                   (if input = "" then (I18n.tr "Type your own answer")
                    else input)
                   None
-                  (* while editing, the textarea replaces the row
-                     text and no check shows (single); a multi
-                     custom edit checks its box *)
+                  (* form.tsx customChecked: customPicked() ||
+                     (multi && other() && editing), and
+                     customPicked is false for an empty input --
+                     an empty-string multiselect default checks
+                     its extra row, never the custom row. While
+                     editing, the textarea replaces the row text
+                     and no check shows (single). *)
                   (if view.editing && not multi then false
                    else
-                     match answer with
-                     | Some (Json.String value) ->
-                         value = input && input <> ""
-                     | Some (Json.Array values) ->
-                         List.mem (Json.String input) values
-                         || (view.editing
-                             && view.selected = List.length rows)
-                     | _ ->
-                         multi && view.editing
-                         && view.selected = List.length rows)
+                     Form_present.custom_picked view field
+                     || (multi && view.editing
+                         && view.selected = List.length rows))
               else []
             in
             heading @ [ blank ] @ option_rows @ custom_rows

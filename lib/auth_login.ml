@@ -1510,6 +1510,52 @@ let answer_form ?(prompt_field = fun _ -> Error "interactive prompt required")
                   else loop answer rest
                 else
                   let provided = List.assoc_opt field.key !supplied_map in
+                  (* auth.rs unknown_answer: a field type this client
+                     does not know still answers, but only as a
+                     selection list -- a non-array value reads
+                     "Expected selections", a non-empty one needs
+                     the field's custom flag, and a hidden default
+                     that is not a form value contributes nothing. *)
+                  let unknown =
+                    not
+                      (List.mem field.field_type
+                         [ "string"; "number"; "integer"; "boolean";
+                           "multiselect"; "external" ])
+                  in
+                  (* auth.rs form_value (form.ts decodeAnswer over
+                     Form.Value): only a string, bool, number or
+                     array of strings is a form value; an object,
+                     null or an array holding anything else does
+                     not decode. *)
+                  let form_value = function
+                    | ( Json.String _ | Json.Bool _ | Json.Number _
+                      | Json.Array _ ) as value
+                      when (match value with
+                            | Json.Array items ->
+                                List.for_all
+                                  (function
+                                    | Json.String _ -> true | _ -> false)
+                                  items
+                            | _ -> true) ->
+                        Some value
+                    | _ -> None
+                  in
+                  let supplied_value input =
+                    match Json.parse input with
+                    | Ok value -> (
+                        match form_value value with
+                        | Some value -> Ok (Some value)
+                        | None ->
+                            Error
+                              (Printf.sprintf
+                                 "Expected a JSON value for form field: %s"
+                                 field.key))
+                    | Error _ ->
+                        Error
+                          (Printf.sprintf
+                             "Expected a JSON value for form field: %s"
+                             field.key)
+                  in
                   let value_result =
                     match provided with
                     | Some input ->
@@ -1521,41 +1567,45 @@ let answer_form ?(prompt_field = fun _ -> Error "interactive prompt required")
                                field.key)
                         else if field.field_type = "string" then
                           Ok (Some (Json.String input))
-                        else (
-                          (* auth.rs supplied_answer/form_value (form.ts
-                             decodeAnswer over Form.Value): only a
-                             string, bool, number or array of strings
-                             is a form value; an object, null or an
-                             array holding anything else does not
-                             decode and reads as no JSON value. *)
-                          match Json.parse input with
-                          | Ok
-                              (( Json.String _ | Json.Bool _ | Json.Number _
-                               | Json.Array _ ) as value)
-                            when (match value with
-                                  | Json.Array items ->
-                                      List.for_all
-                                        (function
-                                          | Json.String _ -> true
-                                          | _ -> false)
-                                        items
-                                  | _ -> true) ->
-                              Ok (Some value)
-                          | _ ->
-                              Error
-                                (Printf.sprintf
-                                   "Expected a JSON value for form field: %s"
-                                   field.key))
+                        else supplied_value input
                     | None ->
-                        if field.field_type <> "external" && field.hidden then
-                          Ok field.default
+                        if unknown && field.hidden then
+                          Ok
+                            (match field.default with
+                             | Some value -> form_value value
+                             | None -> None)
+                        else if field.field_type <> "external" && field.hidden
+                        then Ok field.default
+                        else if unknown then
+                          (* auth.rs unknown_answer prompts for text
+                             and reads it as a supplied answer; an
+                             empty entry is no answer. *)
+                          match prompt_field field with
+                          | Ok (Some (Json.String "")) -> Ok None
+                          | Ok (Some (Json.String text)) ->
+                              supplied_value text
+                          | other -> other
                         else prompt_field field
                   in
                   (match value_result with
                    | Error _ as error -> error
                    | Ok value ->
                        let invalid =
-                         if field.field_type = "external" then None
+                         if unknown then
+                           match value with
+                           | None ->
+                               if field.required then
+                                 Some "Answer required"
+                               else None
+                           | Some (Json.String "" | Json.Array [])
+                             when field.required ->
+                               Some "Answer required"
+                           | Some (Json.Array items) ->
+                               if items <> [] && not field.custom then
+                                 Some "Select only available options"
+                               else None
+                           | Some _ -> Some "Expected selections"
+                         else if field.field_type = "external" then None
                          else validate_value field value
                        in
                        (match invalid with
