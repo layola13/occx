@@ -1,5 +1,102 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Crypto/unicode/nucleo/similar/regex/gix round 21
+(2026-12-23, transcription only, no network/tests;
+minimum build sanity only): library 78,284 -> 81,759
+lines .ml (+3,475, four new modules, each <=2,000
+lines, max 1,208), STUB markers stay 0,
+`dune build -j 2 --build-dir ~/.cache/occx-tools-r21
+occx/lib/tools` OK (TMPDIR redirected). Clears
+oracle-injected long-tail engines from rounds 17-20:
+- codex_tools_r21_crypto_body.ml (792): BLAKE3 full
+  body (compress 7 rounds/permutation, chunk state,
+  CV-stack tree merge, parent/root XOF, keyed,
+  derive-key context/material, incremental splits),
+  UUID parse forms/errors + v4/v5 (SHA-1 reused) /
+  v7 layout, request_ids + build_id wired to real
+  hashes, model-facing-id exact wiring (derived seed
+  blake3(seed_le||salt) XOF, permute input encoding
+  17+ceil(half/8) truncation, pool/wrap/padding),
+  constant-time eq, hex codecs. Known vectors
+  registered, not executed. Note: round-20
+  Small.uuid_namespace_oid constant passes through
+  unchanged; namespace byte-compare registered.
+- codex_tools_r21_unicode_body.ml (1,208): case
+  folding widened (CaseFolding F expansions, Greek/
+  Cyrillic/Armenian/Georgian/Cherokee/fullwidth/
+  Deseret etc), canonical decomposition (Latin/
+  Greek/Cyrillic + algorithmic Hangul) + Smart
+  diacritic strip, UAX #29 extended grapheme
+  clusters (GB1-GB13, Indic GB9c, EP+ZWJ GB11, RI
+  pairs, Hangul), nucleo optimal-alignment DP
+  replacing round-17 greedy (score table named:
+  match 16/gap -3,-1/boundary 8/9/10/camel 7/
+  consecutive 4/first-char x2; atom kinds + pattern
+  veto), ansi_to_tui SGR span machine (256/RGB,
+  reset codes, underline color, OSC/CSI drop, span
+  merge). Nucleo score constants + unicode tables
+  registered for byte-verify (matcher crate not
+  vendored in reference clone).
+- codex_tools_r21_diff_regex_body.ml (1,179):
+  similar 2.7.0 body (lines/words/chars split, Myers
+  O(ND) + prefix/suffix trim, ops coalesce with
+  Replace merge, grouped_ops context split, unified
+  diff render incl len-0/1 ranges + no-newline
+  marker, ratio), regex engine (parser: alt/concat/
+  greedy+lazy repeats {m,n}/named+noncap groups/
+  classes+perl classes/anchors/word boundary/
+  (?i)(?m)(?s)(?x); backtracking matcher with
+  captures, leftmost-first), git-utils apply.rs 22
+  regex_ci patterns verbatim + path capture, gix
+  ansi_c undo/do + decode_git_path wiring.
+- codex_differential_scan5_body.ml (296): scan
+  registry expansion, 40 new detailed entries
+  (command/input/expected per entry; combined 214
+  with rounds 17-20); registration only.
+  ococ reuse: Codex_utils_text_body sha1_digest,
+  Codex_plugin_bundle sha256_hex, Codex_small_crates
+  _body request_ids/build_id, Codex_file_search_
+  watcher_body decode/encode/fold/strip/atom/
+  is_valid_utf8, Codex_differential_scan{,4}_body
+  reused unchanged; no ocaml_opencode_lib link; ococ
+  has no blake3/nucleo/similar/regex/gix equivalent.
+  All 1:1 copied first, masking later; key material
+  is caller-supplied presence-only, no values in
+  reports; apply patterns copied verbatim into code.
+
+Registered long tail after round 21: actual effect
+wiring by integrator/session lines (real git spawn/
+gix objects, fs effects, reqwest-equivalent HTTP,
+sqlx driver, image/symphonia codecs, rusty_v8
+isolate, clatter Noise crypto, notify backend,
+nucleo threads, QUIC/H3 tunnel, Starlark evaluator,
+plugin/headers-helper child processes) against the
+transcribed bodies; tree-sitter table data extraction
++ node-types byte-verify; nucleo score-table +
+unicode fold/grapheme/canonical table byte-verify
+(DP + widened tables now executable); legacy_fields
+regeneration byte-verify; byte-verify execution
+post-hard-rule (214-entry tools scan registry ready);
+miniz_oxide byte-identity differential; regex crate
+full syntax (unicode classes/properties, lookaround
+rejection wording) beyond upstream-used subset.
+
+## Differential scan registry (round 21 expansion)
+
+40 surfaces added in codex_differential_scan5_body.ml
+(combined 214), each with concrete command, input and
+expected surface. New surfaces: blake3 vectors/xof/
+keyed/derive-key/splits/tree-merge, model-facing-id
+seed/pool/wrap, uuid v5/parse/v7/v4, build-id,
+constant-time eq, case folding, decomposition strip,
+grapheme segmentation + GB9c, nucleo DP/atom kinds/
+smart normalization/bonus classes/ranking, ansi SGR
++ colon underline, similar ops/unified/grouped/ratio/
+words-chars, regex captures/classes/(?i)/bounds/
+group names, git apply patterns, gix ansi-c undo/
+quote, decode-git-path. Known deviations per entry
+in code. No comparison executed (hard rule).
+
 Small-crates/context/plugin/execpolicy round 20
 (2026-12-23, transcription only, no network/tests;
 minimum build sanity only): library 74,064 -> 78,282

@@ -95,7 +95,11 @@
   codex_small_crates_body
   codex_context_plugin_body
   codex_execpolicy_body
-  codex_differential_scan4_body)
+  codex_differential_scan4_body
+  codex_tools_r21_crypto_body
+  codex_tools_r21_unicode_body
+  codex_tools_r21_diff_regex_body
+  codex_differential_scan5_body)
  (libraries unix)
  (foreign_stubs
   (language c)
