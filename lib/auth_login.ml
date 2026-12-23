@@ -148,8 +148,10 @@ let resolve_integration integrations target =
       let matches =
         List.filter
           (fun item ->
-            String.lowercase_ascii item.name
-            = String.lowercase_ascii normalized)
+            (* auth.rs resolve_integration: name.to_lowercase()
+               is Rust Unicode lowercase, not ASCII *)
+            Fuzzy.lowercase_string item.name
+            = Fuzzy.lowercase_string normalized)
           integrations
       in
       match matches with
@@ -162,19 +164,21 @@ let resolve_integration integrations target =
 
 (* shared.ts resolveMethod. *)
 let resolve_method methods target =
-  let normalized = String.lowercase_ascii target in
+  (* auth.rs resolve_method: label/target to_lowercase() is
+     Rust Unicode lowercase, not ASCII *)
+  let normalized = Fuzzy.lowercase_string target in
   let matches =
     List.filter
       (function
         | Key_method { label; _ } ->
             normalized = "key"
             || (match label with
-                | Some label -> String.lowercase_ascii label = normalized
+                | Some label -> Fuzzy.lowercase_string label = normalized
                 | None -> false)
         | OAuth_method { id; label; _ }
         | Command_method { id; label; _ }
         | External_method { id; label; _ } ->
-            id = target || String.lowercase_ascii label = normalized
+            id = target || Fuzzy.lowercase_string label = normalized
         | Env_method _ -> false)
       methods
   in
@@ -228,8 +232,11 @@ let login_choices integrations =
          | 0 -> (
              match compare (priority a.id) (priority b.id) with
              | 0 -> (
-                 match String.compare a.name b.name with
-                 | 0 -> String.compare a.id b.id
+                 (* auth.rs login_choices: locale_compare on
+                    name, then id -- case folds in the primary
+                    order, so "apple" precedes "Banana" *)
+                 match Fuzzy.locale_compare a.name b.name with
+                 | 0 -> Fuzzy.locale_compare a.id b.id
                  | other -> other)
              | other -> other)
          | other -> other)
@@ -1991,8 +1998,10 @@ let choose_credential integration action target =
             let matches =
               List.filter
                 (fun (_, label) ->
-                  String.lowercase_ascii label
-                  = String.lowercase_ascii target)
+                  (* auth.rs choose_credential: label.to_lowercase()
+                     is Rust Unicode lowercase, not ASCII *)
+                  Fuzzy.lowercase_string label
+                  = Fuzzy.lowercase_string target)
                 credentials
             in
             match matches with
