@@ -19,6 +19,8 @@
   codex_login_pages
   codex_login_flow
   codex_models_refresh
+  codex_unauthorized_recovery
+  codex_instructions
   codex_provider_runtime
   codex_bedrock
   codex_api_endpoints

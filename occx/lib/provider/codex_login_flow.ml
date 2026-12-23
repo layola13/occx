@@ -1,8 +1,5 @@
-(* Login flows execution, second-pass breadth: browser OAuth
-   callback server, device-code polling, token exchange/refresh/
-   revoke sending. This replaces the first-pass STUBs in
-   codex_transport.ml (run_login_server_stub etc. remain there
-   for compatibility; new callers use this module).
+(* Login flows execution: browser OAuth callback server,
+   device-code polling, token exchange/refresh/revoke sending.
    Upstream: login/src/server.rs (bind 1455 fallback 1457,
    /auth/callback, /success, /cancel, cancel-previous-server,
    exchange_code_for_tokens, obtain_api_key, persist_tokens),
@@ -127,40 +124,71 @@ let obtain_api_key ~issuer ~client_id ~id_token =
              resp.T.status)
 
 (* Refresh: JSON body, 45s timeout upstream (sqrequest has no
-   per-request timeout knob yet; registered in COVERAGE.md). *)
-let refresh_tokens ~provenance ~client_id ~refresh_token =
+   per-request timeout knob yet; registered in COVERAGE.md).
+   RefreshResponse fields are all optional upstream
+   (manager.rs): a partial response merges into the stored
+   tokens, absent fields keep their previous values. *)
+type refresh_response = {
+  id_token : string option;
+  access_token : string option;
+  refresh_token : string option;
+}
+
+let refresh_tokens_with ~send ~provenance ~client_id ~refresh_token =
   let endpoint = A.refresh_token_endpoint provenance in
   let body = A.refresh_request_json ~client_id ~refresh_token in
-  match post_json endpoint body with
+  let req =
+    {
+      T.meth = "POST";
+      url = endpoint;
+      headers = [ ("content-type", "application/json") ];
+      body = Some (J.to_string body);
+    }
+  in
+  match send req with
   | Error msg -> Error (Transport_error msg)
   | Ok resp ->
       if resp.T.status >= 200 && resp.T.status < 300 then
         match J.of_string resp.T.body with
-        | Ok j -> (
-            match
-              ( J.get_string "id_token" j,
-                J.get_string "access_token" j,
-                J.get_string "refresh_token" j )
-            with
-            | Some id_token, Some access_token, Some refresh_token ->
-                Ok { id_token; access_token; refresh_token }
-            | _ -> Error Invalid_response)
+        | Ok j ->
+            Ok
+              {
+                id_token = J.get_string "id_token" j;
+                access_token = J.get_string "access_token" j;
+                refresh_token = J.get_string "refresh_token" j;
+              }
         | Error _ -> Error Invalid_response
       else Error (Rejected { status = resp.T.status; body = resp.T.body })
+
+let refresh_tokens ~provenance ~client_id ~refresh_token =
+  refresh_tokens_with ~send:send_http ~provenance ~client_id ~refresh_token
+
+(* Error code of a refresh rejection body, for permanence
+   classification (manager.rs rejection.detail.error_code()). *)
+let refresh_rejection_code body =
+  match J.of_string body with
+  | Ok j -> (
+      match J.get "error" j with
+      | Some err -> (
+          match J.get_string "code" err with
+          | Some _ as code -> code
+          | None -> J.get_string "error" j)
+      | None -> (
+          match J.get_string "code" j with
+          | Some _ as code -> code
+          | None -> J.get_string "error" j))
+  | Error _ -> None
 
 (* Classify a refresh rejection body (manager.rs): error code in
    {"error":{"code":...}} or {"code":...}. *)
 let classify_refresh_rejection ~status ~body =
-  let code =
-    match J.of_string body with
-    | Ok j -> (
-        match J.get "error" j with
-        | Some err -> J.get_string "code" err
-        | None -> J.get_string "code" j)
-    | Error _ -> None
-  in
+  let code = refresh_rejection_code body in
   A.classify_refresh_token_failure ~code
-    ~is_invalid_grant_bad_request:(status = 400)
+    ~is_invalid_grant_bad_request:
+      (status = 400
+      && match code with
+         | Some c -> String.lowercase_ascii c = "invalid_grant"
+         | None -> false)
 
 (* Revoke (revoke.rs): best-effort, JSON body. *)
 let revoke_auth_tokens auth =
@@ -175,7 +203,7 @@ let revoke_auth_tokens auth =
 
 (* persist_tokens: Chatgpt mode, tokens + obtained api key,
    last_refresh = now. *)
-let persist_tokens ~codex_home ~mode ~api_key ~tokens =
+let persist_tokens ~codex_home ~mode ~api_key ~(tokens : exchanged_tokens) =
   match A.parse_chatgpt_jwt_claims tokens.id_token with
   | Error e -> Error e
   | Ok id_token_info ->

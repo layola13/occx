@@ -39,6 +39,14 @@ type response_event =
   | Reasoning_content_delta of { delta : string; content_index : int64 }
   | Reasoning_summary_part_added of { summary_index : int64 }
   | Server_model of string
+  (* Header-derived events sent before the SSE body upstream
+     (spawn_response_stream): rate-limit snapshots, the models
+     etag refresh hint (responses_headers.rs x-models-etag /
+     x-model-etag) and x-reasoning-included. *)
+  | Rate_limits of Codex_retry.rate_limit_snapshot
+  | Models_etag of string
+  | Model_etag of string
+  | Server_reasoning_included of bool
   | Completed of {
       interrupted : bool;
       response_id : string;
@@ -57,6 +65,10 @@ let event_name = function
   | Reasoning_content_delta _ -> "reasoning_content_delta"
   | Reasoning_summary_part_added _ -> "reasoning_summary_part_added"
   | Server_model _ -> "server_model"
+  | Rate_limits _ -> "rate_limits"
+  | Models_etag _ -> "models_etag"
+  | Model_etag _ -> "model_etag"
+  | Server_reasoning_included _ -> "server_reasoning_included"
   | Completed _ -> "completed"
 
 (* ResponsesStreamEvent fields *)
@@ -313,19 +325,26 @@ let data_of_block block =
   in
   match datas with [] -> None | _ -> Some (String.concat "\n" datas)
 
-(* Feed one chunk; returns the events/errors completed by it.
+(* Feed one chunk; returns the events/errors completed by it and
+   the number of complete SSE blocks consumed. The block count
+   drives the stream idle timeout: upstream polls the
+   eventsource stream with timeout(idle_timeout) per event, so
+   the deadline resets on every complete event (including
+   unparseable and [DONE] blocks), never on partial bytes.
    After a Completed event the decoder is finished and further
    input is ignored (upstream breaks the loop). *)
-let feed decoder chunk =
-  if decoder.finished then []
+let feed_counted decoder chunk =
+  if decoder.finished then ([], 0)
   else begin
     decoder.buffer <- decoder.buffer ^ chunk;
     let blocks, rest = split_blocks decoder.buffer in
     decoder.buffer <- rest;
     let results = ref [] in
+    let consumed = ref 0 in
     List.iter
       (fun block ->
-        if not decoder.finished then
+        if not decoder.finished then begin
+          incr consumed;
           match data_of_block block with
           | None -> ()
           | Some "[DONE]" -> ()
@@ -342,10 +361,13 @@ let feed decoder chunk =
                           decoder.finished <- true
                       | Ok (Some e) -> results := Ok e :: !results
                       | Ok None -> ()
-                      | Error e -> results := Error e :: !results))))
+                      | Error e -> results := Error e :: !results)))
+        end)
       blocks;
-    List.rev !results
+    (List.rev !results, !consumed)
   end
+
+let feed decoder chunk = fst (feed_counted decoder chunk)
 
 (* Stream termination wording (process_sse_with_treatment) *)
 let stream_closed_error =

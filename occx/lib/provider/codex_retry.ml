@@ -47,19 +47,110 @@ let retry_after_remaining_delay_ms ~now_epoch_ms ra =
   let d = Int64.sub ra.deadline_epoch_ms now_epoch_ms in
   if d < 0L then 0L else d
 
-(* Parse a Retry-After header value (delta-seconds form; HTTP-date
-   form returns None here and is a registered STUB below). *)
-let parse_retry_after_header ~now_epoch_ms value =
-  let v = String.trim value in
-  match Int64.of_string_opt v with
-  | Some secs when secs >= 0L ->
-      Some (retry_after_of_delta_seconds ~now_epoch_ms secs)
+(* HTTP-date parsing (httpdate crate shapes): IMF-fixdate
+   "Sun, 06 Nov 1994 08:49:37 GMT", RFC 850
+   "Sunday, 06-Nov-94 08:49:37 GMT", asctime
+   "Sun Nov  6 08:49:37 1994". Returns epoch seconds (UTC). *)
+let month_of_name = function
+  | "Jan" -> Some 1
+  | "Feb" -> Some 2
+  | "Mar" -> Some 3
+  | "Apr" -> Some 4
+  | "May" -> Some 5
+  | "Jun" -> Some 6
+  | "Jul" -> Some 7
+  | "Aug" -> Some 8
+  | "Sep" -> Some 9
+  | "Oct" -> Some 10
+  | "Nov" -> Some 11
+  | "Dec" -> Some 12
   | _ -> None
 
-(* STUB: HTTP-date Retry-After parsing.
-   Upstream: http-client/src/retry_after.rs (httpdate crate).
-   Reason: no HTTP-date parser in provider lib yet; delta-seconds
-   (the form OpenAI backends send) is real above. *)
+let epoch_of_utc ~year ~month ~day ~hour ~minute ~second =
+  (* days-from-civil (Howard Hinnant), proleptic Gregorian *)
+  let y = if month <= 2 then year - 1 else year in
+  let era = if y >= 0 then y else y - 399 in
+  let era = era / 400 in
+  let yoe = y - (era * 400) in
+  let mp = (month + 9) mod 12 in
+  let doy = ((153 * mp) + 2) / 5 + day - 1 in
+  let doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy in
+  let days = (era * 146097) + doe - 719468 in
+  Int64.of_int (((days * 24 + hour) * 60 + minute) * 60 + second)
+
+let parse_hms s =
+  match String.split_on_char ':' s with
+  | [ h; m; sec ] -> (
+      match
+        ( int_of_string_opt h,
+          int_of_string_opt m,
+          int_of_string_opt sec )
+      with
+      | Some h, Some m, Some sec
+        when h >= 0 && h < 24 && m >= 0 && m < 60 && sec >= 0 && sec <= 60 ->
+          Some (h, m, sec)
+      | _ -> None)
+  | _ -> None
+
+let parse_http_date value =
+  let v = String.trim value in
+  let fields =
+    String.split_on_char ' ' v |> List.filter (fun f -> f <> "")
+  in
+  let finish ~year ~month ~day hms =
+    match (month_of_name month, int_of_string_opt day, parse_hms hms) with
+    | Some month, Some day, Some (hour, minute, second)
+      when day >= 1 && day <= 31 && year >= 1970 && year <= 9999 ->
+        Some (epoch_of_utc ~year ~month ~day ~hour ~minute ~second)
+    | _ -> None
+  in
+  match fields with
+  (* IMF-fixdate: Sun, 06 Nov 1994 08:49:37 GMT *)
+  | [ _dow; day; month; year; hms; "GMT" ] -> (
+      match int_of_string_opt year with
+      | Some year -> finish ~year ~month ~day hms
+      | None -> None)
+  (* RFC 850: Sunday, 06-Nov-94 08:49:37 GMT *)
+  | [ _dow; date; hms; "GMT" ] -> (
+      match String.split_on_char '-' date with
+      | [ day; month; yy ] -> (
+          match int_of_string_opt yy with
+          | Some yy ->
+              let year = if yy >= 70 then 1900 + yy else 2000 + yy in
+              finish ~year ~month ~day hms
+          | None -> None)
+      | _ -> None)
+  (* asctime: Sun Nov  6 08:49:37 1994 *)
+  | [ _dow; month; day; hms; year ] -> (
+      match int_of_string_opt year with
+      | Some year -> finish ~year ~month ~day hms
+      | None -> None)
+  | _ -> None
+
+(* Parse a Retry-After header value: nonnegative delta-seconds,
+   else an HTTP-date (past dates clamp to zero delay upstream:
+   duration_since(...).unwrap_or_default()). *)
+let parse_retry_after_header ~now_epoch_ms value =
+  let v = String.trim value in
+  let all_digits =
+    v <> ""
+    && String.for_all (fun c -> c >= '0' && c <= '9') v
+  in
+  if all_digits then
+    match Int64.of_string_opt v with
+    | Some secs -> Some (retry_after_of_delta_seconds ~now_epoch_ms secs)
+    | None -> None
+  else
+    match parse_http_date v with
+    | Some epoch_s ->
+        let deadline_ms = Int64.mul epoch_s 1000L in
+        Some
+          {
+            deadline_epoch_ms =
+              (if deadline_ms < now_epoch_ms then now_epoch_ms
+               else deadline_ms);
+          }
+    | None -> None
 
 (* ---------- codex-client/src/retry.rs ---------- *)
 

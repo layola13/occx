@@ -603,8 +603,8 @@ let login_with_api_key codex_home api_key =
     { empty_auth with auth_mode = Some Api_key; openai_api_key = Some api_key }
 
 (* logout, file store (manager.rs logout/logout_store): returns
-   whether anything was removed. Token revocation over the network
-   is in codex_transport (STUB). *)
+   whether anything was removed. Token revocation sending is
+   Codex_login_flow.revoke_auth_tokens. *)
 let logout_file codex_home =
   let path = auth_json_path codex_home in
   if not (Sys.file_exists codex_home) then Ok false
@@ -716,7 +716,7 @@ let login_server_start_message ~port ~auth_url =
 (* ---------- PKCE + authorize URL ----------
    login/src/oauth/pkce.rs, authorization.rs, server.rs
    build_authorize_url. The local callback server itself is a
-   STUB in codex_transport.ml. *)
+   Codex_login_flow.run_login_server. *)
 
 type pkce_codes = { code_verifier : string; code_challenge : string }
 
@@ -809,7 +809,7 @@ let ensure_workspace_allowed forced_ids id_token =
 (* Token exchange / refresh request bodies. Exchange is form
    encoded (TokenEncoding::Form, server.rs); refresh is JSON
    (TokenEncoding::Json, manager.rs request_chatgpt_token_refresh,
-   45s timeout). Sending them is codex_transport (STUB). *)
+   45s timeout). Sending is Codex_login_flow. *)
 let token_exchange_form ~client_id ~redirect_uri ~pkce ~code =
   U.encode_query
     [
@@ -911,8 +911,8 @@ let proactive_refresh_reason ~now auth =
           | _ -> None))
 
 (* ---------- device code flow (login/src/device_code_auth.rs) ----------
-   Payloads, endpoints and prompt verbatim; polling transport is
-   codex_transport (STUB). *)
+   Payloads, endpoints and prompt verbatim; polling execution is
+   Codex_login_flow.poll_for_token. *)
 
 type device_code = {
   verification_url : string;
@@ -962,3 +962,42 @@ let device_code_prompt ~version ~verification_url ~code =
     ansi_gray version ansi_reset ansi_gray ansi_reset ansi_blue
     verification_url ansi_reset ansi_gray ansi_reset ansi_blue code
     ansi_reset ansi_gray ansi_reset
+
+(* ---------- 401 recovery predicates (manager.rs) ---------- *)
+
+(* CodexAuth::supports_unauthorized_recovery: Chatgpt,
+   ChatgptAuthTokens and Headers only. API key / PAT / bedrock /
+   agent-identity auth bubbles the 401 to the user. *)
+let supports_unauthorized_recovery auth =
+  match effective_auth_mode auth with
+  | Some (Chatgpt | Chatgpt_auth_tokens | Headers) -> true
+  | _ -> false
+
+let is_personal_access_token_auth auth =
+  effective_auth_mode auth = Some Personal_access_token
+
+(* CodexAuth::get_account_id for the stored ChatGPT tokens. *)
+let account_id_of_auth auth =
+  match auth.tokens with
+  | Some tokens -> (
+      match tokens.account_id with
+      | Some _ as id -> id
+      | None -> tokens.id_token.chatgpt_account_id)
+  | None -> None
+
+(* request_chatgpt_token_refresh rejection permanence: permanent
+   iff status 401, the classified reason is not Other, or the
+   invalid_grant 400 shape; otherwise transient
+   "Failed to refresh token: {status}". *)
+let refresh_rejection_is_permanent ~status ~code =
+  let is_invalid_grant_bad_request =
+    status = 400
+    && match code with
+       | Some c -> String.lowercase_ascii c = "invalid_grant"
+       | None -> false
+  in
+  let failed =
+    classify_refresh_token_failure ~code ~is_invalid_grant_bad_request
+  in
+  ( status = 401 || failed.reason <> Other || is_invalid_grant_bad_request,
+    failed )

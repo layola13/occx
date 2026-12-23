@@ -311,4 +311,60 @@ noted STUB in the module), [~] STUB registered with reason,
 - HTTP/2, route-aware pool, native roots, zstd request compression (sqrequest engine limits)
 - AWS IMDS/ECS/SSO/assume-role credential sources; GCP ADC beyond command auth
 - responses-api-proxy standalone binary; ChatGPT connectors execution
-- Retry-After HTTP-date form (delta-seconds real)
+
+## Depth round (2026-12-23, T4 provider)
+
+Transcription/wiring only per user instruction: no network
+testing, no login/dialogue verification, build sanity only
+(`dune build -j 2 occx/lib/provider/` + selftest compile).
+Real-backend inference/OAuth remain unverified.
+
+- 401 refresh-retry: `codex_unauthorized_recovery.ml` (new) --
+  UnauthorizedRecovery state machine (managed reload-if-account
+  -matches -> OAuth refresh -> done; external single refresh),
+  has_next/unavailable_reason/mode+step names, permanent vs
+  transient refresh classification, provider-recovery-first
+  handle_unauthorized, streaming retry loop rebuilding headers
+  per attempt (max 3 attempts managed). Partial refresh
+  responses merge (RefreshResponse all-Option) in
+  codex_login_flow; Refresh_token_failed/Fatal error variants.
+- Stream idle timeout: transport select() deadline starting at
+  dispatch, reset per complete SSE event (not per byte),
+  default 300_000ms from provider info; expiry kills the
+  sqrequest child and yields "idle timeout waiting for SSE";
+  EOF before completed yields "stream closed before
+  response.completed". Header events wired in upstream order
+  (ServerModel, RateLimits, x-models-etag/x-model-etag hint,
+  ServerReasoningIncluded); events delivered live after 2xx
+  head instead of buffered to EOF.
+- AGENTS.md / base instructions: `codex_instructions.ml` (new)
+  -- global $CODEX_HOME override>AGENTS.md (trim, last-good +
+  warning dedupe), project root markers, root-to-cwd per-dir
+  override>AGENTS.md>fallbacks (path-syntax fallbacks ignored),
+  shared byte budget + truncation warnings verbatim, blank
+  skip, lossy UTF-8, legacy + multi-environment text assembly
+  with project-doc separator, "# AGENTS.md instructions for
+  {cwd}" INSTRUCTIONS fragment verbatim, base instructions
+  resolution (config > inherited > model template), developer
+  instructions item, instruction prefix items.
+- Models remote refresh: manager state machine per
+  models-manager manager.rs -- InMemory/Offline/
+  OnlineIfUncached/Online, TTL 300s + client_version +
+  identity cache gating (legacy no-identity = miss), fetch
+  error surfaces (implicit gateway falls back to bundled),
+  401/403 provider-catalog invalidation (MIN_UTC sentinel,
+  persisted), bundled merge by slug unless remote-only/gateway,
+  refresh_if_new_etag (catalog match renews TTL past half-life,
+  model hint exact-row only, else Online). Removed the
+  invented If-None-Match/304 path: upstream sends neither.
+- Retry-After HTTP-date (IMF-fixdate/RFC850/asctime) real;
+  delta-seconds digit-only per upstream.
+- First-pass transport STUB functions deleted (login server,
+  device polling, token exchange/refresh/revoke, responses
+  streaming, models refresh, WS -- all superseded by real
+  modules). STUB markers in provider: 22 lines remaining, all
+  in the themes above (agent identity, workload identity,
+  secrets backend, saved accounts/workspace, realtime media,
+  file upload, h2/pool/zstd, AWS/GCP credential sources,
+  responses-api-proxy binary, connectors, oauth_session
+  persistence).

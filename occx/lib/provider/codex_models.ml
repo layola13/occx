@@ -5,7 +5,7 @@
    codex-api/src/endpoint/models.rs (GET models?client_version=).
    Bundled data: codex_models_data.ml + models.json copied as-is
    from models-manager/models.json (ALIGNMENT 8-8).
-   Remote refresh execution is a STUB in codex_transport.ml; the
+   Remote refresh execution is Codex_models_refresh; the
    strategy/cache/etag logic here is transcribed. *)
 
 module J = Codex_json
@@ -941,11 +941,9 @@ let models_request_url ~base_url ~client_version =
   Printf.sprintf "%s/models?client_version=%s" base
     (client_version_to_whole client_version)
 
-(* STUB: remote refresh execution (fetch, etag revalidation,
-   cache store) lives behind codex_transport; see
-   models-manager/src/manager.rs OpenAiModelsManager::refresh_available_models
-   and model-provider/src/models_endpoint.rs. The decision of
-   whether to fetch is transcribed here. *)
+(* Remote refresh execution (fetch, etag hint handling, cache
+   store) is Codex_models_refresh; the fetch decision is
+   transcribed here (manager.rs load_catalog). *)
 let should_fetch ~strategy ~cache_fresh =
   match strategy with
   | In_memory | Offline -> false

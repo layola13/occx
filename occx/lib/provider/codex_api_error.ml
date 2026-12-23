@@ -50,6 +50,11 @@ type t =
   | Flex_unavailable
   | Policy_capacity_unavailable of { retry_after_seconds : float option }
   | Server_overloaded of { retry_after_seconds : float option }
+  (* CodexErr::RefreshTokenFailed / Fatal (protocol/src/error.rs),
+     surfaced by the 401 recovery path in core/src/client.rs
+     handle_unauthorized. Display is the carried message. *)
+  | Refresh_token_failed of string
+  | Fatal of string
 
 (* Display wording verbatim from the #[error(...)] attributes. *)
 let to_string = function
@@ -85,6 +90,8 @@ let to_string = function
   | Flex_unavailable -> "Flex capacity unavailable."
   | Policy_capacity_unavailable _ -> "policy-restricted capacity unavailable"
   | Server_overloaded _ -> "server overloaded"
+  | Refresh_token_failed msg -> msg
+  | Fatal msg -> msg
 
 let strong_session_required_code = "daybreak_red_strong_session_required"
 
