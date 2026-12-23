@@ -1736,10 +1736,16 @@ let footer_statusline_policy ~width ~mono ?status ?escape ?(work = [])
     let text = statusline_text ~mono selected in
     text_width text <= width && not (String.contains text '\n')
   in
+  (* footer.width.ts: spinner/agent/cost/provider and the
+     expanded forms are truthiness-checked, so an empty string
+     (cost() is "" before any spend) admits no group at all --
+     an empty group would still spend its separator and could
+     stop later stages from fitting *)
+  let nonempty = function Some text when text <> "" -> Some text | _ -> None in
   let selected =
     []
     |> (fun selected ->
-         match spinner with
+         match nonempty spinner with
          | Some spinner -> replace selected (mk_group Group_spinner spinner Tone_text)
          | None -> selected)
     |> (fun selected ->
@@ -1758,7 +1764,7 @@ let footer_statusline_policy ~width ~mono ?status ?escape ?(work = [])
       List.map (fun (id, item) -> Some (action id item false)) work
       @ [
           identity 8;
-          Option.map (fun agent -> mk_group Group_agent agent Tone_agent) agent;
+          Option.map (fun agent -> mk_group Group_agent agent Tone_agent) (nonempty agent);
           Option.map
             (fun (compact, _) -> mk_group Group_context compact Tone_muted)
             context;
@@ -1766,22 +1772,22 @@ let footer_statusline_policy ~width ~mono ?status ?escape ?(work = [])
           Option.map
             (fun (_, full) -> mk_group Group_context full Tone_muted)
             context;
-          Option.map (fun cost -> mk_group Group_cost cost Tone_muted) cost;
+          Option.map (fun cost -> mk_group Group_cost cost Tone_muted) (nonempty cost);
           Option.map
             (fun provider -> mk_group Group_provider provider Tone_muted)
-            provider;
+            (nonempty provider);
           Option.map (fun menu -> action Group_menu menu false) menu;
           identity max_int;
         ]
       @ List.filter_map
           (fun (id, item) ->
-            match item.action_expanded with
+            match nonempty item.action_expanded with
             | Some _ -> Some (Some (action id item true))
             | None -> None)
           work
       @ [
           (match status with
-           | Some (_, Some expanded) ->
+           | Some (_, Some expanded) when expanded <> "" ->
                Some (mk_group Group_status expanded Tone_status)
            | _ -> None);
         ]
