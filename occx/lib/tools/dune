@@ -119,6 +119,8 @@
   codex_external_table_census_body
   codex_differential_scan_table_census_body
   codex_mcp_stdio_client
+  codex_mcp_http_client
+  codex_git_process_effect
   codex_tool_registry_assembly)
  (libraries unix)
  (foreign_stubs

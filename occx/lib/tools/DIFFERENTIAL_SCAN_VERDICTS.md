@@ -1,5 +1,102 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 3 / pass 4 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 136 / 版本漂移 12 /
+真不同 210 / blocked-live 36 / total 394.  Held flips
+measured 13 (真不同 -> 一致: 1 unified-exec bytes,
+17 rmcp stdio framing, 30 spawn env/PATH/wait, 71 git
+root discovery, 102 git argv/128, 105 merge-base,
+113 collect git info, 114 head state, 116 recent
+commits, 237 git spawn wiring, 308 http post
+preparation, 316 http get/delete, 317 same-origin
+redirects); 7 new findings registered (388-394), all
+真不同, so 真不同 216 - 13 + 7 = 210.  Blocked
+unchanged.  The 87 stale "vertical-slice exit 1"
+evidences were rewritten: turn-path root wiring has
+landed, those surfaces are still not reached
+end-to-end (CLI subcommands mcp/plugin/features/
+execpolicy still rc1 in the binary, verified by probe;
+root/host-owned surfaces named per entry).
+
+Method actually run: rebuilt main.exe + selftest at
+head 55f03edb (own build dir), mock Responses backend
++ mock MCP stdio + mock MCP HTTP servers, same config
+for occx and oracle 0.164.0-alpha.9, 7-8 model tool
+calls per run (exec, namespace MCP stdio/HTTP,
+request_user_input, view_image, update_plan,
+apply_patch custom, resources list/read, unknown,
+get_goal); captured tools arrays, tool outputs and
+MCP HTTP wire logs both sides.  Selftest 124 -> 165
+checks, all passing.
+
+Root-wiring acceptance (held -> measured): exec turn
+dispatches through the assembly (exec/write_stdin,
+MCP stdio catalogue + namespace dispatch, resources
+byte-identical outputs, apply_patch/update_plan when
+enabled); flat mcp__server__tool is unsupported on
+both sides after the router fix below.  Not flipped:
+15 MCP dispatch (result content-items shape, entry
+388), 22 request_user_input (root gate, 390),
+51 spec plan (multi_agent/web_search missing, 389),
+99 live wiring (CLI subcommands + guardian/code-mode/
+exec-server/multi-agent still unwired), 5 tool search
+(tie order unverified), 24 goals (sqlite/root, 391).
+
+Fixed in occx/lib/tools only (no root/bin/CONTRACT
+change, no commit/push):
+- codex_tool_registry_assembly.ml: spec_plan gates to
+  upstream zero-config defaults (update_plan off unless
+  config-enabled, apply_patch off unless model type,
+  request_user_input on, view_image detail only when
+  model supports original); request_user_input/
+  request_permissions namespaced (message_user/
+  permissions) with unavailable-in-mode + cancelled
+  wordings; resolve_tool_name to router.rs semantics
+  (flat/bare over-acceptance removed, alternate
+  namespace retry kept); unsupported custom wording;
+  registration order shell -> resources -> utility ->
+  MCP -> goals -> tool_search; goals tools registered
+  (host goal_thread_id/goal_store, ephemeral refusal).
+- codex_mcp_http_client.ml (new, semantic name):
+  streamable-HTTP effect -- POST JSON/SSE, session id
+  capture/replay, protocol-version header, GET stream
+  probe, DELETE on close (405 ok), same-origin
+  redirects (cross-origin refused), 404 session expiry,
+  401 auth-required, 403 insufficient-scope, 202
+  accepted, server-request dispatch + reply POST,
+  static/env/bearer headers; https explicit
+  host-injection error.  Assembly url servers wired
+  (was startup error).  Wire probe vs oracle:
+  initialize/initialized/GET/DELETE byte-identical;
+  tools/list+call differ only by session _meta (394).
+- codex_mcp_rmcp.ml: initialize capabilities
+  elicitation {form,url}, network-policy experimental
+  only when advertised; request ids start at 0
+  (stdio + http).
+- codex_git_process_effect.ml (new, semantic name):
+  git spawn in own process group, env scrub, timeout
+  kill-tree, run_git prefixes + GitCommand shaping,
+  ensure/resolve_head/root, merge_base_with_head,
+  collect_git_info, head_state, recent_commits,
+  remotes/default_branch, worktree_status, repo root
+  ancestor probe.  Selftest against a real repo.
+- codex_goals.ml: GoalToolResponse camelCase +
+  remainingTokens, ThreadGoal camelCase/no goal_id/
+  seconds, report only on update-to-complete.
+- view_image: resolved absolute path + Rust io error
+  wording (byte-identical to oracle probe).
+
+Remaining main clusters (真不同 210): OAuth/EMA
+effect execution (~44, bodies transcribed, no root
+login/store wiring), byte-precision tables
+(unicode/nucleo/regex/miniz/tree-sitter ~30),
+sqlite state runtime (~12), elicitation form/guardian
+(~10), exec-server/code-mode/multi-agent/plugin
+wiring (~20), fs/watcher/snapshot effects, HTTP
+discovery/retry/task-poll + https TLS, CLI
+subcommand execution (root-owned).
+
 ## Fix round 2 (2026-12-24, T5 tools partition only)
 
 Counts after this round: 一致 123 / 版本漂移 12 /
@@ -140,11 +237,11 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 
 ## Counts
 
-- 一致 (consistent): 123 (122 at pass 1; +1 fix round 1)
+- 一致 (consistent): 136 (122 pass 1; +1 fix1; +13 fix3)
 - 版本漂移 (version drift): 12
-- 真不同 (true diff): 216 (217 at pass 1; -1 fix round 1)
+- 真不同 (true diff): 210 (217 pass 1; -1 fix1; -13 fix3; +7 new)
 - blocked-live: 36
-- total: 387
+- total: 394
 
 ## Method / evidence actually run
 
@@ -508,7 +605,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 
 | # | surface | verdict | known deviation | evidence |
 |---|---|---|---|---|
-| 1 | unified-exec output bytes | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 1 | unified-exec output bytes | 一致 | none-known | pass4 probe: exec turn wired end-to-end; output bytes identical to oracle modulo chunk id/wall time/session id (exit-3 and running-session cases); write_stdin registered |
 | 2 | exec output truncation + omission marker | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 3 | apply_patch seek + delta | 一致 | none-known | fix round 1: oracle standalone differential 51/51 byte-identical (rc/stdout/stderr/tree) after error-rendering/regular-file/UTF-8 fixes; delta exact flag source-transcribed |
 | 4 | tool spec JSON schema compaction | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -524,7 +621,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 14 | dangerous-command classification | 真不同 | windows rule predicates are sandbox-line | source+binary: known deviation "windows rule predicates are sandbox-line"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 15 | MCP tool dispatch + result conversion | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 16 | MCP naming budget + approval routing | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 17 | rmcp stdio framing + lifecycle | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 17 | rmcp stdio framing + lifecycle | 一致 | none-known | pass4: stdio client wired through assembly+root; initialize wire matches oracle (id 0, elicitation form/url caps, no-params initialized); mock round-trip + lifecycle selftest 165/165 |
 | 18 | multi-agent spawn/wait/close items | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 19 | code-mode cell lifecycle + output helpers | 真不同 | V8 isolate is host injection | source+binary: known deviation "V8 isolate is host injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 20 | V8 value serialization + error text | 真不同 | JS engine semantics beyond value model unverified | source+binary: known deviation "JS engine semantics beyond value model unverified"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -536,8 +633,8 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 26 | exec-server client reconnect + noise relay | blocked-live | clatter Noise crypto is host injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 27 | http-client proxy/TLS/cookie decisions | 真不同 | reqwest transport is host injection | source+binary: known deviation "reqwest transport is host injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 28 | outbound proxy resolution + NO_PROXY | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 29 | websocket frame codec + close codes | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 30 | spawn env/PATH/wait-status | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 29 | websocket frame codec + close codes | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 30 | spawn env/PATH/wait-status | 一致 | none-known | pass4: exec handler wired; signal 128+sig, PATH resolution, spawn-failure pipe selftest (round1) + probe exit codes match oracle |
 | 31 | image resize/encode/sanitizer | 真不同 | codec byte-identity unverified | source+binary: known deviation "codec byte-identity unverified"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 32 | plugin bundle pack/unpack + manifest | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 33 | tar/gzip codec + signature verify | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
@@ -549,7 +646,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 39 | unified_exec + guardian goldens | 真不同 | oracle-skew | golden: upstream .snap total 1991, core/tests/suite 241 (recount); oracle 0.164.0-alpha.9 predates 52baeae |
 | 40 | git/npm marketplace execution | blocked-live | process execution is host injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 41 | powershell parser oracle lowering | blocked-live | test-only upstream | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 42 | stream-parser hidden tags + plan blocks | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 42 | stream-parser hidden tags + plan blocks | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 43 | template parse/render errors | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 44 | MCP result truncation preview | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 45 | mixed output boundaries + omission notices | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
@@ -578,7 +675,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 68 | network domain effective entries | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 69 | environment network policy wire shape | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
 | 70 | cargo-bin env + runfiles resolution | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 71 | git root discovery capacity + join | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 71 | git root discovery capacity + join | 一致 | none-known | pass4: git_repo_root ancestor .git probe implemented in codex_git_process_effect, selftest real repo |
 | 72 | json-equality structural compare | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 73 | sandbox summary labels | 版本漂移 | oracle-skew | oracle 0.164.0-alpha.9 vs source 52baeae; occx follows source (help/completion byte diffs proven source-side, e.g. agents/-c wording) |
 | 74 | process hardening plan + exit codes | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -609,10 +706,10 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 99 | live effect wiring end to end | 真不同 | integrator-owned | source+binary: known deviation "integrator-owned"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 100 | git tooling error wording | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 101 | git process spawn/kill-tree/timeout | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 102 | git operations argv + 128 mapping | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 102 | git operations argv + 128 mapping | 一致 | none-known | pass4: run_git argv prefixes + 128 mapping implemented (ensure/resolve_head), selftest real repo incl. outside/unborn |
 | 103 | decode git path ansi-c gate | 真不同 | gix-oracle | source+binary: known deviation "gix-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 104 | git config override env encoding | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 105 | merge base upstream-ahead preference | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 105 | merge base upstream-ahead preference | 一致 | none-known | pass4: merge_base_with_head order implemented, selftest merge-base self |
 | 106 | porcelain v2 worktree status parse | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 107 | git status run sharing + probe dirs | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 108 | fsmonitor override detection | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -620,10 +717,10 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 110 | linked worktree cwd discovery | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 111 | git trust checkout discovery | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 112 | git trust worktree validation | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 113 | collect git info partial probes | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 114 | git head state missing vs unavailable | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 113 | collect git info partial probes | 一致 | none-known | pass4: collect_git_info partial probes implemented, selftest branch/hash |
+| 114 | git head state missing vs unavailable | 一致 | none-known | pass4: get_head_state commit/missing(unborn)/unavailable implemented + selftest all three |
 | 115 | canonicalize git remote url | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 116 | recent commits log parse | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 116 | recent commits log parse | 一致 | none-known | pass4: recent_commits gate+parse implemented, selftest subject |
 | 117 | default branch + branch ancestry | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 118 | closest remote sha + diff to remote | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 119 | remote urls config parse + publish | 真不同 | sanitizer-oracle | source+binary: known deviation "sanitizer-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -642,7 +739,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 132 | metadata batch bounds + fallback order | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 133 | nfs detection linux/macos | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 134 | local logs dir deferred init lock | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 135 | environment accessor key + watch gate | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 135 | environment accessor key + watch gate | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 136 | ansi tab expansion + line warning | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 137 | ansi parse error panic wording | 真不同 | oracle-injected | source+binary: known deviation "oracle-injected"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 138 | thread context id allocation | 真不同 | uuid-oracle | source+binary: known deviation "uuid-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -650,8 +747,8 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 140 | headers helper shell command shape | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 141 | headers helper bounds + error wording | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 142 | headers parse duplicates + sensitivity | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 143 | milestone watch one-shot claim | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 144 | milestone registration take-once | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 143 | milestone watch one-shot claim | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 144 | milestone registration take-once | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 145 | diagnostics gauge register-once + saturate | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 146 | diagnostics linux process snapshot | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 147 | build info from_version + display | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
@@ -666,22 +763,22 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 156 | answered question envelope + fallback | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 157 | recap prompt byte budget | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 158 | side conversation policy + boundary | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 159 | plugin framing length-delimited codec | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 159 | plugin framing length-delimited codec | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 160 | plugin protocol packet serde | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 161 | plugin process spawn + handshake | blocked-live | host-injection | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 162 | plugin close report + stderr tail | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 163 | execpolicy decision parse + order | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 164 | execpolicy prefix match alts + canonical | 真不同 | unicode-fold-approx | source+binary: known deviation "unicode-fold-approx"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 165 | execpolicy network host normalization | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 166 | execpolicy evaluation + heuristics fallback | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 167 | execpolicy host executable resolution | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 166 | execpolicy evaluation + heuristics fallback | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 167 | execpolicy host executable resolution | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 168 | execpolicy allowed prefixes + domains compile | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 169 | execpolicy preserves managed requirements | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 170 | execpolicy parser builtins validation order | 真不同 | starlark-oracle | source+binary: known deviation "starlark-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 171 | execpolicy example validation deferred | 真不同 | starlark-oracle | source+binary: known deviation "starlark-oracle"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 172 | execpolicy amend line rendering + dedupe | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 173 | execpolicy sandbox migration strip | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
-| 174 | execpolicy check CLI JSON output | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 174 | execpolicy check CLI JSON output | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 175 | blake3 empty and abc vectors | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 176 | blake3 xof long output | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 177 | blake3 keyed hash | 真不同 | key-presence-only | source+binary: known deviation "key-presence-only"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -744,7 +841,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 234 | mcp full value regex wrap | 一致 | none-known | source vs upstream consumers; regex-syntax 0.8.8/regex-lite 0.1.8 pins; look-around wording verbatim in codex_regex_unicode_syntax_body |
 | 235 | marketplace host pattern compile | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 236 | git apply patterns full grammar | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 237 | effect wiring git spawn | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 237 | effect wiring git spawn | 一致 | none-known | pass4: git spawn effect landed (own process group, env scrub, timeout kill-tree), selftest real repo |
 | 238 | effect wiring filesystem notify | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 239 | effect wiring http tls proxy | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 240 | effect wiring sqlite goals | 真不同 | host-injection | source+binary: known deviation "host-injection"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
@@ -759,20 +856,20 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 249 | nucleo unicode table verify | 真不同 | table-verify | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |
 | 250 | sqlite config equality ignores operational state | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 251 | sqlite validate log dir sidecar conflict | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 252 | sqlite nfs probe caching and error swallow | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 252 | sqlite nfs probe caching and error swallow | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 253 | sqlite runtime and reclamation paths | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 254 | sqlite open runtime ordering and init error | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 254 | sqlite open runtime ordering and init error | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 255 | sqlite in-memory pool shape | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 256 | sqlite read-only and legacy cleanup pools | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 257 | sqlite quick check claim once and classify | blocked-live | table-verify | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 258 | sqlite corruption backup rebuild gate | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 259 | sqlite nfs migration lock retry deadline | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 260 | sqlite nfs migration path set and failure wording | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 261 | sqlite private directory and file checks | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 262 | sqlite private pool policy export nfs read | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 258 | sqlite corruption backup rebuild gate | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 259 | sqlite nfs migration lock retry deadline | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 260 | sqlite nfs migration path set and failure wording | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 261 | sqlite private directory and file checks | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 262 | sqlite private pool policy export nfs read | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 263 | sqlite macos acl deny-only and no-entries | blocked-live | oracle-injected | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 264 | sqlite busy extended codes and retry delays | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 265 | sqlite begin immediate and returning write | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 264 | sqlite busy extended codes and retry delays | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 265 | sqlite begin immediate and returning write | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 266 | sqlite migrations ignore missing and checksum | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 267 | sqlite migration line ending checksum | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 268 | sqlite recency version repair | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
@@ -791,101 +888,101 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 281 | v8 value serialize paths and number precision | 真不同 | wording-verify | source+binary: known deviation "wording-verify"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 282 | v8 utf16 lossy surrogate handling | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 283 | v8 image scheme gate and detail precedence | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 284 | spawn event log replay bounds | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 285 | spawn event seq and retained length | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 286 | spawn receiver replay before live lagged | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 287 | spawn backend start gate ordering | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 288 | spawn trait defaults graceful abandon prewarm | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 289 | socket private directory mode repair | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 284 | spawn event log replay bounds | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 285 | spawn event seq and retained length | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 286 | spawn receiver replay before live lagged | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 287 | spawn backend start gate ordering | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 288 | spawn trait defaults graceful abandon prewarm | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 289 | socket private directory mode repair | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 290 | socket stale path unix windows split | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 291 | socket connect canonicalize retry | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 292 | elicitation capability projection | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 293 | elicitation dispatch order | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 294 | elicitation early cancellation saturation | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 295 | elicitation create race priority | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 296 | elicitation restore context meta | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 297 | elicitation form parsing | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 298 | elicitation result modern vs legacy | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 291 | socket connect canonicalize retry | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 292 | elicitation capability projection | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 293 | elicitation dispatch order | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 294 | elicitation early cancellation saturation | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 295 | elicitation create race priority | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 296 | elicitation restore context meta | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 297 | elicitation form parsing | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 298 | elicitation result modern vs legacy | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 299 | logging handler notifications | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 300 | resource page and codex apps listing | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 301 | event stream recv and cancel | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 300 | resource page and codex apps listing | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 301 | event stream recv and cancel | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 302 | resource origin bounds and checkpoint | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 303 | resource origin remember and annotate | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 304 | resource origin observe and rollback | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 305 | origin read gates and meta | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 306 | event opener auth matching | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 307 | http adapter error wordings | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 308 | http post preparation and headers | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 309 | http post early status gates | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 310 | http transient retry and task poll | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 311 | http discovery rejection matrix | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 312 | http rejection classification | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 313 | legacy discovery fallback translation | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 314 | http body preview and collect cap | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 315 | sse event size limit | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 316 | http get stream and delete session | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 317 | same origin redirect hops | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 318 | www authenticate insufficient scope | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 319 | www authenticate discovery pinning | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 306 | event opener auth matching | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 307 | http adapter error wordings | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 308 | http post preparation and headers | 一致 | none-known | pass4: HTTP POST preparation/headers wire-identical to oracle probe (accept/content-type/session/protocol-version/UA); _meta progressToken is session-owned |
+| 309 | http post early status gates | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 310 | http transient retry and task poll | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 311 | http discovery rejection matrix | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 312 | http rejection classification | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 313 | legacy discovery fallback translation | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 314 | http body preview and collect cap | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 315 | sse event size limit | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 316 | http get stream and delete session | 一致 | none-known | pass4: GET stream probe + DELETE session (405 tolerated) implemented, wire probe matches oracle sequence |
+| 317 | same origin redirect hops | 一致 | none-known | pass4: same-origin redirect resolution implemented, cross-origin refused; unit selftest |
+| 318 | www authenticate insufficient scope | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 319 | www authenticate discovery pinning | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 320 | client capability projection | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 321 | tool request meta hook gates | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 322 | client catalog notification refresh | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 323 | client catalog hard refresh and admission | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 322 | client catalog notification refresh | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 323 | client catalog hard refresh and admission | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 324 | catalog equality ordering | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 325 | tool catalog cache acceptance and ttl | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 326 | tool catalog cache generations | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
 | 327 | tool catalog cache identity vetoes | 真不同 | fingerprint-verify | source+binary: known deviation "fingerprint-verify"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 328 | mcp server key identity | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 329 | oauth storage disabled gate | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 330 | stored token usability and status | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 331 | expiry computation and normalization | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 332 | store policy resolution fallback | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 333 | snapshot contention and reload | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 329 | oauth storage disabled gate | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 330 | stored token usability and status | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 331 | expiry computation and normalization | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 332 | store policy resolution fallback | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 333 | snapshot contention and reload | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 334 | keyring direct and secrets plans | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 335 | save fallback and delete tolerance | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 336 | fallback file matching and removal | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 337 | fallback file write plan | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 335 | save fallback and delete tolerance | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 336 | fallback file matching and removal | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 337 | fallback file write plan | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 338 | store key and secret name derivation | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 339 | persistor guard and persist decision | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 340 | coordinated credential store guard | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 341 | legacy refresh transaction | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 342 | runtime call with auth retry | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 343 | aggregate and refresh locks | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 344 | issuer binding endpoints and refresh | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 345 | enterprise generation file | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 346 | stored ema subject and pinning | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 347 | refresh telemetry outcome | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 348 | auth status determination | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 349 | provider error display | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 350 | discovery error sanitization | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 339 | persistor guard and persist decision | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 340 | coordinated credential store guard | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 341 | legacy refresh transaction | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 342 | runtime call with auth retry | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 343 | aggregate and refresh locks | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 344 | issuer binding endpoints and refresh | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 345 | enterprise generation file | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 346 | stored ema subject and pinning | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 347 | refresh telemetry outcome | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 348 | auth status determination | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 349 | provider error display | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 350 | discovery error sanitization | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 351 | callback mode and callback id | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 352 | client credentials resolution | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 352 | client credentials resolution | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 353 | client registration cimd decision | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 354 | metadata discovery scopes | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 355 | callback parse outcomes | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 356 | redirect and bind resolution | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 355 | callback parse outcomes | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 356 | redirect and bind resolution | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 357 | login flow construction order | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 358 | login completion messages | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 359 | callback input validation | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 358 | login completion messages | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 359 | callback input validation | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 360 | oauth http adapter policy | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 361 | ema failure taxonomy display | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 362 | ema client auth resolution | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 363 | ema endpoint and resource policy | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 364 | oidc assertion binding | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 361 | ema failure taxonomy display | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 362 | ema client auth resolution | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 363 | ema endpoint and resource policy | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 364 | oidc assertion binding | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 365 | id-jag exchange order and scopes | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 366 | ema resource discovery | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
-| 367 | ema authorization server selection | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 368 | ema idp identity resolution | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
-| 369 | ema authenticated http client | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 367 | ema authorization server selection | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 368 | ema idp identity resolution | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
+| 369 | ema authenticated http client | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 370 | enterprise login staged commit | blocked-live | none-known | needs live/platform/external effect not mockable in isolation (windows/macOS/keyring/browser-IdP/QUIC/V8/powershell/no-pwsh); source body transcribed, no live run |
 | 371 | enterprise url and body stripping | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 372 | codex-mcp ema account and token source | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 372 | codex-mcp ema account and token source | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 373 | tree-sitter bash node-types byte diff | 真不同 | table-data-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 374 | tree-sitter powershell node-types byte diff | blocked-live | table-data-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 375 | tree-sitter bash LR table extraction | 真不同 | table-data-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 376 | tree-sitter powershell LR table extraction | blocked-live | table-data-not-vendored | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
 | 377 | tree-sitter consumer kind inventory | 真不同 | none-known | source: no parser.c/node-types.json in codex or ococ tree (find=0); pins bash 0.25.1/powershell 0.26.4 |
-| 378 | apply-patch query capture parity | 真不同 | none-known | binary: occx main execution not wired (vertical-slice exit 1) / effect wiring pending; source body present, end-to-end diff vs oracle |
+| 378 | apply-patch query capture parity | 真不同 | none-known | pass4: turn-path root wiring landed, this surface still not reached end-to-end (CLI subcommand rc1 / root / host-owned); source body present |
 | 379 | unicode property range tables | 真不同 | major-block-transcription | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
 | 380 | unicode fold and grapheme tables | 真不同 | widened-table-transcription | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
 | 381 | unicode width tables | 真不同 | two-pins | source: major-block/widened tables vs regex-syntax 0.8.8/unicode-segmentation 1.12.0/unicode-width 0.1.14+0.2.1, byte tables not vendored |
@@ -895,3 +992,10 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 | 385 | miniz deflate byte identity | 真不同 | probe-order-internal | source: codex_deflate_miniz_body byte-identity not claimed, probe-order internal; pins flate2 1.1.8/miniz_oxide 0.8.9 |
 | 386 | legacy fields regeneration diff | 一致 | none-known | byte-verify: regen 295=295 missing/extra/drift empty (2026-12-23 run) |
 | 387 | owning crate census recount | 一致 | none-known | source recount vs COVERAGE census (14 crate rows); pins verified in Cargo.lock |
+| 388 | MCP result content-items conversion | 真不同 | output-shape | pass4 probe: oracle function_call_output is input_text content items (wall-time item + body item), occx plain text; turn-layer conversion not in partition dispatch output |
+| 389 | multi_agent_v1 + web_search exposure | 真不同 | assembly-missing | pass4 probe: oracle tools include multi_agent_v1 namespace + web_search hosted spec; assembly registers neither (handlers transcribed, session/host effects missing) |
+| 390 | request_user_input root gate in exec | 真不同 | root-owned | pass4: assembly registers message_user/request_user_input with oracle unavailable-in-Default wording, root sets enabled=interactive so exec hides it (unsupported call) |
+| 391 | goals root thread/store + sqlite persistence | 真不同 | root-owned | pass4: goals tools registered (goals namespace per source; oracle plain = drift), in-memory store; root must pass goal_thread_id+store, sqlite state DB not wired |
+| 392 | HTTP standalone GET stream notifications | 真不同 | sync-client | pass4: GET issued + bounded header wait then closed; server-initiated notifications on standalone stream not received (POST SSE still carries them) |
+| 393 | https MCP TLS transport | 真不同 | host-injection | pass4: http MCP effect landed; https fails explicitly (TLS is reqwest host injection), no silent downgrade |
+| 394 | MCP _meta progressToken/call metadata | 真不同 | session-owned | pass4 wire probe: oracle tools/list+call carry _meta progressToken/callId/turn-metadata; occx sends none (root/session injection point missing in assembly host) |

@@ -38,6 +38,8 @@ module Extra = Codex_plan_view_image_context_tools
 module Mcp = Codex_mcp_tools
 module Dispatch = Codex_mcp_dispatch
 module Stdio = Codex_mcp_stdio_client
+module Http = Codex_mcp_http_client
+module Goals = Codex_goals
 
 (* ---- MCP approval mode (config AppToolApproval) ---- *)
 
@@ -94,9 +96,8 @@ let requires_mcp_tool_approval_for_mode annotations = function
   | Writes -> annotations.read_only_hint <> Some true
   | Approve -> false
 
-(* ---- MCP server input (plain shape of config McpServerConfig
-   stdio transport; HTTP transport is reported as a startup
-   error until the rmcp HTTP effect lands in this partition) ---- *)
+(* ---- MCP server input (plain shape of config McpServerConfig:
+   stdio transport via command, streamable-HTTP via url) ---- *)
 
 type mcp_server_input = {
   name : string;
@@ -106,6 +107,9 @@ type mcp_server_input = {
   env_var_names : string list;
   cwd : string option;
   url : string option;
+  http_headers : (string * string) list;
+  env_http_headers : (string * string) list;
+  bearer_token_env_var : string option;
   enabled : bool;
   required : bool;
   startup_timeout_secs : int option;
@@ -126,6 +130,9 @@ let mcp_server_input ~name () =
     env_var_names = [];
     cwd = None;
     url = None;
+    http_headers = [];
+    env_http_headers = [];
+    bearer_token_env_var = None;
     enabled = true;
     required = false;
     startup_timeout_secs = None;
@@ -179,8 +186,24 @@ type host = {
   apply_patch_enabled : bool;
   view_image_enabled : bool;
   request_user_input_enabled : bool;
+  (* request_user_input_available_modes (tools/tool_config.rs):
+     Plan only unless the DefaultModeRequestUserInput feature
+     adds Default; drives the spec description and the
+     unavailable-in-mode rejection *)
+  request_user_input_available_modes : Extra.mode_kind list;
   request_permissions_enabled : bool;
   in_plan_mode : bool;
+  (* model_info.supports_image_detail_original
+     (tools/image_detail.rs can_request_original_image_detail) *)
+  can_request_original_image_detail : bool;
+  (* ext/goal tools (Feature::Goals, stable, default on):
+     the root supplies the persistent thread id and the
+     goal store (state DB upstream); an empty thread id is
+     the ephemeral case and execution is refused with the
+     upstream wording *)
+  goals_enabled : bool;
+  goal_thread_id : string;
+  goal_store : Goals.store;
   exec_options : Exec.exec_command_handler_options;
   (* MCP tools deferred behind tool_search when true
      (can_defer_tools); direct otherwise *)
@@ -209,12 +232,27 @@ let default_host ~cwd =
     shell_enabled = true;
     unified_exec = true;
     one_shot_exec = false;
-    update_plan_enabled = true;
-    apply_patch_enabled = true;
+    (* spec_plan.rs gates with upstream zero-config defaults:
+       update_plan only when [tools.update_plan] enabled=true
+       (resolve_update_plan_enabled is_some_and), apply_patch
+       only when model_info.apply_patch_tool_type.is_some()
+       (unknown model -> absent), request_user_input on unless
+       [tools.experimental_request_user_input] enabled=false
+       (resolve_..._enabled is_none_or).  The root flips these
+       from config/model info; differential probe 2026-12-24
+       showed the previous all-on defaults over-exposed
+       update_plan/apply_patch and hid request_user_input. *)
+    update_plan_enabled = false;
+    apply_patch_enabled = false;
     view_image_enabled = true;
-    request_user_input_enabled = false;
+    request_user_input_enabled = true;
+    request_user_input_available_modes = [ Extra.Plan_mode ];
     request_permissions_enabled = false;
     in_plan_mode = false;
+    can_request_original_image_detail = false;
+    goals_enabled = true;
+    goal_thread_id = "";
+    goal_store = Goals.create_store ();
     exec_options =
       { Exec.default_exec_command_options with allow_tty = true };
     defer_mcp_tools = false;
@@ -370,7 +408,8 @@ let view_image_handler host : Registry.handler =
     spec =
       Extra.create_view_image_tool
         {
-          Extra.can_request_original_image_detail = true;
+          Extra.can_request_original_image_detail =
+            host.can_request_original_image_detail;
           unified_image_budget = false;
           environment_id_description = None;
         };
@@ -418,34 +457,59 @@ let view_image_handler host : Registry.handler =
         | _ -> Error Extra.view_image_unsupported_payload_message);
   }
 
-let request_user_input_handler _host ask : Registry.handler =
+(* request_user_input.rs: namespaced under message_user,
+   unavailable outside the available modes, and a missing
+   prompt surface cancels with the upstream wording. *)
+let request_user_input_handler host ask : Registry.handler =
   {
-    Registry.tool_name = Spec.plain Extra.request_user_input_tool_name;
+    Registry.tool_name =
+      Spec.namespaced Extra.message_user_namespace
+        Extra.request_user_input_tool_name;
     spec =
       Extra.create_request_user_input_tool
         (Extra.request_user_input_tool_description
-           [ Extra.Plan_mode; Extra.Default_mode ]);
+           host.request_user_input_available_modes);
     supports_parallel_tool_calls = false;
     handle =
       (fun payload ->
         match payload with
         | Registry.Function_payload { arguments } -> (
-            match Codex_request_user_input.parse_tool_args arguments with
-            | Error e -> Error e
-            | Ok args -> (
-                match Extra.normalize_request_user_input_args args with
-                | Error e -> Error e
-                | Ok args -> (
-                    match ask args with
-                    | Error e -> Error e
-                    | Ok answers ->
-                        Ok { Registry.text = answers; success = Some true })))
+            let mode =
+              if host.in_plan_mode then Extra.Plan_mode else Extra.Default_mode
+            in
+            match
+              Extra.request_user_input_unavailable_message mode
+                host.request_user_input_available_modes
+            with
+            | Some message -> Error message
+            | None ->
+              match Codex_request_user_input.parse_tool_args arguments with
+              | Error e -> Error e
+              | Ok args -> (
+                  match Extra.normalize_request_user_input_args args with
+                  | Error e -> Error e
+                  | Ok args -> (
+                      match ask with
+                      | None ->
+                          Error
+                            "request_user_input was cancelled before \
+                             receiving a response"
+                      | Some ask -> (
+                          match ask args with
+                          | Error e -> Error e
+                          | Ok answers ->
+                              Ok
+                                {
+                                  Registry.text = answers;
+                                  success = Some true;
+                                }))))
         | _ -> Error "request_user_input handler received unsupported payload");
   }
 
 let request_permissions_handler _host ask : Registry.handler =
   {
-    Registry.tool_name = Spec.plain "request_permissions";
+    Registry.tool_name =
+      Spec.namespaced Exec.permissions_namespace "request_permissions";
     spec = Exec.create_request_permissions_tool false;
     supports_parallel_tool_calls = false;
     handle =
@@ -462,13 +526,211 @@ let request_permissions_handler _host ask : Registry.handler =
         | _ -> Error Exec.request_permissions_unsupported_payload_message);
   }
 
+(* ---- goal tools (ext/goal/src/tool.rs) ---- *)
+
+let goal_now_ms () = int_of_float (Unix.gettimeofday () *. 1000.0)
+
+let goal_handler host kind : Registry.handler =
+  let name = Goals.goal_tool_name kind in
+  let spec =
+    match kind with
+    | Goals.Get_goal -> Extra.create_get_goal_tool ()
+    | Goals.Create_goal -> Extra.create_create_goal_tool ()
+    | Goals.Update_goal -> Extra.create_update_goal_tool ()
+  in
+  {
+    Registry.tool_name = Spec.namespaced Extra.goals_namespace name;
+    spec;
+    supports_parallel_tool_calls = (kind = Goals.Get_goal);
+    handle =
+      (fun payload ->
+        match payload with
+        | Registry.Function_payload { arguments } ->
+            if host.goal_thread_id = "" then
+              Error "Goal tools require a persistent thread."
+            else
+              let respond goal include_report =
+                Ok
+                  {
+                    Registry.text =
+                      Json.to_string
+                        (Goals.goal_response_json ~include_report goal);
+                    success = Some true;
+                  }
+              in
+              (match kind with
+               | Goals.Get_goal ->
+                   respond
+                     (Goals.get_thread_goal host.goal_store
+                        host.goal_thread_id)
+                     false
+               | Goals.Create_goal -> (
+                   match Json.of_string arguments with
+                   | Error err ->
+                       Error
+                         (Printf.sprintf "failed to parse function arguments: %s"
+                            err)
+                   | Ok json -> (
+                       let objective =
+                         match Json.member "objective" json with
+                         | Some (Json.String objective) ->
+                             String.trim objective
+                         | _ -> ""
+                       in
+                       let token_budget =
+                         match Json.member "token_budget" json with
+                         | Some (Json.Int budget) -> Some budget
+                         | _ -> None
+                       in
+                       if objective = "" then
+                         Error "goal objective must not be empty"
+                       else if String.length objective > 4000 then
+                         Error
+                           "goal objective must be at most 4000 characters"
+                       else if
+                         match token_budget with
+                         | Some budget -> budget <= 0
+                         | None -> false
+                       then Error "goal budgets must be positive when provided"
+                       else
+                         match
+                           Goals.get_thread_goal host.goal_store
+                             host.goal_thread_id
+                         with
+                         | Some existing
+                           when existing.Goals.status <> Goals.Complete ->
+                             Error
+                               "cannot create a new goal because this \
+                                thread has an unfinished goal; complete \
+                                the existing goal first"
+                         | _ ->
+                             let goal =
+                               Goals.replace_thread_goal host.goal_store
+                                 ~thread_id:host.goal_thread_id ~objective
+                                 ~status:Goals.Active ~token_budget
+                                 ~now_ms:(goal_now_ms ())
+                             in
+                             respond (Some goal) false))
+               | Goals.Update_goal -> (
+                   match Json.of_string arguments with
+                   | Error err ->
+                       Error
+                         (Printf.sprintf "failed to parse function arguments: %s"
+                            err)
+                   | Ok json -> (
+                       let status =
+                         match Json.member "status" json with
+                         | Some (Json.String status) ->
+                             Goals.goal_status_of_string status
+                         | _ -> Error "missing status"
+                       in
+                       match status with
+                       | Error err -> Error err
+                       | Ok status
+                         when not
+                                (List.mem status
+                                   [ Goals.Complete; Goals.Blocked; Goals.Paused ])
+                         ->
+                             Error
+                               "update_goal can only mark the existing goal \
+                                complete, blocked, or paused at the user's \
+                                explicit request; resume, budget-limited, \
+                                and usage-limited status changes are \
+                                controlled by the user or system"
+                       | Ok status -> (
+                           match
+                             Goals.update_thread_goal host.goal_store
+                               host.goal_thread_id
+                               {
+                                 Goals.empty_goal_update with
+                                 status = Some status;
+                               }
+                               ~now_ms:(goal_now_ms ())
+                           with
+                           | None ->
+                               Error
+                                 "cannot update goal because this thread \
+                                  has no goal"
+                           | Some goal ->
+                               respond (Some goal) (status = Goals.Complete)))))
+        | _ -> Error (name ^ " handler received unsupported payload"));
+  }
+
 (* ---- MCP catalogue + dispatch wiring ---- *)
+
+type mcp_transport =
+  | Stdio_transport of Stdio.client
+  | Http_transport of Http.client
 
 type connected_server = {
   input : mcp_server_input;
-  client : Stdio.client;
+  transport : mcp_transport;
   tool_timeout_secs : int;
 }
+
+(* Unified transport surface: (result, error text * RPC code) *)
+let transport_request connected ~method_ ~params =
+  match connected.transport with
+  | Stdio_transport client -> (
+      match
+        Stdio.request client ~method_ ~params
+          ~timeout_secs:connected.tool_timeout_secs
+      with
+      | Ok result -> Ok result
+      | Error error ->
+          let code =
+            match error with
+            | Stdio.Protocol_error { code; _ } -> Some code
+            | _ -> None
+          in
+          Error (Stdio.error_to_string error, code))
+  | Http_transport client -> (
+      match
+        Http.request client ~method_ ~params
+          ~timeout_secs:connected.tool_timeout_secs
+      with
+      | Ok result -> Ok result
+      | Error error ->
+          let code =
+            match error with
+            | Http.Protocol_error { code; _ } -> Some code
+            | _ -> None
+          in
+          Error (Http.error_to_string error, code))
+
+let transport_call_tool connected ~name ~arguments =
+  match connected.transport with
+  | Stdio_transport client -> (
+      match
+        Stdio.call_tool client ~name ~arguments
+          ~timeout_secs:connected.tool_timeout_secs ()
+      with
+      | Ok result -> Ok result
+      | Error error ->
+          let code =
+            match error with
+            | Stdio.Protocol_error { code; _ } -> Some code
+            | _ -> None
+          in
+          Error (Stdio.error_to_string error, code))
+  | Http_transport client -> (
+      match
+        Http.call_tool client ~name ~arguments
+          ~timeout_secs:connected.tool_timeout_secs ()
+      with
+      | Ok result -> Ok result
+      | Error error ->
+          let code =
+            match error with
+            | Http.Protocol_error { code; _ } -> Some code
+            | _ -> None
+          in
+          Error (Http.error_to_string error, code))
+
+let transport_terminate connected =
+  match connected.transport with
+  | Stdio_transport client -> Stdio.terminate client
+  | Http_transport client -> Http.terminate client
 
 type assembly = {
   registry : Registry.registry;
@@ -550,17 +812,11 @@ let mcp_dispatch_host host connected annotations approval_mode : Dispatch.host =
           | None -> tool_input
         in
         match
-          Stdio.call_tool connected.client ~name:invocation.Dispatch.tool
-            ~arguments ~timeout_secs:connected.tool_timeout_secs ()
+          transport_call_tool connected ~name:invocation.Dispatch.tool
+            ~arguments
         with
         | Ok result -> Ok result
-        | Error error ->
-            let code =
-              match error with
-              | Stdio.Protocol_error { code; _ } -> Some code
-              | _ -> None
-            in
-            Error (`Transport (Stdio.error_to_string error, code)));
+        | Error (message, code) -> Error (`Transport (message, code)));
     notify_started = host.on_mcp_started;
     notify_completed = host.on_mcp_completed;
     notify_skip =
@@ -584,12 +840,9 @@ let resource_host connected_servers : Dispatch.resource_host =
       connected_servers
   in
   let request connected ~method_ ~params =
-    match
-      Stdio.request connected.client ~method_ ~params
-        ~timeout_secs:connected.tool_timeout_secs
-    with
+    match transport_request connected ~method_ ~params with
     | Ok result -> Ok result
-    | Error error -> Error (Stdio.error_to_string error)
+    | Error (message, _) -> Error message
   in
   let cursor_params cursor =
     match cursor with
@@ -749,77 +1002,101 @@ let build host =
     if host.unified_exec && not host.one_shot_exec then
       Registry.register_trusted registry (write_stdin_handler manager)
   end;
-  (* connect MCP stdio servers, catalogue tools across all
-     servers before normalizing names (collision hashing is
-     catalogue-wide upstream) *)
+  (* connect MCP servers (stdio command or streamable-HTTP
+     url), catalogue tools across all servers before
+     normalizing names (collision hashing is catalogue-wide
+     upstream) *)
   let startup_errors = ref [] in
   let connected = ref [] in
   let catalogue = ref [] in
   List.iter
     (fun server ->
       if server.enabled then
-        match (server.program, server.url) with
-        | Some program, _ -> (
-            let config =
-              Stdio.server_config ~program ~args:server.args ?env:server.env
-                ~env_var_names:server.env_var_names ?cwd:server.cwd ()
+        let startup_timeout_secs =
+          Option.value server.startup_timeout_secs
+            ~default:Codex_mcp_rmcp.default_startup_timeout_secs
+        in
+        let tool_timeout_secs =
+          Option.value server.tool_timeout_secs
+            ~default:Codex_mcp_rmcp.default_tool_timeout_secs
+        in
+        let connect_result =
+          match (server.program, server.url) with
+          | Some program, _ -> (
+              let config =
+                Stdio.server_config ~program ~args:server.args ?env:server.env
+                  ~env_var_names:server.env_var_names ?cwd:server.cwd ()
+              in
+              match
+                Stdio.connect ~startup_timeout_secs
+                  ~client_version:host.client_version
+                  ~on_notification:(host.on_mcp_notification server.name)
+                  ~on_server_request:(host.on_mcp_server_request server.name)
+                  ~on_stderr_line:(host.on_mcp_stderr_line server.name)
+                  config
+              with
+              | Ok client -> Ok (Stdio_transport client)
+              | Error error -> Error (Stdio.error_to_string error))
+          | None, Some url -> (
+              let config =
+                Http.server_config ~url ~http_headers:server.http_headers
+                  ~env_http_headers:server.env_http_headers
+                  ?bearer_token_env_var:server.bearer_token_env_var ()
+              in
+              match
+                Http.connect ~startup_timeout_secs
+                  ~client_version:host.client_version
+                  ~on_notification:(host.on_mcp_notification server.name)
+                  ~on_server_request:(host.on_mcp_server_request server.name)
+                  config
+              with
+              | Ok client -> Ok (Http_transport client)
+              | Error error -> Error (Http.error_to_string error))
+          | None, None ->
+              Error "MCP server has neither command nor url"
+        in
+        match connect_result with
+        | Error message ->
+            startup_errors := (server.name, message) :: !startup_errors
+        | Ok transport -> (
+            let entry = { input = server; transport; tool_timeout_secs } in
+            let list_result =
+              match transport with
+              | Stdio_transport client -> (
+                  match
+                    Stdio.list_tools client ~timeout_secs:tool_timeout_secs ()
+                  with
+                  | Ok entries -> Ok entries
+                  | Error error -> Error (Stdio.error_to_string error))
+              | Http_transport client -> (
+                  match
+                    Http.list_tools client ~timeout_secs:tool_timeout_secs ()
+                  with
+                  | Ok entries -> Ok entries
+                  | Error error -> Error (Http.error_to_string error))
             in
-            let startup_timeout_secs =
-              Option.value server.startup_timeout_secs
-                ~default:Codex_mcp_rmcp.default_startup_timeout_secs
-            in
-            let tool_timeout_secs =
-              Option.value server.tool_timeout_secs
-                ~default:Codex_mcp_rmcp.default_tool_timeout_secs
-            in
-            match
-              Stdio.connect ~startup_timeout_secs
-                ~client_version:host.client_version
-                ~on_notification:(host.on_mcp_notification server.name)
-                ~on_server_request:(host.on_mcp_server_request server.name)
-                ~on_stderr_line:(host.on_mcp_stderr_line server.name)
-                config
-            with
-            | Error error ->
-                startup_errors :=
-                  (server.name, Stdio.error_to_string error) :: !startup_errors
-            | Ok client -> (
-                match Stdio.list_tools client ~timeout_secs:tool_timeout_secs () with
-                | Error error ->
-                    Stdio.terminate client;
-                    startup_errors :=
-                      (server.name, Stdio.error_to_string error)
-                      :: !startup_errors
-                | Ok entries ->
-                    let entry =
-                      { input = server; client; tool_timeout_secs }
-                    in
-                    connected := entry :: !connected;
-                    List.iter
-                      (fun json ->
-                        match tool_info_of_list_entry server json with
-                        | Some (info, annotations, title) ->
-                            if
-                              Mcp.filter_allows
-                                {
-                                  Mcp.enabled = server.enabled_tools;
-                                  disabled = server.disabled_tools;
-                                }
-                                info.Mcp.raw_tool_name
-                            then
-                              catalogue :=
-                                (entry, info, annotations, title) :: !catalogue
-                        | None -> ())
-                      entries))
-        | None, Some _url ->
-            startup_errors :=
-              ( server.name,
-                "HTTP MCP transport is not wired in the tools partition yet" )
-              :: !startup_errors
-        | None, None ->
-            startup_errors :=
-              (server.name, "MCP server has neither command nor url")
-              :: !startup_errors)
+            match list_result with
+            | Error message ->
+                transport_terminate entry;
+                startup_errors := (server.name, message) :: !startup_errors
+            | Ok entries ->
+                connected := entry :: !connected;
+                List.iter
+                  (fun json ->
+                    match tool_info_of_list_entry server json with
+                    | Some (info, annotations, title) ->
+                        if
+                          Mcp.filter_allows
+                            {
+                              Mcp.enabled = server.enabled_tools;
+                              disabled = server.disabled_tools;
+                            }
+                            info.Mcp.raw_tool_name
+                        then
+                          catalogue :=
+                            (entry, info, annotations, title) :: !catalogue
+                    | None -> ())
+                  entries))
     host.mcp_servers;
   let connected = List.rev !connected in
   let catalogue = List.rev !catalogue in
@@ -846,6 +1123,23 @@ let build host =
         | None -> None)
       normalized
   in
+  (* spec_plan.rs registration order: shell, MCP resources,
+     core utility, collaboration, then MCP tools, then
+     extension tools (goals), tool_search last *)
+  if connected <> [] then register_mcp_resource_tools registry connected;
+  if host.update_plan_enabled then
+    Registry.register_trusted registry (update_plan_handler host);
+  if host.request_user_input_enabled then
+    Registry.register_trusted registry
+      (request_user_input_handler host host.request_user_input);
+  (match (host.request_permissions_enabled, host.request_permissions) with
+   | true, Some ask ->
+       Registry.register_trusted registry (request_permissions_handler host ask)
+   | _ -> ());
+  if host.apply_patch_enabled then
+    Registry.register_runtime_trusted registry (apply_patch_runtime host);
+  if host.view_image_enabled then
+    Registry.register_trusted registry (view_image_handler host);
   List.iter
     (fun (entry, info, annotations, title) ->
       let definition =
@@ -871,21 +1165,10 @@ let build host =
       in
       ignore (Registry.register_runtime_external registry runtime))
     paired;
-  if connected <> [] then register_mcp_resource_tools registry connected;
-  if host.update_plan_enabled then
-    Registry.register_trusted registry (update_plan_handler host);
-  (match (host.request_user_input_enabled, host.request_user_input) with
-   | true, Some ask ->
-       Registry.register_trusted registry (request_user_input_handler host ask)
-   | _ -> ());
-  (match (host.request_permissions_enabled, host.request_permissions) with
-   | true, Some ask ->
-       Registry.register_trusted registry (request_permissions_handler host ask)
-   | _ -> ());
-  if host.apply_patch_enabled then
-    Registry.register_runtime_trusted registry (apply_patch_runtime host);
-  if host.view_image_enabled then
-    Registry.register_trusted registry (view_image_handler host);
+  if host.goals_enabled then
+    List.iter
+      (fun kind -> Registry.register_trusted registry (goal_handler host kind))
+      [ Goals.Get_goal; Goals.Create_goal; Goals.Update_goal ];
   if host.defer_mcp_tools && paired <> [] then
     Registry.register_tool_search registry
       ~source_listing:Extra.Include;
@@ -900,7 +1183,7 @@ let build host =
         if not !closed then begin
           closed := true;
           List.iter
-            (fun entry -> Stdio.terminate entry.client)
+            (fun entry -> transport_terminate entry)
             connected
         end);
   }
@@ -1000,51 +1283,61 @@ let tools_json_text assembly =
 let tool_names assembly =
   List.map Spec.tool_name_to_string (Registry.tool_names assembly.registry)
 
-(* Resolve a model-supplied name to a registered tool.
-   Accepts: exact plain name, namespace+name, flat
-   namespace__name / namespace+name (legacy mcp__server__tool),
-   and a bare callable name when it is unambiguous. *)
+(* Resolve a model-supplied name to a registered tool,
+   router.rs build_tool_call: the (namespace, name) pair with
+   the default namespace filled in, plus the alternate-
+   namespace retry for request tools (message_user /
+   permissions) and MCP resource tools (mcp_utils) when the
+   primary name is unregistered and the alternate is trusted.
+   Flat mcp__server__tool names are NOT resolved (oracle
+   probe 2026-12-24: "unsupported call: mcp__mock__echo";
+   the previous flat/bare acceptance was over-permissive). *)
+let request_tool_namespace = function
+  | "request_user_input" | "request_user_input_async"
+  | "send_message_to_user_async" ->
+      Some Extra.message_user_namespace
+  | "request_permissions" -> Some Exec.permissions_namespace
+  | _ -> None
+
+let mcp_resource_tool_namespace = function
+  | "list_mcp_resources" | "list_mcp_resource_templates" | "read_mcp_resource"
+    ->
+      Some "mcp_utils"
+  | _ -> None
+
 let resolve_tool_name registry ~namespace ~name =
-  let names = Registry.tool_names registry in
-  let normalized = List.map Spec.with_default_namespace names in
-  let candidates =
-    match namespace with
-    | Some namespace -> [ Spec.namespaced namespace name ]
-    | None ->
-        [
-          Spec.plain name;
-          Spec.namespaced Spec.default_function_namespace name;
-        ]
+  let registered tool_name =
+    Registry.registered_tool registry
+      (Spec.with_default_namespace tool_name)
+    <> None
   in
-  match
-    List.find_opt
-      (fun candidate ->
-        List.mem (Spec.with_default_namespace candidate) normalized)
-      candidates
-  with
-  | Some candidate -> Some candidate
-  | None -> (
-      let flat_matches =
-        List.filter
-          (fun tool_name ->
-            Mcp.flat_tool_name tool_name = name
-            || Mcp.hook_tool_name tool_name = name
-            || (match tool_name.Spec.namespace with
-                | Some namespace ->
-                    namespace ^ "__" ^ tool_name.Spec.name = name
-                | None -> false))
-          names
-      in
-      match flat_matches with
-      | [ tool_name ] -> Some tool_name
-      | _ -> (
-          match
-            List.filter
-              (fun (tool_name : Spec.tool_name) -> tool_name.Spec.name = name)
-              names
-          with
-          | [ tool_name ] -> Some tool_name
-          | _ -> None))
+  let primary =
+    Spec.with_default_namespace
+      (match namespace with
+       | Some namespace -> Spec.namespaced namespace name
+       | None -> Spec.plain name)
+  in
+  if registered primary then Some primary
+  else
+    let alternate =
+      if Spec.is_default_namespace primary then
+        match
+          match request_tool_namespace name with
+          | Some namespace -> Some namespace
+          | None -> mcp_resource_tool_namespace name
+        with
+        | Some namespace -> Some (Spec.namespaced namespace name)
+        | None -> None
+      else
+        match mcp_resource_tool_namespace name with
+        | Some resource_namespace
+          when primary.Spec.namespace = Some resource_namespace ->
+            Some (Spec.with_default_namespace (Spec.plain name))
+        | _ -> None
+    in
+    match alternate with
+    | Some alternate when registered alternate -> Some alternate
+    | _ -> None
 
 type model_call = {
   call_id : string;
@@ -1087,7 +1380,10 @@ let dispatch_model_call_result assembly call =
       in
       Error
         (Registry.unsupported_tool_call_message
-           (Registry.Function_payload { arguments = call.arguments })
+           (match call.custom_input with
+            | Some input -> Registry.Custom_payload { input }
+            | None ->
+                Registry.Function_payload { arguments = call.arguments })
            tool_name)
   | Some tool_name ->
       let payload = payload_for_call assembly.registry tool_name call in

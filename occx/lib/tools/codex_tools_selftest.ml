@@ -563,20 +563,20 @@ let () =
      while IFS= read -r line; do\n\
      \  case \"$line\" in\n\
      \    *'\"method\":\"initialize\"'*)\n\
-     \      echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"mock\",\"version\":\"1\"}}}' ;;\n\
+     \      echo '{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"mock\",\"version\":\"1\"}}}' ;;\n\
      \    *'notifications/initialized'*) ;;\n\
      \    *'\"cursor\":\"c2\"'*)\n\
-     \      echo '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[{\"name\":\"second\",\"inputSchema\":{\"type\":\"object\"}}]}}' ;;\n\
+     \      echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"second\",\"inputSchema\":{\"type\":\"object\"}}]}}' ;;\n\
      \    *'\"method\":\"tools/list\"'*)\n\
      \      echo '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\",\"params\":{}}'\n\
-     \      echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"echo\",\"inputSchema\":{\"type\":\"object\"}}],\"nextCursor\":\"c2\"}}' ;;\n\
+     \      echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"echo\",\"inputSchema\":{\"type\":\"object\"}}],\"nextCursor\":\"c2\"}}' ;;\n\
      \    *'\"method\":\"tools/call\"'*)\n\
      \      echo '{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"ping\",\"params\":{}}'\n\
      \      IFS= read -r resp\n\
      \      case \"$resp\" in *'\"id\":99'*) ok=yes;; *) ok=no;; esac\n\
-     \      echo \"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":4,\\\"result\\\":{\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"echo:$ok\\\"}],\\\"structuredContent\\\":{\\\"ok\\\":true},\\\"isError\\\":false}}\" ;;\n\
+     \      echo \"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":3,\\\"result\\\":{\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"echo:$ok\\\"}],\\\"structuredContent\\\":{\\\"ok\\\":true},\\\"isError\\\":false}}\" ;;\n\
      \    *'\"method\":\"ping\"'*)\n\
-     \      echo '{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}' ;;\n\
+     \      echo '{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}' ;;\n\
      \  esac\n\
      done\n";
   close_out oc;
@@ -665,13 +665,78 @@ let () =
   Sys.remove dir;
   Unix.mkdir dir 0o755;
   let host = Assembly.default_host ~cwd:dir in
-  let assembly = Assembly.build host in
+  (* zero-config spec_plan gates: update_plan/apply_patch off
+     (config/model gated upstream), request_user_input on *)
+  let assembly =
+    Assembly.build
+      { host with update_plan_enabled = true; apply_patch_enabled = true }
+  in
   let names = Assembly.tool_names assembly in
   List.iter
     (fun name ->
       check ("assembly registers " ^ name)
         (List.exists (fun n -> contains n name) names))
-    [ "exec_command"; "write_stdin"; "apply_patch"; "update_plan"; "view_image" ];
+    [
+      "exec_command";
+      "write_stdin";
+      "apply_patch";
+      "update_plan";
+      "view_image";
+      "request_user_input";
+    ];
+  let zero = Assembly.build host in
+  let zero_names = Assembly.tool_names zero in
+  check "assembly zero-config hides update_plan"
+    (not (List.exists (fun n -> contains n "update_plan") zero_names));
+  check "assembly zero-config hides apply_patch"
+    (not (List.exists (fun n -> contains n "apply_patch") zero_names));
+  check "assembly zero-config request_user_input unavailable in default"
+    (Assembly.dispatch_model_call zero
+       (Assembly.model_call ~name:"request_user_input"
+          ~arguments:
+            "{\"questions\":[{\"id\":\"q\",\"header\":\"H\",\"question\":\"?\"}]}")
+     = "request_user_input is unavailable in Default mode");
+  check "assembly zero-config view_image has no detail param"
+    (not (contains (Assembly.tools_json_text zero) "\"detail\""));
+  check "assembly goals ephemeral refused"
+    (Assembly.dispatch_model_call zero
+       {
+         (Assembly.model_call ~name:"get_goal" ~arguments:"{}") with
+         namespace = Some "goals";
+       }
+     = "Goal tools require a persistent thread.");
+  zero.Assembly.close ();
+  let goal_host = { host with goal_thread_id = "thread-1" } in
+  let with_goals = Assembly.build goal_host in
+  let goal_call name arguments =
+    Assembly.dispatch_model_call with_goals
+      {
+        (Assembly.model_call ~name ~arguments) with
+        namespace = Some "goals";
+      }
+  in
+  check "assembly get_goal empty"
+    (goal_call "get_goal" "{}"
+     = "{\"goal\":null,\"remainingTokens\":null,\
+        \"completionBudgetReport\":null}");
+  check "assembly create_goal"
+    (contains
+       (goal_call "create_goal"
+          "{\"objective\":\"ship it\",\"token_budget\":100}")
+       "\"status\":\"active\"");
+  check "assembly create_goal unfinished refused"
+    (contains
+       (goal_call "create_goal" "{\"objective\":\"again\"}")
+       "unfinished goal");
+  check "assembly update_goal complete report"
+    (contains
+       (goal_call "update_goal" "{\"status\":\"complete\"}")
+       "Goal complete. Tokens used: 0 of 100 budget (100 remaining).");
+  check "assembly update_goal active refused"
+    (contains
+       (goal_call "update_goal" "{\"status\":\"active\"}")
+       "can only mark");
+  with_goals.Assembly.close ();
   let tools_json = Assembly.tools_json_text assembly in
   check "assembly tools json exec" (contains tools_json "\"exec_command\"");
   check "assembly tools json apply freeform"
@@ -774,7 +839,7 @@ let () =
     (contains (Assembly.tools_json_text with_mcp) "mcp__mock");
   check "assembly mcp namespace merged once"
     (let json = Assembly.tools_json_text with_mcp in
-     let needle = "\"type\":\"namespace\"" in
+     let needle = "\"name\":\"mcp__mock\"" in
      let rec count i acc =
        if i + String.length needle > String.length json then acc
        else if String.sub json i (String.length needle) = needle then
@@ -783,12 +848,11 @@ let () =
      in
      count 0 0 = 1
      && contains json "\"echo\"" && contains json "\"write_thing\"");
-  check "assembly mcp flat dispatch"
-    (contains
-       (Assembly.dispatch_model_call with_mcp
-          (Assembly.model_call ~name:"mcp__mock__echo"
-             ~arguments:"{\"text\":\"hi\"}"))
-       "mcp-ok");
+  check "assembly mcp flat dispatch unsupported (router.rs)"
+    (Assembly.dispatch_model_call with_mcp
+       (Assembly.model_call ~name:"mcp__mock__echo"
+          ~arguments:"{\"text\":\"hi\"}")
+     = "unsupported call: mcp__mock__echo");
   check "assembly mcp readonly no prompt" (!prompts = []);
   check "assembly mcp namespace dispatch"
     (contains
@@ -801,7 +865,11 @@ let () =
   check "assembly mcp write denied by approval"
     (contains
        (Assembly.dispatch_model_call with_mcp
-          (Assembly.model_call ~name:"mcp__mock__write_thing" ~arguments:"{}"))
+          {
+               (Assembly.model_call ~name:"write_thing" ~arguments:"{}")
+               with
+               namespace = Some "mcp__mock";
+             })
        "no-write-approval");
   check "assembly mcp write prompted once"
     (!prompts = [ ("mock", "write_thing") ]);
@@ -829,7 +897,7 @@ let () =
   in
   let deferred_json = Assembly.tools_json_text deferred in
   check "assembly deferred hides mcp"
-    (not (contains deferred_json "\"type\":\"namespace\""));
+    (not (contains deferred_json "\"name\":\"mcp__mock\""));
   check "assembly deferred exposes tool_search"
     (contains deferred_json "tool_search");
   let search_result =
@@ -885,6 +953,382 @@ let () =
        broken
      = [ "broken" ]);
   broken.Assembly.close ()
+
+(* ---- streamable-HTTP MCP transport (fix round 3) ---- *)
+
+let () =
+  let dir = Filename.temp_file "occx-tools-http" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let log_path = Filename.concat dir "http.log" in
+  let port_path = Filename.concat dir "port" in
+  let listen_fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.setsockopt listen_fd Unix.SO_REUSEADDR true;
+  Unix.bind listen_fd (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen listen_fd 16;
+  let port =
+    match Unix.getsockname listen_fd with
+    | Unix.ADDR_INET (_, port) -> port
+    | _ -> 0
+  in
+  let oc = open_out port_path in
+  output_string oc (string_of_int port);
+  close_out oc;
+  (match Unix.fork () with
+   | 0 ->
+       (* mock streamable-HTTP MCP server *)
+       let log line =
+         let oc =
+           open_out_gen [ Open_append; Open_creat ] 0o644 log_path
+         in
+         output_string oc (line ^ "\n");
+         close_out oc
+       in
+       let read_request fd =
+         let buffer = Buffer.create 4096 in
+         let chunk = Bytes.create 4096 in
+         let rec go () =
+           let text = Buffer.contents buffer in
+           let header_end =
+             let rec find i =
+               if i + 3 < String.length text
+                  && String.sub text i 4 = "\r\n\r\n"
+               then Some (i + 4)
+               else if i < String.length text then find (i + 1)
+               else None
+             in
+             find 0
+           in
+           match header_end with
+           | Some body_start ->
+               let head = String.sub text 0 body_start in
+               let content_length =
+                 List.fold_left
+                   (fun acc line ->
+                     let lower = String.lowercase_ascii line in
+                     if
+                       String.length lower > 15
+                       && String.sub lower 0 15 = "content-length:"
+                     then
+                       int_of_string_opt
+                         (String.trim
+                            (String.sub line 15 (String.length line - 15)))
+                       |> Option.value ~default:0
+                     else acc)
+                   0
+                   (String.split_on_char '\n' head)
+               in
+               if String.length text - body_start >= content_length then text
+               else begin
+                 let read = Unix.read fd chunk 0 (Bytes.length chunk) in
+                 if read = 0 then text
+                 else begin
+                   Buffer.add_subbytes buffer chunk 0 read;
+                   go ()
+                 end
+               end
+           | None ->
+               let read = Unix.read fd chunk 0 (Bytes.length chunk) in
+               if read = 0 then text
+               else begin
+                 Buffer.add_subbytes buffer chunk 0 read;
+                 go ()
+               end
+         in
+         go ()
+       in
+       let respond fd status headers body =
+         let text =
+           Printf.sprintf "HTTP/1.1 %d X\r\n%scontent-length: %d\r\n\
+                           connection: close\r\n\r\n%s"
+             status
+             (String.concat ""
+                (List.map
+                   (fun (name, value) -> name ^ ": " ^ value ^ "\r\n")
+                   headers))
+             (String.length body) body
+         in
+         ignore (Unix.write fd (Bytes.of_string text) 0 (String.length text))
+       in
+       let id_of body =
+         match Json.of_string body with
+         | Ok json -> (
+             match Json.member "id" json with
+             | Some (Json.Int n) -> string_of_int n
+             | _ -> "null")
+         | Error _ -> "null"
+       in
+       let rec serve () =
+         let fd, _ = Unix.accept listen_fd in
+         let request = read_request fd in
+         let first_line =
+           match String.split_on_char '\n' request with
+           | line :: _ -> String.trim line
+           | [] -> ""
+         in
+         let session =
+           if contains request "mcp-session-id: sess-1" then "sess-1"
+           else "-"
+         in
+         log (first_line ^ " session=" ^ session);
+         let body =
+           match String.index_opt request '{' with
+           | Some start ->
+               String.sub request start (String.length request - start)
+           | None -> ""
+         in
+         (if contains first_line "DELETE" then
+            respond fd 405 [] ""
+          else if contains body "\"method\":\"initialize\"" then
+            respond fd 200
+              [
+                ("content-type", "application/json");
+                ("mcp-session-id", "sess-1");
+              ]
+              (Printf.sprintf
+                 "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\
+                  \"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\
+                  \"serverInfo\":{\"name\":\"mockhttp\",\"version\":\"1\"}}}"
+                 (id_of body))
+          else if contains body "notifications/initialized" then
+            respond fd 202 [] ""
+          else if contains body "\"method\":\"tools/list\"" then
+            respond fd 200
+              [ ("content-type", "text/event-stream") ]
+              (Printf.sprintf
+                 "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\
+                  \"notifications/progress\",\"params\":{}}\n\n\
+                  event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":%s,\
+                  \"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\
+                  \"Echo text\",\"inputSchema\":{\"type\":\"object\",\
+                  \"properties\":{\"text\":{\"type\":\"string\"}}},\
+                  \"annotations\":{\"readOnlyHint\":true}}]}}\n\n"
+                 (id_of body))
+          else if contains body "\"method\":\"tools/call\"" then
+            if contains body "\"name\":\"ask\"" then
+              respond fd 200
+                [ ("content-type", "text/event-stream") ]
+                (Printf.sprintf
+                   "data: {\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\
+                    \"elicitation/create\",\"params\":{\"message\":\"?\"}}\n\n\
+                    data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\
+                    \"content\":[{\"type\":\"text\",\"text\":\"asked-ok\"}],\
+                    \"isError\":false}}\n\n"
+                   (id_of body))
+            else
+              respond fd 200
+                [ ("content-type", "application/json") ]
+                (Printf.sprintf
+                   "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":\
+                    [{\"type\":\"text\",\"text\":\"http-ok\"}],\
+                    \"isError\":false}}"
+                   (id_of body))
+          else if contains body "\"method\":\"resources/list\"" then
+            respond fd 200
+              [ ("content-type", "application/json") ]
+              (Printf.sprintf
+                 "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resources\":\
+                  [{\"uri\":\"mock://http\",\"name\":\"http\"}]}}"
+                 (id_of body))
+          else if contains body "\"id\":99" then begin
+            log "elicitation-reply";
+            respond fd 202 [] ""
+          end
+          else respond fd 404 [] "not found");
+         Unix.close fd;
+         serve ()
+       in
+       serve ()
+   | pid ->
+       Unix.close listen_fd;
+       let url = Printf.sprintf "http://127.0.0.1:%d/mcp" port in
+       let host = Assembly.default_host ~cwd:dir in
+       let server =
+         {
+           (Assembly.mcp_server_input ~name:"mockhttp" ()) with
+           url = Some url;
+         }
+       in
+       let elicitations = ref [] in
+       let assembly =
+         Assembly.build
+           {
+             host with
+             mcp_servers = [ server ];
+             on_mcp_server_request =
+               (fun _ method_ _params ->
+                 elicitations := method_ :: !elicitations;
+                 Mcp_client.Server_request_result
+                   (Json.Object [ ("action", Json.String "decline") ]));
+           }
+       in
+       check "http mcp no startup errors" (assembly.Assembly.startup_errors = []);
+       check "http mcp tools json namespace"
+         (contains (Assembly.tools_json_text assembly) "mcp__mockhttp");
+       check "http mcp namespace dispatch"
+         (contains
+            (Assembly.dispatch_model_call assembly
+               {
+                 (Assembly.model_call ~name:"echo"
+                    ~arguments:"{\"text\":\"hi\"}")
+                 with
+                 namespace = Some "mcp__mockhttp";
+               })
+            "http-ok");
+       check "http mcp list resources"
+         (contains
+            (Assembly.dispatch_model_call assembly
+               (Assembly.model_call ~name:"list_mcp_resources"
+                  ~arguments:"{}"))
+            "mock://http");
+       (* elicitation server request inside an SSE tools/call *)
+       let module Http = Codex_tools.Codex_mcp_http_client in
+       (match
+          Http.connect
+            (Http.server_config ~url ()
+             |> fun config -> config)
+            ~on_server_request:(fun method_ _ ->
+              elicitations := method_ :: !elicitations;
+              Mcp_client.Server_request_result
+                (Json.Object [ ("action", Json.String "decline") ]))
+        with
+        | Error error ->
+            check ("http direct connect: " ^ Http.error_to_string error) false
+        | Ok client ->
+            check "http session captured" (Http.session_id client = Some "sess-1");
+            (match
+               Http.call_tool client ~name:"ask"
+                 ~arguments:(Json.Object []) ()
+             with
+             | Ok _ -> check "http elicitation call ok" true
+             | Error error ->
+                 check
+                   ("http elicitation call: " ^ Http.error_to_string error)
+                   false);
+            Http.terminate client);
+       check "http elicitation dispatched"
+         (List.mem "elicitation/create" !elicitations);
+       assembly.Assembly.close ();
+       (* give the DELETE a moment to land in the log *)
+       Unix.sleepf 0.2;
+       let log_text =
+         let ic = open_in log_path in
+         let text = really_input_string ic (in_channel_length ic) in
+         close_in ic;
+         text
+       in
+       check "http session replayed" (contains log_text "session=sess-1");
+       check "http delete on close" (contains log_text "DELETE /mcp");
+       check "http elicitation reply posted"
+         (contains log_text "elicitation-reply");
+       (try Unix.kill pid Sys.sigterm with _ -> ());
+       ignore (Unix.waitpid [] pid);
+       (* https is explicit host-injection failure, not a downgrade *)
+       let https_assembly =
+         Assembly.build
+           {
+             host with
+             mcp_servers =
+               [
+                 {
+                   (Assembly.mcp_server_input ~name:"secure" ()) with
+                   url = Some "https://127.0.0.1:9/mcp";
+                 };
+               ];
+           }
+       in
+       check "https mcp startup error explicit"
+         (match List.assoc_opt "secure" https_assembly.Assembly.startup_errors with
+          | Some message -> contains message "host injection"
+          | None -> false);
+       https_assembly.Assembly.close ())
+
+(* ---- git process effect (fix round 3) ---- *)
+
+let () =
+  let module Git = Codex_tools.Codex_git_process_effect in
+  let dir = Filename.temp_file "occx-tools-git" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let run cmd =
+    Sys.command (Printf.sprintf "cd %s && %s >/dev/null 2>&1" dir cmd)
+  in
+  ignore (run "git init -b main");
+  ignore (run "git config user.email t@example.com");
+  ignore (run "git config user.name t");
+  let oc = open_out (Filename.concat dir "a.txt") in
+  output_string oc "hello\n";
+  close_out oc;
+  ignore (run "git add a.txt && git commit -m first");
+  check "git ensure repository"
+    (Git.ensure_git_repository ~cwd:dir = Ok ());
+  check "git repo root" (Git.git_repo_root ~cwd:dir = Some dir);
+  (match Git.resolve_head ~cwd:dir with
+   | Ok (Some sha) -> check "git resolve head" (String.length sha >= 40)
+   | _ -> check "git resolve head" false);
+  (match Git.collect_git_info ~cwd:dir with
+   | Some info ->
+       check "git collect info branch" (info.Codex_tools.Codex_git_utils_body.branch = Some "main");
+       check "git collect info hash" (info.commit_hash <> None)
+   | None -> check "git collect info" false);
+  check "git head state commit"
+    (match Git.get_head_state ~cwd:dir with
+     | Codex_tools.Codex_git_utils_body.Head_commit _ -> true
+     | _ -> false);
+  check "git recent commits"
+    (match Git.recent_commits ~cwd:dir ~limit:5 with
+     | [ commit ] -> commit.subject = "first"
+     | _ -> false);
+  check "git default branch" (Git.default_branch ~cwd:dir = Some "main");
+  check "git worktree clean"
+    (match Git.worktree_status ~cwd:dir with
+     | Some status -> not status.has_changes
+     | None -> false);
+  let oc = open_out (Filename.concat dir "b.txt") in
+  output_string oc "dirty\n";
+  close_out oc;
+  check "git worktree dirty"
+    (match Git.worktree_status ~cwd:dir with
+     | Some status -> status.has_changes
+     | None -> false);
+  check "git merge base self"
+    (match Git.merge_base_with_head ~cwd:dir ~branch:"main" with
+     | Ok (Some _) -> true
+     | _ -> false);
+  let outside = Filename.temp_file "occx-tools-nogit" "" in
+  Sys.remove outside;
+  Unix.mkdir outside 0o755;
+  check "git ensure outside fails"
+    (match Git.ensure_git_repository ~cwd:outside with
+     | Error _ -> true
+     | Ok () -> false);
+  check "git head state outside unavailable"
+    (Git.get_head_state ~cwd:outside
+     = Codex_tools.Codex_git_utils_body.Head_unavailable);
+  ignore (run "git init -q unborn && cd unborn && git symbolic-ref HEAD refs/heads/main");
+  check "git head state unborn missing"
+    (Git.get_head_state ~cwd:(Filename.concat dir "unborn")
+     = Codex_tools.Codex_git_utils_body.Head_missing);
+  check "git resolve head unborn none"
+    (Git.resolve_head ~cwd:(Filename.concat dir "unborn") = Ok None);
+  (* HTTP url / redirect decisions *)
+  let module Http = Codex_tools.Codex_mcp_http_client in
+  (match Http.parse_url "http://127.0.0.1:8080/mcp?x=1" with
+   | Ok parsed ->
+       check "http parse url" (parsed.port = 8080 && parsed.path_query = "/mcp?x=1");
+       check "http redirect same origin"
+         (match Http.resolve_redirect parsed "/other" with
+          | Ok next -> next.path_query = "/other"
+          | Error _ -> false);
+       check "http redirect cross origin refused"
+         (match Http.resolve_redirect parsed "http://example.com/mcp" with
+          | Error _ -> true
+          | Ok _ -> false)
+   | Error _ -> check "http parse url" false);
+  check "http https unsupported scheme"
+    (match Http.parse_url "https://example.com/mcp" with
+     | Error (Http.Unsupported_scheme "https") -> true
+     | _ -> false)
 
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"

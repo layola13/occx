@@ -558,7 +558,7 @@ let connect ?(startup_timeout_secs = Rmcp.default_startup_timeout_secs)
           read_buffer = "";
           stderr_partial = "";
           stderr_tail_lines = [];
-          next_id = 0;
+          next_id = -1; (* rmcp worker ids start at 0 *)
           closed = false;
           initialize_result = None;
           on_notification;

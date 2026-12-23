@@ -293,13 +293,27 @@ let run_view_image ~cwd (args : view_image_args) =
         if Filename.is_relative args.path then Filename.concat cwd args.path
         else args.path
       in
-      if not (Sys.file_exists path) then
-        Error
-          (Printf.sprintf "unable to locate image at `%s`: file not found"
-             args.path)
-      else if Sys.is_directory path then
-        Error (Printf.sprintf "image path `%s` is not a file" args.path)
-      else
+      (* model_visible_path is the resolved native path; the
+         metadata error is the Rust io::Error display *)
+      let rust_io_error errno =
+        Printf.sprintf "%s (os error %d)"
+          (String.capitalize_ascii (Unix.error_message errno))
+          (match errno with
+           | Unix.ENOENT -> 2
+           | Unix.EACCES -> 13
+           | Unix.ENOTDIR -> 20
+           | Unix.EISDIR -> 21
+           | _ -> 1)
+      in
+      match (try Ok (Unix.stat path) with Unix.Unix_error (e, _, _) -> Error e)
+      with
+      | Error errno ->
+          Error
+            (Printf.sprintf "unable to locate image at `%s`: %s" path
+               (rust_io_error errno))
+      | Ok stat when stat.Unix.st_kind <> Unix.S_REG ->
+          Error (Printf.sprintf "image path `%s` is not a file" path)
+      | Ok _ ->
         try
           let ic = open_in_bin path in
           let data = really_input_string ic (in_channel_length ic) in

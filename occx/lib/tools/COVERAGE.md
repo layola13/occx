@@ -1,5 +1,33 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Differential fix round 3 / pass 4 (2026-12-24, tools
+partition only, no commit/push): verdicts 394 =
+一致 136 / 漂移 12 / 真不同 210 / blocked-live 36
+(13 held flips measured after root registry/MCP
+wiring, 7 new findings 388-394; see
+DIFFERENTIAL_SCAN_VERDICTS.md fix-round-3 section for
+probe evidence).  Changes:
+- codex_mcp_http_client.ml (new, semantic name):
+  streamable-HTTP MCP effect (POST JSON/SSE, session,
+  GET probe, DELETE, same-origin redirects, status
+  gates, elicitation dispatch); assembly url servers
+  wired; https explicit host-injection error.
+- codex_git_process_effect.ml (new, semantic name):
+  git spawn/kill-tree/timeout + operations/info/
+  branch/status effects over the transcribed plans.
+- codex_tool_registry_assembly.ml: spec_plan gate
+  defaults, namespaced request tools, router.rs name
+  resolution, registration order, goals registration.
+- codex_mcp_rmcp.ml initialize caps/id-0;
+  codex_goals.ml response camelCase; view_image
+  error wording.  Selftest 124 -> 165, all passing;
+  main.exe builds; occx-vs-oracle mock differential
+  (tools array, outputs, MCP HTTP wire) recorded in
+  the verdict file.  Root follow-ups: request_user_
+  input exec gate, goal_thread_id/store + sqlite,
+  multi_agent/web_search, _meta injection, CLI
+  subcommand execution.
+
 Differential fix round 2 (2026-12-24, tools partition only,
 no commit/push): verdicts unchanged 387 = 一致 123 /
 漂移 12 / 真不同 216 / blocked-live 36 (0 flips: binary

@@ -124,16 +124,27 @@ let handshake_timeout_message duration_secs =
    network-policy meta), client info. *)
 let mcp_protocol_version = "2025-06-18"
 
-let initialize_params ?(client_title = "Codex") ~client_name ~client_version () =
+(* mcp_initialize_request_params (codex-mcp/rmcp_client.rs):
+   elicitation capability serializes as {form:{},url:{}};
+   the network-policy experimental capability is projected
+   only to trusted ChatGPT servers, never by default
+   (oracle wire probe 2026-12-24). *)
+let initialize_params ?(client_title = "Codex")
+    ?(advertise_network_policy = false) ~client_name ~client_version () =
   Json.Object
     [ ("protocolVersion", Json.String mcp_protocol_version);
       ( "capabilities",
         Json.Object
-          [ ("elicitation", Json.Object []);
-            ( "experimental",
-              Json.Object
-                [ (mcp_network_policy_meta_capability, Json.Object []) ]
-            ) ] );
+          ([ ( "elicitation",
+               Json.Object
+                 [ ("form", Json.Object []); ("url", Json.Object []) ] ) ]
+           @
+           if advertise_network_policy then
+             [ ( "experimental",
+                 Json.Object
+                   [ (mcp_network_policy_meta_capability, Json.Object []) ] )
+             ]
+           else []) );
       ( "clientInfo",
         Json.Object
           [ ("name", Json.String client_name);

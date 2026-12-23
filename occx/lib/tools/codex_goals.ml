@@ -81,20 +81,21 @@ let continuation_deferrals_schema =
   \    thread_id TEXT PRIMARY KEY\n\
    )"
 
+(* protocol ThreadGoal serde (camelCase, no goal_id,
+   created_at/updated_at in seconds, token_budget skipped
+   when absent) *)
 let goal_to_json goal =
   Json.Object
-    [ ("thread_id", Json.String goal.thread_id);
-      ("goal_id", Json.String goal.goal_id);
-      ("objective", Json.String goal.objective);
-      ("status", Json.String (goal_status_to_string goal.status));
-      ( "token_budget",
-        match goal.token_budget with
-        | Some budget -> Json.Int budget
-        | None -> Json.Null );
-      ("tokens_used", Json.Int goal.tokens_used);
-      ("time_used_seconds", Json.Int goal.time_used_seconds);
-      ("created_at_ms", Json.Int goal.created_at_ms);
-      ("updated_at_ms", Json.Int goal.updated_at_ms) ]
+    ([ ("threadId", Json.String goal.thread_id);
+       ("objective", Json.String goal.objective);
+       ("status", Json.String (goal_status_to_string goal.status)) ]
+     @ (match goal.token_budget with
+        | Some budget -> [ ("tokenBudget", Json.Int budget) ]
+        | None -> [])
+     @ [ ("tokensUsed", Json.Int goal.tokens_used);
+         ("timeUsedSeconds", Json.Int goal.time_used_seconds);
+         ("createdAt", Json.Int (goal.created_at_ms / 1000));
+         ("updatedAt", Json.Int (goal.updated_at_ms / 1000)) ])
 
 (* status_after_budget_limit: only an active goal at/over
    budget flips to budget_limited. *)
@@ -345,19 +346,28 @@ let completion_budget_report (goal : thread_goal) =
            goal.time_used_seconds)
   | _ -> None
 
-let goal_response_json (goal : thread_goal option) =
+(* GoalToolResponse (ext/goal/tool.rs, camelCase):
+   remainingTokens = max(budget - used, 0); the completion
+   report is included only on update-to-complete, omitted
+   for get/create (include_report flag). *)
+let goal_response_json ?(include_report = false) (goal : thread_goal option) =
   Json.Object
     [ ( "goal",
         match goal with
         | Some goal -> goal_to_json goal
         | None -> Json.Null );
-      ( "completion_budget_report",
+      ( "remainingTokens",
         match goal with
-        | Some goal -> (
+        | Some { token_budget = Some budget; tokens_used; _ } ->
+            Json.Int (max 0 (budget - tokens_used))
+        | _ -> Json.Null );
+      ( "completionBudgetReport",
+        match (include_report, goal) with
+        | true, Some goal -> (
             match completion_budget_report goal with
             | Some report -> Json.String report
             | None -> Json.Null)
-        | None -> Json.Null ) ]
+        | _ -> Json.Null ) ]
 
 (* Steering: an active goal steers continuation turns; paused/
    blocked/terminal goals do not. Continuation is deferred

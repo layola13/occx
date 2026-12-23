@@ -1,0 +1,1008 @@
+(* Live streamable-HTTP MCP client effect (differential fix
+   round 3): the transport the registry assembly was missing
+   for [mcp_servers.*] url entries (previously a startup
+   error, "HTTP MCP transport is not wired").
+
+   Upstream: rmcp-client/src/http_client_adapter.rs
+   (post_message_inner / get_stream / delete_session_inner
+   status gates and wordings, transcribed in
+   Codex_rmcp_http_adapter_body and reused here),
+   http_client_redirect.rs (same-origin redirect hops),
+   utils.rs build_default_headers (user-agent
+   codex-mcp-client/<version>, static + env headers),
+   rmcp_client.rs (initialize handshake, tools/list
+   pagination, tools/call).  The rmcp StreamableHttpClient
+   worker semantics mirrored: POST each JSON-RPC message
+   with Accept: text/event-stream, application/json;
+   capture Mcp-Session-Id from the initialize response and
+   replay it; a JSON body answers directly, an SSE body
+   streams server requests/notifications until the response
+   with our id; 202/204 is Accepted; 404 with a session is
+   session expiry; 401 with WWW-Authenticate is auth
+   required; close DELETEs the session (405 tolerated).
+
+   Scope: plain http:// only.  https:// needs the TLS
+   transport (reqwest upstream), which is host injection in
+   this partition; it fails explicitly instead of silently
+   downgrading.  OAuth bearer acquisition is likewise not
+   performed here: a configured bearer token env var /
+   static Authorization header is sent verbatim, and a 401
+   challenge surfaces as Auth_required for the caller.
+
+   ococ reuse: copy-style only; Codex_json,
+   Codex_mcp_rmcp initialize/decode shapes,
+   Codex_rmcp_http_adapter_body decision functions and
+   Codex_mcp_dispatch result conversion reused unchanged.
+   No credential value is logged or embedded. *)
+
+module Json = Codex_json
+module Rmcp = Codex_mcp_rmcp
+module Adapter = Codex_rmcp_http_adapter_body
+module Dispatch = Codex_mcp_dispatch
+module Stdio = Codex_mcp_stdio_client
+
+type server_config = {
+  url : string;
+  http_headers : (string * string) list;
+  env_http_headers : (string * string) list;
+  bearer_token_env_var : string option;
+}
+
+let server_config ~url ?(http_headers = []) ?(env_http_headers = [])
+    ?bearer_token_env_var () =
+  { url; http_headers; env_http_headers; bearer_token_env_var }
+
+type error =
+  | Unsupported_scheme of string
+  | Invalid_url of string
+  | Connect_error of string
+  | Handshake_timeout of int
+  | Request_timeout of { method_ : string; timeout_secs : int }
+  | Transport_closed of string
+  | Protocol_error of { code : int; message : string; data : Json.t option }
+  | Http_status of { status : int; body : string }
+  | Session_expired
+  | Auth_required of string
+  | Insufficient_scope of { challenge : string; required_scope : string option }
+  | Malformed_message of string
+
+let error_to_string = function
+  | Unsupported_scheme scheme ->
+      Printf.sprintf
+        "MCP HTTP transport for scheme %s is not wired in the tools \
+         partition (TLS is host injection)"
+        scheme
+  | Invalid_url url -> Printf.sprintf "invalid MCP server url: %s" url
+  | Connect_error message -> message
+  | Handshake_timeout secs -> Rmcp.handshake_timeout_message secs
+  | Request_timeout { method_; timeout_secs } ->
+      Printf.sprintf "timed out waiting for MCP %s after %ds" method_
+        timeout_secs
+  | Transport_closed message -> message
+  | Protocol_error { code; message; _ } ->
+      Printf.sprintf "MCP error %d: %s" code message
+  | Http_status { status; body } ->
+      (* StreamableHttpClientAdapterError::HttpStatus display *)
+      if body = "" then Printf.sprintf "HTTP %d" status
+      else Printf.sprintf "HTTP %d: %s" status body
+  | Session_expired -> "MCP session expired (HTTP 404)"
+  | Auth_required challenge ->
+      Printf.sprintf "MCP server requires authentication: %s" challenge
+  | Insufficient_scope { required_scope; _ } ->
+      Printf.sprintf "MCP server requires additional scope: %s"
+        (Option.value required_scope ~default:"")
+  | Malformed_message message -> message
+
+(* ---- URL parsing (http only; userinfo/query preserved) ---- *)
+
+type parsed_url = {
+  host : string;
+  port : int;
+  path_query : string;
+  origin : string;
+}
+
+let starts_with prefix s =
+  let lp = String.length prefix in
+  String.length s >= lp && String.sub s 0 lp = prefix
+
+let parse_url url =
+  let scheme_end =
+    let rec find i =
+      if i + 2 < String.length url && String.sub url i 3 = "://"
+      then Some i
+      else if i < String.length url then find (i + 1)
+      else None
+    in
+    find 0
+  in
+  match scheme_end with
+  | None -> Error (Invalid_url url)
+  | Some i ->
+      let scheme = String.lowercase_ascii (String.sub url 0 i) in
+      if scheme <> "http" then Error (Unsupported_scheme scheme)
+      else
+        let rest = String.sub url (i + 3) (String.length url - i - 3) in
+        let authority, path_query =
+          match String.index_opt rest '/' with
+          | Some slash ->
+              ( String.sub rest 0 slash,
+                String.sub rest slash (String.length rest - slash) )
+          | None -> (
+              match String.index_opt rest '?' with
+              | Some q ->
+                  ( String.sub rest 0 q,
+                    "/" ^ String.sub rest q (String.length rest - q) )
+              | None -> (rest, "/"))
+        in
+        let host_port =
+          match String.rindex_opt authority '@' with
+          | Some at ->
+              String.sub authority (at + 1)
+                (String.length authority - at - 1)
+          | None -> authority
+        in
+        let host, port =
+          if starts_with "[" host_port then
+            match String.index_opt host_port ']' with
+            | Some close ->
+                let host = String.sub host_port 1 (close - 1) in
+                let port =
+                  if
+                    close + 1 < String.length host_port
+                    && host_port.[close + 1] = ':'
+                  then
+                    int_of_string_opt
+                      (String.sub host_port (close + 2)
+                         (String.length host_port - close - 2))
+                  else Some 80
+                in
+                (host, port)
+            | None -> (host_port, None)
+          else
+            match String.rindex_opt host_port ':' with
+            | Some colon ->
+                ( String.sub host_port 0 colon,
+                  int_of_string_opt
+                    (String.sub host_port (colon + 1)
+                       (String.length host_port - colon - 1)) )
+            | None -> (host_port, Some 80)
+        in
+        (match (host, port) with
+         | "", _ | _, None -> Error (Invalid_url url)
+         | host, Some port ->
+             Ok
+               {
+                 host;
+                 port;
+                 path_query;
+                 origin =
+                   Printf.sprintf "http://%s"
+                     (if String.contains host ':' then
+                        Printf.sprintf "[%s]:%d" host port
+                      else Printf.sprintf "%s:%d" host port);
+               })
+
+(* Resolve a redirect Location against the current URL,
+   same-origin only (http_client_redirect.rs: cross-origin
+   hops are refused, credentials never forwarded). *)
+let resolve_redirect current location =
+  let absolute =
+    if starts_with "http://" location || starts_with "https://" location
+    then location
+    else if starts_with "/" location then current.origin ^ location
+    else
+      let base_path =
+        match String.index_opt current.path_query '?' with
+        | Some q -> String.sub current.path_query 0 q
+        | None -> current.path_query
+      in
+      let dir =
+        match String.rindex_opt base_path '/' with
+        | Some slash -> String.sub base_path 0 (slash + 1)
+        | None -> "/"
+      in
+      current.origin ^ dir ^ location
+  in
+  match parse_url absolute with
+  | Ok parsed when parsed.origin = current.origin -> Ok parsed
+  | Ok _ ->
+      Error
+        (Connect_error
+           (Printf.sprintf "refusing cross-origin MCP redirect to %s"
+              absolute))
+  | Error e -> Error e
+
+(* ---- minimal HTTP/1.1 over a fresh connection per POST ---- *)
+
+type http_response = {
+  status : int;
+  headers : (string * string) list;
+  body : string;
+}
+
+let header_value headers name =
+  let name = String.lowercase_ascii name in
+  List.find_map
+    (fun (key, value) ->
+      if String.lowercase_ascii key = name then Some value else None)
+    headers
+
+let header_values headers name =
+  let name = String.lowercase_ascii name in
+  List.filter_map
+    (fun (key, value) ->
+      if String.lowercase_ascii key = name then Some value else None)
+    headers
+
+let trim = Adapter.trim
+
+let connect_socket parsed ~deadline =
+  let addresses =
+    try
+      (Unix.gethostbyname parsed.host).Unix.h_addr_list |> Array.to_list
+    with Not_found -> []
+  in
+  match addresses with
+  | [] ->
+      Error
+        (`Failed
+          (Connect_error
+             (Printf.sprintf "failed to resolve MCP server host %s"
+                parsed.host)))
+  | address :: _ -> (
+      let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+      Unix.set_nonblock fd;
+      let result =
+        try
+          Unix.connect fd (Unix.ADDR_INET (address, parsed.port));
+          Ok ()
+        with
+        | Unix.Unix_error (Unix.EINPROGRESS, _, _) -> (
+            let remaining = deadline -. Unix.gettimeofday () in
+            if remaining <= 0.0 then Error `Timeout
+            else
+              match Unix.select [] [ fd ] [] remaining with
+              | _, [ _ ], _ -> (
+                  match Unix.getsockopt_error fd with
+                  | None -> Ok ()
+                  | Some err -> Error (`Failed err))
+              | _ -> Error `Timeout)
+        | Unix.Unix_error (err, _, _) -> Error (`Failed err)
+      in
+      match result with
+      | Ok () ->
+          Unix.clear_nonblock fd;
+          Ok fd
+      | Error `Timeout ->
+          Unix.close fd;
+          Error `Timeout
+      | Error (`Failed err) ->
+          Unix.close fd;
+          Error
+            (`Failed
+              (Connect_error
+                 (Printf.sprintf "failed to connect to MCP server %s: %s"
+                    parsed.origin (Unix.error_message err)))))
+
+let write_all_fd fd text ~deadline =
+  let bytes = Bytes.of_string text in
+  let rec go offset =
+    if offset >= Bytes.length bytes then Ok ()
+    else
+      let remaining = deadline -. Unix.gettimeofday () in
+      if remaining <= 0.0 then Error `Timeout
+      else
+        match Unix.select [] [ fd ] [] remaining with
+        | _, [], _ -> Error `Timeout
+        | _ -> (
+            try
+              let written =
+                Unix.write fd bytes offset (Bytes.length bytes - offset)
+              in
+              go (offset + written)
+            with
+            | Unix.Unix_error (Unix.EINTR, _, _) -> go offset
+            | Unix.Unix_error (err, _, _) ->
+                Error (`Failed (Unix.error_message err)))
+  in
+  Unix.set_nonblock fd;
+  let result = go 0 in
+  Unix.clear_nonblock fd;
+  result
+
+(* Read until EOF (Connection: close), a Content-Length body
+   is complete, or the deadline passes.  Chunked bodies are
+   decoded after the read; SSE bodies are read whole because
+   our POSTs are request/response (the standalone GET
+   stream is not held open). *)
+let read_all_fd fd ~deadline =
+  Unix.set_nonblock fd;
+  let buffer = Buffer.create 8192 in
+  let chunk = Bytes.create 8192 in
+  let rec go () =
+    let remaining = deadline -. Unix.gettimeofday () in
+    if remaining <= 0.0 then Error `Timeout
+    else
+      match Unix.select [ fd ] [] [] remaining with
+      | [], _, _ -> Error `Timeout
+      | _ -> (
+          try
+            let read = Unix.read fd chunk 0 (Bytes.length chunk) in
+            if read = 0 then Ok (Buffer.contents buffer)
+            else begin
+              Buffer.add_subbytes buffer chunk 0 read;
+              go ()
+            end
+          with
+          | Unix.Unix_error (Unix.EINTR, _, _) -> go ()
+          | Unix.Unix_error (Unix.EAGAIN, _, _) -> go ()
+          | Unix.Unix_error (err, _, _) ->
+              Error (`Failed (Unix.error_message err)))
+  in
+  let result = go () in
+  Unix.clear_nonblock fd;
+  result
+
+let decode_chunked body =
+  let len = String.length body in
+  let out = Buffer.create len in
+  let rec go pos =
+    if pos >= len then Buffer.contents out
+    else
+      match String.index_from_opt body pos '\n' with
+      | None -> Buffer.contents out
+      | Some newline ->
+          let size_line = trim (String.sub body pos (newline - pos)) in
+          let size_text =
+            match String.index_opt size_line ';' with
+            | Some semi -> String.sub size_line 0 semi
+            | None -> size_line
+          in
+          (match int_of_string_opt ("0x" ^ trim size_text) with
+           | None | Some 0 -> Buffer.contents out
+           | Some size ->
+               let start = newline + 1 in
+               let available = min size (len - start) in
+               Buffer.add_string out (String.sub body start available);
+               (* skip chunk + trailing CRLF *)
+               go (start + size + 2))
+  in
+  go 0
+
+let parse_response raw =
+  let header_end =
+    let rec find i =
+      if i + 3 < String.length raw && String.sub raw i 4 = "\r\n\r\n"
+      then Some (i, 4)
+      else if i + 1 < String.length raw && String.sub raw i 2 = "\n\n"
+      then Some (i, 2)
+      else if i < String.length raw then find (i + 1)
+      else None
+    in
+    find 0
+  in
+  match header_end with
+  | None -> Error (Malformed_message "malformed HTTP response from MCP server")
+  | Some (split, sep_len) ->
+      let head = String.sub raw 0 split in
+      let body =
+        String.sub raw (split + sep_len)
+          (String.length raw - split - sep_len)
+      in
+      let lines = String.split_on_char '\n' head in
+      (match lines with
+       | [] -> Error (Malformed_message "empty HTTP response from MCP server")
+       | status_line :: header_lines ->
+           let status =
+             match String.split_on_char ' ' (trim status_line) with
+             | _ :: code :: _ -> int_of_string_opt code
+             | _ -> None
+           in
+           (match status with
+            | None ->
+                Error
+                  (Malformed_message
+                     (Printf.sprintf "malformed HTTP status line: %s"
+                        (trim status_line)))
+            | Some status ->
+                let headers =
+                  List.filter_map
+                    (fun line ->
+                      match String.index_opt line ':' with
+                      | Some colon ->
+                          Some
+                            ( trim (String.sub line 0 colon),
+                              trim
+                                (String.sub line (colon + 1)
+                                   (String.length line - colon - 1)) )
+                      | None -> None)
+                    header_lines
+                in
+                let body =
+                  match header_value headers "transfer-encoding" with
+                  | Some encoding
+                    when String.lowercase_ascii encoding = "chunked" ->
+                      decode_chunked body
+                  | _ -> (
+                      match header_value headers "content-length" with
+                      | Some length -> (
+                          match int_of_string_opt (trim length) with
+                          | Some length when length < String.length body ->
+                              String.sub body 0 length
+                          | _ -> body)
+                      | None -> body)
+                in
+                Ok { status; headers; body }))
+
+(* ---- client ---- *)
+
+type client = {
+  config : server_config;
+  mutable parsed : parsed_url;
+  client_version : string;
+  mutable session_id : string option;
+  mutable protocol_version : string option;
+  mutable next_id : int;
+  mutable closed : bool;
+  mutable initialize_result : Json.t option;
+  on_notification : string -> Json.t -> unit;
+  on_server_request :
+    string -> Json.t -> Stdio.server_request_outcome;
+}
+
+let initialize_result client = client.initialize_result
+let session_id client = client.session_id
+let is_closed client = client.closed
+
+(* build_default_headers: user-agent first, then static
+   headers, then env headers (blank env values skipped,
+   invalid names/values skipped). *)
+let default_headers client =
+  let headers =
+    [ ("user-agent", "codex-mcp-client/" ^ client.client_version) ]
+  in
+  let add headers (name, value) =
+    if Adapter.header_value_valid value && name <> "" then
+      Adapter.headers_insert
+        (List.map
+           (fun (n, v) -> { Adapter.header_name = n; header_value = v })
+           headers)
+        name value
+      |> List.map (fun h -> (h.Adapter.header_name, h.Adapter.header_value))
+    else headers
+  in
+  let headers = List.fold_left add headers client.config.http_headers in
+  List.fold_left
+    (fun headers (name, env_var) ->
+      match Sys.getenv_opt env_var with
+      | Some value when trim value <> "" -> add headers (name, value)
+      | _ -> headers)
+    headers client.config.env_http_headers
+
+let bearer_token client =
+  match client.config.bearer_token_env_var with
+  | Some env_var -> (
+      match Sys.getenv_opt env_var with
+      | Some token when trim token <> "" -> Some token
+      | _ -> None)
+  | None -> None
+
+let max_redirect_hops = 10
+
+(* One HTTP exchange with same-origin redirect following
+   (301/302/303 rewrite POST to GET without body except
+   307/308 preserve; MCP posts only follow for GET/DELETE
+   and 307/308 in practice, upstream policy mode Legacy). *)
+let rec http_exchange client ~method_ ~headers ~body ~deadline ~hops =
+  match connect_socket client.parsed ~deadline with
+  | Error `Timeout -> Error `Timeout
+  | Error (`Failed error) -> Error (`Failed error)
+  | Ok fd ->
+      let host_header =
+        if client.parsed.port = 80 then client.parsed.host
+        else Printf.sprintf "%s:%d" client.parsed.host client.parsed.port
+      in
+      let request =
+        let buffer = Buffer.create 1024 in
+        Printf.bprintf buffer "%s %s HTTP/1.1\r\n" method_
+          client.parsed.path_query;
+        Printf.bprintf buffer "host: %s\r\n" host_header;
+        List.iter
+          (fun (name, value) -> Printf.bprintf buffer "%s: %s\r\n" name value)
+          headers;
+        (match body with
+         | Some body ->
+             Printf.bprintf buffer "content-length: %d\r\n"
+               (String.length body)
+         | None -> ());
+        Buffer.add_string buffer "connection: close\r\n\r\n";
+        (match body with Some body -> Buffer.add_string buffer body | None -> ());
+        Buffer.contents buffer
+      in
+      let result =
+        match write_all_fd fd request ~deadline with
+        | Error `Timeout -> Error `Timeout
+        | Error (`Failed message) -> Error (`Failed (Connect_error message))
+        | Ok () -> (
+            match read_all_fd fd ~deadline with
+            | Error `Timeout -> Error `Timeout
+            | Error (`Failed message) ->
+                Error (`Failed (Connect_error message))
+            | Ok raw -> (
+                match parse_response raw with
+                | Error error -> Error (`Failed error)
+                | Ok response -> Ok response))
+      in
+      Unix.close fd;
+      (match result with
+       | Ok response
+         when List.mem response.status [ 301; 302; 303; 307; 308 ]
+              && hops < max_redirect_hops -> (
+           match header_value response.headers "location" with
+           | None -> Ok response
+           | Some location -> (
+               match resolve_redirect client.parsed location with
+               | Error error -> Error (`Failed error)
+               | Ok parsed ->
+                   client.parsed <- parsed;
+                   let method_, body =
+                     if response.status = 303 && method_ <> "GET" then
+                       ("GET", None)
+                     else (method_, body)
+                   in
+                   http_exchange client ~method_ ~headers ~body ~deadline
+                     ~hops:(hops + 1)))
+       | other -> other)
+
+(* POST one JSON-RPC message; returns the decoded messages
+   carried by the response (JSON single message or SSE
+   event data lines), or Accepted for 202/204. *)
+type post_result =
+  | Post_accepted
+  | Post_messages of Rmcp.incoming list
+
+let insufficient_scope_of headers =
+  (* www_authenticate.rs: Bearer error="insufficient_scope"
+     with an optional scope parameter *)
+  List.find_map
+    (fun challenge ->
+      let lower = String.lowercase_ascii challenge in
+      let contains needle =
+        let rec go i =
+          i + String.length needle <= String.length lower
+          && (String.sub lower i (String.length needle) = needle
+              || go (i + 1))
+        in
+        go 0
+      in
+      if contains "insufficient_scope" then
+        let scope =
+          (* scope="a b" auth-param, RFC 6750 *)
+          let needle = "scope=\"" in
+          let rec find i =
+            if i + String.length needle > String.length lower then None
+            else if String.sub lower i (String.length needle) = needle then
+              let start = i + String.length needle in
+              match String.index_from_opt challenge start '"' with
+              | Some stop -> Some (String.sub challenge start (stop - start))
+              | None -> None
+            else find (i + 1)
+          in
+          find 0
+        in
+        Some (challenge, scope)
+      else None)
+    (header_values headers "www-authenticate")
+
+let post_message client ~message ~is_reply ~deadline =
+  let headers = default_headers client in
+  let headers =
+    Adapter.headers_insert
+      (List.map
+         (fun (n, v) -> { Adapter.header_name = n; header_value = v })
+         headers)
+      "accept" "text/event-stream, application/json"
+    |> List.map (fun h -> (h.Adapter.header_name, h.Adapter.header_value))
+  in
+  let headers = headers @ [ ("content-type", "application/json") ] in
+  let headers =
+    match bearer_token client with
+    | Some token -> headers @ [ ("authorization", "Bearer " ^ token) ]
+    | None -> headers
+  in
+  let headers =
+    match client.session_id with
+    | Some session -> headers @ [ ("mcp-session-id", session) ]
+    | None -> headers
+  in
+  let headers =
+    match client.protocol_version with
+    | Some version -> headers @ [ ("mcp-protocol-version", version) ]
+    | None -> headers
+  in
+  match
+    http_exchange client ~method_:"POST" ~headers ~body:(Some message)
+      ~deadline ~hops:0
+  with
+  | Error `Timeout -> Error `Timeout
+  | Error (`Failed error) -> Error (`Failed error)
+  | Ok response -> (
+      (match header_value response.headers Adapter.header_session_id with
+       | Some session when Adapter.status_is_success response.status ->
+           client.session_id <- Some session
+       | _ -> ());
+      let challenges = header_values response.headers "www-authenticate" in
+      match
+        Adapter.post_early_outcome ~status:response.status
+          ~is_handshake:false
+          ~has_session_id:(client.session_id <> None)
+          ~www_authenticate_challenges:challenges
+          ~insufficient_scope:(insufficient_scope_of response.headers)
+          ~message_is_reply:is_reply
+      with
+      | Some Adapter.Outcome_session_expired ->
+          Error (`Failed Session_expired)
+      | Some (Adapter.Outcome_auth_required challenge) ->
+          Error (`Failed (Auth_required challenge))
+      | Some (Adapter.Outcome_insufficient_scope { challenge; required_scope })
+        ->
+          Error (`Failed (Insufficient_scope { challenge; required_scope }))
+      | Some Adapter.Outcome_accepted -> Ok Post_accepted
+      | Some (Adapter.Outcome_reply_acknowledgement_error status) ->
+          Error
+            (`Failed
+              (Malformed_message (Adapter.reply_acknowledgement_wording status)))
+      | _ ->
+          if not (Adapter.status_is_success response.status) then
+            (* correlated RPC error body still answers the call *)
+            match Adapter.classify_http_rejection ~status:response.status
+                    response.body with
+            | Adapter.Rejection_rpc_error _ ->
+                Ok (Post_messages [ Rmcp.decode_line response.body ])
+            | _ ->
+                Error
+                  (`Failed
+                    (Http_status
+                       {
+                         status = response.status;
+                         body = Adapter.body_preview response.body;
+                       }))
+          else
+            let content_type = header_value response.headers "content-type" in
+            (match
+               Adapter.success_dispatch ~content_type ~task_request:false
+                 ~body_preview_text:response.body
+             with
+             | Adapter.Dispatch_json ->
+                 if trim response.body = "" then Ok Post_accepted
+                 else Ok (Post_messages [ Rmcp.decode_line response.body ])
+             | Adapter.Dispatch_sse ->
+                 let messages =
+                   let data_lines = ref [] in
+                   let events = ref [] in
+                   let flush () =
+                     if !data_lines <> [] then begin
+                       events :=
+                         Rmcp.decode_line
+                           (String.concat "\n" (List.rev !data_lines))
+                         :: !events;
+                       data_lines := []
+                     end
+                   in
+                   List.iter
+                     (fun line ->
+                       let line = trim line in
+                       if line = "" then flush ()
+                       else if starts_with "data:" line then
+                         data_lines :=
+                           trim
+                             (String.sub line 5 (String.length line - 5))
+                           :: !data_lines)
+                     (String.split_on_char '\n' response.body);
+                   flush ();
+                   List.rev !events
+                 in
+                 if messages = [] then
+                   Error (`Failed (Malformed_message Adapter.empty_sse_stream_wording))
+                 else Ok (Post_messages messages)
+             | Adapter.Dispatch_unexpected detail ->
+                 Error
+                   (`Failed
+                     (Malformed_message
+                        (Printf.sprintf "unexpected MCP HTTP content type: %s"
+                           (Option.value detail
+                              ~default:"missing-content-type"))))))
+
+let respond_to_server_request client id outcome ~deadline =
+  let message =
+    match outcome with
+    | Stdio.Server_request_result result ->
+        Json.to_string
+          (Json.Object
+             [
+               ("jsonrpc", Json.String "2.0");
+               ("id", Rmcp.request_id_to_json id);
+               ("result", result);
+             ])
+    | Stdio.Server_request_error { code; message } ->
+        Json.to_string
+          (Json.Object
+            [
+              ("jsonrpc", Json.String "2.0");
+              ("id", Rmcp.request_id_to_json id);
+              ( "error",
+                Json.Object
+                  [
+                    ("code", Json.Int code);
+                    ("message", Json.String message);
+                  ] );
+            ])
+  in
+  ignore (post_message client ~message ~is_reply:true ~deadline)
+
+let request client ~method_ ~params ~timeout_secs =
+  if client.closed then Error (Transport_closed "MCP client is closed")
+  else begin
+    client.next_id <- client.next_id + 1;
+    let id = Rmcp.Id_number client.next_id in
+    let message =
+      Json.to_string
+        (Json.Object
+           [
+             ("jsonrpc", Json.String "2.0");
+             ("id", Rmcp.request_id_to_json id);
+             ("method", Json.String method_);
+             ("params", params);
+           ])
+    in
+    let deadline = Unix.gettimeofday () +. float_of_int timeout_secs in
+    match post_message client ~message ~is_reply:false ~deadline with
+    | Error `Timeout -> Error (Request_timeout { method_; timeout_secs })
+    | Error (`Failed error) -> Error error
+    | Ok Post_accepted ->
+        Error
+          (Malformed_message
+             (Printf.sprintf "MCP %s was accepted without a response" method_))
+    | Ok (Post_messages messages) ->
+        let rec go = function
+          | [] ->
+              Error
+                (Malformed_message
+                   (Printf.sprintf
+                      "MCP %s response stream ended without a response"
+                      method_))
+          | Rmcp.Response_result { id = response_id; result } :: _
+            when response_id = id ->
+              Ok result
+          | Rmcp.Response_error { id = Some response_id; code; message; data }
+            :: _
+            when response_id = id ->
+              Error (Protocol_error { code; message; data })
+          | Rmcp.Server_request { id = request_id; method_; params } :: rest ->
+              let outcome =
+                try client.on_server_request method_ params
+                with _ ->
+                  Stdio.Server_request_error
+                    { code = -32603; message = "Internal error" }
+              in
+              respond_to_server_request client request_id outcome ~deadline;
+              go rest
+          | Rmcp.Server_notification { method_; params } :: rest ->
+              (try client.on_notification method_ params with _ -> ());
+              go rest
+          | Rmcp.Response_result _ :: rest | Rmcp.Response_error _ :: rest ->
+              go rest
+          | Rmcp.Malformed message :: _ -> Error (Malformed_message message)
+        in
+        go messages
+  end
+
+let notify client ~method_ ~params =
+  if client.closed then Error (Transport_closed "MCP client is closed")
+  else
+    let message =
+      Json.to_string
+        (Json.Object
+           [
+             ("jsonrpc", Json.String "2.0");
+             ("method", Json.String method_);
+             ("params", params);
+           ])
+    in
+    let deadline = Unix.gettimeofday () +. 30.0 in
+    match post_message client ~message ~is_reply:false ~deadline with
+    | Error `Timeout -> Error (Request_timeout { method_; timeout_secs = 30 })
+    | Error (`Failed error) -> Error error
+    | Ok _ -> Ok ()
+
+let list_tools client ?(timeout_secs = Rmcp.default_tool_timeout_secs) () =
+  let rec go cursor acc =
+    let params =
+      match cursor with
+      | None -> Json.Object []
+      | Some cursor -> Json.Object [ ("cursor", Json.String cursor) ]
+    in
+    match request client ~method_:"tools/list" ~params ~timeout_secs with
+    | Error e -> Error e
+    | Ok result ->
+        let tools =
+          match Json.member "tools" result with
+          | Some (Json.Array items) -> items
+          | _ -> []
+        in
+        (match Json.member "nextCursor" result with
+         | Some (Json.String next) when next <> "" -> go (Some next) (acc @ tools)
+         | _ -> Ok (acc @ tools))
+  in
+  go None []
+
+let call_tool client ~name ~arguments
+    ?(timeout_secs = Rmcp.default_tool_timeout_secs) () =
+  let params =
+    Json.Object [ ("name", Json.String name); ("arguments", arguments) ]
+  in
+  match request client ~method_:"tools/call" ~params ~timeout_secs with
+  | Error e -> Error e
+  | Ok result -> Ok (Dispatch.call_tool_result_of_json result)
+
+let ping client ?(timeout_secs = Rmcp.default_tool_timeout_secs) () =
+  match request client ~method_:"ping" ~params:(Json.Object []) ~timeout_secs with
+  | Ok _ -> Ok ()
+  | Error e -> Error e
+
+(* delete_session_inner: DELETE with the session id; 405 is
+   success, other non-success is "DELETE returned HTTP n"
+   (best-effort at close: failures are swallowed). *)
+let delete_session client =
+  match client.session_id with
+  | None -> Ok ()
+  | Some session ->
+      let headers = default_headers client in
+      let headers =
+        match bearer_token client with
+        | Some token -> headers @ [ ("authorization", "Bearer " ^ token) ]
+        | None -> headers
+      in
+      let headers = headers @ [ ("mcp-session-id", session) ] in
+      let deadline = Unix.gettimeofday () +. 5.0 in
+      (match
+         http_exchange client ~method_:"DELETE" ~headers ~body:None ~deadline
+           ~hops:0
+       with
+       | Ok response ->
+           if response.status = 405 || Adapter.status_is_success response.status
+           then Ok ()
+           else
+             Error
+               (Http_status
+                  {
+                    status = response.status;
+                    body =
+                      Printf.sprintf "DELETE returned HTTP %d" response.status;
+                  })
+       | Error `Timeout -> Error (Request_timeout { method_ = "DELETE"; timeout_secs = 5 })
+       | Error (`Failed error) -> Error error)
+
+let terminate client =
+  if not client.closed then begin
+    client.closed <- true;
+    ignore (delete_session client)
+  end
+
+(* get_stream (http_client_adapter.rs): the rmcp worker
+   opens the standalone SSE GET stream after initialize;
+   405 (server offers no stream) is tolerated.  This
+   synchronous client cannot hold the stream alongside
+   POSTs, so it issues the GET with a bounded header wait
+   and closes: wire shape matches, server-initiated
+   notifications on the standalone stream are not received
+   (registered limitation; POST-response SSE still carries
+   server requests/notifications). *)
+let get_stream_probe client =
+  let headers = default_headers client in
+  let headers = headers @ [ ("accept", "text/event-stream") ] in
+  let headers =
+    match bearer_token client with
+    | Some token -> headers @ [ ("authorization", "Bearer " ^ token) ]
+    | None -> headers
+  in
+  let headers =
+    match client.session_id with
+    | Some session -> headers @ [ ("mcp-session-id", session) ]
+    | None -> headers
+  in
+  let headers =
+    match client.protocol_version with
+    | Some version -> headers @ [ ("mcp-protocol-version", version) ]
+    | None -> headers
+  in
+  let deadline = Unix.gettimeofday () +. 1.0 in
+  match connect_socket client.parsed ~deadline with
+  | Error _ -> ()
+  | Ok fd ->
+      let host_header =
+        if client.parsed.port = 80 then client.parsed.host
+        else Printf.sprintf "%s:%d" client.parsed.host client.parsed.port
+      in
+      let request =
+        let buffer = Buffer.create 512 in
+        Printf.bprintf buffer "GET %s HTTP/1.1\r\n" client.parsed.path_query;
+        Printf.bprintf buffer "host: %s\r\n" host_header;
+        List.iter
+          (fun (name, value) -> Printf.bprintf buffer "%s: %s\r\n" name value)
+          headers;
+        Buffer.add_string buffer "connection: close\r\n\r\n";
+        Buffer.contents buffer
+      in
+      (match write_all_fd fd request ~deadline with
+       | Ok () ->
+           (* bounded wait for response headers, then close *)
+           Unix.set_nonblock fd;
+           let chunk = Bytes.create 4096 in
+           let remaining = deadline -. Unix.gettimeofday () in
+           if remaining > 0.0 then begin
+             match Unix.select [ fd ] [] [] remaining with
+             | [], _, _ -> ()
+             | _ -> (
+                 try ignore (Unix.read fd chunk 0 (Bytes.length chunk))
+                 with Unix.Unix_error _ -> ())
+           end
+       | Error _ -> ());
+      Unix.close fd
+
+let connect ?(startup_timeout_secs = Rmcp.default_startup_timeout_secs)
+    ?(client_version = "0.164.0-alpha.9")
+    ?(on_notification = fun _ _ -> ())
+    ?(on_server_request =
+      fun _ _ ->
+        Stdio.Server_request_error { code = -32601; message = "Method not found" })
+    config =
+  match parse_url config.url with
+  | Error error -> Error error
+  | Ok parsed ->
+      let client =
+        {
+          config;
+          parsed;
+          client_version;
+          session_id = None;
+          protocol_version = None;
+          next_id = -1; (* rmcp worker ids start at 0 *)
+          closed = false;
+          initialize_result = None;
+          on_notification;
+          on_server_request;
+        }
+      in
+      let params =
+        Rmcp.initialize_params ~client_name:"codex-mcp-client" ~client_version ()
+      in
+      (match
+         request client ~method_:"initialize" ~params
+           ~timeout_secs:startup_timeout_secs
+       with
+       | Error (Request_timeout _) -> Error (Handshake_timeout startup_timeout_secs)
+       | Error error -> Error error
+       | Ok result ->
+           client.initialize_result <- Some result;
+           client.protocol_version <-
+             (match Json.member "protocolVersion" result with
+              | Some (Json.String version) -> Some version
+              | _ -> Some Rmcp.mcp_protocol_version);
+           (* rmcp sends notifications/initialized without params *)
+           (match
+              post_message client
+                ~message:(Json.to_string Rmcp.initialized_notification)
+                ~is_reply:false
+                ~deadline:(Unix.gettimeofday () +. 30.0)
+            with
+            | Ok _ ->
+                get_stream_probe client;
+                Ok client
+            | Error `Timeout ->
+                terminate client;
+                Error (Handshake_timeout startup_timeout_secs)
+            | Error (`Failed error) ->
+                terminate client;
+                Error error))
