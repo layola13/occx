@@ -72,7 +72,10 @@
   codex_provider_r18c
   codex_provider_r19
   codex_provider_r19b
-  codex_provider_r19c))
+  codex_provider_r19c
+  codex_provider_r20
+  codex_provider_r20b
+  codex_provider_r20c))
 
 (executable
  (name codex_provider_selftest)

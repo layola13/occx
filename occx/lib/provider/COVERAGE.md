@@ -2466,6 +2466,124 @@ internals (external crate, boundary transcribed), live
 registration and all online behaviour unverified per hard
 instruction.
 
+## Twenty-second pass (2026-12-23, round-20 dispatch long tail)
+
+New modules codex_provider_r20.ml (1,017 lines) +
+codex_provider_r20b.ml (834 lines) + codex_provider_r20c.ml
+(370 lines) + dune registration; all new files <= 2000
+lines, pre-existing over-cap files untouched. No network/
+login/dialogue verification per hard instruction; build
+sanity `dune build -j 2 occx/lib/provider/` passed (TMPDIR
+redirected under ~/.cache); precision corners IX registered
+as 36 checks in codex_provider_r20c (not executed this
+round). STUB markers 0. Reuse: r19 board tool catalog/
+DISCUSSION order/notification semantics executed, Codex_json
+wire shapes, Codex_util sha256/trim executed, r18 semver
+executed for BuildInfo; sqrequest engine unchanged behind
+the verdict records. Embedded upstream constants copied 1:1
+(limits, SQL, wording, headers, env names); no credential
+values in this round's sources.
+
+- Message-board MCP adapter (message-board-mcp lib/http):
+  server info (tools capability, name/version), list-tools
+  cursor refusal + function-spec/schema gates, call dispatch
+  plan (exact-name lookup, JSON-RPC id serialization keeping
+  numeric/string distinct, empty-object argument default,
+  usize::MAX truncation budget, Direct source), result
+  shaping (structured object vs legacy text for null,
+  is_error from success_for_logging, RespondToModel/
+  FailedBeforeExecution/Blocked error text, Fatal internal
+  error), HTTP admission (non-empty token, sensitive Bearer
+  header, 401 gate), caller threadId/sessionId metadata
+  collapse, biased-cancellation bind verdict with
+  {session}:{caller} scope rewrite, DISCUSSION listing
+  without binding, shutdown drain sequence.
+- Message-board MCP local/persisted/main (local/persisted/
+  main): registry state machine (tree-wide vs per-caller
+  slots, refusal wording, caller-first lookup), LocalHost
+  notify routing (membership delegate, ThreadNotFound ->
+  SkippedInactive with app-server, system-clock current_time
+  after membership check), loopback launch shape (127.0.0.1:0,
+  /mcp URL, UUIDv4 token), persisted host verdicts over the
+  verbatim agent_path/recursive-tree SQL (ThreadNotFound,
+  root NULL rule, membership re-resolution, LIMIT 2
+  unknown/ambiguous), main args/defaults (127.0.0.1:7777,
+  token env name) and startup order (token env, sqlite
+  no-NFS-enforcement, read-only pool, app-server connect,
+  bind, URL JSON print, allowed-hosts extension, Ctrl-C).
+- App-server notifications (message-board-mcp app_server):
+  loopback ws URL gate (scheme/host/userinfo/query/fragment),
+  1024-byte notice budget over content+author+recipient,
+  thread/inject_items request shape, outcome classification
+  (rejected code only, connection-failed marking, 10s
+  timeout, never replayed), connection slot replacement/
+  coalescing, event-drain break set, connect args
+  (codex_message_board client, experimental, capacity 1).
+- Remote client shared bodies (app-server-remote-client
+  lib/event_queue/websocket_compression/remote_websocket):
+  event variants + in-process conversion, TypedRequestError
+  Display/source layering and decode order, progress
+  coalescing queue executed (first reserves position, later
+  replace in place, capacity drops new keys only),
+  compression negotiation (missing echo plain, exact
+  zstd-stream-v1, else InvalidData), codec parameters
+  (level -7, window log 20, 32KiB buffers), cumulative
+  stats with 60s periodic/final reports and saved percent,
+  native connection id counter, decoder bound verdicts
+  (size limit / invalid message / UTF-8), frame-cap
+  advertisement parsing (positive, 16MiB default and cap),
+  inbound binary/text gate, outbound fragmentation plan
+  (binary then continue, fin last) and write-failure latch.
+- Remote client worker (remote.rs): auth-token URL gate
+  (wss any host, ws loopback), initialize params shape
+  (gateway-oauth/attestation false, opt-out omission,
+  capacity clamp), websocket/UDS connect plans and wording
+  (parse/gate/header/timeout/upgrade arms, compression
+  header, 128MiB caps, Nagle on), initialize state machine
+  (metadata extraction from userAgent/codexHome/platform
+  fields, matching response/error, queued notifications and
+  server requests, -32601 unknown rejection, close/
+  transport/EOF/invalid-JSON wording), worker state machine
+  executed (duplicate-id refusal, write-failure teardown,
+  id routing with unknown drops, notification conversion,
+  invalid-JSON/close/transport/EOF teardown kinds, pending
+  drain with exit error), shutdown sequence (5s admission/
+  reply/worker bounds, abort fallback), channel-closed
+  wording per command, serde round-trip panic wording.
+- Home/build/redaction/TLS utilities (codex-home,
+  utils/home-dir, build-info, utils/redacted-string,
+  utils/rustls-provider): global AGENTS.override.md >
+  AGENTS.md candidate walk (non-file/NotFound skip, warning
+  wording, lossy UTF-8 trim, first non-empty wins),
+  last-good retention and warning dedupe/re-report state
+  machine, find_codex_home executed on the real filesystem
+  (CODEX_HOME existence/directory/canonicalize wording with
+  Debug quoting, ~/.codex default), BuildInfo from_version/
+  display/display_version/resolve/serde shape and build_id
+  (40-hex gate, git:{commit}:{target} SHA-256 identity),
+  build.rs directives, RedactedString transparent serde vs
+  fixed Debug and SerdeRedactedString placeholder
+  serialization, rustls provider ensure verdicts (once,
+  host-provider kept on install failure, P-521 scheme
+  assert wording).
+- Crate goldens registry extension measured at 52baeae:
+  message-board-mcp/app-server-remote-client/codex-home/
+  build-info/utils/{redacted-string,rustls-provider,home-dir}
+  (25 .rs, 4,061 lines, 0 .snap); differing goldens never
+  auto-accepted.
+
+Remaining long tail: integrator adoption of the root plans
+in bin/main (checklists supplied; root files integrator-
+owned), rmcp/axum/tokio serving and zstd stream execution
+in their engines (negotiation/framing/stats transcribed),
+socket/TLS dialing behind the connect plans, SQLite
+execution behind the persisted-host verdicts, sqrequest
+engine speaking the four capabilities, OTLP/cloud protobuf
+byte-exact differential vs the external SDKs, statsig SDK
+internals (external crate, boundary transcribed), live
+registration and all online behaviour unverified per hard
+instruction.
+
 ## Differential scan registry (provider; register only, do not execute)
 
 Prepared for the differential loop after the hard instruction
@@ -2563,6 +2681,19 @@ entries below note surface-specific deviations on top of that.
 | 75 | Voice track pacing/playout shape | voice-host/src/{audio_track,playout}.rs | codex_provider_r19b | state compare (mock RTP) | GStreamer element versions |
 | 76 | Install context resolution | install-context/src/lib.rs | codex_provider_r19b | state compare (temp package trees) | canonicalization symlinks |
 | 77 | Crate goldens (r19 crates) | message-board/voice-host/install-context tests | codex_provider_r19c registry | golden diff | 0 .snap; never auto-accept |
+
+| 78 | Message-board MCP adapter calls | message-board-mcp/src/lib.rs | codex_provider_r20 | state compare (scripted tool calls) | rmcp transport framing |
+| 79 | Message-board MCP HTTP auth/metadata | message-board-mcp/src/http.rs | codex_provider_r20 | request bytes (local mock) + state compare | axum/rmcp session internals |
+| 80 | Message-board MCP local registry | message-board-mcp/src/local.rs | codex_provider_r20 | state compare (scripted binds) | uuid token masked |
+| 81 | Board app-server notification inject | message-board-mcp/src/app_server.rs | codex_provider_r20 | request bytes (mock app-server) | request id volatile, masked |
+| 82 | Persisted board membership | message-board-mcp/src/persisted.rs | codex_provider_r20 | state compare (temp sqlite) | SQLite version page layout |
+| 83 | Remote client initialize handshake | app-server-remote-client/src/remote.rs | codex_provider_r20b | mock WS replay | metadata fields versioned |
+| 84 | Remote client worker routing | app-server-remote-client/src/remote.rs | codex_provider_r20b | mock WS replay (scripted commands) | timing interleavings sampled |
+| 85 | Remote client progress coalescing | app-server-remote-client/src/event_queue.rs | codex_provider_r20 | state compare (scripted events) | none known |
+| 86 | WS compression negotiation/framing | app-server-remote-client/src/{websocket_compression,remote_websocket}.rs | codex_provider_r20 | state compare (frame bytes) | zstd stream bytes engine-bound |
+| 87 | Codex home instructions provider | codex-home/src/instructions/mod.rs, utils/home-dir/src/lib.rs | codex_provider_r20b | state compare (temp home, file bytes) | canonicalization symlinks |
+| 88 | Build info / redacted string / rustls gate | build-info/src/lib.rs, utils/redacted-string/src/lib.rs, utils/rustls-provider/src/lib.rs | codex_provider_r20b | golden diff (fixed inputs) | build target stamp |
+| 89 | Crate goldens (r20 crates) | message-board-mcp/app-server-remote-client/codex-home/build-info/utils tests | codex_provider_r20c registry | golden diff | 0 .snap; never auto-accept |
 
 Scan order suggestion for the loop: request-bytes surfaces
 first (1, 7, 8, 14, 15), then mock SSE replay (2, 3, 36),
