@@ -112,7 +112,12 @@
   codex_live_body16
   codex_precision16
   codex_crate_goldens16
-  codex_integrator_root16))
+  codex_integrator_root16
+  codex_live_body17
+  codex_precision17
+  codex_crate_goldens17
+  codex_diff_scan17
+  codex_integrator_root17))
 
 (executable
  (name codex_tui_selftest)

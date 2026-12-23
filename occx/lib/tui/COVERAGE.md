@@ -2019,3 +2019,192 @@ effects -- data ready in codex_integrator_root16),
 daemon lifecycle + app-server session bodies (other
 tracks), selftest run, login/dialogue flows -- deferred
 by instruction.
+
+## Live-body / precision / differential-scan round 17 (2026-12-23 night, T7 continuation 17)
+
+Transcription + registration only per user hard rule
+(until 2026-12-24 07:36 CST: no online/network
+testing, no login/dialogue testing, no debugging, no
+pty capture, no differential execution). Only
+`occx/lib/tui/` touched; no git commit/push. Build
+sanity: `TMPDIR=~/.cache/occx-tui-r17-tmp dune build
+-j 2 --build-dir ~/.cache/occx-tui-r17 occx/lib/tui`
+passes clean. No tests run. Inventory unchanged (936
+surface / 593 test / 0 stub); this round transcribes
+terminal title/program-status live bodies, capability
+verdicts, size-telemetry buckets, system-sleep state,
+thread label/turn tip/transcript mode, workspace
+headline, subscription labels, update version/cache,
+user-prompt heading, table/fence detection, text
+formatting, line truncation/labels, markdown text
+merge, live-wrap row builder -- plus the differential
+scan list below (registered, not executed).
+
+Result: 5 new modules, 3,178 lines; lib/tui now 117
+.ml files, 81,182 lines. New-file cap review:
+live_body17 1180, precision17 1252, crate_goldens17
+230, diff_scan17 385, integrator_root17 131 -- all
+<= 2000. Stock over-cap files untouched.
+
+New modules (task area -> semantics):
+- codex_live_body17 (1180): live本体. terminal_title
+  sanitizer (240 cap, pending-space visible-char wins,
+  disallowed bidi/invisible ranges, cloud VS16
+  retention, Screen ASCII spinner/bullet mapping, OSC 0
+  BEL, non-tty Applied / empty NoVisibleContent split),
+  terminal_capabilities verdict slice (title encoding
+  via screen_active, web-link display matrix, program-
+  status support with VTE>=5400 gate + direct-iTerm2
+  21337 rule, pointer reset, telemetry labels,
+  notification caps incl. Ghostty 255/focused notice,
+  dumb warning), terminal_program_status (cache
+  dedupe/invalidate, emit-before-commit, detail
+  sanitize+escape only under 21337, dialog child
+  records never touching root/iTerm, OSC 7501/21337
+  byte shapes, WinAPI error wordings),
+  terminal_size_telemetry buckets + record gate,
+  system_sleep mailbox state (replace re-send, begin
+  clears, publish first-wins + always wake, macOS
+  observe shape), thread_label prefix budget, turn_tip
+  exposure-on-draw, transcript_mode resolve, workspace
+  headline pick, subscription label matrix (Status vs
+  Analytics), updates_cache dismiss repair + JSON line,
+  update_versions (loose triple vs strict semver,
+  daemon search-mcp, server notice Older/Different),
+  user_prompt heading apply/extract with range shift.
+- codex_precision17 (1252): 精度边角. table_detect
+  (segments/escaped pipe/outer-pipe rules, delimiter
+  segment colon rules, fence open/close/blockquote/
+  indent, FenceTracker query-before-advance),
+  text_formatting (RTL probe ranges, capitalize,
+  format_json_compact via strict JSON parse + serde
+  pretty + compaction walk, key sorting transcribed,
+  truncate_text grapheme budget, center_truncate_path
+  combo search/suffix priority/front-truncate order,
+  proper_join no Oxford comma), line_truncation
+  (per-grapheme span width, zero-width span rules,
+  ellipsis style inheritance, document/filename/middle
+  labels), markdown_text_merge range semantics,
+  live_wrap RowBuilder (fragmentation invariance,
+  boundary empty explicit row, indivisible grapheme,
+  set_width rewrap, drain_commit_ready).
+- codex_crate_goldens17 (230): 32 deciding cases with
+  route/probe/pinned/alternative/classifier, 15
+  recomputed pins from the transcribed engines,
+  upstream inline test counts by grep (terminal_title
+  6, table_detect 30, text_formatting 18,
+  update_versions 11, live_wrap 6). Registered deltas:
+  grapheme segmentation approximation, bidi class
+  ranges, Unicode trim/case tables, serde key order.
+- codex_diff_scan17 (385): differential scan list as
+  data (48 entries, validators: unique surfaces,
+  method+deviation present) -- see registry section
+  below, generated from the same entries.
+- codex_integrator_root17 (131): cumulative aliases
+  rounds 11-17 (+5) validated as data, stage 17
+  Tui_title_status_table_text_scan, effect notes for
+  stdout/probe/clock/fs/sleep/metrics/stdin, scan +
+  golden aggregation, checklist (5 done tui-side / 4
+  awaiting integrator / 3 post-hard-rule).
+
+照抄登记 (copied 1:1, masking later per user rule):
+OSC 0/7501/21337 byte shapes and indicator colours,
+startup dialog ids, telemetry bucket labels and counter
+name, subscription/plan label strings, update tag
+prefix and error wording, request heading, notification
+focused notice, WinAPI error wordings, upstream test
+counts. No credential values in this round's sources.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live loop+footer+scrollback,
+tui_notty paint/events/OSC/winsize, tui_input
+editor/grapheme/paste, tui_dialog picker, permission.ml
+hybrid Once/Always/Reject popup (Blocked(Permission)
+producer), tui_util width engine under
+Codex_unicode_width (reused in code). ococ has no OSC
+7501/21337, title sanitizer, sleep observation,
+subscription labels, update ordering, table holdback,
+centre-truncate search or row builder; new-written
+codex surface. Estimate: 0 lines moved.
+
+Remaining long tail (depth, not stub-registered):
+actual captures behind every deciding case and every
+scan entry below (all post-hard-rule), platform
+submodule bodies for system_sleep (logind/IOKit/
+Windows power), terminal_hyperlinks full body,
+tooltips/empty-state animation bodies, integrator
+root edits (cumulative aliases rounds 11-17, stages,
+inject config domain_to_ascii, connect effects -- data
+ready in codex_integrator_root17), daemon lifecycle +
+app-server session bodies (other tracks), selftest
+run, login/dialogue flows -- deferred by instruction.
+
+## Differential scan registry (round 17, registered not executed)
+
+Method key: Pty_screen = final frame + scrollback at
+fixed size; Pty_narrow_resize = widths 20/40/80/120
+with resize mid-stream; Pty_key_sequence = scripted
+keys, frame after each; Byte_stream = raw escape bytes
+off the pty master; Golden_snapshot = upstream .snap /
+fixture diff; Platform_oracle = OS/terminal probe.
+Global known deviations for every entry: oracle binary
+codex-cli 0.164.0-alpha.9 vs transcribed source 52baeae
+(workspace version 0.0.0, captures in
+~/workspace/occx-oracle/) -- classify oracle-version
+drift before transcription bug; permission gate is the
+user-decided hybrid (opencode Once/Always/Reject
+interaction, codex wording/keys); copy-style ococ reuse
+(mini/notty/input/dialog engines, frame timing may
+differ, final frames must match); registered
+approximations (UAX #29 grapheme/word, bidi ranges,
+Unicode trim/case, emoji shortcodes). 48 entries,
+mirrored as data in codex_diff_scan17:
+
+1. startup first frame / onboarding | upstream: tui/src/lib.rs, onboarding/, app/startup.rs | occx: codex_onboarding_depth, codex_app_state | method: Pty_screen, Pty_narrow_resize, Pty_key_sequence; input: launch in empty dir; Enter/Esc through trust+login prompts (post-hard-rule only) | known deviation: login flow deferred by instruction; oracle alpha may differ in banner copy
+2. composer editing basics | upstream: bottom_pane/chat_composer.rs, bottom_pane/textarea.rs | occx: codex_composer, codex_textarea, codex_composer_corners | method: Pty_key_sequence, Pty_narrow_resize; input: type/wrap/backspace/Ctrl-A/E/K/U/W, Alt-B/F, multiline paste | known deviation: ococ tui_input engine under codex state machine; grapheme approximation
+3. paste burst / bracketed paste folding | upstream: bottom_pane/paste_burst.rs, clipboard_paste.rs | occx: codex_paste_burst, codex_clipboard_paste_body | method: Pty_key_sequence, Byte_stream; input: bracketed paste 1k/100k chars, image paste, file-list paste | known deviation: platform clipboard oracles (Wayland/X11/WSL/macOS/Windows) not on this host
+4. slash command popup + dispatch | upstream: chatwidget/slash_dispatch.rs, slash_command.rs | occx: codex_slash, codex_slash_dispatch, codex_slash_corners | method: Pty_key_sequence, Pty_narrow_resize; input: /, /mo, Tab, Enter, Esc; unknown command; args with spaces | known deviation: command set may drift with oracle alpha version
+5. file mention popup + fuzzy ranking | upstream: bottom_pane/file_search_popup.rs, file_search.rs | occx: codex_mentions, codex_fuzzy_match, codex_nucleo_fold | method: Pty_key_sequence; input: @query variants, case/diacritic queries, Enter/Esc | known deviation: nucleo fold table approximated; ranking ties are deciding cases
+6. approval overlay (exec/patch/mcp) | upstream: bottom_pane/approval_overlay.rs, approval_events.rs | occx: codex_approval, codex_approval_render | method: Pty_key_sequence, Pty_narrow_resize; input: y/a/n, arrows, Esc; long command wrap at width 40 | known deviation: HYBRID by user decision: opencode Once/Always/Reject interaction, codex wording/keys
+7. request_user_input / elicitation form | upstream: bottom_pane/request_user_input/, mcp_server_elicitation.rs | occx: codex_elicitation_form, codex_elicitation_exec | method: Pty_key_sequence, Pty_narrow_resize; input: Tab/Shift-Tab, typing, Enter, Esc, multi-question paging | known deviation: none known beyond grapheme approximation
+8. history cells: user/assistant/reasoning | upstream: history_cell/, chatwidget.rs | occx: codex_history_cells, codex_history_display, codex_history_paint | method: Pty_screen, Pty_narrow_resize, Golden_snapshot; input: seeded transcript fixture; widths 20/40/80/120 | known deviation: markdown render width corners; bidi range approximation
+9. exec cell rendering + truncation | upstream: exec_cell/, history_cell/exec.rs | occx: codex_exec_cell, codex_exec_depth, codex_paint_exec | method: Pty_screen, Pty_narrow_resize; input: short/long/ANSI-coloured output, exit codes, running spinner | known deviation: spinner frame timing is wall-clock; compare settled frames
+10. diff rendering | upstream: diff_render.rs, get_git_diff.rs | occx: codex_diff, codex_git_diff_live, codex_markdown_diff_corners | method: Pty_screen, Pty_narrow_resize, Golden_snapshot; input: /diff in repo with staged/untracked/binary files | known deviation: git version on host vs oracle environment
+11. markdown streaming + table holdback | upstream: markdown_stream.rs, streaming/, table_detect.rs | occx: codex_streaming_depth, codex_precision17 | method: Pty_screen, Pty_narrow_resize; input: streamed table/fence/list tokens at chunk boundaries | known deviation: pulldown-cmark event splitting; text-merge ranges transcribed
+12. status line / status card / token usage | upstream: statusline*.rs, token_usage.rs, goal_display.rs | occx: codex_statusline, codex_status_card, codex_precision14 | method: Pty_screen, Pty_narrow_resize; input: model/context/goal states; narrow widths drop items in order | known deviation: Statsig eligibility gates copied 1:1; consent state differs per home
+13. terminal title sanitization | upstream: terminal_title.rs, terminal_capabilities.rs | occx: codex_live_body17 | method: Byte_stream, Platform_oracle; input: thread rename with control/bidi/emoji text; GNU Screen TERM | known deviation: Screen ASCII mapping transcribed; needs screen/tmux pty harness
+14. program status OSC 7501/21337 | upstream: terminal_program_status.rs | occx: codex_live_body17 | method: Byte_stream, Platform_oracle; input: idle->working->blocked(permission)->done; dialog open/close; handoff invalidate | known deviation: iTerm2/VTE version gates; oracle alpha may add states
+15. insert history / scrollback + reflow | upstream: insert_history.rs, transcript_reflow.rs, tui.rs | occx: codex_live_body16, codex_tui_live | method: Pty_screen, Pty_narrow_resize, Byte_stream; input: long transcript, resize 120->40->120 during stream, alt-screen toggle | known deviation: 75ms debounce timing; compare after settle, not per-frame
+16. rendered/text selection + copy | upstream: rendered_selection.rs, text_selection.rs, clipboard_copy/ | occx: codex_live_body16, codex_clipboard_backend | method: Pty_key_sequence, Byte_stream; input: mouse drag, double/triple click, copy key, OSC52 under tmux/screen/ssh | known deviation: clipboard backend platform oracles; 400ms multi-click window
+17. external editor handoff | upstream: external_editor.rs, tui.rs (with_restored) | occx: codex_clipboard_editor, codex_tui_live | method: Pty_key_sequence, Byte_stream; input: Ctrl-G with VISUAL/EDITOR set/unset/failing; KeepScreen repaint | known deviation: editor is host program; use scripted fake editor
+18. keymap setup + conflict detection | upstream: keymap.rs, keymap_setup/ | occx: codex_keymap, codex_keymap_depth, codex_keymap_conflict_corners | method: Pty_key_sequence, Golden_snapshot; input: rebind flows, chord conflicts, vim mode toggles | known deviation: none known
+19. vim composer mode | upstream: bottom_pane/textarea.rs (vim), vim_search.rs | occx: codex_vim | method: Pty_key_sequence; input: Esc/i/a, motions, operators, /search, undo | known deviation: word-motion UAX #29 approximation
+20. picker: resume/model/theme/skills | upstream: resume_picker.rs, bottom_pane/list_selection_view.rs, theme_picker.rs | occx: codex_picker, codex_picker_theme_status_corners, codex_theme | method: Pty_key_sequence, Pty_narrow_resize; input: type-to-filter, PgUp/PgDn, preview pane, Enter/Esc | known deviation: resume data depends on seeded sessions fixture
+21. emoji picker + shortcodes | upstream: bottom_pane/emoji_picker.rs (emojis crate) | occx: codex_emoji_data, codex_emoji_rgi, codex_emoji_registry | method: Pty_key_sequence, Golden_snapshot; input: search by name/shortcode, skin-tone variants, common list | known deviation: emojis 0.9.1 table completeness is a crate-data deciding case
+22. notifications OSC9 / bell | upstream: notifications/, terminal_capabilities.rs | occx: codex_notifications, codex_live_body17 | method: Byte_stream, Platform_oracle; input: turn complete focused/unfocused under Ghostty/tmux/plain | known deviation: Ghostty 255-byte cap + focused suppression; terminal oracle
+23. motion: shimmer/spinner/reduced | upstream: motion.rs, shimmer.rs, summary_shimmer.rs, screen_reader.rs | occx: codex_live_body16 | method: Pty_screen, Platform_oracle; input: working state frames; animations off; screen-reader seeding | known deviation: frame timing wall-clock; AT-SPI/Orca/VoiceOver platform oracles
+24. terminal palette / colour quantisation | upstream: terminal_palette.rs, color.rs | occx: codex_precision16, codex_precision14 | method: Byte_stream, Golden_snapshot; input: OSC 10/11 replies, 256/16-colour TERM, theme switch | known deviation: f32 Lab distance recomputed; terminal reply fixtures needed
+25. hyperlinks OSC8 + web link display | upstream: terminal_hyperlinks.rs, terminal_capabilities.rs | occx: codex_live_body17 (display verdict), codex_url_whatwg | method: Byte_stream, Pty_screen; input: markdown links, file links, bare URLs per terminal name | known deviation: direct vs multiplexer detection; WHATWG URL corners
+26. image rendering / transcript images | upstream: transcript_image.rs, image_decode/, pets/ | occx: codex_history_display, codex_tui_live | method: Pty_screen, Byte_stream, Platform_oracle; input: kitty/sixel/iTerm image protocols, resize retention, pet draw | known deviation: graphics protocol support is terminal oracle; sixel forget on alt-screen
+27. pager overlay / transcript view | upstream: pager_overlay/, transcript_view.rs, app_backtrack/ | occx: codex_surfaces, codex_misc_areas | method: Pty_key_sequence, Pty_narrow_resize; input: Ctrl-T transcript, scroll/search, Esc restore | known deviation: owned vs terminal transcript mode (transcript_mode.rs)
+28. session lifecycle: new/resume/fork/archive | upstream: app/session_lifecycle.rs, session_*.rs | occx: codex_app_state, codex_dispatch_bodies | method: Pty_key_sequence, Golden_snapshot; input: /new /resume /fork /archive with seeded sessions | known deviation: app-server session bodies are other tracks' surfaces
+29. thread routing / multi-agent overview | upstream: app/thread_routing.rs, multi_agents*.rs | occx: codex_app_longtail, codex_chatwidget_longtail | method: Pty_screen, Pty_key_sequence; input: agent switch keys, overview list, thread colour assignment | known deviation: FNV-1a thread colour transcribed; seed data fixture
+30. realtime voice surface | upstream: realtime_call.rs, live_call.rs, system_sleep.rs | occx: codex_realtime_voice, codex_realtime_transport, codex_live_body17 | method: Pty_screen, Platform_oracle; input: call start/stop UI states; system sleep during call | known deviation: audio/transport not exercised; sleep monitor platform oracle
+31. update prompt / version notice | upstream: updates.rs, update_versions.rs, updates_cache.rs | occx: codex_live_body17 | method: Pty_screen, Golden_snapshot; input: seeded version.json: newer/dismissed/source-build; daemon version mismatch | known deviation: network check deferred; cache-file fixtures only
+32. workspace headline / backend banners | upstream: workspace_messages.rs, backend_banners/ | occx: codex_live_body17, codex_backend_banner | method: Pty_screen, Pty_narrow_resize; input: headline present/archived/disabled; banner rotation | known deviation: 5min refresh timer; compare settled frame
+33. subscription / account labels | upstream: subscription.rs, status card account row | occx: codex_live_body17, codex_status_card | method: Golden_snapshot, Pty_screen; input: each PlanType x status/analytics surface | known deviation: KnownPlan display names from protocol crate
+34. goal display + elapsed | upstream: goal_display.rs, goal_files.rs | occx: codex_precision14, codex_top_misc | method: Pty_screen, Golden_snapshot; input: goal active/paused/complete, elapsed boundaries | known deviation: clock injection needed for boundary frames
+35. clock format locale | upstream: clock_format.rs | occx: codex_precision14 | method: Golden_snapshot, Platform_oracle; input: LC_ALL/LC_TIME/LANG matrix, C locale, %X patterns | known deviation: glibc vs musl locale data is host-library oracle
+36. width: CJK/emoji/combining/ambiguous | upstream: width.rs, wrapping.rs, line_truncation.rs | occx: codex_unicode_width, codex_width_corners, codex_precision17 | method: Pty_narrow_resize, Golden_snapshot; input: mixed-width transcript at widths 20/21/40; ambiguous-width probe | known deviation: unicode-width crate table; per-grapheme cell width
+37. bidi / RTL layout | upstream: render/ (bidi), text_formatting.rs | occx: codex_bidi_paragraph, codex_bidi_masking, codex_precision17 | method: Pty_screen, Golden_snapshot; input: Hebrew/Arabic mixed lines, lam-alef, RTL shimmer | known deviation: unicode-bidi class ranges approximated
+38. centre-truncate path / document labels | upstream: text_formatting.rs, line_truncation.rs | occx: codex_precision17 | method: Golden_snapshot, Pty_narrow_resize; input: long paths in header/tabs at widths 10..40 | known deviation: combo-order search transcribed; grapheme approximation
+39. JSON compact formatting in cells | upstream: text_formatting.rs (format_json_compact) | occx: codex_precision17 | method: Golden_snapshot; input: nested/empty/primitive JSON tool args | known deviation: serde_json Value sorts keys (BTreeMap) unless preserve_order; number formatting
+40. feedback / diagnostics surfaces | upstream: feedback_archive.rs, debug_config.rs | occx: codex_feedback_archive, codex_misc_areas | method: Pty_key_sequence, Golden_snapshot; input: /feedback flow, debug config dump | known deviation: archive contents include host paths; normalize before diff
+41. daemon present / remote control banners | upstream: daemon_*.rs, remote_control.rs | occx: codex_daemon_present, codex_remote_control | method: Pty_screen; input: daemon connected/stale/version-mismatch states | known deviation: daemon lifecycle is another track; tui presentation only
+42. guardian / auto-review transcript | upstream: guardian transcript surfaces, auto_review_denials.rs | occx: codex_guardian_transcript | method: Pty_screen, Golden_snapshot; input: denial rows, expanded reasoning | known deviation: none known
+43. empty-state animation / turn tip / tooltips | upstream: empty_state_animation/, turn_tip.rs, tooltips.rs | occx: codex_live_body17, codex_medium_areas | method: Pty_screen, Pty_narrow_resize; input: empty composer frames, tip row fits/clips at narrow width | known deviation: animation timing wall-clock; tip exposure recorded on draw only
+44. shortcut help overlay | upstream: shortcut_help.rs, footer_hint.rs | occx: codex_top_misc, codex_bottom_views | method: Pty_key_sequence, Pty_narrow_resize; input: ? overlay, footer hint rotation, modifier latch | known deviation: none known
+45. terminal size telemetry buckets | upstream: terminal_size_telemetry.rs | occx: codex_live_body17 | method: Golden_snapshot; input: width/height boundary matrix 0/39/40/79/80/239/240/479/480 | known deviation: counter emission itself is metrics-track surface
+46. panic / restore paths | upstream: tui.rs, tui_panic_tests.rs | occx: codex_tui_live, codex_frame_sync | method: Byte_stream, Pty_screen; input: panic during draw, Ctrl-C, suspend/resume (SIGTSTP) | known deviation: restore order transcribed; signal timing races
+47. mouse capture / scroll / click replay | upstream: tui.rs, rendered_selection.rs, app event dispatch | occx: codex_live_body16, codex_app_event_typed | method: Pty_key_sequence, Byte_stream; input: wheel scroll, click focus, drag select, capture toggle | known deviation: mouse protocol is terminal oracle
+48. config panel / settings popups | upstream: config_panel/, chatwidget popups | occx: codex_chatwidget_longtail, codex_bottom_longtail | method: Pty_key_sequence, Pty_narrow_resize; input: open each settings popup, change value, Esc/Enter | known deviation: config persistence is config-track surface
