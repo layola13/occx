@@ -124,7 +124,7 @@ let handshake_timeout_message duration_secs =
    network-policy meta), client info. *)
 let mcp_protocol_version = "2025-06-18"
 
-let initialize_params ~client_name ~client_version =
+let initialize_params ?(client_title = "Codex") ~client_name ~client_version () =
   Json.Object
     [ ("protocolVersion", Json.String mcp_protocol_version);
       ( "capabilities",
@@ -137,6 +137,7 @@ let initialize_params ~client_name ~client_version =
       ( "clientInfo",
         Json.Object
           [ ("name", Json.String client_name);
+            ("title", Json.String client_title);
             ("version", Json.String client_version) ] ) ]
 
 let initialized_notification =

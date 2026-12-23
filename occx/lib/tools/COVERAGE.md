@@ -1,5 +1,31 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Differential fix round 1 (2026-12-24, tools partition only,
+no commit/push): verdicts 387 = 一致 123 / 漂移 12 /
+真不同 216 / blocked-live 36 (apply_patch flipped to 一致;
+blocked unchanged).  See DIFFERENTIAL_SCAN_VERDICTS.md
+fix-round section for evidence.  Changes:
+- codex_apply_patch.ml: anyhow-context vs thiserror-IoError
+  stderr rendering split (Context_error), final-display
+  doubling quirk, regular-file O_NONBLOCK read/write
+  validation + 512 MiB cap, Rust Utf8Error lengths.
+  Oracle standalone differential 51/51 byte-identical.
+- codex_exec.ml + codex_pty_stubs.c: 128+OS-signal exit
+  codes, CLOEXEC error-pipe synchronous spawn failure
+  (pipe + PTY), PATH resolution for bare program names,
+  EINTR resilience.
+- codex_mcp_stdio_client.ml (new, semantic name): live MCP
+  stdio client effect -- env allowlist/scrub, spawn,
+  initialize, tools/list pagination, tools/call, callbacks,
+  stderr drain, group termination.  codex_mcp_rmcp.ml
+  initialize clientInfo title "Codex".  dune registers the
+  new module.  Root/binary wiring remains integrator-owned.
+- codex_tools_selftest.ml: 54 -> 85 checks (apply error
+  rendering/UTF-8, exec signal/spawn/PATH, MCP env + mock
+  round-trip + spawn failure), all passing; dune build of
+  the selftest OK (TMPDIR ~/.cache).  Full main.exe sanity
+  depends on other partitions' in-flight changes.
+
 Round-26 clear-out census (2026-12-23, transcription/
 census only, no build/network/scan execution): tools
 library 94,052 -> 94,678 lines .ml (+626, two new

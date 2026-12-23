@@ -13,6 +13,7 @@ module Mcp = Codex_tools.Codex_mcp_tools
 module Agents = Codex_tools.Codex_multi_agents
 module Registry = Codex_tools.Codex_registry
 module Patch = Codex_tools.Codex_apply_patch
+module Mcp_client = Codex_tools.Codex_mcp_stdio_client
 
 let total = ref 0
 let failures = ref 0
@@ -414,6 +415,211 @@ let () =
   (match Codex_tools.Codex_code_mode_tools.create_wait_tool () with
    | Spec.Function tool -> check_eq "wait tool" "wait" tool.Spec.name
    | _ -> check "wait shape" false)
+
+
+(* ---- apply_patch effect + error rendering (differential fix) ---- *)
+let () =
+  let dir = Filename.temp_file "occx-tools-patch" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let run patch = Patch.apply_patch_text patch dir in
+  let stdout, stderr, result =
+    run "*** Begin Patch\n*** Add File: hello.txt\n+hello\n*** End Patch\n"
+  in
+  check_eq "patch add stdout" "Success. Updated the following files:\nA hello.txt\n" stdout;
+  check_eq "patch add stderr" "" stderr;
+  check "patch add ok" (Result.is_ok result);
+  (* anyhow-context errors: stderr is the context only *)
+  let _, stderr, result =
+    run "*** Begin Patch\n*** Delete File: nosuch.txt\n*** End Patch\n"
+  in
+  check_eq "patch delete-missing stderr"
+    (Printf.sprintf "Failed to delete file %s/nosuch.txt\n" dir) stderr;
+  check "patch delete-missing err" (Result.is_error result);
+  (match result with
+   | Error e ->
+       check_eq "patch final display doubles"
+         (Printf.sprintf
+            "Failed to delete file %s/nosuch.txt: Failed to delete file %s/nosuch.txt"
+            dir dir)
+         (Patch.apply_error_final_display_string e)
+   | Ok _ -> check "patch final display shape" false);
+  (* read-to-update errors keep "context: source" *)
+  let _, stderr, _ =
+    run "*** Begin Patch\n*** Update File: nosuch.txt\n@@\n-a\n+b\n*** End Patch\n"
+  in
+  check_eq "patch update-missing stderr"
+    (Printf.sprintf
+       "Failed to read file to update %s/nosuch.txt: No such file or directory (os error 2)\n"
+       dir)
+    stderr;
+  (* directory read: regular-file validation wording *)
+  Unix.mkdir (Filename.concat dir "adir") 0o755;
+  let _, stderr, _ =
+    run "*** Begin Patch\n*** Update File: adir\n@@\n-a\n+b\n*** End Patch\n"
+  in
+  check_eq "patch update-dir stderr"
+    (Printf.sprintf
+       "Failed to read file to update %s/adir: path `%s/adir` is not a file\n"
+       dir dir)
+    stderr;
+  let _, stderr, _ =
+    run "*** Begin Patch\n*** Add File: adir\n+x\n*** End Patch\n"
+  in
+  check_eq "patch add-onto-dir stderr"
+    (Printf.sprintf "Failed to write file %s/adir\n" dir) stderr;
+  (* invalid UTF-8: Rust error_len / incomplete wording *)
+  let write_bytes name contents =
+    let oc = open_out_bin (Filename.concat dir name) in
+    output_string oc contents;
+    close_out oc
+  in
+  write_bytes "bad.txt" "ok\xe2\x82A\n";
+  let _, stderr, _ =
+    run "*** Begin Patch\n*** Update File: bad.txt\n@@\n-ok\n+OK\n*** End Patch\n"
+  in
+  check "patch bad utf8"
+    (contains stderr "invalid utf-8 sequence of 2 bytes from index 2");
+  write_bytes "trunc.txt" "ok\xe2\x82";
+  let _, stderr, _ =
+    run "*** Begin Patch\n*** Update File: trunc.txt\n@@\n-ok\n+OK\n*** End Patch\n"
+  in
+  check "patch trunc utf8"
+    (contains stderr "incomplete utf-8 byte sequence from index 2");
+  check "utf8 error len"
+    (Patch.utf8_error "a\xed\xa0\x80" = Some (1, Some 1));
+  check "utf8 valid" (Patch.utf8_error "héllo" = None)
+
+(* ---- exec signal exit code + spawn failure (differential fix) ---- *)
+let () =
+  let manager = Exec.create_manager () in
+  (match
+     Exec.run_exec_command manager ~cwd:(Sys.getcwd ())
+       ~allow_login_shell:false (exec_args "kill -TERM $$" false)
+   with
+   | Ok output -> check "signal exit 143" (output.Exec.exit_code = Some 143)
+   | Error e -> check ("signal exec: " ^ Exec.exec_error_to_string e) false);
+  (match
+     Exec.run_exec_command manager ~cwd:(Sys.getcwd ())
+       ~allow_login_shell:false
+       { (exec_args "echo hi" false) with Exec.shell = Some "/nonexistent/sh" }
+   with
+   | Error (Exec.Create_process message) ->
+       check "spawn failure create-process"
+         (contains message "No such file or directory (os error 2)")
+   | _ -> check "spawn failure shape" false);
+  (match
+     Exec.run_exec_command manager ~cwd:(Sys.getcwd ())
+       ~allow_login_shell:false
+       { (exec_args "echo hi" false) with
+         Exec.workdir = Some "/nonexistent-dir-occx" }
+   with
+   | Error (Exec.Create_process _) -> check "bad workdir create-process" true
+   | _ -> check "bad workdir shape" false);
+  (match
+     Exec.run_exec_command manager ~cwd:(Sys.getcwd ())
+       ~allow_login_shell:false
+       { (exec_args "echo path-ok" false) with Exec.shell = Some "sh" }
+   with
+   | Ok output ->
+       check "shell PATH resolution" (contains output.Exec.raw_output "path-ok")
+   | Error e -> check ("shell PATH: " ^ Exec.exec_error_to_string e) false)
+
+(* ---- MCP stdio live client (differential fix) ---- *)
+let () =
+  let env =
+    Mcp_client.create_env_for_mcp_server_from
+      ~parent_env:
+        [
+          "HOME=/home/test";
+          "PATH=/usr/bin";
+          "CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN=secret";
+          "SSL_CERT_FILE=relative/ca.pem";
+          "CUSTOM_FORWARDED=yes";
+          "UNLISTED=no";
+        ]
+      ~extra_env:[ ("HOME", "/override"); ("NODE_REPL_AUTH_TOKEN", "x") ]
+      ~env_var_names:[ "CUSTOM_FORWARDED" ]
+  in
+  check "mcp env home override" (List.assoc_opt "HOME" env = Some "/override");
+  check "mcp env forwarded" (List.assoc_opt "CUSTOM_FORWARDED" env = Some "yes");
+  check "mcp env unlisted dropped" (List.assoc_opt "UNLISTED" env = None);
+  check "mcp env non-inheritable scrubbed"
+    (List.assoc_opt "CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN" env = None
+    && List.assoc_opt "NODE_REPL_AUTH_TOKEN" env = None);
+  check "mcp env ca absolutised"
+    (match List.assoc_opt "SSL_CERT_FILE" env with
+     | Some path -> not (Filename.is_relative path)
+     | None -> false);
+  (* mock stdio server *)
+  let dir = Filename.temp_file "occx-tools-mcp" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let script = Filename.concat dir "mock-mcp.sh" in
+  let oc = open_out script in
+  output_string oc
+    "#!/bin/sh\n\
+     echo mock-stderr-line >&2\n\
+     while IFS= read -r line; do\n\
+     \  case \"$line\" in\n\
+     \    *'\"method\":\"initialize\"'*)\n\
+     \      echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"mock\",\"version\":\"1\"}}}' ;;\n\
+     \    *'notifications/initialized'*) ;;\n\
+     \    *'\"cursor\":\"c2\"'*)\n\
+     \      echo '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[{\"name\":\"second\",\"inputSchema\":{\"type\":\"object\"}}]}}' ;;\n\
+     \    *'\"method\":\"tools/list\"'*)\n\
+     \      echo '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\",\"params\":{}}'\n\
+     \      echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"echo\",\"inputSchema\":{\"type\":\"object\"}}],\"nextCursor\":\"c2\"}}' ;;\n\
+     \    *'\"method\":\"tools/call\"'*)\n\
+     \      echo '{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"ping\",\"params\":{}}'\n\
+     \      IFS= read -r resp\n\
+     \      case \"$resp\" in *'\"id\":99'*) ok=yes;; *) ok=no;; esac\n\
+     \      echo \"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":4,\\\"result\\\":{\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"echo:$ok\\\"}],\\\"structuredContent\\\":{\\\"ok\\\":true},\\\"isError\\\":false}}\" ;;\n\
+     \    *'\"method\":\"ping\"'*)\n\
+     \      echo '{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}' ;;\n\
+     \  esac\n\
+     done\n";
+  close_out oc;
+  Unix.chmod script 0o755;
+  let notifications = ref [] in
+  (match
+     Mcp_client.connect ~client_version:"0.0.0-test"
+       ~on_notification:(fun method_ _ -> notifications := method_ :: !notifications)
+       ~on_server_request:(fun _ _ ->
+         Mcp_client.Server_request_result (Json.Object []))
+       (Mcp_client.server_config ~program:script ~args:[] ())
+   with
+   | Error e -> check ("mcp connect: " ^ Mcp_client.error_to_string e) false
+   | Ok client ->
+       check "mcp initialize result" (Mcp_client.initialize_result client <> None);
+       (match Mcp_client.list_tools client () with
+        | Ok tools ->
+            check "mcp tools pagination" (List.length tools = 2);
+            check "mcp notification dispatched"
+              (!notifications = [ "notifications/tools/list_changed" ])
+        | Error e -> check ("mcp list: " ^ Mcp_client.error_to_string e) false);
+       (match
+          Mcp_client.call_tool client ~name:"echo"
+            ~arguments:(Json.Object [ ("text", Json.String "hi") ]) ()
+        with
+        | Ok result ->
+            check "mcp call content"
+              (contains (Json.to_string (Json.Array result.Codex_tools.Codex_mcp_dispatch.content)) "echo:yes");
+            check "mcp call structured" (result.Codex_tools.Codex_mcp_dispatch.structured_content <> None)
+        | Error e -> check ("mcp call: " ^ Mcp_client.error_to_string e) false);
+       check "mcp ping" (Result.is_ok (Mcp_client.ping client ()));
+       Mcp_client.terminate client;
+       check "mcp closed" (Mcp_client.is_closed client);
+       check "mcp stderr tail"
+         (List.mem "mock-stderr-line" (Mcp_client.stderr_tail client)));
+  (* spawn failure is synchronous *)
+  (match
+     Mcp_client.connect ~client_version:"0.0.0-test"
+       (Mcp_client.server_config ~program:"/nonexistent/mcp-server" ~args:[] ())
+   with
+   | Error (Mcp_client.Spawn_error message) ->
+       check "mcp spawn failure" (contains message "No such file")
+   | _ -> check "mcp spawn failure shape" false)
 
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"

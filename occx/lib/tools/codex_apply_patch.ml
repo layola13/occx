@@ -810,16 +810,44 @@ let source_file_contents sf =
 type apply_error =
   | Parse_error of parse_error
   | Io_error of { context : string; message : string }
+  (* anyhow [.with_context] errors from apply_hunks_to_files
+     (write/delete/remove/mkdir-parent): anyhow's Display is the
+     outermost context only, so stderr and the model-facing
+     output carry just the context, never the OS source
+     (verified against the oracle standalone mode:
+     "Failed to delete file <path>" with no ": No such file..."
+     suffix).  The source is kept for delta/debug use. *)
+  | Context_error of { context : string; message : string }
   | Compute_replacements of string
   | Implicit_invocation
 
+(* The message printed to stderr by apply_hunks_with_options:
+   [error.to_string()] on the anyhow error, i.e. the outermost
+   context for Context_error, "context: source" for the
+   thiserror IoError built by derive_new_contents/verify, and
+   the bare message for ComputeReplacements. *)
 let apply_error_to_string = function
   | Parse_error e -> parse_error_to_string e
   | Io_error { context; message } -> context ^ ": " ^ message
+  | Context_error { context; _ } -> context
   | Compute_replacements msg -> msg
   | Implicit_invocation ->
       "patch detected without explicit call to apply_patch. Rerun as \
        [\"apply_patch\", \"<patch>\"]"
+
+(* Display of the ApplyPatchError returned by
+   apply_hunks_with_options for a hunks-path failure: upstream
+   rewraps the anyhow message as
+   IoError { context: msg, source: io::Error::other(anyhow) },
+   whose Display is "msg: msg".  Parse errors return before
+   that rewrap and are not doubled.  The tool runtime surfaces
+   stderr (above), not this string; it exists so callers that
+   print the returned error match upstream byte for byte. *)
+let apply_error_final_display_string = function
+  | Parse_error _ | Implicit_invocation as e -> apply_error_to_string e
+  | e ->
+      let msg = apply_error_to_string e in
+      msg ^ ": " ^ msg
 
 let compute_replacements original_lines path chunks =
   let original = Array.of_list original_lines in
@@ -1009,90 +1037,147 @@ let is_not_found = function
   | Unix.Unix_error (Unix.ENOENT, _, _) -> true
   | _ -> false
 
+(* open_regular_file (utils/path-utils regular_file.rs) +
+   local_file_system_read.rs: O_NONBLOCK open so a FIFO never
+   blocks the reader, the opened handle must be a regular file
+   ("path `<path>` is not a file", InvalidInput), and reads are
+   capped at 512 MiB ("file is too large to read: limit is
+   536870912 bytes").  The same validation backs Replace-mode
+   writes, which truncate only after validating. *)
+let max_read_file_bytes = 512 * 1024 * 1024
+
+let not_a_file_error path =
+  Sys_error (Printf.sprintf "path `%s` is not a file" path)
+
 let read_file path =
-  let fd = Unix.openfile path [ Unix.O_RDONLY ] 0 in
-  let buf = Buffer.create 4096 in
-  let chunk = Bytes.create 8192 in
-  let rec loop () =
-    match Unix.read fd chunk 0 (Bytes.length chunk) with
-    | 0 -> ()
-    | n ->
-        Buffer.add_subbytes buf chunk 0 n;
-        loop ()
+  let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK ] 0 in
+  let finish result =
+    (try Unix.close fd with _ -> ());
+    match result with Ok contents -> contents | Error e -> raise e
   in
-  (try loop ()
-   with e ->
-     Unix.close fd;
-     raise e);
-  Unix.close fd;
-  Buffer.contents buf
+  finish
+    (try
+       let st = Unix.fstat fd in
+       if st.Unix.st_kind <> Unix.S_REG then raise (not_a_file_error path);
+       if st.Unix.st_size > max_read_file_bytes then
+         raise
+           (Sys_error
+              (Printf.sprintf
+                 "file is too large to read: limit is %d bytes"
+                 max_read_file_bytes));
+       let buf = Buffer.create 4096 in
+       let chunk = Bytes.create 8192 in
+       let rec loop () =
+         match Unix.read fd chunk 0 (Bytes.length chunk) with
+         | 0 -> ()
+         | n ->
+             Buffer.add_subbytes buf chunk 0 n;
+             if Buffer.length buf > max_read_file_bytes then
+               raise
+                 (Sys_error
+                    (Printf.sprintf
+                       "file is too large to read: limit is %d bytes"
+                       max_read_file_bytes));
+             loop ()
+         | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
+       in
+       loop ();
+       Ok (Buffer.contents buf)
+     with e -> Error e)
 
 (* read_file_text: UTF-8 decode, InvalidData on failure
-   (file-system/src/lib.rs). Rust FromUtf8Error Display. *)
-let utf8_valid_up_to s =
+   (file-system/src/lib.rs). Rust Utf8Error: valid_up_to plus
+   error_len (None for a truncated sequence at end of input);
+   Display is "invalid utf-8 sequence of {n} bytes from index
+   {valid_up_to}" or "incomplete utf-8 byte sequence from
+   index {valid_up_to}". *)
+let utf8_error s =
   let len = String.length s in
+  let byte i = Char.code s.[i] in
+  let cont i = i < len && byte i land 0xC0 = 0x80 in
   let rec go i =
     if i >= len then None
     else
-      let c = Char.code s.[i] in
-      let need, min_cp =
-        if c < 0x80 then (0, 0)
-        else if c >= 0xC2 && c <= 0xDF then (1, 0x80)
-        else if c >= 0xE0 && c <= 0xEF then (2, 0x800)
-        else if c >= 0xF0 && c <= 0xF4 then (3, 0x10000)
-        else (-1, 0)
-      in
-      if need < 0 then Some i
-      else if i + need >= len then
-        (* incomplete sequence at end: valid_up_to is i when the
-           available continuation bytes are well-formed *)
-        let rec cont j =
-          j >= len
-          || (Char.code s.[j] land 0xC0 = 0x80 && cont (j + 1))
+      let c = byte i in
+      if c < 0x80 then go (i + 1)
+      else if c >= 0xC2 && c <= 0xDF then
+        if i + 1 >= len then Some (i, None)
+        else if cont (i + 1) then go (i + 2)
+        else Some (i, Some 1)
+      else if c >= 0xE0 && c <= 0xEF then
+        (* second-byte range excludes overlongs and surrogates *)
+        let lo, hi =
+          if c = 0xE0 then (0xA0, 0xBF)
+          else if c = 0xED then (0x80, 0x9F)
+          else (0x80, 0xBF)
         in
-        if cont (i + 1) then Some i else Some i
-      else
-        let cp = ref (c land (0x7F lsr (need + 1))) in
-        let ok = ref true in
-        for j = 1 to need do
-          let cc = Char.code s.[i + j] in
-          if cc land 0xC0 <> 0x80 then ok := false
-          else cp := (!cp lsl 6) lor (cc land 0x3F)
-        done;
-        if
-          (not !ok) || !cp < min_cp
-          || (!cp >= 0xD800 && !cp <= 0xDFFF)
-          || !cp > 0x10FFFF
-        then Some i
-        else go (i + need + 1)
+        if i + 1 >= len then Some (i, None)
+        else if byte (i + 1) < lo || byte (i + 1) > hi then Some (i, Some 1)
+        else if i + 2 >= len then Some (i, None)
+        else if cont (i + 2) then go (i + 3)
+        else Some (i, Some 2)
+      else if c >= 0xF0 && c <= 0xF4 then
+        let lo, hi =
+          if c = 0xF0 then (0x90, 0xBF)
+          else if c = 0xF4 then (0x80, 0x8F)
+          else (0x80, 0xBF)
+        in
+        if i + 1 >= len then Some (i, None)
+        else if byte (i + 1) < lo || byte (i + 1) > hi then Some (i, Some 1)
+        else if i + 2 >= len then Some (i, None)
+        else if not (cont (i + 2)) then Some (i, Some 2)
+        else if i + 3 >= len then Some (i, None)
+        else if cont (i + 3) then go (i + 4)
+        else Some (i, Some 3)
+      else Some (i, Some 1)
   in
   go 0
 
+let utf8_valid_up_to s =
+  match utf8_error s with None -> None | Some (valid_up_to, _) -> Some valid_up_to
+
 let read_file_text path =
   let contents = read_file path in
-  match utf8_valid_up_to contents with
+  match utf8_error contents with
   | None -> contents
-  | Some valid_up_to ->
+  | Some (valid_up_to, Some error_len) ->
       raise
         (Sys_error
-           (Printf.sprintf
-              "invalid utf-8 sequence of 1 bytes from index %d" valid_up_to))
+           (Printf.sprintf "invalid utf-8 sequence of %d bytes from index %d"
+              error_len valid_up_to))
+  | Some (valid_up_to, None) ->
+      raise
+        (Sys_error
+           (Printf.sprintf "incomplete utf-8 byte sequence from index %d"
+              valid_up_to))
 
 let write_file path contents =
   let fd =
-    Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o666
+    Unix.openfile path
+      [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_NONBLOCK ]
+      0o666
   in
-  let bytes = Bytes.of_string contents in
-  let rec loop offset =
-    if offset < Bytes.length bytes then
-      let n = Unix.write fd bytes offset (Bytes.length bytes - offset) in
-      loop (offset + n)
+  let finish result =
+    (try Unix.close fd with _ -> ());
+    match result with Ok () -> () | Error e -> raise e
   in
-  (try loop 0
-   with e ->
-     Unix.close fd;
-     raise e);
-  Unix.close fd
+  finish
+    (try
+       let st = Unix.fstat fd in
+       if st.Unix.st_kind <> Unix.S_REG then raise (not_a_file_error path);
+       Unix.ftruncate fd 0;
+       let bytes = Bytes.of_string contents in
+       let rec loop offset =
+         if offset < Bytes.length bytes then
+           match
+             Unix.write fd bytes offset (Bytes.length bytes - offset)
+           with
+           | n -> loop (offset + n)
+           | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop offset
+       in
+       loop 0;
+       Ok ()
+     with e -> Error e)
 
 let rec mkdir_p dir =
   if dir <> "" && dir <> "." && not (Sys.file_exists dir) then begin
@@ -1116,7 +1201,7 @@ let write_file_with_missing_parent_retry path contents =
           Ok ()
         with e2 ->
           Error
-            (Io_error
+            (Context_error
                {
                  context =
                    Printf.sprintf "Failed to create parent directories for %s"
@@ -1132,7 +1217,7 @@ let write_file_with_missing_parent_retry path contents =
             Ok ()
           with e2 ->
             Error
-              (Io_error
+              (Context_error
                  {
                    context = Printf.sprintf "Failed to write file %s" path;
                    message = io_error_string e2;
@@ -1140,7 +1225,7 @@ let write_file_with_missing_parent_retry path contents =
     end
     else
       Error
-        (Io_error
+        (Context_error
            {
              context = Printf.sprintf "Failed to write file %s" path;
              message = io_error_string e;
@@ -1263,7 +1348,7 @@ let apply_hunks_with_delta hunks cwd =
                   Ok ()
                 with e ->
                   Error
-                    (Io_error { context; message = io_error_string e })
+                    (Context_error { context; message = io_error_string e })
               in
               match ensured with
               | Error e -> failure e
@@ -1288,7 +1373,7 @@ let apply_hunks_with_delta hunks cwd =
                            deleted_content)
                     then exact := false;
                     failure
-                      (Io_error { context; message = io_error_string e })))
+                      (Context_error { context; message = io_error_string e })))
           | Update_file { path; move_path; chunks } -> (
               let full = resolve_path cwd path in
               note_existing_path_delta_support full exact;
@@ -1346,7 +1431,7 @@ let apply_hunks_with_delta hunks cwd =
                                   Ok ()
                                 with e ->
                                   Error
-                                    (Io_error
+                                    (Context_error
                                        {
                                          context;
                                          message = io_error_string e;
@@ -1382,7 +1467,7 @@ let apply_hunks_with_delta hunks cwd =
                                             full (Some original_contents))
                                      then exact := false;
                                      failure
-                                       (Io_error
+                                       (Context_error
                                           {
                                             context;
                                             message = io_error_string e;
@@ -1394,7 +1479,7 @@ let apply_hunks_with_delta hunks cwd =
                               Ok ()
                             with e ->
                               Error
-                                (Io_error
+                                (Context_error
                                    {
                                      context =
                                        Printf.sprintf "Failed to write file %s"

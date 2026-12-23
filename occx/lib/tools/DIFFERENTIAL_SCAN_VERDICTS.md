@@ -1,5 +1,67 @@
 # T5 tools differential scan verdicts (pass 1, 2026-12-23)
 
+## Fix round 1 (2026-12-24, T5 tools partition only)
+
+Counts after this round: 一致 123 / 版本漂移 12 /
+真不同 216 / blocked-live 36 / total 387 (one flip:
+apply_patch seek + delta 真不同 -> 一致; blocked unchanged).
+
+Fixed in occx/lib/tools only (no root/bin/CONTRACT change,
+no commit/push):
+- apply_patch error rendering: anyhow-context errors
+  (write/delete/remove/mkdir-parent) print context only on
+  stderr, thiserror IoError (read-to-update/verify) prints
+  "context: source"; final returned-error Display doubles
+  the message (upstream rewrap quirk, now
+  apply_error_final_display_string).  Regular-file read/write
+  validation (O_NONBLOCK, "path `<path>` is not a file",
+  512 MiB read cap) and Rust Utf8Error error_len/incomplete
+  wording.  Differential vs oracle standalone mode:
+  51/51 cases byte-identical (rc/stdout/stderr/file tree),
+  incl. add/update/move/delete, context/EOF/fuzzy seek,
+  CRLF, no-trailing-newline, partial multi-hunk, directory
+  targets, invalid/truncated UTF-8, heredoc wrapper.
+- exec_command: signal exit code 128+OS-signal (was
+  128+OCaml-abstract-signal, e.g. SIGTERM gave a wrong code;
+  now 143), synchronous spawn failure via CLOEXEC error pipe
+  for pipe and PTY spawns (CreateProcess with Rust io
+  wording, was silent exit 127/1), PATH resolution for a
+  bare shell/program name, EINTR resilience in collect /
+  select / write_stdin.  Selftest-verified; no oracle tool
+  surface exists for byte compare, so unified-exec output
+  bytes stays 真不同.
+- MCP stdio effect: new codex_mcp_stdio_client.ml (semantic
+  name, <2000 lines) -- real spawn in own session/group,
+  create_env_for_mcp_server (default allowlist + env_vars
+  forwarding + custom-CA absolutise + extra overlay +
+  non-inheritable scrub), initialize handshake with startup
+  timeout, notifications/initialized, tools/list cursor
+  pagination, tools/call with CallToolResult conversion,
+  server-request/notification dispatch while waiting,
+  bounded stderr drain/tail, close = stdin EOF + group
+  SIGTERM/2s grace/SIGKILL/reap.  initialize clientInfo now
+  carries title "Codex" (name codex-mcp-client upstream).
+  Mock-server selftest round-trip passes; binary/root wiring
+  remains integrator-owned, so MCP dispatch/rmcp framing
+  stay 真不同 (end-to-end unwired), evidence updated.
+- Selftest 54 -> 85 checks, all passing;
+  dune build occx/lib/tools/codex_tools_selftest.exe OK
+  (TMPDIR redirected to ~/.cache).
+
+New findings registered this round:
+- Upstream apply_hunks_with_options rewraps every hunks-path
+  error as IoError{context: msg, source: other(anyhow)}, so
+  the returned error Display is "msg: msg"; the runtime
+  surfaces stderr instead.  Implemented, not masked.
+- Oracle (0.164.0-alpha.9) blocks opening a FIFO for
+  Add File; source 52baeae open_regular_file Replace mode is
+  O_NONBLOCK + regular-file validation, so occx follows
+  source (ENXIO, context-only stderr) = version drift.
+- Oracle `mcp list` does not connect to stdio servers, so no
+  oracle initialize bytes are observable from the CLI; MCP
+  handshake parity rests on source + mock round-trip.
+  blocked-live unchanged (36).
+
 Head 34a5b8f7; scan total 2,758; this line 387 entries
 (51+48+36+39+40+35+42+37+44+15 across the ten
 codex_differential_scan*.ml registries; one duplicate surface
@@ -9,9 +71,9 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 
 ## Counts
 
-- 一致 (consistent): 122
+- 一致 (consistent): 123 (122 at pass 1; +1 fix round 1)
 - 版本漂移 (version drift): 12
-- 真不同 (true diff): 217
+- 真不同 (true diff): 216 (217 at pass 1; -1 fix round 1)
 - blocked-live: 36
 - total: 387
 
@@ -145,10 +207,9 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 - ema authenticated http client (dev: none-known)
 - codex-mcp ema account and token source (dev: none-known)
 
-### D2 tool execution / spawn / exec-server wiring: 30
+### D2 tool execution / spawn / exec-server wiring: 29 (30 at pass 1; apply_patch fixed)
 
 - unified-exec output bytes (dev: oracle-skew)
-- apply_patch seek + delta (dev: oracle-skew)
 - tool search BM25 ranking (dev: f32 dot rounding transcribed; verify tie order)
 - multi-agent spawn/wait/close items (dev: oracle-skew)
 - code-mode cell lifecycle + output helpers (dev: V8 isolate is host injection)
@@ -380,7 +441,7 @@ no commit/push/relay. True diffs are density-sorted, not fixed.
 |---|---|---|---|---|
 | 1 | unified-exec output bytes | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 2 | exec output truncation + omission marker | 一致 | none-known | source: transcription matches upstream 52baeae surface, module present; pure semantics, selftest 54/54 (pre-HEAD binary) / byte-verify where noted |
-| 3 | apply_patch seek + delta | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
+| 3 | apply_patch seek + delta | 一致 | none-known | fix round 1: oracle standalone differential 51/51 byte-identical (rc/stdout/stderr/tree) after error-rendering/regular-file/UTF-8 fixes; delta exact flag source-transcribed |
 | 4 | tool spec JSON schema compaction | 真不同 | oracle-skew | source+binary: known deviation "oracle-skew"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 5 | tool search BM25 ranking | 真不同 | f32 dot rounding transcribed; verify tie order | source+binary: known deviation "f32 dot rounding transcribed; verify tie order"; body transcribed, byte/effect parity not established; oracle/mock probes in header |
 | 6 | file-search nucleo scores + indices | 真不同 | nucleo score tables approximated; indices exact | source: constants 16/-3/-1/8/9/10/7/4/x2 transcribed, char-class/fold tables approximated; pin nucleo-matcher 0.3.1, crate not vendored |

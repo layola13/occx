@@ -21,14 +21,17 @@
 #include <pty.h>
 #endif
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 
 extern char **environ;
 
 /* argv/env are OCaml string arrays (argv includes argv[0]); the
-   returned pair is (pid, master_fd). On exec/chdir failure the
-   child exits 1; pre-fork failures raise Unix_error. */
+   returned pair is (pid, master_fd). A CLOEXEC error pipe
+   reports chdir/exec errno synchronously (Rust Command::spawn
+   semantics): the parent raises Unix_error and reaps the child
+   instead of returning a session that silently exited. */
 CAMLprim value codex_pty_spawn(value argv, value env, value cwd,
                                value cols, value rows) {
   CAMLparam5(argv, env, cwd, cols, rows);
@@ -47,9 +50,23 @@ CAMLprim value codex_pty_spawn(value argv, value env, value cwd,
   memset(&ws, 0, sizeof(ws));
   ws.ws_col = (unsigned short)Int_val(cols);
   ws.ws_row = (unsigned short)Int_val(rows);
+  int error_pipe[2];
+  if (pipe(error_pipe) != 0) {
+    int err = errno;
+    for (int i = 0; i < argc; i++) free(cargv[i]);
+    for (int i = 0; i < envc; i++) free(cenv[i]);
+    free(cargv);
+    free(cenv);
+    free(ccwd);
+    unix_error(err, "pty_spawn", Nothing);
+  }
+  fcntl(error_pipe[0], F_SETFD, FD_CLOEXEC);
+  fcntl(error_pipe[1], F_SETFD, FD_CLOEXEC);
   int master = -1;
   pid_t pid = forkpty(&master, NULL, NULL, &ws);
   if (pid < 0) {
+    close(error_pipe[0]);
+    close(error_pipe[1]);
     int err = errno;
     for (int i = 0; i < argc; i++) free(cargv[i]);
     for (int i = 0; i < envc; i++) free(cenv[i]);
@@ -60,11 +77,47 @@ CAMLprim value codex_pty_spawn(value argv, value env, value cwd,
   }
   if (pid == 0) {
     /* Child: controlling terminal is stdin/stdout/stderr. */
+    int err;
     signal(SIGPIPE, SIG_DFL);
-    if (ccwd[0] != '\0' && chdir(ccwd) != 0) _exit(1);
+    close(error_pipe[0]);
+    if (ccwd[0] != '\0' && chdir(ccwd) != 0) {
+      err = errno;
+      (void)!write(error_pipe[1], &err, sizeof(err));
+      _exit(127);
+    }
     environ = cenv;
     execvp(cargv[0], cargv);
-    _exit(1);
+    err = errno;
+    (void)!write(error_pipe[1], &err, sizeof(err));
+    _exit(127);
+  }
+  close(error_pipe[1]);
+  {
+    int child_err = 0;
+    ssize_t got = 0;
+    while (got < (ssize_t)sizeof(child_err)) {
+      ssize_t n = read(error_pipe[0], (char *)&child_err + got,
+                       sizeof(child_err) - (size_t)got);
+      if (n == 0) break;
+      if (n < 0) {
+        if (errno == EINTR) continue;
+        break;
+      }
+      got += n;
+    }
+    close(error_pipe[0]);
+    if (got == (ssize_t)sizeof(child_err)) {
+      int status;
+      close(master);
+      while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+      }
+      for (int i = 0; i < argc; i++) free(cargv[i]);
+      for (int i = 0; i < envc; i++) free(cenv[i]);
+      free(cargv);
+      free(cenv);
+      free(ccwd);
+      unix_error(child_err, "pty_spawn", Nothing);
+    }
   }
   fcntl(master, F_SETFD, FD_CLOEXEC);
   for (int i = 0; i < argc; i++) free(cargv[i]);

@@ -1079,8 +1079,44 @@ let default_shell () =
   | Some shell when shell <> "" -> shell
   | _ -> "/bin/sh"
 
+(* OCaml Sys.sig* values are abstract (negative), not OS signal
+   numbers; waitpid's WSIGNALED carries the abstract value.
+   Map to the Linux signal number for 128+signal exit codes
+   and killpg.  Unknown signals map to 0. *)
+let os_signal_number signal =
+  if signal = Sys.sighup then 1
+  else if signal = Sys.sigint then 2
+  else if signal = Sys.sigquit then 3
+  else if signal = Sys.sigill then 4
+  else if signal = Sys.sigtrap then 5
+  else if signal = Sys.sigabrt then 6
+  else if signal = Sys.sigbus then 7
+  else if signal = Sys.sigfpe then 8
+  else if signal = Sys.sigkill then 9
+  else if signal = Sys.sigusr1 then 10
+  else if signal = Sys.sigsegv then 11
+  else if signal = Sys.sigusr2 then 12
+  else if signal = Sys.sigpipe then 13
+  else if signal = Sys.sigalrm then 14
+  else if signal = Sys.sigterm then 15
+  else if signal = Sys.sigchld then 17
+  else if signal = Sys.sigcont then 18
+  else if signal = Sys.sigstop then 19
+  else if signal = Sys.sigtstp then 20
+  else if signal = Sys.sigttin then 21
+  else if signal = Sys.sigttou then 22
+  else if signal = Sys.sigurg then 23
+  else if signal = Sys.sigxcpu then 24
+  else if signal = Sys.sigxfsz then 25
+  else if signal = Sys.sigvtalrm then 26
+  else if signal = Sys.sigprof then 27
+  else if signal = Sys.sigpoll then 29
+  else if signal = Sys.sigsys then 31
+  else 0
+
 (* exit_code_from_status (utils/pty/src/process.rs): exited
-   code, or 128+signal. Syncs ProcessState. *)
+   code, or 128+signal, or -1 when neither is available.
+   Syncs ProcessState. *)
 let check_exited session =
   match session.exited with
   | Some _ as e -> e
@@ -1092,7 +1128,8 @@ let check_exited session =
           process_state_exited session.state (Some code);
           Some code
       | _, Unix.WSIGNALED signal ->
-          let code = 128 + signal in
+          let os_signal = os_signal_number signal in
+          let code = if os_signal = 0 then -1 else 128 + os_signal in
           session.exited <- Some code;
           process_state_exited session.state (Some code);
           Some code
@@ -1128,6 +1165,7 @@ let collect_until session deadline =
           head_tail_push_chunk collected (Bytes.sub_string chunk 0 n);
           go ()
       | exception Unix.Unix_error (Unix.EAGAIN, _, _) -> ()
+      | exception Unix.Unix_error (Unix.EINTR, _, _) -> go ()
       | exception Unix.Unix_error (Unix.EIO, _, _) ->
           eof := true;
           session.output_closed <- true
@@ -1155,7 +1193,10 @@ let collect_until session deadline =
         in
         if wait <= 0. then drain_available ()
         else
-          match Unix.select [ session.stdout_fd ] [] [] wait with
+          match
+            (try Unix.select [ session.stdout_fd ] [] [] wait
+             with Unix.Unix_error (Unix.EINTR, _, _) -> ([], [], []))
+          with
           | [ _ ], _, _ ->
               drain_available ();
               if Unix.gettimeofday () < deadline then loop ()
@@ -1200,14 +1241,6 @@ let make_output ~event_call_id ~hook_command ~tool_cwd ~timed_out
 (* Process-group termination (utils/pty process_group.rs):
    SIGTERM to the group, grace, then SIGKILL. Children are
    session/group leaders (forkpty, or setsid for pipes). *)
-let os_signal_number signal =
-  if signal = Sys.sigint then 2
-  else if signal = Sys.sigkill then 9
-  else if signal = Sys.sigterm then 15
-  else if signal = Sys.sighup then 1
-  else if signal = Sys.sigquit then 3
-  else 0
-
 let signal_session_group session signal =
   kill_process_group session.pid (os_signal_number signal)
   || (try
@@ -1385,20 +1418,91 @@ let list_processes manager =
 (* Pipe spawn in its own session/process group (set_process_group
    pre_exec upstream), stdin/stdout/stderr wired to the pipes. *)
 let spawn_pipe_process prog argv env workdir stdin_read stdout_write =
+  (* Error pipe (CLOEXEC write end): a chdir/exec failure in the
+     child is reported synchronously as CreateProcess, matching
+     Rust Command::spawn, instead of a silent exit 127 with no
+     output.  Successful exec closes the write end. *)
+  let error_read, error_write = Unix.pipe () in
+  Unix.set_close_on_exec error_write;
+  Unix.set_close_on_exec error_read;
   match Unix.fork () with
   | 0 ->
       (try
+         Unix.close error_read;
          ignore (Unix.setsid ());
-         Sys.chdir workdir;
+         Unix.chdir workdir;
          Unix.dup2 stdin_read Unix.stdin;
          Unix.dup2 stdout_write Unix.stdout;
          Unix.dup2 stdout_write Unix.stderr;
          Unix.close stdin_read;
          Unix.close stdout_write;
-         Unix.execve prog argv env
-       with _ -> ());
+         (* Rust Command::new searches PATH for a program with
+            no path separator; execve does not. *)
+         if String.contains prog '/' then Unix.execve prog argv env
+         else begin
+           let path_var =
+             Array.fold_left
+               (fun acc entry ->
+                 match acc with
+                 | Some _ -> acc
+                 | None ->
+                     if
+                       String.length entry > 5
+                       && String.sub entry 0 5 = "PATH="
+                     then
+                       Some
+                         (String.sub entry 5 (String.length entry - 5))
+                     else None)
+               None env
+           in
+           let dirs =
+             match path_var with
+             | Some path -> String.split_on_char ':' path
+             | None -> [ "/bin"; "/usr/bin" ]
+           in
+           let last_error = ref None in
+           List.iter
+             (fun dir ->
+               let candidate =
+                 Filename.concat (if dir = "" then "." else dir) prog
+               in
+               try Unix.execve candidate argv env
+               with Unix.Unix_error (Unix.EACCES, _, _) as e ->
+                 last_error := Some e
+               | Unix.Unix_error _ -> ())
+             dirs;
+           match !last_error with
+           | Some e -> raise e
+           | None ->
+               raise (Unix.Unix_error (Unix.ENOENT, "execve", prog))
+         end
+       with e ->
+         let message = Codex_apply_patch.io_error_string e in
+         (try
+            ignore
+              (Unix.write error_write (Bytes.of_string message) 0
+                 (String.length message))
+          with _ -> ()));
       exit 127
-  | pid -> pid
+  | pid ->
+      Unix.close error_write;
+      let buf = Buffer.create 128 in
+      let chunk = Bytes.create 256 in
+      let rec read_error () =
+        match Unix.read error_read chunk 0 (Bytes.length chunk) with
+        | 0 -> ()
+        | n ->
+            Buffer.add_subbytes buf chunk 0 n;
+            read_error ()
+        | exception Unix.Unix_error (Unix.EINTR, _, _) -> read_error ()
+      in
+      read_error ();
+      Unix.close error_read;
+      if Buffer.length buf = 0 then pid
+      else begin
+        (try ignore (Unix.waitpid [] pid) with _ -> ());
+        raise (Sys_error (Buffer.contents buf))
+      end
 
 (* get_command (handlers/unified_exec.rs): login resolution;
    a requested shell of a different type replaces the session
@@ -1483,8 +1587,8 @@ let spawn_session manager ~cwd ~allow_login_shell ~prefix ~call_id
               output_closed = false;
             }
         with
-        | Unix.Unix_error (err, fn, _) ->
-            Error (Create_process (fn ^ ": " ^ Unix.error_message err))
+        | Unix.Unix_error _ as e ->
+            Error (Create_process (Codex_apply_patch.io_error_string e))
         | Sys_error msg -> Error (Create_process msg))
 
 (* Store a live session (pruning first, terminating the pruned
@@ -1734,6 +1838,8 @@ let run_write_stdin_terminal manager (terminal : terminal_session) ~input ~yield
                 | n -> write_all (offset + n)
                 | exception Unix.Unix_error (Unix.EAGAIN, _, _) ->
                     Unix.sleepf 0.001;
+                    write_all offset
+                | exception Unix.Unix_error (Unix.EINTR, _, _) ->
                     write_all offset
                 | exception _ ->
                     if has_exited session then Ok ()
