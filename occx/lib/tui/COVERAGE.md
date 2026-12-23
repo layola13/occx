@@ -2477,3 +2477,116 @@ scroll/rows/source/cell marking; 91-93 daybreak turn/
 side-chat/notice; 94-96 inline-vis rewrite/viewer/
 resolve. (Full upstream/occx/
 method/input/deviation per entry in codex_diff_scan19.)
+
+## Braille/device/sidebar/file/image round 20 (2026-12-23 night, T7 continuation 20)
+
+Transcription + registration only (hard rule until
+2026-12-24 07:36 CST; no network/login/debug/pty/
+differential). Only `occx/lib/tui/`; no commit/push.
+Build sanity: `TMPDIR=~/.cache/tmp dune build -j 2
+--build-dir ~/.cache/occx-tui-r20 occx/lib/tui` passes
+clean. Inventory unchanged (936/593/0); closes r19
+remainders (sidebar chooser/file/tab/image,
+device_login, blossom Braille raster byte-exactness).
+Result: 6 new modules, 2,580 lines; lib/tui 136 .ml,
+92,380 lines incl selftest. Cap review: sidebar20
+1011 (max), precision20 628, live_body20 476,
+diff_scan20 212, goldens20 139, integrator_root20
+114 -- all <= 2000; stock untouched.
+
+New modules:
+- codex_live_body20 (476): live本体. renderer.rs
+  Braille frame (60x24 cap, DOT_BITS, mulberry32
+  constants, smooth spin/morph/blend, wobble/tilt,
+  bevel, 800x550 pixel fit + HiDPI, pose cache,
+  f32 shape blend/depth, surface warp + normal
+  renormalise, rotations, perspective 4.4, front/
+  back + side-wall layers, per-cell dot mask + rgb
+  averaging) reusing live_body19 fields/lighting;
+  device_login.rs (should/needs gate, config method,
+  resume provider selection, read outcome + older-
+  server probe, cancel 1s, event handling incl
+  -32000 reject, lagged/disconnect wording).
+- codex_sidebar20 (1011): sidebar_chooser.rs +
+  file_list.rs + sidebar_tab_strip.rs. Tab targets
+  (add/hide reserve, preferred clamp 12..22, gap,
+  overflow gutters, spare-width close cells, style
+  plan, glyphs); chooser index layout (new/chats/
+  retry/agents/files), ChoiceRows geometry/headers/
+  subtitles, scroll top/wheel, navigate_rows (page/
+  jump/disabled skip), row/footer targets, footer
+  hint plan, file-path areas/wrap/scroll/paint,
+  paint strings, scroll arrows; Directory (returning/
+  replace restore-by-name/navigate/wheel/visible/
+  hints/symbols).
+- codex_precision20 (628): 精度边角. sidebar_file.rs
+  default/transcript action extension matrix,
+  LocalFile matches/actions labels, from_metadata
+  viewer table + safe extensions + 50MiB image
+  Preview + exec/control clearing, for_preview;
+  macOS perform plan (viewer allowlist, alias,
+  identity/cancel, installed-viewer prefixes);
+  linux portal plan (guarded open errors, version>=3,
+  method/ask, outcome codes, watch-end close rule,
+  120s/1s); windows plan (component rules, 8MiB
+  SidebarOnly/Default, pin gate, reveal/notepad/
+  browser/shell-open, 5s idle wait); sidebar_image.rs
+  supports/decode label/768 thumbnail, paint geometry
+  (rows cap 6 tmux, cell default (8,16) non-sixel,
+  KittyLocalFile direct, sixel 160x80 box, scale/
+  ceil/centre, fitted cache key).
+- codex_crate_goldens20 (139): 22 deciding cases,
+  6 recomputed pins, upstream test counts
+  (sidebar_image 3, device_login 6, linux 3,
+  windows 4, macos 3).
+- codex_diff_scan20 (212): 24 NEW scan entries
+  (97-120 cumulative), PTY size/keys named per TUI
+  entry, validators incl disjoint from r17-19.
+- codex_integrator_root20 (114): cumulative aliases
+  rounds 11-20 (+6) validated as data, stage 20
+  Tui_braille_device_sidebar_file_image_scan, effect
+  notes, scan/golden aggregation, checklist
+  (4 done tui-side / 4 awaiting integrator /
+  3 post-hard-rule).
+
+照抄登记 (copied 1:1, masking later per user rule):
+Braille constants/DOT_BITS/coefficients, device-login
+wording + reject code, chooser/tab/directory strings
++ glyphs + thresholds, file extension matrices +
+safe extensions, macOS viewer paths, portal names/
+wording/timeouts, windows labels/caps, image label
+shape + protocol boxes, upstream test counts. No
+credential values in this round's sources.
+
+ococ reuse (header-named, no dune dep per CONTRACT
+section 6): mini/mini_live loop+footer+scrollback,
+tui_notty paint/events/OSC/mouse/image lifecycle,
+tui_input editor/selection/grapheme, tui_dialog
+picker, permission.ml hybrid Once/Always/Reject
+confirmation shape, tui_util width/grapheme. ococ
+has no Braille logo renderer, gateway device login,
+sidebar chooser/tab strip, desktop file handoff, or
+sidebar image document; new-written codex surface.
+Estimate: 0 lines moved. Registered approximations:
+f32 storage via explicit rounding, Style as tags,
+ThreadId/Uuid/PathUri as strings, keymap hints and
+metadata/image decode injected, textwrap separator
+wrap approximated, platform calls as plans.
+
+Remaining long tail: captures behind deciding cases/
+scan entries (post-hard-rule), app/sidebar*.rs
+orchestration bodies (document/subagents/visibility/
+loading/input, ~7k lines upstream), integrator root
+edits (data in root20), daemon/app-server (other
+tracks), selftest, login/dialogue -- deferred.
+
+## Differential scan registry additions (round 20, registered not executed)
+
+Method/deviations as r17. 24 new (97-120), in scan20:
+97-100 blossom braille settled/morph/pixel-fit/colour;
+101-104 device login gate/provider/probe/events;
+105-113 chooser layout/waiting/discovery/footer/path/
+mouse, tab overflow/styles, directory list;
+114-120 file action/viewer/macos/linux/windows,
+image paint/decode. (Full upstream/occx/method/
+PTY-size+keys/deviation per entry in codex_diff_scan20.)

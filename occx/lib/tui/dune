@@ -130,7 +130,13 @@
   codex_precision19
   codex_crate_goldens19
   codex_diff_scan19
-  codex_integrator_root19))
+  codex_integrator_root19
+  codex_live_body20
+  codex_sidebar20
+  codex_precision20
+  codex_crate_goldens20
+  codex_diff_scan20
+  codex_integrator_root20))
 
 (executable
  (name codex_tui_selftest)
