@@ -35,7 +35,7 @@ let () =
       in
       let flags = ref [] in
       if enabled "OCC_EXCLUDE_ALL_SYMBOLS" then
-        flags := "-ccopt -Wl,--exclude-all-symbols" :: !flags;
+        flags := "-ccopt -Xlinker -ccopt --exclude-all-symbols" :: !flags;
       if enabled "OCC_DEAD_STRIP" then
         flags := "-ccopt -Wl,-dead_strip" :: !flags;
       if enabled "OCC_NO_EXPORT_DYNAMIC" then
