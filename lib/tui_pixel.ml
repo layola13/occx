@@ -3057,9 +3057,9 @@ let execute_image ?base ?(new_designs = true) ~theme ~width ~height
   let body =
     scroll_image ~bg:band ~width:bw
       ~view_height:
-        (min
-           (Tui_screens.execute_max_height ~terminal_height:height)
-           (I.height content))
+        (Tui_screens.execute_dialog_height ~terminal_width:width
+           ~terminal_height:height ~digits ~code:view.execute_code
+           ~output:view.execute_output)
       ~offset content
   in
   let copy_action kind =
